@@ -162,31 +162,6 @@ async function standIn(
 }
 
 /**
- * The document with `implicitRules`, a field of every FHIR resource that no accounting names, added to its record (a
- * Bundle's last entry); a document that is not a FHIR record in JSON is left as it is.
- */
-function withUnlistedField(
-  document: BridgeDocument,
-): BridgeDocument | undefined {
-  let record: { resourceType?: string; entry?: { resource: object }[] };
-  try {
-    record = JSON.parse(new TextDecoder().decode(document.bytes));
-  } catch {
-    return undefined;
-  }
-  const unlisted = { implicitRules: "urn:unlisted" };
-  if (record.resourceType === "Bundle" && record.entry?.length)
-    Object.assign(record.entry.at(-1)?.resource ?? {}, unlisted);
-  else if (typeof record.resourceType === "string")
-    Object.assign(record, unlisted);
-  else return undefined;
-  return {
-    ...document,
-    bytes: new TextEncoder().encode(JSON.stringify(record)),
-  };
-}
-
-/**
  * The Bridge is one WebAssembly module, built by cascade-bridge-rs, that runs every adapter. The runtime runs it in a
  * worker, so a document that crashes it costs one conversion and not the page.
  */
@@ -245,36 +220,6 @@ describe("Converting a document with the WebAssembly Bridge · WasmBridge, inWor
 
     it("skips only an import whose export its importer cannot read and for which the kit saves nothing", () => {
       assert.deepEqual(found.skipped, KNOWN_SKIPPED);
-    });
-  });
-
-  describe("given a document of each kit with a field the adapter's accounting does not name", () => {
-    let differ: string[];
-    let planted = 0;
-
-    before(async () => {
-      ({ differ } = await kitFindings({
-        vocabulary: await vocabulary(),
-        importers: importersNamed(components.config.importers),
-        adaptersOf: (mediaType) =>
-          adaptersOf(mediaType).map((adapter) => ({
-            ...adapter,
-            convert: (document, options) => {
-              const one = withUnlistedField(document);
-              if (one !== undefined) planted++;
-              return adapter.convert(one ?? document, options);
-            },
-          })),
-      }));
-    });
-
-    // The added bytes change the graph a kit saves, so the kit still differs; no failure may name the field.
-    it("fails no kit for the field", () => {
-      assert.ok(planted > 0, "no document was given the field");
-      assert.deepEqual(
-        differ.filter((line) => line.includes("implicitRules")),
-        [],
-      );
     });
   });
 

@@ -20,8 +20,7 @@ const SH_VIOLATION = "http://www.w3.org/ns/shacl#Violation";
  * The name of the check a kit is held to beside those of `KIT_CHECKS`: each document its story imports converts, draws no
  * finding of severity Violation, and, where the kit saves the graph, is converted to that graph.
  */
-export const KIT_FINDINGS_CHECK =
-  "the-documents-of-the-kit-are-converted-and-accounted-for";
+export const KIT_FINDINGS_CHECK = "the-documents-of-the-kit-are-converted";
 
 /** The imports, by kit and step, whose export its importer cannot read and for which the kit saves nothing. */
 export const KNOWN_SKIPPED: readonly string[] = [
