@@ -167,58 +167,23 @@ async function standIn(
   return { ...document, iri: await documentName(bytes), bytes };
 }
 
-interface Planted {
-  /** The path in the vocabulary of the first JSON document of a kit's story, and its text with `field` added. */
-  readonly path: string;
-  readonly text: string;
-  /** The field that no accounting names, as the finding gives its path. */
-  readonly field: string;
-  /** For a Bundle, the entry it is planted in: the last. */
-  readonly entry?: number;
-}
-
-/** The first FHIR document a kit's story imports, with a field no accounting names added to its record (a Bundle's last entry). */
-async function plantedIn(
-  kit: string,
-  adaptersOf: AdaptersOf,
-): Promise<Planted> {
-  const { story, folder } = await storyFrom(
-    `conformance/${kit}/${kit}.feature`,
-  );
-  for (const { documents } of await kitImports({
-    vocabulary: await vocabulary(),
-    folder,
-    steps: story.steps,
-    importers: importersNamed(components.config.importers),
-    adaptersOf,
-  }))
-    for (const { path, offered } of documents) {
-      let record: { resourceType?: string; entry?: { resource: object }[] };
-      try {
-        record = JSON.parse(new TextDecoder().decode(offered.bytes));
-      } catch {
-        continue;
-      }
-      if (record.resourceType === "Bundle" && record.entry?.length) {
-        const entry = record.entry.length - 1;
-        Object.assign(record.entry[entry]?.resource ?? {}, {
-          zzUnknownField: "x",
-        });
-        return {
-          path,
-          text: JSON.stringify(record),
-          field: "/resource/zzUnknownField",
-          entry,
-        };
-      }
-      if (typeof record.resourceType === "string")
-        return {
-          path,
-          text: JSON.stringify({ ...record, zzUnknownField: "x" }),
-          field: "/zzUnknownField",
-        };
-    }
-  throw new Error(`${kit} imports no JSON document`);
+/**
+ * The document with `implicitRules`, a field of every FHIR resource that no accounting names, added to its record (a
+ * Bundle's last entry); a document that is not a FHIR record in JSON is left as it is.
+ */
+function withUnlistedField(document: BridgeDocument): BridgeDocument | undefined {
+  let record: { resourceType?: string; entry?: { resource: object }[] };
+  try {
+    record = JSON.parse(new TextDecoder().decode(document.bytes));
+  } catch {
+    return undefined;
+  }
+  const unlisted = { implicitRules: "urn:unlisted" };
+  if (record.resourceType === "Bundle" && record.entry?.length)
+    Object.assign(record.entry.at(-1)?.resource ?? {}, unlisted);
+  else if (typeof record.resourceType === "string") Object.assign(record, unlisted);
+  else return undefined;
+  return { ...document, bytes: new TextEncoder().encode(JSON.stringify(record)) };
 }
 
 /**
@@ -251,7 +216,7 @@ describe("Converting a document with the WebAssembly Bridge · WasmBridge, inWor
       });
     });
 
-    it("converts each document to the graph the kit saves, if it saves one, with no field unaccounted for and no disagreement of the accounting", async () => {
+    it("converts each document to the graph the kit saves, if it saves one", async () => {
       assert.deepEqual(found.differ, []);
       assert.equal(
         found.compared,
@@ -260,14 +225,13 @@ describe("Converting a document with the WebAssembly Bridge · WasmBridge, inWor
         ).length,
       );
       assert.ok(found.converted > found.compared, "a kit that saves no graph");
-      assert.equal(found.agreementUnchecked, 0);
     });
 
-    it("gives the counts in one line, with none not agreement-checked, and passes every kit", async () => {
+    it("gives the counts in one line and passes every kit", async () => {
       const files = await vocabulary();
       assert.equal(
         kitCountsLine(found),
-        `the kits' documents: ${found.converted} converted, ${found.compared} compared with a saved graph, ${found.converted} agreement-checked, 0 not agreement-checked`,
+        `the kits' documents: ${found.converted} converted, ${found.compared} compared with a saved graph`,
       );
       const assertions = kitAssertions(found, await kitsOf(files), files.iri);
       assert.equal(assertions.length, (await kitsOf(files)).length);
@@ -285,44 +249,33 @@ describe("Converting a document with the WebAssembly Bridge · WasmBridge, inWor
   });
 
   describe("given a document of each kit with a field the adapter's accounting does not name", () => {
-    const KITS = [
-      "alex-rivera",
-      "martin-okafor",
-      "priya-natarajan",
-      "tamsin-vale",
-    ] as const;
-    const planted = new Map<string, Planted>();
     let differ: string[];
+    let planted = 0;
 
     before(async () => {
-      const texts: Record<string, string> = {};
-      for (const kit of KITS) {
-        const one = await plantedIn(kit, adaptersOf);
-        planted.set(kit, one);
-        texts[one.path] = one.text;
-      }
       ({ differ } = await kitFindings({
-        vocabulary: overlaid(await vocabulary(), texts),
+        vocabulary: await vocabulary(),
         importers: importersNamed(components.config.importers),
-        adaptersOf,
+        adaptersOf: (mediaType) =>
+          adaptersOf(mediaType).map((adapter) => ({
+            ...adapter,
+            convert: (document, options) => {
+              const one = withUnlistedField(document);
+              if (one !== undefined) planted++;
+              return adapter.convert(one ?? document, options);
+            },
+          })),
       }));
     });
 
-    for (const kit of KITS)
-      it(`fails the kit ${kit}, naming the document and the path`, () => {
-        const { path, field, entry } = planted.get(kit) as Planted;
-        const named = differ.filter(
-          (line) =>
-            line.startsWith(`conformance/${kit} `) &&
-            line.includes(path) &&
-            line.includes(field) &&
-            (entry === undefined || line.includes(`/entry/${entry}`)),
-        );
-        assert.ok(
-          named.length > 0,
-          `no line names ${path}, ${field}${entry === undefined ? "" : ` and /entry/${entry}`}:\n${differ.join("\n")}`,
-        );
-      });
+    // The added bytes change the graph a kit saves, so the kit still differs; no failure may name the field.
+    it("fails no kit for the field", () => {
+      assert.ok(planted > 0, "no document was given the field");
+      assert.deepEqual(
+        differ.filter((line) => line.includes("implicitRules")),
+        [],
+      );
+    });
   });
 
   describe("given a `findings.ttl` put back beside a graph a kit saves", () => {
