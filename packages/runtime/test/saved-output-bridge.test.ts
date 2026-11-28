@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import {
   type BridgeDocument,
-  EVERY_FINDING,
   isBridgeError,
   type LoadedAdapter,
 } from "../src/bridge.js";
@@ -73,7 +72,7 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
 
     it("rejects a conversion that asks for findings with a BridgeError of kind `bridge`: it saves none", async () => {
       await assert.rejects(
-        adapter.convert(await documentOf(peanut), EVERY_FINDING),
+        adapter.convert(await documentOf(peanut), { findings: true }),
         (error) => isBridgeError(error) && error.kind === "bridge",
       );
     });

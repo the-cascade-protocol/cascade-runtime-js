@@ -92,16 +92,11 @@ export function conversionBudget(
 
 export interface ConvertOptions extends ConvertBudget {
   readonly format?: Format;
-  /** Asks for the conversion findings but the census: what the adapter's queries, schemas and accounting report. */
+  /** Asks for the conversion findings: what the adapter's queries, schemas and accounting report. */
   readonly findings?: boolean;
-  /** Asks for the census: a finding for each path of a record that the adapter's accounting does not name. */
-  readonly census?: boolean;
   /** Asks the Bridge to time its stages and queries into `Conversion.stages` and `queries`: for measuring only. */
   readonly profile?: boolean;
 }
-
-/** Asks for every conversion finding, the census among them, as a kit saves them. */
-export const EVERY_FINDING = { findings: true, census: true } as const;
 
 export interface Conversion {
   readonly graph: Uint8Array;
@@ -134,15 +129,6 @@ export interface LoadedAdapter {
     document: BridgeDocument,
     options?: ConvertOptions,
   ): Promise<Conversion>;
-  /**
-   * Each occurrence of a path the adapter's accounting says is carried that a conversion of the document owes and
-   * neither writes nor reports, one line each: none where the accounting and the mappings agree. It is a second
-   * conversion. Resolves undefined where the Bridge offers no such check.
-   */
-  unmet?(
-    document: BridgeDocument,
-    budget?: ConvertBudget,
-  ): Promise<readonly string[] | undefined>;
   /** Releases the loaded adapter; no call is made on it after. */
   free(): Promise<void>;
 }
