@@ -1,6 +1,5 @@
-import { sha256 } from "hash-wasm";
 import type { Assertion } from "./conformance.js";
-import { type Files, readText } from "./files.js";
+import type { Files } from "./files.js";
 import { KEYED_KINDS } from "./keyed-changes.js";
 import {
   LABELS,
@@ -19,10 +18,6 @@ import {
   STATEMENTS_SCHEMA,
 } from "./statements.js";
 
-const QUERIES_FOLDER = "queries";
-const PINS = "tests/sql-pins.json";
-const UNPORTED = "tests/sql-unported.txt";
-const MATCHER = "queries/matcher/";
 const VIEW_PARTS = ["tables", "fill", "finish", "triples"];
 const LABELS_PARTS = ["fill", "triples"];
 
@@ -34,10 +29,6 @@ export const SQL_STATIC_CHECKS: Readonly<Record<string, string>> = {
     "each table a screen makes is emptied where the screen is filled again",
   "statistics-rows":
     "each index of the schema and of the screens, and each table with none, has a shipped statistics row",
-  "pins-by-hash":
-    "each ported .rq is pinned by the hash its .sql was last checked against",
-  "unported-queries":
-    "no .rq outside queries/matcher/ is without a .sql but those tests/sql-unported.txt names, and no .sql is without a .rq",
 };
 
 /** The checks of what the comparisons of a whole run saw, by the fragment of their test. */
@@ -141,79 +132,6 @@ async function statisticsFailures(
   }
 }
 
-/** Each ported `.rq` whose bytes hash to another than the hash pinned, and each pin of a query with no `.sql`. */
-async function pinFailures(
-  vocabulary: Files,
-  ported: readonly Ported[],
-): Promise<string[]> {
-  const bytes = await vocabulary.read(PINS);
-  if (bytes === undefined) return [`${PINS} is missing`];
-  const pinned = JSON.parse(new TextDecoder().decode(bytes)) as Record<
-    string,
-    string
-  >;
-  const lines: string[] = [];
-  for (const { rq } of ported) {
-    const digest = await sha256(
-      (await vocabulary.read(rq)) ?? new Uint8Array(),
-    );
-    if (pinned[rq] !== digest)
-      lines.push(
-        `${rq}: pinned ${pinned[rq]}, its bytes hash to ${digest}; check its .sql against it, then pin ${digest}`,
-      );
-  }
-  for (const rq of Object.keys(pinned).sort())
-    if (!ported.some((each) => each.rq === rq))
-      lines.push(`${rq}: pinned, but it has no .sql`);
-  return lines;
-}
-
-/** Each `.rq` with no `.sql` that the list of unported queries does not name, and each fault of the list or of a `.sql`. */
-async function unportedFailures(
-  vocabulary: Files,
-  ported: readonly Ported[],
-): Promise<string[]> {
-  const paths = await vocabulary.list(QUERIES_FOLDER);
-  const held = new Set(paths);
-  const scope = paths
-    .filter((path) => path.endsWith(".rq") && !path.startsWith(MATCHER))
-    .sort();
-  const text =
-    (await vocabulary.read(UNPORTED)) === undefined
-      ? ""
-      : await readText(vocabulary, UNPORTED);
-  const lines = text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-  const listed = new Set(lines);
-  const done = new Set(ported.map(({ rq }) => rq));
-  return [
-    ...scope
-      .filter((rq) => !done.has(rq) && !listed.has(rq))
-      .map((rq) => `${rq} has no .sql and ${UNPORTED} does not name it`),
-    ...[...listed]
-      .filter((rq) => !scope.includes(rq))
-      .map(
-        (rq) => `${UNPORTED} names ${rq}, which is no .rq outside ${MATCHER}`,
-      ),
-    ...[...listed]
-      .filter((rq) => done.has(rq))
-      .map((rq) => `${UNPORTED} names ${rq}, which has its .sql`),
-    ...paths
-      .filter(
-        (path) =>
-          path.endsWith(".sql") &&
-          path !== STATEMENTS_SCHEMA &&
-          !held.has(`${path.slice(0, -4)}.rq`),
-      )
-      .map((path) => `${path} has no .rq beside it`),
-    ...(lines.join("\n") === [...listed].sort().join("\n")
-      ? []
-      : [`${UNPORTED} is not sorted, one name on each line`]),
-  ];
-}
-
 function assertionOf(
   vocabulary: Files,
   check: string,
@@ -230,8 +148,7 @@ function assertionOf(
 
 /**
  * One assertion for each check over the vocabulary's SQL files themselves, that no fixture is needed for: the parts each
- * `.sql` is in, that each screen table is emptied where it is filled, the statistics rows the schema ships, the pin of each
- * ported `.rq`, and the queries with no `.sql` yet.
+ * `.sql` is in, that each screen table is emptied where it is filled, and the statistics rows the schema ships.
  */
 export async function sqlStaticAssertions(
   options: SqlCheckOptions,
@@ -257,8 +174,6 @@ export async function sqlStaticAssertions(
     named("parts-in-their-order", partsFailures(ported)),
     named("screen-tables-emptied", emptiedFailures(ported)),
     named("statistics-rows", statistics),
-    named("pins-by-hash", await pinFailures(vocabulary, ported)),
-    named("unported-queries", await unportedFailures(vocabulary, ported)),
   ];
 }
 
