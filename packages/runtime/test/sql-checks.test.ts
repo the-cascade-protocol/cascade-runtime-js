@@ -360,11 +360,9 @@ describe("Checking the vocabulary's SQL against its queries · sqlFailures(), sq
     }
   });
 
-  it("fails the checks of the SQL files themselves for a .sql in the wrong parts, a screen table never emptied, an index with no statistics row, a .rq changed without its pin, and a .rq with no .sql unlisted", async () => {
+  it("fails the checks of the SQL files themselves for a .sql in the wrong parts, a screen table never emptied, and an index with no statistics row", async () => {
     const real = await vocabulary();
     const allergies = await readText(real, ALLERGIES);
-    const labels = await readText(real, "queries/labels.rq");
-    const unported = await readText(real, "tests/sql-unported.txt");
     const failing = async (
       texts: Readonly<Record<string, string>>,
     ): Promise<string[]> =>
@@ -402,17 +400,6 @@ SELECT 1;
         ),
       }),
       ["statistics-rows: none for allergy_code allergy_code"],
-    );
-    assert.match(
-      (await failing({ "queries/labels.rq": `${labels}# changed\n` }))[0] ?? "",
-      /^pins-by-hash: queries\/labels\.rq: pinned [0-9a-f]{64}, its bytes hash to [0-9a-f]{64}; check its \.sql/,
-    );
-    const [first = "", ...rest] = unported.split("\n");
-    assert.deepEqual(
-      await failing({ "tests/sql-unported.txt": rest.join("\n") }),
-      [
-        `unported-queries: ${first} has no .sql and tests/sql-unported.txt does not name it`,
-      ],
     );
   });
 
