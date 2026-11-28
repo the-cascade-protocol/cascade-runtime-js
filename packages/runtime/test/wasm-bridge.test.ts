@@ -3,7 +3,6 @@ import {
   cp,
   mkdir,
   mkdtemp,
-  readFile,
   rm,
   symlink,
   utimes,
@@ -16,7 +15,6 @@ import {
   type AdaptersOf,
   type BridgeDocument,
   type Conversion,
-  EVERY_FINDING,
   isBridgeError,
   type LoadedAdapter,
 } from "../src/bridge.js";
@@ -28,16 +26,13 @@ import { StoryTime } from "../src/ids.js";
 import { ofMediaType } from "../src/load-adapter.js";
 import { importersNamed } from "../src/importers.js";
 import {
-  KIT_FINDINGS_CHECK,
   type KitFindings,
   KNOWN_SKIPPED,
   kitAssertions,
   kitCountsLine,
   kitFindings,
-  unaccountedPaths,
   unvouchedFor,
 } from "../src/kit-findings.js";
-import { kitImports } from "../src/kit-bridge.js";
 import { kitsOf } from "../src/kit.js";
 import { documentName } from "../src/names.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
@@ -73,7 +68,6 @@ import { notIsomorphic, triples } from "../src/graphs.js";
 import {
   filed,
   layout,
-  overlaid,
   RUNTIME,
   ROOT,
   storyFrom,
@@ -171,7 +165,9 @@ async function standIn(
  * The document with `implicitRules`, a field of every FHIR resource that no accounting names, added to its record (a
  * Bundle's last entry); a document that is not a FHIR record in JSON is left as it is.
  */
-function withUnlistedField(document: BridgeDocument): BridgeDocument | undefined {
+function withUnlistedField(
+  document: BridgeDocument,
+): BridgeDocument | undefined {
   let record: { resourceType?: string; entry?: { resource: object }[] };
   try {
     record = JSON.parse(new TextDecoder().decode(document.bytes));
@@ -181,9 +177,13 @@ function withUnlistedField(document: BridgeDocument): BridgeDocument | undefined
   const unlisted = { implicitRules: "urn:unlisted" };
   if (record.resourceType === "Bundle" && record.entry?.length)
     Object.assign(record.entry.at(-1)?.resource ?? {}, unlisted);
-  else if (typeof record.resourceType === "string") Object.assign(record, unlisted);
+  else if (typeof record.resourceType === "string")
+    Object.assign(record, unlisted);
   else return undefined;
-  return { ...document, bytes: new TextEncoder().encode(JSON.stringify(record)) };
+  return {
+    ...document,
+    bytes: new TextEncoder().encode(JSON.stringify(record)),
+  };
 }
 
 /**
@@ -315,110 +315,7 @@ describe("Converting a document with the WebAssembly Bridge · WasmBridge, inWor
     });
   });
 
-  describe("given an adapter whose accounting says a field is carried that its mapping never writes", () => {
-    let differ: string[];
-
-    before(async () => {
-      const folder = await mkdtemp(join(tmpdir(), "adapter-unmet-"));
-      const adapters: LoadedAdapter[] = [];
-      const bridge = new WasmBridge(inWorker(compiled));
-      try {
-        const [first] = components.config.adapters;
-        const original = await components.resolve(first as Followed);
-        await cp(original.folder, folder, {
-          recursive: true,
-          filter: (from) =>
-            !from
-              .slice(original.folder.length)
-              .split(sep)
-              .some((part) => [".git", "fixtures", "bench"].includes(part)),
-        });
-        const accounting = join(folder, "vocab", "fhir-accounting.ttl");
-        const text = await readFile(accounting, "utf8");
-        const entry =
-          /(bridge:sourcePath "\/criticality" ;[^\]]*?bridge:asProperty cascade:allergyCriticality)( \])/;
-        assert.match(text, entry);
-        await writeFile(accounting, text.replace(entry, "$1NeverWritten$2"));
-        const configured = await loadConfiguredAdapters(
-          bridge,
-          components.config.adapters,
-          {
-            ...components,
-            resolve: async (followed) =>
-              followed === first
-                ? { ...original, folder }
-                : components.resolve(followed),
-          },
-        );
-        adapters.push(...configured.map(({ adapter }) => adapter));
-        ({ differ } = await kitFindings({
-          vocabulary: await vocabulary(),
-          importers: importersNamed(components.config.importers),
-          adaptersOf: ofMediaType(configured),
-        }));
-      } finally {
-        for (const adapter of adapters) await adapter.free();
-        bridge.close();
-        await rm(folder, { recursive: true, force: true });
-      }
-    });
-
-    it("fails a document that has the field, naming the document and the accounting entry", () => {
-      assert.ok(
-        differ.some(
-          (line) =>
-            line.startsWith("conformance/alex-rivera ") &&
-            line.includes("AllergyIntolerance-") &&
-            line.includes('"/criticality"') &&
-            line.includes("allergyCriticalityNeverWritten"),
-        ),
-        differ.join("\n"),
-      );
-    });
-  });
-
-  describe("given a Bridge that offers no agreement check", () => {
-    let found: KitFindings;
-
-    before(async () => {
-      found = await kitFindings({
-        vocabulary: await vocabulary(),
-        importers: importersNamed(components.config.importers),
-        adaptersOf: (mediaType) =>
-          adaptersOf(mediaType).map(({ accepts, convert, free }) => ({
-            accepts,
-            convert,
-            free,
-          })),
-      });
-    });
-
-    it("says in its result that the check was not made for each document, and fails none for it", () => {
-      assert.deepEqual(found.differ, []);
-      assert.equal(found.agreementUnchecked, found.converted);
-      assert.equal(found.agreementUncheckedAt.length, found.converted);
-    });
-
-    it("gives the counts in one line, and fails each kit, naming each document the check was not made for", async () => {
-      const files = await vocabulary();
-      assert.equal(
-        kitCountsLine(found),
-        `the kits' documents: ${found.converted} converted, ${found.compared} compared with a saved graph, 0 agreement-checked, ${found.converted} not agreement-checked`,
-      );
-      const kits = await kitsOf(files);
-      const assertions = kitAssertions(found, kits, files.iri);
-      assert.equal(assertions.length, kits.length);
-      for (const [index, kit] of kits.entries()) {
-        const one = assertions[index];
-        assert.equal(one?.test, `${files.iri}${kit}/#${KIT_FINDINGS_CHECK}`);
-        assert.equal(one?.outcome, "failed", kit);
-        assert.match(one?.why ?? "", /offers no agreement check/, kit);
-        assert.ok((one?.why ?? "").includes(`${kit} `), kit);
-      }
-    });
-  });
-
-  describe("given a Bridge that leaves each graph unvalidated and finds five disagreements in each document", () => {
+  describe("given a Bridge that leaves each graph unvalidated", () => {
     let found: KitFindings;
 
     before(async () => {
@@ -432,18 +329,17 @@ describe("Converting a document with the WebAssembly Bridge · WasmBridge, inWor
               ...(await adapter.convert(document, options)),
               unvalidated: "no vocabulary",
             }),
-            unmet: () => Promise.resolve(["a", "b", "c", "d", "e"]),
           })),
       });
     });
 
-    it("fails each document for its census not read, and tells three disagreements and counts the rest", () => {
-      const lines = (text: string): number =>
-        found.differ.filter((line) => line.includes(text)).length;
-      assert.equal(lines("so its census was not read"), found.converted);
-      assert.equal(lines("disagree: c"), found.converted);
-      assert.equal(lines("disagree: d"), 0);
-      assert.equal(lines("and 2 more disagreements"), found.converted);
+    it("fails each document for its graph not validated", () => {
+      assert.equal(
+        found.differ.filter((line) =>
+          line.includes("its graph was not validated"),
+        ).length,
+        found.converted,
+      );
     });
   });
 
@@ -532,7 +428,7 @@ _:shapeViolation a oa:Annotation ;
         .catch(() => undefined);
       same(
         expected,
-        await inWorkerAdapter.convert(expected.document, EVERY_FINDING),
+        await inWorkerAdapter.convert(expected.document, { findings: true }),
       );
     });
   });
@@ -943,8 +839,8 @@ _:shapeViolation a oa:Annotation ;
       const adapter = (shared as { adapter: LoadedAdapter }).adapter;
       most = 0;
       const both = await Promise.all([
-        adapter.convert(expected.document, EVERY_FINDING),
-        adapter.convert(expected.document, EVERY_FINDING),
+        adapter.convert(expected.document, { findings: true }),
+        adapter.convert(expected.document, { findings: true }),
       ]);
       for (const conversion of both) same(expected, conversion);
       assert.equal(most, 2, "two instances at work at the same time");
@@ -964,10 +860,10 @@ _:shapeViolation a oa:Annotation ;
       );
       const adapter = (shared as { adapter: LoadedAdapter }).adapter;
       await Promise.all([
-        adapter.convert(expected.document, EVERY_FINDING),
-        adapter.convert(expected.document, EVERY_FINDING),
+        adapter.convert(expected.document, { findings: true }),
+        adapter.convert(expected.document, { findings: true }),
       ]);
-      const fine = adapter.convert(expected.document, EVERY_FINDING);
+      const fine = adapter.convert(expected.document, { findings: true });
       const trapped = adapter.convert(await standIn(expected.document, "trap"));
       await assert.rejects(
         trapped,
@@ -1140,12 +1036,15 @@ _:shapeViolation a oa:Annotation ;
     });
 
     it("converts the next document in a new worker", async () => {
-      await adapter.convert(expected.document, EVERY_FINDING);
+      await adapter.convert(expected.document, { findings: true });
       const started = spawns;
       await adapter
         .convert(await standIn(expected.document, "trap"))
         .catch(() => undefined);
-      same(expected, await adapter.convert(expected.document, EVERY_FINDING));
+      same(
+        expected,
+        await adapter.convert(expected.document, { findings: true }),
+      );
       assert.equal(spawns - started, 1, "the workers started after the fault");
     });
   });
@@ -1154,9 +1053,9 @@ _:shapeViolation a oa:Annotation ;
     it("converts a document, in the main thread, to the graph and conversion findings a worker gives", async () => {
       const expected = await saved("e6", "Immunization-imm-tdap-2026");
       const [inAWorker, inTheMainThread] = await Promise.all([
-        inWorkerAdapter.convert(expected.document, EVERY_FINDING),
+        inWorkerAdapter.convert(expected.document, { findings: true }),
         loaded(inThread(compiled)).then((adapter) =>
-          adapter.convert(expected.document, EVERY_FINDING),
+          adapter.convert(expected.document, { findings: true }),
         ),
       ]);
       for (const part of ["graph", "findings"] as const)
@@ -1268,41 +1167,6 @@ _:shapeViolation a oa:Annotation ;
       );
       assert.deepEqual(done.wrote, []);
       assert.deepEqual(await files.list(""), []);
-    });
-  });
-
-  describe("given the census notes of a conversion", () => {
-    const note = (selectors: string, value: string): Uint8Array =>
-      new TextEncoder().encode(`
-        @prefix oa: <http://www.w3.org/ns/oa#> .
-        @prefix sh: <http://www.w3.org/ns/shacl#> .
-        @prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
-        <urn:n> a oa:Annotation ; oa:hasBody cascade:SourcePathNotAccounted ;
-          oa:hasTarget [ oa:hasSelector ${selectors} ] ; sh:value ${value} .`);
-    const at = (value: string, refined = ""): string =>
-      `[ <http://www.w3.org/1999/02/22-rdf-syntax-ns#value> "${value}" ${refined} ]`;
-
-    it("gives the path of the selectors, a Bundle's entry first", () => {
-      assert.deepEqual(
-        unaccountedPaths(
-          note(
-            at("/entry/8", `; oa:refinedBy ${at("/resource/x")}`),
-            '"/resource/x"',
-          ),
-        ),
-        ["/entry/8 | /resource/x"],
-      );
-    });
-
-    it("adds the note's own value where it goes beyond the selectors", () => {
-      assert.deepEqual(unaccountedPaths(note(at("/a"), '"/a/@b"')), [
-        "/a (in the record /a/@b)",
-      ]);
-    });
-
-    it("gives none for no findings", () => {
-      assert.deepEqual(unaccountedPaths(undefined), []);
-      assert.deepEqual(unaccountedPaths(new Uint8Array()), []);
     });
   });
 

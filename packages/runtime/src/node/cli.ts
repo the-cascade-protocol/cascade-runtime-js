@@ -316,8 +316,8 @@ function adaptersLoader(
 }
 
 /**
- * One assertion for each kit: that each document its imports hand the Bridge converts, holds no field the adapter's
- * accounting does not name, agrees with that accounting, and, where the kit saves its graph, is converted to it.
+ * One assertion for each kit: that each document its imports hand the Bridge is accepted, draws no Violation, and, where
+ * the kit saves its graph, is converted to it.
  */
 async function kitFindingAssertions(
   files: FolderFiles,

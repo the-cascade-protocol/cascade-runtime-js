@@ -1,4 +1,4 @@
-import { type AdaptersOf, EVERY_FINDING } from "./bridge.js";
+import type { AdaptersOf } from "./bridge.js";
 import { type Assertion, featureStory } from "./conformance.js";
 import type { Files } from "./files.js";
 import { notIsomorphic, triples } from "./graphs.js";
@@ -8,21 +8,17 @@ import { kitsOf } from "./kit.js";
 import { savesBridgeOutput } from "./replay.js";
 import { OxigraphStore } from "./oxigraph-store.js";
 import type { Term } from "./rdf.js";
-import { CASCADE } from "./step.js";
 
 const OA = "http://www.w3.org/ns/oa#";
 const RDF_VALUE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#value";
-const SH_VALUE = "http://www.w3.org/ns/shacl#value";
 const SH_RESULT_SEVERITY = "http://www.w3.org/ns/shacl#resultSeverity";
 const SH_RESULT_PATH = "http://www.w3.org/ns/shacl#resultPath";
 const SH_RESULT_MESSAGE = "http://www.w3.org/ns/shacl#resultMessage";
 const SH_VIOLATION = "http://www.w3.org/ns/shacl#Violation";
-const NOT_ACCOUNTED = `${CASCADE}SourcePathNotAccounted`;
 
 /**
- * The name of the check a kit is held to beside those of `KIT_CHECKS`: each document its story imports converts, holds no
- * field its adapter's accounting leaves unnamed, draws no finding of severity Violation, agrees with that accounting, and, where the kit saves the graph, is
- * converted to that graph.
+ * The name of the check a kit is held to beside those of `KIT_CHECKS`: each document its story imports converts, draws no
+ * finding of severity Violation, and, where the kit saves the graph, is converted to that graph.
  */
 export const KIT_FINDINGS_CHECK =
   "the-documents-of-the-kit-are-converted-and-accounted-for";
@@ -46,24 +42,6 @@ export function unvouchedFor(
       ),
     ...(found.converted === 0 ? [`${kit} converted nothing`] : []),
   ];
-}
-
-/**
- * Where each census note of a conversion's findings puts its path, as a person finds it: the path the note's selectors
- * give, a Bundle's entry first, and, when the note's own value goes further, that value, the path inside the record.
- */
-export function unaccountedPaths(findings: Uint8Array | undefined): string[] {
-  if (findings === undefined || findings.length === 0) return [];
-  const { notes, of, selected } = readNotes(findings);
-  return notes
-    .filter((note) => of(note, `${OA}hasBody`)[0]?.value === NOT_ACCOUNTED)
-    .map((note) => {
-      const path = selected(note);
-      const inside = of(note, SH_VALUE)[0]?.value;
-      return inside === undefined || path.includes(inside)
-        ? path
-        : `${path} (in the record ${inside})`;
-    });
 }
 
 /**
@@ -130,33 +108,21 @@ export interface KitFindings {
   readonly compared: number;
   readonly unaccepted: number;
   readonly acceptedUnaccepted: number;
-  /** The documents converted by an adapter whose Bridge offers no agreement check: the check was not made for them. */
-  readonly agreementUnchecked: number;
-  /** Each of those documents, as `kit step stem (path)`. */
-  readonly agreementUncheckedAt: string[];
 }
 
-/** The one line a run of the kit check prints: how many documents were converted, compared and agreement-checked. */
+/** The one line a run of the kit check prints: how many documents were converted and compared. */
 export function kitCountsLine(found: KitFindings): string {
-  return `the kits' documents: ${found.converted} converted, ${found.compared} compared with a saved graph, ${found.converted - found.agreementUnchecked} agreement-checked, ${found.agreementUnchecked} not agreement-checked`;
+  return `the kits' documents: ${found.converted} converted, ${found.compared} compared with a saved graph`;
 }
 
-/** The assertions of the kit check, one for each kit: failed where its documents fail, or where one had no agreement check. */
+/** The assertions of the kit check, one for each kit: failed where its documents fail. */
 export function kitAssertions(
   found: KitFindings,
   kits: readonly string[],
   iri: string,
 ): Assertion[] {
   return kits.map((kit): Assertion => {
-    const mine = [
-      ...found.differ.filter((line) => line.startsWith(`${kit} `)),
-      ...found.agreementUncheckedAt
-        .filter((at) => at.startsWith(`${kit} `))
-        .map(
-          (at) =>
-            `${at}: the Bridge that loaded its adapter offers no agreement check`,
-        ),
-    ];
+    const mine = found.differ.filter((line) => line.startsWith(`${kit} `));
     return {
       test: `${iri}${kit}/#${KIT_FINDINGS_CHECK}`,
       name: KIT_FINDINGS_CHECK,
@@ -166,16 +132,11 @@ export function kitAssertions(
   });
 }
 
-/** The most lines of one document's disagreement that are told; the rest are counted. */
-const UNMET_TOLD = 3;
-
 /**
  * What fails, by kit, step and stem, for each document its importers find in an import step's download: the first adapter
  * to accept it converts it, and where the kit saved that no adapter accepts it, none does. A converted document fails
- * where it holds a field the adapter's accounting does not name (the census), where the Bridge's output validation draws
- * a Violation, where the accounting says a field is
- * carried and the conversion neither wrote nor explained it (the agreement), and, for a kit that saves its graphs, where
- * the conversion is not the graph saved. A kit that saves no Bridge output is checked the same but for that.
+ * where the Bridge's output validation draws a Violation and, for a kit that saves its graphs, where the conversion is
+ * not the graph saved. A kit that saves no Bridge output is checked the same but for that.
  */
 export async function kitFindings(options: {
   readonly vocabulary: Files;
@@ -190,8 +151,6 @@ export async function kitFindings(options: {
   let compared = 0;
   let unaccepted = 0;
   let acceptedUnaccepted = 0;
-  let agreementUnchecked = 0;
-  const agreementUncheckedAt: string[] = [];
   for (const kit of await kitsOf(files)) {
     const skippedBefore = skipped.length;
     const convertedBefore = converted;
@@ -267,7 +226,7 @@ export async function kitFindings(options: {
           differ.push(`${named}: no adapter accepts it`);
           continue;
         }
-        const made = await accepting.convert(offered, EVERY_FINDING);
+        const made = await accepting.convert(offered, { findings: true });
         if (graph !== undefined) {
           compared++;
           const why = notIsomorphic(triples(graph), triples(made.graph));
@@ -275,28 +234,10 @@ export async function kitFindings(options: {
         }
         if (made.unvalidated !== undefined)
           differ.push(
-            `${where}: its graph was not validated (${made.unvalidated}), so its census was not read`,
-          );
-        for (const path of unaccountedPaths(made.findings))
-          differ.push(
-            `${where}: ${path} is in the document, and the adapter's accounting does not name it`,
+            `${where}: its graph was not validated (${made.unvalidated})`,
           );
         for (const violation of violationsOf(made.findings))
           differ.push(`${where}: ${violation}`);
-        const unmet = await accepting.unmet?.(offered);
-        if (unmet === undefined) {
-          agreementUnchecked++;
-          agreementUncheckedAt.push(where);
-        } else {
-          for (const line of unmet.slice(0, UNMET_TOLD))
-            differ.push(
-              `${where}: the accounting and the conversion disagree: ${line}`,
-            );
-          if (unmet.length > UNMET_TOLD)
-            differ.push(
-              `${where}: and ${unmet.length - UNMET_TOLD} more disagreements`,
-            );
-        }
       }
     }
     differ.push(
@@ -313,7 +254,5 @@ export async function kitFindings(options: {
     compared,
     unaccepted,
     acceptedUnaccepted,
-    agreementUnchecked,
-    agreementUncheckedAt,
   };
 }

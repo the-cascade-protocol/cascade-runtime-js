@@ -107,7 +107,7 @@ export class SavedOutputBridge implements Bridge {
         `the story saves no Bridge output for ${document.iri}`,
       );
     }
-    if (options?.findings || options?.census)
+    if (options?.findings)
       throw new BridgeError("bridge", "the saved output holds no findings");
     return { graph };
   }

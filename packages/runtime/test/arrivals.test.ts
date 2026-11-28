@@ -499,7 +499,7 @@ async function importedOnce(run: () => Promise<Replayed>): Promise<Imported> {
  */
 describe("Turning an adapter's arrivals into revisions · CorePod.import(), reachedIn()", () => {
   describe("given an adapter that says what its convert was asked for", () => {
-    it("asks the Bridge for the graph alone: neither the conversion findings nor the census", async () => {
+    it("asks the Bridge for the graph alone, not the conversion findings", async () => {
       const asked: (ConvertOptions | undefined)[] = [];
       await importWith({
         accepts: () => Promise.resolve(true),
@@ -511,7 +511,6 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       });
       assert.equal(asked.length, 1);
       assert.equal(asked[0]?.findings, undefined);
-      assert.equal(asked[0]?.census, undefined);
     });
   });
 
