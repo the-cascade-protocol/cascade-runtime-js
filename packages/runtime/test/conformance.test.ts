@@ -581,6 +581,25 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
         assert.match(why ?? "", /kind creation/, name);
     });
   });
+
+  describe("given a kit that saves no final view", () => {
+    it("passes the check that each final view equals its saved one, there being none to compare", async () => {
+      const assertions = await inMemory(
+        {
+          "conformance/lone/scripted-input/people.ttl": `<urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53> <http://xmlns.com/foaf/0.1/name> "Ben" ;
+       <http://www.w3.org/ns/pim/space#storage> <https://pod.example/> .`,
+          "conformance/lone/lone.feature": `Feature: Lone
+  Background: Ben's story
+    Given a new pod for Ben on 2026-02-01 at 08:00
+`,
+        },
+        { creation: PERFORMERS.creation },
+        true,
+      );
+      const check = assertions.find(({ name }) => name === KIT_CHECKS.views);
+      assert.equal(check?.outcome, "passed", check?.why);
+    });
+  });
 });
 
 /**
