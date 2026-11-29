@@ -18,7 +18,7 @@ export const bridgeTermsSection: Section<PagesContext> = {
   title: "The Bridge's terms",
   want: "conformance",
   about:
-    "the test types, verdicts, gap terms and the list of carried fields an adapter and an engine are judged by, each with the shapes that use it.",
+    "the test types, gap terms and the list of carried fields an adapter and an engine are judged by, each with the shapes that use it.",
   source: "cascade-bridge-spec's vocab/bridge.ttl and shapes/",
   async build(ctx) {
     const { files } = await ctx.bridgeSpec();
@@ -40,7 +40,7 @@ export const bridgeTermsSection: Section<PagesContext> = {
         href: BRIDGE_TERMS_PAGE,
         label: "Look up a Bridge term",
         about:
-          "how a case is judged: the test types, verdicts, gap terms and the list of carried fields of the Bridge's own namespace, and the shapes that use them",
+          "how a case is judged: the test types, gap terms and the list of carried fields of the Bridge's own namespace, and the shapes that use them",
       },
     ];
   },

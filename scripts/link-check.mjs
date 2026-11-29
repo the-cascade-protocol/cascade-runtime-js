@@ -478,22 +478,6 @@ const EXPLORER_PAGE = /^adapters\/[^/]+\/(?:index\.html)?$/;
  */
 const PERF_PAGE = /^perf\/detail\/(?:index\.html)?$/;
 
-/** The files an explorer's page reads when a reader opens a place (`nodes/<n>.html`): parts of the explorer, not pages of the hub. */
-const EXPLORER_PART = /^adapters\/[^/]+\/nodes\/[^/]+\.html$/;
-
-/** Where a page's links are written from: its `base`, for a fragment that is read into another page and also opened alone. */
-const baseOf = (html, url) => {
-  const tag = /<base\s[^>]*>/i.exec(html)?.[0];
-  const written = tag && /\shref=(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-  try {
-    return written
-      ? new URL(unescaped(written[1] ?? written[2]), url).href
-      : url;
-  } catch {
-    return url;
-  }
-};
-
 const linksToFrontPage = (base) => (written) => {
   try {
     const target = new URL(written, base);
@@ -528,22 +512,20 @@ async function scan(url) {
   const links = isHtml
     ? linksOf(found.text)
     : linksOfText(found.text, url.endsWith(".md"));
-  const from = isHtml ? baseOf(found.text, url) : url;
   if (
     isHtml &&
     !isFrontPage(url) &&
     !EXPLORER_PAGE.test(where) &&
     !PERF_PAGE.test(where) &&
-    !EXPLORER_PART.test(where) &&
-    !links.some(linksToFrontPage(from))
+    !links.some(linksToFrontPage(url))
   )
     fail(where, "", "links no way back to the front page");
   await Promise.all(
     links.map(async (written) => {
-      await checkLink(written, from, where);
+      await checkLink(written, url, where);
       if (settings.crawl) {
         try {
-          const target = new URL(written, from);
+          const target = new URL(written, url);
           target.hash = "";
           if (
             insideSite(target.href) &&
