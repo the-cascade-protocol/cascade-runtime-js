@@ -157,7 +157,10 @@ function begun(story: StorySide, step: Step): void {
   story.time.begin(step.when);
 }
 
-/** `adapters` as they are, each conversion's graph also written to `kept` under the stem of the document, in `at`. */
+/**
+ * `adapters` as they are, the graph of each conversion of a document the adapter accepts also written to `kept` under the
+ * stem of the document, in `at`.
+ */
 function recording(
   adapters: AdaptersOf,
   kept: Files,
@@ -170,6 +173,7 @@ function recording(
       free: () => adapter.free(),
       convert: async (document, options) => {
         const conversion = await adapter.convert(document, options);
+        if (conversion.detected === false) return conversion;
         const stem = stems.get(document.iri);
         if (stem === undefined)
           throw new Error(
