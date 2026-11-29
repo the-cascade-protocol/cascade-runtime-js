@@ -96,11 +96,8 @@ pull request's body for a `Depends-On:` line naming a starter kit pull request. 
 A change to `.github/workflows/check.yml` sets none of them: run `gh workflow run check.yml --ref <branch>`, which runs every
 job, to see what the change does to the jobs it moves. `live links` asks the deployed site, and runs nightly and by hand only.
 
-- **`lint and types`**: the type check, the lint and formatting, and that the website's chrome is copied as it is
-  (`node scripts/sync-chrome.mjs --check`). It takes about two minutes and no test job waits for it (only `compatibility` does), so a mistake of
-  these kinds shows red while the long jobs run. The chrome check passes, with a warning on the run, whenever the
-  website's preview cannot be read, which today is always (it answers with a Cloudflare Access sign-in page); it
-  catches a stale copy only where the website can be read.
+- **`lint and types`**: the type check, the lint and formatting. It takes about two minutes and no test job waits for it (only `compatibility` does), so a mistake of
+  these kinds shows red while the long jobs run.
 - **`tests and conformance`**: the suite, run once: the test files each package's `test/spec.json` lists as
   `randomOrder` in a random order (a test that needs another to run first fails here; the seed is in the log), then the
   others as written. On a nightly run, or one started by hand, it also runs the conformance command over the vocabulary and the adapters, on the

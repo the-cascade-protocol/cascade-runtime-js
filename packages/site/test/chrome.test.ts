@@ -347,30 +347,11 @@ describe("Every hub page carries the website's header, footer and tokens", () =>
     });
   });
 
-  describe("with the website's chrome copied into the hub", () => {
-    const copy = () => {
-      const text = readFileSync(
-        join(ROOT, "packages", "site", "src", "chrome.css"),
-        "utf8",
-      );
-      const header = text.slice(0, text.indexOf("\n"));
-      assert.match(
-        header,
-        /^\/\* https:\/\/\S+\/css\/chrome\.css, copied \d{4}-\d{2}-\d{2} \*\/$/,
-      );
-      return text.slice(text.indexOf("\n") + 1);
-    };
-
-    it("gives the copy's text for `:root`, and the hub's own additions after it", () => {
-      assert.equal(websiteChrome(":root"), copy());
-      assert.ok(chromeStyles(":root").startsWith(copy()));
-      assert.ok(chromeStyles(":root").includes(".sx-find-wrap {"));
-    });
-
+  describe("with the chrome styles scoped to a page's wrapper", () => {
     it("puts every token under the scope and none under `:root` when scoped", () => {
-      const tokens = [...copy().matchAll(/^\s+(--[a-z0-9-]+):/gm)].map(
-        (match) => match[1],
-      );
+      const tokens = [
+        ...websiteChrome(":root").matchAll(/^\s+(--[a-z0-9-]+):/gm),
+      ].map((match) => match[1]);
       assert.ok(tokens.length >= 13);
       for (const sheet of [
         chromeStyles(".sx-scope"),
@@ -384,36 +365,6 @@ describe("Every hub page carries the website's header, footer and tokens", () =>
         for (const token of tokens) assert.ok(declared.includes(`${token}:`));
         assert.match(sheet, /@media \(max-width: 760px\) \{\s*\.sx-scope \{/);
       }
-    });
-  });
-
-  describe("with a website that cannot be read by scripts/sync-chrome.mjs --check", () => {
-    const check = (env: Record<string, string>) =>
-      spawnSync(
-        process.execPath,
-        [
-          "scripts/sync-chrome.mjs",
-          "--check",
-          "--from",
-          "http://127.0.0.1:9/css/chrome.css",
-        ],
-        {
-          cwd: ROOT,
-          encoding: "utf8",
-          env: { ...process.env, GITHUB_ACTIONS: "", ...env },
-        },
-      );
-
-    it("exits 0 and says so as a workflow warning on a GitHub Actions run", () => {
-      const run = check({ GITHUB_ACTIONS: "true" });
-      assert.equal(run.status, 0, run.stderr);
-      assert.match(run.stdout + run.stderr, /^::warning::sync-chrome: /m);
-    });
-
-    it("exits 0 with no workflow warning anywhere else", () => {
-      const run = check({});
-      assert.equal(run.status, 0, run.stderr);
-      assert.ok(!(run.stdout + run.stderr).includes("::warning::"));
     });
   });
 
