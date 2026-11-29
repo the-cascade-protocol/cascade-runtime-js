@@ -25,8 +25,7 @@ it; it resolves the vocabulary as `cascade-runtime.json` says.
 - **Fewer, better, faster tests.** One test per behaviour, on the smallest input
   that shows it; before adding one, change the test that already shows the
   behaviour. No combinatorial padding. Build a pod or a dataset once and share
-  it. `npm test` runs in seconds; the one run of the conformance command, every
-  example of the feature files, is its slower check.
+  it.
 - **Bad input is a refusal, never a plain `Error` that escapes.** A step given
   input the rules refuse throws `Refusal`, from `packages/runtime/src/step.ts`:
   it writes nothing, the replay records why and goes on. Any other error stops
@@ -45,9 +44,4 @@ it; it resolves the vocabulary as `cascade-runtime.json` says.
 
 ## Conventions
 
-- Dependencies are pinned exactly.
-- `npm test` transpiles without checking types; run `npm run typecheck` before
-  a push.
-- Conventional commits: `feat(runtime): ...`, `fix(resolver): ...`; why a change
-  was made goes in its message, never in the file.
 - No comment that restates a name, a type or another file.
