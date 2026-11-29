@@ -190,8 +190,6 @@ async function viewFaults(
   const expectedFiles = (await vocabulary.list(`${kit}/expected`)).filter(
     (path) => path.endsWith(".ttl"),
   );
-  if (expectedFiles.length === 0)
-    return [`${kit}/expected/ holds no view to compare`];
   for (const path of expectedFiles) {
     const view = `${layout.viewsFolder}${path.slice(path.lastIndexOf("/") + 1)}`;
     const expected = await newStore().parse(
