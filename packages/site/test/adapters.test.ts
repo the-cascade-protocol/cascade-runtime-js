@@ -123,7 +123,6 @@ const EXPLORER = new Map<string, Uint8Array>([
     ),
   ],
   ["explorer.json", encoder.encode("{}")],
-  ["cases/0.json", encoder.encode("{}")],
 ]);
 
 async function vocabulary(
@@ -191,7 +190,6 @@ describe("The hub publishes each adapter's explorer as it is · adaptersSection"
         new TextDecoder().decode(EXPLORER.get("index.html")),
       );
       assert.ok(read.has("adapters/fhir-r4/explorer.json"));
-      assert.ok(read.has("adapters/fhir-r4/cases/0.json"));
     });
   });
 
