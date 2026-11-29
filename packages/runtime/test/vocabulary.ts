@@ -5,7 +5,14 @@ import { Layout } from "../src/layout.js";
 import type { Story } from "../src/story.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { FolderFiles } from "../src/node/folder-files.js";
-import { type Replayed, replay, type ReplayOptions } from "../src/replay.js";
+import {
+  importing,
+  PERFORMERS,
+  type Replayed,
+  replay,
+  type ReplayOptions,
+} from "../src/replay.js";
+import { adaptersOfCheckouts } from "../src/node/story-pod.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { readConfig, resolveVocabulary } from "../src/node/runtime.js";
 import { runtimeIri } from "../src/config.js";
@@ -157,9 +164,19 @@ export async function replayed(
       ? {}
       : { importers: options.importers }),
     ...(options.build === undefined ? {} : { build: options.build }),
-    ...(options.performers === undefined
-      ? {}
-      : { performers: options.performers }),
+    performers: converting(options.performers ?? PERFORMERS),
   });
   return { ...done, folder };
+}
+
+/**
+ * `performers`, but that an import whose performer is the replay's own converts each download its step's folder saves
+ * no Bridge output for, with the adapters the checkouts name.
+ */
+export function converting(
+  performers: NonNullable<ReplayOptions["performers"]>,
+): NonNullable<ReplayOptions["performers"]> {
+  return performers.import === PERFORMERS.import
+    ? { ...performers, import: importing(adaptersOfCheckouts) }
+    : performers;
 }

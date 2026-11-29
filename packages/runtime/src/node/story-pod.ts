@@ -26,7 +26,7 @@ let checkedOut: Promise<AdaptersOf> | undefined;
  * The adapters `cascade-runtime.json` names, from the checkouts this runtime runs in, loaded once for the process: the
  * Bridge's workers do not keep it alive.
  */
-function adaptersOfCheckouts(): Promise<AdaptersOf> {
+export function adaptersOfCheckouts(): Promise<AdaptersOf> {
   if (checkedOut !== undefined) return checkedOut;
   const loading = (async () => {
     const components = await checkouts(
@@ -54,8 +54,8 @@ function adaptersOfCheckouts(): Promise<AdaptersOf> {
  * The steps of a feature file of the vocabulary replayed into the pod through the step named, all of them when none
  * is: its background's, a kit's story, or those of the example named. The files the build writes are rebuilt under
  * the runtime's lens after every step. Given `tables`, the pod is given those instead of the story's own, and the
- * story's `reference` and `open` steps, which name the story's own versions, are left out. An import step whose story
- * saves no Bridge output is converted by the `adapters` given, or else by those the checkouts name, loaded when a step
+ * story's `reference` and `open` steps, which name the story's own versions, are left out. An import step whose folder
+ * under `bridge/` saves no Bridge output is converted by the `adapters` given, or else by those the checkouts name, loaded when a step
  * first needs them.
  */
 export async function featurePod(

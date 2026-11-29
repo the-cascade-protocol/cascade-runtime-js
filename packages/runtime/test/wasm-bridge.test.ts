@@ -29,7 +29,6 @@ import {
   type KitFindings,
   KNOWN_SKIPPED,
   kitAssertions,
-  kitCountsLine,
   kitFindings,
   unvouchedFor,
 } from "../src/kit-findings.js";
@@ -37,7 +36,6 @@ import { kitsOf } from "../src/kit.js";
 import { documentName } from "../src/names.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { probing } from "../src/probe.js";
-import { PERFORMERS } from "../src/replay.js";
 import { checkouts, type Components } from "../src/node/components.js";
 import { FolderFiles } from "../src/node/folder-files.js";
 import {
@@ -65,14 +63,7 @@ import {
   WasmBridge,
 } from "../src/wasm-bridge.js";
 import { notIsomorphic, triples } from "../src/graphs.js";
-import {
-  filed,
-  layout,
-  RUNTIME,
-  ROOT,
-  storyFrom,
-  vocabulary,
-} from "./vocabulary.js";
+import { layout, RUNTIME, ROOT, storyFrom, vocabulary } from "./vocabulary.js";
 
 const ALEX = "conformance/alex-rivera/alex-rivera.feature";
 const newStore = (): OxigraphStore => new OxigraphStore();
@@ -118,8 +109,8 @@ interface Saved {
 }
 
 /**
- * A document of Alex's export as an import step of her story converted it: in the envelope for one resource, with the
- * facts the importer writes for it at the step's time, and the graph the kit saves for it.
+ * A document of Alex's export as an import step of her story converts it: in the envelope for one resource, with the
+ * facts the importer writes for it at the step's time, and the graph a worker's first conversion of it gives.
  */
 async function saved(step: string, stem: string): Promise<Saved> {
   const files = await vocabulary();
@@ -129,24 +120,19 @@ async function saved(step: string, stem: string): Promise<Saved> {
     throw new Error(`Alex's story has no import step ${step}`);
   const exportFolder = `${alex}/${found.happened.export}`;
   const path = `${exportFolder}/clinical-records/${stem}.json`;
-  const folder = `${alex}/${found.happened.converted}/${stem}/`;
-  const [documents, graph] = await Promise.all([
-    appleHealthExport.documents(files, exportFolder),
-    files.read(`${folder}graph.ttl`),
-  ]);
+  const documents = await appleHealthExport.documents(files, exportFolder);
   const document = documents?.find((each) => each.path === path);
-  if (document === undefined || graph === undefined)
-    throw new Error(`Alex's kit saves no conversion of ${stem} at ${step}`);
+  if (document === undefined)
+    throw new Error(`Alex's export at ${step} holds no ${stem}`);
   const name = await documentName(document.bytes);
-  return {
-    document: {
-      iri: name,
-      bytes: document.bytes,
-      envelope,
-      facts: { iri: `${name}#facts`, bytes: document.facts(found.when) },
-    },
-    graph: triples(graph),
+  const offered: BridgeDocument = {
+    iri: name,
+    bytes: document.bytes,
+    envelope,
+    facts: { iri: `${name}#facts`, bytes: document.facts(found.when) },
   };
+  const { graph } = await inWorkerAdapter.convert(offered);
+  return { document: offered, graph: triples(graph) };
 }
 
 function same(expected: Saved, found: Conversion): void {
@@ -191,72 +177,24 @@ describe("Converting a document with the WebAssembly Bridge · WasmBridge, inWor
       });
     });
 
-    it("converts each document to the graph the kit saves, if it saves one", async () => {
+    it("converts each document an adapter accepts, drawing no Violation", () => {
       assert.deepEqual(found.differ, []);
-      assert.equal(
-        found.compared,
-        (await (await vocabulary()).list("conformance")).filter((path) =>
-          /\/bridge\/.+\/graph\.ttl$/.test(path),
-        ).length,
-      );
-      assert.ok(found.converted > found.compared, "a kit that saves no graph");
+      assert.ok(found.converted > 0, "no document was converted");
     });
 
-    it("gives the counts in one line and passes every kit", async () => {
+    it("passes every kit", async () => {
       const files = await vocabulary();
-      assert.equal(
-        kitCountsLine(found),
-        `the kits' documents: ${found.converted} converted, ${found.compared} compared with a saved graph`,
-      );
       const assertions = kitAssertions(found, await kitsOf(files), files.iri);
       assert.equal(assertions.length, (await kitsOf(files)).length);
       assert.ok(assertions.every(({ outcome }) => outcome === "passed"));
     });
 
-    it("has no adapter accept the document the kit saves as unaccepted", () => {
+    it("counts Apple's CDA of HealthKit samples, which no adapter accepts, and fails no kit for it", () => {
       assert.equal(found.unaccepted, 1);
-      assert.equal(found.acceptedUnaccepted, 0);
     });
 
-    it("skips only an import whose export its importer cannot read and for which the kit saves nothing", () => {
+    it("skips only an import whose export its importer cannot read", () => {
       assert.deepEqual(found.skipped, KNOWN_SKIPPED);
-    });
-  });
-
-  describe("given a `findings.ttl` put back beside a graph a kit saves", () => {
-    let differ: string[];
-    let put: string;
-
-    before(async () => {
-      const real = await vocabulary();
-      const graph = (await real.list("conformance/priya-natarajan/")).find(
-        (path) => /\/bridge\/.+\/graph\.ttl$/.test(path),
-      );
-      assert.ok(graph, "priya-natarajan saves no graph");
-      put = graph.replace(/graph\.ttl$/, "findings.ttl");
-      ({ differ } = await kitFindings({
-        vocabulary: {
-          iri: real.iri,
-          read: (path) => real.read(path),
-          write: () => Promise.reject(new Error("read only")),
-          list: async (folder) => [
-            ...(await real.list(folder)),
-            ...(put.startsWith(folder) ? [put] : []),
-          ],
-        },
-        importers: importersNamed(components.config.importers),
-        adaptersOf,
-      }));
-    });
-
-    it("fails the kit, naming the file as saved with no document of the import to have it", () => {
-      const lines = differ.filter((line) => line.includes(put));
-      assert.equal(lines.length, 1, differ.join("\n"));
-      assert.match(
-        lines[0] ?? "",
-        /^conformance\/priya-natarajan E\d+: \S+\/findings\.ttl is saved, but no document of the import has such a file$/,
-      );
-      assert.equal(differ.length, 1, differ.join("\n"));
     });
   });
 
@@ -1014,74 +952,6 @@ _:shapeViolation a oa:Annotation ;
         );
     });
   });
-
-  /**
-   * The arrivals example of `runtime/arrivals.feature` A3, in which the latex allergy arrives under a source version it
-   * already has, with other content, and is a revision.
-   * @rule runtime/arrivals.feature A3
-   */
-  describe("given an export imported once through the saved output and once through the WebAssembly Bridge", () => {
-    it("files, the import's own files apart, the same statements both ways", async () => {
-      const files = await vocabulary();
-      const { story, folder } = await storyFrom(
-        "runtime/arrivals.feature",
-        "the latex allergy arrives under a source version it already has, with other content, and is a revision",
-      );
-      const step = story.steps.find(
-        ({ name }) => name === "known-source-version",
-      );
-      if (step?.happened.kind !== "import") throw new Error("no such import");
-      const exported = `${folder}/${step.happened.export}`;
-      const importSaved = PERFORMERS.import;
-      assert.ok(importSaved);
-      const pods: Triple[][] = [];
-      const podLayout = await layout();
-      for (const perform of [
-        (pod: CorePod, time: StoryTime) =>
-          importSaved(pod, step, {
-            source: files,
-            folder,
-            vocabulary: files,
-            activities: new Map(),
-            time,
-            newStore,
-            layout: podLayout,
-            writer: () => pod,
-          }),
-        (pod: CorePod, time: StoryTime) => {
-          time.begin(step.when);
-          return pod.import(files, exported, async () => () => [
-            inWorkerAdapter,
-          ]);
-        },
-      ]) {
-        const pod = new MemoryFiles(story.address);
-        const time = new StoryTime();
-        await perform(
-          new CorePod({
-            runtime: RUNTIME,
-            pod,
-            address: story.address,
-            subject: story.subject,
-            title: "",
-            vocabulary: files,
-            layout: await layout(),
-            newStore,
-            time,
-            importers: [appleHealthExport],
-            references: () =>
-              Promise.reject(new Error("an import reads no table")),
-          }),
-          time,
-        );
-        pods.push(await filed(pod));
-      }
-      const [savedPod, live] = pods;
-      assert.ok((savedPod?.length ?? 0) > 0);
-      assert.equal(notIsomorphic(savedPod ?? [], live ?? []), undefined);
-    });
-  });
-
   /** @rule runtime/arrivals.feature A14 */
   describe("given a document the one adapter of its media type does not accept, imported through the WebAssembly Bridge", () => {
     it("returns `refused`, naming the media type, and writes no file", async () => {

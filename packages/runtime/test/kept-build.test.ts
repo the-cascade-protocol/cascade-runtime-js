@@ -37,7 +37,13 @@ import {
   type Store,
   Union,
 } from "../src/store.js";
-import { layout, replayed, RUNTIME, vocabulary } from "./vocabulary.js";
+import {
+  converting,
+  layout,
+  replayed,
+  RUNTIME,
+  vocabulary,
+} from "./vocabulary.js";
 
 const SYNC_RUN =
   "after both writers imported one export, the sync's run takes only the entry the other writer made";
@@ -251,7 +257,7 @@ describe("Keeping one build of a pod across steps · CorePodOptions.build, CoreP
         importers: [appleHealthExport],
         build: { lens: "everyday", derive },
         performers: Object.fromEntries(
-          Object.entries(PERFORMERS).map(([kind, perform]) => [
+          Object.entries(converting(PERFORMERS)).map(([kind, perform]) => [
             kind,
             async (pod: CorePod, step, context) => {
               const performed = await perform(pod, step, context);
@@ -1289,7 +1295,7 @@ describe("Keeping one build of a pod across steps · CorePodOptions.build, CoreP
           verify: true,
         },
         performers: Object.fromEntries(
-          Object.entries(PERFORMERS).map(([kind, perform]) => [
+          Object.entries(converting(PERFORMERS)).map(([kind, perform]) => [
             kind,
             async (pod: CorePod, step, context) => {
               const { result, seen } = await probing(() =>

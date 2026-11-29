@@ -168,7 +168,7 @@ export interface Ingredient {
 
 export interface BuiltFrom {
   readonly ingredients: readonly Ingredient[];
-  /** What the runtime is configured with that the build itself did not run, such as the adapters a kit's saved output stands in for. */
+  /** What the runtime is configured with that the build itself did not run, such as the adapters that convert a kit's downloads. */
   readonly configured: readonly Ingredient[];
   readonly at: string;
 }
