@@ -589,7 +589,7 @@ jobs:
               cat pr/where.md
               echo
             fi
-            echo "What each row means: [the glossary](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/perf-glossary.md). Every main build over time: [where the time goes, over time](${hub}/perf/), and [every measurement as its own small chart](${hub}/perf/detail/)."
+            echo "What each row means: [the glossary](https://github.com/${GITHUB_REPOSITORY}/tree/main/packages/cascade-runtime/test/perf-glossary). Every main build over time: [where the time goes, over time](${hub}/perf/), and [every measurement as its own small chart](${hub}/perf/detail/)."
             echo
             echo "[Run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
           } > comment.md

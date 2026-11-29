@@ -852,7 +852,7 @@ describe("The stacked performance page · perf-stacked.mjs", () => {
     });
 
     it("says source entries or pod records wherever it gives a count, never a bare number of records, on the page and in the glossary", async () => {
-      const { pages } = await script<Stacked>("perf-stacked.mjs");
+      const { pages, readGlossary } = await script<Stacked>("perf-stacked.mjs");
       const data = await mkdtemp(join(tmpdir(), "perf-stacked-data-"));
       const out = await mkdtemp(join(tmpdir(), "perf-stacked-out-"));
       scratch.push(data, out);
@@ -867,10 +867,7 @@ describe("The stacked performance page · perf-stacked.mjs", () => {
       const page = (await readFile(join(out, "index.html"), "utf8"))
         .replace(/<[^>]*>/g, " ")
         .replace(/\s+/g, " ");
-      const glossary = await readFile(
-        new URL("../../../../docs/perf-glossary.md", import.meta.url),
-        "utf8",
-      );
+      const glossary = JSON.stringify(readGlossary());
       const bare = /\b\d[\d,]* records\b/g;
       assert.match(page, /647 source entries/, "the chart's size is said");
       assert.deepEqual(page.match(bare) ?? [], [], "on the page");

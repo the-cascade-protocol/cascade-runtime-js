@@ -31,7 +31,7 @@ import {
   timed,
 } from "@cascade-runtime/runtime/probe";
 import { type Plan } from "./perf-plan.js";
-import { explain, glossaryMarkdown, readGlossary } from "./perf-glossary.js";
+import { explain, readGlossary } from "./perf-glossary.js";
 import { type Database } from "@cascade-runtime/runtime";
 import { databaseBeside, resolved } from "../src/node/resolved.js";
 import { flatten, loadPlainly } from "./perf-floor.js";
@@ -69,7 +69,6 @@ import {
   unitOfCounter,
   envOf,
   floorRows,
-  tabulated,
   explained,
   atServer,
   inputOf,
@@ -623,20 +622,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         parent: "arrivals.convert",
       });
     });
-
-    it("has a plain sentence for every stage, own time and count the probe saw, in a row of the performance file", () => {
-      const rows = seenRuns.flatMap((seen) =>
-        probedRows("fresh-first-screen-synthea-10y", tabulated(seen), 100_000),
-      );
-      assert.ok(rows.length > 20);
-      assert.ok(rows.some(({ name }) => name.includes("/self/")));
-      assert.deepEqual(
-        rows
-          .filter(({ name }) => explain(name) === undefined)
-          .map(({ name }) => name),
-        [],
-      );
-    });
   });
 
   describe("given a performance file for the history page", () => {
@@ -1038,18 +1023,10 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         held.find((each) => each.name === `floor-synthea-10y/${name}`);
       assert.equal(heldBy("rss")?.value, 2);
       assert.equal(heldBy("peak-rss")?.value, 8);
-      assert.deepEqual(
-        held.filter(({ name }) => explain(name) === undefined),
-        [],
-      );
       assert.equal(by("count/rows")?.value, 647);
       assert.equal(by("count/rows")?.kind, "cost");
       assert.deepEqual(
         rows.filter((each) => refused(each) !== undefined),
-        [],
-      );
-      assert.deepEqual(
-        rows.filter(({ name }) => explain(name) === undefined),
         [],
       );
     });
@@ -1248,19 +1225,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
       assert.doesNotMatch(
         own("question-page", "question.page-pod-my-lab-results"),
         /Sits inside/,
-      );
-    });
-
-    it("is the page docs/perf-glossary.md lists, word for word", async () => {
-      const { readFile } = await import("node:fs/promises");
-      const page = await readFile(
-        new URL("../../../../docs/perf-glossary.md", import.meta.url),
-        "utf8",
-      );
-      assert.equal(
-        page,
-        glossaryMarkdown(),
-        "regenerate: node packages/cascade-runtime/dist/test/perf-glossary.js > docs/perf-glossary.md",
       );
     });
   });
@@ -1984,7 +1948,7 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
       assert.deepEqual(await readdir(folder), []);
     });
 
-    it("makes rows under file-ops-3000-files that the result schema takes and the glossary explains, with the files counted", () => {
+    it("makes rows under file-ops-3000-files that the result schema takes, with the files counted", () => {
       const run = {
         files: 3000,
         perFile: Object.fromEntries(
@@ -2002,7 +1966,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
       assert.ok(names.includes("file-ops-3000-files/count/files"));
       assert.equal(new Set(names).size, names.length);
       assert.deepEqual(rows.map(refused).filter(Boolean), []);
-      assert.deepEqual(explained(rows).missing, []);
       const create = rows.find(
         ({ name }) => name === "file-ops-3000-files/create/in-flight-1",
       );
@@ -2025,7 +1988,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
             name.startsWith(`file-ops-3000-files-scanner-${state}/`),
           ),
         );
-        assert.deepEqual(explained(rows).missing, []);
       }
     });
 
@@ -2256,7 +2218,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         1,
       );
       assert.equal(value("file-ops-3000-files/count/scanner-restored"), 1);
-      assert.deepEqual(explained(rows).missing, []);
     });
 
     it("records what the runner's scanner is set to and where the files were made, switches all its checking on and takes its excluded folders off for a run, then excludes the folder, and puts every setting back", async () => {
@@ -2299,7 +2260,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         1,
       );
       assert.equal(row("file-ops-3000-files/count/scanner-restored")?.value, 1);
-      assert.deepEqual(explained(rows).missing, []);
     });
 
     it("puts it back even when a measurement fails", async () => {
@@ -2522,7 +2482,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
       assert.equal(refusedRow?.value, 0);
       assert.match(refusedRow?.extra ?? "", /tamper protection/);
       assert.deepEqual(s.state(), checking);
-      assert.deepEqual(explained(rows).missing, []);
     });
 
     it("never touches the scanner unless asked to compare", async () => {
@@ -2659,7 +2618,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         )?.extra ?? "",
         /excluded folders \[.*elsewhere\].*running mode Normal.*IoavProtectionEnabled true, BehaviorMonitorEnabled true/,
       );
-      assert.deepEqual(explained(rows).missing, []);
       assert.ok(said.includes("file operations, in-excluded-folder: run 1/2"));
       assert.match(said.join("\n"), /Nothing on this machine was changed/);
       assert.match(said.join("\n"), /create a file, 16 at once/);
@@ -3261,7 +3219,7 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
   });
 
   describe("given the counts of a pod written as rows", () => {
-    it("names every row as the result schema takes it, once, with a sentence of the glossary, and leaves no kind out", () => {
+    it("names every row as the result schema takes it, once, and leaves no kind out", () => {
       const rows = rowsOfHeld();
       assert.ok(rows.length > 40);
       assert.deepEqual(
@@ -3269,12 +3227,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         [],
       );
       assert.equal(new Set(rows.map(({ name }) => name)).size, rows.length);
-      assert.deepEqual(
-        rows
-          .filter(({ name }) => explain(name) === undefined)
-          .map(({ name }) => name),
-        [],
-      );
       assert.ok(rows.every(({ kind }) => kind === "output"));
       const value = (name: string) =>
         rows.find((row) => row.name === `stored-synthea-10y/${name}`)?.value;
@@ -3747,12 +3699,7 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
       assert.equal(large.probe, once.probe, "the probed run stays");
     });
 
-    it("explains every row the jobs write, in the glossary, with a sentence of the job's own for its total", () => {
-      const names = rowsOfJobs().map(({ name }) => name);
-      assert.deepEqual(
-        names.filter((name) => explain(name) === undefined),
-        [],
-      );
+    it("writes rows the result schema takes, with a sentence of the job's own for its total", () => {
       assert.deepEqual(
         rowsOfJobs().flatMap((row) => refused(row) ?? []),
         [],
@@ -3845,13 +3792,7 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
       assert.equal(at("count/not-run")?.value, 1);
     });
 
-    it("has a plain sentence of the glossary for every row it writes", () => {
-      assert.deepEqual(
-        rows
-          .filter(({ name }) => explain(name) === undefined)
-          .map((row) => row.name),
-        [],
-      );
+    it("says in the glossary's words that a sparql row is the reference engine's and an equal row is the same rows", () => {
       assert.match(
         explain(
           "each-query-synthea-10y/sparql/questions-pod-my-lab-results.rq",

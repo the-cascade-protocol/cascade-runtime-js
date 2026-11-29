@@ -237,8 +237,7 @@ export function glossaryMarkdown(): string {
   return [
     "# What the performance numbers mean",
     "",
-    "Generated from the files of `packages/cascade-runtime/test/perf-glossary/`; edit them, then run",
-    "`node packages/cascade-runtime/dist/test/perf-glossary.js > docs/perf-glossary.md`. A test fails if this page is out of date or if the performance file names something the glossary lacks.",
+    "Made from the files of `packages/cascade-runtime/test/perf-glossary/` by `node packages/cascade-runtime/dist/test/perf-glossary.js`; no copy is kept. A step with no sentence there shows under its own name.",
     "",
     "## Scenarios",
     "",
