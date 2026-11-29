@@ -38,11 +38,8 @@ npm test
 
 `npm test` transpiles without checking types, so run `npm run typecheck` before you push. `npm run format` fixes what the
 formatting check in `npm run lint` finds. The suite runs in seconds. While you work, pass node's own test flags through
-it, for example `npm test -- --test-name-pattern="<words from a test name>"`. The suite runs at most 3 test files at once
-(one fewer than your processors if that is less) and fails a test or hook that takes longer than 300 seconds, naming it;
-`CASCADE_TEST_CONCURRENCY` and `CASCADE_TEST_TIMEOUT` (milliseconds) change either. It does not pass `--test-force-exit`,
-which ended the run before the JUnit reporter had the last events and left describes unclosed in the report; a test that
-hangs on an open handle is ended by the timeout, and a hung job by its `timeout-minutes`.
+it, for example `npm test -- --test-name-pattern="<words from a test name>"`. Do not pass `--test-force-exit`: it ends the run before the JUnit reporter has the last events
+and leaves describes unclosed in the report.
 
 The runtime reads the vocabulary and the adapters from the repositories [`cascade-runtime.json`](cascade-runtime.json) names; CI checks them out beside this repository.
 
@@ -90,33 +87,9 @@ pull request's body for a `Depends-On:` line naming a starter kit pull request. 
 A change to `.github/workflows/check.yml` sets none of them: run `gh workflow run check.yml --ref <branch>`, which runs every
 job, to see what the change does to the jobs it moves. `live links` asks the deployed site, and runs nightly and by hand only.
 
-- **`lint and types`**: the type check, the lint and formatting. It takes about two minutes and no test job waits for it (only `compatibility` does), so a mistake of
-  these kinds shows red while the long jobs run.
-- **`tests and conformance`**: the suite, run once: the test files each package's `test/spec.json` lists as
-  `randomOrder` in a random order (a test that needs another to run first fails here; the seed is in the log), then the
-  others as written. On a nightly run, or one started by hand, it also runs the conformance command over the vocabulary and the adapters, on the
-  WebAssembly build; on a pull request that is the next job's, which runs it once, on the native build, and the cases
-  that assert on its report. Name a test to read as behaviour: its top-level `describe` is a heading of the tests page, in the order
-  the page's files and lines write them, and nothing checks the grammar of a name. A package's `test/spec.json` holds only
-  its `about` line, its `build` list and its `randomOrder` files.
-- **`conformance (native)`**: Oxigraph's native build, built here, the production engine. On a pull request it runs the
-  conformance command once, on that build, posts its table on the pull request and checks the report it wrote; on a push to
-  main and the nightly run it runs the command on each build and checks that every example and check has the same
-  outcome on both. It runs beside `tests and conformance`, so a pull request waits for the longer of the two.
-- **`tests (native)`**: the suite on the native build. It runs on a push to main and nightly, not on a pull request,
-  where the suite runs once, in `tests and conformance`, on the WebAssembly build. A test that fails only on the native
-  build is found after the merge, and a red main is the next fix.
-- **`docs site`**: builds the package and the pages, and runs the browser tests in Chromium. After the merge, and on a
-  pull request that touches the site's sources.
-- **`starter-kit (...)`**: after the merge, and on a pull request that names a starter kit pull request: four jobs (`suites`, `browser`, `app`, and `app, chat,mcp`) in which this pull request's
-  package, packed, is run under the [starter kit](https://github.com/the-cascade-protocol/cascade-starter-kit)'s tests, so a change
-  that breaks the app a person starts from is seen before it merges.
-- **`ready-to-merge`**: holds a pull request until every pull request it depends on can merge (see "A change that spans
-  two repositories").
-
-Other jobs run too: `package` packs the package on every pull request; after the merge `starter (<system>)` makes an app on
-each system the package supports, `package-install (<system>)` and `database (<system>)` install it and open a sealed
-database, and `external links` checks the links of the built pages.
+Name a test to read as behaviour: its top-level `describe` is a heading of the tests page, in the order the page's files
+and lines write them, and nothing checks the grammar of a name. A package's `test/spec.json` holds only its `about` line,
+its `build` list and its `randomOrder` files.
 
 ## Working on this repository
 
@@ -145,33 +118,6 @@ question on the site says how to ask it yourself:
 npm run ask -- <name> "<question>"            # one question's rows, under the runtime's lens
 npm run graphdb -- <name> <GraphDB's URL>     # a repository <name>, holding the pod and its questions
 ```
-
-### Which version of each component a run uses
-
-Nothing pins a version, as
-[cascade-bridge-spec's `compatibility.md`](https://github.com/the-cascade-protocol/cascade-bridge-spec/blob/main/compatibility.md)
-says. `cascade-runtime.json` names the vocabulary and the adapters by
-repository, and names the importers and the lens. For each, first match wins:
-
-1. a sibling checkout, in the folder beside this one named as the repository,
-   as it is on disk; the run prints its commit and how many files it has
-   uncommitted;
-2. a folder handed in with `--folder`, as the compatibility tooling does;
-3. otherwise the head of its default branch as it is when the run starts,
-   fetched into `build/cache/`; the run prints the branch and the commit.
-
-A worktree looks for each sibling beside itself first, then beside the checkout
-it was made from. An adapter is given the files its description lists, and the
-vocabulary repository its `bridge:cascadeVocabularyRepository` names, resolved
-the same way.
-
-The Bridge is a `build-<commit>` release of cascade-bridge-rs: a sibling or `--folder` checkout's `package/dist` only when
-it was built from that checkout as it is, else the release of the commit it is at; with no checkout, the commit is picked
-as `compatibility.md` picks a counterpart, and locally the newest with a release. It is downloaded into `build/cache/` and
-checked against its digest, and the run says which it used and why. Each component is named, as `runtime/rules.md` N8
-says, by its tree at its commit, so an EARL report names the same entries on every machine. CI runs the compatibility
-check on every pull request and nightly, never on a push to `main`; a push to `main` builds the pages from every default
-branch and deploys them.
 
 ## Commits and pull requests
 

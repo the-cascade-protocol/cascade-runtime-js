@@ -36,12 +36,6 @@ it; it resolves the vocabulary as `cascade-runtime.json` says.
   never skipped: a step the runtime cannot yet perform fails its examples,
   naming the step's kind.
 
-- **A change the starter must follow lands as a pair.** The runtime PR's body
-  carries `Depends-On: https://github.com/the-cascade-protocol/cascade-starter-kit/pull/<n>`, so `starter-kit` in
-  `check.yml` runs that PR's head on this PR's tarball. The merge gate merges a PR
-  only once every PR it names has merged (cascade-bridge-spec `compatibility.md`), so
-  the starter's PR merges first, and passes against the runtime on main until then.
-
 ## Conventions
 
 - No comment that restates a name, a type or another file.
