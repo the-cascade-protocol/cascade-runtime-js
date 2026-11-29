@@ -874,6 +874,52 @@ async function recordInputs(
     : `its inputs give ${computed}, not ${name}`;
 }
 
+/**
+ * The view's entries are the table's, each with exactly its members; with `whole` false, the view's entries that hold a
+ * record the table names are the table's, and an entry of other records is no fault.
+ */
+const entriesHeld =
+  (whole: boolean) =>
+  ([view]: readonly unknown[], stated: StatedStep): Check => {
+    const rows = table(stated, ["members"]);
+    return async (reading) => {
+      const expected: string[] = [];
+      const named = new Set<string>();
+      for (const row of rows) {
+        const members = await records(reading, row.members ?? "");
+        members.forEach((member) => named.add(member));
+        expected.push(
+          members
+            .map((member) => reading.words.shown(member))
+            .sort()
+            .join(", "),
+        );
+      }
+      const entries = new Map<string, string[]>();
+      for (const [entry, member] of await selected(
+        reading.store,
+        `SELECT ?entry ?member WHERE { GRAPH <${viewGraph(reading, view)}> { ?entry <${ENTRY_MEMBER}> ?member } }`,
+      ))
+        entries.set(entry ?? "", [
+          ...(entries.get(entry ?? "") ?? []),
+          member ?? "",
+        ]);
+      return compared(
+        expected,
+        [...entries.values()]
+          .filter(
+            (members) => whole || members.some((member) => named.has(member)),
+          )
+          .map((members) =>
+            members
+              .map((member) => reading.words.shown(member))
+              .sort()
+              .join(", "),
+          ),
+      );
+    };
+  };
+
 /** The entry holding the record shows the table's fields; with `only`, nothing else but its members. */
 const entryShows =
   (only: boolean) =>
@@ -1731,43 +1777,8 @@ const DEFINITIONS: Definition[] = [
         },
     ),
   ),
-  then("the {view} view holds these entries:", ([view], stated) => {
-    const rows = table(stated, ["members"]);
-    return async (reading) => {
-      const expected: string[] = [];
-      const held = new Set<string>();
-      for (const row of rows) {
-        const members = await records(reading, row.members ?? "");
-        members.forEach((member) => held.add(member));
-        expected.push(
-          members
-            .map((member) => reading.words.shown(member))
-            .sort()
-            .join(", "),
-        );
-      }
-      const entries = new Map<string, string[]>();
-      for (const [entry, member] of await selected(
-        reading.store,
-        `SELECT ?entry ?member WHERE { GRAPH <${viewGraph(reading, view)}> { ?entry <${ENTRY_MEMBER}> ?member } }`,
-      ))
-        entries.set(entry ?? "", [
-          ...(entries.get(entry ?? "") ?? []),
-          member ?? "",
-        ]);
-      return compared(
-        expected,
-        [...entries.values()]
-          .filter((members) => members.some((member) => held.has(member)))
-          .map((members) =>
-            members
-              .map((member) => reading.words.shown(member))
-              .sort()
-              .join(", "),
-          ),
-      );
-    };
-  }),
+  then("the {view} view holds these entries:", entriesHeld(true)),
+  then("the {view} view holds at least these entries:", entriesHeld(false)),
   then(
     "the {view} view has no entry",
     ([view]) =>

@@ -620,9 +620,12 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
 
   /**
    * The vocabulary's own story of Cleo's two latex allergies, whose allergies view holds two entries, read under
-   * `the allergies view holds these entries:` with the table `rows` give.
+   * `the allergies view holds <how> entries:` with the table `rows` give.
    */
-  const entriesHeld = async (rows: readonly string[]): Promise<Outcome> => {
+  const entriesHeld = async (
+    how: "these" | "at least these",
+    rows: readonly string[],
+  ): Promise<Outcome> => {
     const feature = "runtime/phrase-probe.feature";
     const files = overlaid(await vocabulary(), {
       [feature]: `Feature: Probe
@@ -633,7 +636,7 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
       And Cleo enters "second-entry" on 2026-03-04 at 08:00
       And Cleo files the judgment "not-about-r" on 2026-03-04 at 09:00
       When Cleo files the judgment "retract-not-about-r" on 2026-03-04 at 11:00
-      Then the allergies view holds these entries:
+      Then the allergies view holds ${how} entries:
         | members |
 ${rows.map((row) => `        | ${row} |`).join("\n")}
 `,
@@ -655,19 +658,33 @@ ${rows.map((row) => `        | ${row} |`).join("\n")}
 
   describe("given an allergies view of two entries", () => {
     it("passes `the allergies view holds these entries:` for a table of both", async () => {
-      const { outcome, why } = await entriesHeld([
+      const { outcome, why } = await entriesHeld("these", [
         'allergy RxNorm 8591 "Latex gloves"',
         'allergy RxNorm 8591 "Latex"',
       ]);
       assert.equal(outcome, "passed", why);
     });
 
-    it("fails `the allergies view holds these entries:` for a table of one, naming the entry it did not state", async () => {
-      const { outcome, why } = await entriesHeld([
+    it("fails `the allergies view holds these entries:` for a table of one, reporting the entry it did not state", async () => {
+      const { outcome, why } = await entriesHeld("these", [
         'allergy RxNorm 8591 "Latex gloves"',
       ]);
       assert.equal(outcome, "failed");
-      assert.match(why ?? "", /Latex/);
+      assert.match(why ?? "", /^unexpected: /m);
+    });
+
+    it("passes `the allergies view holds at least these entries:` for a table of one", async () => {
+      const { outcome, why } = await entriesHeld("at least these", [
+        'allergy RxNorm 8591 "Latex gloves"',
+      ]);
+      assert.equal(outcome, "passed", why);
+    });
+
+    it("fails `the allergies view holds at least these entries:` for an entry of the table the view does not hold", async () => {
+      const { outcome } = await entriesHeld("at least these", [
+        'allergy RxNorm 8591 "Latex gloves", allergy RxNorm 8591 "Latex"',
+      ]);
+      assert.equal(outcome, "failed");
     });
   });
 });
