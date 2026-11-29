@@ -80,25 +80,18 @@ describe("Writing doc comments into a report · scripts/junit-reporter.mjs", () 
         rmSync(folder, { recursive: true, force: true });
     });
 
-    it("writes a describe's doc comment as its description, its lines joined", () => {
+    it("writes a describe's doc comment as its description, its lines joined, each `@rule` tag as a rule of its describe, and a test's doc comment as the case's description, markup kept as text", () => {
       const { described } = byName.get("keeps them") ?? {};
       assert.equal(
         described?.[0]?.description,
         "Imports an export. It keeps the records.",
       );
       assert.equal(described?.[1]?.description, "When nobody claimed it.");
-    });
-
-    it("writes each `@rule` tag as a rule of its describe", () => {
-      const { described } = byName.get("keeps them") ?? {};
       assert.deepEqual(described?.[0]?.rules, [
         "pod-import R19",
         "pod-import R20",
       ]);
       assert.deepEqual(described?.[1]?.rules, []);
-    });
-
-    it("writes a test's doc comment as the case's description, markup kept as text", () => {
       assert.equal(
         byName.get("keeps them")?.description,
         "Nothing is dropped & <nothing> is lost.",

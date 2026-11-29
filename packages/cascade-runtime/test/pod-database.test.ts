@@ -43,8 +43,10 @@ import {
   resolved,
 } from "../src/node/resolved.js";
 import { openPodWith, type Parts } from "../src/pod.js";
-import { profileOf, syntheticPulls } from "./import-bench.js";
+import { profileOf, syntheticPull, syntheticPulls } from "./import-bench.js";
+import { databaseKept, openedAt } from "./perf-job.js";
 import { FIRST_SCREEN, THEN } from "./perf-scenarios/fresh-first-screen.js";
+import { PAGES } from "./perf-scenarios/question-page.js";
 
 const DATABASE = "pod.db";
 /** What a sealed pod keeps beside it under names that say only what kind of file each is, as its build and answers. */
@@ -912,6 +914,28 @@ describe("Keeping a pod's database beside it · openPod(), pod.close()", () => {
     });
   });
 
+  describe("given a plain pod and a sealed one, each imported into and closed", () => {
+    it("finds the database a sealed pod keeps under its keyed name, which a look for pod.db finds nothing of", async () => {
+      for (const [name, encrypted] of [
+        ["plain", false],
+        ["sealed", true],
+      ] as const) {
+        const at = join(pods, `database-kept-${name}`, "pod");
+        const pod = await openedAt(at, encrypted);
+        await pod.import(syntheticPull(20), { claimProfiles: claiming });
+        await pod.close();
+        assert.equal(await databaseKept(at, encrypted), true, name);
+      }
+      assert.equal(
+        await databaseBeside(
+          join(pods, "database-kept-sealed", "pod"),
+        ).exists(),
+        false,
+        "the plain name is not where a sealed pod keeps it",
+      );
+    });
+  });
+
   describe("given a sealed pod", () => {
     const at = () => join(pods, "sealed");
     /** The files kept beside the sealed pod once it is closed, by their paths there. */
@@ -1745,6 +1769,30 @@ describe("Answering a pod's questions from its database, a page at a time · pod
       }
       assert.ok(opened() > 0);
       assert.equal(closed(), opened(), "a connection to pod.db is left open");
+    });
+  });
+
+  describe("given a small pull imported and a question and a page of one asked, with the probe on", () => {
+    let spans: string[];
+
+    before(async () => {
+      ({ spans } = await session(join(pods, "spans"), async (pod) => {
+        await pod.import(syntheticPull(20), { claimProfiles: claiming });
+        await pod.ask(FIRST_SCREEN[8] as string);
+        await pod.askPage(PAGES[0] as string, { size: 5 });
+      }));
+    });
+
+    it("records the Bridge's own stages as bridge.* spans", () => {
+      assert.ok(
+        spans.some((name) => name.startsWith("bridge.stage:")),
+        spans.join(", "),
+      );
+    });
+
+    it("records each named question and each page of one as a span", () => {
+      assert.ok(spans.includes(`question:${FIRST_SCREEN[8]}`));
+      assert.ok(spans.includes(`question.page:${PAGES[0]}`));
     });
   });
 });

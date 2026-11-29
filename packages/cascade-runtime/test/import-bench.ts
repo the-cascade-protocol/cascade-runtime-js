@@ -400,7 +400,7 @@ export interface Measured {
 }
 
 /** A close of a pod on disk, timed. */
-export interface Closed {
+interface Closed {
   readonly name: string;
   readonly ms: number;
   readonly spans: Measured["spans"];

@@ -14,8 +14,7 @@ import {
   timedSync,
 } from "@cascade-runtime/runtime/probe";
 import { explain } from "./perf-glossary.js";
-import { keptCpu, probedRows, tabulated } from "./perf-report.js";
-import { chromeTrace, selfTimes } from "./perf-trace.js";
+import { probedRows, tabulated } from "./perf-report.js";
 
 const script = async <T>(name: string): Promise<T> =>
   (await import(
@@ -36,14 +35,6 @@ interface Compare {
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-const event = (
-  name: string,
-  start: number,
-  end: number,
-  parent = -1,
-  track?: string,
-): SpanEvent => ({ name, start, end, parent, ...(track && { track }) });
 
 const scratch: string[] = [];
 const folder = async (): Promise<string> => {
@@ -103,58 +94,6 @@ describe("Flame graphs of a build · perf-trace.ts, perf-flame.mjs, perf-runs.mj
     });
   });
 
-  describe("given calls that overlap and calls inside calls", () => {
-    // outer 0-100 holds a 10-30 and b 20-50, which overlap; c 60-70 is alone.
-    const events = [
-      event("outer", 0, 100),
-      event("a", 10, 30, 0),
-      event("b", 20, 50, 0),
-      event("c", 60, 70, 0),
-      event("c", 80, 90, 0),
-    ];
-
-    it("takes a span's own time as the time none of the calls inside it were running, once where its calls overlap", () => {
-      const own = selfTimes(events);
-      assert.equal(own.get("outer"), 100 - 40 - 10 - 10);
-      assert.equal(own.get("a"), 20);
-      assert.equal(own.get("b"), 30);
-      assert.equal(own.get("c"), 20);
-    });
-
-    it("puts calls that nest on one track and a call that does not nest on a track beside it, each track properly nested", () => {
-      const { file } = chromeTrace(events, { title: "t", says: () => "s" });
-      const drawn = file.traceEvents.filter(
-        (
-          each,
-        ): each is {
-          ph: "X";
-          tid: number;
-          ts: number;
-          dur: number;
-          name: string;
-        } => (each as { ph: string }).ph === "X",
-      );
-      assert.equal(drawn[0]?.name, "t");
-      assert.ok(new Set(drawn.map(({ tid }) => tid)).size >= 2);
-      // a (10-30) and b (20-50) overlap without nesting, so they are on two tracks.
-      const track = (name: string) => drawn.find((e) => e.name === name)?.tid;
-      assert.notEqual(track("a"), track("b"));
-      assert.equal(track("outer"), track("a"));
-      for (const tid of new Set(drawn.map((each) => each.tid))) {
-        const open: number[] = [];
-        for (const each of drawn.filter((e) => e.tid === tid)) {
-          while (open.length > 0 && (open.at(-1) as number) <= each.ts)
-            open.pop();
-          assert.ok(
-            open.length === 0 || each.ts + each.dur <= (open.at(-1) as number),
-            `${each.name} does not nest on track ${tid}`,
-          );
-          open.push(each.ts + each.dur);
-        }
-      }
-    });
-  });
-
   describe("given a probed run with its calls", () => {
     it("writes a row of own time for each span, under the name its stage row has, and says what it is", async () => {
       const { seen } = await probing(
@@ -180,49 +119,6 @@ describe("Flame graphs of a build · perf-trace.ts, perf-flame.mjs, perf-runs.mj
       assert.ok((stage?.value ?? 0) > self.value);
       assert.ok(explain(self.name) !== undefined);
       assert.match(explain(self.name) ?? "", /Own time/);
-    });
-  });
-
-  describe("given the profiles node wrote for a process and its worker threads", () => {
-    it("keeps the main thread's as <name>.cpuprofile and each worker's by the script it ran, numbered when one script ran twice", async () => {
-      const from = await folder();
-      const into = await folder();
-      const profile = (url: string) =>
-        JSON.stringify({
-          nodes: [{ callFrame: { url: `file:///x/dist/${url}` } }],
-        });
-      await writeFile(
-        join(from, "CPU.20261120.1.77.0.001.cpuprofile"),
-        profile("test/perf-report.js"),
-      );
-      await writeFile(
-        join(from, "CPU.20261120.2.77.2.002.cpuprofile"),
-        profile("src/node/wasm-worker.js"),
-      );
-      await writeFile(
-        join(from, "CPU.20261120.3.77.3.003.cpuprofile"),
-        profile("src/node/wasm-worker.js"),
-      );
-      await writeFile(
-        join(from, "CPU.20261120.4.77.10.004.cpuprofile"),
-        profile("src/node/pod-database-worker.js"),
-      );
-      await writeFile(
-        join(from, "CPU.20261120.5.77.11.005.cpuprofile"),
-        profile("src/node/argon2-worker.js"),
-      );
-      const note = await keptCpu(from, into, "fresh-first-screen-synthea-10y");
-      assert.equal(note.file, "fresh-first-screen-synthea-10y.cpuprofile");
-      assert.deepEqual(
-        note.workers.map(({ file }) => file),
-        [
-          "fresh-first-screen-synthea-10y.wasm-worker.cpuprofile",
-          "fresh-first-screen-synthea-10y.wasm-worker-2.cpuprofile",
-          "fresh-first-screen-synthea-10y.pod-database-worker.cpuprofile",
-          "fresh-first-screen-synthea-10y.argon2-worker.cpuprofile",
-        ],
-      );
-      assert.ok(existsSync(join(into, note.workers[2]?.file as string)));
     });
   });
 

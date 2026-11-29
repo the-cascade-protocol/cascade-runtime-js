@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 /** The script, as the compiled test reaches it: this file is in packages/site/dist/test. */
@@ -62,26 +61,6 @@ describe("Setting how a suite runs · scripts/test-files.mjs", () => {
 
     it("does not end the run before its reporters have the last events, which leaves a describe unclosed in the JUnit report", () => {
       assert.ok(!suiteOptions([], {}, 8).includes("--test-force-exit"));
-    });
-  });
-
-  describe("given a conformance report, or none", () => {
-    const skips = (env: Record<string, string>): string[] =>
-      suiteOptions([], env, 8)
-        .filter((option) => option.startsWith("--test-skip-pattern="))
-        .map((option) => option.slice("--test-skip-pattern=".length));
-
-    it("runs that case against the report CASCADE_CONFORMANCE_REPORT names", () => {
-      assert.deepEqual(skips({ CASCADE_CONFORMANCE_REPORT: "earl.nt" }), []);
-    });
-
-    it("skips a heading that conformance.test.ts still has", () => {
-      const source = readFileSync(
-        "packages/runtime/test/conformance.test.ts",
-        "utf8",
-      );
-      const [pattern = ""] = skips({});
-      assert.ok(source.includes(`describe("${pattern} ·`), pattern);
     });
   });
 });

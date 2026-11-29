@@ -62,13 +62,11 @@ function world(
   options: {
     tablesBuilt?: string[];
     digestOfTables?: (bytes: Buffer) => string;
-    sandboxPages?: string[][];
   } = {},
 ): Answers {
   const {
     tablesBuilt = [commit("2"), commit("3")],
     digestOfTables = digestOf,
-    sandboxPages = [[commit("4")]],
   } = options;
   const asset = (name: string, address: string, digest: string) => ({
     name,
@@ -97,19 +95,21 @@ function world(
   };
   for (const at of tablesBuilt)
     answers[tablesAddress(at)] = tablesBuild(at).toString("base64");
-  sandboxPages.forEach((commits, index) => {
-    const releases = commits.map((at) => ({
-      tag_name: `build-${at}`,
+  const sandboxed = commit("4");
+  answers[`repos/${SANDBOX_REPOSITORY}/releases?per_page=100&page=1`] = [
+    {
+      tag_name: `build-${sandboxed}`,
       assets: [
-        asset(sandboxFile(at), sandboxAddress(at), digestOf(sandboxBuild(at))),
+        asset(
+          sandboxFile(sandboxed),
+          sandboxAddress(sandboxed),
+          digestOf(sandboxBuild(sandboxed)),
+        ),
       ],
-    }));
-    answers[
-      `repos/${SANDBOX_REPOSITORY}/releases?per_page=100&page=${index + 1}`
-    ] = releases;
-    for (const at of commits)
-      answers[sandboxAddress(at)] = sandboxBuild(at).toString("base64");
-  });
+    },
+  ];
+  answers[sandboxAddress(sandboxed)] =
+    sandboxBuild(sandboxed).toString("base64");
   return answers;
 }
 

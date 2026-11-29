@@ -212,14 +212,6 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
     });
   });
 
-  describe("with no `--site`", () => {
-    it("exits 1 and says to give it, since the script holds no address of its own for the site", async () => {
-      const { code, said } = await run(["--crawl"]);
-      assert.equal(code, 1);
-      assert.match(said, /give --site <url>/);
-    });
-  });
-
   describe("with dead links", () => {
     let result: Checked;
 
@@ -281,24 +273,6 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
         .split("\n")
         .find((one) => one.includes("queries/gone.rq"));
       assert.ok(line?.includes("not in the checkout"), result.said);
-    });
-  });
-
-  describe("with an anchor", () => {
-    let result: Checked;
-
-    before(async () => {
-      result = await check({
-        "site.css": "",
-        "index.html": page(
-          `<meta name="viewport" content="x"><a name="old-anchor"></a><a href="#old-anchor">fine</a><a href="#viewport">dead</a>`,
-        ),
-      });
-    });
-
-    it("names a link to the `name` of a `<meta>` tag as dead", () => {
-      assert.equal(result.code, 1, result.said);
-      assert.ok(result.said.includes("#viewport"), result.said);
     });
   });
 

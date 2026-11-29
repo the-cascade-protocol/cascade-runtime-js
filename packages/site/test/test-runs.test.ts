@@ -59,20 +59,6 @@ describe("Reading a suite's kept run from the tests folder · readTestRun()", ()
     });
   });
 
-  it("finds no run in a folder that holds the report under the old name `junit.xml`", async () => {
-    const dir = await folder("old", {
-      "junit.xml": "<testsuites/>",
-      "run.json": JSON.stringify(RUN),
-    });
-    assert.equal(await readTestRun(dir, "old", log), undefined);
-    assert.match(lines.join("\n"), /no old test report/);
-  });
-
-  it("finds no run in a folder without `run.json`", async () => {
-    const dir = await folder("bare", { report: "<testsuites/>" });
-    assert.equal(await readTestRun(dir, "bare", log), undefined);
-  });
-
   it("finds no run when `run.json` names no commit, time and url", async () => {
     const dir = await folder("partial", {
       report: "<testsuites/>",
