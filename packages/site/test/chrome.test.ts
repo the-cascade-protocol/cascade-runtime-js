@@ -70,7 +70,9 @@ const chromeOf = (html: string) =>
   html.slice(html.indexOf("<footer"));
 
 const hrefs = (html: string) =>
-  [...html.matchAll(/<a\b[^>]*\shref="([^"]*)"/g)].map(([, href]) => href ?? "");
+  [...html.matchAll(/<a\b[^>]*\shref="([^"]*)"/g)].map(
+    ([, href]) => href ?? "",
+  );
 
 describe("Every hub page carries the website's header, footer and tokens", () => {
   describe("given the pages of a pod's site", () => {
