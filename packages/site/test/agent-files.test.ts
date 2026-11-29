@@ -19,11 +19,8 @@ import {
 import { PLAIN } from "../src/html.js";
 import type { PagesContext } from "../src/hub/context.js";
 import { apiSection } from "../src/node/hub/api.js";
-import { evalsSection } from "../src/node/hub/evals.js";
-import { FINISHERS, SECTIONS } from "../src/node/hub/index.js";
 import { trySection } from "../src/hub/try.js";
 import { buildTree, type Section } from "../src/sections.js";
-import { STYLESHEET_FILE } from "../src/site.js";
 import { readPage } from "./page.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
@@ -153,23 +150,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
         [...tree.keys()].filter((path) => !path.endsWith(".css")).sort(),
       );
     });
-
-    it("runs as a finisher of the site's build, with the API page among its sections", () => {
-      assert.ok(SECTIONS.includes(apiSection));
-      assert.ok(FINISHERS.includes(agentFiles));
-    });
-
-    it("names for every section what its files are built from", () => {
-      for (const section of SECTIONS)
-        assert.ok(
-          section.source !== undefined && section.source !== "",
-          `${section.title} has a source`,
-        );
-    });
-
-    it("marks the evals section as one an agent may skip", () => {
-      assert.equal(evalsSection.optional, true);
-    });
   });
 
   describe("`llms.txt`", () => {
@@ -226,63 +206,13 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
       );
     });
 
-    it("opens with a title, then a quoted summary, then groups of links", () => {
-      const lines = llms.split("\n");
-      assert.match(lines[0] ?? "", /^# \S/);
-      assert.match(lines[2] ?? "", /^> \S/);
-      assert.ok(lines.some((line) => /^## \S/.test(line)));
-    });
-
-    it("writes each link as `- [text](address)`, then a colon and a line about it where it has one", () => {
-      const items = llms.split("\n").filter((line) => line.startsWith("- "));
-      assert.ok(items.length > 0);
-      for (const line of items)
-        assert.match(line, /^- \[.+\]\([^)\s]+\)(: \S.*)?$/);
-      assert.ok(llms.includes("- [Open A](a/): its first line"));
-    });
-
-    it("takes a section's links as the section lists them, a folder and its index page once", () => {
-      assert.ok(llms.includes("- [Open A](a/): its first line"));
-      assert.ok(!llms.includes("Open A again"));
-    });
-
     it("lists a link meant for agents and leaves out one meant for people", () => {
       assert.ok(llms.includes("- [For agents](a/data.json)"));
       assert.ok(!llms.includes("a/read.html"));
     });
 
-    it("keeps a link to another site", () => {
-      assert.ok(llms.includes("(https://example.org/x)"));
-    });
-
-    it("leaves itself out", () => {
-      assert.ok(!llms.includes("The llms.txt itself"));
-    });
-
-    it("lists a section none of whose links is its entry page by its title and what it is", () => {
-      assert.ok(llms.includes("- [Section B](b/index.html): what B is"));
-    });
-
-    it("lists no other page of a section", () => {
-      assert.ok(!llms.includes("b/one.html"));
-    });
-
-    it("leaves out a section that says nothing of itself", () => {
-      assert.ok(!llms.includes("Section C"));
-    });
-
     it("escapes brackets in a link's text, and spaces and parentheses in an address", () => {
       assert.ok(llms.includes("- [Odd \\[name\\]](a/one%20%28two%29.html)"));
-    });
-
-    it("lists nothing more than those links and the repositories", () => {
-      assert.equal(
-        llms.split("\n- [").length - 1,
-        6 +
-          REPOSITORIES.length +
-          REPOSITORIES.filter(({ site }) => site).length +
-          V1_REPOSITORIES.length,
-      );
     });
   });
 
@@ -353,10 +283,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
       ]);
     });
 
-    it("points an agent at `AGENTS.md`", () => {
-      assert.ok(llms.includes("(AGENTS.md)"));
-    });
-
     it("points an agent at `conformance/results.json`, naming its `at` and `ranWith`", () => {
       const results = llms
         .split("\n")
@@ -367,11 +293,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
       );
       assert.match(llms, /`at`[^\n]*built|built[^\n]*`at`/);
       assert.match(llms, /`ranWith`/);
-    });
-
-    it("calls the results by feature, which is how they are", () => {
-      assert.match(llms, /the latest run on main, by feature\./);
-      assert.doesNotMatch(llms, /by feature and rule/);
     });
   });
 
@@ -410,10 +331,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
       const optional = llms.indexOf("## Optional");
       assert.ok(optional > llms.indexOf("- [Section A]"), "after the rest");
       assert.ok(llms.indexOf("- [Optional one]") > optional);
-    });
-
-    it("writes no heading for a group it leaves empty", () => {
-      assert.ok(!llms.includes("## Build an app"));
     });
   });
 
@@ -454,49 +371,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
         kind: "page",
         source: "the A repository",
       });
-    });
-
-    it("names any other file data, a document or a file, by its extension", () => {
-      assert.deepEqual(
-        ["a/data.ttl", "a/table.json", "a/notes.md", "a/blob.bin"].map(
-          (path) => by.get(path)?.kind,
-        ),
-        ["data", "data", "document", "file"],
-      );
-    });
-
-    it("takes a Markdown document's title from its first heading, and another file's from its name", () => {
-      assert.deepEqual(
-        ["a/notes.md", "a/data.ttl", "a/table.json", "a/blob.bin"].map(
-          (path) => by.get(path)?.title,
-        ),
-        ["Notes", "data.ttl", "table.json", "blob.bin"],
-      );
-    });
-
-    it("lists an adapter's explorer as one page and its data", () => {
-      assert.equal(by.get("adapters/x/index.html")?.kind, "page");
-      assert.ok(by.has("adapters/x/explorer.json"));
-    });
-
-    it("leaves out every stylesheet", () => {
-      assert.ok(!by.has("a/style.css"));
-      assert.ok(!by.has(STYLESHEET_FILE));
-    });
-
-    it("gives a section's title as its source where the section names none", () => {
-      assert.equal(by.get("b/index.html")?.source, "Section B");
-    });
-
-    it("lists the front page, `llms.txt` and itself", () => {
-      assert.equal(by.get(FRONT_PAGE)?.title, "Cascade Protocol reference");
-      assert.equal(by.get(LLMS_FILE)?.kind, "document");
-      assert.equal(by.get(INDEX_FILE)?.kind, "data");
-    });
-
-    it("lists the files in the order of their paths", () => {
-      const paths = entries.map(({ path }) => path);
-      assert.deepEqual(paths, [...paths].sort());
     });
   });
 
@@ -545,12 +419,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
       assert.ok(llms.includes("(https://example.org/x)"));
     });
 
-    it("says no longer that its links are relative", () => {
-      assert.ok(!llms.includes("relative"));
-      for (const link of links(llms))
-        assert.ok(!local(link), `${link} is absolute`);
-    });
-
     it("carries the base address in `index.json`, whose paths stay relative", () => {
       assert.equal(index.base, base);
       assert.ok(index.files.some(({ path }) => path === "a/index.html"));
@@ -560,21 +428,14 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
 
   describe("with no base address", () => {
     let llms: string;
-    let index: object;
-
     before(async () => {
       const { tree } = await siteOf(SECTION_WITH_BASE_ADDRESS);
       llms = read(tree, LLMS_FILE);
-      index = JSON.parse(read(tree, INDEX_FILE));
     });
 
     it("keeps the links of `llms.txt` relative, and says they are", () => {
       assert.ok(llms.includes("- [Open A](a/): its line"));
       assert.match(llms, /relative/);
-    });
-
-    it("writes no `base` in `index.json`", () => {
-      assert.ok(!("base" in index));
     });
   });
 

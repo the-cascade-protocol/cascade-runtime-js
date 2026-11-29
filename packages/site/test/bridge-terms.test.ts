@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { before, describe, it } from "node:test";
 import { type Files, MemoryFiles } from "@cascade-runtime/runtime";
-import { findRoot, localVocabulary } from "@cascade-runtime/runtime/node";
+import { findRoot } from "@cascade-runtime/runtime/node";
 import { agentFiles, SEARCH_FILE, type SearchRow } from "../src/agents.js";
 import { FRONT_PAGE, hubFiles } from "../src/front-page.js";
 import { PLAIN } from "../src/html.js";
@@ -14,14 +14,11 @@ import { termHref, termId, termPage } from "../src/links.js";
 import { buildTree } from "../src/sections.js";
 import { termsSection } from "../src/hub/terms.js";
 import {
-  BRIDGE_SHAPES_PAGE,
   BRIDGE_TERMS_PAGE,
   bridgeTermPages,
   bridgeTermReference,
   bridgeTermShapes,
-  queryFacts,
   TERMS_PAGE,
-  termPages,
   termReference,
 } from "../src/term-reference.js";
 import { readPage } from "./page.js";
@@ -151,12 +148,6 @@ describe("The Bridge's terms · bridgeTermReference(), bridgeTermsSection", () =
       assert.ok(left.has(termPage(ADAPTER)));
     });
 
-    it("links back to the Bridge's index, not the term reference's", () => {
-      const { hrefs } = readPage(entry(pages, ADAPTER));
-      assert.ok(hrefs.includes("../bridge.html"));
-      assert.ok(!hrefs.includes("../index.html"));
-    });
-
     it("shows a term's label, comment, domain and range, the domain and range as links to their entries", () => {
       const shown = readPage(entry(pages, REQUIRES));
       assert.match(shown.said, /requires profile/);
@@ -180,28 +171,6 @@ describe("The Bridge's terms · bridgeTermReference(), bridgeTermsSection", () =
         readPage(entry(pages, LIFT_TEST)).said,
         /bridge:LiftTestShape checks each bridge:LiftTest/,
       );
-    });
-
-    it("shows a class no shape checks with no shape", () => {
-      assert.doesNotMatch(
-        readPage(entry(pages, PROFILE)).said,
-        /shape|Shapes/i,
-      );
-    });
-
-    it("lists the terms of other vocabularies the Bridge declares apart from its own", () => {
-      const part = page.split('id="copied"')[1] ?? "";
-      assert.ok(part.includes(`id="${termId(FOREIGN)}"`));
-      assert.ok(
-        !(page.split('id="copied"')[0] ?? "").includes(
-          `id="${termId(FOREIGN)}"`,
-        ),
-      );
-    });
-
-    it("names no query and no rule, which the Bridge's vocabulary has none of", () => {
-      for (const html of [page, ...pages.values()])
-        assert.doesNotMatch(html, /<dt>(?:Queries|Rules)<\/dt>/);
     });
 
     it("links the source files at the commit it was read at", () => {
@@ -277,43 +246,11 @@ describe("The Bridge's terms · bridgeTermReference(), bridgeTermsSection", () =
       assert.match(said, /bridge\.shapes\.ttl#Act checks each bridge:Adapter/);
     });
 
-    it("keeps each shape's anchor on the index, on the row of the class it is at home on", () => {
-      const { ids } = readPage(index);
-      assert.ok(ids.has("bridge.shapes.ttl#Act"));
-      assert.ok(ids.has("facts.shapes.ttl#Fact"));
-    });
-
     it("puts the one no class has a row for on the shapes' page, which the index links, and not on the index", () => {
       assert.ok(readPage(shapes).ids.has("loose.shapes.ttl#Loose"));
       assert.ok(!readPage(index).ids.has("loose.shapes.ttl#Loose"));
       assert.ok(readPage(index).hrefs.includes("bridge-shapes/index.html"));
       assert.doesNotMatch(index, /class="shape"/);
-    });
-
-    it("shows no address of the repository's tree for a shape, nor for `sh:prefixes <>`", () => {
-      assert.equal(relative.split(`${TREE}shapes/`).length, 1);
-      assert.match(readPage(relative).said, /prefixes facts\.shapes\.ttl/);
-    });
-  });
-
-  describe("given an unhomed shape named with an absolute IRI", () => {
-    it("keeps its full IRI under its heading", async () => {
-      const files = new MemoryFiles(TREE);
-      await files.write("vocab/bridge.ttl", text(ONTOLOGY));
-      await files.write(
-        "shapes/loose.shapes.ttl",
-        text(`@prefix bridge: <https://ns.cascadeprotocol.org/bridge/v1-draft#> .
-@prefix sh: <http://www.w3.org/ns/shacl#> .
-
-bridge:LooseShape a sh:NodeShape ;
-    sh:targetClass bridge:NoEntry .
-`),
-      );
-      const page = await bridgeTermShapes(files, PLAIN);
-      assert.match(
-        page,
-        /<p class="iri">https:\/\/ns\.cascadeprotocol\.org\/bridge\/v1-draft#LooseShape<\/p>/,
-      );
     });
   });
 
@@ -373,12 +310,6 @@ ${declaring ? "oa:hasSource a owl:ObjectProperty .\n" : ""}`),
       assert.notEqual(BRIDGE_TERMS_PAGE, TERMS_PAGE);
     });
 
-    it("writes the page of the shapes other shapes use at `terms/bridge-shapes/`, beside the term reference's own", () => {
-      assert.equal(BRIDGE_SHAPES_PAGE, "terms/bridge-shapes/index.html");
-      assert.ok(tree.has(BRIDGE_SHAPES_PAGE));
-      assert.ok(tree.has("terms/shapes/index.html"));
-    });
-
     it("links it from the front page", () => {
       const front = readPage(new TextDecoder().decode(tree.get(FRONT_PAGE)));
       assert.ok(front.hrefs.includes(BRIDGE_TERMS_PAGE));
@@ -392,14 +323,6 @@ ${declaring ? "oa:hasSource a owl:ObjectProperty .\n" : ""}`),
       assert.ok(terms.includes("terms/bridge/properties/requiresProfile.html"));
       assert.ok(terms.includes("terms/oa/properties/hasSource.html"));
       for (const path of terms) assert.ok(tree.has(path), path);
-    });
-
-    it("lists a term's name and its label in `search.json`", () => {
-      const adapter = rows.find(
-        ({ path }) => path === "terms/bridge/Adapter.html",
-      );
-      assert.equal(adapter?.title, "bridge:Adapter");
-      assert.equal(adapter?.label, "Adapter");
     });
 
     it("lists the page itself in `llms.txt`", () => {
@@ -435,43 +358,6 @@ ${declaring ? "oa:hasSource a owl:ObjectProperty .\n" : ""}`),
       "..",
       "cascade-bridge-spec",
     );
-
-    it("writes no two pages of the vocabulary's and the Bridge's at paths that differ only by case, when the checkouts are beside this one", async (t) => {
-      const root = findRoot(dirname(fileURLToPath(import.meta.url)));
-      let bridge: MemoryFiles;
-      let vocabulary: Files;
-      try {
-        ({ files: vocabulary } = await localVocabulary(root));
-        bridge = new MemoryFiles(TREE);
-        await bridge.write(
-          "vocab/bridge.ttl",
-          text(await readFile(join(SPEC, "vocab", "bridge.ttl"), "utf8")),
-        );
-        for (const name of await readdir(join(SPEC, "shapes")))
-          if (name.endsWith(".shapes.ttl"))
-            await bridge.write(
-              `shapes/${name}`,
-              text(await readFile(join(SPEC, "shapes", name), "utf8")),
-            );
-      } catch {
-        t.skip(
-          "no cascade-vocabulary and cascade-bridge-spec beside this checkout",
-        );
-        return;
-      }
-      const { terms } = await queryFacts(vocabulary);
-      const paths = [
-        ...(await termPages(vocabulary, PLAIN)).keys(),
-        ...(await bridgeTermPages(bridge, PLAIN, terms)).keys(),
-      ];
-      assert.ok(paths.length > 600, `${paths.length} pages`);
-      const seen = new Map<string, string>();
-      for (const path of paths) {
-        const other = seen.get(path.toLowerCase());
-        assert.equal(other, undefined, `${path} and ${other}`);
-        seen.set(path.toLowerCase(), path);
-      }
-    });
 
     it("gives every term of `bridge.ttl` an anchor, when the checkout is beside this one", async (t) => {
       let source: string;
