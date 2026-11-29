@@ -47,7 +47,7 @@ claim is made that it is fit for clinical use.
 - [The protocol's repositories](#the-protocols-repositories)
 - [How it fits together](#how-it-fits-together), and [its packages](#packages)
 - [Working on this repository](CONTRIBUTING.md#working-on-this-repository): building from
-  source, running the tests, and which version of each component a run uses
+  source and running the tests
 
 ## The protocol's repositories
 

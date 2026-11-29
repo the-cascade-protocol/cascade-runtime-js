@@ -137,6 +137,7 @@ async function conformance(args: string[]): Promise<number> {
     args,
     options: {
       report: { type: "string" },
+      // A feature file of the vocabulary, by its path there, that this run is limited to; the checks the whole command makes beside the features are not made.
       feature: { type: "string", multiple: true },
       folder: { type: "string", multiple: true, default: [] },
       jobs: { type: "string" },
