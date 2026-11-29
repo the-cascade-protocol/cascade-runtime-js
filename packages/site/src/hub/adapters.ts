@@ -126,7 +126,7 @@ export const adaptersSection: Section<AdaptersContext> = {
         href: ADAPTERS_FOLDER,
         label: "See where each FHIR R4 or C-CDA path goes",
         about:
-          "each adapter's explorer: from a FHIR R4 or C-CDA path to the Cascade term and record it is written as, and what it drops and why",
+          "each adapter's explorer: a page for each record type, with the fields the adapter carries and what each is written as",
       },
     ];
   },

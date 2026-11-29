@@ -11,7 +11,6 @@ import {
   type SearchRow,
 } from "../src/agents.js";
 import { PLAIN, shell } from "../src/html.js";
-import { EXPLORER_FILE } from "../src/explorer.js";
 import { SEARCH_SCRIPT } from "../src/search-script.js";
 import { buildTree, type Section } from "../src/sections.js";
 
@@ -492,23 +491,18 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
     );
 
     it(
-      "puts the box on every page of the hub, but the evals' own frame, an adapter's explorer with the places it reads, an example pod's own pages and a page that only redirects",
+      "puts the box on every page of the hub, but the evals' own frame, an adapter's explorer, an example pod's own pages and a page that only redirects",
       { skip },
       () => {
         assert.ok(html.length > 30);
         let boxed = 0;
         for (const path of html) {
           const page = readFileSync(join(out, path), "utf8");
-          const folder = posix.dirname(path);
           const own =
             path.startsWith("evals/") ||
             inPod(path) ||
             (path.startsWith(ADAPTERS_FOLDER) &&
-              (existsSync(join(out, folder, EXPLORER_FILE)) ||
-                (posix.basename(folder) === "nodes" &&
-                  existsSync(
-                    join(out, posix.dirname(folder), EXPLORER_FILE),
-                  )))) ||
+              path !== `${ADAPTERS_FOLDER}index.html`) ||
             page.includes('http-equiv="refresh"');
           assert.equal(page.includes('class="sx-find"'), !own, path);
           if (own) continue;
