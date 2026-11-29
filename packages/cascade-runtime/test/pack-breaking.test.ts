@@ -55,7 +55,12 @@ describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequest
     });
 
     it("returns no lines and no problem for a body with no section", () => {
-      for (const text of [null, "", "## Tests\nran\n", "<!-- ## Breaking\nNone -->"])
+      for (const text of [
+        null,
+        "",
+        "## Tests\nran\n",
+        "<!-- ## Breaking\nNone -->",
+      ])
         assert.deepEqual(breakingOf(text), { lines: [] }, String(text));
     });
 
