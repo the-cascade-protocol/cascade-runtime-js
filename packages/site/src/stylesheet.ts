@@ -1,14 +1,13 @@
 import { readFileSync } from "node:fs";
 
-/** The website's `css/chrome.css`, as scripts/sync-chrome.mjs copied it: a one-line header, then the file verbatim. */
-const COPY = readFileSync(
+const CHROME = readFileSync(
   new URL("../../src/chrome.css", import.meta.url),
   "utf8",
 );
 
-/** The website's tokens, strip, header and footer, the tokens declared on `scope` where the copy declares them on `:root`. */
+/** The website's tokens, strip, header and footer, the tokens declared on `scope` where the file declares them on `:root`. */
 export const websiteChrome = (scope: string): string =>
-  COPY.slice(COPY.indexOf("\n") + 1).replaceAll(/:root(?=\s*\{)/g, scope);
+  CHROME.replaceAll(/:root(?=\s*\{)/g, scope);
 
 /**
  * What the hub adds to the website's chrome: the search box, and the rules of the nav, menu, Developers row and footer

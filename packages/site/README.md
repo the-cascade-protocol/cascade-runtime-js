@@ -2,5 +2,4 @@
 
 The site that documents a pod and its queries.
 
-The website owns the chrome: run `node scripts/sync-chrome.mjs` after it changes (it reads
-`${WEBSITE_URL}/css/chrome.css`, or the address after `--from`), and commit `packages/site/src/chrome.css`. `chromeStyles` in `src/stylesheet.ts` is built from that copy.
+The header, strip and footer styles are `src/chrome.css`, which started as the website's `css/chrome.css`; when the website's look changes, change that file here.
