@@ -253,6 +253,7 @@ Rows named `<scenario>-<dataset>/stage/<stage>`: where time goes inside one run 
 | `bridge.stage-documenttable` | The Bridge builds the table of documents that the source record contains. Sits inside `arrivals.convert`. |
 | `bridge.stage-serialising` | The Bridge writes its result out as text. Sits inside `arrivals.convert`. |
 | `bridge.stage-summary` | The Bridge totals what it converted. Sits inside `arrivals.convert`. |
+| `bridge.stage-notcarried` | The Bridge counts what the source record holds that its adapter does not carry. Sits inside `arrivals.convert`. |
 | `bridge.stage-dataset` | The Bridge sets up the facts its queries will read. Sits inside `arrivals.convert`. |
 | `bridge.stage-detect` | The Bridge recognises what kind of record this is. Sits inside `arrivals.convert`. |
 | `bridge.query-detect.rq` | The query that recognises what kind of record this is. Sits inside `bridge.stage-detect`. |

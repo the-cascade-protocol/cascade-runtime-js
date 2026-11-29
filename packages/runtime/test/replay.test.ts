@@ -356,8 +356,37 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
         const snapshots =
           /cascade#(fileAddedToSet|firstParentSnapshot|setHash)$/;
         const USED = iri("urn:uuid:the-last-snapshot");
+        // The saved output returns no rows of what a document's adapter does not carry (only a conversion does), so each such
+        // row, with its target and selector, is left out of both sides.
+        const OA = "http://www.w3.org/ns/oa#";
+        const withoutNotCarried = (all: readonly Triple[]) => {
+          const key = (term: Triple[number]) =>
+            `${term.termType} ${term.value}`;
+          const reached = (from: Set<string>, predicate: string) =>
+            new Set(
+              all
+                .filter(([s, p]) => from.has(key(s)) && p.value === predicate)
+                .map(([, , o]) => key(o)),
+            );
+          const rows = new Set(
+            all
+              .filter(
+                ([, p, o]) =>
+                  p.value === `${OA}hasBody` &&
+                  o.value ===
+                    "https://ns.cascadeprotocol.org/cascade#SourcePlaceNotCarried",
+              )
+              .map(([s]) => key(s)),
+          );
+          const targets = reached(rows, `${OA}hasTarget`);
+          const selectors = reached(targets, `${OA}hasSelector`);
+          return all.filter(
+            ([s]) =>
+              ![rows, targets, selectors].some((left) => left.has(key(s))),
+          );
+        };
         const statements = async (pod: MemoryFiles) =>
-          (await filed(pod))
+          withoutNotCarried(await filed(pod))
             .filter(([, p]) => !snapshots.test(p.value))
             .map(([s, p, o]): Triple =>
               s.termType === "BlankNode" &&

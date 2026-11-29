@@ -746,18 +746,23 @@ describe("Reading a whole pod in pages · ask tool", () => {
       );
     });
 
-    it("names in `leftOut` each view it leaves out, every view entry of which is in the view named beside it", async () => {
+    it("names in `leftOut` each view it leaves out with its reason, and where that is another view, every entry of the view is in it", async () => {
       const of = async (question: string) =>
         new Set(
           (await reads.ask({ pod, question })).rows.map((it) => it.entry),
         );
-      for (const [subset, whole] of Object.entries(
+      for (const [question, reason] of Object.entries(
         LEFT_OUT_OF_THE_COMPACT_READ,
       )) {
+        assert.ok(
+          answer.leftOut?.includes(`${question} (${reason})`),
+          question,
+        );
+        const whole = /^every entry is in (.+)$/.exec(reason)?.[1];
+        if (whole === undefined) continue;
         const parent = await of(whole);
-        for (const entry of await of(subset))
-          assert.ok(parent.has(entry), `${subset}: ${entry} is in ${whole}`);
-        assert.ok(answer.leftOut?.includes(subset), subset);
+        for (const entry of await of(question))
+          assert.ok(parent.has(entry), `${question}: ${entry} is in ${whole}`);
       }
     });
 

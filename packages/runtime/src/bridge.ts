@@ -94,8 +94,18 @@ export interface ConvertOptions extends ConvertBudget {
   readonly format?: Format;
   /** Asks for the conversion findings: what the adapter's queries, schemas and accounting report. */
   readonly findings?: boolean;
+  /** Asks for the places of the document the adapter's list of carried fields does not carry, into `Conversion.notCarried`. */
+  readonly notCarried?: boolean;
   /** Asks the Bridge to time its stages and queries into `Conversion.stages` and `queries`: for measuring only. */
   readonly profile?: boolean;
+}
+
+/** A place of a document that its adapter does not carry: how many nodes stand there, and the address of the first. */
+export interface NotCarriedRow {
+  readonly place: string;
+  readonly count: number;
+  /** The first node's JSON Pointer in its URI fragment form, or its XPath for an XML document. */
+  readonly first: string;
 }
 
 export interface Conversion {
@@ -107,6 +117,8 @@ export interface Conversion {
   readonly detected?: boolean;
   /** The findings the convert asked for; absent where it asked for none, or the graph went unvalidated. */
   readonly findings?: Uint8Array;
+  /** The places the convert asked for, where the adapter names a list of the fields it carries and the document holds some it does not. */
+  readonly notCarried?: readonly NotCarriedRow[];
   /** Set when the adapter names vocabulary files and was loaded with none, so the graph went unvalidated. */
   readonly unvalidated?: string;
   /** Where `ConvertOptions.profile` asked: the time of each of the Bridge's stages; stages and names may change. */

@@ -460,6 +460,19 @@ export interface Imported extends Done {
     readonly record: string;
     readonly changeTime: string;
   }[];
+  /**
+   * What each document this import brought held that its adapter does not carry, as the Bridge counted it: the document
+   * and its file as the import knows it, the place in its source's schema, how many nodes stand there and the address of
+   * the first. Absent where there is none: a document the pod already held is not converted again, and an adapter that
+   * lists no field it carries returns none.
+   */
+  readonly notCarried?: readonly {
+    readonly document: string;
+    readonly path: string;
+    readonly place: string;
+    readonly count: number;
+    readonly first: string;
+  }[];
   readonly claimedProfiles: readonly {
     readonly profile: string;
     readonly judgment: string;

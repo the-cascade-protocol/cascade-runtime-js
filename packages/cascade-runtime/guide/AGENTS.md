@@ -421,6 +421,7 @@ a column is a list, read it as its array. `ask` with a query of your own has no 
   `?deceased`, `?dateOfDeath`), each value after the profile that states it, so
   hospitals that disagree are both shown, and the `?sources` of each profile.
   No column gives sex: no term holds it.
+- `pod/What each document holds that was not carried`: for each document, a row for each place in its source's schema that its adapter does not carry (`?place`, `?count` of the nodes there, `?first` the address of the first), with `?document`, `?retrievedFrom`, `?import`, `?importLabel`, `?imported`, `?adapter` and `?adapterVersion`. An empty answer means the pod keeps no such rows (a document imported before the count existed, an adapter with no list of what it carries, or a kind of document the Bridge does not count yet), not that everything came across; a field it names is still in the kept document at the address `?first` gives.
 - `pod/What each folder holds`: each folder's things by type.
 - `pod/What each import brought in`: each import's or entry session's revisions.
 - `pod/What each report says of a variant`: each report's ACMG classification

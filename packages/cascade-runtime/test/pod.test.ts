@@ -109,6 +109,7 @@ import "./offline.js";
 const KIT = "conformance/alex-rivera";
 const ALEX = `${KIT}/scripted-input/alex`;
 const QUESTION = "pod/My active allergies";
+const NOT_CARRIED = "pod/What each document holds that was not carried";
 const PREFIXES = `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
 PREFIX prov: <http://www.w3.org/ns/prov#>
 PREFIX pav: <http://purl.org/pav/>
@@ -1772,6 +1773,62 @@ describe("Importing a health export · pod.import()", () => {
           /^the export holds , which is no path$/,
         ],
       ]);
+    });
+  });
+
+  describe("given an export whose allergy holds an `onsetString` that the adapter does not carry", () => {
+    it("returns it in `notCarried` with its place, count and address, and the pod answers the same row", async () => {
+      const held = await heldExport(exported("x-e2"), (bytes) => bytes);
+      const path = [...held.keys()].find((key) =>
+        key.endsWith("AllergyIntolerance-alg-codeine-1.json"),
+      )!;
+      const allergy = JSON.parse(
+        new TextDecoder().decode(held.get(path) as Uint8Array),
+      );
+      const changed = new Map(held).set(
+        path,
+        new TextEncoder().encode(
+          JSON.stringify({ ...allergy, onsetString: "as a child" }),
+        ),
+      );
+      const pod = await openPodWith(kept, join(pods, "not-carried"));
+      try {
+        const imported = await pod.import(changed, { match: false });
+        const [document] = (imported.notCarried ?? []).map(
+          (row) => row.document,
+        );
+        assert.ok(document);
+        const file = imported.notCarried?.[0]?.path ?? "";
+        assert.ok(file.endsWith("AllergyIntolerance-alg-codeine-1.json"), file);
+        assert.deepEqual(imported.notCarried, [
+          {
+            document,
+            path: file,
+            place: "AllergyIntolerance/onsetString",
+            count: 1,
+            first: "/onsetString",
+          },
+        ]);
+        assert.deepEqual(
+          (await pod.ask(NOT_CARRIED))
+            .map(textRow)
+            .map((row) => [row.document, row.place, row.count, row.first]),
+          [[document, "AllergyIntolerance/onsetString", "1", "/onsetString"]],
+        );
+        assert.deepEqual(
+          (
+            await select(
+              pod,
+              `SELECT ?type ?conformsTo WHERE { GRAPH ?description {
+                ?row <${OA}hasBody> cascade:SourcePlaceNotCarried ; <${OA}hasTarget>/<${OA}hasSelector> ?selector .
+                ?selector a ?type ; <http://purl.org/dc/terms/conformsTo> ?conformsTo } }`,
+            )
+          ).map(({ type, conformsTo }) => [type, conformsTo]),
+          [[`${OA}FragmentSelector`, "https://www.rfc-editor.org/rfc/rfc6901"]],
+        );
+      } finally {
+        await pod.close();
+      }
     });
   });
 });
