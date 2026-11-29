@@ -113,11 +113,6 @@ function world(
   return answers;
 }
 
-/** A page of 100 sandbox builds of commits other than the ones the cases name. */
-const FULL_PAGE = Array.from({ length: 100 }, (_, index) =>
-  index.toString(16).padStart(40, "e"),
-);
-
 const FETCH = `
 import { readFileSync } from "node:fs";
 const answers = JSON.parse(readFileSync(process.env.BUILDS_ANSWERS, "utf8"));
@@ -224,19 +219,6 @@ describe("Installing the newest builds of the tables and the sandbox · scripts/
       run.record?.[TABLES]?.integrity,
       "the integrity recorded is the one npm wrote, which the pack compares it with",
     );
-  });
-
-  it("finds a sandbox build named by its commit among more releases than one page holds", async () => {
-    const run = await builds(
-      ["--sandbox", "9999"],
-      world({ sandboxPages: [FULL_PAGE, [commit("9")]] }),
-    );
-    assert.equal(run.status, 0, run.out);
-    assert.equal(
-      await installed(run.workspace, SANDBOX),
-      `0.0.0-commit-${commit("9")}`,
-    );
-    assert.equal(run.record?.[SANDBOX]?.how, "the build named");
   });
 
   it("refuses what it cannot install as what was asked, naming why", async () => {

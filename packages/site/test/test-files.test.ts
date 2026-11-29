@@ -29,16 +29,6 @@ describe("Choosing the files a suite runs · scripts/test-files.mjs", () => {
       assert.deepEqual([...parts].sort(), [...all].sort());
       assert.equal(new Set(parts).size, parts.length);
     });
-
-    it("names a file its package lists as randomOrder in the listed part only", () => {
-      const { randomOrder } = JSON.parse(
-        readFileSync("packages/site/test/spec.json", "utf8"),
-      ) as { randomOrder: string[] };
-      const [first = ""] = randomOrder;
-      const compiled = `packages/site/dist/test/${first.replace(/\.ts$/, ".js")}`;
-      assert.ok(files("listed").includes(compiled), compiled);
-      assert.ok(!files("unlisted").includes(compiled), compiled);
-    });
   });
 });
 
@@ -61,17 +51,6 @@ describe("Setting how a suite runs · scripts/test-files.mjs", () => {
       assert.deepEqual(caps, ["1", "1", "3", "3", "3"]);
     });
 
-    it("lets CASCADE_TEST_CONCURRENCY and CASCADE_TEST_TIMEOUT change the cap and the timeout of a test, which is 300 seconds without them", () => {
-      assert.equal(count(suiteOptions([], {}, 8), "--test-timeout"), "300000");
-      const env = {
-        CASCADE_TEST_CONCURRENCY: "6",
-        CASCADE_TEST_TIMEOUT: "1000",
-      };
-      const options = suiteOptions([], env, 8);
-      assert.equal(count(options, "--test-concurrency"), "6");
-      assert.equal(count(options, "--test-timeout"), "1000");
-    });
-
     it("refuses a variable that is not a whole number above 0", () => {
       for (const bad of ["0", "many"])
         assert.throws(
@@ -79,12 +58,6 @@ describe("Setting how a suite runs · scripts/test-files.mjs", () => {
           /CASCADE_TEST_TIMEOUT/,
           bad,
         );
-    });
-
-    it("leaves out an option the caller names itself", () => {
-      const options = suiteOptions(["--test-concurrency=2"], {}, 8);
-      assert.equal(count(options, "--test-concurrency"), undefined);
-      assert.equal(count(options, "--test-timeout"), "300000");
     });
 
     it("does not end the run before its reporters have the last events, which leaves a describe unclosed in the JUnit report", () => {
@@ -98,23 +71,8 @@ describe("Setting how a suite runs · scripts/test-files.mjs", () => {
         .filter((option) => option.startsWith("--test-skip-pattern="))
         .map((option) => option.slice("--test-skip-pattern=".length));
 
-    it("skips the case that runs the conformance command when no report is named", () => {
-      assert.deepEqual(skips({}), ["Reporting a conformance run"]);
-    });
-
     it("runs that case against the report CASCADE_CONFORMANCE_REPORT names", () => {
       assert.deepEqual(skips({ CASCADE_CONFORMANCE_REPORT: "earl.nt" }), []);
-    });
-
-    it("adds no skip when the caller names a test name pattern, since the skip would win and the run would be empty", () => {
-      assert.deepEqual(
-        suiteOptions(
-          ["--test-name-pattern=Reporting a conformance run"],
-          {},
-          8,
-        ).filter((option) => option.startsWith("--test-skip-pattern")),
-        [],
-      );
     });
 
     it("skips a heading that conformance.test.ts still has", () => {

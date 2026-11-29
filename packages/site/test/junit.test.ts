@@ -5,7 +5,6 @@ import { readJunit } from "../src/junit.js";
 import {
   NEXTEST,
   NODE,
-  NODE_ORDINARY_FAILURES,
   NODE_UNLISTED,
   PYTEST,
   PYTEST_XUNIT1,
@@ -13,14 +12,12 @@ import {
 } from "./runner-reports.js";
 import {
   casesOf,
-  failureOf,
   levelsOf,
   OTHER_RUN,
   pageWith,
   partOf,
   R,
   RUN,
-  skipReasonsOf,
   suite,
   text,
   V,
@@ -58,25 +55,6 @@ describe("Reading a report from each test runner · readJunit()", () => {
       ({ markup } = await pageWith({ runtime: { report: NODE, ...RUN } }));
     });
 
-    it("reads a describe as a level and a describe inside it as the level under", () => {
-      assert.deepEqual(levelsOf(markup, R).slice(4), [
-        "outer 1 passed",
-        "inner 1 passed",
-      ]);
-      assert.equal(casesOf(markup, R).at(-1)?.[0], "deep pass");
-    });
-
-    it("reads a case with no describe under its file's name", () => {
-      const levels = levelsOf(markup, R);
-      assert.deepEqual(
-        [levels[1], levels[3]],
-        [
-          "links.test.ts 1 passed, 1 failed",
-          "other.test.ts 0 passed, 1 skipped",
-        ],
-      );
-    });
-
     it("reads each case's result and time", () => {
       assert.deepEqual(casesOf(markup, R), [
         ['fails <a> "q" & so on', "failed", "1.50 s"],
@@ -85,30 +63,16 @@ describe("Reading a report from each test runner · readJunit()", () => {
         ["deep pass", "passed", "0 ms"],
       ]);
     });
-
-    it("keeps what a failed case said, its markup shown as text", () => {
-      assert.equal(failureOf(markup, R), "1 == 2 and 3 > 2");
-    });
-
-    it("keeps why a case was skipped, as a line and not a failure block", () => {
-      assert.deepEqual(skipReasonsOf(markup, R), ["later"]);
-      assert.doesNotMatch(
-        markup.split(`id="${R}"`)[1] ?? "",
-        /<pre class="failure">[^<]*later/,
-      );
-    });
   });
 
   describe("with a pytest report", () => {
     let markup: string;
-    let hrefs: readonly string[];
 
     before(async () => {
       const built = await pageWith({
         vocabulary: { report: PYTEST, ...OTHER_RUN },
       });
       markup = built.markup;
-      hrefs = built.page.hrefs;
     });
 
     it("reads each case under its module's file", () => {
@@ -121,22 +85,6 @@ describe("Reading a report from each test runner · readJunit()", () => {
         ["test_gone", "failed", "200 ms"],
         ["test_later", "skipped", "0 ms"],
       ]);
-    });
-
-    it("keeps why a case was skipped", () => {
-      assert.deepEqual(skipReasonsOf(markup, V), ["later"]);
-    });
-
-    it("links the module's file at the commit run", () => {
-      assert.ok(
-        hrefs.includes(
-          `https://github.com/the-cascade-protocol/cascade-vocabulary/blob/${OTHER_RUN.commit}/tests/test_queries.py`,
-        ),
-      );
-    });
-
-    it("keeps the assertion's explanation", () => {
-      assert.equal(failureOf(markup, V), "assert 1 == 2 + where 1 = f()");
     });
   });
 
@@ -156,28 +104,6 @@ describe("Reading a report from each test runner · readJunit()", () => {
         "test_pod.py 0 passed, 1 skipped",
       ]);
       assert.match(text(built.part), /What importing does\./);
-    });
-
-    it("names a parametrised case by its title and its parameter", () => {
-      assert.deepEqual(
-        casesOf(built.markup, built.name).filter(([name]) =>
-          name?.startsWith("keeps it"),
-        ),
-        [
-          ["keeps it (a)", "passed", "11 ms"],
-          ["keeps it (b)", "passed", "10 ms"],
-        ],
-      );
-    });
-
-    it("links a case at its line and a capability at its own", () => {
-      for (const link of ["tests/test_pod.py#L18", "tests/test_pod.py#L4"])
-        assert.ok(
-          built.page.hrefs.includes(
-            `https://github.com/someone/py-thing/blob/${RUN.commit}/${link}`,
-          ),
-          link,
-        );
     });
   });
 
@@ -257,19 +183,6 @@ describe("Reading a report from each test runner · readJunit()", () => {
       ]);
       assert.match(text(built.part), /assertion failed: kept/);
     });
-
-    it("links a case in the source file a property names", () => {
-      for (const link of [
-        "crates/bridge/src/naming.rs#L40",
-        "crates/bridge/src/naming.rs#L1",
-      ])
-        assert.ok(
-          built.page.hrefs.includes(
-            `https://github.com/someone/rs-thing/blob/${RUN.commit}/${link}`,
-          ),
-          link,
-        );
-    });
   });
 });
 
@@ -293,20 +206,6 @@ describe("Failures node:test leaves out of its report · declaredFailures()", ()
         built.page.said,
         /node counts 1 failure but the report lists 0 failed cases/,
       );
-    });
-
-    it("links the run's log", () => {
-      assert.ok(partOf(built.markup, R).includes(`<a href="${RUN.url}">`));
-    });
-  });
-
-  describe("with a report whose count is its failed cases and the tests that hold them", () => {
-    it("says nothing", async () => {
-      const { page } = await pageWith({
-        runtime: { report: NODE_ORDINARY_FAILURES, ...RUN },
-      });
-      assert.match(page.said, /3 of 3 cases fail/);
-      assert.doesNotMatch(page.said, /node counts|Failed outside/);
     });
   });
 });

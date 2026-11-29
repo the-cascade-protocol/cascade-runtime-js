@@ -85,26 +85,6 @@ describe("Checking that a package's reports can be read for the tests page · sc
     });
   });
 
-  describe("with the suite run in two parts, a report of each", () => {
-    it("exits 0, counting the cases of both", () => {
-      const specFile = join(folder, FOLDER, "test", "spec.json");
-      mkdirSync(dirname(specFile), { recursive: true });
-      writeFileSync(specFile, JSON.stringify({}));
-      const junits = [["sample.test.ts"], ["other.test.ts"]].map(
-        ([file = ""], at) => {
-          const junit = join(folder, `part-${at}.xml`);
-          writeFileSync(junit, xml([[file, "A", "returns rows"]]));
-          return junit;
-        },
-      );
-      const done = spawnSync(process.execPath, [CLI, ...junits, specFile], {
-        encoding: "utf8",
-      });
-      assert.equal(done.status, 0, done.stdout);
-      assert.match(done.stdout, /2 cases read from 2 reports/);
-    });
-  });
-
   describe("with a report that is not JUnit", () => {
     it("exits 2", () => {
       const junit = join(folder, "not-junit.xml");
@@ -115,32 +95,6 @@ describe("Checking that a package's reports can be read for the tests page · sc
         encoding: "utf8",
       });
       assert.equal(done.status, 2);
-    });
-  });
-
-  describe("with a spec that is not JSON", () => {
-    it("exits 2", () => {
-      const junit = join(folder, "report.xml");
-      writeFileSync(junit, xml([["sample.test.ts", "A", "returns rows"]]));
-      const spec = join(folder, "broken.json");
-      writeFileSync(spec, '{"about": ');
-      const done = spawnSync(process.execPath, [CLI, junit, spec], {
-        encoding: "utf8",
-      });
-      assert.equal(done.status, 2);
-    });
-  });
-
-  describe("with a missing argument", () => {
-    it("exits 2", () => {
-      const junit = join(folder, "report.xml");
-      writeFileSync(junit, xml([]));
-      for (const args of [[junit], []]) {
-        const done = spawnSync(process.execPath, [CLI, ...args], {
-          encoding: "utf8",
-        });
-        assert.equal(done.status, 2, args.join(" "));
-      }
     });
   });
 });

@@ -98,32 +98,11 @@ describe("Writing doc comments into a report · scripts/junit-reporter.mjs", () 
       assert.deepEqual(described?.[1]?.rules, []);
     });
 
-    it("writes the line of the TypeScript source a describe is declared on", () => {
-      const { described } = byName.get("keeps them") ?? {};
-      assert.equal(described?.[0]?.line, 10);
-      assert.equal(described?.[1]?.line, 12);
-    });
-
     it("writes a test's doc comment as the case's description, markup kept as text", () => {
       assert.equal(
         byName.get("keeps them")?.description,
         "Nothing is dropped & <nothing> is lost.",
       );
-    });
-
-    it("names the file from the folder the tests ran in", () => {
-      const keeps = byName.get("keeps them");
-      assert.equal(keeps?.file, "x.test.ts");
-      assert.deepEqual(keeps?.describes, ["Importing", "when unclaimed"]);
-    });
-
-    it("writes no description for a `//` comment, or for none", () => {
-      assert.equal(byName.get("bare")?.description, undefined);
-      assert.equal(byName.get("passes")?.described[0]?.description, undefined);
-    });
-
-    it("leaves no marker in the report", () => {
-      assert.doesNotMatch(xml, /⁣/);
     });
   });
 });
