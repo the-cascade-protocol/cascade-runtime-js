@@ -1,5 +1,5 @@
 /** A property element, the way scripts/junit-reporter.mjs writes it. */
-export const prop = (name: string, value: string): string =>
+const prop = (name: string, value: string): string =>
   `<property name="${name}" value="${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll("\n", "&#10;")}"/>`;
 
 /** The compiled test file `name` of a package, as the CI runner's report names it. */
@@ -7,7 +7,7 @@ export const FILE = (pkg: string, name: string): string =>
   `/home/runner/work/cascade-runtime-js/cascade-runtime-js/packages/${pkg}/dist/test/${name}.js`;
 
 /** What a doc comment and the reporter say of a describe or a test; `failure` is the message of a case that failed. */
-export interface Marked {
+interface Marked {
   readonly description?: string;
   readonly rules?: readonly string[];
   readonly line?: number;

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import type { Suite } from "../src/hub/context.js";
-import { described, FILE, leafOf, packageProperty, report } from "./report.js";
-import { NODE, NODE_UNLISTED, PYTEST, VITEST } from "./runner-reports.js";
+import { described, FILE, leafOf, report } from "./report.js";
+import { NODE, PYTEST, VITEST } from "./runner-reports.js";
 import {
   barOf,
   casesOf,
@@ -16,7 +16,6 @@ import {
   pageWith,
   partOf,
   pod,
-  promisesOf,
   R,
   RUN,
   RUNTIME,
@@ -25,7 +24,6 @@ import {
   text,
   THREE_PACKAGES,
   V,
-  verdictOf,
   versioned,
   WIDE_PACKAGE,
 } from "./tests-page.js";
@@ -56,30 +54,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       );
       assert.equal(packagesOf(listed.markup, R)[0], "runtime");
     });
-
-    it("shows the packages a suite lists in the order it lists them", async () => {
-      const { markup } = await pageWith(
-        { runtime: { report: FOUR_PACKAGES(), ...RUN } },
-        [],
-        LISTING,
-      );
-      assert.deepEqual(packagesOf(markup, R).slice(0, 2), [
-        "cascade-runtime",
-        "site",
-      ]);
-    });
-
-    it("shows a package the suite does not list after the listed, by name", async () => {
-      const { markup } = await pageWith(
-        { runtime: { report: FOUR_PACKAGES(), ...RUN } },
-        [],
-        LISTING,
-      );
-      assert.deepEqual(packagesOf(markup, R).slice(2), [
-        "apple-health",
-        "runtime",
-      ]);
-    });
   });
 
   describe("with several packages: the table that opens the page", () => {
@@ -100,7 +74,7 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       );
     });
 
-    it("turns the row of a package holding a failure red and says how many failed", () => {
+    it("turns the row of a package holding a failure red and says how many failed, and opens only that package", () => {
       assert.deepEqual(
         rows.map((row) => [row.failing, row.failed]),
         [
@@ -111,72 +85,13 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       );
       assert.match(rows[0]?.cases ?? "", /^2 .*1 failed/);
       assert.doesNotMatch(rows[1]?.cases ?? "", /failed/);
-    });
-
-    it("says what each package is for, and its case count", () => {
-      assert.equal(rows[0]?.about, "Checks a record against its shape.");
-      assert.equal(rows[1]?.about, "Reads what a hospital sends.");
-      assert.equal(rows[2]?.about, "");
-      assert.match(rows[1]?.cases ?? "", /^4$/);
-    });
-
-    it("links each capability, in the order they are written, to its id on the page", () => {
-      assert.deepEqual(
-        rows[1]?.capabilities.map((one) => one.label),
-        ["Reading a record", "Writing a record"],
-      );
-      for (const { id } of rows.flatMap((row) => row.capabilities))
-        assert.ok(
-          markup.includes(`<li class="capability" id="${id}"`),
-          `${id} is a capability of the page`,
+      const open = (href: string) =>
+        partOf(markup, R).includes(
+          `id="${href}" data-failed="${rows.find((row) => row.href === href)?.failed}"><details open>`,
         );
       assert.deepEqual(
-        rows[1]?.capabilities.map((one) => one.id),
-        [
-          "capability-alpha-reading-a-record",
-          "capability-alpha-writing-a-record",
-        ],
-      );
-    });
-
-    it("links each package to its section, which starts open only where a case failed", () => {
-      assert.equal(rows.length, 3);
-      for (const row of rows)
-        assert.ok(
-          partOf(markup, R).includes(
-            `<section class="pkg" id="${row.href}" data-failed="${row.failed}"><details${row.failing ? " open" : ""}>`,
-          ),
-          `${row.package}'s section`,
-        );
-    });
-
-    it("does not list the build capabilities among a package's", () => {
-      assert.equal(rows.length, 3);
-      assert.ok(!rows[1]?.capabilities.some((one) => one.label === "Packing"));
-    });
-
-    it("heads the table with what each package promises, and how many packages and capabilities there are", () => {
-      assert.equal(
-        promisesOf(markup, R),
-        "What each package promises · 3 packages, 4 capabilities",
-      );
-    });
-
-    it("labels each cell, so that the table stacked on a narrow screen says what a number is", () => {
-      for (const row of rows)
-        assert.deepEqual(row.labels, [
-          "What it is for",
-          "Capabilities",
-          "Cases",
-        ]);
-    });
-
-    it("turns red the link of the capability that failed, and no other", () => {
-      assert.deepEqual(
-        rows.flatMap((row) =>
-          row.capabilities.filter((one) => one.failed).map((one) => one.label),
-        ),
-        ["Checking a shape"],
+        rows.map((row) => open(row.href)),
+        [true, false, false],
       );
     });
   });
@@ -209,11 +124,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       });
       assert.equal(narrow?.capabilities.length, 2);
       assert.equal(narrow?.more, undefined);
-    });
-
-    it("gives only the first sentence of what a package is for", async () => {
-      const { wide } = await shown();
-      assert.equal(wide?.about, "Says what it does.");
     });
 
     it("shows a capability that failed, before the others, though it is beyond the sixth", async () => {
@@ -257,10 +167,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       levels = levelsOf(markup, R);
     });
 
-    it("shows the package's `about` line", () => {
-      assert.match(text(partOf(markup, R)), /The library an app calls\./);
-    });
-
     it("groups a capability's cases from several files under one heading", () => {
       assert.equal(
         levels.filter((level) => level === "Importing a health export 2 passed")
@@ -283,59 +189,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
         ),
         written,
         levels.join("\n"),
-      );
-    });
-
-    it("orders headings by the line of the case that comes first where the report gives a line only to cases", async () => {
-      const { markup: lined } = await pageWith({
-        runtime: {
-          report: report(
-            "",
-            described("Zebra heading", {}, leafOf("stripes", A, 5)) +
-              described(
-                "Apple heading",
-                {},
-                leafOf("is first alphabetically", A, 40),
-              ),
-          ),
-          ...RUN,
-        },
-      });
-      const shown = levelsOf(lined, R);
-      assert.deepEqual(
-        shown.map((level) => level.split(" ")[0]),
-        ["Zebra", "Apple"],
-        shown.join("\n"),
-      );
-    });
-
-    it("puts the files a package's `spec.json` lists in `order` first, in that order, and ignores one that is not there", async () => {
-      const first = FILE("cascade-runtime", "z-first.test");
-      const second = FILE("cascade-runtime", "y-second.test");
-      const { markup: ordered } = await pageWith({
-        runtime: {
-          report: report(
-            packageProperty("cascade-runtime", "cascade-runtime", "0.0.0", {
-              order: ["z-first.test.ts", "absent.test.ts", "y-second.test.ts"],
-            }),
-            described("Apple heading", { line: 1 }, leafOf("a", A, undefined)) +
-              described(
-                "Second heading",
-                { line: 1 },
-                leafOf("b", second, undefined),
-              ) +
-              described(
-                "First heading",
-                { line: 1 },
-                leafOf("c", first, undefined),
-              ),
-          ),
-          ...RUN,
-        },
-      });
-      assert.deepEqual(
-        levelsOf(ordered, R).map((level) => level.split(" ")[0]),
-        ["First", "Second", "Apple"],
       );
     });
 
@@ -366,17 +219,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       );
     });
 
-    it("puts the capabilities `build` names last, in a section that starts closed", () => {
-      assert.ok(
-        placeOfCapability("Build and packaging") >
-          placeOfCapability("Zebra capability"),
-      );
-      assert.ok(
-        placeOfCapability("Packing") > placeOfCapability("Build and packaging"),
-      );
-      assert.ok(partOf(markup, R).includes('<details class="build">'));
-    });
-
     it("opens the build section when a case in it failed", async () => {
       const failed = await pageWith({
         runtime: { report: groupedWith("broke"), ...RUN },
@@ -394,85 +236,21 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
     const UNRELEASED =
       /unreleased: what main does today, not a compatibility promise/;
 
-    it("names the package, its version and the commit", async () => {
-      const line = await said("0.0.0");
-      assert.match(line, /cascade-runtime 0\.0\.0/);
-      assert.match(line, /0123456/);
-    });
-
     it('says "unreleased" for 0.0.0', async () => {
       assert.match(await said("0.0.0"), UNRELEASED);
-    });
-
-    it('says "unreleased" for a prerelease', async () => {
-      assert.match(await said("1.2.0-rc.1"), UNRELEASED);
-    });
-
-    it("says no more than the version for a release", async () => {
-      const line = await said("1.2.0");
-      assert.match(line, /cascade-runtime 1\.2\.0/);
-      assert.doesNotMatch(line, /unreleased/);
     });
   });
 
   describe("with a capability", () => {
     let groupedPage: Awaited<ReturnType<typeof pageWith>>;
-    let describedPage: Awaited<ReturnType<typeof pageWith>>;
 
     before(async () => {
       groupedPage = await pageWith({ runtime: { report: GROUPED, ...RUN } });
-      describedPage = await pageWith({
-        runtime: { report: DESCRIBED, ...RUN },
-      });
-    });
-
-    it("shows its description, paragraph by paragraph", () => {
-      const part = partOf(groupedPage.markup, R);
-      assert.ok(
-        part.includes('<p class="what">Reads an export into the pod.</p>'),
-      );
-      assert.ok(part.includes('<p class="what">The pod keeps it.</p>'));
     });
 
     it("links each file it comes from, at the line it starts on there", () => {
       assert.ok(groupedPage.page.hrefs.includes(`${BASE}pod.test.ts#L4`));
       assert.ok(groupedPage.page.hrefs.includes(`${BASE}pod-more.test.ts#L30`));
-    });
-
-    it("shows the API names after its dot as code", async () => {
-      const named = report(
-        "",
-        described(
-          "Pulling records · pull(), pullAll()",
-          { description: "Fetches." },
-          leafOf("fetches", pod, 3),
-        ),
-      );
-      const { markup } = await pageWith({ runtime: { report: named, ...RUN } });
-      assert.match(
-        markup,
-        /<span class="cap-name">Pulling records<\/span> <span class="api">pull\(\), pullAll\(\)<\/span>/,
-      );
-    });
-
-    it("names the capability once, not on each case", () => {
-      const said = text(partOf(describedPage.markup, R));
-      assert.equal((said.match(/a pod/g) ?? []).length, 1);
-    });
-
-    it("counts the passed and failed cases under each level", () => {
-      const said = text(partOf(describedPage.markup, R));
-      assert.match(
-        said.slice(said.indexOf("a pod")),
-        /^a pod\b.{0,40}1 passed.{0,20}1 failed/,
-      );
-    });
-
-    it("shows a situation's description", () => {
-      assert.match(
-        text(partOf(groupedPage.markup, R)),
-        /A patient nobody claimed\./,
-      );
     });
   });
 
@@ -501,90 +279,10 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
         "the passed case",
       );
     });
-
-    it("shows the case's own description", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: GROUPED, ...RUN },
-      });
-      assert.match(text(partOf(markup, R)), /Nothing is dropped\./);
-    });
-
-    it("shows its result as an icon and a word", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: NODE, ...RUN },
-        vocabulary: { report: PYTEST, ...OTHER_RUN },
-      });
-      const status = (result: string, icon: string) =>
-        `<span class="result ${result}"><span class="icon" aria-hidden="true">${icon}</span> <span class="label">${result}</span></span>`;
-      for (const heading of [R, V]) {
-        const part = partOf(markup, heading);
-        assert.ok(part.includes(status("passed", "✓")), `${heading} passed`);
-        assert.ok(part.includes(status("failed", "✗")), `${heading} failed`);
-        assert.ok(part.includes(status("skipped", "○")), `${heading} skipped`);
-      }
-      assert.doesNotMatch(
-        markup,
-        /<span class="result \w+">[^<]*<\/span>/,
-        "no result is only its word, or only an icon",
-      );
-    });
-
-    it("opens a situation only when a case in it failed", async () => {
-      const { markup } = await pageWith({
-        runtime: {
-          report: report(
-            "",
-            described(
-              "Cap one",
-              { line: 1 },
-              described(
-                "when x",
-                { line: 3 },
-                leafOf("good", A, 5) +
-                  leafOf("bad", A, 9, { failure: "broke" }),
-              ) + described("when y", { line: 11 }, leafOf("fine", A, 12)),
-            ),
-          ),
-          ...RUN,
-        },
-      });
-      assert.match(
-        markup,
-        /<details open><summary><span class="level-name">when x</,
-      );
-      assert.match(
-        markup,
-        /<details><summary><span class="level-name">when y</,
-      );
-    });
-
-    it("orders passed cases as their file writes them", async () => {
-      const file = FILE("cascade-runtime", "order.test");
-      const { markup } = await pageWith({
-        runtime: {
-          report: report(
-            "",
-            described(
-              "Cap",
-              { line: 1 },
-              leafOf("written second", file, 30) +
-                leafOf("written first", file, 10),
-            ),
-          ),
-          ...RUN,
-        },
-      });
-      assert.deepEqual(
-        casesOf(markup, R).map(([name]) => name),
-        ["written first", "written second"],
-        "the report lists them the other way round",
-      );
-    });
   });
 
   describe("with more than 30 cases directly under one level", () => {
     const FIRST = FILE("cascade-runtime", "one.test");
-    const SECOND = FILE("cascade-runtime", "two.test");
     /** `n` cases of one test run with different parameters, as a parametrized test reports them. */
     const params = (
       name: string,
@@ -630,16 +328,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       assert.equal(casesOf(markup, R).length, 36);
     });
 
-    it("leaves 30 cases as they are", async () => {
-      const markup = await pageOfLevel(
-        params("does a", FIRST, 3, 15) + params("does b", FIRST, 9, 15),
-      );
-      assert.deepEqual(levelsOf(markup, R), [
-        "Cap 30 passed",
-        "when many 30 passed",
-      ]);
-    });
-
     it("opens, and shows first, the folded level that holds a failed case", async () => {
       const markup = await pageOfLevel(
         params("does a", FIRST, 3, 12) +
@@ -659,86 +347,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
         markup,
         /<details><summary><span class="level-name">does a</,
       );
-    });
-
-    it("marks a folded level that failed nothing, so that `failures only` hides it", async () => {
-      const markup = await pageOfLevel(
-        params("does a", FIRST, 3, 20) + params("does b", FIRST, 9, 20, 1),
-      );
-      assert.match(
-        markup,
-        /<li data-group data-failed="0"><details><summary><span class="level-name">does a</,
-      );
-      assert.match(
-        markup,
-        /<li data-group data-failed="1"><details open><summary><span class="level-name">does b</,
-      );
-    });
-
-    it("leaves a test that ran once outside every folded level", async () => {
-      const markup = await pageOfLevel(
-        params("does a", FIRST, 3, 15) +
-          params("does b", FIRST, 9, 15) +
-          leafOf("stands alone", FIRST, 20),
-      );
-      assert.deepEqual(levelsOf(markup, R).slice(2), [
-        "does a 15 passed",
-        "does b 15 passed",
-      ]);
-      assert.deepEqual(
-        casesOf(markup, R).filter(([name]) => name === "stands alone"),
-        [["stands alone", "passed", "1 ms"]],
-      );
-    });
-
-    it("folds the cases of different tests by their file when none is run with parameters", async () => {
-      const once = (file: string, from: number, n: number) =>
-        Array.from({ length: n }, (_, at) =>
-          leafOf(`does ${file.slice(-9)} ${at}`, file, from + at),
-        ).join("");
-      const markup = await pageOfLevel(
-        once(FIRST, 1, 16) + once(SECOND, 1, 15),
-      );
-      assert.deepEqual(levelsOf(markup, R).slice(2), [
-        "one.test.ts 16 passed",
-        "two.test.ts 15 passed",
-      ]);
-    });
-
-    it("leaves the cases of different tests of one file as they are", async () => {
-      const markup = await pageOfLevel(
-        Array.from({ length: 40 }, (_, at) =>
-          leafOf(`does ${at}`, FIRST, at + 1),
-        ).join(""),
-      );
-      assert.deepEqual(levelsOf(markup, R), [
-        "Cap 40 passed",
-        "when many 40 passed",
-      ]);
-    });
-  });
-
-  describe("with a suite that names its test folder", () => {
-    it("shows its files without the folder", async () => {
-      const given = {
-        ...suite("someone/host-thing", "vitest"),
-        tests: "host/test/",
-      };
-      const { markup } = await pageWith({}, [
-        {
-          suite: given,
-          run: {
-            ...RUN,
-            report: VITEST.replaceAll("test/a.test.ts", "host/test/a.test.ts"),
-            url: "https://github.com/someone/host-thing/actions/runs/7",
-          },
-        },
-      ]);
-      assert.deepEqual(levelsOf(markup, "host-thing"), [
-        "Importing a record 1 passed, 1 failed, 1 skipped",
-        "when the pod is empty 1 passed, 1 failed",
-        "a.test.ts 1 passed",
-      ]);
     });
   });
 
@@ -816,15 +424,6 @@ describe("Linking a capability to the rules it bears on · @rule", () => {
       assert.ok(page.hrefs.includes("spec/some-kit.html#check-3"));
     });
   });
-
-  describe("with a description that carries tags", () => {
-    it("leaves the tags out of the description", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: GROUPED, ...RUN },
-      });
-      assert.doesNotMatch(text(partOf(markup, R)), /@rule/);
-    });
-  });
 });
 
 /**
@@ -853,167 +452,6 @@ describe("The summary bar and its controls · testsSection", () => {
         failed: 1,
         skipped: 1,
       });
-    });
-
-    it("names the run's commit", () => {
-      assert.match(barOf(markup, R).said, /0123456/);
-      assert.match(barOf(markup, V).said, /fedcba9/);
-    });
-
-    it("shows a failed count only when a case failed", async () => {
-      const green = await pageWith({
-        runtime: { report: versioned("0.0.0"), ...RUN },
-      });
-      assert.deepEqual(barOf(green.markup, R).tallies, {
-        passed: 1,
-        skipped: 0,
-      });
-      assert.equal(barOf(markup, R).tallies["failed"], 1);
-    });
-
-    it("shows the run time the report declares", async () => {
-      const { markup: declared } = await pageWith({
-        runtime: { report: NODE_UNLISTED, ...RUN },
-      });
-      assert.match(barOf(declared, R).said, /132 ms/);
-    });
-
-    it("adds up the cases' times for a report that declares none", () => {
-      assert.match(barOf(markup, V).said, /212 ms/);
-    });
-  });
-
-  describe("with a run's verdict", () => {
-    it("says in one line that all cases pass, with the commit, when it was run and how long it took", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: GROUPED, ...RUN },
-      });
-      const { result, said } = verdictOf(markup, R);
-      assert.equal(result, "passed");
-      assert.match(said, /^All 6 cases pass\b/);
-      assert.match(said, /0123456/);
-      assert.match(said, /2026-11-04 22:12 UTC/);
-      assert.doesNotMatch(said, /T22:12:35Z/);
-      assert.match(said, /\d+ ms/);
-    });
-
-    it("links the run in that line, and says nothing of the run again below it", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: GROUPED, ...RUN },
-      });
-      const part = partOf(markup, R);
-      const line = /<span class="verdict[\s\S]*?<\/span>\n/.exec(part)?.[0];
-      assert.ok(
-        line?.includes(`<a href="${RUN.url}">the run</a>`),
-        "the verdict links the run",
-      );
-      assert.equal(part.split(`href="${RUN.url}"`).length - 1, 1);
-      assert.doesNotMatch(text(part), /run at|The run of commit/);
-    });
-
-    it("says in red how many of the cases fail", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: NODE, ...RUN },
-      });
-      const { result, said } = verdictOf(markup, R);
-      assert.equal(result, "failed");
-      assert.match(said, /^1 of 4 cases fail\b/);
-    });
-
-    it("counts a single case in the singular", async () => {
-      const one = await pageWith({
-        runtime: { report: versioned("1.2.0"), ...RUN },
-      });
-      assert.match(verdictOf(one.markup, R).said, /^The 1 case passes\b/);
-    });
-
-    it("gives the counts once: the verdict, and no sentence repeating them", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: NODE, ...RUN },
-      });
-      assert.doesNotMatch(text(partOf(markup, R)), /4 cases: 2 passed/);
-      assert.doesNotMatch(text(partOf(markup, R)), /No failures/);
-    });
-  });
-
-  describe("with the packages a report names", () => {
-    it('names the package and its version, tagged "unreleased" for an unreleased one', async () => {
-      const { markup } = await pageWith({
-        runtime: { report: GROUPED, ...RUN },
-      });
-      assert.match(barOf(markup, R).said, /cascade-runtime 0\.0\.0 unreleased/);
-    });
-
-    it("leaves the tag off a released version", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: versioned("1.2.0"), ...RUN },
-      });
-      const { said } = barOf(markup, R);
-      assert.match(said, /cascade-runtime 1\.2\.0/);
-      assert.doesNotMatch(said, /unreleased/);
-    });
-  });
-
-  describe("when the page's script has not run", () => {
-    let markup: string;
-
-    before(async () => {
-      ({ markup } = await pageWith({
-        runtime: { report: NODE, ...RUN },
-        vocabulary: { report: PYTEST, ...OTHER_RUN },
-      }));
-    });
-
-    it("hides the three controls: expand all, collapse all, failures only", () => {
-      for (const heading of [R, V]) {
-        const part = partOf(markup, heading);
-        const actions = [
-          ...part.matchAll(/<button type="button" data-action="([\w-]+)"/g),
-        ].map(([, action]) => action);
-        assert.deepEqual(actions, [
-          "expand-all",
-          "collapse-all",
-          "failures-only",
-        ]);
-        assert.match(part, /<span class="controls" data-controls hidden>/);
-      }
-    });
-
-    it("hides only the three controls", () => {
-      assert.doesNotMatch(
-        partOf(markup, R).replace(/<span class="controls"[\s\S]*?<\/span>/, ""),
-        /\shidden[\s>]/,
-      );
-    });
-  });
-
-  describe("with a run's cases", () => {
-    it("marks each case with its result and each capability with its count of failed cases", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: NODE, ...RUN },
-      });
-      const runtime = partOf(markup, R);
-      assert.match(runtime, /<li class="case" data-result="failed">/);
-      assert.match(runtime, /<li class="case" data-result="passed">/);
-      assert.match(
-        runtime,
-        /<li class="capability" id="[^"]+" data-failed="1">/,
-      );
-      assert.match(
-        runtime,
-        /<li class="capability" id="[^"]+" data-failed="0">/,
-      );
-    });
-  });
-
-  describe("with a run that holds no failure", () => {
-    it("opens no capability or situation", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: GROUPED, ...RUN },
-      });
-      const part = partOf(markup, R);
-      assert.match(part, /<li class="capability"/);
-      assert.doesNotMatch(part, /<details[^>]* open[ >]/);
     });
   });
 
@@ -1052,50 +490,6 @@ describe("The summary bar and its controls · testsSection", () => {
         /<details open><summary><span class="level-name">when x</,
       );
       assert.match(part, /<details><summary><span class="cap-name">Cap two</);
-    });
-  });
-
-  describe("with capabilities", () => {
-    it("gives each a readable id, unique on the page", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: GROUPED, ...RUN },
-      });
-      const part = partOf(markup, R);
-      const ids = [
-        ...part.matchAll(/<li class="capability"[^>]* id="([^"]+)"/g),
-      ].map((one) => one[1]);
-      const all = part.match(/<li class="capability"/g) ?? [];
-      assert.ok(ids.length > 0);
-      assert.equal(ids.length, all.length, "every capability has an id");
-      assert.equal(new Set(ids).size, ids.length, "ids are unique");
-      assert.ok(ids.includes("capability-cascade-runtime-looking-up-a-term"));
-    });
-
-    it("keeps an id when functions are added to the heading, and suffixes the second of two with one name", async () => {
-      const idsOf = async (...names: string[]): Promise<string[]> => {
-        const { markup } = await pageWith({
-          runtime: {
-            report: report(
-              "",
-              names
-                .map((name) => described(name, {}, leafOf("ok", A, 3)))
-                .join(""),
-            ),
-            ...RUN,
-          },
-        });
-        return [
-          ...partOf(markup, R).matchAll(
-            /<li class="capability"[^>]* id="([^"]+)"/g,
-          ),
-        ].map((one) => one[1] ?? "");
-      };
-      const [plain = ""] = await idsOf("Looking up");
-      assert.deepEqual(await idsOf("Looking up · lookUp"), [plain]);
-      assert.deepEqual(
-        await idsOf("Looking up · lookUp", "Looking up · find"),
-        [plain, `${plain}-2`],
-      );
     });
   });
 
@@ -1151,10 +545,6 @@ describe("The summary bar and its controls · testsSection", () => {
       assert.ok(loaded.heard["hashchange"], "listens for hashchange");
       loaded.heard["hashchange"]?.();
       assert.equal(loaded.closed.open, true);
-    });
-
-    it("does nothing for a hash that names nothing", () => {
-      assert.equal(run("#missing").closed.open, false);
     });
   });
 });

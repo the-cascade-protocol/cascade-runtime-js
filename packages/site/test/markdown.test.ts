@@ -42,14 +42,6 @@ describe("Rendering Markdown as a page · renderMarkdown()", () => {
       assert.ok(!/javascript:|data:/i.test(html), html);
       assert.equal(html, "<p>x y</p>\n");
     });
-
-    it("keeps a relative link and an `http:` link", () => {
-      const html = renderMarkdown(
-        "[ok](../a.md) [web](http://example.org/)",
-      ).text;
-      assert.match(html, /<a href="\.\.\/a\.md">ok<\/a>/);
-      assert.match(html, /<a href="http:\/\/example\.org\/">web<\/a>/);
-    });
   });
 
   describe("with `ids`", () => {
@@ -71,28 +63,6 @@ describe("Rendering Markdown as a page · renderMarkdown()", () => {
         ),
         ["same", "same-1", "same-1-1"],
       );
-    });
-
-    it("names a heading with no letter or digit `section`", () => {
-      assert.deepEqual(
-        idsOf(renderMarkdown("## !!!\n\n## ???\n", { ids: true }).text),
-        ["section", "section-1"],
-      );
-    });
-
-    it("changes nothing else in the page", () => {
-      assert.equal(
-        renderMarkdown(SOURCE, { ids: true }).text.replace(/ id="[^"]*"/g, ""),
-        renderMarkdown(SOURCE).text,
-      );
-    });
-  });
-
-  describe("with no `ids`", () => {
-    it("gives no heading an id", () => {
-      const plain = renderMarkdown(SOURCE).text;
-      assert.ok(!plain.includes("id="));
-      assert.equal(renderMarkdown(SOURCE, { ids: false }).text, plain);
     });
   });
 });

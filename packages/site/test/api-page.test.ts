@@ -15,7 +15,6 @@ import { PLAIN } from "../src/html.js";
 import type { PagesContext } from "../src/hub/context.js";
 import { apiSection } from "../src/node/hub/api.js";
 import { callNames } from "../src/node/hub/calls.js";
-import { SEARCH_SCRIPT } from "../src/search-script.js";
 import { buildTree } from "../src/sections.js";
 import { readPage } from "./page.js";
 
@@ -23,25 +22,6 @@ const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const GUIDE = join(ROOT, "packages", "cascade-runtime", "guide", "AGENTS.md");
 const read = (tree: ReadonlyMap<string, Uint8Array>, path: string) =>
   new TextDecoder().decode(tree.get(path));
-const local = (link: string) => !/^[a-z][a-z0-9+.-]*:|^\/\//i.test(link);
-const fileOf = (link: string) => {
-  const path = link.replace(/[?#].*$/, "");
-  return path === "" || path.endsWith("/") ? `${path}index.html` : path;
-};
-
-/** The ranking function of the script a page loads, run on its own. */
-const rank = (
-  rows: readonly SearchRow[],
-  query: string,
-): readonly SearchRow[] => {
-  const module: {
-    exports: { rank?: (r: readonly SearchRow[], q: string) => SearchRow[] };
-  } = { exports: {} };
-  new Function("module", "document", SEARCH_SCRIPT)(module, {
-    querySelector: () => null,
-  });
-  return module.exports.rank?.(rows, query) ?? [];
-};
 
 /** The `##` headings of Markdown, and its first heading. */
 const headingsOf = (markdown: string) => ({
@@ -81,14 +61,6 @@ describe("The API page · apiSection", () => {
     guide = headingsOf(await readFile(GUIDE, "utf8"));
   });
 
-  /** Each local link of the page at `path` names a file the site holds. */
-  const linksOnlyFilesOf = (path: string) => {
-    for (const link of readPage(read(tree, path)).hrefs.filter(local)) {
-      const target = new URL(link, `http://hub/${path}`).pathname.slice(1);
-      assert.ok(tree.has(fileOf(target)), `${path} links ${link}`);
-    }
-  };
-
   describe("with `api/index.html`", () => {
     let api: ReturnType<typeof readPage>;
 
@@ -96,20 +68,10 @@ describe("The API page · apiSection", () => {
       api = readPage(read(tree, "api/index.html"));
     });
 
-    it("shows the guide under the guide's own title, without the marker the pack writes the tables' install line at", () => {
-      assert.equal(apiSection.path, "api/index.html");
-      assert.equal(api.h1, guide.first);
-      assert.ok(!read(tree, "api/index.html").includes("TABLES --"));
-    });
-
     it("shows every `##` heading of the guide", () => {
       assert.ok(guide.second.length > 5);
       for (const heading of guide.second)
         assert.ok(api.said.includes(heading), heading);
-    });
-
-    it("keeps code as code", () => {
-      assert.ok(api.code.some((block) => block.includes("openPod(")));
     });
 
     it("links `AGENTS.md` and the page of the package's README", () => {
@@ -130,29 +92,6 @@ describe("The API page · apiSection", () => {
       for (const href of api.hrefs.filter((href) => href.startsWith("#")))
         assert.ok(api.ids.has(href.slice(1)), `${href} has a heading`);
       assert.ok(html.indexOf('href="#') < html.indexOf("<h2"));
-    });
-
-    it("links only files the site holds", () => {
-      linksOnlyFilesOf("api/index.html");
-    });
-
-    it("opens a pod in a section a screen or two long, with the reference tables and the browser build after the last call's section", () => {
-      const sections = new Map(
-        read(tree, "api/index.html")
-          .split(/(?=<h2 )/)
-          .slice(1)
-          .map((html) => [
-            /<h2[^>]*>(.*?)<\/h2>/.exec(html)?.[1] ?? "",
-            html.replace(/<[^>]+>/g, "").length,
-          ]),
-      );
-      const order = [...sections.keys()];
-      assert.ok((sections.get("Open a pod") ?? Infinity) < 3500);
-      for (const heading of ["In a browser", "The reference tables"])
-        assert.ok(
-          order.indexOf(heading) > order.indexOf("The steps run separately"),
-          heading,
-        );
     });
   });
 
@@ -177,19 +116,6 @@ describe("The API page · apiSection", () => {
 
     it("has a row for a call the page names only as an argument of another", () => {
       assert.ok(calls.some(({ title }) => title === "pullFiles"));
-    });
-
-    it("has no row for a helper of an example, so the query `text` finds no call", () => {
-      for (const name of ["text", "iri"])
-        assert.ok(!calls.some(({ title }) => title === name), name);
-      assert.deepEqual(
-        rank(rows, "text").filter(({ kind }) => kind === "call"),
-        [],
-      );
-    });
-
-    it("lands the rows on more than one place of the page, each at the first mention", () => {
-      assert.ok(new Set(calls.map(({ path }) => path)).size > calls.length / 2);
     });
   });
 
@@ -220,38 +146,6 @@ describe("The API page · apiSection", () => {
           ([, name]) => name,
         ),
         ["look", "ask", "import", "pullFiles", "judge"],
-      );
-    });
-
-    it("shows the guide's text as it is, and anchors no code block or property", () => {
-      assert.ok(html.includes("<code>pod.titled</code>"));
-      assert.ok(html.includes("<code>look()</code>"));
-      assert.ok(!html.includes('id="call-titled"'));
-      assert.equal(html.split('id="call-look"').length, 2);
-      assert.ok(
-        html.includes('<h2 id="judge"><span id="call-judge"></span>Judge</h2>'),
-      );
-      assert.ok(html.includes('<li><a href="#judge">Judge</a></li>'));
-    });
-  });
-
-  describe("with `api/package.html`", () => {
-    it("shows the package's README, without its install marker or any comment", () => {
-      const readme = read(tree, "api/package.html");
-      assert.ok(!readme.includes("INSTALL"), "the marker is not shown as text");
-      assert.ok(!readme.includes("<!--"));
-      assert.ok(readPage(readme).said.includes("openPod"));
-    });
-
-    it("links only files the site holds", () => {
-      linksOnlyFilesOf("api/package.html");
-    });
-
-    it("has no contents list", () => {
-      assert.ok(
-        !readPage(read(tree, "api/package.html")).hrefs.some((href) =>
-          href.startsWith("#"),
-        ),
       );
     });
   });

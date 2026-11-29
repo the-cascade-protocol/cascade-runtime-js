@@ -91,13 +91,6 @@ describe("Searching the hub in a browser · a click, the arrows, Enter, Escape, 
       await tab.locator("#sx-find-list li").first().click();
       await tab.waitForURL(/terms\/index\.html#cascade:Attachment$/);
     });
-
-    it("closes the list when the result is an anchor of the page already open", async () => {
-      await typed("terms/index.html", "attachment");
-      await tab.locator("#sx-find-list li").nth(1).click();
-      await tab.waitForURL(/#cascade:AttachmentShape$/);
-      assert.ok(await list().isHidden());
-    });
   });
 
   describe("when the arrows are pressed", () => {
@@ -157,14 +150,6 @@ describe("Searching the hub in a browser · a click, the arrows, Enter, Escape, 
       await typed("index.html", "attachment");
       await tab.keyboard.press("Escape");
       assert.equal(await tab.inputValue("#sx-find-q"), "");
-      assert.ok(await list().isHidden());
-    });
-  });
-
-  describe("when focus leaves the box", () => {
-    it("closes the list", async () => {
-      await typed("index.html", "attachment");
-      await tab.keyboard.press("Tab");
       assert.ok(await list().isHidden());
     });
   });

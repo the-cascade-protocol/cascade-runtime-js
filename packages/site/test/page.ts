@@ -1,11 +1,11 @@
 /** A cell of an answer: its term in N-Triples, and the links in it. */
-export interface Cell {
+interface Cell {
   readonly value: string;
   readonly hrefs: readonly string[];
 }
 
 /** A block of a page: one query, with its rows by shown column. */
-export interface Block {
+interface Block {
   readonly id?: string;
   readonly title: string;
   readonly path: string;

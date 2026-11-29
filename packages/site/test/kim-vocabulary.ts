@@ -49,7 +49,7 @@ export const KIT = `Feature: Kim's pod
       Then the pod holds 1 allergy
 `;
 
-export const THE_KIT = `Feature: The conformance kit
+const THE_KIT = `Feature: The conformance kit
   Rule: Check 1. Every example passes
     Its tests are the examples.
 

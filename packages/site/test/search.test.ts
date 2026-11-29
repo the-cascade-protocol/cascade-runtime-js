@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, posix } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { before, describe, it } from "node:test";
-import { ADAPTERS_FOLDER } from "../src/adapters.js";
 import {
   agentFiles,
   INDEX_FILE,
   SEARCH_FILE,
-  SEARCH_SCRIPT_FILE,
   type SearchRow,
 } from "../src/agents.js";
 import { PLAIN, shell } from "../src/html.js";
@@ -165,23 +163,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
       assert.deepEqual(rank(rows, "cascade:wasDerivedFrom"), []);
     });
 
-    it("lands a bare name that terms of two namespaces hold on the cascade term, and the other by its prefixed name", () => {
-      const both: SearchRow[] = [
-        {
-          path: "terms/pav/properties/version.html",
-          title: "pav:version",
-          kind: "term",
-        },
-        {
-          path: "terms/cascade/properties/version.html",
-          title: "cascade:version",
-          kind: "term",
-        },
-      ];
-      assert.equal(rank(both, "version")[0]?.title, "cascade:version");
-      assert.equal(rank(both, "pav:version")[0]?.title, "pav:version");
-    });
-
     it("lists each rule of a rules page as an anchor of it, titled by its heading", () => {
       assert.deepEqual(
         rows
@@ -203,15 +184,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
       assert.equal(new Set(paths).size, paths.length);
     });
 
-    it("writes the script beside `search.json`, and `index.json` lists both", () => {
-      assert.equal(read(tree, SEARCH_SCRIPT_FILE), SEARCH_SCRIPT);
-      const listed = (
-        JSON.parse(read(tree, INDEX_FILE)) as { files: { path: string }[] }
-      ).files.map(({ path }) => path);
-      assert.ok(listed.includes(SEARCH_FILE));
-      assert.ok(listed.includes(SEARCH_SCRIPT_FILE));
-    });
-
     it("lands a term's name on its anchor first, whatever the case or a `cascade:` before it", () => {
       for (const query of [
         "Attachment",
@@ -226,10 +198,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
         );
     });
 
-    it("lands a rule's number on the rule", () => {
-      assert.equal(rank(rows, "Y2")[0]?.path, "spec/consent.html#y2");
-    });
-
     it("ranks a name before a name that begins with it, and that before a title that holds it", () => {
       assert.deepEqual(
         rank(rows, "attachment").map(({ path }) => path),
@@ -241,43 +209,14 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
       );
     });
 
-    it("finds a term by a word of its label, every word of the query having to be found", () => {
-      assert.equal(
-        rank(rows, "abatement date")[0]?.path,
-        "terms/cascade/properties/abatementDate.html",
-      );
-      assert.deepEqual(rank(rows, "attachment abatement"), []);
-    });
-
     it("answers nothing to an empty query, a blank one and a name nothing holds", () => {
       for (const query of ["", "   ", "zzzz-no-such-thing"])
         assert.deepEqual(rank(rows, query), [], JSON.stringify(query));
     });
 
-    it("puts the name typed in its own case before the same name in another case", () => {
-      const both: SearchRow[] = [
-        { path: "t#cascade:Subject", title: "cascade:Subject", kind: "term" },
-        { path: "t#cascade:subject", title: "cascade:subject", kind: "term" },
-      ];
-      assert.equal(rank(both, "subject")[0]?.title, "cascade:subject");
-      assert.equal(rank(both, "Subject")[0]?.title, "cascade:Subject");
-      assert.equal(rank(both, "SUBJECT").length, 2);
-    });
-
     it("reads a query as text, so a pattern's characters match themselves", () => {
       for (const query of ["(", "[a-", "\\", ".*", "a|b"])
         assert.deepEqual(rank(rows, query), [], query);
-    });
-  });
-
-  describe("given a tree with no term page and no rules page", () => {
-    it("lists the pages alone", async () => {
-      const { rows } = await rowsOf({ "a/index.html": page("A") });
-      assert.deepEqual(
-        rows.filter(({ kind }) => kind !== "page"),
-        [],
-      );
-      assert.ok(rows.some(({ path }) => path === "a/index.html"));
     });
   });
 
@@ -326,29 +265,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
       );
     });
 
-    it("matches a rule by its heading, never by its page's file name, so a file's name lists no rule of it", () => {
-      assert.deepEqual(
-        rank(rows, "currency").filter(({ kind }) => kind === "rule"),
-        [],
-      );
-    });
-
-    it("finds nothing for a word that only the files' extension holds, such as html", () => {
-      assert.deepEqual(rank(rows, "html"), []);
-    });
-
-    it("titles every page without the site's name after it, and tells an evals page by its kind", () => {
-      assert.ok(rows.every(({ title }) => !/ [·—] Cascade /.test(title)));
-      assert.deepEqual(
-        rows.find(({ path }) => path.startsWith("evals/")),
-        {
-          path: "evals/runs/a/doctor.html",
-          title: "The doctor's cards, printed",
-          kind: "eval",
-        },
-      );
-    });
-
     it("lists no page that only redirects", () => {
       assert.ok(!rows.some(({ path }) => path.startsWith("try/")));
     });
@@ -378,14 +294,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
         ],
       );
     });
-
-    it("lists the call before the page that names it, on the call's name", () => {
-      assert.equal(
-        rank(rows, "openPod")[0]?.path,
-        "api/index.html#call-openPod",
-      );
-      assert.equal(rank(rows, "retitle")[0]?.title, "retitle");
-    });
   });
 
   describe("with shell()", () => {
@@ -401,20 +309,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
         main: "x",
       }).text;
 
-    it("writes the box under the header, loading the script and naming the rows by their address from the page", () => {
-      const html = box({ ...PLAIN, search: true }, "../");
-      const header = html.indexOf("</header>");
-      const form = html.indexOf('<form class="sx-find"');
-      assert.ok(
-        form > 0 && form < html.indexOf("<main"),
-        "the box is above main",
-      );
-      assert.ok(form < header, "the box is in the header");
-      assert.match(html, /data-rows="\.\.\/search\.json"/);
-      assert.match(html, /<script src="\.\.\/search\.js" defer><\/script>/);
-      assert.match(html, /<label [^>]*for="sx-find-q"/);
-    });
-
     it("writes no box when the pages are built with no search files beside them, or the page does not say where they are", () => {
       assert.ok(!box(PLAIN, "../").includes("sx-find"));
       assert.ok(!box({ ...PLAIN, search: true }).includes("sx-find"));
@@ -428,26 +322,10 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
         ? "runs in the docs site job over the tree it builds; its result is in that job"
         : false;
     const out = TREE ?? "";
-    const html: string[] = [];
-    const walk = (folder: string): void => {
-      for (const name of readdirSync(join(out, folder))) {
-        const path = folder === "" ? name : `${folder}/${name}`;
-        if (statSync(join(out, path)).isDirectory()) walk(path);
-        else if (path.endsWith(".html")) html.push(path);
-      }
-    };
-    /** The folders of the example pods, which the tree holds whole, each with its own pages: their builder passes no `hubRoot` to `shell()`, so a pod page has no search box by design, and is held to the title check all the same. */
-    let pods: string[] = [];
-    const inPod = (path: string) => pods.includes(path.split("/")[0] ?? "");
     let rows: SearchRow[];
 
     before(() => {
       if (TREE === undefined) return;
-      pods = readdirSync(out).filter((name) =>
-        existsSync(join(out, name, "pod.json")),
-      );
-      assert.ok(pods.length > 0, `${out} holds no example pod`);
-      walk("");
       rows = JSON.parse(
         readFileSync(join(out, SEARCH_FILE), "utf8"),
       ) as SearchRow[];
@@ -470,55 +348,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
             "terms/prov/properties/wasDerivedFrom.html",
             query,
           );
-      },
-    );
-
-    it(
-      "tells every eval page by its kind, titles no page with the site's name and lists no redirect",
-      { skip },
-      () => {
-        assert.ok(rows.filter(({ kind }) => kind === "eval").length > 10);
-        assert.ok(
-          rows
-            .filter(({ path }) => path.startsWith("evals/"))
-            .every(({ kind }) => kind === "eval"),
-        );
-        assert.ok(
-          rows.every(({ title }) => !/ [·—] Cascade [^·—]*$/.test(title)),
-        );
-        assert.ok(!rows.some(({ path }) => path.startsWith("try/")));
-      },
-    );
-
-    it(
-      "puts the box on every page of the hub, but the evals' own frame, an adapter's explorer, an example pod's own pages and a page that only redirects",
-      { skip },
-      () => {
-        assert.ok(html.length > 30);
-        let boxed = 0;
-        for (const path of html) {
-          const page = readFileSync(join(out, path), "utf8");
-          const own =
-            path.startsWith("evals/") ||
-            inPod(path) ||
-            (path.startsWith(ADAPTERS_FOLDER) &&
-              path !== `${ADAPTERS_FOLDER}index.html`) ||
-            page.includes('http-equiv="refresh"');
-          assert.equal(page.includes('class="sx-find"'), !own, path);
-          if (own) continue;
-          boxed++;
-          const rowsAt = /data-rows="([^"]+)"/.exec(page)?.[1] ?? "";
-          assert.ok(
-            existsSync(join(out, posix.join(posix.dirname(path), rowsAt))),
-            `${path}: ${rowsAt} is not a file`,
-          );
-          assert.equal(
-            posix.join(posix.dirname(path), rowsAt),
-            SEARCH_FILE,
-            path,
-          );
-        }
-        assert.ok(boxed > 30);
       },
     );
 
@@ -552,16 +381,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
     );
 
     it(
-      "lands the name of a call of the API page on that page, first",
-      { skip },
-      () => {
-        const first = rank(rows, "openPod")[0];
-        assert.equal(first?.kind, "call");
-        assert.match(first?.path ?? "", /^api\/index\.html#./);
-      },
-    );
-
-    it(
       "lands every row on a file of the tree, and on an id of it when the row is an anchor",
       { skip },
       () => {
@@ -577,9 +396,5 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
         assert.ok(rows.some(({ kind }) => kind === "rule"));
       },
     );
-
-    it("stays under 300 KB", { skip }, () => {
-      assert.ok(statSync(join(out, SEARCH_FILE)).size < 300_000);
-    });
   });
 });

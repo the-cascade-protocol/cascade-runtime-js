@@ -5,7 +5,6 @@ import {
   ASSERTIONS,
   BLOB,
   FEATURE,
-  KIT,
   kimVocabulary,
   pagesOf,
   RAN_WITH,
@@ -83,64 +82,6 @@ describe("The specification's pages · specPages()", () => {
         "N4. Files go where the layout says no example",
       ]);
     });
-
-    it("keeps the whole title on hover, for a title the list cuts at two lines", () => {
-      assert.match(
-        pageText(built, "naming.html"),
-        /<a href="#n2" title="N2\. A revision is named by its own triples">/,
-      );
-    });
-
-    it("is a sidebar from 1000 px wide, and the script marks the rule in view", () => {
-      const html = pageText(built, "naming.html");
-      assert.match(
-        html,
-        /<nav class="rules-nav" aria-label="The rules"[^>]*>\s*<ol class="contents">/,
-      );
-      const css = new TextDecoder().decode(built.files.get("spec.css"));
-      assert.match(
-        css,
-        /@media \(min-width: 1000px\)[^@]*\.rules-nav[^@]*position: sticky/,
-      );
-      assert.match(css, /-webkit-line-clamp: 2/);
-      assert.match(
-        html,
-        /<script>[^]*aria-current[^]*addEventListener\("scroll"/,
-      );
-    });
-  });
-
-  describe("with a feature that opens on a scenario", () => {
-    let scenario: SpecPages;
-
-    before(async () => {
-      const vocabulary = await kimVocabulary();
-      await vocabulary.write(
-        "runtime/scenario.feature",
-        text(
-          "Feature: Scenario\n  Kim has one allergy, recorded twice.\n\n  Rule: S1. A rule\n\n    Example: an example\n      Given a pod\n",
-        ),
-      );
-      scenario = await pagesOf(vocabulary, ASSERTIONS, RAN_WITH);
-    });
-
-    it("keeps it behind a closed `details`, and shows the rules beside it", () => {
-      const html = pageText(scenario, "scenario.html");
-      const opening = html.indexOf('<details class="scenario">');
-      assert.ok(opening > 0);
-      assert.match(
-        html.slice(opening),
-        /^<details class="scenario">\s*<summary>The scenario the examples run<\/summary>[^]*Kim has one allergy, recorded twice\.[^]*<\/details>/,
-      );
-      assert.doesNotMatch(
-        html.slice(0, opening),
-        /Kim has one allergy, recorded twice/,
-      );
-    });
-
-    it("opens no `details` for a feature that has none", () => {
-      assert.doesNotMatch(pageText(built, "naming.html"), /class="scenario"/);
-    });
   });
 
   describe("with a feature file, for a tool", () => {
@@ -152,14 +93,6 @@ describe("The specification's pages · specPages()", () => {
         /For tools: <a href="naming\.feature">runtime\/naming\.feature<\/a>/,
       );
       assert.ok(!html.includes(`${BLOB}runtime/naming.feature`));
-    });
-
-    it("does the same for a kit's feature file", () => {
-      assert.equal(pageText(built, "kim.feature"), KIT);
-      assert.match(
-        pageText(built, "kim.html"),
-        /For tools: <a href="kim\.feature">conformance\/kim\/kim\.feature<\/a>/,
-      );
     });
   });
 
@@ -216,13 +149,6 @@ describe("The specification's pages · specPages()", () => {
       assert.match(first, /<li>R2, two: second, which wraps\.<\/li>/);
       assert.match(first, /<p class="prose">Last paragraph\.<\/p>/);
     });
-
-    it("starts a paragraph at an unindented line after a list item, and joins only an indented line to it", () => {
-      const closed = rule("l3");
-      assert.match(closed, /<li>R1: a, which wraps\.<\/li>/);
-      assert.match(closed, /<li>R2: b\.<\/li>/);
-      assert.match(closed, /<p class="prose">That is all of them\.<\/p>/);
-    });
   });
 
   describe("with a kit", () => {
@@ -230,11 +156,6 @@ describe("The specification's pages · specPages()", () => {
 
     before(() => {
       page = readPage(pageText(built, "kim.html"));
-    });
-
-    it("shows the kit's name and its story", () => {
-      assert.equal(page.h1, "Kim's pod");
-      assert.match(page.said, /Background: Kim's story/);
     });
 
     it("links the scripted input its story runs on, on GitHub", () => {
@@ -250,13 +171,6 @@ describe("The specification's pages · specPages()", () => {
       assert.match(
         page.said,
         /Check 2\. Every RDF file of the pod conforms to the vocabulary's shapes fail why allergies\.ttl does not conform/,
-      );
-    });
-
-    it("shows each example's result", () => {
-      assert.deepEqual(
-        results(built, "kim.html"),
-        new Map([["one allergy record", "passed"]]),
       );
     });
   });

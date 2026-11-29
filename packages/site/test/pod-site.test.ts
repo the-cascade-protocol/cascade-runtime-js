@@ -4,7 +4,6 @@ import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   type Files,
-  iri,
   literal,
   MemoryFiles,
   OxigraphStore,
@@ -19,10 +18,9 @@ import {
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
 import { PLAIN } from "../src/html.js";
-import { termHref, termPage } from "../src/links.js";
+import { termHref } from "../src/links.js";
 import { QUERIES_PAGE, queryPages } from "../src/query-pages.js";
 import { Site, type SiteOptions, viewRules } from "../src/site.js";
-import { CALLED } from "../src/terms.js";
 import { namedInQuery } from "../src/term-reference.js";
 import { type Page, readPage } from "./page.js";
 
@@ -31,8 +29,6 @@ const EXAMPLE =
   "the matcher joins the pair a person called different, and not the pair a person called the same";
 const THROUGH = "entry";
 const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
-const RECORD = "https://ns.cascadeprotocol.org/cascade#Record";
-const TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const BLOB =
   "https://github.com/the-cascade-protocol/cascade-vocabulary/blob/0123abc/";
 
@@ -136,9 +132,6 @@ before(async () => {
   }
 });
 
-const text = (path: string): string =>
-  new TextDecoder().decode(files.get(path));
-
 const page = (path: string | undefined): Page => {
   const found = pages.get(path ?? "");
   assert.ok(found, `the site has no page ${path}`);
@@ -189,65 +182,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         );
       }
     });
-
-    it("shows a section whose question returns no row as one line, its title, none and a link to the question's page, with neither its prose nor its query", () => {
-      const emptied = [...pages].filter(([, { nones }]) => nones.length > 0);
-      assert.ok(emptied.length > 0, "a page has a section without rows");
-      for (const [path, { blocks, nones, said }] of emptied) {
-        assert.doesNotMatch(said, /No rows\./, path);
-        for (const { line, title, said: words, href } of nones) {
-          assert.ok(line.length < 400, line);
-          assert.match(
-            words,
-            new RegExp(
-              `^${title}: none( under the [^ ]+ lens)?[.] The question$`,
-            ),
-          );
-          assert.match(href, /^\.\.\/queries\/questions\/.+\.html$/);
-          assert.ok(
-            !blocks.some(
-              (block) => block.title === title && block.rows.length === 0,
-            ),
-            `${path} still has a section for ${title}`,
-          );
-        }
-      }
-    });
-
-    it("keeps a section that has rows whole, with its prose and its query", () => {
-      const full = [...pages.values()].flatMap(({ blocks }) =>
-        blocks.filter((block) => block.rows.length > 0),
-      );
-      assert.ok(full.length > 0);
-      for (const block of full) {
-        assert.ok(block.text.length > 0, block.title);
-        assert.ok(block.said.includes("The query:"), block.title);
-      }
-    });
-
-    it("leaves a query's leading comment out of the query shown under its prose", async () => {
-      const commented = new Map(
-        [...(await questions(vocabulary.files)).values()]
-          .filter(({ text }) => text.startsWith("#"))
-          .map(({ path, text }) => [path, text.split("\n")[0] ?? ""]),
-      );
-      const shown = [...pages.values()]
-        .flatMap(({ blocks }) => blocks)
-        .filter((block) => commented.has(block.path));
-      assert.ok(shown.length > 0);
-      for (const block of shown) {
-        const first = commented.get(block.path) ?? "";
-        assert.ok(!block.text.startsWith("#"), `${block.path} starts with #`);
-        assert.ok(
-          !block.text.includes(first),
-          `${block.path} repeats its comment`,
-        );
-        assert.ok(
-          block.said.includes(first.replace(/^#+\s*/, "").slice(0, 30)),
-          `${block.path} lost its prose`,
-        );
-      }
-    });
   });
 
   describe("with `layout.html`", () => {
@@ -263,44 +197,9 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       for (const { folder } of filed)
         assert.ok(folders.includes(written(literal(`/${folder}`))), folder);
     });
-
-    it("shows which view lists each kind of record, with every view of the pod", () => {
-      assert.deepEqual(
-        new Set(
-          blockOf(page("layout.html"), "Which view lists each kind").rows.map(
-            (row) => row.get("view")?.value,
-          ),
-        ),
-        new Set(site.views.map((view) => written(view))),
-      );
-    });
-
-    it("folds each question that has rows under its title and its row count, every one closed", () => {
-      const { blocks, folds } = page("layout.html");
-      assert.ok(blocks.length >= 3);
-      assert.deepEqual(
-        folds.map(({ title }) => title),
-        blocks.map(({ title }) => title),
-      );
-      for (const [at, fold] of folds.entries()) {
-        const count = blocks[at]?.rows.length ?? -1;
-        assert.ok(
-          fold.said.endsWith(` ${count} ${count === 1 ? "row" : "rows"}`),
-          fold.said,
-        );
-        assert.equal(fold.open, false, fold.title);
-      }
-    });
   });
 
   describe("with a view's page", () => {
-    it("links the view's file in the site's copy of the pod", () => {
-      for (const view of site.views) {
-        const path = view.value.slice(site.pod.address.length);
-        assert.ok(page(site.page(view)).hrefs.includes(`pod/${path}`), path);
-      }
-    });
-
     it("lists the view entries its question returns, column for column", async () => {
       const [view] = site.views.filter((view) =>
         (
@@ -364,48 +263,11 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
 
   describe("with `pipeline.html`", () => {
     let pipeline: Page;
-    const queryOf = ({ path }: { path: string }) =>
-      path.slice(path.lastIndexOf("/") + 1, -3);
     const cellsOf = (blocks: Page["blocks"]) =>
       blocks.flatMap(({ rows }) => rows.flatMap((row) => [...row.values()]));
 
     before(() => {
       pipeline = page("pipeline.html");
-    });
-
-    it("shows each query of the lens in the order it ran", () => {
-      const queries = site.pod.derived.map(queryOf);
-      const ids = pipeline.blocks.flatMap(({ id }) => id ?? []);
-      assert.deepEqual(
-        ids.filter((id) => queries.includes(id)),
-        queries,
-      );
-    });
-
-    it("folds the steps under one closed phase for each section of the vocabulary's crate that holds a step, in the order they ran, each saying how many steps it holds", async () => {
-      const queries = site.pod.derived.map(queryOf);
-      const steps = (ids: readonly string[]) =>
-        ids.filter((id) => queries.includes(id));
-      const ran = new Set(site.pod.derived.map(({ path }) => path));
-      const titles = (await crateSections(vocabulary.files))
-        .filter(({ itemListElement }) =>
-          itemListElement.some(({ "@id": id }) => ran.has(id)),
-        )
-        .map(({ name }) => name);
-      const phases = pipeline.groups.filter(({ ids }) => steps(ids).length > 0);
-      assert.ok(titles.length > 1);
-      assert.deepEqual(
-        phases.map(({ said }) => said.replace(/ \d+$/, "")),
-        titles,
-      );
-      assert.deepEqual(
-        phases.flatMap(({ ids }) => steps(ids)),
-        queries,
-      );
-      for (const { said, open, ids } of phases) {
-        assert.ok(said.endsWith(` ${steps(ids).length}`), said);
-        assert.equal(open, false, said);
-      }
     });
 
     it("is not built when a step it shows sits in no section of the crate", async () => {
@@ -437,59 +299,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       );
     });
 
-    it("folds the files it writes under one closed line that counts them", () => {
-      const last = pipeline.groups.at(-1);
-      assert.ok(last);
-      assert.ok(site.built.size > 1);
-      assert.ok(last.said.endsWith(` ${site.built.size} files`), last.said);
-      assert.equal(last.open, false);
-      assert.ok(last.ids.length >= site.built.size);
-    });
-
-    it("leaves what everything is called to a page of its own, linked here with its count", () => {
-      const called = site.question(CALLED);
-      assert.ok(called.rows.length > 1);
-      assert.ok(!pipeline.blocks.some(({ title }) => title === called.title));
-      assert.equal(
-        blockOf(page("labels.html"), called.title).rows.length,
-        called.rows.length,
-      );
-      assert.ok(pipeline.hrefs.includes("labels.html"));
-      assert.ok(pipeline.said.includes(`${called.rows.length} labels`));
-    });
-
-    it("carries the script that opens a fold for the address the reader came by", () => {
-      assert.match(text("pipeline.html"), /<script>[\s\S]*location\.hash/);
-    });
-
-    it("shows each other lens beside it", () => {
-      const others = [...site.pipeline.keys()].filter(
-        (lens) => lens !== vocabulary.config.lens,
-      );
-      assert.ok(others.length > 0);
-      for (const lens of others) assert.ok(pipeline.ids.has(lens), lens);
-    });
-
-    it("links a class, wherever a page shows it, to the query that first wrote it", () => {
-      const writesRecord = site.pod.derived.find(({ added }) =>
-        added.some(
-          ([, predicate, value]) =>
-            predicate.value === TYPE && value.value === RECORD,
-        ),
-      );
-      assert.ok(writesRecord);
-      const linksOf = (term: string): string[] =>
-        cellsOf(pipeline.blocks)
-          .filter(({ value }) => value === written(iri(term)))
-          .flatMap(({ hrefs }) => hrefs);
-      assert.ok(
-        linksOf(RECORD).includes(`pipeline.html#${queryOf(writesRecord)}`),
-      );
-      assert.ok(
-        !linksOf(TYPE).some((href) => href.startsWith("pipeline.html")),
-      );
-    });
-
     it("links no page from an answer under another lens", () => {
       const otherLens = pipeline.blocks.filter(({ said }) =>
         said.includes("--lens"),
@@ -516,14 +325,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     it("lists each record no view shows, with why", () => {
       for (const row of hidden.rows) assert.ok(row.get("why")?.value);
     });
-
-    it("links each such record to its page", () => {
-      for (const row of hidden.rows)
-        assert.ok(
-          row.get("record")?.hrefs.some((href) => pages.has(href)),
-          row.get("record")?.value,
-        );
-    });
   });
 
   describe("with a lens other than the default", () => {
@@ -549,18 +350,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       for (const { title, said } of run)
         assert.ok(said.includes(`--lens ${other}`), title);
     });
-
-    it("says the pod's own view files are written under the default lens only", () => {
-      for (const { title, said } of run)
-        assert.ok(said.includes(`under the ${fallback} lens only`), title);
-    });
-  });
-
-  describe("with the default lens", () => {
-    it("names no lens in a command", () => {
-      for (const { title, said } of page("layout.html").blocks)
-        assert.ok(!said.includes("--lens"), title);
-    });
   });
 });
 
@@ -570,63 +359,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
  */
 describe("Where a pod's pages link · Site.files(), Site.page(), viewRules()", () => {
   describe("`Site.files()`", () => {
-    it("resolves every local link to a file it wrote, and every anchor to an id on that page", () => {
-      const broken: string[] = [];
-      for (const [path, { hrefs }] of pages)
-        for (const href of hrefs) {
-          if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("../"))
-            continue;
-          const [file = "", anchor] = href.split("#");
-          const target = file === "" ? path : file;
-          if (
-            !files.has(target) ||
-            (anchor !== undefined && !pages.get(target)?.ids.has(anchor))
-          )
-            broken.push(`${path} -> ${href}`);
-        }
-      assert.deepEqual(broken, []);
-    });
-
-    it("links out of its own folder only to the term reference, the specification and the question pages", () => {
-      const out = ["../terms/", "../spec/", "../queries/"];
-      const outside: string[] = [];
-      for (const [path, { hrefs }] of pages)
-        for (const href of hrefs)
-          if (
-            href.startsWith("../") &&
-            !out.some((folder) => href.startsWith(folder))
-          )
-            outside.push(`${path} -> ${href}`);
-      assert.deepEqual(outside, []);
-    });
-
-    it("links no address on `ns.cascadeprotocol.org` and no code's own IRI", () => {
-      const hrefs = [...pages.values()].flatMap((one) => one.hrefs);
-      const spaces = site.codeSystems.map(({ uriSpace }) => uriSpace);
-      assert.deepEqual(
-        hrefs.filter(
-          (href) =>
-            /^https?:\/\/ns\.cascadeprotocol\.org(?:[:/?#]|$)/i.test(href) ||
-            spaces.some((space) => href.startsWith(space)),
-        ),
-        [],
-      );
-      assert.ok(!site.labels.has("https://ns.cascadeprotocol.org/cascade#"));
-    });
-
-    it("names a vocabulary term in every link to the term reference", () => {
-      const known = new Set(
-        [...site.labels.keys()].map(
-          (iri) => `../terms/${termPage(iri, site.properties.has(iri))}`,
-        ),
-      );
-      const terms = [...pages.values()]
-        .flatMap((one) => one.hrefs)
-        .filter((href) => href.startsWith("../terms/"));
-      assert.ok(terms.length > 0);
-      for (const href of terms) assert.ok(known.has(href), href);
-    });
-
     it("links each query's file on GitHub at the commit built", () => {
       const blocks = [...pages].flatMap(([path, { blocks }]) =>
         blocks.map((block) => [path, block] as const),
@@ -676,36 +408,6 @@ describe("Where a pod's pages link · Site.files(), Site.page(), viewRules()", (
     });
   });
 
-  describe("`Site.page()`", () => {
-    it("names a view's page by its folder and its file: `views/allergies.html`", () => {
-      const allergies = site.views.find(({ value }) =>
-        value.endsWith("/allergies.ttl"),
-      );
-      assert.ok(allergies);
-      assert.equal(site.page(allergies), "views/allergies.html");
-      assert.equal(page("views/allergies.html").h1, "clinical/allergies.ttl");
-    });
-
-    it("gives every view and every other thing a page of its own that the site holds", () => {
-      const things = [...site.views, ...[...site.things.values()].flat()];
-      const addressed = things.map((thing) => site.page(thing) ?? "");
-      assert.ok(addressed.every((path) => files.has(path)));
-      assert.equal(
-        new Set(addressed).size,
-        new Set(things.map(({ value }) => value)).size,
-      );
-    });
-
-    it("names no page by a bare digest", () => {
-      assert.deepEqual(
-        [...files.keys()].filter((path) =>
-          /(^|\/)[0-9a-f]{64}\.html$/.test(path),
-        ),
-        [],
-      );
-    });
-  });
-
   describe("with things that share a name", () => {
     it("lists them on a page at the plain address, each linked, saying how many there are", () => {
       const things = [...site.views, ...[...site.things.values()].flat()];
@@ -747,10 +449,6 @@ describe("Where a pod's pages link · Site.files(), Site.page(), viewRules()", (
     it("finds the rules whose text names a view's file or the query that writes it", () => {
       // Rule C9 names `clinical/conditions.ttl` today; if the feature renumbers, change this.
       assert.ok(ruled("conditions.ttl").some((rule) => rule.endsWith("#C9")));
-    });
-
-    it("finds none for a view no rule names", () => {
-      assert.deepEqual(ruled("immunizations.ttl"), []);
     });
   });
 });

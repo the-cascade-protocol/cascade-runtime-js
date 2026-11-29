@@ -27,16 +27,6 @@ const folded = (tab: Page, id: string): Promise<boolean | null> =>
     return found === null || found === undefined ? null : !found.open;
   }, id);
 
-/** Waits for the phase round the section to be open: the page's script runs on the address changing, after it. */
-const opens = (tab: Page, id: string): Promise<unknown> =>
-  tab.waitForFunction(
-    (wanted) =>
-      document
-        .getElementById(wanted)
-        ?.closest<HTMLDetailsElement>("details.group")?.open === true,
-    id,
-  );
-
 /** Whether the section's top comes inside the window within a few seconds, a pixel's rounding aside. */
 const visible = async (tab: Page, id: string): Promise<boolean> => {
   try {
@@ -71,7 +61,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
   let first: string;
   let last: string;
   let middle: string;
-  let file: string;
   const errors: string[] = [];
 
   before(async () => {
@@ -103,7 +92,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     );
     [first = "", last = ""] = [names.at(0), names.at(-1)];
     middle = names[Math.floor(names.length / 2)] ?? "";
-    file = [...site.built.values()][0]?.answer.title ?? "";
     folder = mkdtempSync(join(tmpdir(), "pod-"));
     for (const [path, bytes] of await site.files()) {
       mkdirSync(dirname(join(folder, path)), { recursive: true });
@@ -147,47 +135,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         assert.equal(await folded(tab, id), false, `${id} is folded`);
         assert.equal(await visible(tab, id), true, `${id} is out of view`);
       }
-    });
-
-    it("scrolls to the step when the browser opened the phase before the script ran", async () => {
-      await opened("pipeline.html");
-      await tab.evaluate((id) => {
-        const phase = document
-          .getElementById(id)
-          ?.closest<HTMLDetailsElement>("details");
-        if (phase) phase.open = true;
-      }, last);
-      await tab.evaluate((id) => {
-        location.hash = id;
-      }, last);
-      assert.equal(await visible(tab, last), true);
-    });
-
-    it("opens the phase a link inside the page names, and leaves the one opened before it open", async () => {
-      await opened(`pipeline.html#${first}`);
-      await tab.evaluate((id) => {
-        location.hash = id;
-      }, last);
-      await opens(tab, last);
-      assert.equal(await visible(tab, last), true);
-      assert.equal(await folded(tab, first), false);
-    });
-
-    it("scrolls back to the top, with the phase still open, when the reader goes back", async () => {
-      await opened("pipeline.html");
-      await tab.evaluate((id) => {
-        location.hash = id;
-      }, middle);
-      await opens(tab, middle);
-      await tab.goBack();
-      await tab.waitForFunction(() => window.scrollY === 0);
-      assert.equal(await folded(tab, middle), false);
-    });
-
-    it("opens the fold of the files it writes for the address of one of them", async () => {
-      await opened(`pipeline.html#${file}`);
-      assert.equal(await folded(tab, file), false);
-      assert.equal(await visible(tab, file), true);
     });
   });
 

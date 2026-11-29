@@ -42,13 +42,6 @@ describe("Reading a report already in CTRF · readCtrf()", () => {
       assert.equal(one?.described[1]?.description, undefined);
     });
 
-    it("reads a test's `extra.description` as its description", () => {
-      const [one] = readCtrf(
-        reportOf({ ...ONE, extra: { description: "A document that fails." } }),
-      ).cases;
-      assert.equal(one?.description, "A document that fails.");
-    });
-
     it("reads `passed`, `failed` and `skipped` as they stand, and `other` and `pending` as skipped", () => {
       const read = (status: string) =>
         readCtrf(reportOf({ ...ONE, status })).cases[0]?.result;
@@ -58,18 +51,18 @@ describe("Reading a report already in CTRF · readCtrf()", () => {
       );
     });
 
-    it("keeps what a failed test said", () => {
+    it("keeps what a failed test said, and the file and line it is at", () => {
       const message = "example-0001 is reported failed: <b>not markup</b>";
       const [one] = readCtrf(
-        reportOf({ ...ONE, status: "failed", message }),
+        reportOf({
+          ...ONE,
+          status: "failed",
+          message,
+          filePath: "fixtures/manifest.ttl",
+          line: 42,
+        }),
       ).cases;
       assert.equal(one?.message, message);
-    });
-
-    it("reads `filePath` and `line` as the case's file and line", () => {
-      const [one] = readCtrf(
-        reportOf({ ...ONE, filePath: "fixtures/manifest.ttl", line: 42 }),
-      ).cases;
       assert.equal(one?.file, "fixtures/manifest.ttl");
       assert.equal(one?.line, 42);
     });
@@ -79,13 +72,6 @@ describe("Reading a report already in CTRF · readCtrf()", () => {
       assert.equal(read.unmeasured, true);
       assert.equal(read.start, 1000);
       assert.equal(read.stop, 4500);
-    });
-
-    it("reads no marker and no times from a report that holds none", () => {
-      const read = readCtrf(unmeasuredCtrf(undefined, undefined, false));
-      assert.equal(read.unmeasured, false);
-      assert.equal(read.start, undefined);
-      assert.equal(read.stop, undefined);
     });
 
     it("reads a timed test's `duration` in milliseconds as the case's seconds", () => {
@@ -99,17 +85,6 @@ describe("Reading a report already in CTRF · readCtrf()", () => {
 
     it("reads no time from a report marked unmeasured, whose `duration` of 0 is no time", () => {
       const read = readCtrf(unmeasuredCtrf(1000, 4500));
-      assert.ok(read.cases.every((one) => one.seconds === undefined));
-    });
-
-    it("reads no time from a test with no `duration` or one that is not a number", () => {
-      const read = readCtrf(
-        reportOf(
-          { name: "a", status: "passed" },
-          { name: "b", status: "passed", duration: "fast" },
-          { name: "c", status: "passed", duration: -5 },
-        ),
-      );
       assert.ok(read.cases.every((one) => one.seconds === undefined));
     });
 

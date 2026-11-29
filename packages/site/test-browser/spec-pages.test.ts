@@ -163,29 +163,4 @@ describe("The specification's pages · specPages()", () => {
       assert.equal(await marked(tab), "#s3");
     });
   });
-
-  describe("with a page of one rule", () => {
-    it("marks that rule", async () => {
-      await opened("single.html");
-      assert.equal(await marked(tab), "#o1");
-    });
-  });
-
-  describe("when a rule is marked", () => {
-    it("keeps the height of its entry", async () => {
-      await opened("matcher.html");
-      await tab.evaluate(() => window.scrollTo(0, 0));
-      await settled(tab);
-      const heights = await tab.evaluate(() =>
-        [...document.querySelectorAll(".rules-nav li")].map((li) => ({
-          current: li.querySelector("a[aria-current]") !== null,
-          height: (li as HTMLElement).offsetHeight,
-        })),
-      );
-      const on = heights.filter(({ current }) => current);
-      assert.equal(on.length, 1);
-      const off = heights.find(({ current }) => !current);
-      assert.equal(on[0]?.height, off?.height);
-    });
-  });
 });

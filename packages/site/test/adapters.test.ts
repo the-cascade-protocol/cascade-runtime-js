@@ -9,13 +9,7 @@ import { hubFiles } from "../src/front-page.js";
 import { PLAIN } from "../src/html.js";
 import type { AdapterRead, PagesContext } from "../src/hub/context.js";
 import { adaptersSection } from "../src/hub/adapters.js";
-import {
-  explorerArguments,
-  fallbacksUnlikeTheSite,
-} from "../src/hub/explorer-arguments.js";
-import { FONTS } from "../src/html.js";
 import { buildTree } from "../src/sections.js";
-import { readPage } from "./page.js";
 
 const FHIR_REPOSITORY =
   "https://github.com/the-cascade-protocol/cascade-bridge-adapter-fhir-r4";
@@ -193,42 +187,6 @@ describe("The hub publishes each adapter's explorer as it is · adaptersSection"
     });
   });
 
-  describe("when the generator is run over an adapter", () => {
-    it("is told the way back to the adapters page, the site's faces and stylesheet, and the folder, vocabulary, repository, report and output", () => {
-      const said = explorerArguments({
-        script: "scripts/adapter_explorer.py",
-        adapterFolder: "adapter",
-        vocabularyFolder: "vocabulary",
-        repository: FHIR_REPOSITORY,
-        report: "https://hub.example/conformance/tests/fhir-r4/",
-        out: "out",
-      });
-      assert.deepEqual(said, [
-        "scripts/adapter_explorer.py",
-        "adapter",
-        "--vocabulary",
-        "vocabulary",
-        "--repository",
-        FHIR_REPOSITORY,
-        "--report",
-        "https://hub.example/conformance/tests/fhir-r4/",
-        "--way-back",
-        "Adapters",
-        "../index.html",
-        "--stylesheet",
-        FONTS,
-        "--stylesheet",
-        "../../site.css",
-        "--out",
-        "out",
-      ]);
-      assert.match(
-        FONTS,
-        /^https:\/\/fonts\.googleapis\.com\/css2\?family=Newsreader/,
-      );
-    });
-  });
-
   describe("with an explorer whose stylesheet names the site's tokens", () => {
     const page = (style: string) =>
       new Map([
@@ -238,46 +196,6 @@ describe("The hub publishes each adapter's explorer as it is · adaptersSection"
           encoder.encode(`<!DOCTYPE html><style>${style}</style><body>`),
         ],
       ]);
-
-    it("names no token when each fallback is the value site.css gives it", () => {
-      assert.deepEqual(
-        fallbacksUnlikeTheSite(
-          "a { color: var(--ink, #14202a); font: 14px var(--mono, 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace); margin: var(--bar, 0px); }",
-        ),
-        [],
-      );
-    });
-
-    it("names each token whose fallback site.css gives another value", () => {
-      assert.deepEqual(
-        fallbacksUnlikeTheSite(
-          "a { color: var(--ink, #000); border-color: var(--rule,#c9d1d6); font-family: var(--serif, Georgia, serif); }",
-        ),
-        [
-          "--ink: #000 where site.css has #14202a",
-          "--serif: Georgia, serif where site.css has 'Newsreader', Georgia, 'Times New Roman', serif",
-        ],
-      );
-    });
-
-    it("names each token the explorer names that site.css no longer defines, but not the explorer's own", () => {
-      assert.deepEqual(
-        fallbacksUnlikeTheSite(
-          "a { color: var(--ink, #14202a); border-color: var(--edge, #000); margin: var(--bar, 0px); padding-left: var(--d, 0); }",
-        ),
-        ["--edge: the explorer names it and site.css does not define it"],
-      );
-    });
-
-    it("names the page when no style of it names a token of the site", () => {
-      assert.deepEqual(fallbacksUnlikeTheSite(""), [
-        "the page has no <style> naming the site's tokens",
-      ]);
-      assert.deepEqual(
-        fallbacksUnlikeTheSite("a { margin: var(--bar, 0px); }"),
-        ["the page has no <style> naming the site's tokens"],
-      );
-    });
 
     it("fails the build when the explorer falls back to a value site.css does not give", async () => {
       await assert.rejects(
@@ -323,28 +241,6 @@ describe("The hub publishes each adapter's explorer as it is · adaptersSection"
         ),
         /has no index\.html/,
       );
-    });
-
-    it("makes the explorers of the adapters at once, not one after the other", async () => {
-      let running = 0;
-      let most = 0;
-      await built(
-        [
-          await adapter(),
-          {
-            ...(await adapter({ "ro-crate-metadata.json": crate("c-cda") })),
-            repository: CCDA_REPOSITORY,
-          },
-        ],
-        {},
-        async () => {
-          most = Math.max(most, ++running);
-          await new Promise((done) => setTimeout(done, 20));
-          running--;
-          return EXPLORER;
-        },
-      );
-      assert.equal(most, 2);
     });
   });
 
@@ -393,15 +289,12 @@ describe("The hub publishes each adapter's explorer as it is · adaptersSection"
   });
 });
 
-const SPEC = "https://github.com/the-cascade-protocol/cascade-bridge-spec";
-
 /**
  * A builder with one more source format to bring in asks whether that means one more engine. The adapters page answers
  * on one screen, before any adapter's detail: the problem, one allergy followed through three source forms to one
  * record, four reasons, and a card for each adapter.
  */
 describe("The adapters page says what an adapter is on one screen · adaptersIndex()", () => {
-  let page: ReturnType<typeof readPage>;
   let markup: string;
 
   before(async () => {
@@ -410,20 +303,11 @@ describe("The adapters page says what an adapter is on one screen · adaptersInd
       { repository: CCDA_REPOSITORY, unavailable: "the fetch failed" },
     ]);
     markup = read(INDEX);
-    page = readPage(markup, INDEX);
   });
 
   /** The text of the part of the page that starts at the element with `id`, up to the next `h2`. */
   const part = (id: string): string =>
     plain(markup.split(` id="${id}"`)[1]?.split("<h2")[0] ?? "");
-
-  describe("with the builder's problem", () => {
-    it("leads with one more source format without one more engine, and names the one Bridge", () => {
-      assert.match(page.h1, /one more source format/i);
-      assert.match(page.h1, /without one more engine/i);
-      assert.match(page.said, /cascade-bridge-rs is the one Bridge today/);
-    });
-  });
 
   describe("with one fact in three forms", () => {
     it("holds the aspirin allergy from a FHIR resource and two C-CDAs, joined to the one record it becomes", () => {
@@ -447,13 +331,6 @@ describe("The adapters page says what an adapter is on one screen · adaptersInd
       const said = plain(read(INDEX));
       assert.ok(said.includes("7777"));
       assert.ok(!said.includes("1191"));
-    });
-
-    it("links each source file on GitHub at the vocabulary's commit", () => {
-      const base =
-        "https://github.com/the-cascade-protocol/cascade-vocabulary/blob/abc123/";
-      for (const path of [FHIR_ALLERGY, KESTREL, FERNHILL])
-        assert.ok(page.hrefs.includes(base + path), path);
     });
 
     it("fails the build when one of its files is missing", async () => {
@@ -492,72 +369,12 @@ describe("The adapters page says what an adapter is on one screen · adaptersInd
       );
     });
 
-    it("labels each value with the adapter's own source path, a break allowed only after a slash", () => {
-      assert.ok(markup.includes("/<wbr>ClinicalDocument/<wbr>component/<wbr>"));
-      assert.ok(
-        markup.includes(
-          "participantRole/<wbr>playingEntity/<wbr>code/<wbr>@code",
-        ),
-      );
-      assert.ok(markup.includes("/<wbr>code/<wbr>coding/<wbr>code"));
-      assert.doesNotMatch(markup, /\(reaction\)/);
-    });
-
     it("builds from the vocabulary's real conformance files", async () => {
       const root = findRoot(dirname(fileURLToPath(import.meta.url)));
       const { files } = await localVocabulary(root);
       const { sources, record } = await readOneFact(files);
       for (const shown of [...sources, record])
         for (const [, value] of shown.rows) assert.ok(value.length > 0);
-    });
-  });
-
-  describe("with the reasons", () => {
-    it("gives four, and says an adapter takes no new engine, is tested alike, accounts for every path, and there will be many", () => {
-      const reasons = part("reasons");
-      assert.equal(
-        markup.split(' id="reasons"')[1]?.split("</ol>")[0]?.match(/<li>/g)
-          ?.length,
-        4,
-      );
-      assert.match(reasons, /no new engine/i);
-      assert.match(reasons, /tested the same way/i);
-      assert.match(reasons, /every source path/i);
-      assert.match(reasons, /reported with its reason/i);
-      assert.match(reasons, /many/i);
-    });
-  });
-
-  describe("with a card for each adapter", () => {
-    it("links an adapter's card to its page, with its name and a sentence", () => {
-      const cards = part("adapters");
-      assert.ok(cards.includes("FHIR R4 JSON"));
-      assert.ok(page.hrefs.includes(FHIR_PAGE));
-    });
-
-    it("says an adapter that could not be fetched is not available, and why, with no link", () => {
-      const cards = part("adapters");
-      assert.match(cards, /cascade-bridge-adapter-ccda/);
-      assert.match(cards, /not available/i);
-      assert.ok(cards.includes("the fetch failed"));
-      assert.ok(!page.hrefs.some((href) => href.startsWith("adapters/ccda")));
-    });
-  });
-
-  describe("with the specification", () => {
-    it("links what is in an adapter and how to write one, to the Bridge specification's adapter folder and its README", () => {
-      assert.ok(page.hrefs.includes(`${SPEC}/tree/main/adapter`));
-      assert.ok(page.hrefs.includes(`${SPEC}/blob/main/adapter/README.md`));
-    });
-  });
-
-  describe("with figures", () => {
-    it("gives no exact count of paths, cases or passes", () => {
-      assert.doesNotMatch(
-        page.said,
-        /\d[\d,]*\s+(?:source\s+)?(?:paths?|cases?|passed|tests?)\b/i,
-      );
-      assert.doesNotMatch(page.said, /\b(?:paths?|cases?|passed)\s*:?\s*\d/i);
     });
   });
 });

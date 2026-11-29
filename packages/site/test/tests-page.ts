@@ -159,22 +159,6 @@ export function partOf(markup: string, heading: string): string {
   return (markup.split(`id="${heading}"`)[1] ?? "").split("<!DOCTYPE")[0] ?? "";
 }
 
-/** What the first failed case after the heading said. */
-export const failureOf = (markup: string, heading: string): string =>
-  text(
-    /<pre class="failure">([\s\S]*?)<\/pre>/.exec(
-      markup.split(`id="${heading}"`)[1] ?? "",
-    )?.[1] ?? "",
-  );
-
-/** What each skipped case after the heading said of why, in the page's order. */
-export const skipReasonsOf = (markup: string, heading: string): string[] =>
-  [
-    ...(markup.split(`id="${heading}"`)[1] ?? "").matchAll(
-      /<p class="skip-reason">([\s\S]*?)<\/p>/g,
-    ),
-  ].map(([, said]) => text(said ?? ""));
-
 /** The levels (package, file, describe) after the heading, as the text of each summary, in the page's order. */
 export function levelsOf(markup: string, heading: string): string[] {
   const part = partOf(markup, heading);
@@ -190,15 +174,6 @@ export const packagesOf = (markup: string, heading: string): string[] =>
       /<h3 class="package"><code>([^<]*)<\/code>/g,
     ),
   ].map(([, name]) => name ?? "");
-
-/** The verdict line of the suite whose part has that id: its class and what it says. */
-export function verdictOf(markup: string, heading: string) {
-  const found = /<span class="verdict (\w+)">([\s\S]*?)<\/span>\n/.exec(
-    partOf(markup, heading),
-  );
-  assert.ok(found, `${heading} has a verdict`);
-  return { result: found[1] ?? "", said: text(found[2] ?? "") };
-}
 
 /** The rows of the package table of the suite whose part has that id, in the page's order; none where there is no table. */
 export function rowsOf(markup: string, heading: string) {
@@ -242,14 +217,6 @@ export function rowsOf(markup: string, heading: string) {
       };
     });
 }
-
-/** The heading above the package table of the suite whose part has that id, with what follows it on its line; none where there is no table. */
-export const promisesOf = (markup: string, heading: string): string =>
-  text(
-    /<h2 class="promises">([\s\S]*?)<\/h2>/.exec(
-      partOf(markup, heading),
-    )?.[1] ?? "",
-  );
 
 /**
  * A package with nine capabilities written in order, `failing` the number of the one whose case failed, and a package
