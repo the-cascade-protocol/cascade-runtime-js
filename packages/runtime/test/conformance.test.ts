@@ -581,6 +581,41 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
         assert.match(why ?? "", /kind creation/, name);
     });
   });
+
+  /** A kit of one person and a story of one step, with the files of `saved` beside its inputs. */
+  const lone = (saved: Record<string, string>) =>
+    inMemory(
+      {
+        "conformance/lone/scripted-input/people.ttl": `<urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53> <http://xmlns.com/foaf/0.1/name> "Ben" ;
+       <http://www.w3.org/ns/pim/space#storage> <https://pod.example/> .`,
+        "conformance/lone/lone.feature": `Feature: Lone
+  Background: Ben's story
+    Given a new pod for Ben on 2026-02-01 at 08:00
+`,
+        ...saved,
+      },
+      { creation: PERFORMERS.creation },
+      true,
+    );
+
+  describe("given a kit that saves no final view", () => {
+    it("passes the check that each final view equals its saved one, there being none to compare", async () => {
+      const assertions = await lone({});
+      const check = assertions.find(({ name }) => name === KIT_CHECKS.views);
+      assert.equal(check?.outcome, "passed", check?.why);
+    });
+  });
+
+  describe("given a kit that saves a final view the pod does not hold", () => {
+    it("fails the check that each final view equals its saved one, naming the view", async () => {
+      const assertions = await lone({
+        "conformance/lone/expected/allergies.ttl": `<urn:uuid:1b4e6a52-8c3f-4d71-9e0a-5f2c7d8b9a10> <https://ns.cascadeprotocol.org/cascade#entryMember> <urn:uuid:6d1f3b8a-2c4e-4a9f-8b7d-3e5a1c9f0b24> .`,
+      });
+      const check = assertions.find(({ name }) => name === KIT_CHECKS.views);
+      assert.equal(check?.outcome, "failed");
+      assert.match(check?.why ?? "", /allergies\.ttl/);
+    });
+  });
 });
 
 /**
