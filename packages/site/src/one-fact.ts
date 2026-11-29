@@ -40,7 +40,10 @@ interface Coding {
   readonly code?: string;
 }
 
-/** The two codes the page shows from the FHIR copy, and the record those codes and the substance's name become. */
+/**
+ * The two codes the page shows from the FHIR copy, and the record those codes and the substance's name become, each
+ * code named by its system, never by its IRI: no code system's IRI stem is typed outside `terms.ts`.
+ */
 function fhirValues(source: string): {
   readonly rows: Shown["rows"];
   readonly record: Shown["rows"];
@@ -69,14 +72,8 @@ function fhirValues(source: string): {
     ],
     record: [
       ["cascade:allergenName", `"${name}"`],
-      [
-        "cascade:allergenCode",
-        `https://ns.cascadeprotocol.org/codes/rxnorm/${substance}`,
-      ],
-      [
-        "cascade:reactionManifestationCode",
-        `http://snomed.info/id/${reaction}`,
-      ],
+      ["cascade:allergenCode", `RxNorm ${substance}`],
+      ["cascade:reactionManifestationCode", `SNOMED CT ${reaction}`],
     ],
   };
 }
