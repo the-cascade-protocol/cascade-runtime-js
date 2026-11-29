@@ -109,6 +109,7 @@ import "./offline.js";
 const KIT = "conformance/alex-rivera";
 const ALEX = `${KIT}/scripted-input/alex`;
 const QUESTION = "pod/My active allergies";
+const NOT_CARRIED = "pod/What each document holds that was not carried";
 const PREFIXES = `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
 PREFIX prov: <http://www.w3.org/ns/prov#>
 PREFIX pav: <http://purl.org/pav/>
@@ -782,6 +783,28 @@ describe("Importing a health export · pod.import()", () => {
     it("returns the export's patient in `unclaimedProfiles` and nobody in `claimedProfiles`", () => {
       assert.deepEqual(imported.claimedProfiles, []);
       assert.deepEqual(imported.unclaimedProfiles, [profile]);
+    });
+
+    it("returns in `notCarried` what its documents held that their adapter does not carry, and the pod answers the same rows", async () => {
+      const lines = (
+        rows: readonly {
+          document: string;
+          place: string;
+          count: unknown;
+          first: string;
+        }[],
+      ) =>
+        rows
+          .map(
+            ({ document, place, count, first }) =>
+              `${document} ${place} ${String(count)} ${first}`,
+          )
+          .sort();
+      assert.ok((imported.notCarried ?? []).length > 0);
+      assert.deepEqual(
+        lines((await waiting.ask(NOT_CARRIED)).map(textRow) as never),
+        lines(imported.notCarried ?? []),
+      );
     });
 
     it("shows none of the export's records in answers", () => {

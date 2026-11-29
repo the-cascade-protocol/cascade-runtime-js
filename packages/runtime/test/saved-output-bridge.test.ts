@@ -28,6 +28,7 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
   const peanut = '{"resourceType": "AllergyIntolerance", "id": "peanut"}';
   const mango = '{"resourceType": "AllergyIntolerance", "id": "mango"}';
   const kiwi = '{"resourceType": "AllergyIntolerance", "id": "kiwi"}';
+  const plum = '{"resourceType": "AllergyIntolerance", "id": "plum"}';
   const graph = bytes("<urn:record> a <urn:Allergy> .");
   const story = new MemoryFiles("https://vocabulary.example/");
 
@@ -36,16 +37,29 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
       ["peanut", peanut],
       ["mango", mango],
       ["kiwi", kiwi],
+      ["plum", plum],
     ] as const)
       await story.write(
         `s/export/clinical-records/AllergyIntolerance-${name}.json`,
         bytes(text),
       );
+    await story.write("s/bridge/AllergyIntolerance-plum/graph.ttl", graph);
     await story.write(
       "s/bridge/AllergyIntolerance-kiwi/unaccepted.txt",
       new Uint8Array(),
     );
     await story.write("s/bridge/AllergyIntolerance-peanut/graph.ttl", graph);
+    await story.write(
+      "s/bridge/AllergyIntolerance-peanut/not-carried.tsv",
+      bytes(
+        [
+          "?place\t?count\t?first",
+          '"AllergyIntolerance/patient"\t1\t"/patient"',
+          '"Coding/system"\t12\t"/code/coding/0/system"',
+          "",
+        ].join("\n"),
+      ),
+    );
   });
 
   describe("given a step whose export is a folder of documents", () => {
@@ -68,6 +82,28 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
       const converted = await adapter.convert(await documentOf(peanut));
       assert.deepEqual(converted.graph, graph);
       assert.equal(converted.findings, undefined);
+    });
+
+    it("returns the rows of the `not-carried.tsv` beside its graph where it is asked for them, and none where it is not", async () => {
+      const asked = await adapter.convert(await documentOf(peanut), {
+        notCarried: true,
+      });
+      assert.deepEqual(asked.notCarried, [
+        { place: "AllergyIntolerance/patient", count: 1, first: "/patient" },
+        { place: "Coding/system", count: 12, first: "/code/coding/0/system" },
+      ]);
+      assert.equal(
+        (await adapter.convert(await documentOf(peanut))).notCarried,
+        undefined,
+      );
+    });
+
+    it("returns no rows for a document whose folder holds no `not-carried.tsv`", async () => {
+      assert.equal(
+        (await adapter.convert(await documentOf(plum), { notCarried: true }))
+          .notCarried,
+        undefined,
+      );
     });
 
     it("rejects a conversion that asks for findings with a BridgeError of kind `bridge`: it saves none", async () => {

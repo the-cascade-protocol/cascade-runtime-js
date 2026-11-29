@@ -21,7 +21,8 @@ import { type Files, MemoryFiles } from "../src/files.js";
 import { same, StepWrites } from "../src/pod.js";
 import { StoryTime } from "../src/ids.js";
 import { Graph, parseGraph } from "../src/graph.js";
-import { iri, written } from "../src/rdf.js";
+import { iri, RDF, written } from "../src/rdf.js";
+import { documentName } from "../src/names.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { probing } from "../src/probe.js";
 import { type Replayed, replay } from "../src/replay.js";
@@ -32,7 +33,10 @@ const newStore = (): OxigraphStore => new OxigraphStore();
 const FEATURE = "runtime/arrivals.feature";
 const OA = "http://www.w3.org/ns/oa#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-const USED = "http://www.w3.org/ns/prov#used";
+const PROV = "http://www.w3.org/ns/prov#";
+const USED = `${PROV}used`;
+/** The one document of the imports of a C-CDA download that a test gives an adapter. */
+const CDA = '<ClinicalDocument xmlns="urn:hl7-org:v3"/>';
 
 /**
  * Finn's stray-statement import, the stray line dropped, the arrival's selector node blank as saved, named `<urn:example:selector>`,
@@ -499,7 +503,7 @@ async function importedOnce(run: () => Promise<Replayed>): Promise<Imported> {
  */
 describe("Turning an adapter's arrivals into revisions · CorePod.import(), reachedIn()", () => {
   describe("given an adapter that says what its convert was asked for", () => {
-    it("asks the Bridge for the graph alone, not the conversion findings", async () => {
+    it("asks the Bridge for the graph and the places not carried, not the conversion findings", async () => {
       const asked: (ConvertOptions | undefined)[] = [];
       await importWith({
         accepts: () => Promise.resolve(true),
@@ -510,7 +514,90 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
         free: () => Promise.resolve(),
       });
       assert.equal(asked.length, 1);
+      assert.equal(asked[0]?.notCarried, true);
       assert.equal(asked[0]?.findings, undefined);
+    });
+  });
+
+  describe("given a document whose adapter returns the places it holds that the adapter does not carry", () => {
+    const rows = [
+      {
+        place: "POCD_MT000040.Patient/sdtc:raceCode",
+        count: 2,
+        first:
+          "/ClinicalDocument/recordTarget/patientRole/patient/sdtc:raceCode[1]",
+      },
+      {
+        place: "POCD_MT000040.Author/time",
+        count: 1,
+        first: "/ClinicalDocument/author/time",
+      },
+    ];
+
+    /** The rows the document's own file keeps: each one's place, count, source and selector. */
+    async function keptRows(files: Files, document: string) {
+      const kept = await parseGraph(
+        (await files.read(
+          (await layout()).place(`${PROV}Entity`).path(document),
+        )) ?? new Uint8Array(),
+        files.iri,
+        newStore,
+      );
+      return kept
+        .subjects(`${OA}hasBody`, iri(`${CASCADE}SourcePlaceNotCarried`))
+        .map((row) => {
+          const [target] = kept.objects(row, `${OA}hasTarget`);
+          const [selector] = kept.objects(target!, `${OA}hasSelector`);
+          return {
+            place: kept.objects(row, `${CASCADE}placeInSourceSchema`)[0]?.value,
+            count: kept.objects(row, `${CASCADE}occurrenceCount`)[0]?.value,
+            source: kept.objects(target!, `${OA}hasSource`)[0]?.value,
+            selector: kept.objects(selector!, `${RDF}type`)[0]?.value,
+            first: kept.objects(selector!, `${RDF}value`)[0]?.value,
+          };
+        })
+        .sort((a, b) => (a.place ?? "").localeCompare(b.place ?? ""));
+    }
+
+    it("keeps each row in the document's own file, selecting the first node at its place, and returns them", async () => {
+      const files = new MemoryFiles("https://pod.example/");
+      const document = await documentName(new TextEncoder().encode(CDA));
+      const done = await importWith(
+        counting(true, { graph: new Uint8Array(), notCarried: rows }),
+        files,
+      );
+      assert.deepEqual(
+        done.notCarried,
+        rows.map((row) => ({ document, ...row })),
+      );
+      assert.deepEqual(
+        await keptRows(files, document),
+        rows
+          .map(({ place, count, first }) => ({
+            place,
+            count: String(count),
+            source: document,
+            selector: `${OA}XPathSelector`,
+            first,
+          }))
+          .sort((a, b) => a.place.localeCompare(b.place)),
+      );
+    });
+
+    it("keeps none, and returns none, where the Bridge returned none", async () => {
+      const files = new MemoryFiles("https://pod.example/");
+      const done = await importWith(
+        counting(true, { graph: new Uint8Array(), notCarried: [] }),
+        files,
+      );
+      assert.equal(done.notCarried, undefined);
+      assert.deepEqual(
+        await keptRows(
+          files,
+          await documentName(new TextEncoder().encode(CDA)),
+        ),
+        [],
+      );
     });
   });
 
@@ -1121,10 +1208,7 @@ async function importWith(
   adaptersAsked: () => void = () => undefined,
 ) {
   const download = new MemoryFiles("https://download.example/");
-  await download.write(
-    "summary.xml",
-    new TextEncoder().encode('<ClinicalDocument xmlns="urn:hl7-org:v3"/>'),
-  );
+  await download.write("summary.xml", new TextEncoder().encode(CDA));
   const time = new StoryTime();
   time.begin("2026-06-01T09:00:00Z");
   const pod = new CorePod({
