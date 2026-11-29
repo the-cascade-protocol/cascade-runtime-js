@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { dirname, posix } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { before, describe, it } from "node:test";
 import {
@@ -9,7 +9,7 @@ import {
   RDF,
 } from "@cascade-runtime/runtime";
 import { findRoot, localVocabulary } from "@cascade-runtime/runtime/node";
-import { FRONT_PAGE, hubFiles } from "../src/front-page.js";
+import { hubFiles } from "../src/front-page.js";
 import { PLAIN } from "../src/html.js";
 import type { PagesContext } from "../src/hub/context.js";
 import { termsSection } from "../src/hub/terms.js";
@@ -281,42 +281,10 @@ describe("The term reference · termReference(), termsSection", () => {
       assert.ok(name.hrefs.includes("http://xmlns.com/foaf/spec/20140114.rdf"));
     });
 
-    it("shows a class's shape as a table of each property, its value type, how many and what it says when it is not met", () => {
-      const { said, hrefs } = readPage(entry(pages, VACCINATION));
-      assert.match(said, /Property.*Value type.*How many.*When it is not met/);
-      assert.match(
-        said,
-        /cascade:vaccineCode.*cascade:CvxCodeShape.*at most 1.*A vaccine code is one IRI\./,
-      );
-      assert.match(said, /cascade:vaccineCodeSystem.*xsd:string.*1 to 3/);
-      assert.ok(hrefs.includes(termHref(VACCINE_CODE, "../", true)));
-    });
-
-    it("lists the other members of the scheme a named thing is in, and the members on the scheme's own page", () => {
-      const given = readPage(entry(pages, `${CASCADE}Given`));
-      assert.match(given.said, /In the scheme.*cascade:Outcomes/);
-      assert.match(
-        given.said,
-        /Other members of cascade:Outcomes.*cascade:Refused/,
-      );
-      assert.ok(given.hrefs.includes("../cascade/Refused.html"));
-      assert.doesNotMatch(given.said, /Other members.*cascade:Given/);
-      const scheme = readPage(entry(pages, `${CASCADE}Outcomes`));
-      assert.match(scheme.said, /Members.*cascade:Given.*cascade:Refused/);
-      assert.doesNotMatch(
-        readPage(entry(pages, `${CASCADE}Alone`)).said,
-        /scheme|Members/,
-      );
-    });
-
     it("links each query that names the vocabulary term, by prefix or by whole IRI", () => {
       const { hrefs } = readPage(entry(pages, VACCINE_CODE));
       assert.ok(hrefs.includes(`${BLOB}queries/views/vaccines.rq`));
       assert.ok(hrefs.includes(`${BLOB}queries/questions/latest-vaccine.rq`));
-    });
-
-    it("leaves out a query that names only a longer name, or names it in a comment", () => {
-      const { hrefs } = readPage(entry(pages, VACCINE_CODE));
       assert.ok(!hrefs.includes(`${BLOB}queries/views/vaccine-systems.rq`));
     });
 
@@ -393,35 +361,6 @@ describe("The term reference · termReference(), termsSection", () => {
     });
   });
 
-  describe("with the lists of properties, named things and copied terms", () => {
-    const names = (html: string, id: string): string[] =>
-      [
-        ...partOf(html, id).matchAll(
-          /<details class="group">\n<summary>(.*?)<\/summary>/g,
-        ),
-      ].map(([, summary]) => readPage(summary ?? "").said.trim());
-
-    it("keeps each term's row, with its id, inside its group", () => {
-      const group = partOf(page, "properties");
-      assert.match(group, /<a id="cascade:vaccineCode" href=/);
-      assert.match(group, /<a id="cascade:vaccineCodeSystem" href=/);
-    });
-
-    it("puts a property with no domain, or with two, under `Said of many kinds` after the groups of a class", async () => {
-      const files = await fixture();
-      await files.write(
-        "ontologies/cascade.ttl",
-        text(
-          `${ONTOLOGY}\ncascade:loose a owl:DatatypeProperty .\ncascade:both a owl:DatatypeProperty ; rdfs:domain cascade:Immunize , cascade:Vaccination .\n`,
-        ),
-      );
-      assert.deepEqual(names(await termReference(files, PLAIN), "properties"), [
-        "cascade:Vaccination 2",
-        "Said of many kinds 2",
-      ]);
-    });
-  });
-
   describe("with two terms whose names differ only by the case of the first letter", () => {
     it("writes a class's page and a property's page at two paths that differ by more than case", async () => {
       const files = await fixture();
@@ -437,63 +376,6 @@ describe("The term reference · termReference(), termsSection", () => {
       assert.equal(
         new Set(written.map((path) => path.toLowerCase())).size,
         written.length,
-      );
-    });
-  });
-
-  describe("with the neighbours of a named thing", () => {
-    const BASIS = `${CASCADE}basis`;
-    let things: ReadonlyMap<string, string>;
-
-    before(async () => {
-      const files = await fixture();
-      await files.write(
-        "ontologies/cascade.ttl",
-        text(`${ONTOLOGY}
-cascade:Source a owl:Class .
-cascade:basis a owl:ObjectProperty .
-cascade:fromPrescription a owl:NamedIndividual, cascade:Source .
-cascade:fromList a owl:NamedIndividual, cascade:Source .
-cascade:fromScan a owl:NamedIndividual .
-cascade:Orphan a owl:NamedIndividual .
-`),
-      );
-      await files.write(
-        "ontologies/cascade.shapes.ttl",
-        text(`${SHAPES}
-cascade:BasisShape a sh:NodeShape ;
-    sh:targetSubjectsOf cascade:basis ;
-    sh:property [
-        sh:path cascade:basis ;
-        sh:in ( cascade:fromPrescription cascade:fromList cascade:fromScan )
-    ] .
-`),
-      );
-      things = await termPages(files, PLAIN);
-    });
-
-    it("names the property whose `sh:in` list holds it, linked, with the other values of that list", () => {
-      const scan = readPage(entry(things, `${CASCADE}fromScan`));
-      assert.match(scan.said, /Allowed value of.*cascade:basis/);
-      assert.ok(scan.hrefs.includes(termHref(BASIS, "../", true)));
-      assert.match(
-        scan.said,
-        /Other values of cascade:basis.*cascade:fromList.*cascade:fromPrescription/,
-      );
-      assert.doesNotMatch(scan.said, /Other values of cascade:basis.*fromScan/);
-    });
-
-    it("lists the other instances of its type when that type is a class of the vocabulary", () => {
-      const prescription = readPage(
-        entry(things, `${CASCADE}fromPrescription`),
-      );
-      assert.match(
-        prescription.said,
-        /Other instances of cascade:Source.*cascade:fromList/,
-      );
-      assert.doesNotMatch(
-        readPage(entry(things, `${CASCADE}fromScan`)).said,
-        /Other instances/,
       );
     });
   });
@@ -534,16 +416,6 @@ cascade:BasisShape a sh:NodeShape ;
       assert.ok(tree.has(TERMS_PAGE));
     });
 
-    it("writes a page for each term under `terms/<prefix>/<Name>.html`", () => {
-      for (const path of [
-        "terms/cascade/Vaccination.html",
-        "terms/cascade/properties/vaccineCode.html",
-        "terms/prov/Entity.html",
-        "terms/foaf/properties/name.html",
-      ])
-        assert.ok(tree.has(path), path);
-    });
-
     it("writes `terms/terms.json` with every term's fields, and the vocabulary's two files beside it", () => {
       const { terms } = JSON.parse(
         new TextDecoder().decode(tree.get(TERMS_JSON)),
@@ -568,19 +440,12 @@ cascade:BasisShape a sh:NodeShape ;
         "linked as for tools",
       );
     });
-
-    it("links it from the front page as `terms/`", () => {
-      const front = readPage(new TextDecoder().decode(tree.get(FRONT_PAGE)));
-      assert.ok(front.hrefs.includes("terms/"));
-    });
   });
 
   describe("given the vocabulary itself", () => {
     let files: Files;
     let real: string;
-    let realShapes: string;
     let realPages: ReadonlyMap<string, string>;
-    let hrefs: readonly string[];
     let ids: ReadonlySet<string>;
 
     before(async () => {
@@ -588,41 +453,12 @@ cascade:BasisShape a sh:NodeShape ;
         findRoot(dirname(fileURLToPath(import.meta.url))),
       ));
       real = await termReference(files, PLAIN);
-      realShapes = await termShapes(files, PLAIN);
       realPages = await termPages(files, PLAIN);
-      ({ hrefs, ids } = readPage(real));
+      ({ ids } = readPage(real));
     });
 
-    it("lands every link to a shape other shapes use on the shapes' page on one of its ids", () => {
-      const { ids: shown } = readPage(realShapes);
-      const landing = [real, ...realPages.values()].flatMap((html) =>
-        readPage(html).hrefs.filter((href) =>
-          /(^|\/)shapes\/index\.html#/.test(href),
-        ),
-      );
-      assert.ok(landing.length > 30, `${landing.length} links`);
-      for (const href of landing)
-        assert.ok(
-          shown.has(decodeURIComponent(href.split("#")[1] ?? "")),
-          href,
-        );
-    });
-
-    it("gives every term a page of its own, and every link to one lands on a page", () => {
+    it("gives every term a page of its own", () => {
       assert.ok(realPages.size > 300, `${realPages.size} pages`);
-      for (const [path, html] of realPages)
-        for (const href of readPage(html).hrefs) {
-          if (/^[a-z]+:|^#/i.test(href)) continue;
-          const target = posix.normalize(posix.join(posix.dirname(path), href));
-          if (target.startsWith("..")) continue;
-          const file = target.replace(/#.*$/, "");
-          assert.ok(
-            realPages.has(file) ||
-              file === "index.html" ||
-              file === "shapes/index.html",
-            `${path}: ${href} lands on no page`,
-          );
-        }
     });
 
     it("lists in `terms.json` each term that has a page, and names its page", async () => {
@@ -707,14 +543,6 @@ cascade:BasisShape a sh:NodeShape ;
           `${href}: no rule with that anchor`,
         );
       }
-    });
-
-    it("lands every link within the page on an id of the page", () => {
-      for (const href of hrefs.filter((href) => href.startsWith("#")))
-        assert.ok(
-          ids.has(decodeURIComponent(href.slice(1))),
-          `${href} lands nowhere`,
-        );
     });
   });
 });

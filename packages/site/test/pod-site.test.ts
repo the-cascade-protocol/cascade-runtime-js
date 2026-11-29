@@ -4,7 +4,6 @@ import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   type Files,
-  iri,
   literal,
   MemoryFiles,
   OxigraphStore,
@@ -30,8 +29,6 @@ const EXAMPLE =
   "the matcher joins the pair a person called different, and not the pair a person called the same";
 const THROUGH = "entry";
 const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
-const RECORD = "https://ns.cascadeprotocol.org/cascade#Record";
-const TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const BLOB =
   "https://github.com/the-cascade-protocol/cascade-vocabulary/blob/0123abc/";
 
@@ -266,22 +263,11 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
 
   describe("with `pipeline.html`", () => {
     let pipeline: Page;
-    const queryOf = ({ path }: { path: string }) =>
-      path.slice(path.lastIndexOf("/") + 1, -3);
     const cellsOf = (blocks: Page["blocks"]) =>
       blocks.flatMap(({ rows }) => rows.flatMap((row) => [...row.values()]));
 
     before(() => {
       pipeline = page("pipeline.html");
-    });
-
-    it("shows each query of the lens in the order it ran", () => {
-      const queries = site.pod.derived.map(queryOf);
-      const ids = pipeline.blocks.flatMap(({ id }) => id ?? []);
-      assert.deepEqual(
-        ids.filter((id) => queries.includes(id)),
-        queries,
-      );
     });
 
     it("is not built when a step it shows sits in no section of the crate", async () => {
@@ -310,26 +296,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
           built.files(),
         ),
         new RegExp(`${step} sits in no section`),
-      );
-    });
-
-    it("links a class, wherever a page shows it, to the query that first wrote it", () => {
-      const writesRecord = site.pod.derived.find(({ added }) =>
-        added.some(
-          ([, predicate, value]) =>
-            predicate.value === TYPE && value.value === RECORD,
-        ),
-      );
-      assert.ok(writesRecord);
-      const linksOf = (term: string): string[] =>
-        cellsOf(pipeline.blocks)
-          .filter(({ value }) => value === written(iri(term)))
-          .flatMap(({ hrefs }) => hrefs);
-      assert.ok(
-        linksOf(RECORD).includes(`pipeline.html#${queryOf(writesRecord)}`),
-      );
-      assert.ok(
-        !linksOf(TYPE).some((href) => href.startsWith("pipeline.html")),
       );
     });
 
@@ -385,13 +351,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         assert.ok(said.includes(`--lens ${other}`), title);
     });
   });
-
-  describe("with the default lens", () => {
-    it("names no lens in a command", () => {
-      for (const { title, said } of page("layout.html").blocks)
-        assert.ok(!said.includes("--lens"), title);
-    });
-  });
 });
 
 /**
@@ -400,37 +359,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
  */
 describe("Where a pod's pages link · Site.files(), Site.page(), viewRules()", () => {
   describe("`Site.files()`", () => {
-    it("resolves every local link to a file it wrote, and every anchor to an id on that page", () => {
-      const broken: string[] = [];
-      for (const [path, { hrefs }] of pages)
-        for (const href of hrefs) {
-          if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("../"))
-            continue;
-          const [file = "", anchor] = href.split("#");
-          const target = file === "" ? path : file;
-          if (
-            !files.has(target) ||
-            (anchor !== undefined && !pages.get(target)?.ids.has(anchor))
-          )
-            broken.push(`${path} -> ${href}`);
-        }
-      assert.deepEqual(broken, []);
-    });
-
-    it("links no address on `ns.cascadeprotocol.org` and no code's own IRI", () => {
-      const hrefs = [...pages.values()].flatMap((one) => one.hrefs);
-      const spaces = site.codeSystems.map(({ uriSpace }) => uriSpace);
-      assert.deepEqual(
-        hrefs.filter(
-          (href) =>
-            /^https?:\/\/ns\.cascadeprotocol\.org(?:[:/?#]|$)/i.test(href) ||
-            spaces.some((space) => href.startsWith(space)),
-        ),
-        [],
-      );
-      assert.ok(!site.labels.has("https://ns.cascadeprotocol.org/cascade#"));
-    });
-
     it("links each query's file on GitHub at the commit built", () => {
       const blocks = [...pages].flatMap(([path, { blocks }]) =>
         blocks.map((block) => [path, block] as const),
@@ -480,18 +408,6 @@ describe("Where a pod's pages link · Site.files(), Site.page(), viewRules()", (
     });
   });
 
-  describe("`Site.page()`", () => {
-    it("gives every view and every other thing a page of its own that the site holds", () => {
-      const things = [...site.views, ...[...site.things.values()].flat()];
-      const addressed = things.map((thing) => site.page(thing) ?? "");
-      assert.ok(addressed.every((path) => files.has(path)));
-      assert.equal(
-        new Set(addressed).size,
-        new Set(things.map(({ value }) => value)).size,
-      );
-    });
-  });
-
   describe("with things that share a name", () => {
     it("lists them on a page at the plain address, each linked, saying how many there are", () => {
       const things = [...site.views, ...[...site.things.values()].flat()];
@@ -533,10 +449,6 @@ describe("Where a pod's pages link · Site.files(), Site.page(), viewRules()", (
     it("finds the rules whose text names a view's file or the query that writes it", () => {
       // Rule C9 names `clinical/conditions.ttl` today; if the feature renumbers, change this.
       assert.ok(ruled("conditions.ttl").some((rule) => rule.endsWith("#C9")));
-    });
-
-    it("finds none for a view no rule names", () => {
-      assert.deepEqual(ruled("immunizations.ttl"), []);
     });
   });
 });

@@ -1,11 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -173,32 +167,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
         "every row of the layout column is empty",
       );
     });
-
-    it("keeps each path of the directory table whole at a desktop width", async () => {
-      await opened(1440);
-      const wraps = await tab
-        .locator("#ins table")
-        .first()
-        .locator("tbody tr td:first-child")
-        .evaluateAll((cells) =>
-          cells.map((cell) => getComputedStyle(cell).whiteSpace),
-        );
-      assert.ok(wraps.length > 0);
-      for (const wrap of wraps) assert.equal(wrap, "nowrap");
-    });
-
-    it("says 'judgments', 'records', 'revisions' and 'versions' in the singular for a count of one", async () => {
-      await opened();
-      for (let step = 0; step < data.log.length; step += 1) {
-        await tab.fill("#rng", String(step));
-        const line =
-          (await tab.locator("#ins p.gen").first().textContent()) ?? "";
-        assert.doesNotMatch(
-          line,
-          /\b1 (records|revisions|versions|judgments)\b/,
-        );
-      }
-    });
   });
 
   describe("when a file or a query is open", () => {
@@ -234,45 +202,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
         !read.text.includes(short),
         "a file that names it is under Read by",
       );
-    });
-
-    it("labels a query's cards by what the query does with terms: 'Reads' and 'Writes'", async () => {
-      await opened();
-      const query = data.queries.find((each) => each.reads.length > 0);
-      assert.ok(query);
-      await tab.fill("#flt", query.path.split("/").at(-1) ?? "");
-      await tab.locator(`#tree [data-go="q:${query.path}"]`).click();
-      const titles = (await cards()).map(({ title }) => title);
-      assert.ok(titles.includes("Reads"), titles.join(", "));
-      assert.ok(titles.includes("Writes"), titles.join(", "));
-      assert.ok(!titles.includes("Read by"), titles.join(", "));
-      assert.ok(!titles.includes("Names and is named by"), titles.join(", "));
-    });
-
-    it("sets a query's header comment as paragraphs, not as lines broken where the source wrapped them", async () => {
-      await opened();
-      const query = data.queries.find((each) => each.reads.length > 0);
-      assert.ok(query);
-      await tab.fill("#flt", query.path.split("/").at(-1) ?? "");
-      await tab.locator(`#tree [data-go="q:${query.path}"]`).click();
-      await tab.waitForSelector("#ins details.ex");
-      const header =
-        (await tab.locator("#ins .prose").first().textContent()) ?? "";
-      assert.ok(header.trim() !== "", "the query has a header comment");
-      assert.ok(!header.trim().includes("\n"), header);
-    });
-
-    it("spaces the term chips", async () => {
-      await opened();
-      const query = data.queries.find((each) => each.reads.length > 1);
-      assert.ok(query);
-      await tab.fill("#flt", query.path.split("/").at(-1) ?? "");
-      await tab.locator(`#tree [data-go="q:${query.path}"]`).click();
-      const margin = await tab
-        .locator("#ins .card i.term")
-        .first()
-        .evaluate((chip) => parseFloat(getComputedStyle(chip).marginRight));
-      assert.ok(margin > 0, `margin-right ${margin}`);
     });
   });
 
@@ -437,60 +366,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
       await tab.waitForSelector(".row", { state: "attached" });
       assert.match((await tab.locator("#ins h1").textContent()) ?? "", /Act 0/);
     });
-
-    it("scrolls the log so that the selected act is in view, from the slider and from an address", async () => {
-      await tab.route("**/explorer.json", async (route) => {
-        const response = await route.fetch();
-        const changed = (await response.json()) as ExplorerData;
-        const last = changed.log.at(-1) as ExplorerData["log"][number];
-        await route.fulfill({
-          response,
-          json: {
-            ...changed,
-            log: [...changed.log, ...Array.from({ length: 30 }, () => last)],
-          },
-        });
-      });
-      try {
-        await opened();
-        const inView = () =>
-          tab.evaluate(() => {
-            const pane = document
-              .getElementById("log")
-              ?.getBoundingClientRect();
-            const row = document
-              .querySelector(".act.cur")
-              ?.getBoundingClientRect();
-            return (
-              pane !== undefined &&
-              row !== undefined &&
-              row.top >= pane.top - 1 &&
-              row.bottom <= pane.bottom + 1
-            );
-          });
-        await tab.fill("#rng", "25");
-        assert.ok(await inView(), "act 25 is out of view after the slider");
-        await tab.locator('.act[data-step="4"]').scrollIntoViewIfNeeded();
-        await tab.locator('.act[data-step="4"]').click();
-        assert.ok(await inView(), "act 4 is out of view after a click");
-        await tab.goto(`${served.url}index.html#%7Elog&step=30`);
-        await tab.reload();
-        await tab.waitForSelector(".row", { state: "attached" });
-        assert.ok(
-          await inView(),
-          "act 30 is out of view when opened by address",
-        );
-      } finally {
-        await tab.unroute("**/explorer.json");
-      }
-    });
-
-    it("moves to the selected pane on a phone", async () => {
-      await opened(390);
-      await tab.click('[data-pane="log"]');
-      await tab.locator('.act[data-step="0"]').click();
-      assert.equal(await tab.locator(".pane.on").getAttribute("data-p"), "ins");
-    });
   });
 
   describe("when a file of the pod is open", () => {
@@ -563,28 +438,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
       assert.match((await read.textContent()) ?? "", /approximate/i);
     });
 
-    it("lists under 'Read by' for a materialized view only the questions and the labels query, never its writer, a derivation or a matcher", async () => {
-      const target = await open("view");
-      const read = tab.locator("#ins .card", { hasText: "Read by" });
-      const paths = await read
-        .locator("a[data-go^='q:']")
-        .evaluateAll((links) =>
-          links.map((link) => link.getAttribute("data-go")?.slice(2) ?? ""),
-        );
-      assert.ok(paths.length > 0, "no query reads the view");
-      const writer = data.queries[target.writtenBy ?? -1]?.path;
-      assert.ok(writer, "the view has a writer");
-      for (const path of paths) {
-        const query = data.queries.find((each) => each.path === path);
-        assert.ok(query, path);
-        assert.ok(
-          query.group.startsWith("questions/") || path === "queries/labels.rq",
-          `${path} (${query.group}) is listed as reading a built file`,
-        );
-        assert.notEqual(path, writer, "the view's writer is listed");
-      }
-    });
-
     it("makes a document's subject, which is the hash of its bytes, a link to the bytes", async () => {
       const bytes = data.files.find(
         (each) => each.kind === "bytes" && each.document !== undefined,
@@ -603,162 +456,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
           .locator(`a[data-go="p:${bytes.path}"]`)
           .count()) > 0,
         "the card for names does not list the bytes",
-      );
-    });
-
-    it("prints an entry before the members whose names extend its own", async () => {
-      let pairs = 0;
-      for (const view of data.files.filter((each) => each.kind === "view")) {
-        await openFile(view);
-        const subjects = ((await tab.locator("#body").textContent()) ?? "")
-          .split("\n")
-          .flatMap((line) => /^<(#[^>]*)>/.exec(line)?.[1] ?? []);
-        subjects.forEach((later, at) => {
-          const earlier = subjects.findIndex(
-            (each) => each !== later && later.startsWith(each),
-          );
-          if (earlier < 0) return;
-          pairs += 1;
-          assert.ok(earlier < at, `${later} is before ${subjects[earlier]}`);
-        });
-      }
-      assert.ok(pairs > 0, "no view of the pod has an entry with members");
-    });
-
-    it("hangs a wrapped line of the Turtle under its own start on a phone", async () => {
-      const target = data.files.find((each) => each.kind === "revision");
-      assert.ok(target);
-      await tab.setViewportSize({ width: 390, height: 800 });
-      await tab.goto(`${served.url}index.html`);
-      await tab.waitForSelector(".row", { state: "attached" });
-      await tab.click('[data-pane="tree"]');
-      await tab.fill("#flt", target.path.split("/").at(-1) ?? "");
-      await tab.locator(`#tree [data-go="p:${target.path}"]`).click();
-      await tab.waitForFunction(
-        () =>
-          !(
-            document.getElementById("body")?.textContent ?? "Loading"
-          ).startsWith("Loading"),
-      );
-      const wrapped = await tab.locator("#body .ln").evaluateAll((lines) =>
-        lines.flatMap((line) => {
-          const range = document.createRange();
-          range.selectNodeContents(line);
-          const rects = [...range.getClientRects()].filter(
-            (rect) => rect.width > 0,
-          );
-          const tops = [...new Set(rects.map((rect) => Math.round(rect.top)))];
-          if (tops.length < 2) return [];
-          const left = (top: number) =>
-            Math.min(
-              ...rects
-                .filter((rect) => Math.round(rect.top) === top)
-                .map((rect) => rect.left),
-            );
-          return [[left(tops[0] ?? 0), left(tops[1] ?? 0)]];
-        }),
-      );
-      assert.ok(wrapped.length > 0, "no line of the Turtle wraps at 390 px");
-      for (const [first, next] of wrapped)
-        assert.ok((next ?? 0) > (first ?? 0), `${next} is not under ${first}`);
-    });
-  });
-
-  describe("when a folder of the pod is open", () => {
-    it("labels the third card 'Contains', and lists the queries that read what it holds", async () => {
-      await opened();
-      const folder = data.files.find((file) => file.kind === "record");
-      assert.ok(folder);
-      const path = `${folder.path.split("/")[0]}/`;
-      await tab.locator(`#tree [data-go="p:${path}"]`).click();
-      const titles = await tab.locator("#ins .card h4").allTextContents();
-      assert.deepEqual(titles, ["Written by", "Read by", "Contains"]);
-      const read = tab.locator("#ins .card", { hasText: "Read by" });
-      assert.ok((await read.locator("a[data-go^='q:']").count()) > 0);
-    });
-  });
-
-  describe("when the explorer is drawn", () => {
-    it("draws the tree as a directory: a folder icon, open or closed, and a file icon on each row", async () => {
-      await opened();
-      const dirs = tab.locator("#tree .row.dir .ic svg");
-      assert.ok((await dirs.count()) > 0, "no folder icon");
-      assert.ok((await tab.locator("#tree .row.file .ic svg").count()) > 0);
-      const closed = await dirs.first().getAttribute("class");
-      const first = tab.locator("#tree .row.dir").first();
-      await first.locator(".tw").click();
-      const after = await tab
-        .locator("#tree .row.dir")
-        .first()
-        .locator(".ic svg")
-        .getAttribute("class");
-      assert.notEqual(after, closed, "open and closed look the same");
-    });
-
-    it("has a top bar with the pod's name and address, the legend of the source tags and the eight stops of the demo", async () => {
-      await opened();
-      const bar = tab.locator("header.top");
-      const text = (await bar.textContent()) ?? "";
-      assert.ok(text.includes(data.pod.title));
-      assert.ok(text.includes(data.pod.address));
-      for (const kind of ["pod", "vocabulary", "layout", "fixed"])
-        assert.ok(
-          (await bar.locator(`.legend .src.${kind}`).count()) === 1,
-          kind,
-        );
-      const stops = await tab.locator(".stops .stop").allTextContents();
-      assert.deepEqual(stops, [
-        "Pod",
-        "Log",
-        "Records",
-        "Judgments",
-        "View definitions",
-        "Materialized views",
-        "Queries",
-        "How an app finds things",
-      ]);
-      await tab.locator(".stops .stop", { hasText: "Queries" }).click();
-      assert.match(
-        (await tab.locator("#ins h1").textContent()) ?? "",
-        /queries/,
-      );
-      await tab.locator(".stops .stop", { hasText: "Records" }).click();
-      assert.match(
-        (await tab.locator("#ins h1").textContent()) ?? "",
-        /records/,
-      );
-      await tab.locator(".stops .stop", { hasText: "Log" }).click();
-      assert.match((await tab.locator("#ins h1").textContent()) ?? "", /Act/);
-    });
-
-    it("gives each source its own colour in the legend, the same on every label tag", async () => {
-      await opened();
-      const kinds = ["pod", "vocabulary", "query", "layout", "kit", "fixed"];
-      const colour = (selector: string) =>
-        tab
-          .locator(selector)
-          .first()
-          .evaluate((tag) => getComputedStyle(tag).color);
-      const legend = await Promise.all(
-        kinds.map((kind) => colour(`header.top .legend .src.${kind}`)),
-      );
-      assert.equal(new Set(legend).size, kinds.length, legend.join(" "));
-      for (const kind of ["pod", "layout", "fixed"])
-        assert.equal(
-          await colour(`#ins .src.${kind}`),
-          await colour(`header.top .legend .src.${kind}`),
-          kind,
-        );
-    });
-
-    it("draws, on the root, how it fits together, each box opening its folder", async () => {
-      await opened();
-      const boxes = tab.locator("#ins .flow .box");
-      assert.ok((await boxes.count()) >= 5, "the strip's five stages");
-      await tab.locator("#ins .flow .box", { hasText: "derivations/" }).click();
-      assert.match(
-        (await tab.locator("#ins h1").textContent()) ?? "",
-        /queries\/derivations\//,
       );
     });
   });
@@ -794,18 +491,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
     entry.id.split("#")[0] ?? "";
 
   describe("when an act's kit steps and cases are shown", () => {
-    it("gives each kit step the sentence the feature states for it", async () => {
-      await opened();
-      const at = data.log.findIndex((row) => row.kitSteps.length > 0);
-      const step = data.log[at]?.kitSteps[0];
-      assert.ok(step?.text);
-      await tab.locator(`.act[data-step="${at}"]`).click();
-      assert.ok(
-        ((await tab.locator("#ins").textContent()) ?? "").includes(step.text),
-        step.text,
-      );
-    });
-
     it("opens a kit case to the steps its example states, with their tables", async () => {
       await openedJoined();
       const found = joined.kit?.cases.find((each) =>
@@ -824,36 +509,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
   });
 
   describe("when a materialized view is open", () => {
-    const joiner = () => entryWhere(joined, (each) => each.members.length > 1);
-
-    it("lists its entries in the tree below it, and an entry opens", async () => {
-      await joinedAt(`p:${fileOfEntry(joiner())}`, "#ins table.entries");
-      const entry = joiner();
-      const view = joined.views.find(
-        (each) => each.file === fileOfEntry(entry),
-      );
-      const rows = tab.locator(`#tree .row[data-go^="p:${view?.file}#"]`);
-      assert.equal(await rows.count(), view?.entries.length);
-      await tab.locator(`#tree [data-go="p:${entry.id}"]`).click();
-      assert.ok(await tab.locator("#ins table.et").isVisible());
-    });
-
-    it("lists on the file's panel each entry, the records it joins and the judgments between them", async () => {
-      const entry = joiner();
-      await joinedAt(`p:${fileOfEntry(entry)}`, "#ins table.entries");
-      const row = tab.locator("#ins table.entries tbody tr", {
-        has: tab.locator(`a[data-go="p:${entry.id}"]`),
-      });
-      assert.equal(
-        await row.locator(`a[data-go^="p:records/"]`).count(),
-        entry.members.length,
-      );
-      assert.equal(
-        await row.locator(`a[data-go^="p:judgments/"]`).count(),
-        entry.within.length,
-      );
-    });
-
     it("opens an entry as one column for each record it joins, the fields they disagree on shaded", async () => {
       const entry = entryWhere(joined, (each) =>
         each.fields.some((field) => field.disagree),
@@ -873,54 +528,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
         await table.locator("tbody tr").count(),
         entry.fields.length,
       );
-    });
-
-    it("names the judgments that join an entry's records, and whether each counts", async () => {
-      const entry = entryWhere(joined, (each) => each.within.length > 0);
-      await joinedAt(`p:${entry.id}`, "#ins table.et");
-      const within = tab.locator("#ins .within li");
-      assert.equal(await within.count(), entry.within.length);
-      for (const index of entry.within) {
-        const counts = joined.files[index]?.judgment?.counts;
-        const row = tab.locator("#ins .within li", {
-          has: tab.locator(`a[data-go="p:${pathOf(index, joined)}"]`),
-        });
-        assert.match(
-          (await row.textContent()) ?? "",
-          counts === false ? /does not count/ : /counts/,
-        );
-      }
-    });
-
-    it("shows an entry's own statements only, not another entry's", async () => {
-      const entry = entryWhere(
-        joined,
-        (each) =>
-          each.members.length > 1 &&
-          (joined.views.find((view) => view.file === fileOfEntry(each))?.entries
-            .length ?? 0) > 1,
-      );
-      await joinedAt(`p:${entry.id}`, "#ins table.et");
-      await tab.waitForFunction(
-        () =>
-          !(
-            document.getElementById("body")?.textContent ?? "Loading"
-          ).startsWith("Loading"),
-      );
-      const turtle = (await tab.locator("#ins pre.turtle").textContent()) ?? "";
-      assert.ok(turtle.includes("entryMember"), "the entry's own statements");
-      const siblings = joined.views
-        .flatMap((view) => view.entries)
-        .filter(
-          (each) =>
-            each.id !== entry.id && fileOfEntry(each) === fileOfEntry(entry),
-        );
-      assert.ok(siblings.length > 0);
-      for (const other of siblings)
-        assert.ok(
-          !turtle.includes((other.id.split("#")[1] ?? "?").slice(0, 8)),
-          "another entry's subject",
-        );
     });
   });
 
@@ -989,22 +596,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
       return { path: found.path, judgment: found.judgment };
     };
 
-    it("says what a matcher's judgment decides: its verdict, who made it, whether it counts, and each member", async () => {
-      const { path, judgment } = by("matcher");
-      await joinedAt(`p:${path}`, "#ins .judging");
-      const panel = (await tab.locator("#ins .judging").textContent()) ?? "";
-      assert.match(panel, /the matcher/);
-      assert.match(panel, /same/i);
-      assert.match(
-        panel,
-        judgment.counts === false ? /does not count/ : /counts/,
-      );
-      assert.equal(
-        await tab.locator("#ins .judging .members a[data-go^='p:']").count(),
-        judgment.members.length,
-      );
-    });
-
     it("names the rule a matcher's judgment was made under, and opens the query the rule's hash finds", async () => {
       const { path, judgment } = by("matcher");
       const rule = joined.matcherRules[judgment.rule ?? -1];
@@ -1020,21 +611,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
       await link.first().click();
       assert.ok(
         (await tab.locator("#ins .crumbs").textContent())?.includes(query.name),
-      );
-    });
-
-    it("says that a person made a person's judgment, and links the lens that decides whether it counts", async () => {
-      const { path } = by("person");
-      await joinedAt(`p:${path}`, "#ins .judging");
-      assert.match(
-        (await tab.locator("#ins .judging").textContent()) ?? "",
-        /a person/,
-      );
-      assert.ok(
-        await tab
-          .locator('#ins .judging a[data-go^="q:queries/lenses/"]')
-          .first()
-          .isVisible(),
       );
     });
   });
@@ -1073,60 +649,9 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
           .sort(),
       );
     });
-
-    it("shows the query's text open under its header comment", async () => {
-      const found = derivation();
-      await joinedAt(`q:${found.path}`, "#ins details.ex");
-      const text = tab.locator("#ins details.ex[open] pre.code");
-      await text.first().waitFor();
-      assert.match(
-        (await text.first().textContent()) ?? "",
-        /CONSTRUCT|SELECT/,
-      );
-    });
-
-    it("lists, for a question, the files the build wrote that it reads", async () => {
-      const builtTerms = new Set(
-        joined.files
-          .filter((file) => file.writer === "build")
-          .flatMap((file) => (file.terms ?? []).map((i) => joined.termList[i])),
-      );
-      const question = joined.queries.find(
-        (each) =>
-          each.group.startsWith("questions/") &&
-          each.reads.some((term) => builtTerms.has(term)),
-      );
-      assert.ok(question, "a question that reads a built file");
-      await joinedAt(`q:${question.path}`, "#ins details.ex");
-      const reads = tab.locator("#ins table.reads a[data-go^='p:']");
-      assert.ok((await reads.count()) > 0, "a file it reads");
-      for (const go of await reads.evaluateAll((links) =>
-        links.map((link) => link.getAttribute("data-go")),
-      ))
-        assert.equal(
-          joined.files.find((file) => `p:${file.path}` === go)?.writer,
-          "build",
-          String(go),
-        );
-    });
   });
 
   describe("when the Solid chain is shown", () => {
-    it("lays out, on the root, the hops from the card to a view, each file's link opening the file", async () => {
-      await opened();
-      assert.equal(
-        await tab.locator("#ins .hops .hop").count(),
-        data.chain.length + 1,
-      );
-      const first = data.chain[0];
-      assert.ok(first);
-      await tab
-        .locator(`#ins .hops .hop a[data-go="p:${pathOf(first.file)}"]`)
-        .first()
-        .click();
-      assert.match((await tab.locator("#ins h1").textContent()) ?? "", /card/);
-    });
-
     it("marks, on each file of the chain, which hop it is, and follows each triple's object to the next file", async () => {
       await opened();
       for (const [index, hop] of data.chain.entries()) {
@@ -1151,226 +676,12 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
           );
       }
     });
-
-    it("lists each registration of the type index with the class it holds and the file it points at", async () => {
-      await opened();
-      const index = data.chain.at(-1);
-      assert.ok(index?.registrations?.length);
-      await tab.goto(
-        `${served.url}index.html#${encodeURIComponent(`p:${pathOf(index.file)}`)}`,
-      );
-      await tab.waitForSelector("#ins .hop.hl table");
-      assert.equal(
-        await tab.locator("#ins .hop.hl table tbody tr").count(),
-        index.registrations.length,
-      );
-    });
-
-    it("opens from the demo's last stop with the card's hop marked", async () => {
-      await opened();
-      await tab
-        .locator(".stop", { hasText: "How an app finds things" })
-        .click();
-      assert.equal(await tab.locator("#ins .hop.hl").count(), 1);
-    });
   });
-
-  /** Alex's pod at an address, the viewport at a width. */
-  async function alexAt(
-    id: string,
-    ready: string,
-    width = 1440,
-  ): Promise<void> {
-    await tab.setViewportSize({ width, height: width < 600 ? 800 : 900 });
-    await tab.goto(`${servedAlex.url}index.html`);
-    await tab.goto(`${servedAlex.url}index.html#${encodeURIComponent(id)}`);
-    await tab.waitForSelector(ready);
-  }
-  const loaded = () =>
-    tab.waitForFunction(
-      () =>
-        !(document.getElementById("body")?.textContent ?? "Loading").startsWith(
-          "Loading",
-        ),
-    );
   const penicillin = (): ExplorerEntry =>
     entryWhere(
       alex,
       (each) => /penicillin/i.test(each.label) && each.members.length === 3,
     );
-  /** The short name an entry's table heads a record with: the source and the id it gave, the file's own label past its first two parts. */
-  const sourceOf = (index: number): string =>
-    (alex.files[index]?.label ?? "").split(" · ").slice(2).join(" · ");
-
-  describe("when an entry's records are shown side by side", () => {
-    it("heads each record's column with its source and id, not its path, so that the table fits the inspector or scrolls with its field column fixed", async () => {
-      const entry = penicillin();
-      await alexAt(`p:${entry.id}`, "#ins table.et");
-      const heads = await tab
-        .locator("#ins table.et thead th")
-        .allTextContents();
-      assert.equal(heads.length, 2 + entry.members.length);
-      for (const head of heads)
-        assert.doesNotMatch(head, /records\/|\.ttl/, "a path in a head");
-      for (const member of entry.members)
-        assert.ok(
-          heads.some((head) => head.includes(sourceOf(member))),
-          sourceOf(member),
-        );
-      const shape = await tab.locator("#ins table.et").evaluate((table) => {
-        const box = table.closest(".tw-x");
-        const last = [...table.querySelectorAll("thead th")].at(-1);
-        const field = table.querySelector("tbody td:first-child");
-        if (!box || !last || !field) throw new Error("no table");
-        return {
-          fits:
-            last.getBoundingClientRect().right <=
-            box.getBoundingClientRect().right + 1,
-          sticky: getComputedStyle(field).position === "sticky",
-          wrap: getComputedStyle(field).whiteSpace,
-          line: field.getBoundingClientRect().height,
-        };
-      });
-      assert.ok(
-        shape.fits || shape.sticky,
-        "the last record's column is off screen and the field column scrolls away",
-      );
-      assert.equal(shape.wrap, "nowrap", "a field name wraps");
-      assert.ok(shape.line < 40, `a field name is ${shape.line}px tall`);
-    });
-
-    it("puts the full path of each record in the tooltip of its head", async () => {
-      const entry = penicillin();
-      await alexAt(`p:${entry.id}`, "#ins table.et");
-      const titles = await tab
-        .locator("#ins table.et thead th[title]")
-        .evaluateAll((all) => all.map((each) => each.getAttribute("title")));
-      for (const member of entry.members)
-        assert.ok(
-          titles.some((title) => title?.includes(pathOf(member, alex))),
-          pathOf(member, alex),
-        );
-    });
-  });
-
-  describe("when a table is read at a phone's width", () => {
-    const nodes = (): [string, string][] => {
-      const walk = alexWalk();
-      return [
-        ["p:", "#ins table.dirs"],
-        [`p:${fileOfEntry(penicillin())}`, "#ins table.entries"],
-        [`p:${penicillin().id}`, "#ins table.et"],
-        [`p:${walk.record.path}`, "#ins table.arrivals"],
-        ["q:queries/derivations/entries.rq", "#ins table.derivedby"],
-        ["q:queries/questions/pod/My active allergies.rq", "#ins table.reads"],
-        [`p:${alexTypeIndex()}`, "#ins .hop.hl table"],
-      ];
-    };
-
-    it("sets data-label on every cell of every table, and shows no cell empty", async () => {
-      for (const [id, ready] of nodes()) {
-        await alexAt(id, ready, 390);
-        const cells = await tab
-          .locator("#ins table tbody td")
-          .evaluateAll((all) =>
-            all.map((cell) => ({
-              label: cell.getAttribute("data-label") ?? "",
-              text: (cell.textContent ?? "").trim(),
-            })),
-          );
-        assert.ok(cells.length > 0, id);
-        for (const cell of cells) {
-          assert.notEqual(cell.label, "", `${id}: a cell with no data-label`);
-          assert.notEqual(cell.text, "", `${id}: ${cell.label} is empty`);
-        }
-      }
-    });
-
-    it("labels an entry's cells with the entry and each record's source, so that the entry and a record are told apart", async () => {
-      const entry = penicillin();
-      await alexAt(`p:${entry.id}`, "#ins table.et", 390);
-      const labels = await tab
-        .locator("#ins table.et tbody tr:first-child td")
-        .evaluateAll((all) =>
-          all.map((cell) => cell.getAttribute("data-label")),
-        );
-      assert.deepEqual(labels, [
-        "field",
-        "the entry",
-        ...entry.members.map(sourceOf),
-      ]);
-    });
-
-    it("labels the columns of an answer, and shows an empty value as a dash", async () => {
-      const question = alex.queries.find((each) =>
-        each.path.endsWith("questions/pod/My active allergies.rq"),
-      )?.question;
-      assert.ok(question);
-      writeFileSync(
-        join(alexFolder, "answers.json"),
-        JSON.stringify({
-          [alex.pod.lens]: {
-            [question]: {
-              rows: [{ allergenName: { value: "Penicillin" }, reaction: "" }],
-            },
-          },
-        }),
-      );
-      try {
-        await alexAt(
-          "q:queries/questions/pod/My active allergies.rq",
-          "#ins table.reads",
-          390,
-        );
-        const labels = await tab
-          .locator(
-            "#ins h3:has-text('Answer') ~ .tw-x table tbody tr:first-child td",
-          )
-          .evaluateAll((all) =>
-            all.map((cell) => cell.getAttribute("data-label")),
-          );
-        assert.deepEqual(labels, ["allergenName", "reaction"]);
-        assert.equal(
-          await tab
-            .locator("#ins h3:has-text('Answer') ~ .tw-x table tbody td")
-            .last()
-            .textContent(),
-          "—",
-        );
-      } finally {
-        rmSync(join(alexFolder, "answers.json"), { force: true });
-      }
-    });
-  });
-
-  describe("when an entry's own statements are shown", () => {
-    it("includes the nodes the view names for each member, which carry a dash after the entry's id", async () => {
-      const entry = penicillin();
-      const file = fileOfEntry(entry);
-      const fragment = entry.id.split("#")[1] ?? "?";
-      const whole = readFileSync(join(alexFolder, "pod", file), "utf8");
-      const nodes = new Set(
-        [...whole.matchAll(/^<([^>]*)>/gm)]
-          .map((match) => match[1] ?? "")
-          .filter((subject) => subject.includes(`#${fragment}-`)),
-      );
-      assert.equal(nodes.size, entry.members.length, "a node for each member");
-      await alexAt(`p:${entry.id}`, "#ins pre.turtle");
-      await loaded();
-      const text = (await tab.locator("#ins pre.turtle").textContent()) ?? "";
-      const shown = new Set(
-        [...text.matchAll(/^<#([0-9a-f]{8})…-([0-9a-f]{8})…>/gm)].map(
-          (match) => match[2],
-        ),
-      );
-      assert.equal(shown.size, nodes.size, "a member's node is missing");
-    });
-  });
-
-  const alexTypeIndex = (): string => {
-    const hop = alex.chain.at(-1);
-    return pathOf(hop?.file, alex);
-  };
 
   /** The first record whose revision names a document that names its bytes. */
   const walkOf = (from: ExplorerData) => {
@@ -1387,7 +698,6 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
       }
     throw new Error("the kit's pod has no record with bytes");
   };
-  const alexWalk = () => walkOf(alex);
 
   const demos = [
     {

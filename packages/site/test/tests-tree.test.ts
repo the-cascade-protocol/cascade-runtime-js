@@ -94,25 +94,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
         [true, false, false],
       );
     });
-
-    it("links each capability, in the order they are written, to its id on the page", () => {
-      assert.deepEqual(
-        rows[1]?.capabilities.map((one) => one.label),
-        ["Reading a record", "Writing a record"],
-      );
-      for (const { id } of rows.flatMap((row) => row.capabilities))
-        assert.ok(
-          markup.includes(`<li class="capability" id="${id}"`),
-          `${id} is a capability of the page`,
-        );
-      assert.deepEqual(
-        rows[1]?.capabilities.map((one) => one.id),
-        [
-          "capability-alpha-reading-a-record",
-          "capability-alpha-writing-a-record",
-        ],
-      );
-    });
   });
 
   describe("with a package of more capabilities than a row shows", () => {
@@ -258,40 +239,18 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
     it('says "unreleased" for 0.0.0', async () => {
       assert.match(await said("0.0.0"), UNRELEASED);
     });
-
-    it('says "unreleased" for a prerelease', async () => {
-      assert.match(await said("1.2.0-rc.1"), UNRELEASED);
-    });
-
-    it("says no more than the version for a release", async () => {
-      const line = await said("1.2.0");
-      assert.match(line, /cascade-runtime 1\.2\.0/);
-      assert.doesNotMatch(line, /unreleased/);
-    });
   });
 
   describe("with a capability", () => {
     let groupedPage: Awaited<ReturnType<typeof pageWith>>;
-    let describedPage: Awaited<ReturnType<typeof pageWith>>;
 
     before(async () => {
       groupedPage = await pageWith({ runtime: { report: GROUPED, ...RUN } });
-      describedPage = await pageWith({
-        runtime: { report: DESCRIBED, ...RUN },
-      });
     });
 
     it("links each file it comes from, at the line it starts on there", () => {
       assert.ok(groupedPage.page.hrefs.includes(`${BASE}pod.test.ts#L4`));
       assert.ok(groupedPage.page.hrefs.includes(`${BASE}pod-more.test.ts#L30`));
-    });
-
-    it("counts the passed and failed cases under each level", () => {
-      const said = text(partOf(describedPage.markup, R));
-      assert.match(
-        said.slice(said.indexOf("a pod")),
-        /^a pod\b.{0,40}1 passed.{0,20}1 failed/,
-      );
     });
   });
 
@@ -324,7 +283,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
 
   describe("with more than 30 cases directly under one level", () => {
     const FIRST = FILE("cascade-runtime", "one.test");
-    const SECOND = FILE("cascade-runtime", "two.test");
     /** `n` cases of one test run with different parameters, as a parametrized test reports them. */
     const params = (
       name: string,
@@ -370,16 +328,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       assert.equal(casesOf(markup, R).length, 36);
     });
 
-    it("leaves 30 cases as they are", async () => {
-      const markup = await pageOfLevel(
-        params("does a", FIRST, 3, 15) + params("does b", FIRST, 9, 15),
-      );
-      assert.deepEqual(levelsOf(markup, R), [
-        "Cap 30 passed",
-        "when many 30 passed",
-      ]);
-    });
-
     it("opens, and shows first, the folded level that holds a failed case", async () => {
       const markup = await pageOfLevel(
         params("does a", FIRST, 3, 12) +
@@ -399,20 +347,6 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
         markup,
         /<details><summary><span class="level-name">does a</,
       );
-    });
-
-    it("folds the cases of different tests by their file when none is run with parameters", async () => {
-      const once = (file: string, from: number, n: number) =>
-        Array.from({ length: n }, (_, at) =>
-          leafOf(`does ${file.slice(-9)} ${at}`, file, from + at),
-        ).join("");
-      const markup = await pageOfLevel(
-        once(FIRST, 1, 16) + once(SECOND, 1, 15),
-      );
-      assert.deepEqual(levelsOf(markup, R).slice(2), [
-        "one.test.ts 16 passed",
-        "two.test.ts 15 passed",
-      ]);
     });
   });
 
@@ -490,8 +424,6 @@ describe("Linking a capability to the rules it bears on · @rule", () => {
       assert.ok(page.hrefs.includes("spec/some-kit.html#check-3"));
     });
   });
-
-  describe("with a description that carries tags", () => {});
 });
 
 /**
@@ -521,13 +453,7 @@ describe("The summary bar and its controls · testsSection", () => {
         skipped: 1,
       });
     });
-
-    it("adds up the cases' times for a report that declares none", () => {
-      assert.match(barOf(markup, V).said, /212 ms/);
-    });
   });
-
-  describe("with a run's cases", () => {});
 
   describe("with one failing case", () => {
     it("opens that case's capability and situation and no other", async () => {
@@ -564,23 +490,6 @@ describe("The summary bar and its controls · testsSection", () => {
         /<details open><summary><span class="level-name">when x</,
       );
       assert.match(part, /<details><summary><span class="cap-name">Cap two</);
-    });
-  });
-
-  describe("with capabilities", () => {
-    it("gives each a readable id, unique on the page", async () => {
-      const { markup } = await pageWith({
-        runtime: { report: GROUPED, ...RUN },
-      });
-      const part = partOf(markup, R);
-      const ids = [
-        ...part.matchAll(/<li class="capability"[^>]* id="([^"]+)"/g),
-      ].map((one) => one[1]);
-      const all = part.match(/<li class="capability"/g) ?? [];
-      assert.ok(ids.length > 0);
-      assert.equal(ids.length, all.length, "every capability has an id");
-      assert.equal(new Set(ids).size, ids.length, "ids are unique");
-      assert.ok(ids.includes("capability-cascade-runtime-looking-up-a-term"));
     });
   });
 

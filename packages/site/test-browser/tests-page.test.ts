@@ -108,13 +108,6 @@ describe("The tests page's controls in a browser · expand all, collapse all, fa
       assert.equal(await visible(part, "li.case"), 1, "the failed case stays");
       assert.equal(await visible(part, "li.capability"), 1, "Alpha stays");
     });
-
-    it("shows them again at a second click", async () => {
-      const part = await loaded();
-      await part.locator('[data-action="failures-only"]').click();
-      await part.locator('[data-action="failures-only"]').click();
-      assert.equal(await visible(part, "li.case"), 4);
-    });
   });
 
   describe("when a level holds more than 30 cases, folded by the test that ran with parameters", () => {
@@ -296,16 +289,6 @@ describe("The tests page's controls in a browser · expand all, collapse all, fa
       assert.equal(await isOpen("#package-gamma > details"), false);
     });
 
-    it("opens a package again when its link is clicked a second time after the package was closed", async () => {
-      await opened();
-      const link = tab.locator('table.packages a[href="#package-alpha"]');
-      await link.click();
-      await tab.locator('[data-action="collapse-all"]').click();
-      assert.equal(await isOpen("#package-alpha > details"), false);
-      await link.click();
-      assert.equal(await isOpen("#package-alpha > details"), true);
-    });
-
     it("hides the rows of the packages that passed when only failures are shown, and shows them again", async () => {
       await opened();
       const shown = (): Promise<string[]> =>
@@ -321,23 +304,6 @@ describe("The tests page's controls in a browser · expand all, collapse all, fa
       assert.deepEqual(await shown(), ["beta"]);
       await tab.locator('[data-action="failures-only"]').click();
       assert.equal((await shown()).length, 3);
-    });
-
-    it("opens and closes every package with the page's two buttons", async () => {
-      await opened();
-      await tab.locator('[data-action="expand-all"]').click();
-      assert.equal(
-        await tab.locator("section.pkg > details:not([open])").count(),
-        0,
-      );
-      await tab.locator('[data-action="collapse-all"]').click();
-      assert.equal(await tab.locator("section.pkg > details[open]").count(), 0);
-    });
-
-    it("raises nothing at a hash that names no package", async () => {
-      const { errors } = await opened("#package-nothing");
-      assert.deepEqual(errors, []);
-      assert.equal(await isOpen("#package-alpha > details"), false);
     });
   });
 

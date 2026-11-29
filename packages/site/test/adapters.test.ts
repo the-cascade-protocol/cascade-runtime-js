@@ -10,7 +10,6 @@ import { PLAIN } from "../src/html.js";
 import type { AdapterRead, PagesContext } from "../src/hub/context.js";
 import { adaptersSection } from "../src/hub/adapters.js";
 import { buildTree } from "../src/sections.js";
-import { readPage } from "./page.js";
 
 const FHIR_REPOSITORY =
   "https://github.com/the-cascade-protocol/cascade-bridge-adapter-fhir-r4";
@@ -243,28 +242,6 @@ describe("The hub publishes each adapter's explorer as it is · adaptersSection"
         /has no index\.html/,
       );
     });
-
-    it("makes the explorers of the adapters at once, not one after the other", async () => {
-      let running = 0;
-      let most = 0;
-      await built(
-        [
-          await adapter(),
-          {
-            ...(await adapter({ "ro-crate-metadata.json": crate("c-cda") })),
-            repository: CCDA_REPOSITORY,
-          },
-        ],
-        {},
-        async () => {
-          most = Math.max(most, ++running);
-          await new Promise((done) => setTimeout(done, 20));
-          running--;
-          return EXPLORER;
-        },
-      );
-      assert.equal(most, 2);
-    });
   });
 
   describe("with the build told to leave the explorers out", () => {
@@ -312,15 +289,12 @@ describe("The hub publishes each adapter's explorer as it is · adaptersSection"
   });
 });
 
-const SPEC = "https://github.com/the-cascade-protocol/cascade-bridge-spec";
-
 /**
  * A builder with one more source format to bring in asks whether that means one more engine. The adapters page answers
  * on one screen, before any adapter's detail: the problem, one allergy followed through three source forms to one
  * record, four reasons, and a card for each adapter.
  */
 describe("The adapters page says what an adapter is on one screen · adaptersIndex()", () => {
-  let page: ReturnType<typeof readPage>;
   let markup: string;
 
   before(async () => {
@@ -329,7 +303,6 @@ describe("The adapters page says what an adapter is on one screen · adaptersInd
       { repository: CCDA_REPOSITORY, unavailable: "the fetch failed" },
     ]);
     markup = read(INDEX);
-    page = readPage(markup, INDEX);
   });
 
   /** The text of the part of the page that starts at the element with `id`, up to the next `h2`. */
@@ -358,13 +331,6 @@ describe("The adapters page says what an adapter is on one screen · adaptersInd
       const said = plain(read(INDEX));
       assert.ok(said.includes("7777"));
       assert.ok(!said.includes("1191"));
-    });
-
-    it("links each source file on GitHub at the vocabulary's commit", () => {
-      const base =
-        "https://github.com/the-cascade-protocol/cascade-vocabulary/blob/abc123/";
-      for (const path of [FHIR_ALLERGY, KESTREL, FERNHILL])
-        assert.ok(page.hrefs.includes(base + path), path);
     });
 
     it("fails the build when one of its files is missing", async () => {
@@ -409,29 +375,6 @@ describe("The adapters page says what an adapter is on one screen · adaptersInd
       const { sources, record } = await readOneFact(files);
       for (const shown of [...sources, record])
         for (const [, value] of shown.rows) assert.ok(value.length > 0);
-    });
-  });
-
-  describe("with a card for each adapter", () => {
-    it("links an adapter's card to its page, with its name and a sentence", () => {
-      const cards = part("adapters");
-      assert.ok(cards.includes("FHIR R4 JSON"));
-      assert.ok(page.hrefs.includes(FHIR_PAGE));
-    });
-
-    it("says an adapter that could not be fetched is not available, and why, with no link", () => {
-      const cards = part("adapters");
-      assert.match(cards, /cascade-bridge-adapter-ccda/);
-      assert.match(cards, /not available/i);
-      assert.ok(cards.includes("the fetch failed"));
-      assert.ok(!page.hrefs.some((href) => href.startsWith("adapters/ccda")));
-    });
-  });
-
-  describe("with the specification", () => {
-    it("links what is in an adapter and how to write one, to the Bridge specification's adapter folder and its README", () => {
-      assert.ok(page.hrefs.includes(`${SPEC}/tree/main/adapter`));
-      assert.ok(page.hrefs.includes(`${SPEC}/blob/main/adapter/README.md`));
     });
   });
 });

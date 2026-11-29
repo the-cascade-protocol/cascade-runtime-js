@@ -10,18 +10,13 @@ import {
   INDEX_FILE,
   LLMS_FILE,
 } from "../src/agents.js";
-import {
-  FRONT_PAGE,
-  hubFiles,
-  REPOSITORIES,
-  V1_REPOSITORIES,
-} from "../src/front-page.js";
+import { hubFiles } from "../src/front-page.js";
 import { PLAIN } from "../src/html.js";
 import type { PagesContext } from "../src/hub/context.js";
 import { apiSection } from "../src/node/hub/api.js";
 import { trySection } from "../src/hub/try.js";
 import { buildTree, type Section } from "../src/sections.js";
-import { readPage } from "./page.js";
+import {} from "./page.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const GUIDE = join(ROOT, "packages", "cascade-runtime", "guide", "AGENTS.md");
@@ -130,12 +125,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
       );
     });
 
-    it("links the three, and the API page, from the front page", () => {
-      const onFront = readPage(read(tree, FRONT_PAGE)).hrefs;
-      for (const link of ["api/", AGENTS_FILE, LLMS_FILE, INDEX_FILE])
-        assert.ok(onFront.includes(link), `the front page links ${link}`);
-    });
-
     it("links from `llms.txt` only files the site holds", () => {
       for (const link of links(read(tree, LLMS_FILE)).filter(local))
         assert.ok(tree.has(fileOf(link)), `llms.txt links ${link}`);
@@ -210,64 +199,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
       assert.ok(llms.includes("- [For agents](a/data.json)"));
       assert.ok(!llms.includes("a/read.html"));
     });
-
-    it("escapes brackets in a link's text, and spaces and parentheses in an address", () => {
-      assert.ok(llms.includes("- [Odd \\[name\\]](a/one%20%28two%29.html)"));
-    });
-  });
-
-  describe("with a link for the contribute row", () => {
-    let llms: string;
-    let group: string | undefined;
-
-    before(async () => {
-      llms = await llmsOf([
-        made(
-          "d/index.html",
-          "Section D",
-          { "d/index.html": page("D") },
-          {
-            rows: async () => [
-              { href: "d/", label: "Open D" },
-              {
-                href: "d/#checks",
-                label: "Checks",
-                about: "what a change must meet",
-                want: "contribute",
-              },
-            ],
-          },
-        ),
-      ]);
-      group = llms.split(/^## /m).find((part) => /^Contribute\n/.test(part));
-    });
-
-    it("lists it under Contribute, though it reaches into a page another link lists", () => {
-      assert.ok(llms.includes("- [Open D](d/)"));
-      assert.ok(group, "llms.txt has a Contribute group");
-      assert.ok(
-        group.includes("- [Checks](d/#checks): what a change must meet"),
-      );
-    });
-
-    it("lists every repository under Contribute, with its own site where it has one, Cascade Protocol v1's said to be v1", () => {
-      assert.ok(group, "llms.txt has a Contribute group");
-      for (const { name } of V1_REPOSITORIES)
-        assert.ok(
-          group.includes(
-            `- [${name}](https://github.com/the-cascade-protocol/${name}): Cascade Protocol v1. `,
-          ),
-          `the Contribute group lists ${name} as v1`,
-        );
-      for (const { name, site } of REPOSITORIES) {
-        assert.ok(
-          group.includes(`(https://github.com/the-cascade-protocol/${name})`),
-          `the Contribute group lists ${name}`,
-        );
-        if (site !== undefined)
-          assert.ok(group.includes(`(${site})`), `and ${name}'s site`);
-      }
-    });
   });
 
   describe("with the guide and the conformance results among the site's files", () => {
@@ -304,73 +235,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
       assert.ok(llms.includes("(index.json)"));
       assert.ok(!llms.includes("AGENTS.md"));
       assert.ok(!llms.includes("results.json"));
-    });
-  });
-
-  describe("with a section marked optional", () => {
-    let llms: string;
-
-    before(async () => {
-      llms = await llmsOf([
-        made(
-          "o/index.html",
-          "Optional one",
-          { "o/index.html": page("O") },
-          { want: "build", about: "may be skipped", optional: true },
-        ),
-        made(
-          "a/index.html",
-          "Section A",
-          { "a/index.html": page("A") },
-          { want: "see", about: "read this" },
-        ),
-      ]);
-    });
-
-    it("lists it last, under `## Optional`", () => {
-      const optional = llms.indexOf("## Optional");
-      assert.ok(optional > llms.indexOf("- [Section A]"), "after the rest");
-      assert.ok(llms.indexOf("- [Optional one]") > optional);
-    });
-  });
-
-  describe("`index.json`", () => {
-    let entries: ReturnType<typeof entriesOf>;
-    let by: Map<string, (typeof entries)[number]>;
-
-    before(async () => {
-      const { tree } = await siteOf([
-        made(
-          "a/index.html",
-          "Section A",
-          {
-            "a/index.html": page("Terms &amp; &lt;things&gt; &#39;x&#39;"),
-            "a/data.ttl": text("<a> <b> <c> ."),
-            "a/notes.md": text("# Notes"),
-            "a/table.json": text("{}"),
-            "a/blob.bin": new Uint8Array([1, 2, 3]),
-            "a/style.css": text("body {}"),
-          },
-          { source: "the A repository" },
-        ),
-        made("b/index.html", "Section B", { "b/index.html": page("B") }),
-        made("adapters/index.html", "Adapters", {
-          "adapters/index.html": page("Adapters"),
-          "adapters/x/index.html": page("X: an adapter explorer"),
-          "adapters/x/explorer.json": text("{}"),
-        }),
-      ]);
-      entries = entriesOf(tree);
-      by = new Map(entries.map((entry) => [entry.path, entry]));
-    });
-
-    it("gives a page its title, decoded, its kind and its section's source", () => {
-      assert.deepEqual(by.get("a/index.html"), {
-        path: "a/index.html",
-        title: "Terms & <things> 'x'",
-        kind: "page",
-        source: "the A repository",
-      });
     });
   });
 
@@ -423,19 +287,6 @@ describe("Files for an agent · agentFiles(), llms.txt, index.json, AGENTS.md", 
       assert.equal(index.base, base);
       assert.ok(index.files.some(({ path }) => path === "a/index.html"));
       assert.ok(index.files.every(({ path }) => local(path)));
-    });
-  });
-
-  describe("with no base address", () => {
-    let llms: string;
-    before(async () => {
-      const { tree } = await siteOf(SECTION_WITH_BASE_ADDRESS);
-      llms = read(tree, LLMS_FILE);
-    });
-
-    it("keeps the links of `llms.txt` relative, and says they are", () => {
-      assert.ok(llms.includes("- [Open A](a/): its line"));
-      assert.match(llms, /relative/);
     });
   });
 

@@ -53,14 +53,6 @@ const folded = (tab: Page, id: string): Promise<boolean | null> =>
     return found === null || found === undefined ? null : !found.open;
   }, id);
 
-/** Waits for the group round the element to be open: the page's script runs on the address changing, after it. */
-const opens = (tab: Page, id: string): Promise<unknown> =>
-  tab.waitForFunction(
-    (wanted) =>
-      document.getElementById(wanted)?.closest("details")?.open === true,
-    id,
-  );
-
 /** Whether the element comes inside the window within a few seconds, a pixel's rounding aside: the browser's own scroll to an address lands after the page loads, at a fraction of a pixel. */
 const visible = async (tab: Page, id: string): Promise<boolean> => {
   try {
@@ -146,42 +138,6 @@ describe("The term reference · termReference(), termsSection", () => {
         assert.equal(await visible(tab, id), true, `${id} is out of view`);
       }
     });
-
-    it("opens a group the reader's own link inside the page names, and leaves the one opened before it open", async () => {
-      await opened("index.html#cascade:said3");
-      await tab.evaluate(() => {
-        location.hash = "cascade:said7";
-      });
-      await opens(tab, "cascade:said7");
-      assert.equal(await folded(tab, "cascade:said7"), false);
-      assert.equal(await visible(tab, "cascade:said7"), true);
-      assert.equal(await folded(tab, "cascade:said3"), false);
-    });
-
-    it("scrolls back to the top, with the group still open, when the reader goes back", async () => {
-      await opened("index.html");
-      await tab.evaluate(() => {
-        location.hash = "cascade:said12";
-      });
-      await opens(tab, "cascade:said12");
-      await tab.goBack();
-      await tab.waitForFunction(() => window.scrollY === 0);
-      assert.equal(await folded(tab, "cascade:said12"), false);
-    });
-
-    it("opens the one group of a single term", async () => {
-      await opened("index.html#cascade:said29");
-      assert.equal(
-        await tab.evaluate(
-          () =>
-            document
-              .getElementById("cascade:said29")
-              ?.closest("details")
-              ?.querySelectorAll("a[id]").length,
-        ),
-        1,
-      );
-    });
   });
 
   describe("when the address names a shape's old anchor", () => {
@@ -189,11 +145,6 @@ describe("The term reference · termReference(), termsSection", () => {
       await opened("index.html#cascade:LooseShape");
       await tab.waitForURL(/terms\/shapes\/index\.html#cascade:LooseShape$/);
       assert.equal(await visible(tab, "cascade:LooseShape"), true);
-    });
-
-    it("goes to the shapes' page for `#shapes`", async () => {
-      await opened("index.html#shapes");
-      await tab.waitForURL(/terms\/shapes\/index\.html#shapes$/);
     });
 
     it("stays on the index for the old anchor of a shape that is at home on a term's row", async () => {

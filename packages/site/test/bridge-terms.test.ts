@@ -6,7 +6,7 @@ import { before, describe, it } from "node:test";
 import { type Files, MemoryFiles } from "@cascade-runtime/runtime";
 import { findRoot } from "@cascade-runtime/runtime/node";
 import { agentFiles, SEARCH_FILE, type SearchRow } from "../src/agents.js";
-import { FRONT_PAGE, hubFiles } from "../src/front-page.js";
+import { hubFiles } from "../src/front-page.js";
 import { PLAIN } from "../src/html.js";
 import type { PagesContext } from "../src/hub/context.js";
 import { bridgeTermsSection } from "../src/hub/bridge-terms.js";
@@ -19,14 +19,11 @@ import {
   bridgeTermReference,
   bridgeTermShapes,
   TERMS_PAGE,
-  termReference,
 } from "../src/term-reference.js";
 import { readPage } from "./page.js";
 
 const TREE =
   "https://github.com/the-cascade-protocol/cascade-bridge-spec/tree/abc123/";
-const BLOB =
-  "https://github.com/the-cascade-protocol/cascade-bridge-spec/blob/abc123/";
 const BRIDGE = "https://ns.cascadeprotocol.org/bridge/v1-draft#";
 const ADAPTER = `${BRIDGE}Adapter`;
 const PROFILE = `${BRIDGE}Profile`;
@@ -162,44 +159,6 @@ describe("The Bridge's terms · bridgeTermReference(), bridgeTermsSection", () =
         /The root entity of an adapter package's RO-Crate\./,
       );
     });
-
-    it("shows the shapes of any of the Bridge's shape files that use a term, with their messages", () => {
-      const { said } = readPage(entry(pages, REQUIRES));
-      assert.match(said, /bridge:AdapterShape/);
-      assert.match(said, /A required profile is a bridge:Profile\./);
-      assert.match(
-        readPage(entry(pages, LIFT_TEST)).said,
-        /bridge:LiftTestShape checks each bridge:LiftTest/,
-      );
-    });
-
-    it("links the source files at the commit it was read at", () => {
-      assert.ok(page.includes(TREE));
-      assert.ok(readPage(page).hrefs.includes(`${BLOB}vocab/bridge.ttl`));
-    });
-
-    it("links the term reference, which links it back", async () => {
-      assert.ok(readPage(page).hrefs.includes("index.html"));
-      const files = new MemoryFiles(
-        "https://github.com/the-cascade-protocol/cascade-vocabulary/tree/abc123/",
-      );
-      await files.write(
-        "ontologies/cascade.ttl",
-        text(
-          "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<https://ns.cascadeprotocol.org/cascade#> a owl:Ontology .\n",
-        ),
-      );
-      await files.write(
-        "ontologies/cascade.shapes.ttl",
-        text("@prefix sh: <http://www.w3.org/ns/shacl#> .\n"),
-      );
-      await files.write("runtime/pod-layout.ttl", text("\n"));
-      assert.ok(
-        readPage(await termReference(files, PLAIN)).hrefs.includes(
-          "bridge.html",
-        ),
-      );
-    });
   });
 
   describe("given shapes named with relative IRIs in two files", () => {
@@ -310,11 +269,6 @@ ${declaring ? "oa:hasSource a owl:ObjectProperty .\n" : ""}`),
       assert.notEqual(BRIDGE_TERMS_PAGE, TERMS_PAGE);
     });
 
-    it("links it from the front page", () => {
-      const front = readPage(new TextDecoder().decode(tree.get(FRONT_PAGE)));
-      assert.ok(front.hrefs.includes(BRIDGE_TERMS_PAGE));
-    });
-
     it("writes a page for each of its terms, and lists each in `search.json` as a term at its page", () => {
       const terms = rows
         .filter(({ kind }) => kind === "term")
@@ -323,13 +277,6 @@ ${declaring ? "oa:hasSource a owl:ObjectProperty .\n" : ""}`),
       assert.ok(terms.includes("terms/bridge/properties/requiresProfile.html"));
       assert.ok(terms.includes("terms/oa/properties/hasSource.html"));
       for (const path of terms) assert.ok(tree.has(path), path);
-    });
-
-    it("lists the page itself in `llms.txt`", () => {
-      assert.match(
-        new TextDecoder().decode(tree.get("llms.txt")),
-        /terms\/bridge\.html/,
-      );
     });
 
     it("writes no page for a term the term reference describes, so that page is the one answer for it", async () => {

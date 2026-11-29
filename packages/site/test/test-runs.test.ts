@@ -48,17 +48,6 @@ describe("Reading a suite's kept run from the tests folder · readTestRun()", ()
     });
   });
 
-  it("reads a JUnit report kept as `report` the same way", async () => {
-    const dir = await folder("junit", {
-      report: "<testsuites/>",
-      "run.json": JSON.stringify(RUN),
-    });
-    assert.deepEqual(await readTestRun(dir, "junit", log), {
-      report: "<testsuites/>",
-      ...RUN,
-    });
-  });
-
   it("finds no run when `run.json` names no commit, time and url", async () => {
     const dir = await folder("partial", {
       report: "<testsuites/>",

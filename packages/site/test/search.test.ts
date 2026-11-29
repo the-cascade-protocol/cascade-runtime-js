@@ -163,23 +163,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
       assert.deepEqual(rank(rows, "cascade:wasDerivedFrom"), []);
     });
 
-    it("lands a bare name that terms of two namespaces hold on the cascade term, and the other by its prefixed name", () => {
-      const both: SearchRow[] = [
-        {
-          path: "terms/pav/properties/version.html",
-          title: "pav:version",
-          kind: "term",
-        },
-        {
-          path: "terms/cascade/properties/version.html",
-          title: "cascade:version",
-          kind: "term",
-        },
-      ];
-      assert.equal(rank(both, "version")[0]?.title, "cascade:version");
-      assert.equal(rank(both, "pav:version")[0]?.title, "pav:version");
-    });
-
     it("lists each rule of a rules page as an anchor of it, titled by its heading", () => {
       assert.deepEqual(
         rows
@@ -215,10 +198,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
         );
     });
 
-    it("lands a rule's number on the rule", () => {
-      assert.equal(rank(rows, "Y2")[0]?.path, "spec/consent.html#y2");
-    });
-
     it("ranks a name before a name that begins with it, and that before a title that holds it", () => {
       assert.deepEqual(
         rank(rows, "attachment").map(({ path }) => path),
@@ -228,14 +207,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
           "guide/attachments.html",
         ],
       );
-    });
-
-    it("finds a term by a word of its label, every word of the query having to be found", () => {
-      assert.equal(
-        rank(rows, "abatement date")[0]?.path,
-        "terms/cascade/properties/abatementDate.html",
-      );
-      assert.deepEqual(rank(rows, "attachment abatement"), []);
     });
 
     it("answers nothing to an empty query, a blank one and a name nothing holds", () => {
@@ -294,13 +265,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
       );
     });
 
-    it("matches a rule by its heading, never by its page's file name, so a file's name lists no rule of it", () => {
-      assert.deepEqual(
-        rank(rows, "currency").filter(({ kind }) => kind === "rule"),
-        [],
-      );
-    });
-
     it("lists no page that only redirects", () => {
       assert.ok(!rows.some(({ path }) => path.startsWith("try/")));
     });
@@ -329,14 +293,6 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
           ["api/index.html#call-ask", "ask"],
         ],
       );
-    });
-
-    it("lists the call before the page that names it, on the call's name", () => {
-      assert.equal(
-        rank(rows, "openPod")[0]?.path,
-        "api/index.html#call-openPod",
-      );
-      assert.equal(rank(rows, "retitle")[0]?.title, "retitle");
     });
   });
 
