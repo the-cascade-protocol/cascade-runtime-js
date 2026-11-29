@@ -578,7 +578,7 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       const { document, done, kept } = await imported(rows);
       assert.deepEqual(
         done.notCarried,
-        rows.map((row) => ({ document, ...row })),
+        rows.map((row) => ({ document, path: "summary.xml", ...row })),
       );
       assert.deepEqual(
         kept,

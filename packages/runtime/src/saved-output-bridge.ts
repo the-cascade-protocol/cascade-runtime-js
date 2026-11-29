@@ -7,7 +7,6 @@ import {
   type Description,
   type LoadedAdapter,
   type Named,
-  type NotCarriedRow,
 } from "./bridge.js";
 import type { Files } from "./files.js";
 import { documentName } from "./names.js";
@@ -18,26 +17,9 @@ export interface SavedOutput {
   readonly export: string;
   /**
    * The folder holding, under each document's file stem, `graph.ttl` for a document that is converted, or
-   * `unaccepted.txt` for one no adapter accepted. A converted document's folder may also hold `not-carried.tsv`, the rows of its
-   * `?place ?count ?first` as SPARQL results in TSV.
+   * `unaccepted.txt` for one no adapter accepted.
    */
   readonly converted: string;
-}
-
-/** The rows of a `not-carried.tsv`: strings quoted, the count a bare integer. */
-function notCarriedIn(tsv: string): NotCarriedRow[] {
-  return tsv
-    .split(/\r?\n/)
-    .slice(1)
-    .filter((line) => line !== "")
-    .map((line) => {
-      const [place = "", count = "", first = ""] = line.split("\t");
-      return {
-        place: JSON.parse(place) as string,
-        count: Number(count),
-        first: JSON.parse(first) as string,
-      };
-    });
 }
 
 function stemOf(path: string): string {
@@ -127,12 +109,6 @@ export class SavedOutputBridge implements Bridge {
     }
     if (options?.findings)
       throw new BridgeError("bridge", "the saved output holds no findings");
-    const rows = options?.notCarried
-      ? await this.files.read(`${this.converted}${stem}/not-carried.tsv`)
-      : undefined;
-    return {
-      graph,
-      ...(rows && { notCarried: notCarriedIn(new TextDecoder().decode(rows)) }),
-    };
+    return { graph };
   }
 }

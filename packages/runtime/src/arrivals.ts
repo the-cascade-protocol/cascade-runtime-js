@@ -169,6 +169,8 @@ export interface ChangeTimeDropped {
 /** A place of a document that its adapter does not carry, as `Imported.notCarried` lists it. */
 export interface NotCarried extends NotCarriedRow {
   readonly document: string;
+  /** The document's file as the import knows it, so an app can say which file the row is about. */
+  readonly path: string;
 }
 
 /**
@@ -1445,7 +1447,13 @@ export async function fileExport(
       "storedDocument",
     );
     const rows = conversion.notCarried ?? [];
-    notCarried.push(...rows.map((row) => ({ document: documentIri, ...row })));
+    notCarried.push(
+      ...rows.map((row) => ({
+        document: documentIri,
+        path: found.path,
+        ...row,
+      })),
+    );
     writes.add(
       layout.place(`${PROV}Entity`).path(documentIri),
       ntriples([

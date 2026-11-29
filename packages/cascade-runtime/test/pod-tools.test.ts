@@ -13,7 +13,6 @@ import {
   COMPACT_QUESTIONS,
   LEFT_OUT_OF_THE_COMPACT_READ,
   PAGE_CHARACTERS,
-  QUESTIONS,
   offeredTools,
   type PodReads,
   TIER_OF_KIND,
@@ -699,12 +698,6 @@ describe("Reading a whole pod in pages · ask tool", () => {
     it("returns the whole pod in one page of at most `PAGE_CHARACTERS` characters, with no `next`", () => {
       assert.ok(text.length <= PAGE_CHARACTERS, `${text.length} characters`);
       assert.equal(answer.next, undefined);
-    });
-
-    it("offers `pod/What each document holds that was not carried`, which the read leaves out", () => {
-      const question = "pod/What each document holds that was not carried";
-      assert.ok(QUESTIONS.includes(question));
-      assert.ok(!COMPACT_QUESTIONS.includes(question));
     });
 
     it("returns one view for each of `COMPACT_QUESTIONS`, in that order", () => {

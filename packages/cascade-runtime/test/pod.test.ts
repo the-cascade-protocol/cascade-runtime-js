@@ -1798,9 +1798,12 @@ describe("Importing a health export · pod.import()", () => {
           (row) => row.document,
         );
         assert.ok(document);
+        const file = imported.notCarried?.[0]?.path ?? "";
+        assert.ok(file.endsWith("AllergyIntolerance-alg-codeine-1.json"), file);
         assert.deepEqual(imported.notCarried, [
           {
             document,
+            path: file,
             place: "AllergyIntolerance/onsetString",
             count: 1,
             first: "/onsetString",
