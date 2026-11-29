@@ -5,8 +5,11 @@ import { FolderFiles } from "../src/node/folder-files.js";
 import { localVocabulary } from "../src/node/runtime.js";
 import { featurePod } from "../src/node/story-pod.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
+import type { LoadedAdapter } from "../src/bridge.js";
+import { importersNamed } from "../src/importers.js";
+import { checkouts } from "../src/node/components.js";
 import { iri, literal, RDF, type Triple } from "../src/rdf.js";
-import { PERFORMERS, replay, type Replayed } from "../src/replay.js";
+import { importing, PERFORMERS, replay, type Replayed } from "../src/replay.js";
 import type { Step, Story } from "../src/story.js";
 import { layout, ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
 
@@ -305,6 +308,61 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
         stray?.refused ?? "",
         /AllergyIntolerance-stray\.json's graph holds a statement about no record/,
       );
+    });
+  });
+
+  /**
+   * A conversion the replay makes is kept where the kit would save it, for the kit's checks to read as the step's Bridge
+   * output. A document its only adapter does not accept is converted all the same, and the step refused: that conversion
+   * is no output of the step, so none is kept.
+   */
+  describe("given a download its only adapter converts but does not accept", () => {
+    let refused: string | undefined;
+    let kept: MemoryFiles;
+
+    before(async () => {
+      const local = await localVocabulary(ROOT);
+      const source = new MemoryFiles("https://vocabulary.example/");
+      const cda = await local.files.read(`${FINN}/downloads/not-a-ccda.xml`);
+      assert.ok(cda !== undefined);
+      await source.write("s/downloads/not-a-ccda.xml", cda);
+      kept = new MemoryFiles(source.iri);
+      const declining: LoadedAdapter = {
+        accepts: () => Promise.resolve(false),
+        convert: () =>
+          Promise.resolve({
+            graph: new TextEncoder().encode("<urn:x:a> <urn:x:b> <urn:x:c> ."),
+            detected: false,
+          }),
+        free: () => Promise.resolve(),
+      };
+      const replayed = await replay({
+        ...(await replaying(
+          storyOf(creation("create", "2026-06-01T09:00:00Z"), {
+            name: "cda",
+            when: "2026-06-04T11:00:00Z",
+            happened: {
+              kind: "import",
+              export: "downloads/not-a-ccda.xml",
+              converted: "bridge/cda",
+            },
+          }),
+          new MemoryFiles(ADDRESS),
+        )),
+        source,
+        folder: "s",
+        importers: importersNamed((await checkouts(ROOT)).config.importers),
+        performers: {
+          ...PERFORMERS,
+          import: importing(() => Promise.resolve(() => [declining]), kept),
+        },
+      });
+      refused = replayed.steps.find(({ step }) => step.name === "cda")?.refused;
+    });
+
+    it("refuses the step and keeps no conversion of it", async () => {
+      assert.match(refused ?? "", /no adapter of .* accepts it/);
+      assert.deepEqual(await kept.list(""), []);
     });
   });
 });
