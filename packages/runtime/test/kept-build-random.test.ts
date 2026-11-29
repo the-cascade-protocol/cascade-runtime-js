@@ -16,7 +16,8 @@ import {
 } from "../src/node/wasm.js";
 import { WasmBridge } from "../src/wasm-bridge.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
-import { type Perform, PERFORMERS, Replay } from "../src/replay.js";
+import { importing, type Perform, PERFORMERS, Replay } from "../src/replay.js";
+import { adaptersOfCheckouts } from "../src/node/story-pod.js";
 import type { Happened, Step } from "../src/story.js";
 import { random } from "./random.js";
 import { countRebuildsInPart } from "./rebuilds.js";
@@ -247,7 +248,11 @@ async function story(seed: number) {
     newStore,
     runtime: await thisRuntime(),
     importers: importersNamed(local.config.importers),
-    performers: { ...PERFORMERS, judgment: judge },
+    performers: {
+      ...PERFORMERS,
+      import: importing(adaptersOfCheckouts),
+      judgment: judge,
+    },
     build: {
       lens: local.config.lens,
       derive: deriveWith(build),
