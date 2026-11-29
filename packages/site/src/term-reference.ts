@@ -1594,7 +1594,7 @@ async function bridgeSource(bridgeSpec: Files): Promise<Source> {
         id: "named-things",
         title: "Named things",
         about:
-          "The profiles, verdicts, schemes and concepts the Bridge names, which an adapter or a test case points at.",
+          "The profiles, schemes and concepts the Bridge names, which an adapter or a test case points at.",
         holds: ({ kind, copied }) => !copied && kind === "thing",
         split: "scheme",
       },
@@ -1611,7 +1611,7 @@ async function bridgeSource(bridgeSpec: Files): Promise<Source> {
       blob,
       tree,
     ) => markup`<p class="prose">The Bridge's own vocabulary, as cascade-bridge-spec declares it in
-<a href="${blob}${BRIDGE_ONTOLOGY}">${BRIDGE_ONTOLOGY}</a>: the test types, verdicts, gap terms and the list of carried fields that an adapter and an
+<a href="${blob}${BRIDGE_ONTOLOGY}">${BRIDGE_ONTOLOGY}</a>: the test types, gap terms and the list of carried fields that an adapter and an
 engine are judged by, and the shapes in
 ${shapes.map((path, index) => markup`${index === 0 ? "" : index === shapes.length - 1 ? ", and " : ", "}<a href="${blob}${path}">${path}</a>`)}
 that use each.</p>

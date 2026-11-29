@@ -147,12 +147,8 @@ const EVALS_FOLDER = "evals/";
 const QUERIES_FOLDER = "queries/";
 const SITE_NAME = / [·—] Cascade [^·—]*$/;
 const REDIRECT = /http-equiv="refresh"/i;
-/**
- * A part of an adapter explorer that its page fetches when a reader opens a place or a test case (a place's mappings in
- * `nodes/<n>.html`, a case in `cases/<n>.json`): no file to find by name, and no page of the hub.
- */
-const EXPLORER_PART =
-  /^adapters\/[^/]+\/(?:cases\/[^/]+\.json|nodes\/[^/]+\.html)$/;
+/** A test case of an adapter explorer, fetched when a reader opens it: no page of the hub. */
+const EXPLORER_PART = /^adapters\/[^/]+\/cases\/[^/]+\.json$/;
 
 const words = (html: string): string =>
   decoded(html.replace(/<[^>]*>/g, ""))
