@@ -53,7 +53,7 @@ export const THE_KIT = `Feature: The conformance kit
   Rule: Check 1. Every example passes
     Its tests are the examples.
 
-  Rule: Check 3. Every RDF file of the pod conforms to the vocabulary's shapes
+  Rule: Check 2. Every RDF file of the pod conforms to the vocabulary's shapes
 `;
 
 export const ASSERTIONS: readonly Assertion[] = [
@@ -70,7 +70,7 @@ export const ASSERTIONS: readonly Assertion[] = [
     outcome: "passed",
   },
   {
-    test: `${TREE}conformance/kim/#check-3-every-file-conforms-to-the-shapes`,
+    test: `${TREE}conformance/kim/#check-2-every-file-conforms-to-the-shapes`,
     name: "",
     outcome: "failed",
     why: "allergies.ttl does not conform",

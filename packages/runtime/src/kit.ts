@@ -49,10 +49,10 @@ export const KIT_LENS = "everyday";
 
 /** The checks of runtime/rules.md's "The conformance kit" that are not entries of a manifest, as the kit's tests. */
 export const KIT_CHECKS = {
-  shapes: "check-3-every-file-conforms-to-the-shapes",
-  names: "check-4-every-name-follows-its-rule",
-  layout: "check-5-every-file-is-where-the-layout-says",
-  address: "check-6-no-view-holds-the-pods-address",
+  shapes: "check-2-every-file-conforms-to-the-shapes",
+  names: "check-3-every-name-follows-its-rule",
+  layout: "check-4-every-file-is-where-the-layout-says",
+  address: "check-5-no-view-holds-the-pods-address",
 } as const;
 
 /** What the kit's checks read: one replay of its story, and the pod at its last step under `everyday`. */
@@ -116,7 +116,7 @@ function activityKinds(terms: readonly Triple[]): Set<string> {
   return kinds;
 }
 
-/** The part of check 3 that no shape states: a subject of prov:used must be a prov:Activity, or of a subclass the terms declare. */
+/** The part of check 2 that no shape states: a subject of prov:used must be a prov:Activity, or of a subclass the terms declare. */
 export function usedByNoActivity(
   terms: readonly Triple[],
   triples: readonly Triple[],
@@ -136,7 +136,7 @@ export function usedByNoActivity(
   ].map((subject) => `<${subject}> has prov:used and is no prov:Activity`);
 }
 
-/** Check 3: every RDF file but those that name things only to label them, read together with the vocabulary's terms, and prov:used only on a prov:Activity or a subclass the vocabulary declares. */
+/** Check 2: every RDF file but those that name things only to label them, read together with the vocabulary's terms, and prov:used only on a prov:Activity or a subclass the vocabulary declares. */
 export async function shapeFaults(
   run: KitRun,
   pod: ReadonlyMap<string, Triple[]>,
@@ -199,7 +199,7 @@ async function convertedBy(run: KitRun, folder: string): Promise<string[]> {
   ];
 }
 
-/** Check 4: N1 to N7, N9, N10, N14 and N15, and A9 and A11, from the run's own inputs. */
+/** Check 3: N1 to N7, N9, N10, N14 and N15, and A9 and A11, from the run's own inputs. */
 async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
   const { replayed, vocabulary, kit, folder, layout } = run;
   const { story } = replayed;
@@ -776,7 +776,7 @@ async function everyInput(vocabulary: Files, kit: string): Promise<string> {
 }
 
 /**
- * The last sentence of check 5: a pod that holds an archive holds the file O4 names for reading archives, with O4's bytes.
+ * The last sentence of check 4: a pod that holds an archive holds the file O4 names for reading archives, with O4's bytes.
  * Read from the host's files, not from `ArchivedFiles` over them, whose listing has no archive in it.
  */
 export async function requirementFaults(
@@ -799,7 +799,7 @@ export async function requirementFaults(
       ];
 }
 
-/** Check 5: no file the runtime wrote is out of place, by the vocabulary's question and, for stored documents, by path. */
+/** Check 4: no file the runtime wrote is out of place, by the vocabulary's question and, for stored documents, by path. */
 async function layoutFaults(
   run: KitRun,
   by: ReadonlyMap<string, ReplayedStep>,
@@ -835,7 +835,7 @@ export function podAddressesIn(bytes: Uint8Array, address: string): string[] {
     .filter((written) => written.startsWith(address));
 }
 
-/** Check 6: no view, as the runtime writes or shares it, holds the pod's address. */
+/** Check 5: no view, as the runtime writes or shares it, holds the pod's address. */
 function addressFaults(
   run: KitRun,
   pod: ReadonlyMap<string, Triple[]>,
@@ -851,7 +851,7 @@ function addressFaults(
   });
 }
 
-/** Checks 3 to 6 of the kit, each one assertion, named under the kit's folder. */
+/** Checks 2 to 5 of the kit, each one assertion, named under the kit's folder. */
 export async function kitChecks(run: KitRun): Promise<Assertion[]> {
   const address = run.replayed.story.address;
   const pod = await podFiles(run.final, address);

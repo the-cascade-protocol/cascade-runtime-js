@@ -210,9 +210,9 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
     });
 
     /**
-     * No check of a kit reads the bytes a replay put in the pod: check 6 writes each view again from its triples
+     * No check of a kit reads the bytes a replay put in the pod: check 5 writes each view again from its triples
      * (`podAddressesIn` over `builtFileBytes`), so these two leaves are where those bytes are read.
-     * @rule runtime/the-kit.feature Check 6
+     * @rule runtime/the-kit.feature Check 5
      */
     it("writes a view with no pod address in its bytes", async () => {
       assert.ok(
@@ -274,7 +274,7 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
    * A person's scripted input holds a `bridge/` folder with the saved output of every import step, or holds none and
    * every import step is converted. A step the saved output lacks stops the replay: a kit that lost a folder is not
    * taken for one that saves nothing.
-   * @rule runtime/the-kit.feature Check 4
+   * @rule runtime/the-kit.feature Check 3
    */
   describe("given a kit that saves its Bridge output but one step's folder is missing", () => {
     it("stops at that step, without converting its download", async () => {
@@ -312,7 +312,7 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
      * A rule example's person, who keeps saved output for good, is replayed both ways, the second with the saved output
      * hidden. The saved side is given adapters that fail when asked, so it proves it read the saved output; the other
      * side's proof that it converted is that its person holds no `bridge/` folder, which is what makes the replay convert.
-     * @rule runtime/the-kit.feature Check 4
+     * @rule runtime/the-kit.feature Check 3
      */
     describe(`given a person who saves no Bridge output, with ${kind}`, () => {
       let saved: MemoryFiles;

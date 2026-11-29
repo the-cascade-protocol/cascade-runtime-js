@@ -22,16 +22,16 @@ const newStore = () => new OxigraphStore();
 const bytes = (text: string) => new TextEncoder().encode(text);
 
 /**
- * A runtime passes a kit when a replay of its story passes checks 3 to 6 of `runtime/the-kit.feature`, none of which an
+ * A runtime passes a kit when a replay of its story passes checks 2 to 5 of `runtime/the-kit.feature`, none of which an
  * example can state. Each check returns its faults, one sentence for each thing wrong, and passes when it returns none.
+ * @rule runtime/the-kit.feature Check 2
  * @rule runtime/the-kit.feature Check 3
- * @rule runtime/the-kit.feature Check 4
- * @rule runtime/the-kit.feature Check 6
+ * @rule runtime/the-kit.feature Check 5
  * @rule runtime/naming.feature N14
  */
 describe("Checking a replayed kit · kitChecks(), shapeFaults(), snapshotFaults(), podAddressesIn()", () => {
   /**
-   * Check 3 reads every file of the pod against the vocabulary's shapes, and holds to a rule no shape states: a subject
+   * Check 2 reads every file of the pod against the vocabulary's shapes, and holds to a rule no shape states: a subject
    * of `prov:used` is a `prov:Activity`.
    */
   describe("usedByNoActivity(terms, triples)", () => {
@@ -73,7 +73,7 @@ describe("Checking a replayed kit · kitChecks(), shapeFaults(), snapshotFaults(
     });
   });
 
-  /** Check 5 holds a pod that holds an archive to the requirement's file O4 names. */
+  /** Check 4 holds a pod that holds an archive to the requirement's file O4 names. */
   describe("requirementFaults(pod, layout)", () => {
     const marker =
       "format/4c0299bfcb615af1d3456fb1755dea6e0229b4852c7890bae85f0328c453a95d.ttl";
@@ -138,7 +138,7 @@ describe("Checking a replayed kit · kitChecks(), shapeFaults(), snapshotFaults(
   });
 
   /**
-   * Check 4 holds each act's snapshot to the rule of `runtime/naming.feature` N14, over the replay of Cleo's import,
+   * Check 3 holds each act's snapshot to the rule of `runtime/naming.feature` N14, over the replay of Cleo's import,
    * entry session and matcher run, and holds the last snapshot's set hash to the files the pod lists of its set.
    */
   describe("snapshotFaults(replayed, layout, newStore)", () => {
@@ -214,7 +214,7 @@ describe("Checking a replayed kit · kitChecks(), shapeFaults(), snapshotFaults(
   });
 
   /**
-   * Check 6 holds that no view the runtime wrote holds the pod's address, by what `podAddressesIn()` finds in a view's
+   * Check 5 holds that no view the runtime wrote holds the pod's address, by what `podAddressesIn()` finds in a view's
    * bytes.
    */
   describe("podAddressesIn(bytes, address)", () => {

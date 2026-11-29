@@ -249,7 +249,7 @@ describe("The specification's pages · specPages()", () => {
       assert.match(page.said, /Check 1\. Every example passes pass/);
       assert.match(
         page.said,
-        /Check 3\. Every RDF file of the pod conforms to the vocabulary's shapes fail why allergies\.ttl does not conform/,
+        /Check 2\. Every RDF file of the pod conforms to the vocabulary's shapes fail why allergies\.ttl does not conform/,
       );
     });
 
@@ -279,7 +279,7 @@ describe("A rule's number · numberOf()", () => {
       assert.equal(numbered("M4. Matcher."), "M4");
       assert.equal(numbered("M4a. Matcher."), "M4a");
       assert.equal(numbered("R12. Another."), "R12");
-      assert.equal(numbered("Check 3. A kit's."), "Check 3");
+      assert.equal(numbered("Check 2. A kit's."), "Check 2");
       assert.equal(numbered("M4A. Not a number."), undefined);
       assert.equal(numbered("A rule with none"), undefined);
     });

@@ -171,7 +171,7 @@ export interface ConformanceOptions {
   readonly proposer?: Proposer;
   /** The vocabulary's layout, when already read. */
   readonly layout?: Layout;
-  /** The vocabulary's shapes, which a kit's check 3 reads; without them, no kit's checks are run. */
+  /** The vocabulary's shapes, which a kit's check 2 reads; without them, no kit's checks are run. */
   readonly shapes?: Shapes;
   /** The feature files to run, by their paths; every one of the vocabulary when not given. */
   readonly features?: readonly string[];
@@ -655,7 +655,7 @@ class Run {
 
 /**
  * Runs every example of the vocabulary's feature files, replaying each run of steps the examples share once, and each
- * kit's checks 3 to 6 over one replay of its story: one assertion per example and per check.
+ * kit's checks 2 to 5 over one replay of its story: one assertion per example and per check.
  */
 export async function runConformance(
   options: ConformanceOptions,
