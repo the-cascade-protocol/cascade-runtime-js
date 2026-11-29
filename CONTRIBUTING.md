@@ -57,12 +57,6 @@ npm run conformance -- --report earl.nt   # every example and each kit's checks,
 feature file of the vocabulary with Gherkin's parser and reports each example and each kit's checks
 ([`the-kit.feature`](https://github.com/the-cascade-protocol/cascade-vocabulary/blob/main/runtime/the-kit.feature)); each
 step of `runtime/steps.md` is implemented once, in `packages/runtime/src/phrases.ts`.
-`--folder <repository>=<folder>` hands in a folder for a repository, and
-`--feature <path>` runs only that feature file of the vocabulary.
-`--sql-only <fixture or .sql path>` (repeatable) checks only the `.sql` comparisons of that fixture or query against
-their `.rq`: it prints each, writes no report, and exits 1 when one fails or a name chooses none. It reads the
-vocabulary beside this checkout, so it refuses `--folder`. The checks that need no fixture are made by the full
-command only.
 
 `npm test` does not run the command: the cases that assert on a conformance report are skipped. With
 `CASCADE_CONFORMANCE_REPORT=<report>` they run against that report; CI's `conformance (native)` job does that on every
@@ -135,18 +129,7 @@ To build Alex's pod and the site that documents it, with
 npm run build:example alex-rivera        # the pod, then the site
 npm run build:example-pod alex-rivera    # generates build/alex-rivera/pod from the story
 npm run build:example-site alex-rivera   # generates build/alex-rivera/site from that pod
-npm run build:pages                      # the whole Pages tree in build/pages: every kit's pod and site, the newcomer's page, the eval report, the spec and the conformance results
-npm run build:pages -- --no-kits         # the same without what is made of the kits, which is most of the time
-npm run build:pages -- --no-explorers    # the same without the adapters' explorers, which need Python 3.10+ with rdflib; without the flag a build that cannot make one fails
-npm run build:pages -- --report earl.ttl # with that conformance report, its table.md beside it, in spec/ and conformance/; without one every result reads not run
-npm run build:spec                       # every rule beside its note and its result in build/conformance/earl.nt, in build/spec
 ```
-
-`npm run build:pages` also makes each adapter's explorer with
-cascade-bridge-spec's `scripts/adapter_explorer.py`, read from the sibling
-checkout or else its default branch, so it needs Python 3.10 or later with
-`rdflib` (`PYTHON` names the interpreter when it is not `python3`). An adapter
-whose explorer cannot be made is listed as not available and the build goes on.
 
 Open `build/alex-rivera/site/index.html`. The pod is the vocabulary's
 `conformance/alex-rivera/` replayed, its downloads converted by the Bridge and
@@ -158,68 +141,10 @@ built from any pod folder: `--pod <folder>` reads another, `--out <folder>`
 writes elsewhere and `--lens <lens>` builds it under another lens. Every
 question on the site says how to ask it yourself:
 
-Beside the page the site writes `explorer.json`, the data of the pod's explorer:
-the pod's files with what wrote each, its log, its views and their entries, the
-queries that define them, and, for a kit's pod, the kit's steps and cases. It
-leaves out the files' bodies, the queries' text and the answers' rows, which are
-read from `pod/`, `queries/` (every query of the vocabulary) and `answers.json`.
-Its type is `ExplorerData` in `packages/site/src/explorer.ts`.
-
 ```sh
 npm run ask -- <name> "<question>"            # one question's rows, under the runtime's lens
 npm run graphdb -- <name> <GraphDB's URL>     # a repository <name>, holding the pod and its questions
 ```
-
-An eval run (the pod against the same records read as files, judged blind) is
-one command, and a finished run is committed by recording it. CI publishes
-every recorded run at
-[the eval runs](https://reference.cascadeprotocol.org/evals/):
-
-```sh
-node packages/evals/dist/src/cli.js run --config small-models   # plans; prints the jobs and the estimate
-node packages/evals/dist/src/cli.js run --run <id> --go         # the subjects, the judges, then finish
-npm run evals:record packages/evals/runs/<id>                   # copies it into packages/evals/history/
-npm run evals:report -- --history                               # the published site, built locally
-```
-
-[`packages/evals/README.md`](packages/evals/README.md) says what a run holds,
-the configs, and how it is scored.
-
-### How fast it is
-
-[Performance history](https://reference.cascadeprotocol.org/perf/) charts main's builds and the nightly runs, and nothing fails on a slowdown; `npm run perf` makes the same file locally, and `npm run perf -- --profiles <folder>` writes flame graphs for the [viewer](https://reference.cascadeprotocol.org/perf/speedscope/).
-
-### The developer story
-
-`developer-story/` holds the scripts a page or an epic's acceptance test runs: `allergies.mjs` (#20), `medications.mjs`
-(#70), `first.mjs` (the get-started page copies it, so a change to what it prints is a change to the page), and `app.mjs`
-and `review.mjs`, an app's core. `packages/runtime/test/developer-story.test.ts` runs each and checks what it prints.
-
-### The package
-
-`packages/cascade-runtime` is the package an app installs. It is not on npm:
-
-```sh
-npm run build:package    # build/cascade-runtime-0.0.0-commit-<commit>.tgz, build/cascade-mcp-0.0.0-commit-<commit>.tgz and build/release-notes.md
-```
-
-The tarball holds the package's code, the workspaces under it and the Bridge's
-build, bundled, and the vocabulary's and each adapter's files at the head of
-each default branch when it ran, which `components/packed.json` records.
-Installed, it reads nothing outside its own folder. CI installs it into an empty
-folder on Linux, Windows and macOS and runs the developer story there, and every
-merge to `main` attaches it to the pre-release `build-<commit>` under
-[releases](https://github.com/the-cascade-protocol/cascade-runtime-js/releases), from which
-an app installs it by its URL. `cascade-mcp`, packed beside it, depends on it at
-the same commit: install the two tarballs in one `npm install`, then run
-`npx --no-install cascade-mcp --pods <folder>` in that folder. `--no-install` matters:
-without it, npx run elsewhere fetches whatever npm's registry calls `cascade-mcp`.
-
-The pack keeps the reference tables' row files it fetches in
-`~/.cache/cascade-runtime/rows` (under `$XDG_CACHE_HOME` when that is set), or
-in the folder `CASCADE_ROWS_CACHE` names; `CASCADE_ROWS_CACHE=""` keeps none.
-Each pack drops the files no pack has read for 30 days, and the folder is safe
-to delete.
 
 ### Which version of each component a run uses
 
