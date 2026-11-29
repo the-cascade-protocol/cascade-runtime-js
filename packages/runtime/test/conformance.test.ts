@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { before, describe, it } from "node:test";
 import { promisify } from "node:util";
+import { vocabularyDerive } from "../src/build.js";
 import { featureStory, runConformance } from "../src/conformance.js";
 import { featuresOf, readFeature } from "../src/features.js";
 import { MemoryFiles } from "../src/files.js";
@@ -29,7 +30,7 @@ import {
 } from "../src/sql-static-check.js";
 import { SQL_FUNCTION_VECTORS } from "../src/statements.js";
 import { Union } from "../src/store.js";
-import { layout, RUNTIME, ROOT, vocabulary } from "./vocabulary.js";
+import { layout, overlaid, RUNTIME, ROOT, vocabulary } from "./vocabulary.js";
 
 const EARL = "http://www.w3.org/ns/earl#";
 const CLI = join(ROOT, "packages", "runtime", "dist", "src", "node", "cli.js");
@@ -614,6 +615,59 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
       const check = assertions.find(({ name }) => name === KIT_CHECKS.views);
       assert.equal(check?.outcome, "failed");
       assert.match(check?.why ?? "", /allergies\.ttl/);
+    });
+  });
+
+  /**
+   * The vocabulary's own story of Cleo's two latex allergies, whose allergies view holds two entries, read under
+   * `the allergies view holds these entries:` with the table `rows` give.
+   */
+  const entriesHeld = async (rows: readonly string[]): Promise<Outcome> => {
+    const feature = "runtime/phrase-probe.feature";
+    const files = overlaid(await vocabulary(), {
+      [feature]: `Feature: Probe
+  Rule: Z1. A rule
+    Example: the view
+      Given a new pod for Cleo on 2026-03-01 at 09:00
+      And Cleo files the judgment "about-r" on 2026-03-04 at 07:00
+      And Cleo enters "second-entry" on 2026-03-04 at 08:00
+      And Cleo files the judgment "not-about-r" on 2026-03-04 at 09:00
+      When Cleo files the judgment "retract-not-about-r" on 2026-03-04 at 11:00
+      Then the allergies view holds these entries:
+        | members |
+${rows.map((row) => `        | ${row} |`).join("\n")}
+`,
+    });
+    const found = await runConformance({
+      runtime: RUNTIME,
+      vocabulary: files,
+      newStore,
+      newPod: (address) => new MemoryFiles(address),
+      layout: await layout(),
+      performers: PERFORMERS,
+      derive: await vocabularyDerive(files, await layout()),
+      features: [feature],
+    });
+    const [only] = found;
+    assert.equal(found.length, 1);
+    return { outcome: only?.outcome ?? "", why: only?.why ?? "" };
+  };
+
+  describe("given an allergies view of two entries", () => {
+    it("passes `the allergies view holds these entries:` for a table of both", async () => {
+      const { outcome, why } = await entriesHeld([
+        'allergy RxNorm 8591 "Latex gloves"',
+        'allergy RxNorm 8591 "Latex"',
+      ]);
+      assert.equal(outcome, "passed", why);
+    });
+
+    it("fails `the allergies view holds these entries:` for a table of one, naming the entry it did not state", async () => {
+      const { outcome, why } = await entriesHeld([
+        'allergy RxNorm 8591 "Latex gloves"',
+      ]);
+      assert.equal(outcome, "failed");
+      assert.match(why ?? "", /Latex/);
     });
   });
 });
