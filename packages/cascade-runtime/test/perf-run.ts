@@ -428,24 +428,17 @@ async function scenariosAt(
   return rows;
 }
 
-/** Each row with its glossary sentence first in `extra`, so a reader of the file or the history page hovers to a plain meaning. */
-export function explained(rows: readonly Row[]): {
-  rows: Row[];
-  missing: string[];
-} {
-  const missing: string[] = [];
-  const out = rows.map((row) => {
+/** Each row with its glossary sentence first in `extra`, so a reader of the file or the history page hovers to a plain meaning; a row with no sentence is left as it is. */
+export function explained(rows: readonly Row[]): Row[] {
+  return rows.map((row) => {
     const says = explain(row.name);
-    if (says === undefined) {
-      missing.push(row.name);
-      return row;
-    }
-    return {
-      ...row,
-      extra: row.extra === undefined ? says : `${says} | ${row.extra}`,
-    };
+    return says === undefined
+      ? row
+      : {
+          ...row,
+          extra: row.extra === undefined ? says : `${says} | ${row.extra}`,
+        };
   });
-  return { rows: out, missing };
 }
 
 /** The file for a plan: every scenario at every size, plain, and encrypted at the large size; the floor once for a size. */
@@ -478,13 +471,13 @@ export async function perfFile(
         partial({
           env: envOf(plan),
           commit: await commits(),
-          results: explained([...results, ...rows]).rows,
+          results: explained([...results, ...rows]),
         });
       results.push(...(await fileOpsAt(plan, work, log, { keep: kept })));
       await partial({
         env: envOf(plan),
         commit: await commits(),
-        results: explained(results).rows,
+        results: explained(results),
       });
     }
     for (const size of plan.sizes) {
@@ -512,7 +505,7 @@ export async function perfFile(
         await partial({
           env: envOf(plan),
           commit: await commits(),
-          results: explained(results).rows,
+          results: explained(results),
         });
       }
       if (plan.scenarios.has("floor")) {
@@ -520,19 +513,18 @@ export async function perfFile(
         await partial({
           env: envOf(plan),
           commit: await commits(),
-          results: explained(results).rows,
+          results: explained(results),
         });
       }
     }
     const bad = results.map(refused).find((reason) => reason !== undefined);
     if (bad !== undefined)
       throw new Error(`a row the result schema refuses: ${bad}`);
-    const { rows, missing } = explained(results);
-    if (missing.length > 0)
-      log(
-        `the glossary (test/perf-glossary/) has no sentence for ${missing.length} rows, first ${missing.slice(0, 5).join(", ")}`,
-      );
-    return { env: envOf(plan), commit: await commits(), results: rows };
+    return {
+      env: envOf(plan),
+      commit: await commits(),
+      results: explained(results),
+    };
   } finally {
     await rm(work, { recursive: true, force: true });
   }

@@ -396,7 +396,7 @@ a:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
-<nav><a href="../../">Documentation home</a> · <a href="../">Where the time goes, over time</a> · <a href="../detail/">Every measurement, one small chart each</a> · <a href="https://github.com/${repo}/blob/main/docs/perf-glossary.md">What each step means</a></nav>
+<nav><a href="../../">Documentation home</a> · <a href="../">Where the time goes, over time</a> · <a href="../detail/">Every measurement, one small chart each</a> · <a href="https://github.com/${repo}/tree/main/packages/cascade-runtime/test/perf-glossary">What each step means</a></nav>
 <h1>Where the time of each build went</h1>
 <p>Each build, newest first. For each thing measured, the table says which steps took the time, in plain words; under it, two links open the same run as a picture. ${runs.length === 1 ? "One build is" : `${runs.length} builds are`} kept here. Pictures are kept for the newest ${KEEP.builds} builds, CPU profiles for the newest ${KEEP.cpu}, and the large size's pictures for the newest ${KEEP.large} builds that ran it; a row says which of its files are gone.</p>
 <div class="box">
