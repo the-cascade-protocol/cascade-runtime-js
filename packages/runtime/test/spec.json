@@ -33,7 +33,6 @@
     "kept-build-kits.test.ts",
     "kept-build-random.test.ts",
     "kept-build.test.ts",
-    "kit-bridge.test.ts",
     "kit.test.ts",
     "load-adapter.test.ts",
     "matcher.test.ts",

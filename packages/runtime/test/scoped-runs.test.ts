@@ -17,27 +17,17 @@ import { documentName } from "../src/names.js";
 import { FolderFiles } from "../src/node/folder-files.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { readConfig } from "../src/node/runtime.js";
-import { checkouts } from "../src/node/components.js";
-import {
-  compiledBridge,
-  inWorker,
-  loadSharedAdapters,
-} from "../src/node/wasm.js";
-import { WasmBridge } from "../src/wasm-bridge.js";
-import type { AdaptersOf } from "../src/bridge.js";
-import { ofMediaType } from "../src/load-adapter.js";
 import { probing } from "../src/probe.js";
 import { iri } from "../src/rdf.js";
 import { References } from "../src/references.js";
 import {
-  importing,
   PERFORMERS,
   Replay,
   type ReplayOptions,
   titleOf,
 } from "../src/replay.js";
 import type { Step } from "../src/story.js";
-import { layout, ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
+import { converting, layout, ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
@@ -47,24 +37,6 @@ const ADDRESS = "https://pod.example/";
 const GOLDEN = join(ROOT, "packages/runtime/test/joins.golden.txt");
 const newStore = () => new OxigraphStore();
 
-let adapters: Promise<AdaptersOf> | undefined;
-/** The adapters the checkouts name, loaded when a converted import first needs them and once for the file. */
-function adaptersOfCheckouts(): Promise<AdaptersOf> {
-  adapters ??= (async () => {
-    const components = await checkouts(ROOT);
-    const { folder } = await components.bridge();
-    const bridge = new WasmBridge(inWorker(await compiledBridge(folder)));
-    return ofMediaType(
-      await loadSharedAdapters(
-        folder,
-        bridge,
-        components.config.adapters,
-        components,
-      ),
-    );
-  })();
-  return adapters;
-}
 const byCodePoint = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
 
@@ -207,11 +179,8 @@ async function storyRuns(): Promise<Runs> {
             newStore,
             runtime: RUNTIME,
             importers: importersNamed(config.importers),
-            // A kit that saves no Bridge output has its downloads converted, as its replay does.
-            performers: {
-              ...PERFORMERS,
-              import: importing(adaptersOfCheckouts),
-            },
+            // An import step whose folder saves no Bridge output has its download converted, as a kit's replay does.
+            performers: converting(PERFORMERS),
           },
           root: { children: new Map() },
         };

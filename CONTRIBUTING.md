@@ -152,8 +152,8 @@ checkout or else its default branch, so it needs Python 3.10 or later with
 whose explorer cannot be made is listed as not available and the build goes on.
 
 Open `build/alex-rivera/site/index.html`. The pod is the vocabulary's
-`conformance/alex-rivera/` replayed with the Bridge's saved output, so it needs
-only Node, and with the kit's own tables, which `npm run conformance` and
+`conformance/alex-rivera/` replayed, its downloads converted by the Bridge and
+the adapters beside this checkout, and with the kit's own tables, which `npm run conformance` and
 `npm run build:example` need. `npm run build:pages` replays each kit on the
 package's starter copies instead, as a made app's `replayKit` does, so that a
 published pod cites only the tables a pod the app creates is given. The site is

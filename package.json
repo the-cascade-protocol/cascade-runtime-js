@@ -42,7 +42,6 @@
     "builds": "node scripts/builds.mjs",
     "oxigraph:fetch": "tsc -b packages/runtime && node packages/runtime/dist/src/node/cli.js fetch-oxigraph",
     "build:example-pod": "tsc -b && node packages/runtime/dist/src/node/cli.js build-example-pod",
-    "kit:bridge": "tsc -b && node packages/runtime/dist/src/node/cli.js kit-bridge",
     "build:example-site": "tsc -b && node packages/site/dist/src/node/cli.js build-example-site",
     "build:example": "tsc -b && node packages/site/dist/src/node/cli.js build-example",
     "build:pages": "tsc -b && node packages/site/dist/src/node/cli.js build-pages",

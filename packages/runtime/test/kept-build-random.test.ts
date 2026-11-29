@@ -6,17 +6,10 @@ import { MemoryFiles } from "../src/files.js";
 import { featureStory } from "../src/conformance.js";
 import { importersNamed } from "../src/importers.js";
 import { kitImports } from "../src/kit-bridge.js";
-import { ofMediaType } from "../src/load-adapter.js";
-import { checkouts } from "../src/node/components.js";
 import { localVocabulary, thisRuntime } from "../src/node/runtime.js";
-import {
-  compiledBridge,
-  inWorker,
-  loadSharedAdapters,
-} from "../src/node/wasm.js";
-import { WasmBridge } from "../src/wasm-bridge.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
-import { type Perform, PERFORMERS, Replay } from "../src/replay.js";
+import { importing, type Perform, PERFORMERS, Replay } from "../src/replay.js";
+import { adaptersOfCheckouts } from "../src/node/story-pod.js";
 import type { Happened, Step } from "../src/story.js";
 import { random } from "./random.js";
 import { countRebuildsInPart } from "./rebuilds.js";
@@ -128,16 +121,7 @@ function tamsinConverted(
   local: Awaited<ReturnType<typeof localVocabulary>>,
 ): Promise<Map<string, Uint8Array>> {
   converting ??= (async () => {
-    const components = await checkouts(ROOT);
-    const { folder } = await components.bridge();
-    const adaptersOf = ofMediaType(
-      await loadSharedAdapters(
-        folder,
-        new WasmBridge(inWorker(await compiledBridge(folder))),
-        components.config.adapters,
-        components,
-      ),
-    );
+    const adaptersOf = await adaptersOfCheckouts();
     const { person, steps } = await featureStory(
       local.files,
       "conformance/tamsin-vale/tamsin-vale.feature",
@@ -247,7 +231,11 @@ async function story(seed: number) {
     newStore,
     runtime: await thisRuntime(),
     importers: importersNamed(local.config.importers),
-    performers: { ...PERFORMERS, judgment: judge },
+    performers: {
+      ...PERFORMERS,
+      import: importing(adaptersOfCheckouts),
+      judgment: judge,
+    },
     build: {
       lens: local.config.lens,
       derive: deriveWith(build),
