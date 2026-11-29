@@ -94,7 +94,7 @@ ${
 same two facts out of all three, the substance and the reaction, and they become one record.</p>
 ${fact}`
 }<h2 class="part" id="adapters">The adapters</h2>
-<p class="about">Each card links the adapter's explorer: open a source path like a folder to see what it becomes, what is not carried and why, and the adapter's own test case beside each mapping. Each explorer is read from the adapter's default branch as it stood when these pages were built.</p>
+<p class="about">Each card links the adapter's explorer: a page for each record type, with the fields the adapter carries, what each is written as, and the adapter's own test case beside it. Each explorer is read from the adapter's default branch as it stood when these pages were built.</p>
 <ul class="cards">
 ${listed.map((one) => {
   if ("unavailable" in one)
