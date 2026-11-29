@@ -1,10 +1,8 @@
 import "./offline.js";
-import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { pathToFileURL } from "node:url";
 import { openPod, type Pod, pullFiles, tablesBeside } from "cascade-runtime";
 import {
   answersBeside,
@@ -41,14 +39,7 @@ import { probing, type Seen, timed } from "@cascade-runtime/runtime/probe";
  * import alone: the same records from another FHIR base and source, so each has a same-code, same-day twin in the pod
  * and the matcher binds the run's records into its comparisons, the path a first import never takes. With `--reopen` the
  * pod is closed and opened again between the two, as the app does, so that nothing of the first import is kept.
- * With `--read-reopened` it imports one pull, closes the pod and opens it again, and measures the first read and the one
- * after, as the app's host reads a pod an earlier process imported. A pod kept in a folder is opened as a packed runtime
- * opens it, its answers and its build kept beside it.
- * With `--series 20` it makes twenty imports in a row into one pod on disk, each a new pull of the same patient (the
- * days run on from the last, so the records accumulate and the repeats still give the matcher work), measured as one
- * import is, to show whether an import costs by the pod or by the import. With `--reopen-read` it imports each size
- * into a pod on disk, closes it, and times `openPod`, the first read and a second in a process of its own, as an app's
- * next session opens the pod; `--secret` makes the pod encrypted.
+ * A pod kept in a folder is opened as a packed runtime opens it, its answers and its build kept beside it.
  */
 
 const RULE = "matcher.rule:";
@@ -433,10 +424,6 @@ export interface Opened {
   readonly peakRssMb: number;
 }
 
-const SECRET = "t-shirt abacus yo-yo zoom drop-down felt-tip";
-/** The argument that has the bench open, in the process it starts, the pod at the path after it. */
-const OPENED_AT = "--opened-at";
-const run = promisify(execFile);
 const FIRST_READ = "pod/My active conditions";
 
 function rss(): number {
@@ -621,171 +608,6 @@ async function measured(
   };
 }
 
-/** `imports` pulls of `resources`, one after another into one pod on disk, each measured; the last is read once. */
-export async function seriesBench(
-  resources: number,
-  imports: number,
-): Promise<readonly Measured[]> {
-  const folder = await benchFolder();
-  const claiming = await profileOf("first");
-  const pod = await openPod(folder);
-  try {
-    const runs: Measured[] = [];
-    for (let index = 0; index < imports; index++) {
-      const pulls = syntheticPulls(resources, { from: index * resources });
-      const run = await measured(
-        pod,
-        pulls,
-        claiming,
-        resources,
-        index === imports - 1,
-      );
-      runs.push(run);
-      process.stdout.write(
-        `import ${index + 1}/${imports}: ${run.importMs} ms, rss ${run.rssMb} MB\n`,
-      );
-    }
-    return runs;
-  } finally {
-    await pod.close();
-    await rm(dirname(folder), { recursive: true, force: true });
-  }
-}
-
-/**
- * An in-memory pod given `base` resources (unmeasured), then an import of `resources` more of the same patient, the days
- * running on, measured: what an import costs by the pod it goes into, against the same import into an empty pod (base 0).
- * With `read`, the pod is read once after the base, unmeasured, and once after the import, measured, as an app reads it.
- */
-export async function growBench(
-  base: number,
-  resources: number,
-  read = false,
-): Promise<Measured> {
-  const claiming = await profileOf("first");
-  const pod = await openPod();
-  try {
-    if (base > 0) await importAll(pod, syntheticPulls(base), claiming);
-    if (read) await pod.ask(FIRST_READ);
-    return await measured(
-      pod,
-      syntheticPulls(resources, { from: base }),
-      claiming,
-      resources,
-      read,
-    );
-  } finally {
-    await pod.close();
-  }
-}
-
-/**
- * A pod on disk given `records` in one import and closed; then, in a process of its own as an app's next session is,
- * `openPod`, the first read and a second, timed.
- */
-export async function openBench(
-  records: number,
-  encrypted: boolean,
-): Promise<Opened> {
-  const folder = await benchFolder();
-  const claiming = await profileOf("first");
-  try {
-    const pod = await openPod(folder, encrypted ? { secret: SECRET } : {});
-    const importing = performance.now();
-    await importAll(pod, syntheticPulls(records), claiming);
-    const importMs = round(performance.now() - importing);
-    await pod.close();
-    const child = await run(
-      process.execPath,
-      [
-        ...process.execArgv,
-        fileURLToPath(import.meta.url),
-        OPENED_AT,
-        folder,
-        ...(encrypted ? ["--secret"] : []),
-      ],
-      { maxBuffer: 1 << 26 },
-    );
-    const opened = JSON.parse(child.stdout) as Omit<
-      Opened,
-      "records" | "encrypted" | "importMs"
-    >;
-    return { records, encrypted, importMs, ...opened };
-  } finally {
-    await rm(dirname(folder), { recursive: true, force: true });
-  }
-}
-
-/** What `openBench` times, in the process this runs in: the pod in the folder opened, read once, and read again. */
-async function openedHere(
-  folder: string,
-  encrypted: boolean,
-): Promise<Omit<Opened, "records" | "encrypted" | "importMs">> {
-  const { result, peakMb } = await sampling(async () => {
-    const opening = performance.now();
-    const { result: pod, seen: openSeen } = await probing(() =>
-      openPod(folder, encrypted ? { secret: SECRET } : {}),
-    );
-    const openMs = round(performance.now() - opening);
-    const rssAfterOpenMb = rss();
-    const timeOf = async (): Promise<number> => {
-      const at = performance.now();
-      await pod.ask(FIRST_READ);
-      return round(performance.now() - at);
-    };
-    const { result: firstReadMs, seen } = await probing(timeOf);
-    const secondReadMs = await timeOf();
-    await pod.close();
-    return {
-      pid: process.pid,
-      openMs,
-      opening: tabulated(openSeen),
-      rssAfterOpenMb,
-      firstReadMs,
-      firstRead: tabulated(seen),
-      secondReadMs,
-    };
-  });
-  return { ...result, peakRssMb: peakMb };
-}
-
-/**
- * The import of a synthetic pull of `resources` into a pod in a folder, closed and opened again; then the first read
- * and one more, measured, the import not.
- */
-export async function reopenedReadBench(resources: number): Promise<Measured> {
-  const folder = await benchFolder();
-  let pod = await openPacked(folder);
-  try {
-    const started = performance.now();
-    const done = await importAll(
-      pod,
-      syntheticPulls(resources),
-      await profileOf("first"),
-    );
-    const importMs = round(performance.now() - started);
-    await pod.close();
-    pod = await openPacked(folder);
-    const { seen } = await probing(async () => {
-      await timed("read.reopened", () => pod.ask("pod/My active conditions"));
-      await timed("read.second", () => pod.ask("pod/My active medications"));
-    });
-    return {
-      resources,
-      phases: [],
-      importMs,
-      ...tabulated(seen),
-      wrote: done.wrote.length,
-      refused: done.refused,
-      rssMb: Math.round(process.memoryUsage().rss / 1048576),
-      peakRssMb: rss(),
-    };
-  } finally {
-    await pod.close();
-    await rm(dirname(folder), { recursive: true, force: true });
-  }
-}
-
 function tabulated(seen: Seen): Pick<Measured, "spans" | "counts"> {
   return {
     spans: [...seen.spans]
@@ -852,64 +674,30 @@ export function tableOf(run: Measured): string {
 }
 
 async function main(args: string[]): Promise<void> {
-  const opening = args.indexOf(OPENED_AT);
-  const openedAt = opening === -1 ? undefined : args[opening + 1];
-  if (openedAt !== undefined) {
-    process.stdout.write(
-      JSON.stringify(await openedHere(openedAt, args.includes("--secret"))),
-    );
-    return;
-  }
   const at = args.indexOf("--json");
   const json = at === -1 ? undefined : args[at + 1];
-  const series = args.indexOf("--series");
-  const imports = series === -1 ? 0 : Number(args[series + 1]);
-  const growing = args.indexOf("--grow");
-  const base = growing === -1 ? undefined : Number(args[growing + 1]);
   const sizes = args
     .filter(
-      (arg, index) =>
-        (at === -1 || index !== at + 1) &&
-        (series === -1 || index !== series + 1) &&
-        (growing === -1 || index !== growing + 1) &&
-        /^\d+$/.test(arg),
+      (arg, index) => (at === -1 || index !== at + 1) && /^\d+$/.test(arg),
     )
     .map(Number);
   if (sizes.length === 0) {
     process.stderr.write(
-      "usage: import-bench.js [--second | --reopen | --read-reopened | --series <imports> | --reopen-read [--secret]] <resources>... [--json <file>]\n",
+      "usage: import-bench.js [--second | --reopen] <resources>... [--json <file>]\n",
     );
     process.exitCode = 2;
     return;
   }
   const runs: unknown[] = [];
   for (const size of sizes) {
-    if (imports > 0) runs.push(...(await seriesBench(size, imports)));
-    else if (base !== undefined) {
-      const run = await growBench(base, size, args.includes("--read"));
-      runs.push(run);
-      process.stdout.write(`${tableOf(run)}
+    const run = await importBench(size, {
+      second: args.includes("--second"),
+      reopen: args.includes("--reopen"),
+    });
+    runs.push(run);
+    process.stdout.write(`${tableOf(run)}
 
 `);
-    } else if (args.includes("--reopen-read")) {
-      const opened = await openBench(size, args.includes("--secret"));
-      runs.push(opened);
-      process.stdout.write(`${JSON.stringify(opened)}
-`);
-    } else {
-      const once = () =>
-        args.includes("--read-reopened")
-          ? reopenedReadBench(size)
-          : importBench(size, {
-              second: args.includes("--second"),
-              reopen: args.includes("--reopen"),
-            });
-      const run = await once();
-      runs.push(run);
-      process.stdout.write(`${tableOf(run)}
-
-`);
-    }
   }
   if (json !== undefined)
     await writeFile(json, `${JSON.stringify(runs, null, 2)}\n`);
