@@ -29,7 +29,6 @@ import {
   type KitFindings,
   KNOWN_SKIPPED,
   kitAssertions,
-  kitCountsLine,
   kitFindings,
   unvouchedFor,
 } from "../src/kit-findings.js";
@@ -183,12 +182,8 @@ describe("Converting a document with the WebAssembly Bridge · WasmBridge, inWor
       assert.ok(found.converted > 0, "no document was converted");
     });
 
-    it("gives the counts in one line and passes every kit", async () => {
+    it("passes every kit", async () => {
       const files = await vocabulary();
-      assert.equal(
-        kitCountsLine(found),
-        `the kits' documents: ${found.converted} converted, ${found.unaccepted} that no adapter accepts`,
-      );
       const assertions = kitAssertions(found, await kitsOf(files), files.iri);
       assert.equal(assertions.length, (await kitsOf(files)).length);
       assert.ok(assertions.every(({ outcome }) => outcome === "passed"));

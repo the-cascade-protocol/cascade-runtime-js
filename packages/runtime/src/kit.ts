@@ -58,8 +58,8 @@ export const KIT_CHECKS = {
 /** What the kit's checks read: one replay of its story, and the pod at its last step under `everyday`. */
 export interface KitRun {
   readonly vocabulary: Files;
-  /** What the replay converted for an import step whose folder saves no Bridge output, saved where the kit would save it. */
-  readonly converted?: Files;
+  /** What the replay converted for each import step, saved where the kit's step names. */
+  readonly converted: Files;
   /** The kit's folder in the vocabulary, as `conformance/<name>`. */
   readonly kit: string;
   /** The folder its story's steps name their files under. */
@@ -178,25 +178,16 @@ interface Written {
 
 type ReplayedStep = Replayed["steps"][number];
 
+/** The graph at `path` of the vocabulary, or of `files` when given. */
 async function inputGraph(
   run: KitRun,
   path: string,
+  files: Files = run.vocabulary,
 ): Promise<Graph | undefined> {
-  const bytes =
-    (await run.converted?.read(path)) ?? (await run.vocabulary.read(path));
+  const bytes = await files.read(path);
   return bytes === undefined
     ? undefined
     : new Graph(await run.newStore().parse(bytes, run.vocabulary.iri + path));
-}
-
-/** The files an import step's Bridge output is in: those the kit saves, and those the replay converted for a step it saves none for. */
-async function convertedBy(run: KitRun, folder: string): Promise<string[]> {
-  return [
-    ...new Set([
-      ...(await run.vocabulary.list(folder)),
-      ...((await run.converted?.list(folder)) ?? []),
-    ]),
-  ];
 }
 
 /** Check 3: N1 to N7, N9, N10, N14 and N15, and A9 and A11, from the run's own inputs. */
@@ -216,9 +207,9 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
   const expectedRecords = new Set<string>();
   for (const { name, happened } of story.steps) {
     if (happened.kind === "import") {
-      for (const path of await convertedBy(run, at(happened.converted))) {
+      for (const path of await run.converted.list(at(happened.converted))) {
         if (!path.endsWith("/graph.ttl")) continue;
-        const graph = await inputGraph(run, path);
+        const graph = await inputGraph(run, path, run.converted);
         for (const record of graph?.subjects(TYPE, iri(`${CASCADE}Record`)) ??
           [])
           expectedRecords.add(record.value);
@@ -485,7 +476,7 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
       );
   }
 
-  // A9, A11: each saved Bridge output is in the pod less its arrivals, with the import its step wrote.
+  // A9, A11: each converted Bridge output is in the pod less its arrivals, with the import its step wrote.
   const stored = new Set(
     [...by.keys()]
       .filter((path) => !layout.isRdf(path))
@@ -510,9 +501,10 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
   for (const { name, when, happened } of story.steps) {
     if (happened.kind !== "import") continue;
     const thisImport = activityOf.get(name);
-    for (const path of await convertedBy(run, at(happened.converted))) {
+    for (const path of await run.converted.list(at(happened.converted))) {
       if (!path.endsWith("/graph.ttl")) continue;
-      const graph = (await inputGraph(run, path)) ?? new Graph([]);
+      const graph =
+        (await inputGraph(run, path, run.converted)) ?? new Graph([]);
       const [document] = graph.subjects(TYPE, iri(`${PROV}Entity`));
       if (document === undefined) {
         faults.push(`A9: ${path} describes no document`);

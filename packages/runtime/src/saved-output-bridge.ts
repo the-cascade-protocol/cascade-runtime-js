@@ -15,10 +15,7 @@ import { documentName } from "./names.js";
 export interface SavedOutput {
   /** The folder of the export, whose files are the documents, or the one file downloaded. */
   readonly export: string;
-  /**
-   * The folder holding, under each document's file stem, `graph.ttl` for a document that is converted, or
-   * `unaccepted.txt` for one no adapter accepted.
-   */
+  /** The folder holding, under each document's file stem, `graph.ttl` for a document that is converted. */
   readonly converted: string;
 }
 
@@ -43,9 +40,8 @@ export async function stemsOf(
 }
 
 /**
- * A Bridge that answers each conversion from the output a story saved for it. It accepts every document but one the
- * story marks unaccepted, and fails as the Bridge itself would, stopping the step, to convert one it holds no output
- * for: a story saves what became of every document the Bridge was asked about.
+ * A Bridge that answers each conversion from the output a story saved for it. It accepts every document, and fails as
+ * the Bridge itself would, stopping the step, to convert one it holds no output for.
  */
 export class SavedOutputBridge implements Bridge {
   private constructor(
@@ -77,14 +73,7 @@ export class SavedOutputBridge implements Bridge {
 
   load(_adapter: Named, _vocabulary?: Named): Promise<LoadedAdapter> {
     return Promise.resolve({
-      accepts: async (document) => {
-        const stem = this.stems.get(document.iri);
-        return (
-          stem === undefined ||
-          (await this.files.read(`${this.converted}${stem}/unaccepted.txt`)) ===
-            undefined
-        );
-      },
+      accepts: () => Promise.resolve(true),
       convert: (document, options) => this.#convert(document, options),
       free: () => Promise.resolve(),
     });

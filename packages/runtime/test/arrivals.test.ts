@@ -1166,7 +1166,6 @@ async function badInputReplay(): Promise<Replayed> {
     "s/not-a-ccda.xml",
     new TextEncoder().encode('<ClinicalDocument xmlns="urn:hl7-org:v3"/>'),
   );
-  await source.write("s/bridge/not-a-ccda/unaccepted.txt", new Uint8Array());
   await source.write("s/no-judgment.ttl", new Uint8Array());
   await source.write("s/no-turtle.ttl", new TextEncoder().encode("<a> <b>"));
   await source.write("s/references/references.ttl", new Uint8Array());
@@ -1189,6 +1188,11 @@ async function badInputReplay(): Promise<Replayed> {
       "<urn:cascade:this-entry> a <http://www.w3.org/ns/prov#Activity> .",
     ),
   );
+  const declining: LoadedAdapter = {
+    accepts: () => Promise.resolve(false),
+    convert: () => Promise.resolve({ graph: new Uint8Array() }),
+    free: () => Promise.resolve(),
+  };
   const story: Story = {
     address: "https://pod.example/",
     subject: "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70",
@@ -1216,6 +1220,10 @@ async function badInputReplay(): Promise<Replayed> {
     newStore,
     layout: await layout(),
     importers: [appleHealthExport, ccdaDownload],
+    performers: {
+      ...PERFORMERS,
+      import: importing(() => Promise.resolve(() => [declining])),
+    },
   });
 }
 

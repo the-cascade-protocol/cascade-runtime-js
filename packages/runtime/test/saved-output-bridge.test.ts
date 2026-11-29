@@ -27,7 +27,6 @@ async function documentOf(text: string): Promise<BridgeDocument> {
 describe("Converting from a kit's saved output · SavedOutputBridge.of()", () => {
   const peanut = '{"resourceType": "AllergyIntolerance", "id": "peanut"}';
   const mango = '{"resourceType": "AllergyIntolerance", "id": "mango"}';
-  const kiwi = '{"resourceType": "AllergyIntolerance", "id": "kiwi"}';
   const graph = bytes("<urn:record> a <urn:Allergy> .");
   const story = new MemoryFiles("https://vocabulary.example/");
 
@@ -35,16 +34,11 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
     for (const [name, text] of [
       ["peanut", peanut],
       ["mango", mango],
-      ["kiwi", kiwi],
     ] as const)
       await story.write(
         `s/export/clinical-records/AllergyIntolerance-${name}.json`,
         bytes(text),
       );
-    await story.write(
-      "s/bridge/AllergyIntolerance-kiwi/unaccepted.txt",
-      new Uint8Array(),
-    );
     await story.write("s/bridge/AllergyIntolerance-peanut/graph.ttl", graph);
   });
 
@@ -75,10 +69,6 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
         adapter.convert(await documentOf(peanut), { findings: true }),
         (error) => isBridgeError(error) && error.kind === "bridge",
       );
-    });
-
-    it("declines a document the step marks with `unaccepted.txt`", async () => {
-      assert.equal(await adapter.accepts(await documentOf(kiwi)), false);
     });
 
     it("accepts a document the step saved nothing for", async () => {
