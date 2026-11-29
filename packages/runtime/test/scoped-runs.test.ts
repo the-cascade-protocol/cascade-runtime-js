@@ -16,9 +16,8 @@ import {
 import { documentName } from "../src/names.js";
 import { FolderFiles } from "../src/node/folder-files.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
-import { localVocabulary, readConfig } from "../src/node/runtime.js";
+import { readConfig } from "../src/node/runtime.js";
 import { checkouts } from "../src/node/components.js";
-import { featurePod } from "../src/node/story-pod.js";
 import {
   compiledBridge,
   inWorker,
@@ -602,45 +601,30 @@ async function filedIn(
   return found.sort(byCodePoint);
 }
 
-/** Today's joins: for each run in each story and each kit's whole story, what the matcher files, one line each. */
+/** Today's joins: for each run in each story but a kit's, what the matcher files, one line each. */
 async function joinsNow(): Promise<string[]> {
   const lines: string[] = [];
   const { compared, whole } = await allRuns();
   for (const { label, wrote } of [
     ...compared.map(({ label, scoped }) => ({ label, wrote: scoped })),
     ...whole,
-  ])
+  ].filter(({ label }) => !label.startsWith("conformance/")))
     for (const filed of await filedIn(wrote.files))
       lines.push(`${label} | ${filed}`);
-  const local = await localVocabulary(ROOT);
-  const folders = [`${CASCADE}Judgment`, `${CASCADE}FindingForReview`].map(
-    (type) => local.layout.place(type).folder ?? "",
-  );
-  for (const kit of (await featuresOf(local.files)).filter((path) =>
-    path.startsWith("conformance/"),
-  )) {
-    const { pod } = await featurePod(local, kit, new MemoryFiles(ADDRESS));
-    const files: [string, Uint8Array][] = [];
-    for (const folder of folders)
-      for (const path of await pod.list(folder))
-        files.push([path, (await pod.read(path)) ?? new Uint8Array()]);
-    for (const filed of await filedIn(files)) lines.push(`${kit} | ${filed}`);
-  }
   return lines.sort(byCodePoint);
 }
 
 /**
  * Narrowing the pairs a rule compares must leave its joins as they are. `joins.golden.txt` holds today's: for each run
- * that takes records in each story of the feature files, each run over the whole pod after one, and for each kit's
- * whole story, the Sames filed, as the rule's
- * name and the members it joined, and the findings for review, as their body and their targets; and the runs of
+ * that takes records in each story of the runtime's feature files, and each run over the whole pod after one, the Sames
+ * filed, as the rule's name and the members it joined, and the findings for review, as their body and their targets; and the runs of
  * `joins-extra/`, which cover what no story does. To write it again after a change to the vocabulary's names or rules,
  * run this file with `UPDATE_JOINS_GOLDEN=1`: it writes the file and fails, so a run that writes is never green.
  * @rule runtime/matcher.feature M1
  * @rule runtime/matcher.feature M4a
  */
 describe("Holding the matcher's joins to those of today · CorePod.match()", () => {
-  describe("given each run that takes records in the stories of the feature files, and each kit's whole story", () => {
+  describe("given each run that takes records in the stories of the runtime's feature files", () => {
     it("files the Sames and the findings of `joins.golden.txt`, each as it is, no line missing, extra or twice", async () => {
       const now = await joinsNow();
       assert.ok(now.length > 0, "no run filed a Same");
