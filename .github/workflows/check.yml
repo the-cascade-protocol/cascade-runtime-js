@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 env:
-  # Where the hub's header, strip and footer link the website, and where scripts/sync-chrome.mjs reads its css/chrome.css.
+  # Where the hub's header, strip and footer link the website.
   WEBSITE_URL: https://cascadeprotocol.org
   # Where this repository's docs site is served: the address its own "Reference" links, the base of its link checks and live
   # tests, and the one perf.yml reads for its comment's links. Nothing else in the repository writes it.
@@ -144,11 +144,10 @@ jobs:
           path: ${{ runner.temp }}/builds
           if-no-files-found: error
 
-  # What a mistake of a minute's mending shows red from, about two minutes in, while the long jobs go on: the website's
-  # chrome copied stale, a type error, a lint or formatting error. Nothing here waits for another job; `compatibility`
-  # waits for it and requires it. The steps run whatever the one before found, so one run shows every red there is, except
-  # that the type check and the lint need the install. The chrome check passes, with a warning on the run, while the
-  # website's preview cannot be read (it now answers with a Cloudflare Access sign-in page).
+  # What a mistake of a minute's mending shows red from, about two minutes in, while the long jobs go on: a type error, a
+  # lint or formatting error. Nothing here waits for another job; `compatibility` waits for it and requires it. The steps
+  # run whatever the one before found, so one run shows every red there is, except that the type check and the lint need
+  # the install.
   fast:
     name: lint and types
     needs: builds
@@ -174,10 +173,6 @@ jobs:
         uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main
         with:
           checkout-only: "true"
-      # The website owns the chrome: red when packages/site/src/chrome.css differs from the website's, when the website
-      # can be read; when it cannot, the script exits 0 and warns. It reads only the website, so it runs before the install.
-      - name: The website's chrome is copied as it is
-        run: node scripts/sync-chrome.mjs --check
       - id: install
         run: npm ci
         if: ${{ !cancelled() }}
@@ -490,9 +485,6 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: cascade-runtime-js/package-lock.json
-      # The website owns the chrome (red when packages/site/src/chrome.css differs from the website's;
-      # reported, not red, when the website's file cannot be read from WEBSITE_URL).
-      - run: node scripts/sync-chrome.mjs --check
       # Checks the vocabulary and the adapters out beside this repository, and merges into it the pull requests a
       # Depends-On: line names here, before the install reads the lockfile; the package and the pages read those.
       - uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main

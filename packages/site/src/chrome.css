@@ -1,7 +1,4 @@
-/* https://cascadeprotocol.org/css/chrome.css, copied 2026-11-23 */
-/* Cascade Protocol site chrome: tokens, skip link, alpha strip, header,
-   Developers row (sx-subbar) and footer. GENERATED from css/site.css by
-   scripts/build-chrome-css.py; do not edit. Change css/site.css and rerun. */
+/* The hub's tokens, strip, header and footer styles: the website's css/chrome.css as it was on 2026-11-23, kept here by hand. */
 
 :root {
     --ink: #14202a;
