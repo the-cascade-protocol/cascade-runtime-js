@@ -1214,6 +1214,26 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         assert.ok(explain(name), name);
     });
 
+    it("gives a row it has a sentence for that sentence first in `extra`, and leaves a row it has none for as it is", () => {
+      const said: Row = {
+        name: "close-synthea-10y/total",
+        unit: "s",
+        value: 1,
+        kind: "clock",
+        extra: "range",
+      };
+      const unsaid: Row = {
+        name: "close-synthea-10y/stage/a-step-no-one-wrote-a-sentence-for",
+        unit: "s",
+        value: 1,
+        kind: "clock",
+      };
+      assert.deepEqual(explained([said, unsaid]), [
+        { ...said, extra: `${explain(said.name)} | range` },
+        unsaid,
+      ]);
+    });
+
     it("says a span sits inside the step it sits inside in the row's scenario, and nowhere for a scenario where it sits at the top", () => {
       const own = (scenario: string, span: string) =>
         explain(`${scenario}-synthea-10y/self/${span}`) ?? "";
