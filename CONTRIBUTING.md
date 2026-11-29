@@ -59,7 +59,10 @@ feature file of the vocabulary with Gherkin's parser and reports each example an
 step of `runtime/steps.md` is implemented once, in `packages/runtime/src/phrases.ts`.
 `--folder <repository>=<folder>` hands in a folder for a repository, and
 `--feature <path>` runs only that feature file of the vocabulary.
-`--sql-only <fixture or .sql path>` (repeatable) makes only the SQL comparisons of that fixture, or of that query, as a vocabulary's author checks one `.sql` against its `.rq`: it prints each, writes no report, and exits 1 when one fails or a name chooses none. It reads the vocabulary beside this checkout, so it refuses `--folder`, which is read only where there is none. A fixture whose manifest names `queries/views/` also has its screens filled keyed to each change a run may be given and compared with a whole fill. The checks that need no fixture (each `.sql` in its parts, each screen table emptied where it is filled, the shipped statistics rows, and that each query gives a row on some fixture, each view's screen on some fixture whose screens are filled keyed) are made by the full command only.
+`--sql-only <fixture or .sql path>` (repeatable) checks only the `.sql` comparisons of that fixture or query against
+their `.rq`: it prints each, writes no report, and exits 1 when one fails or a name chooses none. It reads the
+vocabulary beside this checkout, so it refuses `--folder`. The checks that need no fixture are made by the full
+command only.
 
 `npm test` does not run the command: the cases that assert on a conformance report are skipped. With
 `CASCADE_CONFORMANCE_REPORT=<report>` they run against that report; CI's `conformance (native)` job does that on every
@@ -187,9 +190,7 @@ the configs, and how it is scored.
 
 ### How fast it is
 
-[Performance history](https://reference.cascadeprotocol.org/perf/) draws a chart for each measurement over main's builds and the nightly runs: the headline times (a fresh pod's import and first screen, a reopened pod's first answer, a page of answers, closing) and the slowest stages inside each. Lower is better; hover a point for what it measures, its range over three runs and the commit. Nothing alerts or fails on a slowdown. [The sentences](packages/cascade-runtime/test/perf-glossary) say in plain words what each scenario, data set and stage is; a sentence for a new timed step is welcome and optional, and a step with none shows under its own name. `npm run perf` makes the same file locally; a pull request is shown its before and after against main in a comment.
-
-To see where the time of a build went, [each build's flame graphs](https://reference.cascadeprotocol.org/perf/runs/) open in speedscope: a trace of a probed run, every step nested inside the step that called it (_Where the time went_), and a CPU profile of an unprobed run, every function the processor was sampled in (_Which code took it_). A pull request's are the artifact `perf-flame` of its `perf` run: download it, and drop a `.trace.json` or a `.cpuprofile` into [the viewer](https://reference.cascadeprotocol.org/perf/speedscope/). Locally, `npm run perf -- --profiles <folder>` writes them. The rows `<scenario>/self/<step>` of the file are each step's own time, which leaves out the steps inside it and so points at what to change.
+[Performance history](https://reference.cascadeprotocol.org/perf/) charts main's builds and the nightly runs, and nothing fails on a slowdown; `npm run perf` makes the same file locally, and `npm run perf -- --profiles <folder>` writes flame graphs for the [viewer](https://reference.cascadeprotocol.org/perf/speedscope/).
 
 ### The developer story
 
@@ -262,9 +263,8 @@ sentence says.
 ## A change that spans two repositories
 
 A change the runtime must follow from the vocabulary, or the starter kit from the runtime, is two pull requests, each
-naming the other on a `Depends-On: <full URL>` line (the short `owner/repo#123` form is rejected), both from branches of
-the repositories themselves. The rules are cascade-bridge-spec's
-[`compatibility.md`](https://github.com/the-cascade-protocol/cascade-bridge-spec/blob/main/compatibility.md).
+naming the other on a `Depends-On: <full URL>` line (the short form is rejected), both from branches of the repositories
+themselves; see cascade-bridge-spec's [`compatibility.md`](https://github.com/the-cascade-protocol/cascade-bridge-spec/blob/main/compatibility.md).
 
 ## Licence
 
