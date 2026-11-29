@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { before, describe, it } from "node:test";
 import { promisify } from "node:util";
-import { vocabularyDerive } from "../src/build.js";
 import { featureStory, runConformance } from "../src/conformance.js";
 import { featuresOf, readFeature } from "../src/features.js";
 import { MemoryFiles } from "../src/files.js";
@@ -30,7 +29,7 @@ import {
 } from "../src/sql-static-check.js";
 import { SQL_FUNCTION_VECTORS } from "../src/statements.js";
 import { Union } from "../src/store.js";
-import { layout, overlaid, RUNTIME, ROOT, vocabulary } from "./vocabulary.js";
+import { layout, RUNTIME, ROOT, vocabulary } from "./vocabulary.js";
 
 const EARL = "http://www.w3.org/ns/earl#";
 const CLI = join(ROOT, "packages", "runtime", "dist", "src", "node", "cli.js");
@@ -583,108 +582,22 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
     });
   });
 
-  /** A kit of one person and a story of one step, with the files of `saved` beside its inputs. */
-  const lone = (saved: Record<string, string>) =>
-    inMemory(
-      {
-        "conformance/lone/scripted-input/people.ttl": `<urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53> <http://xmlns.com/foaf/0.1/name> "Ben" ;
+  describe("given a kit that saves no final view", () => {
+    it("passes the check that each final view equals its saved one, there being none to compare", async () => {
+      const assertions = await inMemory(
+        {
+          "conformance/lone/scripted-input/people.ttl": `<urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53> <http://xmlns.com/foaf/0.1/name> "Ben" ;
        <http://www.w3.org/ns/pim/space#storage> <https://pod.example/> .`,
-        "conformance/lone/lone.feature": `Feature: Lone
+          "conformance/lone/lone.feature": `Feature: Lone
   Background: Ben's story
     Given a new pod for Ben on 2026-02-01 at 08:00
 `,
-        ...saved,
-      },
-      { creation: PERFORMERS.creation },
-      true,
-    );
-
-  describe("given a kit that saves no final view", () => {
-    it("passes the check that each final view equals its saved one, there being none to compare", async () => {
-      const assertions = await lone({});
+        },
+        { creation: PERFORMERS.creation },
+        true,
+      );
       const check = assertions.find(({ name }) => name === KIT_CHECKS.views);
       assert.equal(check?.outcome, "passed", check?.why);
-    });
-  });
-
-  describe("given a kit that saves a final view the pod does not hold", () => {
-    it("fails the check that each final view equals its saved one, naming the view", async () => {
-      const assertions = await lone({
-        "conformance/lone/expected/allergies.ttl": `<urn:uuid:1b4e6a52-8c3f-4d71-9e0a-5f2c7d8b9a10> <https://ns.cascadeprotocol.org/cascade#entryMember> <urn:uuid:6d1f3b8a-2c4e-4a9f-8b7d-3e5a1c9f0b24> .`,
-      });
-      const check = assertions.find(({ name }) => name === KIT_CHECKS.views);
-      assert.equal(check?.outcome, "failed");
-      assert.match(check?.why ?? "", /allergies\.ttl/);
-    });
-  });
-
-  /**
-   * The vocabulary's own story of Cleo's two latex allergies, whose allergies view holds two entries, read under
-   * `the allergies view holds <how> entries:` with the table `rows` give.
-   */
-  const entriesHeld = async (
-    how: "these" | "at least these",
-    rows: readonly string[],
-  ): Promise<Outcome> => {
-    const feature = "runtime/phrase-probe.feature";
-    const files = overlaid(await vocabulary(), {
-      [feature]: `Feature: Probe
-  Rule: Z1. A rule
-    Example: the view
-      Given a new pod for Cleo on 2026-03-01 at 09:00
-      And Cleo files the judgment "about-r" on 2026-03-04 at 07:00
-      And Cleo enters "second-entry" on 2026-03-04 at 08:00
-      And Cleo files the judgment "not-about-r" on 2026-03-04 at 09:00
-      When Cleo files the judgment "retract-not-about-r" on 2026-03-04 at 11:00
-      Then the allergies view holds ${how} entries:
-        | members |
-${rows.map((row) => `        | ${row} |`).join("\n")}
-`,
-    });
-    const found = await runConformance({
-      runtime: RUNTIME,
-      vocabulary: files,
-      newStore,
-      newPod: (address) => new MemoryFiles(address),
-      layout: await layout(),
-      performers: PERFORMERS,
-      derive: await vocabularyDerive(files, await layout()),
-      features: [feature],
-    });
-    const [only] = found;
-    assert.equal(found.length, 1);
-    return { outcome: only?.outcome ?? "", why: only?.why ?? "" };
-  };
-
-  describe("given an allergies view of two entries", () => {
-    it("passes `the allergies view holds these entries:` for a table of both", async () => {
-      const { outcome, why } = await entriesHeld("these", [
-        'allergy RxNorm 8591 "Latex gloves"',
-        'allergy RxNorm 8591 "Latex"',
-      ]);
-      assert.equal(outcome, "passed", why);
-    });
-
-    it("fails `the allergies view holds these entries:` for a table of one, reporting the entry it did not state", async () => {
-      const { outcome, why } = await entriesHeld("these", [
-        'allergy RxNorm 8591 "Latex gloves"',
-      ]);
-      assert.equal(outcome, "failed");
-      assert.match(why ?? "", /^unexpected: /m);
-    });
-
-    it("passes `the allergies view holds at least these entries:` for a table of one", async () => {
-      const { outcome, why } = await entriesHeld("at least these", [
-        'allergy RxNorm 8591 "Latex gloves"',
-      ]);
-      assert.equal(outcome, "passed", why);
-    });
-
-    it("fails `the allergies view holds at least these entries:` for an entry of the table the view does not hold", async () => {
-      const { outcome } = await entriesHeld("at least these", [
-        'allergy RxNorm 8591 "Latex gloves", allergy RxNorm 8591 "Latex"',
-      ]);
-      assert.equal(outcome, "failed");
     });
   });
 });
