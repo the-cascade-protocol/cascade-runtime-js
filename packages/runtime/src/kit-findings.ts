@@ -1,11 +1,10 @@
 import type { AdaptersOf } from "./bridge.js";
 import { type Assertion, featureStory } from "./conformance.js";
 import type { Files } from "./files.js";
-import { notIsomorphic, triples } from "./graphs.js";
+import { triples } from "./graphs.js";
 import type { Importer } from "./importer.js";
 import { kitImports } from "./kit-bridge.js";
 import { kitsOf } from "./kit.js";
-import { savesBridgeOutput } from "./replay.js";
 import { OxigraphStore } from "./oxigraph-store.js";
 import type { Term } from "./rdf.js";
 
@@ -17,12 +16,12 @@ const SH_RESULT_MESSAGE = "http://www.w3.org/ns/shacl#resultMessage";
 const SH_VIOLATION = "http://www.w3.org/ns/shacl#Violation";
 
 /**
- * The name of the check a kit is held to beside those of `KIT_CHECKS`: each document its story imports converts, draws no
- * finding of severity Violation, and, where the kit saves the graph, is converted to that graph.
+ * The name of the check a kit is held to beside those of `KIT_CHECKS`: each document its story imports that an adapter
+ * accepts converts, and draws no finding of severity Violation.
  */
 export const KIT_FINDINGS_CHECK = "the-documents-of-the-kit-are-converted";
 
-/** The imports, by kit and step, whose export its importer cannot read and for which the kit saves nothing. */
+/** The imports, by kit and step, whose export its importer cannot read. */
 export const KNOWN_SKIPPED: readonly string[] = [
   "conformance/priya-natarajan E11",
 ];
@@ -35,10 +34,7 @@ export function unvouchedFor(
   return [
     ...found.skipped
       .filter((name) => !KNOWN_SKIPPED.includes(name))
-      .map(
-        (name) =>
-          `${name}: its importer failed and the kit saves nothing, which is not a known skip`,
-      ),
+      .map((name) => `${name}: its importer failed, which is not a known skip`),
     ...(found.converted === 0 ? [`${kit} converted nothing`] : []),
   ];
 }
@@ -103,15 +99,13 @@ export interface KitFindings {
   readonly skipped: string[];
   /** The documents converted, each once in its kit. */
   readonly converted: number;
-  /** Of those, the documents compared with the graph their kit saves. */
-  readonly compared: number;
+  /** The documents no adapter accepts, each once in its kit: its step's example says what becomes of it. */
   readonly unaccepted: number;
-  readonly acceptedUnaccepted: number;
 }
 
-/** The one line a run of the kit check prints: how many documents were converted and compared. */
+/** The one line a run of the kit check prints: how many documents were converted, and how many no adapter accepts. */
 export function kitCountsLine(found: KitFindings): string {
-  return `the kits' documents: ${found.converted} converted, ${found.compared} compared with a saved graph`;
+  return `the kits' documents: ${found.converted} converted, ${found.unaccepted} that no adapter accepts`;
 }
 
 /** The assertions of the kit check, one for each kit: failed where its documents fail. */
@@ -133,9 +127,8 @@ export function kitAssertions(
 
 /**
  * What fails, by kit, step and stem, for each document its importers find in an import step's download: the first adapter
- * to accept it converts it, and where the kit saved that no adapter accepts it, none does. A converted document fails
- * where the Bridge's output validation draws a Violation and, where its step's folder saves its graph, where the
- * conversion is not the graph saved.
+ * to accept it converts it, and fails it where the Bridge leaves the graph unvalidated or its output validation draws a
+ * Violation. A document no adapter accepts is counted, not failed.
  */
 export async function kitFindings(options: {
   readonly vocabulary: Files;
@@ -147,9 +140,7 @@ export async function kitFindings(options: {
   const skipped: string[] = [];
   const seen = new Set<string>();
   let converted = 0;
-  let compared = 0;
   let unaccepted = 0;
-  let acceptedUnaccepted = 0;
   for (const kit of await kitsOf(files)) {
     const skippedBefore = skipped.length;
     const convertedBefore = converted;
@@ -158,12 +149,7 @@ export async function kitFindings(options: {
       `${kit}/${kit.slice(kit.lastIndexOf("/") + 1)}.feature`,
       () => new OxigraphStore(),
     );
-    for (const {
-      step,
-      converted: saved,
-      failure,
-      documents,
-    } of await kitImports({
+    for (const { step, failure, documents } of await kitImports({
       vocabulary: files,
       folder: person.folder,
       steps,
@@ -171,27 +157,9 @@ export async function kitFindings(options: {
       adaptersOf,
     })) {
       if (failure !== undefined) {
-        const count = (await files.list(`${saved}/`)).length;
-        if (count > 0)
-          differ.push(
-            `${kit} ${step.name}: its importer failed (${String(failure)}), but ${count} files are saved`,
-          );
-        else skipped.push(`${kit} ${step.name}`);
+        skipped.push(`${kit} ${step.name}`);
         continue;
       }
-      const saves = await savesBridgeOutput(files, saved);
-      const wanted = new Set(
-        documents.flatMap(({ stem }) =>
-          ["graph.ttl", "unaccepted.txt"].map(
-            (name) => `${saved}/${stem}/${name}`,
-          ),
-        ),
-      );
-      for (const stray of await files.list(`${saved}/`))
-        if (!wanted.has(stray))
-          differ.push(
-            `${kit} ${step.name}: ${stray} is saved, but no document of the import has such a file`,
-          );
       for (const {
         stem,
         path: documentPath,
@@ -199,38 +167,16 @@ export async function kitFindings(options: {
         offered,
         accepting,
       } of documents) {
-        const at = `${saved}/${stem}/`;
-        const named = `${kit} ${step.name} ${stem}`;
-        const where = `${named} (${documentPath})`;
-        const [graph, refused] = await Promise.all([
-          files.read(`${at}graph.ttl`),
-          files.read(`${at}unaccepted.txt`),
-        ]);
+        const where = `${kit} ${step.name} ${stem} (${documentPath})`;
         const known = `${kit} ${iriOf}`;
-        if (refused !== undefined) {
-          seen.add(known);
-          unaccepted++;
-          if (accepting !== undefined) acceptedUnaccepted++;
-          continue;
-        }
-        if (graph === undefined && saves) {
-          if (!seen.has(known))
-            differ.push(`${named}: nothing is saved for it`);
-          continue;
-        }
-        if (graph === undefined && seen.has(known)) continue;
+        if (seen.has(known)) continue;
         seen.add(known);
-        converted++;
         if (accepting === undefined) {
-          differ.push(`${named}: no adapter accepts it`);
+          unaccepted++;
           continue;
         }
+        converted++;
         const made = await accepting.convert(offered, { findings: true });
-        if (graph !== undefined) {
-          compared++;
-          const why = notIsomorphic(triples(graph), triples(made.graph));
-          if (why !== undefined) differ.push(`${named}: ${why}`);
-        }
         if (made.unvalidated !== undefined)
           differ.push(
             `${where}: its graph was not validated (${made.unvalidated})`,
@@ -246,12 +192,5 @@ export async function kitFindings(options: {
       }).map((line) => (line.startsWith(kit) ? line : `${kit} ${line}`)),
     );
   }
-  return {
-    differ,
-    skipped,
-    converted,
-    compared,
-    unaccepted,
-    acceptedUnaccepted,
-  };
+  return { differ, skipped, converted, unaccepted };
 }

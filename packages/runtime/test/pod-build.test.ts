@@ -24,7 +24,7 @@ import { LAYOUT_FILE, type Layout } from "../src/layout.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { iri, type Triple } from "../src/rdf.js";
 import { References } from "../src/references.js";
-import { type Replayed, replay } from "../src/replay.js";
+import { PERFORMERS, type Replayed, replay } from "../src/replay.js";
 import type { StepFile } from "../src/step.js";
 import {
   type Dataset,
@@ -37,6 +37,7 @@ import { featurePod } from "../src/node/story-pod.js";
 import { copied } from "./cleo.js";
 import { notIsomorphic } from "../src/graphs.js";
 import {
+  converting,
   layout as readLayout,
   ROOT,
   RUNTIME,
@@ -123,6 +124,7 @@ before(async () => {
     newStore: () => new OxigraphStore(),
     layout,
     importers: [appleHealthExport],
+    performers: converting(PERFORMERS),
     build: { lens: LENS, derive },
   });
   counted = {

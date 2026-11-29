@@ -5,6 +5,7 @@ import { appleHealthExport } from "@cascade-runtime/apple-health";
 import { ccdaDownload } from "@cascade-runtime/ccda-download";
 import { daysBefore, laterInUtc, reachedIn } from "../src/arrivals.js";
 import {
+  type AdaptersOf,
   BridgeError,
   type Conversion,
   type ConvertOptions,
@@ -26,9 +27,16 @@ import { iri, RDF, written } from "../src/rdf.js";
 import { documentName } from "../src/names.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { probing } from "../src/probe.js";
-import { type Replayed, replay } from "../src/replay.js";
+import { importing, PERFORMERS, type Replayed, replay } from "../src/replay.js";
+import { adaptersOfCheckouts } from "../src/node/story-pod.js";
 import type { Step, Story } from "../src/story.js";
-import { layout, replayed, RUNTIME, vocabulary } from "./vocabulary.js";
+import {
+  converting,
+  layout,
+  replayed,
+  RUNTIME,
+  vocabulary,
+} from "./vocabulary.js";
 
 const newStore = (): OxigraphStore => new OxigraphStore();
 const FEATURE = "runtime/arrivals.feature";
@@ -233,8 +241,6 @@ async function threeStatesOfOneRecord(
   const ada = "runtime/scripted-input/ada/";
   const bytes = async (path: string): Promise<Uint8Array> =>
     (await files.read(`${ada}${path}`)) ?? new Uint8Array();
-  const text = async (path: string): Promise<string> =>
-    new TextDecoder().decode(await bytes(path));
   const source = new MemoryFiles("https://story.example/");
   const record = (file: string, received: string): string =>
     `<ClinicalRecord type="HKClinicalTypeIdentifierAllergyRecord" identifier="peanut" sourceName="Example Hospital" sourceURL="https://fhir.example.org/r4/AllergyIntolerance/peanut" fhirVersion="4.0.1" receivedDate="${received}" resourceFilePath="/clinical-records/${file}"/>`;
@@ -253,10 +259,6 @@ async function threeStatesOfOneRecord(
     await bytes(
       "downloads/first-export/apple_health_export/clinical-records/AllergyIntolerance-peanut.json",
     ),
-  );
-  await source.write(
-    "s/bridge/first/AllergyIntolerance-peanut/graph.ttl",
-    await bytes("bridge/first-export/AllergyIntolerance-peanut/graph.ttl"),
   );
   await source.write(
     "s/second/apple_health_export/export.xml",
@@ -284,20 +286,38 @@ async function threeStatesOfOneRecord(
         `downloads/${from}/apple_health_export/clinical-records/AllergyIntolerance-peanut.json`,
       ),
     );
-    await source.write(
-      `s/bridge/second/${file}/graph.ttl`,
-      new TextEncoder().encode(
-        (await text(`bridge/${from}/AllergyIntolerance-peanut/graph.ttl`))
-          .replaceAll(/2026-01-0[56]T10:00:00Z/g, "2026-01-08T10:00:00Z")
-          .replace(
-            '"Apple Health export"',
-            from === "current-version-again"
-              ? `"${describeTheRepeatAs ?? "Apple Health export"}"`
-              : '"Apple Health export"',
-          ),
-      ),
-    );
   }
+  const repeat = await documentName(
+    await bytes(
+      "downloads/current-version-again/apple_health_export/clinical-records/AllergyIntolerance-peanut.json",
+    ),
+  );
+  /** The checkouts' adapters, the repeat's conversion describing its import as `describeTheRepeatAs` says. */
+  const adapters = async (): Promise<AdaptersOf> => {
+    const loaded = await adaptersOfCheckouts();
+    if (describeTheRepeatAs === undefined) return loaded;
+    return (mediaType) =>
+      loaded(mediaType).map((adapter) => ({
+        accepts: (document) => adapter.accepts(document),
+        free: () => adapter.free(),
+        convert: async (document, options) => {
+          const made = await adapter.convert(document, options);
+          return document.iri !== repeat
+            ? made
+            : {
+                ...made,
+                graph: new TextEncoder().encode(
+                  new TextDecoder()
+                    .decode(made.graph)
+                    .replace(
+                      '"Apple Health export"',
+                      `"${describeTheRepeatAs}"`,
+                    ),
+                ),
+              };
+        },
+      }));
+  };
   const story: Story = {
     address: "https://pod.example/",
     subject: "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70",
@@ -338,6 +358,7 @@ async function threeStatesOfOneRecord(
     newStore,
     layout: await layout(),
     importers: [appleHealthExport],
+    performers: { ...PERFORMERS, import: importing(adapters) },
   });
 }
 
@@ -387,6 +408,7 @@ async function adaImported(
     newStore,
     layout: pod,
     importers: [appleHealthExport],
+    performers: converting(PERFORMERS),
   });
   assert.equal(done.stopped, undefined);
   return done;
