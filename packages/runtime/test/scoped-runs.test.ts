@@ -207,7 +207,7 @@ async function storyRuns(): Promise<Runs> {
             newStore,
             runtime: RUNTIME,
             importers: importersNamed(config.importers),
-            // A kit that saves no Bridge output has its downloads converted, as its replay does.
+            // An import step whose folder saves no Bridge output has its download converted, as a kit's replay does.
             performers: {
               ...PERFORMERS,
               import: importing(adaptersOfCheckouts),

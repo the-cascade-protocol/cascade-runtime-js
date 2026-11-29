@@ -182,7 +182,7 @@ export async function setUpTables(pods: string, phase: Phase): Promise<Tables> {
 /**
  * A kit's story replayed into a missing or empty folder, through the step named or to the end: the pod keeps the
  * story's address and subject. Each import step is converted with the Bridge and the adapters the package carries, unless
- * the kit saves its Bridge output. It is given the tables it is told, by default those of
+ * the step's folder saves its Bridge output. It is given the tables it is told, by default those of
  * the app beside the folder, which `openPod` gives it there, and is recorded as opened with them; the story's own
  * `reference` and `open` steps, which name the kit's own versions, are not performed.
  */

@@ -2,20 +2,13 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { promisify } from "node:util";
-import {
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve as absolute,
-} from "node:path";
+import { dirname, join, resolve as absolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { vocabularyDerive } from "../build.js";
 import {
   type Assertion,
   earl,
-  featureStory,
   type OfferedTool,
   runConformance,
   type TestedWith,
@@ -56,12 +49,10 @@ import {
   fetchNativeOxigraph,
   nativeOxigraph,
 } from "./oxigraph-native.js";
-import { kitImports } from "../kit-bridge.js";
 import { kitAssertions, kitCountsLine, kitFindings } from "../kit-findings.js";
 import { kitsOf } from "../kit.js";
 import { ofMediaType } from "../load-adapter.js";
 import { WasmBridge } from "../wasm-bridge.js";
-import { checkouts } from "./components.js";
 import { bridgeRecord } from "./bridge-record.js";
 import {
   fixtureNames,
@@ -77,7 +68,6 @@ import { seconds, sqlCheckOptions, sqlOnly, summary } from "./sql-run.js";
 
 const RUNTIME = "cascade-runtime-js";
 const KIT = "conformance/";
-const SPEC = "https://github.com/the-cascade-protocol/cascade-bridge-spec";
 const log = (line: string): void => console.error(line);
 
 function folderMap(pairs: readonly string[]): Map<string, string> {
@@ -596,93 +586,6 @@ async function buildExamplePod(args: string[]): Promise<number> {
 }
 
 /**
- * Saves the Bridge output of the kit `conformance/<name>/` into a folder, as `<converted folder>/<stem>/graph.ttl` for
- * each document an import step of its story hands on, and says the commits it converted with.
- */
-async function saveKitBridge(args: string[]): Promise<number> {
-  const [kit, out] = args;
-  const named = /^conformance\/([^/]+)\/?$/.exec(kit ?? "");
-  if (named === null || out === undefined)
-    throw new Error("usage: kit-bridge conformance/<kit> <folder to write>");
-  const name = named[1] as string;
-  const root = findRoot(dirname(fileURLToPath(import.meta.url)));
-  const components = await checkouts(root, log);
-  const vocabulary = await components.resolve(components.config.vocabulary);
-  const files = new FolderFiles(vocabulary.folder, vocabulary.iri);
-  const story = `conformance/${name}/${name}.feature`;
-  if ((await files.read(story)) === undefined)
-    throw new Error(`the vocabulary has no ${story}`);
-  const inside = relative(vocabulary.folder, absolute(out));
-  if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)))
-    throw new Error(
-      `usage: kit-bridge writes to a folder outside the vocabulary (${vocabulary.folder}), never over a kit; ${out} is inside it`,
-    );
-  const found = await components.bridge();
-  const uncommitted = ({ uncommitted: count = 0 }: Resolved): string =>
-    count === 0 ? "" : ` (uncommitted: ${count} files)`;
-  const spec = await components.resolve({ repository: SPEC });
-  console.error(
-    `cascade-bridge-rs ${found.release ?? found.source} commit ${found.commit}${found.dirty ? " (uncommitted)" : ""}`,
-  );
-  console.error(
-    `cascade-bridge-spec conformsTo ${spec.iri}${uncommitted(spec)}`,
-  );
-  console.error(
-    `cascade-vocabulary ${vocabulary.iri}${uncommitted(vocabulary)}`,
-  );
-  const bridge = new WasmBridge(inWorker(await compiledBridge(found.folder)));
-  const configured = await loadConfiguredAdapters(
-    bridge,
-    components.config.adapters,
-    components,
-  );
-  try {
-    for (const { resolved } of configured)
-      console.error(`adapter ${resolved.iri}${uncommitted(resolved)}`);
-    const { person, steps } = await featureStory(
-      files,
-      story,
-      () => new OxigraphStore(),
-    );
-    let written = 0;
-    for (const { step, converted, failure, documents } of await kitImports({
-      vocabulary: files,
-      folder: person.folder,
-      steps,
-      importers: importersNamed(components.config.importers),
-      adaptersOf: ofMediaType(configured),
-    })) {
-      const saved = converted.slice(person.folder.length + 1);
-      if (failure !== undefined)
-        console.error(
-          `${step.name}: its importer refuses it: ${String(failure)}`,
-        );
-      for (const { stem, offered, accepting, repeated } of documents) {
-        if (accepting === undefined)
-          console.error(`${step.name} ${stem}: no adapter accepts it`);
-        else if (
-          repeated &&
-          (await files.read(`${converted}/${stem}/graph.ttl`)) === undefined
-        )
-          console.error(`${step.name} ${stem}: converted before`);
-        else {
-          const made = await accepting.convert(offered);
-          const folder = join(out, saved, stem);
-          await mkdir(folder, { recursive: true });
-          await writeFile(join(folder, "graph.ttl"), made.graph);
-          written++;
-        }
-      }
-    }
-    console.error(`${written} documents written to ${out}`);
-  } finally {
-    for (const { adapter } of configured) await adapter.free();
-    bridge.close();
-  }
-  return 0;
-}
-
-/**
  * The Bridge's build a run reads, picked and downloaded, so the run's later steps read it from the cache. The build it
  * picked, whichever source, is recorded in `expected.json` beside it: the build the offline tests pin, which never ask the remote for another.
  */
@@ -746,7 +649,6 @@ const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   conformance,
   "fetch-oxigraph": fetchOxigraph,
   "build-example-pod": buildExamplePod,
-  "kit-bridge": saveKitBridge,
 };
 
 async function main(argv: string[]): Promise<number> {

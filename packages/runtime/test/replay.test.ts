@@ -235,7 +235,7 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
   });
 
   /**
-   * Finn's example of A21, a person who keeps saved output for good: one pull of a hospital (a bundle.json and a
+   * Finn's example of A21: one pull of a hospital (a bundle.json and a
    * pull.json through the FHIR pull importer and the fhir-r4 adapter, holding allergies, an organization and a lab
    * result), and nothing else: no tables, no matcher, no finding named by the import's random name.
    */
