@@ -4,9 +4,6 @@ export interface BreakingSection {
   readonly problem?: string;
 }
 
-/** The problem of a body with no `## Breaking` section, which a pull request merged before the check has. */
-export const NO_SECTION = "the body has no `## Breaking` section";
-
 const BOM = String.fromCharCode(0xfeff);
 const LINE_END = new RegExp(
   `\\r\\n|[\\n\\r${String.fromCharCode(0x2028, 0x2029)}]`,
@@ -31,9 +28,9 @@ function isOldToNew(line: string): boolean {
 /**
  * The `## Breaking` section of a pull request's body: one `old -> new` or `old -> removed` line for each rename or removal
  * a caller sees, or `None`. Comments are not read; a byte order mark is dropped, and a lone carriage return, U+2028 and
- * U+2029 end a line as `\n` does. The section ends at the next heading, a `---` rule or a `Depends-On:` line. A body with
- * no section, an empty one, a line that is not an arrow and `None` beside lines each come back with a `problem` saying so;
- * `None` alone is no lines and no problem.
+ * U+2029 end a line as `\n` does. The section ends at the next heading, a `---` rule or a `Depends-On:` line. An empty
+ * section, a line that is not an arrow and `None` beside lines each come back with a `problem` saying so; a body with no
+ * section, or `None` alone, is no lines and no problem.
  */
 export function breakingOf(body: string | null | undefined): BreakingSection {
   const rows = (body ?? "")
@@ -41,7 +38,7 @@ export function breakingOf(body: string | null | undefined): BreakingSection {
     .replace(/<!--[\s\S]*?-->/g, "")
     .split(LINE_END);
   const start = rows.findIndex((row) => HEADING.test(row));
-  if (start === -1) return { lines: [], problem: NO_SECTION };
+  if (start === -1) return { lines: [] };
   const rest = rows.slice(start + 1);
   const end = rest.findIndex((row) => {
     const text = row.trim();
@@ -99,7 +96,7 @@ export interface PullRequestBody {
  * The top of a build's release notes: each line of each pull request's `## Breaking` section, naming its pull request
  * (and its repository when that is not the runtime's), or "Breaking changes: none". A line said again, as a runtime pull
  * request carries a vocabulary one forward, appears once, under the first pull request. A section present but not
- * readable appears as a line saying so; a body with no section (one merged before the check) adds nothing.
+ * readable appears as a line saying so; a body with no section adds nothing.
  */
 export function breakingNotes(entries: readonly PullRequestBody[]): string {
   const seen = new Set<string>();
@@ -107,7 +104,7 @@ export function breakingNotes(entries: readonly PullRequestBody[]): string {
   for (const { pr, body, repository } of entries) {
     const name = `${repository ?? ""}#${pr}`;
     const { lines: found, problem } = breakingOf(body);
-    if (problem !== undefined && problem !== NO_SECTION)
+    if (problem !== undefined)
       lines.push(`- ${name}: Breaking section unreadable (${problem})`);
     for (const line of found) {
       if (seen.has(line)) continue;
