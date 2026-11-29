@@ -219,10 +219,19 @@ export async function replayKitFrom(
   );
   let bridge: Promise<LoadedBridge> | undefined;
   try {
-    if (
-      told.some(({ happened }) => happened.kind === "import") &&
-      !(await savesBridgeOutput(local.files, person.folder))
-    ) {
+    const saved = await Promise.all(
+      told.flatMap(({ happened }) =>
+        happened.kind === "import"
+          ? [
+              savesBridgeOutput(
+                local.files,
+                `${person.folder}/${happened.converted}`,
+              ),
+            ]
+          : [],
+      ),
+    );
+    if (saved.includes(false)) {
       bridge = parts.loadBridge();
       bridge.catch(() => undefined);
     }

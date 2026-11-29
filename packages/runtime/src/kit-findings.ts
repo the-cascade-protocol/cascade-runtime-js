@@ -134,8 +134,8 @@ export function kitAssertions(
 /**
  * What fails, by kit, step and stem, for each document its importers find in an import step's download: the first adapter
  * to accept it converts it, and where the kit saved that no adapter accepts it, none does. A converted document fails
- * where the Bridge's output validation draws a Violation and, for a kit that saves its graphs, where the conversion is
- * not the graph saved. A kit that saves no Bridge output is checked the same but for that.
+ * where the Bridge's output validation draws a Violation and, where its step's folder saves its graph, where the
+ * conversion is not the graph saved.
  */
 export async function kitFindings(options: {
   readonly vocabulary: Files;
@@ -158,7 +158,6 @@ export async function kitFindings(options: {
       `${kit}/${kit.slice(kit.lastIndexOf("/") + 1)}.feature`,
       () => new OxigraphStore(),
     );
-    const saves = await savesBridgeOutput(files, person.folder);
     for (const {
       step,
       converted: saved,
@@ -180,6 +179,7 @@ export async function kitFindings(options: {
         else skipped.push(`${kit} ${step.name}`);
         continue;
       }
+      const saves = await savesBridgeOutput(files, saved);
       const wanted = new Set(
         documents.flatMap(({ stem }) =>
           ["graph.ttl", "unaccepted.txt"].map(

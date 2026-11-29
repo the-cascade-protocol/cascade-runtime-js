@@ -68,14 +68,14 @@ function inStory(folder: string, path: string): string {
 }
 
 /**
- * Whether a person's scripted input, the story's folder, holds a `bridge/` folder. It then saves the Bridge output of
- * every import step, and a step it saves none for is an error; a person with none has every import converted.
+ * Whether the story saves Bridge output in `converted`, an import step's own folder under `bridge/`. A step whose
+ * folder holds any reads it; a step whose folder holds none has its download converted.
  */
 export async function savesBridgeOutput(
   source: Pick<Files, "list">,
-  folder: string,
+  converted: string,
 ): Promise<boolean> {
-  return (await source.list(`${inStory(folder, "bridge")}/`)).length > 0;
+  return (await source.list(`${converted}/`)).length > 0;
 }
 
 /** The pod's step given a file the step names, named in messages by its path in the story; refused when the story has no such file. */
@@ -183,7 +183,7 @@ function recording(
 
 /**
  * An import: its export's or its download's documents, of any media type, converted by the Bridge output the story saved
- * for them, or, for a person whose scripted input saves none, by the `adapters` given. Those conversions' graphs are also written to `kept`,
+ * in the step's folder, or, where it saved none, by the `adapters` given. Those conversions' graphs are also written to `kept`,
  * where the story would save them.
  */
 export function importing(
@@ -197,7 +197,7 @@ export function importing(
     const converted = inStory(story.folder, happened.converted);
     if (
       adapters !== undefined &&
-      !(await savesBridgeOutput(story.source, story.folder))
+      !(await savesBridgeOutput(story.source, converted))
     ) {
       const stems =
         kept === undefined ? undefined : await stemsOf(story.source, folder);
