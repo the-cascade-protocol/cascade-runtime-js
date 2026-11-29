@@ -57,7 +57,7 @@ npm run conformance -- --report earl.nt   # every example and each kit's checks,
 line is. Its exit code means nothing; the report does. It reads every feature
 file of the vocabulary, under `runtime/` and each kit's under `conformance/`,
 with Gherkin's own parser, and reports each example, and each kit's four checks
-that are not examples (the final views equal `expected/`, every file conforms to
+that are not examples (the final views equal the kit's `expected/`, where it saves any, every file conforms to
 the vocabulary's shapes, every name follows its rule, every file is where the
 layout says). Each step of `runtime/steps.md` is implemented once, in
 `packages/runtime/src/phrases.ts`; the steps examples share are replayed once,

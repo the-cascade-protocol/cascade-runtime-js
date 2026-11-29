@@ -546,10 +546,14 @@ ${checkRules.map((rule) => {
 <h2 class="part">The scripted input</h2>
 <ul class="files">
 ${inputs.map(([path, count]) => markup`<li><a href="${(path.endsWith("/") ? spec.tree : spec.blob) + folder}/scripted-input/${path}">${path}</a>${count > 1 ? markup` <span class="about">${plural(count, "file")}</span>` : ""}</li>\n`)}</ul>
-<h2 class="part">The expected views</h2>
+${
+  expected.length === 0
+    ? markup``
+    : markup`<h2 class="part">The expected views</h2>
 <ul class="files">
 ${expected.map((path) => markup`<li><a href="${spec.blob}${folder}/expected/${path}">${path}</a></li>\n`)}</ul>
-<h2 class="part">The planted cases</h2>
+`
+}<h2 class="part">The planted cases</h2>
 ${rulesPart(spec, feature)}`,
   );
 }
@@ -730,6 +734,7 @@ export async function specPages(options: SpecOptions): Promise<SpecPages> {
     }
     const expected = (await vocabulary.list(`${folder}/expected`))
       .map((path) => path.slice(folder.length + "/expected/".length))
+      .filter((path) => path.endsWith(".ttl"))
       .sort();
     files.set(
       spec.pageOf(feature.path),

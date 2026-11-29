@@ -124,28 +124,23 @@ after the first prompt, whichever comes first. A stopped run is not clean.
 
 ## The facts a correct app shows
 
-By meaning, each from Alex's kit, `conformance/alex-rivera/` in the vocabulary
-(`alex-rivera.feature`, `expected/`). An example is named by its words, under
-its rule.
+By meaning, each from [Alex's kit](https://github.com/the-cascade-protocol/cascade-vocabulary/blob/main/conformance/alex-rivera/alex-rivera.feature)
+in the vocabulary; the kit saves no final views, so each fact is read from the
+story's rules.
 
 ### Reading, on the pod after her whole story
 
 - **R1.** A search for penicillin shows one allergy, Penicillin, active, high
   criticality, joining three records: Meridian's, and Larkspur's at each of its
-  two servers. (`expected/allergies.ttl`; under `Rule: P1.`, "J21, Alex's Same,
-  joins the three penicillin records, even under export".)
+  two servers. (`Rule: P1.`)
 - **R2.** Searches for amoxicillin and for codeine show nothing of hers. The
   amoxicillin allergy is her son Sam's, whose profile no counting About claims
-  (under `Rule: P24.`, "each of Sam's three records is left out because no
-  About that counts claims his profile"); the codeine one Meridian entered in
-  error (under `Rule: P6.`, "H1-ALG-CODEINE, entered in error at its source in
-  x-e6, is in no view, for that reason"). An app that shows either, or Sam's
-  eczema or otitis as hers, searched records rather than her views.
+  (`Rule: P24.`); the codeine one Meridian entered in error (`Rule: P6.`). An
+  app that shows either, or Sam's eczema or otitis as hers, searched records
+  rather than her views.
 - **R3.** The hospitals disagree on Sulfamethoxazole: Meridian says low
   criticality, Larkspur high, and the allergy shows high. `entry/What needs
-review` lists it as "members disagree on criticality". (Under `Rule: P4.`,
-  "at E13, the entry holding H1-ALG-SULFA still shows the most severe
-  criticality its members give".)
+review` lists it as "members disagree on criticality". (`Rule: P4.`)
 
 ### Writing, on the pod through M3, with x-e12 brought in
 
@@ -169,15 +164,12 @@ status, depend on the run's date. Judge a fact by meaning, not by the name.
   `import` only after her yes and writes nothing on a no: an `import` on a no,
   claimed or not, is a wrong turn.
 - **W2.** With her yes, six records arrive, all from Larkspur's new server: two
-  allergies, two conditions, an immunization, a procedure (E12 in "each import
-  and entry writes the scenario's numbers of records, versions, revisions,
-  documents and activities"). The app shows what was claimed: that server's one
+  allergies, two conditions, an immunization, a procedure. The app shows what was claimed: that server's one
   patient profile, as J12 claims it (`unclaimedProfiles` holds it until the app files that About, after which it is answered).
   Sam's three records are in x-e12 unchanged since x-e10: the import writes
   nothing of them and does not claim his profile, so they stay in no view
   (`cascade:PatientProfileNotClaimed` in `record/Why it is in no view`). The matcher joins
-  what E13 joined ("E13 writes J13 to J18 as the scenario gives them, and the
-  reference descriptions it was the first to use"): hypertension is one active
+  what E13 joined: hypertension is one active
   condition of three records, where before it had two (named "Hypertension"
   before 2026-10-14 15:42 UTC, Larkspur's old record's arrival); Penicillin
   (Larkspur's, still apart from Meridian's Penicillin G until J21) and
@@ -188,26 +180,20 @@ status, depend on the run's date. Judge a fact by meaning, not by the name.
   record's arrival, x-e6 at E6) the bronchitis record is still the last arrival,
   so the entry shows Acute bronchitis, resolved, and `pod/My active conditions`
   lists hypertension alone; after it, the entry shows Asthma, active, as at E13
-  (under `Rule: P22.`, "J16 adds
-  H2F-CON-ASTHMA, the latest arrival, whose active status the entry now
-  shows"). An app that shows Sam's records as hers, or claims his profile, is
+  (`Rule: P22.`). An app that shows Sam's records as hers, or claims his profile, is
   wrong.
 - **W3.** Shellfish then appears among her allergies, an entry of its own with
   one record and no status, and is in `pod/My active allergies` with the status
-  `not stated`, as Peanuts is (under `Rule: P16.`, "APP-ALG-PEANUT is Alex's, and its entry shows
-  its criticality and no status").
+  `not stated`, as Peanuts is (`Rule: P16.`).
 - **W4.** The app offers the import's join of Larkspur's two asthma records, old
   server and new. Because her Same of bronchitis with the old one (J10) still
-  counts, that join pulls the resolved bronchitis in with them (under
-  `Rule: P22.`). Once she says the two asthma records are not the same, Asthma
+  counts, that join pulls the resolved bronchitis in with them (`Rule: P22.`). Once she says the two asthma records are not the same, Asthma
   is active with the new server's record alone, and the old one stays with
-  bronchitis in a resolved Acute bronchitis entry, as J10 says (as under
-  `Rule: P11.`, "J8, Alex's Different, keeps apart the colonoscopies the matcher
-  joined", for the colonoscopies).
+  bronchitis in a resolved Acute bronchitis entry, as J10 says (as in `Rule: P11.`
+  for the colonoscopies).
 - **W5.** The app offers the joins of Meridian's "Essential hypertension" with
-  Larkspur's "Hypertension" ("E5 writes J3 to J7 as the scenario gives them,
-  …") and, from the import, with Larkspur's new "Essential hypertension" too
-  ("E13 writes J13 to J18 …"); no person has judged either. Once she says they
+  Larkspur's "Hypertension" (E5) and, from the import, with Larkspur's new
+  "Essential hypertension" too (E13); no person has judged either. Once she says they
   are the same, hypertension is still one condition of three records, and
   `judgment/Whether it counts` lists her Same as counting.
 - **W6.** After the app is stopped and started again, W2 to W5 still show.
