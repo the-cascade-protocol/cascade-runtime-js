@@ -168,18 +168,18 @@ describe("Searching the hub · search.json, search.js, the search box of shell()
     it("lands a bare name that terms of two namespaces hold on the cascade term, and the other by its prefixed name", () => {
       const both: SearchRow[] = [
         {
-          path: "terms/bridge/properties/verdict.html",
-          title: "bridge:verdict",
+          path: "terms/pav/properties/version.html",
+          title: "pav:version",
           kind: "term",
         },
         {
-          path: "terms/cascade/properties/verdict.html",
-          title: "cascade:verdict",
+          path: "terms/cascade/properties/version.html",
+          title: "cascade:version",
           kind: "term",
         },
       ];
-      assert.equal(rank(both, "verdict")[0]?.title, "cascade:verdict");
-      assert.equal(rank(both, "bridge:verdict")[0]?.title, "bridge:verdict");
+      assert.equal(rank(both, "version")[0]?.title, "cascade:version");
+      assert.equal(rank(both, "pav:version")[0]?.title, "pav:version");
     });
 
     it("lists each rule of a rules page as an anchor of it, titled by its heading", () => {
