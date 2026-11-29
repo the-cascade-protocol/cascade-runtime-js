@@ -5,7 +5,6 @@ const DOWNLOADS = "conformance/priya-natarajan/scripted-input/priya/downloads/";
 const FHIR_FILE = `${DOWNLOADS}x-e2/apple_health_export/clinical-records/AllergyIntolerance-alg-aspirin-1.json`;
 const KESTREL_FILE = `${DOWNLOADS}kestrel-harbor-health-summary.xml`;
 const FERNHILL_FILE = `${DOWNLOADS}fernhill-family-clinic-summary.xml`;
-const RECORD_FILE = "conformance/priya-natarajan/expected/allergies.ttl";
 
 const RXNORM_OID = "2.16.840.1.113883.6.88";
 const ALLERGY_TEMPLATE = "2.16.840.1.113883.10.20.22.4.7";
@@ -15,7 +14,7 @@ const REACTION_TEMPLATE = "2.16.840.1.113883.10.20.22.4.9";
 export interface Shown {
   readonly title: string;
   readonly from: string;
-  readonly file: string;
+  readonly file?: string;
   readonly rows: readonly (readonly [path: string, value: string])[];
 }
 
@@ -41,23 +40,42 @@ interface Coding {
   readonly code?: string;
 }
 
-function fhirRows(source: string): Shown["rows"] {
+/**
+ * The two codes the page shows from the FHIR copy, and the record those codes and the substance's name become, each
+ * code named by its system, never by its IRI: no code system's IRI stem is typed outside `terms.ts`.
+ */
+function fhirValues(source: string): {
+  readonly rows: Shown["rows"];
+  readonly record: Shown["rows"];
+} {
   const resource = JSON.parse(source) as {
-    code?: { coding?: Coding[] };
+    code?: { coding?: Coding[]; text?: string };
     reaction?: { manifestation?: { coding?: Coding[] }[] }[];
   };
-  const substance = resource.code?.coding?.find(
-    ({ system }) => system === "http://www.nlm.nih.gov/research/umls/rxnorm",
-  )?.code;
-  const reaction =
-    resource.reaction?.[0]?.manifestation?.[0]?.coding?.[0]?.code;
-  return [
-    ["/code/coding/code", need(substance, "RxNorm code", FHIR_FILE)],
-    [
-      "/reaction/manifestation/coding/code",
-      need(reaction, "reaction code", FHIR_FILE),
+  const substance = need(
+    resource.code?.coding?.find(
+      ({ system }) => system === "http://www.nlm.nih.gov/research/umls/rxnorm",
+    )?.code,
+    "RxNorm code",
+    FHIR_FILE,
+  );
+  const reaction = need(
+    resource.reaction?.[0]?.manifestation?.[0]?.coding?.[0]?.code,
+    "reaction code",
+    FHIR_FILE,
+  );
+  const name = need(resource.code?.text, "substance name", FHIR_FILE);
+  return {
+    rows: [
+      ["/code/coding/code", substance],
+      ["/reaction/manifestation/coding/code", reaction],
     ],
-  ];
+    record: [
+      ["cascade:allergenName", `"${name}"`],
+      ["cascade:allergenCode", `RxNorm ${substance}`],
+      ["cascade:reactionManifestationCode", `SNOMED CT ${reaction}`],
+    ],
+  };
 }
 
 const CCDA_ENTRY =
@@ -102,47 +120,25 @@ function ccdaRows(
   ];
 }
 
-/** The record of the substance with the RxNorm code `substance`. */
-function recordRows(source: string, substance: string): Shown["rows"] {
-  const block = source
-    .split(/^\[\] a /m)
-    .find((one) => one.includes(`/rxnorm/${substance}>`));
-  const property = (name: string, pattern: string): string =>
-    need(
-      new RegExp(`cascade:${name} ${pattern}`).exec(block ?? "")?.[1],
-      name,
-      RECORD_FILE,
-    );
-  return [
-    ["cascade:allergenName", `"${property("allergenName", '"([^"]*)"')}"`],
-    ["cascade:allergenCode", property("allergenCode", "<([^>]+)>")],
-    [
-      "cascade:reactionManifestationCode",
-      property("reactionManifestationCode", "<([^>]+)>"),
-    ],
-  ];
-}
-
 /**
- * Priya Natarajan's aspirin allergy as FHIR and as two C-CDAs, and the record it becomes, read from the vocabulary's
- * conformance folder: no value on the page is typed in it. Throws when a file is missing or holds no such value.
+ * Priya Natarajan's aspirin allergy as FHIR and as two C-CDAs, and the record it becomes, whose values are the FHIR
+ * copy's, read from the vocabulary's conformance folder: no value on the page is typed in it. Throws when a file is missing or holds no such value.
  */
 export async function readOneFact(vocabulary: Files): Promise<OneFact> {
-  const [fhir, kestrel, fernhill, record] = await Promise.all([
+  const [fhir, kestrel, fernhill] = await Promise.all([
     text(vocabulary, FHIR_FILE),
     text(vocabulary, KESTREL_FILE),
     text(vocabulary, FERNHILL_FILE),
-    text(vocabulary, RECORD_FILE),
   ]);
-  const fhirCode = fhirRows(fhir);
-  const substance = need(fhirCode[0]?.[1], "RxNorm code", FHIR_FILE);
+  const fhirRead = fhirValues(fhir);
+  const substance = need(fhirRead.rows[0]?.[1], "RxNorm code", FHIR_FILE);
   return {
     sources: [
       {
         title: "FHIR R4 JSON",
         from: "an Apple Health export",
         file: FHIR_FILE,
-        rows: fhirCode,
+        rows: fhirRead.rows,
       },
       {
         title: "C-CDA",
@@ -160,8 +156,7 @@ export async function readOneFact(vocabulary: Files): Promise<OneFact> {
     record: {
       title: "One Cascade record",
       from: "what all three become",
-      file: RECORD_FILE,
-      rows: recordRows(record, substance),
+      rows: fhirRead.record,
     },
   };
 }
@@ -182,10 +177,9 @@ function card(
   className: string,
   { title, from, file, rows }: Shown,
 ): Html {
-  const name = file.slice(file.lastIndexOf("/") + 1);
   return markup`<div class="${className}">
 <h3>${title}</h3>
-<p class="about">${from}: <a href="${address(vocabulary, file)}"><code>${name}</code></a></p>
+<p class="about">${from}${file === undefined ? "" : markup`: <a href="${address(vocabulary, file)}"><code>${file.slice(file.lastIndexOf("/") + 1)}</code></a>`}</p>
 <dl>
 ${rows.map(([path, value]) => markup`<dt>${breakAtSlashes(path)}</dt><dd><code>${value}</code></dd>\n`)}</dl>
 </div>

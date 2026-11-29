@@ -510,7 +510,6 @@ function kitPage(
   folder: string,
   feature: WrittenFeature,
   inputs: readonly (readonly [string, number])[],
-  expected: readonly string[],
 ): Uint8Array {
   const checks = spec.features.find((f) =>
     f.rules.some((rule) => numberOf(rule)?.startsWith("Check ") === true),
@@ -546,14 +545,7 @@ ${checkRules.map((rule) => {
 <h2 class="part">The scripted input</h2>
 <ul class="files">
 ${inputs.map(([path, count]) => markup`<li><a href="${(path.endsWith("/") ? spec.tree : spec.blob) + folder}/scripted-input/${path}">${path}</a>${count > 1 ? markup` <span class="about">${plural(count, "file")}</span>` : ""}</li>\n`)}</ul>
-${
-  expected.length === 0
-    ? markup``
-    : markup`<h2 class="part">The expected views</h2>
-<ul class="files">
-${expected.map((path) => markup`<li><a href="${spec.blob}${folder}/expected/${path}">${path}</a></li>\n`)}</ul>
-`
-}<h2 class="part">The planted cases</h2>
+<h2 class="part">The planted cases</h2>
 ${rulesPart(spec, feature)}`,
   );
 }
@@ -620,7 +612,7 @@ function indexPage(
     markup`<h1>The Cascade runtime rules</h1>
 <p class="prose">Every rule of cascade-vocabulary's <code>runtime/</code> features, its examples as written, and the
 reference runtime's latest result for each, from the EARL report its conformance run wrote. The conformance kits follow: each person's story, its scripted
-input, its expected views and its result. Built from the repositories on every run; never edited by hand.</p>
+input and its result. Built from the repositories on every run; never edited by hand.</p>
 <h2 class="part">The features</h2>
 ${resultsTable(
   results.filter(({ kit }) => !kit),
@@ -732,10 +724,6 @@ export async function specPages(options: SpecOptions): Promise<SpecPages> {
         parts.length > 2 ? `${parts[0]}/${parts[1]}/` : parts.join("/");
       inputs.set(key, (inputs.get(key) ?? 0) + 1);
     }
-    const expected = (await vocabulary.list(`${folder}/expected`))
-      .map((path) => path.slice(folder.length + "/expected/".length))
-      .filter((path) => path.endsWith(".ttl"))
-      .sort();
     files.set(
       spec.pageOf(feature.path),
       kitPage(
@@ -743,7 +731,6 @@ export async function specPages(options: SpecOptions): Promise<SpecPages> {
         folder,
         feature,
         [...inputs].sort(([a], [b]) => a.localeCompare(b)),
-        expected,
       ),
     );
   }

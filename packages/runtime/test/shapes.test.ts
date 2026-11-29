@@ -77,9 +77,9 @@ async function refuses(
 /**
  * The vocabulary's SHACL shapes say what a well-formed file of a pod holds, and some say it with a SPARQL constraint,
  * which the SHACL library the runtime uses does not run. `Shapes` runs those itself, to the results pyshacl gives, and
- * refuses any SHACL-SPARQL it does not run instead of skipping it. Check 3 of a kit reads every file of the pod
+ * refuses any SHACL-SPARQL it does not run instead of skipping it. Check 2 of a kit reads every file of the pod
  * against them, and no example can state that check: SPARQL cannot run SHACL.
- * @rule runtime/the-kit.feature Check 3
+ * @rule runtime/the-kit.feature Check 2
  */
 describe("Checking a graph against the vocabulary's shapes · Shapes.read(), Shapes.results()", () => {
   /**
@@ -133,7 +133,7 @@ describe("Checking a graph against the vocabulary's shapes · Shapes.read(), Sha
       );
     });
 
-    /** A kit's check 3 and an entry session's refusal both print these lines. */
+    /** A kit's check 2 and an entry session's refusal both print these lines. */
     it("returns from `resultLines()` that result as one line of its focus node and its message, with no path", async () => {
       assert.deepEqual(await shapes.resultLines(tampered), [
         `urn:uuid:6d03d846-ac92-8492-ac9f-e810307f7bdb : ${SERVER_NAME}`,

@@ -124,9 +124,8 @@ after the first prompt, whichever comes first. A stopped run is not clean.
 
 ## The facts a correct app shows
 
-By meaning, each from [Alex's kit](https://github.com/the-cascade-protocol/cascade-vocabulary/blob/main/conformance/alex-rivera/alex-rivera.feature)
-in the vocabulary; the kit saves no final views, so each fact is read from the
-story's rules.
+By meaning, each read from the rules of [Alex's kit](https://github.com/the-cascade-protocol/cascade-vocabulary/blob/main/conformance/alex-rivera/alex-rivera.feature)
+in the vocabulary.
 
 ### Reading, on the pod after her whole story
 
