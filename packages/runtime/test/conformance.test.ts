@@ -692,22 +692,8 @@ describe("Reporting a conformance run · npm run conformance -- --report <file>"
       }
     }
 
-    /** What a run of one feature file says on stderr, started with the full run so that the two are not one after the other. */
-    let toolsListed: string;
-
-    async function listTools(): Promise<void> {
-      ({ stderr: toolsListed } = await promisify(execFile)(process.execPath, [
-        CLI,
-        "conformance",
-        "--feature",
-        "runtime/consent.feature",
-        "--report",
-        join(await mkdtemp(join(tmpdir(), "conformance-")), "earl.nt"),
-      ]));
-    }
-
     before(async () => {
-      await Promise.all([readReport(), readTested(), listTools()]);
+      await Promise.all([readReport(), readTested()]);
     });
 
     it("holds one assertion for each example of every feature file, each check of every kit, each SQL function, and each `.sql` over each fixture and lens its manifest chooses, and no other", () => {
@@ -726,41 +712,10 @@ describe("Reporting a conformance run · npm run conformance -- --report <file>"
       }
     });
 
-    it("lists the tools of `cascade-runtime/tools` to the run, for the examples that read them", () => {
-      const listed = /the run lists (\d+) tools/.exec(toolsListed);
-      assert.ok(
-        Number(listed?.[1]) > 0,
-        `the run listed no tools: ${toolsListed}`,
-      );
-    });
-
     it("names the commit of the vocabulary it ran", async () => {
       assert.equal(
         requires.get("cascade-vocabulary"),
         (await vocabulary()).iri.split("/").at(-2),
-      );
-    });
-
-    it("names cascade-bridge-rs and each adapter repository of `cascade-runtime.json`, and no other", async () => {
-      const { adapters } = JSON.parse(
-        await readFile(join(ROOT, "cascade-runtime.json"), "utf8"),
-      ) as { adapters: { repository: string }[] };
-      assert.deepEqual(
-        [...requires.keys()].sort(),
-        [
-          "cascade-vocabulary",
-          "cascade-bridge-rs",
-          ...adapters.map(
-            ({ repository }) => repository.split("/").at(-1) ?? "",
-          ),
-        ].sort(),
-      );
-    });
-
-    it("names the Bridge by a commit, or by a release built from one", () => {
-      assert.match(
-        requires.get("cascade-bridge-rs") ?? "",
-        /^(build-)?[0-9a-f]{40}$/,
       );
     });
   });

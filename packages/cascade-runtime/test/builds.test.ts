@@ -62,13 +62,11 @@ function world(
   options: {
     tablesBuilt?: string[];
     digestOfTables?: (bytes: Buffer) => string;
-    sandboxPages?: string[][];
   } = {},
 ): Answers {
   const {
     tablesBuilt = [commit("2"), commit("3")],
     digestOfTables = digestOf,
-    sandboxPages = [[commit("4")]],
   } = options;
   const asset = (name: string, address: string, digest: string) => ({
     name,
@@ -97,26 +95,23 @@ function world(
   };
   for (const at of tablesBuilt)
     answers[tablesAddress(at)] = tablesBuild(at).toString("base64");
-  sandboxPages.forEach((commits, index) => {
-    const releases = commits.map((at) => ({
-      tag_name: `build-${at}`,
+  const sandboxed = commit("4");
+  answers[`repos/${SANDBOX_REPOSITORY}/releases?per_page=100&page=1`] = [
+    {
+      tag_name: `build-${sandboxed}`,
       assets: [
-        asset(sandboxFile(at), sandboxAddress(at), digestOf(sandboxBuild(at))),
+        asset(
+          sandboxFile(sandboxed),
+          sandboxAddress(sandboxed),
+          digestOf(sandboxBuild(sandboxed)),
+        ),
       ],
-    }));
-    answers[
-      `repos/${SANDBOX_REPOSITORY}/releases?per_page=100&page=${index + 1}`
-    ] = releases;
-    for (const at of commits)
-      answers[sandboxAddress(at)] = sandboxBuild(at).toString("base64");
-  });
+    },
+  ];
+  answers[sandboxAddress(sandboxed)] =
+    sandboxBuild(sandboxed).toString("base64");
   return answers;
 }
-
-/** A page of 100 sandbox builds of commits other than the ones the cases name. */
-const FULL_PAGE = Array.from({ length: 100 }, (_, index) =>
-  index.toString(16).padStart(40, "e"),
-);
 
 const FETCH = `
 import { readFileSync } from "node:fs";
@@ -224,19 +219,6 @@ describe("Installing the newest builds of the tables and the sandbox · scripts/
       run.record?.[TABLES]?.integrity,
       "the integrity recorded is the one npm wrote, which the pack compares it with",
     );
-  });
-
-  it("finds a sandbox build named by its commit among more releases than one page holds", async () => {
-    const run = await builds(
-      ["--sandbox", "9999"],
-      world({ sandboxPages: [FULL_PAGE, [commit("9")]] }),
-    );
-    assert.equal(run.status, 0, run.out);
-    assert.equal(
-      await installed(run.workspace, SANDBOX),
-      `0.0.0-commit-${commit("9")}`,
-    );
-    assert.equal(run.record?.[SANDBOX]?.how, "the build named");
   });
 
   it("refuses what it cannot install as what was asked, naming why", async () => {

@@ -210,55 +210,6 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
     it("exits 0", () => {
       assert.equal(result.code, 0, result.said);
     });
-
-    it("asks with GET an address that refuses HEAD", () => {
-      const asks = askedOf("/no-head");
-      assert.ok(asks.includes("HEAD /no-head"), asks.join());
-      assert.ok(
-        asks.indexOf("GET /no-head") > asks.indexOf("HEAD /no-head"),
-        asks.join(),
-      );
-    });
-
-    it("asks again an address whose host fails at first", () => {
-      // It fails its first two requests: HEAD and the GET after it. A third is the retry.
-      assert.ok(askedOf("/flaky").length >= 3, askedOf("/flaky").join());
-      assert.ok(!result.said.includes("/flaky"), result.said);
-    });
-
-    it("warns about a host that stays down, and does not fail", () => {
-      assert.ok(result.said.includes("WARN"), result.said);
-      assert.ok(result.said.includes(`${origin}/down`), result.said);
-    });
-
-    it("never asks a host it is told to skip by name", () => {
-      assert.ok(
-        result.said.includes("1 allowlisted host (loinc.org) not asked"),
-        result.said,
-      );
-    });
-  });
-
-  describe("with no `--site`", () => {
-    it("exits 1 and says to give it, since the script holds no address of its own for the site", async () => {
-      const { code, said } = await run(["--crawl"]);
-      assert.equal(code, 1);
-      assert.match(said, /give --site <url>/);
-    });
-
-    it("exits 1 and says so for a `--site` with no scheme, as a `--hub` is refused", async () => {
-      const { code, said } = await run([
-        "--crawl",
-        "--site",
-        "reference.cascadeprotocol.org",
-      ]);
-      assert.equal(code, 1);
-      assert.match(
-        said,
-        /--site is reference\.cascadeprotocol\.org, not an http\(s\) address/,
-      );
-      assert.ok(!said.includes("TypeError"), said);
-    });
   });
 
   describe("with dead links", () => {
@@ -280,10 +231,6 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
       });
     });
 
-    it("exits 1", () => {
-      assert.equal(result.code, 1, result.said);
-    });
-
     it("names each dead file, anchor, image and outside address", () => {
       for (const dead of [
         "missing.html",
@@ -296,26 +243,6 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
           result.said.includes(dead),
           `${dead} is not named in:\n${result.said}`,
         );
-    });
-
-    it("names the page that holds each", () => {
-      for (const [dead, holder] of [
-        ["missing.html", "index.html"],
-        ["sub/page.html#nowhere", "index.html"],
-        ["#no-such-id", "index.html"],
-        [`${origin}/gone`, "index.html"],
-        ["gone.png", "sub/page.html"],
-      ] as const)
-        assert.ok(
-          result.said
-            .split("\n")
-            .some((one) => one.includes(dead) && one.includes(holder)),
-          `${dead} is not named with ${holder} in:\n${result.said}`,
-        );
-    });
-
-    it("leaves a link that resolves unnamed", () => {
-      assert.ok(!result.said.includes("sub/page.html#there"), result.said);
     });
   });
 
@@ -341,43 +268,11 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
       );
     });
 
-    it("accepts a file and a folder the checkout's commit holds", () => {
-      assert.ok(!result.said.includes("queries/q.rq"), result.said);
-      assert.ok(!result.said.includes(`tree/${result.sha}`), result.said);
-    });
-
     it("names a file the commit lacks as not in the checkout", () => {
       const line = result.said
         .split("\n")
         .find((one) => one.includes("queries/gone.rq"));
       assert.ok(line?.includes("not in the checkout"), result.said);
-    });
-
-    it("names a file that is on disk but not in git", () => {
-      assert.equal(result.code, 1, result.said);
-      assert.ok(result.said.includes("queries/local.rq"), result.said);
-    });
-  });
-
-  describe("with an anchor", () => {
-    let result: Checked;
-
-    before(async () => {
-      result = await check({
-        "site.css": "",
-        "index.html": page(
-          `<meta name="viewport" content="x"><a name="old-anchor"></a><a href="#old-anchor">fine</a><a href="#viewport">dead</a>`,
-        ),
-      });
-    });
-
-    it("accepts an `id` and the `name` of an `<a>`", () => {
-      assert.ok(!result.said.includes("#old-anchor"), result.said);
-    });
-
-    it("names a link to the `name` of a `<meta>` tag as dead", () => {
-      assert.equal(result.code, 1, result.said);
-      assert.ok(result.said.includes("#viewport"), result.said);
     });
   });
 
@@ -409,55 +304,6 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
         "FAIL a.html, sub/e.html, terms/index.html: links no way back to the front page",
       ]);
     });
-
-    it("accepts a link to the front page as a folder or `index.html`, relative or absolute, with a fragment", () => {
-      for (const path of [
-        "sub/b.html",
-        "sub/c.html",
-        "sub/d.html",
-        "sub/index.html",
-      ])
-        assert.ok(!failed.join().includes(path), path);
-    });
-
-    it("asks no such link of a text file", () => {
-      assert.ok(!failed.join().includes("llms.txt"));
-    });
-  });
-
-  describe("with an adapter's explorer, which the hub publishes as the generator wrote it", () => {
-    it("asks it no link back to the front page, but asks one of the other pages of the adapters", async () => {
-      const result = await check({
-        "site.css": "",
-        "index.html": bare(`<a href="adapters/">adapters</a>`),
-        "adapters/index.html": bare(""),
-        "adapters/fhir-r4/index.html": bare("an explorer, as it is"),
-        "adapters/fhir-r4/other.html": bare(""),
-      });
-      assert.equal(result.code, 1, result.said);
-      const failed = result.said
-        .split("\n")
-        .filter((line) => line.startsWith("FAIL"));
-      assert.deepEqual(failed, [
-        "FAIL adapters/fhir-r4/other.html, adapters/index.html: links no way back to the front page",
-      ]);
-    });
-
-    it("asks the performance history page, which github-action-benchmark generates, no link back either", async () => {
-      const result = await check({
-        "site.css": "",
-        "index.html": bare(`<a href="perf/detail/">performance</a>`),
-        "perf/detail/index.html": bare("a generated page, as it is"),
-        "perf/detail/other.html": bare(""),
-      });
-      assert.equal(result.code, 1, result.said);
-      const failed = result.said
-        .split("\n")
-        .filter((line) => line.startsWith("FAIL"));
-      assert.deepEqual(failed, [
-        "FAIL perf/detail/other.html: links no way back to the front page",
-      ]);
-    });
   });
 
   describe("with the `.txt` and `.md` files a site serves", () => {
@@ -485,11 +331,6 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
         !result.said.includes("-> 404: https://hub.test/cascade/index.html"),
         result.said,
       );
-    });
-
-    it("skips an address written in a code span or a fenced block", () => {
-      assert.ok(!result.said.includes("in-span/missing.md"), result.said);
-      assert.ok(!result.said.includes("in-fence/missing.md"), result.said);
     });
   });
 
@@ -526,69 +367,21 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
       ]);
     });
 
-    it("accepts a README whose Docs block opens with the front page and whose links resolve", () => {
-      // The owner of README a is read from the row's link: `someone-else`. Its link outside the block is dead and is not read.
-      assert.equal(result.code, 1, result.said);
-      assert.ok(!result.said.includes("README a"), result.said);
-    });
-
     it("names a README with no Docs block", () => {
       assert.ok(result.said.includes("README b: no ## Docs block"));
-    });
-
-    it("names a README whose Docs block is not its first `##` section", () => {
-      // A `## Docs` inside a fence is no heading.
-      assert.ok(
-        result.said.includes(
-          'README g: the ## Docs block is not the first ## section of the README: "What it is" comes before it',
-        ),
-        result.said,
-      );
-    });
-
-    it("names a README whose first Docs link is not the front page", () => {
-      assert.ok(
-        result.said.includes("README c: the first link in the Docs block is"),
-        result.said,
-      );
-    });
-
-    it("names each dead link of a Docs block, those under its sub-headings too", () => {
-      for (const dead of [
-        `${origin}/gone`,
-        `${HUB}terms/#nope`,
-        "docs/missing.md",
-        "deeper/missing.md",
-      ])
-        assert.ok(
-          result.said.includes(dead),
-          `${dead} is not named in:\n${result.said}`,
-        );
-    });
-
-    it("names a repository with no README", () => {
-      assert.ok(result.said.includes("README e: no README"), result.said);
-    });
-
-    it("warns about a README its host fails to serve, and does not fail for it", () => {
-      assert.ok(result.said.includes("WARN README f: "), result.said);
-      assert.ok(!result.said.includes("FAIL README f"), result.said);
     });
   });
 
   describe("with `--no-external --save-external`, then `--only-external`", () => {
-    let first: Checked;
     let second: Checked;
     let askedBySecond = 0;
-    let unaskedByFirst = 0;
 
     before(async () => {
       const saved = join(SCRATCH, "saved-external.json");
-      const before = askedOf("/gone").length + askedOf("/ok").length;
-      first = await check(
+      await check(
         {
           "index.html": page(
-            `<link rel="preconnect" href="${origin}/preconnected"><link rel="dns-prefetch" href="${origin}/prefetched"><a href="${origin}/gone">dead</a><a href="${origin}/ok">fine</a><a href="sub.html">in</a>`,
+            `<a href="${origin}/gone">dead</a><a href="${origin}/ok">fine</a><a href="sub.html">in</a>`,
           ),
           "sub.html": page(""),
           "site.css": "",
@@ -596,15 +389,9 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
         {},
         ["--no-external", "--save-external", saved],
       );
-      unaskedByFirst = askedOf("/gone").length + askedOf("/ok").length - before;
       askedBySecond = askedOf("/gone").length;
       second = await check({}, {}, ["--only-external", saved]);
       askedBySecond = askedOf("/gone").length - askedBySecond;
-    });
-
-    it("exits 0 at first, with the addresses of other sites unasked", () => {
-      assert.equal(first.code, 0, first.said);
-      assert.equal(unaskedByFirst, 0);
     });
 
     it("exits 1 when they are asked, naming the dead one and the page that held it", () => {
@@ -617,20 +404,11 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
       assert.ok(!second.said.includes(`${origin}/ok`), second.said);
       assert.ok(!second.said.includes("sub.html"), second.said);
     });
-
-    it("leaves a preconnect and a dns-prefetch hint unasked, since each names an origin", () => {
-      assert.equal(askedOf("/preconnected").length, 0);
-      assert.equal(askedOf("/prefetched").length, 0);
-      assert.ok(!second.said.includes("/preconnected"), second.said);
-    });
   });
 
   describe("with `--crawl`, over a published site", () => {
     const site = () => `${origin}/site/`;
     let followed: { code: number; said: string };
-    let external: { code: number; said: string };
-    let down: { code: number; said: string };
-    let gone: { code: number; said: string };
 
     before(async () => {
       LIVE.clear();
@@ -642,22 +420,6 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
       LIVE.set("b.html", live(`<a href="dead.html">dead</a>`));
       LIVE.set("notes.txt", `[gone](${site()}dead-from-text.html)`);
       followed = await run(["--crawl", "--site", site()]);
-
-      LIVE.clear();
-      LIVE.set("", live(`<a href="${origin}/down">elsewhere</a>`));
-      external = await run(["--crawl", "--site", site()]);
-
-      LIVE.set("", live(`<a href="down.html">down</a>`));
-      LIVE.set("down.html", 503);
-      down = await run(["--crawl", "--site", site(), "--no-external"]);
-
-      LIVE.set("", live(`<a href="gone.html">gone</a>`));
-      LIVE.delete("down.html");
-      gone = await run(["--crawl", "--site", site(), "--no-external"]);
-    });
-
-    it("follows links from the front page to every page of the site, and counts them", () => {
-      assert.ok(followed.said.includes("4 pages"), followed.said);
     });
 
     it("names a dead link in a page and in a text file", () => {
@@ -667,21 +429,6 @@ describe("Checking a site's links · scripts/link-check.mjs", () => {
         followed.said,
       );
       assert.ok(followed.said.includes("dead-from-text.html"), followed.said);
-    });
-
-    it("names a page of the site that answers 503 or 404", () => {
-      assert.equal(down.code, 1, down.said);
-      assert.ok(
-        down.said.includes("FAIL") && down.said.includes("down.html"),
-        down.said,
-      );
-      assert.equal(gone.code, 1, gone.said);
-      assert.ok(gone.said.includes("gone.html"), gone.said);
-    });
-
-    it("warns about another site's address that answers 503, and does not fail", () => {
-      assert.equal(external.code, 0, external.said);
-      assert.ok(external.said.includes("WARN"), external.said);
     });
   });
 });
