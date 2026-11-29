@@ -237,11 +237,10 @@ describe("The specification's pages · specPages()", () => {
       assert.match(page.said, /Background: Kim's story/);
     });
 
-    it("links the input its story runs on and its expected views on GitHub", () => {
+    it("links the scripted input its story runs on, on GitHub", () => {
       for (const link of [
         `${BLOB}conformance/kim/scripted-input/people.ttl`,
         `${TREE}conformance/kim/scripted-input/kim/bridge/`,
-        `${BLOB}conformance/kim/expected/allergies.ttl`,
       ])
         assert.ok(page.hrefs.includes(link), link);
     });
@@ -250,7 +249,7 @@ describe("The specification's pages · specPages()", () => {
       assert.match(page.said, /Check 1\. Every example passes pass/);
       assert.match(
         page.said,
-        /Check 2\. Each final view equals expected\/ fail why allergies\.ttl differs/,
+        /Check 3\. Every RDF file of the pod conforms to the vocabulary's shapes fail why allergies\.ttl does not conform/,
       );
     });
 

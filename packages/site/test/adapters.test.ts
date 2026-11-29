@@ -56,7 +56,8 @@ const DOWNLOADS = "conformance/priya-natarajan/scripted-input/priya/downloads/";
 const FHIR_ALLERGY = `${DOWNLOADS}x-e2/apple_health_export/clinical-records/AllergyIntolerance-alg-aspirin-1.json`;
 const KESTREL = `${DOWNLOADS}kestrel-harbor-health-summary.xml`;
 const FERNHILL = `${DOWNLOADS}fernhill-family-clinic-summary.xml`;
-const RECORD = "conformance/priya-natarajan/expected/allergies.ttl";
+const RECORD =
+  "conformance/priya-natarajan/scripted-input/priya/bridge/E2/AllergyIntolerance-alg-aspirin-1/graph.ttl";
 
 const allergy = (
   substance: string,
@@ -103,8 +104,7 @@ const PRIYA: Readonly<Record<string, string>> = {
   [FERNHILL]: ccda("1191", "126485001"),
   [RECORD]: `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
 
-[] a cascade:AllergyOrIntolerance ;
-  cascade:allergenName "Aspirin" ;
+<ni:///sha-256;aspirin> cascade:allergenName "Aspirin" ;
   cascade:allergenCode <https://ns.cascadeprotocol.org/codes/rxnorm/1191> ;
   cascade:reactionManifestationCode <http://snomed.info/id/126485001> .
 `,

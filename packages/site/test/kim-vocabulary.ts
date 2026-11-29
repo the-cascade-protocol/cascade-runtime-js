@@ -53,7 +53,7 @@ export const THE_KIT = `Feature: The conformance kit
   Rule: Check 1. Every example passes
     Its tests are the examples.
 
-  Rule: Check 2. Each final view equals expected/
+  Rule: Check 3. Every RDF file of the pod conforms to the vocabulary's shapes
 `;
 
 export const ASSERTIONS: readonly Assertion[] = [
@@ -70,10 +70,10 @@ export const ASSERTIONS: readonly Assertion[] = [
     outcome: "passed",
   },
   {
-    test: `${TREE}conformance/kim/#check-2-each-final-view-equals-expected`,
+    test: `${TREE}conformance/kim/#check-3-every-file-conforms-to-the-shapes`,
     name: "",
     outcome: "failed",
-    why: "allergies.ttl differs",
+    why: "allergies.ttl does not conform",
   },
 ];
 
@@ -94,7 +94,6 @@ export async function kimVocabulary(): Promise<MemoryFiles> {
       `conformance/kim/scripted-input/kim/bridge/${step}/graph.ttl`,
       text(""),
     );
-  await vocabulary.write("conformance/kim/expected/allergies.ttl", text(""));
   return vocabulary;
 }
 

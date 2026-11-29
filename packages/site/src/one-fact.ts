@@ -5,7 +5,8 @@ const DOWNLOADS = "conformance/priya-natarajan/scripted-input/priya/downloads/";
 const FHIR_FILE = `${DOWNLOADS}x-e2/apple_health_export/clinical-records/AllergyIntolerance-alg-aspirin-1.json`;
 const KESTREL_FILE = `${DOWNLOADS}kestrel-harbor-health-summary.xml`;
 const FERNHILL_FILE = `${DOWNLOADS}fernhill-family-clinic-summary.xml`;
-const RECORD_FILE = "conformance/priya-natarajan/expected/allergies.ttl";
+const RECORD_FILE =
+  "conformance/priya-natarajan/scripted-input/priya/bridge/E2/AllergyIntolerance-alg-aspirin-1/graph.ttl";
 
 const RXNORM_OID = "2.16.840.1.113883.6.88";
 const ALLERGY_TEMPLATE = "2.16.840.1.113883.10.20.22.4.7";
@@ -102,11 +103,9 @@ function ccdaRows(
   ];
 }
 
-/** The record of the substance with the RxNorm code `substance`. */
+/** The record the Bridge made of the FHIR copy, if its substance is the RxNorm code `substance`. */
 function recordRows(source: string, substance: string): Shown["rows"] {
-  const block = source
-    .split(/^\[\] a /m)
-    .find((one) => one.includes(`/rxnorm/${substance}>`));
+  const block = source.includes(`/rxnorm/${substance}>`) ? source : undefined;
   const property = (name: string, pattern: string): string =>
     need(
       new RegExp(`cascade:${name} ${pattern}`).exec(block ?? "")?.[1],

@@ -24,7 +24,7 @@ import {
   THIS_REVISION,
   THIS_VERSION,
 } from "./names.js";
-import { blank, iri, RDF, type Term, type Triple, written } from "./rdf.js";
+import { iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import type { Replayed } from "./replay.js";
 import {
   READING_FILES_HELD_IN_ARCHIVES,
@@ -38,21 +38,17 @@ const PROV = "http://www.w3.org/ns/prov#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const BRIDGE = "https://ns.cascadeprotocol.org/bridge/v1-draft#";
 const PAV = "http://purl.org/pav/";
-const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
-const MEMBER_CURRENT_VALUES =
-  "https://ns.cascadeprotocol.org/cascade#memberCurrentValues";
 const TYPE = `${RDF}type`;
 const SUBCLASS_OF = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
 const DRAFT = /^urn:cascade:output-(\d+)$/;
 const UUID_V4 =
   /^urn:uuid:([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
 const OUT_OF_PLACE = "queries/questions/pod/Which files are out of place.rq";
-/** The lens the final views are built under, as the kit's check 2 says. */
+/** The lens the pod at the story's last step is read under, for the kit's checks. */
 export const KIT_LENS = "everyday";
 
 /** The checks of runtime/rules.md's "The conformance kit" that are not entries of a manifest, as the kit's tests. */
 export const KIT_CHECKS = {
-  views: "check-2-each-final-view-equals-expected",
   shapes: "check-3-every-file-conforms-to-the-shapes",
   names: "check-4-every-name-follows-its-rule",
   layout: "check-5-every-file-is-where-the-layout-says",
@@ -100,113 +96,6 @@ async function podFiles(
     files.set(path, [...(files.get(path) ?? []), triple]);
   }
   return files;
-}
-
-/**
- * Check 2: a view's entries with what they state but their members' current values, each entry, named in its view, a
- * blank node, whichever view names it.
- */
-function entriesOf(
-  views: readonly string[],
-  triples: readonly Triple[],
-): Triple[] {
-  const kept = new Set(
-    triples
-      .filter(([, p]) => p.value === ENTRY_MEMBER)
-      .map(([s]) => written(s)),
-  );
-  const node = (term: Term): Term =>
-    term.termType === "NamedNode" &&
-    views.some((view) => term.value.startsWith(`${view}#`))
-      ? blank(term.value.slice(term.value.indexOf("#") + 1))
-      : term;
-  return triples
-    .filter(
-      ([s, p]) => kept.has(written(s)) && p.value !== MEMBER_CURRENT_VALUES,
-    )
-    .map(([s, p, o]) => [node(s), p, node(o)] as unknown as Triple);
-}
-
-/** Each entry by its members, with the statements it makes, the entry itself left out. */
-function byMembers(triples: readonly Triple[]): Map<string, Set<string>> {
-  const graph = new Graph(triples);
-  const found = new Map<string, Set<string>>();
-  for (const entry of graph.subjects(ENTRY_MEMBER)) {
-    const members = graph
-      .objects(entry, ENTRY_MEMBER)
-      .map(written)
-      .sort()
-      .join(" ");
-    found.set(
-      members,
-      new Set(
-        graph
-          .match(entry)
-          .map(
-            ([, p, o]) =>
-              `${written(p)} ${o.termType === "BlankNode" ? "[]" : written(o)}`,
-          ),
-      ),
-    );
-  }
-  return found;
-}
-
-function entryDifferences(
-  expected: readonly Triple[],
-  found: readonly Triple[],
-): string[] {
-  const [wanted, got] = [byMembers(expected), byMembers(found)];
-  const lines: string[] = [];
-  for (const members of [
-    ...new Set([...wanted.keys(), ...got.keys()]),
-  ].sort()) {
-    const [a, b] = [wanted.get(members), got.get(members)];
-    if (b === undefined) lines.push(`  the entry of ${members} is missing`);
-    else if (a === undefined)
-      lines.push(`  the entry of ${members} should not be there`);
-    else {
-      const missing = [...a].filter((s) => !b.has(s));
-      const extra = [...b].filter((s) => !a.has(s));
-      if (missing.length + extra.length > 0)
-        lines.push(
-          `  the entry of ${members}:`,
-          ...missing.map((s) => `    lacks ${s}`),
-          ...extra.map((s) => `    should not state ${s}`),
-        );
-    }
-  }
-  return lines.length > 0
-    ? lines
-    : ["  the entries differ in the blank nodes they lead to"];
-}
-
-async function viewFaults(
-  run: KitRun,
-  pod: ReadonlyMap<string, Triple[]>,
-): Promise<string[]> {
-  const { vocabulary, kit, replayed, newStore, layout } = run;
-  const faults: string[] = [];
-  const expectedFiles = (await vocabulary.list(`${kit}/expected`)).filter(
-    (path) => path.endsWith(".ttl"),
-  );
-  for (const path of expectedFiles) {
-    const view = `${layout.viewsFolder}${path.slice(path.lastIndexOf("/") + 1)}`;
-    const expected = await newStore().parse(
-      await readText(vocabulary, path),
-      vocabulary.iri + path,
-    );
-    const found = entriesOf(
-      layout.views.map(({ file }) => replayed.story.address + (file ?? "")),
-      pod.get(view) ?? [],
-    );
-    if ((await canonical(expected)) !== (await canonical(found)))
-      faults.push(
-        `${replayed.story.address}${view} is not ${path}:`,
-        ...entryDifferences(expected, found),
-      );
-  }
-  return faults;
 }
 
 /** prov:Activity and each class the terms make a subclass of it, however far down. */
@@ -962,7 +851,7 @@ function addressFaults(
   });
 }
 
-/** Checks 2 to 6 of the kit, each one assertion, named under the kit's folder. */
+/** Checks 3 to 6 of the kit, each one assertion, named under the kit's folder. */
 export async function kitChecks(run: KitRun): Promise<Assertion[]> {
   const address = run.replayed.story.address;
   const pod = await podFiles(run.final, address);
@@ -978,7 +867,6 @@ export async function kitChecks(run: KitRun): Promise<Assertion[]> {
     by,
   };
   const checks: [string, () => Promise<string[]>][] = [
-    [KIT_CHECKS.views, () => viewFaults(run, pod)],
     [KIT_CHECKS.shapes, () => shapeFaults(run, pod)],
     [KIT_CHECKS.names, () => nameFaults(run, held)],
     [KIT_CHECKS.layout, () => layoutFaults(run, by)],

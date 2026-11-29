@@ -22,7 +22,7 @@ const newStore = () => new OxigraphStore();
 const bytes = (text: string) => new TextEncoder().encode(text);
 
 /**
- * A runtime passes a kit when a replay of its story passes checks 2 to 6 of `runtime/the-kit.feature`, none of which an
+ * A runtime passes a kit when a replay of its story passes checks 3 to 6 of `runtime/the-kit.feature`, none of which an
  * example can state. Each check returns its faults, one sentence for each thing wrong, and passes when it returns none.
  * @rule runtime/the-kit.feature Check 3
  * @rule runtime/the-kit.feature Check 4
