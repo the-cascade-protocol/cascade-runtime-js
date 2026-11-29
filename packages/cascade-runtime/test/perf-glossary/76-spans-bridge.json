@@ -28,6 +28,10 @@
       "says": "The Bridge totals what it converted.",
       "within": "arrivals.convert"
     },
+    "bridge.stage-notcarried": {
+      "says": "The Bridge counts what the source record holds that its adapter does not carry.",
+      "within": "arrivals.convert"
+    },
     "bridge.stage-dataset": {
       "says": "The Bridge sets up the facts its queries will read.",
       "within": "arrivals.convert"
