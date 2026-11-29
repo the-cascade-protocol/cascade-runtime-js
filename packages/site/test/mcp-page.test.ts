@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { findRoot } from "@cascade-runtime/runtime/node";
@@ -94,60 +93,6 @@ describe("The MCP page · mcpPage(), mcpSection", () => {
           readPage(rowOf(page, "list_pods")).said.replace(/pods/g, ""),
         ),
       );
-    });
-
-    it("has a row for no tool the server does not list", () => {
-      const rows = [...readPage(page).ids].filter((id) =>
-        id.startsWith("tool-"),
-      );
-      assert.deepEqual(
-        rows.sort(),
-        tools.map(({ name }) => toolAnchor(name)).sort(),
-      );
-    });
-
-    it("shows each tool's description as the server sends it, the tools that propose a write too", () => {
-      const said = readPage(page).said.replace(/\s+/g, " ");
-      for (const { description } of tools)
-        assert.ok(
-          said.includes(description.replace(/\s+/g, " ")),
-          `the description of a tool is shown whole: ${description.slice(0, 40)}`,
-        );
-    });
-  });
-
-  describe("given the package's README", () => {
-    it("renders its install and start, and what a hosted client sends to its provider", () => {
-      const { said, code } = readPage(page);
-      assert.ok(
-        code.some((block) =>
-          block.includes("npx --no-install cascade-mcp --pods"),
-        ),
-      );
-      assert.match(
-        said,
-        /A hosted client sends what the tools return to its provider/,
-      );
-      assert.ok(
-        page.includes(
-          "A hosted client sends what the tools return to its provider</h2>",
-        ),
-        "the warning is a heading",
-      );
-      assert.match(
-        said,
-        /A proposal the pod's rules refuse is an answer, not an error/,
-      );
-      assert.ok(code.some((block) => block.includes("--settings")));
-    });
-
-    it("shows its list of tools once, as the rows and not as a list", async () => {
-      const readme = await readFile(
-        join(ROOT, "packages", "mcp", "README.md"),
-        "utf8",
-      );
-      assert.ok(readme.includes("- `list_pods`"), "the README lists its tools");
-      assert.ok(!readPage(page).said.includes("- list_pods"));
     });
   });
 

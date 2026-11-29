@@ -102,7 +102,11 @@ describe("Every hub page carries the website's header, footer and tokens", () =>
         const chrome = chromeOf(html);
         assert.ok(!chrome.includes(WEBSITE), `${path} links the website`);
         assert.ok(!chrome.includes("cascadeprotocol.org"), path);
-        assert.deepEqual(hrefs(html.slice(html.indexOf("<footer"))), [], path);
+        assert.deepEqual(
+          hrefs(chrome),
+          [],
+          `${path} links from its header or footer`,
+        );
         assert.ok(chrome.includes(`Built on ${BUILT}.`), path);
       }
     });

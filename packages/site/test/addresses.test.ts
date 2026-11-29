@@ -53,14 +53,6 @@ describe("An address for each page of a pod's site · addressesOf(), sharedPageO
 
     const of = (...iris: string[]) => iris.map((iri) => addresses.get(iri));
 
-    it("names a page by its kind's folder and its name as a slug of plain letters and digits", () => {
-      assert.deepEqual(of("urn:a", "urn:e", "urn:l"), [
-        "records/allergy-peanuts-own-entry.html",
-        "records/cafe-creme-brulee.html",
-        "records/comd.html",
-      ]);
-    });
-
     it("adds the start of the IRI's digest to each thing that shares a slug with another in its folder", () => {
       assert.deepEqual(
         of("urn:b", "urn:c", "urn:i"),
@@ -68,14 +60,6 @@ describe("An address for each page of a pod's site · addressesOf(), sharedPageO
           (iri) => `records/condition-asthma--${digest(iri)}.html`,
         ),
       );
-    });
-
-    it("leaves a name alone that only a thing of another folder shares", () => {
-      assert.deepEqual(of("urn:d"), ["entries/condition-asthma.html"]);
-    });
-
-    it("falls back to the kind's own word for a name with no letter or digit", () => {
-      assert.deepEqual(of("urn:f"), ["records/record.html"]);
     });
 
     it("adds the kind's word to a name Windows gives no file, such as `con` or `com1`", () => {

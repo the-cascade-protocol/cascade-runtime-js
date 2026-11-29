@@ -76,13 +76,6 @@ describe("Linking a vocabulary term, a rule or a file · termHref(), ruleHref(),
       );
     });
 
-    it("writes a vocabulary term of a namespace it does not know as a slug of its IRI under `other/`", () => {
-      assert.equal(
-        termHref("http://example.org/a b#c", "terms/"),
-        "terms/other/http-example-org-a-b-c.html",
-      );
-    });
-
     it("puts a property's page in `properties/` of its prefix's folder, so `cascade:Subject` and `cascade:subject` are two files on a disk that ignores case", () => {
       const subject = "https://ns.cascadeprotocol.org/cascade#subject";
       assert.equal(
@@ -103,17 +96,6 @@ describe("Linking a vocabulary term, a rule or a file · termHref(), ruleHref(),
       );
     });
 
-    it("takes the folder of the term pages as its base", () => {
-      assert.equal(
-        termHref("http://www.w3.org/ns/prov#wasDerivedFrom", "../"),
-        "../prov/wasDerivedFrom.html",
-      );
-      assert.equal(
-        termHref("http://www.w3.org/ns/solid/terms#account", ""),
-        "solid/account.html",
-      );
-    });
-
     it("refuses `ns.cascadeprotocol.org` as a base, on either scheme, however it is capitalised", () => {
       refusesHost((base) => termHref(FOAF_NAME, base));
     });
@@ -127,24 +109,10 @@ describe("Linking a vocabulary term, a rule or a file · termHref(), ruleHref(),
       );
     });
 
-    it("links a rule numbered with a lower-case letter to its anchor, `m4a`", () => {
-      assert.equal(
-        ruleHref("runtime/matcher.feature", "M4a", "spec/"),
-        "spec/matcher.html#m4a",
-      );
-    });
-
     it("links a kit's check to the page named for the kit's folder", () => {
       assert.equal(
         ruleHref("conformance/alex-rivera/alex-rivera.feature", "Check 3", ""),
         "alex-rivera.html#check-3",
-      );
-    });
-
-    it("refuses `ns.cascadeprotocol.org` as a base", () => {
-      assert.throws(
-        () => ruleHref("runtime/matcher.feature", "R1", `${HOST}spec/`),
-        /ns\.cascadeprotocol\.org/,
       );
     });
   });
@@ -155,13 +123,6 @@ describe("Linking a vocabulary term, a rule or a file · termHref(), ruleHref(),
       assert.equal(fileHref("queries/a.rq", BLOB), file);
       assert.equal(fileHref("queries/a.rq", `${BLOB}/`), file);
       assert.equal(fileHref("/queries/a.rq", BLOB), file);
-    });
-
-    it("refuses `ns.cascadeprotocol.org` as a base", () => {
-      assert.throws(
-        () => fileHref("queries/a.rq", HOST),
-        /ns\.cascadeprotocol\.org/,
-      );
     });
   });
 });

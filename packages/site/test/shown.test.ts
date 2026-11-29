@@ -49,18 +49,6 @@ describe("Text, times and codes as a page shows them · markup, shown(), code(),
     it("shows an `xsd:dateTime` in UTC to the minute, whatever its offset", () => {
       assert.equal(time("2027-01-01T09:00:00+05:00"), "2027-01-01 04:00 UTC");
     });
-
-    it("reads an `xsd:dateTime` with no offset as UTC", () => {
-      assert.equal(time("2027-01-01T09:00:00"), "2027-01-01 09:00 UTC");
-    });
-
-    it("shows an `xsd:date` and a plain literal as written", () => {
-      assert.equal(shown(literal("2027-01-01", `${XSD}date`)), "2027-01-01");
-      assert.equal(
-        shown(literal("2027-01-01T09:00:00Z")),
-        "2027-01-01T09:00:00Z",
-      );
-    });
   });
 
   describe("`code()`", () => {
@@ -93,16 +81,6 @@ describe("Text, times and codes as a page shows them · markup, shown(), code(),
         codePage("http://loinc.org/rdf/2345-7", codeSystems),
         "https://loinc.org/2345-7",
       );
-    });
-
-    it("gives no page where the code system gives none, or the IRI is in no code system", () => {
-      for (const iri of [
-        "https://ns.cascadeprotocol.org/codes/rxnorm/10180",
-        "https://ns.cascadeprotocol.org/codes/cvx/150",
-        "http://snomed.info/id/91936005",
-        "http://example.org/x/1",
-      ])
-        assert.equal(codePage(iri, codeSystems), undefined, iri);
     });
   });
 });

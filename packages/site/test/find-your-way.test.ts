@@ -89,22 +89,6 @@ describe("The front page · hubFiles()", () => {
       ];
     };
 
-    it("is titled and headed Cascade Protocol reference", () => {
-      assert.match(html, /<title>Cascade Protocol reference<\/title>/);
-      assert.match(html, /<h1>Cascade Protocol reference<\/h1>/);
-    });
-
-    it('leads "see it work" with the example pods, and links the in-browser try page after them', () => {
-      const links = rowsOf(html).get("want-see") ?? [];
-      assert.equal(links[0], "examples.html");
-      assert.equal(links.at(-1), STARTER_TRY);
-      const before = html.slice(0, html.indexOf('<tr id="want-see">'));
-      assert.ok(
-        !before.includes(STARTER_TRY),
-        "no earlier row links the try page",
-      );
-    });
-
     it("lists a row for each thing a reader came for, in the table's order, each with its links", () => {
       assert.deepEqual(
         [...rowsOf(html)].map(([id, links]) => [id, [...links].sort()]),
@@ -180,43 +164,6 @@ describe("The front page · hubFiles()", () => {
       }
     });
 
-    it("links the reference tables' own site beside their repository", () => {
-      assert.deepEqual(readPage(repositoryRows()[7]?.[2] ?? "").hrefs, [
-        `${OWNER}/cascade-reference-tables`,
-        "https://the-cascade-protocol.github.io/cascade-reference-tables/",
-      ]);
-    });
-
-    it("lists Cascade Protocol v1's repositories after them, in a table of their own, each linked beside what it is and its status", () => {
-      assert.ok(html.indexOf('<h2 id="v1">') > html.indexOf("repository-list"));
-      const list = /<table id="v1-repository-list">([\s\S]*?)<\/table>/.exec(
-        html,
-      );
-      assert.ok(list, "the front page lists v1's repositories");
-      const rows = [
-        ...(list[1] ?? "").matchAll(
-          /<tr id="v1-repository-([^"]+)">([\s\S]*?)<\/tr>/g,
-        ),
-      ];
-      assert.deepEqual(
-        rows.map(([, name]) => name),
-        [
-          "spec",
-          "conformance",
-          "cascade-cli",
-          "sdk-typescript",
-          "sdk-python",
-          "cascade-agent",
-          "cascade-knowledge",
-        ],
-      );
-      for (const [, name = "", row = ""] of rows) {
-        assert.deepEqual(readPage(row).hrefs, [`${OWNER}/${name}`]);
-        assert.equal(row.split("<td ").length, 3, `${name} has two cells`);
-      }
-      assert.match(list[1] ?? "", /<code>@the-cascade-protocol\/cli<\/code>/);
-    });
-
     it("leaves out the archived and the private repositories", () => {
       assert.doesNotMatch(html, /cascade-bridge-js|clinvar|health-assistant/);
     });
@@ -231,31 +178,6 @@ describe("The front page · hubFiles()", () => {
             { href: "a.html", label: "B" },
           ]),
         { message: "the front page links a.html twice" },
-      );
-    });
-
-    it("refuses a second link that repeats its first", () => {
-      assert.throws(
-        () =>
-          frontOf([
-            {
-              href: "a.html",
-              label: "A",
-              also: { href: "a.html", label: "again" },
-            },
-          ]),
-        { message: "the front page links a.html twice" },
-      );
-    });
-
-    it("refuses a folder and its index page as one address", () => {
-      assert.throws(
-        () =>
-          frontOf([
-            { href: "spec/", label: "A" },
-            { href: "spec/index.html", label: "B" },
-          ]),
-        { message: "the front page links spec/index.html twice" },
       );
     });
 

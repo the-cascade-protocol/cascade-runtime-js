@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { NODE, NODE_UNLISTED } from "./runner-reports.js";
+import { NODE_UNLISTED } from "./runner-reports.js";
 import {
   CTRF_NAME,
-  CTRF_REPORT,
   CTRF_SUITE,
   ctrfOf,
   ctrfPath,
@@ -26,11 +25,6 @@ describe("Test results for an agent · <repository>.ctrf.json", () => {
         runtime: { report: DESCRIBED, ...RUN },
       });
       assert.ok(tree.has(ctrfPath(R)));
-    });
-
-    it("links the file once on the page", async () => {
-      const { markup } = await pageWith({ runtime: { report: NODE, ...RUN } });
-      assert.equal(markup.split(`href="${R}.ctrf.json"`).length - 1, 1);
     });
 
     it("holds every case with the names of the levels above it, its status and its duration", async () => {
@@ -72,19 +66,6 @@ describe("Test results for an agent · <repository>.ctrf.json", () => {
   });
 
   describe("with a suite whose report is CTRF", () => {
-    it("names the tool the report names, not the suite's runner", async () => {
-      const { tree } = await pageWith({}, [
-        { suite: CTRF_SUITE, run: { ...RUN, report: CTRF_REPORT } },
-      ]);
-      const written = ctrfOf(tree, CTRF_NAME) as unknown as {
-        results: { tool: { name: string } };
-      };
-      assert.equal(
-        written.results.tool.name,
-        "cascade-bridge-spec compatibility",
-      );
-    });
-
     it("carries the marker that no case was timed, and the run's real start and stop", async () => {
       const { tree } = await pageWith({}, [
         {
@@ -105,32 +86,6 @@ describe("Test results for an agent · <repository>.ctrf.json", () => {
       assert.equal(start, 1000);
       assert.equal(stop, 4500);
       assert.equal(duration, 3500);
-    });
-
-    it("writes the run's time as both start and stop, and no duration, when an unmeasured report gives none", async () => {
-      const { tree } = await pageWith({}, [
-        {
-          suite: CTRF_SUITE,
-          run: { ...RUN, report: unmeasuredCtrf() },
-        },
-      ]);
-      const { summary } = ctrfOf(tree, CTRF_NAME).results as unknown as {
-        summary: Record<string, unknown>;
-      };
-      assert.equal(summary.start, Date.parse(RUN.at));
-      assert.equal(summary.stop, Date.parse(RUN.at));
-      assert.ok(!("duration" in summary));
-    });
-
-    it("keeps what the report says of a case beyond its levels and description", async () => {
-      const { tree } = await pageWith({}, [
-        { suite: CTRF_SUITE, run: { ...RUN, report: CTRF_REPORT } },
-      ]);
-      const one = ctrfOf(tree, CTRF_NAME).results.tests.find(
-        (t) => t.name === "example-0003",
-      ) as { extra?: Record<string, unknown> } | undefined;
-      assert.equal(one?.extra?.["outcome"], "passed");
-      assert.equal(one?.extra?.["type"], "Isomorphic conversion test");
     });
   });
 

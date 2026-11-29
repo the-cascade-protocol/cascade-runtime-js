@@ -74,7 +74,7 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       );
     });
 
-    it("turns the row of a package holding a failure red and says how many failed", () => {
+    it("turns the row of a package holding a failure red and says how many failed, and opens only that package", () => {
       assert.deepEqual(
         rows.map((row) => [row.failing, row.failed]),
         [
@@ -85,6 +85,14 @@ describe("Packages, capabilities and situations as a tree · testsSection, spec.
       );
       assert.match(rows[0]?.cases ?? "", /^2 .*1 failed/);
       assert.doesNotMatch(rows[1]?.cases ?? "", /failed/);
+      const open = (href: string) =>
+        partOf(markup, R).includes(
+          `id="${href}" data-failed="${rows.find((row) => row.href === href)?.failed}"><details open>`,
+        );
+      assert.deepEqual(
+        rows.map((row) => open(row.href)),
+        [true, false, false],
+      );
     });
 
     it("links each capability, in the order they are written, to its id on the page", () => {

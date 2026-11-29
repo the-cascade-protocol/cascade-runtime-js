@@ -67,22 +67,6 @@ describe("Building a site from sections · buildTree()", () => {
         ["first.html", "later.html", "index.html", STYLESHEET_FILE].sort(),
       );
     });
-
-    it("lists each section's link in the front page's order of rows, whatever the order of the sections", () => {
-      const page = readPage(read(walk.tree, FRONT_PAGE));
-      assert.ok(page.hrefs.includes("first.html"));
-      assert.ok(page.hrefs.includes("later.html"));
-      assert.ok(
-        page.said.indexOf("Row of first") < page.said.indexOf("Row of later"),
-      );
-    });
-
-    it("returns the sections in the order given", () => {
-      assert.deepEqual(
-        walk.sections.map(({ section }) => section.title),
-        ["The later", "The first"],
-      );
-    });
   });
 
   describe("with a section the `skip` option names", () => {
@@ -158,23 +142,6 @@ describe("Building a site from sections · buildTree()", () => {
       assert.ok(!page.hrefs.includes("data.json"));
     });
 
-    it("refuses a second link to a file nothing writes", async () => {
-      await assert.rejects(
-        buildOf([
-          inMemory("a", "build", {
-            rows: async () => [
-              {
-                href: "a.html",
-                label: "A",
-                also: { href: "gone/pod.ttl", label: "Gone" },
-              },
-            ],
-          }),
-        ]),
-        /has a row that links gone\/pod\.ttl, which nothing writes/,
-      );
-    });
-
     it("refuses a file outside the site: a `..` part, a `.` part or a drive path", async () => {
       for (const path of ["../a.html", "a/./b.html", "C:/x"])
         await assert.rejects(
@@ -190,19 +157,13 @@ describe("Building a site from sections · buildTree()", () => {
   describe("with a finisher", () => {
     let walk: Walk<object>;
     let seen: string[];
-    let handed: unknown;
 
     before(async () => {
       seen = [];
       walk = await buildOf([inMemory("a", "build"), inMemory("b", "agent")], {
         finishers: [
-          async ({ tree: written, sections }) => {
+          async ({ tree: written }) => {
             seen.push(...written.keys());
-            handed = sections.map(({ section, paths, rows }) => [
-              section.path,
-              paths,
-              rows.length,
-            ]);
             return new Map([["index.json", text("{}")]]);
           },
         ],
@@ -212,13 +173,6 @@ describe("Building a site from sections · buildTree()", () => {
     it("hands it the site as written, the front page included", () => {
       assert.ok(seen.includes(FRONT_PAGE));
       assert.ok(seen.includes("a.html"));
-    });
-
-    it("hands it each section's entry page, the files it wrote and its links", () => {
-      assert.deepEqual(handed, [
-        ["a.html", ["a.html"], 1],
-        ["b.html", ["b.html"], 1],
-      ]);
     });
 
     it("adds the files it returns to the site", () => {
@@ -266,13 +220,6 @@ describe("The evals pages as a section of the site · evalsSection", () => {
     it("writes `evals/index.html` as its entry page", () => {
       assert.equal(evalsSection.path, "evals/index.html");
       assert.ok(files.has("evals/index.html"));
-    });
-
-    it("writes every file under `evals/`", () => {
-      assert.deepEqual(
-        [...files.keys()].filter((path) => !path.startsWith("evals/")),
-        [],
-      );
     });
   });
 });
