@@ -26,8 +26,7 @@ const github =
   };
 
 /**
- * The `## Breaking` lines of each pull request, which the build notes of a release open with, and the check that a pull
- * request has them.
+ * The `## Breaking` lines of each pull request, which the build notes of a release open with.
  */
 describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequests(), breakingNotes(), breakingSince()", () => {
   describe("breakingOf(body)", () => {
@@ -53,6 +52,11 @@ describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequest
       assert.deepEqual(breakingOf(body("<!-- say which -->\nnone.\n")), {
         lines: [],
       });
+    });
+
+    it("returns no lines and no problem for a body with no section", () => {
+      for (const text of [null, "", "## Tests\nran\n", "<!-- ## Breaking\nNone -->"])
+        assert.deepEqual(breakingOf(text), { lines: [] }, String(text));
     });
 
     it("reads a body written with Windows line ends", () => {
@@ -114,12 +118,8 @@ describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequest
       });
     });
 
-    it("reports a problem, naming what is wrong, for each body the check must refuse", () => {
+    it("reports a problem, naming what is wrong, for each section it cannot read", () => {
       const refused: [string | null, RegExp][] = [
-        [null, /no `## Breaking` section/],
-        ["", /no `## Breaking` section/],
-        ["## Tests\nran\n", /no `## Breaking` section/],
-        ["<!-- ## Breaking\nNone -->", /no `## Breaking` section/],
         [body(""), /empty/],
         [body("<!-- old -> new, or None -->"), /empty/],
         [body("- \n  \n"), /empty/],
