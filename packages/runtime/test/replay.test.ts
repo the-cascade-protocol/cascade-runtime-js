@@ -6,18 +6,11 @@ import { localVocabulary } from "../src/node/runtime.js";
 import { featurePod } from "../src/node/story-pod.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { iri, literal, RDF, type Triple } from "../src/rdf.js";
-import {
-  PERFORMERS,
-  replay,
-  type Replayed,
-  savesBridgeOutput,
-} from "../src/replay.js";
+import { PERFORMERS, replay, type Replayed } from "../src/replay.js";
 import type { Step, Story } from "../src/story.js";
-import { notIsomorphic } from "../src/graphs.js";
-import { filed, layout, ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
+import { layout, ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
 
 const ADDRESS = "https://pod.example/";
-const PROV_USED = "http://www.w3.org/ns/prov#used";
 const SUBJECT = "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53";
 const text = (bytes: Uint8Array | undefined): string =>
   new TextDecoder().decode(bytes);
@@ -271,137 +264,47 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
   }
 
   /**
-   * A person's scripted input holds a `bridge/` folder with the saved output of every import step, or holds none and
-   * every import step is converted. A step the saved output lacks stops the replay: a kit that lost a folder is not
-   * taken for one that saves nothing.
+   * An import step reads the Bridge output its person saves in the step's own `bridge/<step>/` folder, and converts its
+   * download with the adapters where that folder holds nothing. Finn saves the output of three hand-made failure inputs
+   * that no Bridge produces, and of no other step.
    * @rule runtime/the-kit.feature Check 3
    */
-  describe("given a kit that saves its Bridge output but one step's folder is missing", () => {
-    it("stops at that step, without converting its download", async () => {
-      let asked = 0;
-      await assert.rejects(
-        featurePod(
-          without(await localVocabulary(ROOT), `${FINNS}${THE_PULL}/`),
-          ARRIVALS,
-          new MemoryFiles(ADDRESS),
-          {
-            example: A_PULL,
-            adapters: () => {
-              asked += 1;
-              return Promise.reject(new Error("the adapters were asked"));
-            },
-          },
-        ),
-        new RegExp(
-          `stopped at step ${THE_PULL}: .*saves no Bridge output`,
-          "s",
-        ),
-      );
-      assert.equal(asked, 0);
+  describe("given a person who saves the Bridge output of some import steps and not of the one replayed", () => {
+    let replayed: Replayed["steps"];
+
+    before(async () => {
+      ({ steps: replayed } = await featurePod(
+        without(await localVocabulary(ROOT), `${FINNS}${THE_PULL}/`),
+        ARRIVALS,
+        new MemoryFiles(ADDRESS),
+        { example: A_PULL },
+      ));
+    });
+
+    it("converts that step's download and writes what it holds", () => {
+      const pulled = replayed.find(({ step }) => step.name === THE_PULL);
+      assert.equal(pulled?.refused, undefined);
+      assert.ok((pulled?.wrote.length ?? 0) > 0, "the pull wrote files");
     });
   });
 
-  const THE_DOWNLOAD =
-    "a download's import writes its label, its start, its association and the document it kept";
-  for (const [kind, example] of [
-    ["a FHIR pull through the fhir-r4 adapter", A_PULL],
-    ["a C-CDA download through the ccda adapter, with findings", THE_DOWNLOAD],
-  ] as const) {
-    /**
-     * An import step converts its download with the adapters when its person's scripted input holds no `bridge/` folder.
-     * A rule example's person, who keeps saved output for good, is replayed both ways, the second with the saved output
-     * hidden. The saved side is given adapters that fail when asked, so it proves it read the saved output; the other
-     * side's proof that it converted is that its person holds no `bridge/` folder, which is what makes the replay convert.
-     * @rule runtime/the-kit.feature Check 3
-     */
-    describe(`given a person who saves no Bridge output, with ${kind}`, () => {
-      let saved: MemoryFiles;
-      let converted: MemoryFiles;
-      let steps: Replayed["steps"];
-      let hides: boolean;
-      let showed: boolean;
-
-      before(async () => {
-        const local = await localVocabulary(ROOT);
-        const hidden = without(local, FINNS);
-        showed = await savesBridgeOutput(local.files, FINN);
-        hides = !(await savesBridgeOutput(hidden.files, FINN));
-        saved = new MemoryFiles(ADDRESS);
-        converted = new MemoryFiles(ADDRESS);
-        await featurePod(local, ARRIVALS, saved, {
-          example,
+  describe("given a step whose own folder saves a hand-made graph", () => {
+    it("reads that graph, never asking the adapters", async () => {
+      const { steps } = await featurePod(
+        await localVocabulary(ROOT),
+        ARRIVALS,
+        new MemoryFiles(ADDRESS),
+        {
+          example:
+            "a Bridge graph holding a statement about nothing the pod files",
           adapters: () => Promise.reject(new Error("the adapters were asked")),
-        });
-        ({ steps } = await featurePod(hidden, ARRIVALS, converted, {
-          example,
-        }));
-      });
-
-      it("saves its output on the side that reads it and none on the side that converts", () => {
-        assert.ok(showed, "the person saves output on the side that reads it");
-        assert.ok(hides, "the folder is not hidden");
-      });
-
-      it("replays every step, as it does from the saved output", () => {
-        assert.deepEqual(
-          steps.filter(({ refused }) => refused !== undefined),
-          [],
-        );
-      });
-
-      it("files, the imports' own files and the snapshots' apart, the same statements as the saved output does", async () => {
-        // A snapshot names the import's file, whose name is random. The manifest's activity uses the last snapshot,
-        // also by a random name: that use is kept, with its object named alike on both sides, so a missing or an extra
-        // use still differs.
-        const snapshots =
-          /cascade#(fileAddedToSet|firstParentSnapshot|setHash)$/;
-        const USED = iri("urn:uuid:the-last-snapshot");
-        // The saved output returns no rows of what a document's adapter does not carry (only a conversion does), so each such
-        // row, with its target and selector, is left out of both sides.
-        const OA = "http://www.w3.org/ns/oa#";
-        const withoutNotCarried = (all: readonly Triple[]) => {
-          const key = (term: Triple[number]) =>
-            `${term.termType} ${term.value}`;
-          const reached = (from: Set<string>, predicate: string) =>
-            new Set(
-              all
-                .filter(([s, p]) => from.has(key(s)) && p.value === predicate)
-                .map(([, , o]) => key(o)),
-            );
-          const rows = new Set(
-            all
-              .filter(
-                ([, p, o]) =>
-                  p.value === `${OA}hasBody` &&
-                  o.value ===
-                    "https://ns.cascadeprotocol.org/cascade#SourcePlaceNotCarried",
-              )
-              .map(([s]) => key(s)),
-          );
-          const targets = reached(rows, `${OA}hasTarget`);
-          const selectors = reached(targets, `${OA}hasSelector`);
-          return all.filter(
-            ([s]) =>
-              ![rows, targets, selectors].some((left) => left.has(key(s))),
-          );
-        };
-        const statements = async (pod: MemoryFiles) =>
-          withoutNotCarried(await filed(pod))
-            .filter(([, p]) => !snapshots.test(p.value))
-            .map(([s, p, o]): Triple =>
-              s.termType === "BlankNode" &&
-              p.value === PROV_USED &&
-              o.value.startsWith("urn:uuid:")
-                ? [s, p, USED]
-                : [s, p, o],
-            );
-        const expected = await statements(saved);
-        assert.ok(expected.length > 0);
-        assert.equal(
-          notIsomorphic(expected, await statements(converted)),
-          undefined,
-        );
-      });
+        },
+      );
+      const stray = steps.find(({ step }) => step.name === "stray-statement");
+      assert.match(
+        stray?.refused ?? "",
+        /AllergyIntolerance-stray\.json's graph holds a statement about no record/,
+      );
     });
-  }
+  });
 });
