@@ -7,6 +7,7 @@ import {
   conversionBudget,
   isBridgeError,
   type LoadedAdapter,
+  type NotCarriedRow,
 } from "./bridge.js";
 import { Graph, parseGraph } from "./graph.js";
 import type { ExportDocument } from "./importer.js";
@@ -26,6 +27,7 @@ import {
 } from "./names.js";
 import type { StepWrites } from "./pod.js";
 import {
+  blank,
   type BlankNode,
   iri,
   type Literal,
@@ -97,6 +99,9 @@ const CONTRADICTED = `${CASCADE}contradictedEarlierRevision`;
 const CLOCK_BEHIND = `${CASCADE}ClockBehind`;
 const DAYS_BEHIND = `${CASCADE}writerClockBehindByAtLeastDays`;
 const THIS_FINDING = "urn:cascade:this-finding";
+const SOURCE_PLACE_NOT_CARRIED = `${CASCADE}SourcePlaceNotCarried`;
+const CONFORMS_TO = "http://purl.org/dc/terms/conformsTo";
+const RFC_6901 = "https://www.rfc-editor.org/rfc/rfc6901";
 const DAY = 86_400_000;
 
 /** One arrival of a record, as a revision would carry it (runtime/rules.md, N4). */
@@ -159,6 +164,47 @@ export function laterInUtc(later: string, earlier: string): boolean {
 export interface ChangeTimeDropped {
   readonly record: string;
   readonly changeTime: string;
+}
+
+/** A place of a document that its adapter does not carry, as `Imported.notCarried` lists it. */
+export interface NotCarried extends NotCarriedRow {
+  readonly document: string;
+}
+
+/**
+ * A document's rows of what its adapter does not carry (A10): each selects the first node at its place in the form an
+ * arrival's selector has (N4), a fragment of a JSON document or an XPath of an XML one.
+ */
+function notCarriedStatements(
+  document: NamedNode,
+  rows: readonly NotCarriedRow[],
+  json: boolean,
+): Triple[] {
+  return rows.flatMap(({ place, count, first }, at): Triple[] => {
+    const row = blank(`notCarried${at}`);
+    const target = blank(`notCarried${at}Target`);
+    const selector = blank(`notCarried${at}Selector`);
+    return [
+      [row, iri(TYPE), iri(`${OA}Annotation`)],
+      [row, iri(`${OA}hasBody`), iri(SOURCE_PLACE_NOT_CARRIED)],
+      [row, iri(`${OA}hasTarget`), target],
+      [row, iri(`${CASCADE}placeInSourceSchema`), literal(place)],
+      [
+        row,
+        iri(`${CASCADE}occurrenceCount`),
+        literal(String(count), `${XSD}integer`),
+      ],
+      [target, iri(`${OA}hasSource`), document],
+      [target, iri(HAS_SELECTOR), selector],
+      [
+        selector,
+        iri(TYPE),
+        iri(`${OA}${json ? "FragmentSelector" : "XPathSelector"}`),
+      ],
+      ...(json ? [[selector, iri(CONFORMS_TO), iri(RFC_6901)] as Triple] : []),
+      [selector, iri(`${RDF}value`), literal(first)],
+    ];
+  });
 }
 
 /** What a document says of how it was reached. */
@@ -1301,9 +1347,11 @@ export async function fileExport(
   readonly patients: string[];
   readonly filesOf: ReadonlyMap<string, readonly string[]>;
   readonly changeTimesDropped: readonly ChangeTimeDropped[];
+  readonly notCarried: readonly NotCarried[];
 }> {
   const { pod, writes, newStore, time } = context;
   const changeTimesDropped: ChangeTimeDropped[] = [];
+  const notCarried: NotCarried[] = [];
   const name = time.newId();
   const started = time.now();
   const { layout } = context;
@@ -1350,6 +1398,7 @@ export async function fileExport(
         const convert = () =>
           adapter.convert(document, {
             ...conversionBudget(budget, found.bytes.length),
+            notCarried: true,
             // Only a probed run asks the Bridge to time its stages; any other converts as it always did.
             ...(probed() && { profile: true }),
           });
@@ -1395,9 +1444,18 @@ export async function fileExport(
       CONTENT_WAVE,
       "storedDocument",
     );
+    const rows = conversion.notCarried ?? [];
+    notCarried.push(...rows.map((row) => ({ document: documentIri, ...row })));
     writes.add(
       layout.place(`${PROV}Entity`).path(documentIri),
-      ntriples(graph.closure(subject)),
+      ntriples([
+        ...graph.closure(subject),
+        ...notCarriedStatements(
+          subject,
+          rows,
+          found.mediaType.includes("json"),
+        ),
+      ]),
       CONTENT_WAVE,
     );
     kept.set(documentIri, importDescription(graph, subject, name, found.path));
@@ -1420,6 +1478,7 @@ export async function fileExport(
       patients: [],
       filesOf: new Map(),
       changeTimesDropped,
+      notCarried,
     };
   const filing = revisions;
   await timedAside("arrivals.revisions.write", () =>
@@ -1445,7 +1504,7 @@ export async function fileExport(
       ]),
     ],
   });
-  return { activity: name, patients, filesOf, changeTimesDropped };
+  return { activity: name, patients, filesOf, changeTimesDropped, notCarried };
 }
 
 /**

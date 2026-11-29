@@ -9,6 +9,7 @@ import {
   type Conversion,
   type ConvertOptions,
   type LoadedAdapter,
+  type NotCarriedRow,
 } from "../src/bridge.js";
 import { CorePod } from "../src/core-pod.js";
 import {
@@ -534,16 +535,29 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       },
     ];
 
-    /** The rows the document's own file keeps: each one's place, count, source and selector. */
-    async function keptRows(files: Files, document: string) {
-      const kept = await parseGraph(
-        (await files.read(
-          (await layout()).place(`${PROV}Entity`).path(document),
-        )) ?? new Uint8Array(),
-        files.iri,
-        newStore,
+    /**
+     * The import of the C-CDA document by an adapter that returns `notCarried`, and the rows the document's own file keeps:
+     * each one's place, count, source and selector.
+     */
+    async function imported(notCarried: readonly NotCarriedRow[]) {
+      const files = new MemoryFiles("https://pod.example/");
+      const document = await documentName(new TextEncoder().encode(CDA));
+      const done = await importWith(
+        counting(true, {
+          graph: new TextEncoder().encode(
+            `<${document}> a <${PROV}Entity> . _:import <${USED}> <${document}> .`,
+          ),
+          notCarried,
+        }),
+        files,
       );
-      return kept
+      assert.equal(done.refused, undefined);
+      const file = await files.read(
+        (await layout()).place(`${PROV}Entity`).path(document),
+      );
+      assert.ok(file, "the document's own file is written");
+      const kept = await parseGraph(file, files.iri, newStore);
+      const keptRows = kept
         .subjects(`${OA}hasBody`, iri(`${CASCADE}SourcePlaceNotCarried`))
         .map((row) => {
           const [target] = kept.objects(row, `${OA}hasTarget`);
@@ -557,21 +571,17 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
           };
         })
         .sort((a, b) => (a.place ?? "").localeCompare(b.place ?? ""));
+      return { document, done, kept: keptRows };
     }
 
     it("keeps each row in the document's own file, selecting the first node at its place, and returns them", async () => {
-      const files = new MemoryFiles("https://pod.example/");
-      const document = await documentName(new TextEncoder().encode(CDA));
-      const done = await importWith(
-        counting(true, { graph: new Uint8Array(), notCarried: rows }),
-        files,
-      );
+      const { document, done, kept } = await imported(rows);
       assert.deepEqual(
         done.notCarried,
         rows.map((row) => ({ document, ...row })),
       );
       assert.deepEqual(
-        await keptRows(files, document),
+        kept,
         rows
           .map(({ place, count, first }) => ({
             place,
@@ -585,19 +595,9 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
     });
 
     it("keeps none, and returns none, where the Bridge returned none", async () => {
-      const files = new MemoryFiles("https://pod.example/");
-      const done = await importWith(
-        counting(true, { graph: new Uint8Array(), notCarried: [] }),
-        files,
-      );
+      const { done, kept } = await imported([]);
       assert.equal(done.notCarried, undefined);
-      assert.deepEqual(
-        await keptRows(
-          files,
-          await documentName(new TextEncoder().encode(CDA)),
-        ),
-        [],
-      );
+      assert.deepEqual(kept, []);
     });
   });
 

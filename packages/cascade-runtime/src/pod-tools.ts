@@ -49,6 +49,8 @@ export type {
 
 /** The question whose rows name each entry's records and the documents they came from. */
 export const PROVENANCE_QUESTION = "entry/Where it came from";
+const NOT_CARRIED_QUESTION =
+  "pod/What each document holds that was not carried";
 
 /** The most characters one answer of the compact read holds as JSON: under the 30,000 a shell's output is cut at. */
 export const PAGE_CHARACTERS = 24_000;
@@ -152,7 +154,7 @@ export interface CompactAnswer {
 /** What the compact read is asked: its questions in order, where a page starts and the entries it is cut to. */
 export interface CompactInput {
   readonly questions: readonly string[];
-  /** The views it leaves out, each beside the view that holds every one of its entries. */
+  /** The views it leaves out, each with the reason. */
   readonly leftOut?: Readonly<Record<string, string>>;
   readonly offset?: number;
   readonly entries?: readonly string[];
@@ -195,14 +197,17 @@ export const QUESTIONS = [
   VARIANTS_QUESTION,
   "pod/My reports, notes and documents",
   "pod/The person this pod is about",
+  NOT_CARRIED_QUESTION,
   "entry/Where it came from",
   "entry/What it shows",
   "entry/What needs review",
 ];
-/** The views the compact read leaves out, each beside the view that holds every one of its entries with its status. */
+/** The views the compact read leaves out, each with the reason. */
 export const LEFT_OUT_OF_THE_COMPACT_READ: Readonly<Record<string, string>> = {
-  "pod/My active conditions": "pod/My condition history",
-  "pod/My active medications": HISTORY_QUESTION,
+  "pod/My active conditions": "every entry is in pod/My condition history",
+  "pod/My active medications": `every entry is in ${HISTORY_QUESTION}`,
+  [NOT_CARRIED_QUESTION]:
+    "its rows describe documents, not the person's records",
 };
 /** What the compact read holds, in order: the person's own records and who they are, then what needs review. */
 export const COMPACT_QUESTIONS: readonly string[] = QUESTIONS.filter(
@@ -610,7 +615,7 @@ export const TOOLS: readonly PodTool[] = (
     ),
     {
       name: "ask",
-      description: `A pod's records by the name of a question, as rows, each naming its entry and the records, documents and hospitals it came from: its allergies with their reactions and severity, conditions (active, or all with each ruled out or resolved one and when it ended), medications (active, or all with when each started and stopped) with each source's own status, lab results with their flags and reference ranges, immunizations, procedures, the text a source wrote for a lab result, procedure or medication, genetic variants, the person it is about with each source's date of birth, gender and death, where an entry came from, or which entries need review and why. With format compact and no question, the whole pod in one read, a page of at most ${PAGE_CHARACTERS} characters at a time: ${COMPACT_QUESTIONS.join(", ")}, each view's rows tab-separated with its count, each entry by a short handle that can be cited as its entry, each source by a short name its legend explains. It leaves out ${Object.keys(LEFT_OUT_OF_THE_COMPACT_READ).join(" and ")}, whose entries are all in the history beside them, and when each record arrived; ${PROVENANCE_QUESTION} with entries gives an entry's records and documents, and entry/What it shows with entries every field of an entry, each with its source, and for a dose or a reference bound the part it sits on, which a reply can cite by the field's name. A record the pod leaves out of every view (entered in error at its source, an allergy its source refutes, a record about no one known to be the person, or one a judgment sets aside) is in no question's answer.`,
+      description: `A pod's records by the name of a question, as rows, each naming its entry and the records, documents and hospitals it came from: its allergies with their reactions and severity, conditions (active, or all with each ruled out or resolved one and when it ended), medications (active, or all with when each started and stopped) with each source's own status, lab results with their flags and reference ranges, immunizations, procedures, the text a source wrote for a lab result, procedure or medication, genetic variants, the person it is about with each source's date of birth, gender and death, where an entry came from, which entries need review and why, or what each document held that its adapter does not carry (an empty answer means the pod keeps no such rows, because the documents were imported before they were counted or their adapter lists nothing, not that everything came across; a field it names is still in the kept document at the address it gives). With format compact and no question, the whole pod in one read, a page of at most ${PAGE_CHARACTERS} characters at a time: ${COMPACT_QUESTIONS.join(", ")}, each view's rows tab-separated with its count, each entry by a short handle that can be cited as its entry, each source by a short name its legend explains. It leaves out ${Object.keys(LEFT_OUT_OF_THE_COMPACT_READ).join(", ")}, the first two because their entries are all in the history beside them and the last because its rows describe documents, not the person's records, and when each record arrived; ${PROVENANCE_QUESTION} with entries gives an entry's records and documents, and entry/What it shows with entries every field of an entry, each with its source, and for a dose or a reference bound the part it sits on, which a reply can cite by the field's name. A record the pod leaves out of every view (entered in error at its source, an allergy its source refutes, a record about no one known to be the person, or one a judgment sets aside) is in no question's answer.`,
       inputSchema: {
         type: "object",
         properties: {

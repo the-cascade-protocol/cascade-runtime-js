@@ -425,10 +425,8 @@ export async function compactRead(
   const leftOut =
     input.leftOut === undefined || Object.keys(input.leftOut).length === 0
       ? undefined
-      : `Left out, as every entry of each is in another view: ${Object.entries(
-          input.leftOut,
-        )
-          .map(([subset, whole]) => `${subset} (in ${whole})`)
+      : `Left out: ${Object.entries(input.leftOut)
+          .map(([question, reason]) => `${question} (${reason})`)
           .join("; ")}.`;
   const page = {
     format: "compact" as const,

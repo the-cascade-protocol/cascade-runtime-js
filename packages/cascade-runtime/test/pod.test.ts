@@ -785,28 +785,6 @@ describe("Importing a health export · pod.import()", () => {
       assert.deepEqual(imported.unclaimedProfiles, [profile]);
     });
 
-    it("returns in `notCarried` what its documents held that their adapter does not carry, and the pod answers the same rows", async () => {
-      const lines = (
-        rows: readonly {
-          document: string;
-          place: string;
-          count: unknown;
-          first: string;
-        }[],
-      ) =>
-        rows
-          .map(
-            ({ document, place, count, first }) =>
-              `${document} ${place} ${String(count)} ${first}`,
-          )
-          .sort();
-      assert.ok((imported.notCarried ?? []).length > 0);
-      assert.deepEqual(
-        lines((await waiting.ask(NOT_CARRIED)).map(textRow) as never),
-        lines(imported.notCarried ?? []),
-      );
-    });
-
     it("shows none of the export's records in answers", () => {
       assert.deepEqual(shown, []);
     });
@@ -1795,6 +1773,59 @@ describe("Importing a health export · pod.import()", () => {
           /^the export holds , which is no path$/,
         ],
       ]);
+    });
+  });
+
+  describe("given an export whose allergy holds an `onsetString` that the adapter does not carry", () => {
+    it("returns it in `notCarried` with its place, count and address, and the pod answers the same row", async () => {
+      const held = await heldExport(exported("x-e2"), (bytes) => bytes);
+      const path = [...held.keys()].find((key) =>
+        key.endsWith("AllergyIntolerance-alg-codeine-1.json"),
+      )!;
+      const allergy = JSON.parse(
+        new TextDecoder().decode(held.get(path) as Uint8Array),
+      );
+      const changed = new Map(held).set(
+        path,
+        new TextEncoder().encode(
+          JSON.stringify({ ...allergy, onsetString: "as a child" }),
+        ),
+      );
+      const pod = await openPodWith(kept, join(pods, "not-carried"));
+      try {
+        const imported = await pod.import(changed, { match: false });
+        const [document] = (imported.notCarried ?? []).map(
+          (row) => row.document,
+        );
+        assert.ok(document);
+        assert.deepEqual(imported.notCarried, [
+          {
+            document,
+            place: "AllergyIntolerance/onsetString",
+            count: 1,
+            first: "/onsetString",
+          },
+        ]);
+        assert.deepEqual(
+          (await pod.ask(NOT_CARRIED))
+            .map(textRow)
+            .map((row) => [row.document, row.place, row.count, row.first]),
+          [[document, "AllergyIntolerance/onsetString", "1", "/onsetString"]],
+        );
+        assert.deepEqual(
+          (
+            await select(
+              pod,
+              `SELECT ?type ?conformsTo WHERE { GRAPH ?description {
+                ?row <${OA}hasBody> cascade:SourcePlaceNotCarried ; <${OA}hasTarget>/<${OA}hasSelector> ?selector .
+                ?selector a ?type ; <http://purl.org/dc/terms/conformsTo> ?conformsTo } }`,
+            )
+          ).map(({ type, conformsTo }) => [type, conformsTo]),
+          [[`${OA}FragmentSelector`, "https://www.rfc-editor.org/rfc/rfc6901"]],
+        );
+      } finally {
+        await pod.close();
+      }
     });
   });
 });
