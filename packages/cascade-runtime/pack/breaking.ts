@@ -4,15 +4,11 @@ export interface BreakingSection {
   readonly problem?: string;
 }
 
-const BOM = String.fromCharCode(0xfeff);
-const LINE_END = new RegExp(
-  `\\r\\n|[\\n\\r${String.fromCharCode(0x2028, 0x2029)}]`,
-);
 const HEADING = /^##[ \t]+Breaking[ \t]*$/;
 const ANY_HEADING = /^#{1,6}[ \t]/;
 const RULE = /^-{3,}$/;
 const DEPENDS_ON = /^Depends-On:/i;
-const ITEM = /^(?:[-*+]|\d+\.)[ \t]+/;
+const ITEM = /^[-*+][ \t]+/;
 const NONE = /^none\.?$/i;
 const ARROW = "->";
 
@@ -26,17 +22,13 @@ function isOldToNew(line: string): boolean {
 }
 
 /**
- * The `## Breaking` section of a pull request's body: one `old -> new` or `old -> removed` line for each rename or removal
- * a caller sees, or `None`. Comments are not read; a byte order mark is dropped, and a lone carriage return, U+2028 and
- * U+2029 end a line as `\n` does. The section ends at the next heading, a `---` rule or a `Depends-On:` line. An empty
- * section, a line that is not an arrow and `None` beside lines each come back with a `problem` saying so; a body with no
- * section, or `None` alone, is no lines and no problem.
+ * What a release reads of a pull request's body: its `## Breaking` section, one `old -> new` or `old -> removed` line for
+ * each rename or removal a caller sees, or `None`. Comments are not read. The section ends at the next heading, a `---`
+ * rule or a `Depends-On:` line. An empty section, a line that is not an arrow and `None` beside lines each come back
+ * with a `problem` saying so; a body with no section, or `None` alone, is no lines and no problem.
  */
 export function breakingOf(body: string | null | undefined): BreakingSection {
-  const rows = (body ?? "")
-    .replaceAll(BOM, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .split(LINE_END);
+  const rows = (body ?? "").replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/);
   const start = rows.findIndex((row) => HEADING.test(row));
   if (start === -1) return { lines: [] };
   const rest = rows.slice(start + 1);

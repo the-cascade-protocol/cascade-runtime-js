@@ -77,12 +77,6 @@ describe("Dependencies of the packed package · mergedDependencies(), undeclared
       assert.deepEqual(undeclared, ["@s/p", "addon", "lazy"]);
     });
 
-    it("ignores Node's built-in modules and relative imports", () => {
-      assert.equal(undeclared.length, 3);
-      for (const name of ["node:fs/promises", "path", "./x.js"])
-        assert.equal(undeclared.includes(name), false, name);
-    });
-
     it("returns none once every import is declared", async () => {
       assert.equal(undeclared.length, 3);
       assert.deepEqual(
