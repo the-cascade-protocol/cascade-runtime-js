@@ -4,6 +4,7 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { download } from "./download.js";
 import {
   type EngineParseOptions,
   type EngineQuad,
@@ -221,17 +222,20 @@ export async function fetchNativeOxigraph(
   file: string = nativeOxigraphFile(),
   hashes: Readonly<Record<string, string>> = OXIGRAPH_NATIVE_SHA256,
   get: (address: string) => Promise<Response> = fetch,
+  waits?: readonly number[],
 ): Promise<string> {
   const uncommitted = unlike(undefined, hashes, "the release");
   if (uncommitted) throw uncommitted;
   if (existsSync(file) && !unlike(readFileSync(file), hashes, file))
     return file;
   const address = `${RELEASES}/${OXIGRAPH_NATIVE_RELEASE}/${nativeAsset()}`;
-  const response = await get(address);
-  if (!response.ok)
-    throw new Error(
-      `${address} answered ${response.status}: no native Oxigraph build for ${process.platform}-${process.arch}`,
-    );
+  const response = await download(get, address, waits).catch((error: Error) => {
+    throw (error as { status?: number }).status === 404
+      ? new Error(
+          `${error.message}: no native Oxigraph build for ${process.platform}-${process.arch}`,
+        )
+      : error;
+  });
   const bytes = new Uint8Array(await response.arrayBuffer());
   const refused = unlike(bytes, hashes, address);
   if (refused) throw refused;

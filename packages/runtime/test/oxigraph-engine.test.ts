@@ -224,6 +224,39 @@ describe("Choosing and fetching Oxigraph's native or WebAssembly build · choose
     );
   });
 
+  it("uses a download that fails once with a server error and then succeeds, and fails a 404 at once", async () => {
+    const answers = [
+      new Response("", { status: 503, statusText: "Unavailable" }),
+      new Response("the build"),
+    ];
+    const flaky = { asked: 0 };
+    const file = join(folder, "flaky.node");
+    await fetchNativeOxigraph(
+      file,
+      committing("the build"),
+      async () => answers[flaky.asked++]!,
+      [0],
+    );
+    assert.equal(readFileSync(file, "utf8"), "the build");
+    assert.equal(flaky.asked, 2);
+
+    const missing = releasing("");
+    missing.get = async () => {
+      missing.asked += 1;
+      return new Response("", { status: 404, statusText: "Not Found" });
+    };
+    await assert.rejects(
+      fetchNativeOxigraph(
+        join(folder, "missing.node"),
+        committing("the build"),
+        missing.get,
+        [0, 0],
+      ),
+      /404.*no native Oxigraph build/,
+    );
+    assert.equal(missing.asked, 1);
+  });
+
   it("keeps a file whose sha256 is the committed one, and fetches it again only once it is not", async () => {
     const file = join(folder, "kept.node");
     const release = releasing("the build");
