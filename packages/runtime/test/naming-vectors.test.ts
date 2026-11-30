@@ -16,6 +16,7 @@ import {
   findingName,
   muhash3072,
   normalisedBaseUrl,
+  queryFingerprint,
   organizationName,
   recordFromCcdaName,
   recordFromCcdaWithoutIdName,
@@ -724,10 +725,18 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
         name: string;
         query: string;
         cleaned: string;
+        fingerprint?: string;
       }[];
       assert.ok(cases.length > 0, "no case");
-      for (const { name, query, cleaned } of cases)
+      for (const { name, query, cleaned, fingerprint: named } of cases) {
         assert.equal(cleanedQuery(query), cleaned, name);
+        if (named !== undefined)
+          assert.equal(
+            await queryFingerprint(new TextEncoder().encode(query)),
+            named,
+            name,
+          );
+      }
     });
   });
 });

@@ -43,11 +43,14 @@ const QUERY_TOKEN =
 /** A query's text with each run of white space and comments one space and none at either end; strings, IRIs and a
  * backslash with the character after it copied as they are (N5). */
 export function cleanedQuery(text: string): string {
-  return text
-    .replace(QUERY_TOKEN, (token, _long, _short, gap) =>
-      gap === undefined ? token : " ",
-    )
-    .replace(/^ | $/g, "");
+  const tokens = [...text.matchAll(QUERY_TOKEN)];
+  if (tokens.length > 0 && tokens[tokens.length - 1]![3] !== undefined) {
+    tokens.pop();
+  }
+  if (tokens.length > 0 && tokens[0]![3] !== undefined) tokens.shift();
+  return tokens
+    .map((token) => (token[3] === undefined ? token[0] : " "))
+    .join("");
 }
 
 /** A rule list row's cascade:queryHash: the name of its query's cleaned text (N5). */
