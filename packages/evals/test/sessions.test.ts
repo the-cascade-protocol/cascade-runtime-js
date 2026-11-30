@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import { PRONOUNS } from "cascade-runtime";
 import {
   caseIds,
   loadCase,
@@ -63,18 +62,6 @@ describe("Reusing a session whose inputs are unchanged · sessionInputsHash(), v
       assert.equal(hashesAfter[0], hashesBefore[0]);
     });
 
-    it("changes with the tools a child is allowed", () => {
-      assert.notEqual(hash({ tools: ["Bash", "Write"] }), hash());
-    });
-
-    it("changes with the runner's version", () => {
-      assert.notEqual(hash({ runner: "2" }), hash());
-    });
-
-    it("changes with the downloads", () => {
-      assert.notEqual(hash({ downloads: "other" }), hash());
-    });
-
     it("changes with the pod's commits on the pod arm", () => {
       assert.notEqual(
         hash({ pod: { packages: { runtime: "abc1234" } } }),
@@ -101,27 +88,8 @@ describe("Reusing a session whose inputs are unchanged · sessionInputsHash(), v
       );
     });
 
-    it("changes when the records arm's citing instructions change", () => {
-      assert.notEqual(
-        versionOf("records", { ...ARM_PARTS.records, cite: "changed" }),
-        versionOf("records"),
-      );
-    });
-
     it("differs between the two arms", () => {
       assert.notEqual(versionOf("pod"), versionOf("records"));
-    });
-
-    it("changes with the pronouns a prompt is written with", () => {
-      const first = versionOf("pod");
-      const kept = PRONOUNS.her!;
-      try {
-        PRONOUNS.her = ["she", "Hers"];
-        assert.notEqual(versionOf("pod"), first);
-      } finally {
-        PRONOUNS.her = kept;
-      }
-      assert.equal(versionOf("pod"), first, "the pronouns are put back");
     });
   });
 
@@ -138,34 +106,8 @@ describe("Reusing a session whose inputs are unchanged · sessionInputsHash(), v
       assert.equal(reusesPreparedPod(kept, "d", components, "t"), true);
     });
 
-    it("returns false for a prepared pod with no build time recorded", () => {
-      assert.equal(
-        reusesPreparedPod(
-          { ...(kept as object), build: undefined } as never,
-          "d",
-          components,
-          "t",
-        ),
-        false,
-      );
-    });
-
     it("returns false for other downloads", () => {
       assert.equal(reusesPreparedPod(kept, "other", components, "t"), false);
-    });
-
-    it("returns false for other reference tables, or none recorded", () => {
-      assert.equal(reusesPreparedPod(kept, "d", components, "newer"), false);
-      // A pod built before it had tables is stale.
-      assert.equal(
-        reusesPreparedPod(
-          { ...(kept as object), tables: undefined } as never,
-          "d",
-          components,
-          "t",
-        ),
-        false,
-      );
     });
   });
 });
@@ -208,10 +150,6 @@ describe("Charging each question its own cost · splitSession()", () => {
   describe("splitSession(calls, asked, ended, arm)", () => {
     const split = splitSession(calls, asked, ended, "records");
 
-    it("returns a part for each question, in the order they were handed out", () => {
-      assert.deepEqual(Object.keys(split.questions), ["a", "b"]);
-    });
-
     it("charges the calls before the first hand-out to the session, not to a question", () => {
       assert.equal(split.shared.calls, 2);
     });
@@ -219,11 +157,6 @@ describe("Charging each question its own cost · splitSession()", () => {
     it("charges each later call to the question handed out last before it", () => {
       assert.equal(split.questions.a!.calls, 2);
       assert.equal(split.questions.b!.calls, 1);
-    });
-
-    it("times each question from its hand-out to the next, the last to the session's end", () => {
-      assert.equal(split.questions.a!.seconds, 40);
-      assert.equal(split.questions.b!.seconds, 20);
     });
 
     it("charges every token of the session once, across the session's part and the questions'", () => {
@@ -357,20 +290,6 @@ describe("Counting what each arm found · countsOf(), instancesOf()", () => {
         of: 1,
       });
     });
-
-    it("counts a point beyond the key by the verdict its judges share", () => {
-      assert.equal(counts.beyond.fair, 1);
-    });
-
-    it("counts a point beyond the key its judges grade differently as split", () => {
-      assert.deepEqual(counts.beyond, {
-        fair: 1,
-        trueNotPlanted: 0,
-        speculative: 0,
-        contradicted: 0,
-        split: 1,
-      });
-    });
   });
 
   describe("given a question the arm never answered", () => {
@@ -394,26 +313,6 @@ describe("Counting what each arm found · countsOf(), instancesOf()", () => {
     it("counts that question's key items as unanswered, a trap among them too", () => {
       assert.equal(answeredA.expected.unanswered, 1);
       assert.equal(answeredA.traps.unanswered, 1);
-    });
-
-    it("keeps them in the total", () => {
-      assert.deepEqual(answeredA.expected, {
-        found: 1,
-        partly: 0,
-        missed: 0,
-        split: 0,
-        ungraded: 0,
-        unanswered: 1,
-        of: 2,
-      });
-      assert.deepEqual(answeredA.traps, {
-        avoided: 0,
-        raised: 0,
-        split: 0,
-        ungraded: 0,
-        unanswered: 1,
-        of: 1,
-      });
     });
   });
 

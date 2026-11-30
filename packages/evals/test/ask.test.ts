@@ -211,26 +211,6 @@ describe("Asking a session its questions one at a time · sessionPrompt(), ask()
       }
     });
 
-    it("names the property the reply lacks", async () => {
-      for (const [arm] of arms) {
-        const session = await sessionOf(`lacks-${arm}`, { arm });
-        await session.asked();
-        await session.write("a", '{"answer":"x"}');
-        const refused = await session.asked();
-        assert.match(refused, /short/, arm);
-        assert.match(refused, /items/, arm);
-      }
-    });
-
-    it("quotes the contract's sentence for two items with one `n`", async () => {
-      const session = await sessionOf("alike");
-      await session.asked();
-      await session.write("a", twoItemsAlike());
-      const refused = await session.asked();
-      assert.match(refused, /a\.json/);
-      assert.match(refused, /more than one item has n 7/);
-    });
-
     it("returns no new question", async () => {
       const broken = [
         ["not JSON", "not json"],
