@@ -302,7 +302,7 @@ jobs:
   # published for Linux, fetched and checked against its committed sha256, or, on a pull request that changes
   # native/oxigraph, built here from the pull request's source. On a pull request it runs once, here, through the start action, which
   # comments its table on the pull request, and the cases that assert on its report run against it. On a push to main,
-  # nightly and by hand it runs on each build and every example and check must have the same outcome on both; the start
+  # nightly and by hand it runs on each build and each must pass every example and check; the start
   # action then only checks the counterparts out, so this job posts no table and keeps no report beside the `tests and
   # conformance` job's. The suite on the native build is `tests (native)`, a job of its own, so that the two run side by
   # side and a pull request waits for the longer.
@@ -359,15 +359,14 @@ jobs:
       - id: start
         if: ${{ github.event_name == 'pull_request' }}
         uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main
-      - name: Every example and kit check has the same outcome on each build
+      - name: Each build passes every example and kit check
         if: ${{ github.event_name != 'pull_request' }}
         shell: bash
         run: |
           set -euo pipefail
-          CASCADE_OXIGRAPH=wasm npm run --silent conformance -- --report "$RUNNER_TEMP/wasm.nt"
+          CASCADE_OXIGRAPH=wasm npm run --silent conformance
           CASCADE_OXIGRAPH=native npm run --silent conformance -- --report "$RUNNER_TEMP/native.nt" 2> >(tee "$RUNNER_TEMP/native.log" >&2)
           grep -q "on Oxigraph's native build" "$RUNNER_TEMP/native.log"
-          node scripts/same-outcomes.mjs "$RUNNER_TEMP/wasm.nt" "$RUNNER_TEMP/native.nt"
       # The cases that assert on the report just written, the start step's on a pull request, instead of running the
       # command again. scripts/test.mjs skips them wherever no report is named, which is every job that runs the suite on a
       # pull request, a push or by hand, so this is where they run on each event: that one test file only, not every file

@@ -12,6 +12,10 @@ export function summary(assertions: readonly Assertion[]): string {
   return `${assertions.length} tests: ${count("passed")} passed, ${count("failed")} failed, ${count("inapplicable")} inapplicable`;
 }
 
+/** The conformance command's exit code: 0 when every check passed, 1 when any did not. */
+export const exitCodeOf = (assertions: readonly Assertion[]): number =>
+  assertions.every(({ outcome }) => outcome === "passed") ? 0 : 1;
+
 export const seconds = (milliseconds: number): string =>
   (milliseconds / 1000).toFixed(1);
 
