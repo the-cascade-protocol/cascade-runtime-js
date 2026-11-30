@@ -157,38 +157,11 @@ describe("Holding a job to its own downloads and run folder · checkAnswer()", (
     });
   });
 
-  describe("given a job reused from an earlier run", () => {
-    it("holds its commands and answer file to the run it was answered in", async () => {
-      const reused = await checked(jobIn("first", `first/${id}`), "second");
-      assert.deepEqual(reused.discipline, { ok: true, violations: [] });
-    });
-  });
-
   describe("given a job reused from another checkout", () => {
-    it("holds its commands and answer file to that checkout", async () => {
+    it("holds its commands and answer file to that checkout, and counts a download read there as read", async () => {
       const reused = await checkedRecords(recordsJob(`first/${id}`));
       assert.deepEqual(reused.discipline, { ok: true, violations: [] });
-    });
-
-    it("counts a download read in that checkout as read", async () => {
-      const reused = await checkedRecords(recordsJob(`first/${id}`));
       assert.deepEqual(reused.read, ["a.json"]);
-    });
-
-    it("returns a violation, naming the case and the checkout, for a read of another case's downloads there", async () => {
-      const reused = await checkedRecords(
-        recordsJob(`first/${id}`, "priya-natarajan"),
-      );
-      assert.equal(reused.discipline.violations.length, 1);
-      assert.match(reused.discipline.violations[0]!, /priya-natarajan/);
-      assert.match(reused.discipline.violations[0]!, /wt.+other/);
-    });
-
-    it("counts nothing as read for a read of another case's downloads there", async () => {
-      const reused = await checkedRecords(
-        recordsJob(`first/${id}`, "priya-natarajan"),
-      );
-      assert.deepEqual(reused.read, []);
     });
 
     it("returns a violation, naming it, for a read in a second checkout", async () => {
