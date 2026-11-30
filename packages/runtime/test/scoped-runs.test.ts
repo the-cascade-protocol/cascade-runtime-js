@@ -13,7 +13,7 @@ import {
   readEveryRecord,
   recordsInOneBlock,
 } from "../src/matcher.js";
-import { documentName } from "../src/names.js";
+import { queryFingerprint } from "../src/names.js";
 import { FolderFiles } from "../src/node/folder-files.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { readConfig } from "../src/node/runtime.js";
@@ -476,7 +476,7 @@ async function seriesAsRecordRun(): Promise<{
   cascade:appliesToClass cascade:AllergyOrIntolerance ;
   cascade:tableKind cascade:ProductIngredients ;
   cascade:queryPath "matcher/series-as-record.rq" ;
-  cascade:queryHash <${await documentName(query)}> .
+  cascade:queryHash <${await queryFingerprint(query)}> .
 `),
   );
   await tables.write(

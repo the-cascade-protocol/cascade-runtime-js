@@ -2,7 +2,7 @@ import { boundToPairs } from "./bound-records.js";
 import { QUERIES } from "./derive.js";
 import type { Files } from "./files.js";
 import { podCodes } from "./matcher.js";
-import { documentName } from "./names.js";
+import { queryFingerprint } from "./names.js";
 import { iri, written, type Triple } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
 import { CASCADE, Refusal } from "./step.js";
@@ -50,7 +50,7 @@ const HASHES = `${PREFIXES}SELECT DISTINCT ?rule ?hash WHERE {
 
 const comparisonsRead = new WeakMap<Files, Promise<Map<string, string>>>();
 
-/** The vocabulary's comparisons' texts, by the name of their bytes (M11). */
+/** The vocabulary's comparisons' texts, by their fingerprints (M11). */
 export function comparisons(vocabulary: Files): Promise<Map<string, string>> {
   let read = comparisonsRead.get(vocabulary);
   if (read === undefined) {
@@ -65,7 +65,7 @@ export function comparisons(vocabulary: Files): Promise<Map<string, string>> {
             ? []
             : [
                 [
-                  await documentName(bytes),
+                  await queryFingerprint(bytes),
                   new TextDecoder().decode(bytes),
                 ] as const,
               ];

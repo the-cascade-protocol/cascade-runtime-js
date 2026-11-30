@@ -36,6 +36,32 @@ export async function documentName(bytes: Uint8Array): Promise<string> {
   return NI + base64url(await sha256(bytes));
 }
 
+const QUERY_TOKEN =
+  // eslint-disable-next-line no-control-regex
+  /("""|''')(?:\\.|(?!\1).)*(?:\1|$)|(["'])(?:\\.|(?!\2).)*(?:\2|$)|<[^\x00-\x20<>"{}|^`\\]*>|\\.|((?:[ \t\r\n]|#[^\r\n]*)+)|./gs;
+
+/** A query's text with each run of white space and comments one space and none at either end; strings, IRIs and a
+ * backslash with the character after it copied as they are (N5). */
+export function cleanedQuery(text: string): string {
+  const tokens = [...text.matchAll(QUERY_TOKEN)];
+  if (tokens.length > 0 && tokens[tokens.length - 1]![3] !== undefined) {
+    tokens.pop();
+  }
+  if (tokens.length > 0 && tokens[0]![3] !== undefined) tokens.shift();
+  return tokens
+    .map((token) => (token[3] === undefined ? token[0] : " "))
+    .join("");
+}
+
+/** A rule list row's cascade:queryHash: the name of its query's cleaned text (N5). */
+export function queryFingerprint(bytes: Uint8Array): Promise<string> {
+  const text = new TextDecoder("utf-8", {
+    fatal: true,
+    ignoreBOM: true,
+  }).decode(bytes);
+  return documentName(new TextEncoder().encode(cleanedQuery(text)));
+}
+
 /** A C-CDA entry's key or members fingerprint, as the C-CDA adapter computes it: no order or repeat of the strings enters it. */
 export async function fingerprint(strings: Iterable<string>): Promise<string> {
   let sum = 0n;

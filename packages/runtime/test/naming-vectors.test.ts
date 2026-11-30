@@ -5,6 +5,7 @@ import {
   actDescriptionName,
   matcherJudgmentAssertionName,
   canonical,
+  cleanedQuery,
   earlierInUtc,
   fingerprint,
   matcherJudgmentName,
@@ -15,6 +16,7 @@ import {
   findingName,
   muhash3072,
   normalisedBaseUrl,
+  queryFingerprint,
   organizationName,
   recordFromCcdaName,
   recordFromCcdaWithoutIdName,
@@ -399,6 +401,7 @@ const filesOf = (files: readonly SetFile[]) =>
  * naming function by the rule's IRI.
  * @rule runtime/naming.feature N3
  * @rule runtime/naming.feature N4
+ * @rule runtime/naming.feature N5
  * @rule runtime/naming.feature N14
  */
 describe("Naming what a pod holds · versionName(), recordFromServerName(), normalisedBaseUrl(), snapshotName()", () => {
@@ -708,6 +711,32 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
         earlierInUtc("2026-09-01T12:00:00+02:00", "2026-09-01T10:00:00.1Z"),
         "an offset against Z",
       );
+    });
+  });
+
+  /** A rule list row's `cascade:queryHash` names its query's text cleaned of comments and spacing. */
+  describe("given the vocabulary's query fingerprint cases (`tests/vectors/query-fingerprint/cases.json`)", () => {
+    it("cleans each query to the text the case expects, with `cleanedQuery()`", async () => {
+      const bytes = await (
+        await vocabulary()
+      ).read("tests/vectors/query-fingerprint/cases.json");
+      assert.ok(bytes !== undefined, "the vocabulary holds the cases");
+      const cases = JSON.parse(new TextDecoder().decode(bytes)) as {
+        name: string;
+        query: string;
+        cleaned: string;
+        fingerprint?: string;
+      }[];
+      assert.ok(cases.length > 0, "no case");
+      for (const { name, query, cleaned, fingerprint: named } of cases) {
+        assert.equal(cleanedQuery(query), cleaned, name);
+        if (named !== undefined)
+          assert.equal(
+            await queryFingerprint(new TextEncoder().encode(query)),
+            named,
+            name,
+          );
+      }
     });
   });
 });
