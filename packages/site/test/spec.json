@@ -1,7 +1,0 @@
-{
-  "about": "The generator of Cascade's documentation site: the pages of a sample pod, the specification, the term reference, and the unit-test pages, of which this is one. Nothing installs it: it runs when the site is built, and this page is for whoever changes the site or sends it a test report.",
-  "build": [
-    "The evals pages as a section of the site · evalsSection",
-    "The suite list as checked in · test-suites.json"
-  ]
-}

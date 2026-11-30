@@ -9,7 +9,6 @@ import {
   specPages,
 } from "../spec.js";
 import type { PagesContext } from "./context.js";
-import { nameOf, TESTS_FOLDER } from "./tests.js";
 
 export const SPEC_FOLDER = "spec/";
 export const CONFORMANCE_FOLDER = "conformance/";
@@ -23,7 +22,7 @@ const RESULTS_FILE = "results.json";
 /** What the section reads of the context. */
 export type SpecContext = Pick<
   PagesContext,
-  "vocabulary" | "report" | "tests" | "chrome"
+  "vocabulary" | "report" | "chrome"
 >;
 
 const encoder = new TextEncoder();
@@ -91,10 +90,6 @@ export const specSection: Section<SpecContext> = {
     if (table !== undefined)
       files.set(`${CONFORMANCE_FOLDER}${TABLE_FILE}`, table);
 
-    const suites = (await ctx.tests()).map(({ suite }) => ({
-      title: suite.title,
-      folder: `${TESTS_FOLDER.slice(CONFORMANCE_FOLDER.length)}${nameOf(suite)}/`,
-    }));
     const spec = `../${SPEC_FOLDER}`;
     const listed = (kit: boolean) =>
       resultsTable(
@@ -127,15 +122,7 @@ ${listed(true)}
 <ul>
 ${earl === undefined ? "" : markup`<li><a href="${EARL_FILE}">${EARL_FILE}</a>: the EARL report the run wrote.</li>\n`}${table === undefined ? "" : markup`<li><a href="${TABLE_FILE}">${TABLE_FILE}</a>: its results as a table.</li>\n`}<li><a href="${RESULTS_FILE}">${RESULTS_FILE}</a>: the results by feature, for a tool.</li>
 </ul>
-${
-  suites.length === 0
-    ? ""
-    : markup`<h2 class="part">The unit tests</h2>
-<p class="prose">Each repository's newest run on <code>main</code>, case by case, a page for each:</p>
-<ul>
-${suites.map(({ title, folder }) => markup`<li><a href="${folder}index.html">${folder}</a>: ${title.replace(/^The /, "the ")}.</li>\n`)}</ul>
-`
-}<footer>
+<footer>
 <p class="about">Built at <time datetime="${at}">${at}</time> from:</p>
 <ul class="about">
 ${builtFrom.map(({ name, version, href }) => markup`<li><a href="${href}">${name} ${version}</a></li>\n`)}</ul>

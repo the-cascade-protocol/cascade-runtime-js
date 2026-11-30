@@ -1,4 +1,0 @@
-{
-  "about": "The importer for an Apple Health export: it finds the export's clinical record files and says where and when Apple Health received each. pod.look() and pod.import() call it; an app does not.",
-  "build": []
-}

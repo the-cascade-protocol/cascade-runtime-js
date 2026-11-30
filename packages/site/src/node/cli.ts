@@ -47,14 +47,8 @@ import {
   podOf,
   viewTitles,
 } from "../front-page.js";
-import type {
-  AdapterRead,
-  Conformance,
-  PagesContext,
-  SuiteRun,
-} from "../hub/context.js";
+import type { AdapterRead, Conformance, PagesContext } from "../hub/context.js";
 import type { Chrome } from "../html.js";
-import { nameOf, suitesOf } from "../hub/tests.js";
 import { EXPLORER_BUDGET, EXPLORER_FILE } from "../explorer.js";
 import { buildTree } from "../sections.js";
 import { Site, type SiteOptions } from "../site.js";
@@ -64,7 +58,6 @@ import { FINISHERS, SECTIONS } from "./hub/index.js";
 import { servePages } from "./serve.js";
 import { assertStagedCurrent } from "./staged.js";
 import { STARTER_REPOSITORY, startOf } from "./start.js";
-import { readTestRun } from "./test-runs.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const RUNTIME_CLI = join(
@@ -355,28 +348,6 @@ async function readConformance(
 const reportFileOf = (named: string | undefined): string =>
   absolute(named ?? join(ROOT, "build", "conformance", "earl.nt"));
 
-/** Each suite `packages/site/test-suites.json` lists, with its newest run on main from `<folder>/<repository's name>/`. */
-async function readTestReports(folder: string): Promise<SuiteRun[]> {
-  const suites = suitesOf(
-    JSON.parse(
-      await readFile(
-        join(ROOT, "packages", "site", "test-suites.json"),
-        "utf8",
-      ),
-    ),
-  );
-  return Promise.all(
-    suites.map(async (suite) => {
-      const name = nameOf(suite);
-      const run = await readTestRun(join(folder, name), name, log);
-      return run === undefined ? { suite } : { suite, run };
-    }),
-  );
-}
-
-const testsFolderOf = (named: string | undefined): string =>
-  absolute(named ?? join(ROOT, "build", "tests"));
-
 /**
  * Each adapter the runtime follows, a sibling checkout as it stands or else its default branch's head, fetched shallowly
  * into the build's cache. One that cannot be got is reported as not available and fails nothing, since the page it feeds is
@@ -428,7 +399,7 @@ async function explorerOf(
         adapterFolder: folder,
         vocabularyFolder,
         repository: adapter,
-        report: `../../conformance/tests/${repositoryName({ repository: adapter })}/`,
+        report: "../../conformance/",
         out,
       }),
       { maxBuffer: 1 << 26 },
@@ -481,7 +452,6 @@ const bridgeSpec = once(async () =>
 function pagesContext(
   vocabulary: LocalVocabulary,
   reportFile: string,
-  testsFolder: string,
   chrome: Chrome,
   explorers: boolean,
 ): PagesContext {
@@ -575,7 +545,6 @@ function pagesContext(
       at: clock.now(),
     })),
     report: once(() => readConformance(reportFile, vocabulary.resolved.iri)),
-    tests: once(() => readTestReports(testsFolder)),
     adapters,
     bridgeSpec: async () => {
       const { folder, iri, version } = await bridgeSpec();
@@ -606,10 +575,7 @@ function pagesContext(
  * once it is written. The one command that the pull request's docs site and the deploy both run. `--no-kits` leaves out
  * what is made of the kits, which is most of the time. `--no-explorers` leaves out the adapters' explorers, which need
  * Python 3.10 or later with rdflib; without it a build whose explorer cannot be made fails. `--out` names the folder to write instead of build/pages. `--report` names the conformance run's EARL report, with its
- * table.md beside it; the spec and conformance pages show every result as not run when there is none. `--tests` names the
- * folder of the unit test reports, a folder in it for each suite of `packages/site/test-suites.json` named as its
- * repository, each with `report`, `run.json` and perhaps `spec.json`; the page of a suite with none says it is not
- * available.
+ * table.md beside it; the spec and conformance pages show every result as not run when there is none.
  */
 async function buildPages(args: string[]): Promise<number> {
   const { values } = parseArgs({
@@ -619,7 +585,6 @@ async function buildPages(args: string[]): Promise<number> {
       "no-kits": { type: "boolean" },
       "no-explorers": { type: "boolean" },
       report: { type: "string" },
-      tests: { type: "string" },
       out: { type: "string" },
     },
   });
@@ -630,7 +595,6 @@ async function buildPages(args: string[]): Promise<number> {
     ctx: pagesContext(
       vocabulary,
       reportFileOf(values.report),
-      testsFolderOf(values.tests),
       chrome,
       values["no-explorers"] !== true,
     ),

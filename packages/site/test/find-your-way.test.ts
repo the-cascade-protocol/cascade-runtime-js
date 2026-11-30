@@ -19,18 +19,6 @@ async function frontPage(): Promise<string> {
         title: folder.toUpperCase(),
         site: new Map(),
       })),
-    tests: async () =>
-      ["cascade-runtime-js", "cascade-vocabulary"].map((name) => ({
-        suite: {
-          repository: `the-cascade-protocol/${name}`,
-          title: `The tests of ${name}`,
-          about: "a runner over it",
-          workflow: "check.yml",
-          artifact: "unit-tests",
-          report: "junit.xml",
-          runner: "node:test",
-        },
-      })),
     chrome: PLAIN,
   } as unknown as PagesContext;
   const { tree } = await buildTree({
@@ -103,15 +91,7 @@ describe("The front page · hubFiles()", () => {
             ],
           ],
           ["want-rules", ["spec/"]],
-          [
-            "want-conformance",
-            [
-              "conformance/",
-              "conformance/tests/cascade-runtime-js/",
-              "conformance/tests/cascade-vocabulary/",
-              "terms/bridge.html",
-            ],
-          ],
+          ["want-conformance", ["conformance/", "terms/bridge.html"]],
           ["want-adapters", ["adapters/"]],
           [
             "want-pods",

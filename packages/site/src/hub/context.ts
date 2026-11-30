@@ -20,51 +20,6 @@ export interface Conformance {
   readonly table?: Uint8Array;
 }
 
-/** One suite's newest run on main: its JUnit report, as the run wrote it, and which run it was. */
-export interface TestRun {
-  readonly report: string;
-  readonly commit: string;
-  /** When the run was made. */
-  readonly at: string;
-  /** The run's page. */
-  readonly url: string;
-  /** The `spec.json` the run's artifact held beside its report, as JSON. */
-  readonly spec?: unknown;
-}
-
-/**
- * One repository's tests as `packages/site/test-suites.json` lists them: where the deploy finds its newest report, and
- * what wrote it. The page of each is `conformance/tests/<repository's name>/`.
- */
-export interface Suite {
-  /** `owner/name` on GitHub. */
-  readonly repository: string;
-  readonly title: string;
-  readonly about: string;
-  /** The workflow file whose push and nightly runs on main upload the report. */
-  readonly workflow: string;
-  readonly artifact: string;
-  /** The report's file in the artifact. */
-  readonly report: string;
-  /**
-   * The repository's test folder, as its tests' paths begin (`host/test/`), when it is not `test/` or `tests/`. The
-   * runtime's own suite has none: its packages' `packages/<name>/test/` are read as packages.
-   */
-  readonly tests?: string;
-  /**
-   * The packages of the repository in the order a reader should meet them. A package with a failed case comes first,
-   * then these, then any other by name.
-   */
-  readonly packages?: readonly string[];
-  readonly runner: "node:test" | "pytest" | "vitest" | "nextest" | "ctrf";
-}
-
-/** A suite and its newest run; the run is absent when the build was given none, or when it could not be fetched. */
-export interface SuiteRun {
-  readonly suite: Suite;
-  readonly run?: TestRun;
-}
-
 /**
  * One adapter at the head of its default branch, or why there is none to read. The files are named by the adapter's tree
  * on GitHub at the commit, so a path under them is also that file's address there.
@@ -106,8 +61,6 @@ export interface PagesContext {
   vocabulary(): Promise<VocabularyRead>;
   /** The latest conformance run's report on main; empty when the build was given none, which shows every result as not run. */
   report(): Promise<Conformance>;
-  /** Each listed suite, with its newest run on main. */
-  tests(): Promise<readonly SuiteRun[]>;
   /** Each adapter the runtime follows, at the head of its default branch; one that could not be got is not fatal. */
   adapters(): Promise<readonly AdapterRead[]>;
   /** The Bridge's vocabulary and shapes, as cascade-bridge-spec holds them; rejects when it cannot be got, which fails the build, as an explorer's does. */

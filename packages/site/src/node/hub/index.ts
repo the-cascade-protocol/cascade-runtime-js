@@ -5,7 +5,6 @@ import { queriesSection } from "../../hub/queries.js";
 import { specSection } from "../../hub/spec.js";
 import { bridgeTermsSection } from "../../hub/bridge-terms.js";
 import { startSection } from "../../hub/start.js";
-import { testsSection } from "../../hub/tests.js";
 import { termsSection } from "../../hub/terms.js";
 import { trySection } from "../../hub/try.js";
 import type { Finisher, Section } from "../../sections.js";
@@ -25,7 +24,6 @@ export const SECTIONS: readonly Section<PagesContext>[] = [
   examplesSection,
   specSection,
   adaptersSection,
-  testsSection,
   evalsSection,
   trySection,
 ];

@@ -134,19 +134,6 @@ export async function hubWith(
       }),
       report: async () => ({ report, ...files }),
       chrome: PLAIN,
-      tests: async () => [
-        {
-          suite: {
-            repository: "the-cascade-protocol/cascade-runtime-js",
-            title: "The runtime's tests",
-            about: "npm test",
-            workflow: "check.yml",
-            artifact: "runtime-tests",
-            report: "junit.xml",
-            runner: "node:test" as const,
-          },
-        },
-      ],
     },
     front: (rows) => hubFiles(["Records"], rows, PLAIN),
     finishers,

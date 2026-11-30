@@ -1,4 +1,0 @@
-{
-  "about": "A loader that copies a pod into a GraphDB server, so that a developer can explore the pod's records with GraphDB's own tools. npm run graphdb -- <name> <GraphDB's base URL> runs it; no app needs it.",
-  "build": []
-}

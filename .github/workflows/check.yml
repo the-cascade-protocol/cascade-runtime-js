@@ -538,10 +538,6 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-shell
       - run: npx playwright install --only-shell chromium
         if: ${{ !cancelled() }}
-      # The tests page's script, run in a browser: expand and collapse all, failures only.
-      - name: Run the tests page's script
-        if: ${{ !cancelled() }}
-        run: npm run test:tests-page
       # The pod explorer's app, run in a browser: a node opens, the log's slider hides later files, a phone's width has no sideways scroll.
       - name: Run the pod explorer
         if: ${{ !cancelled() }}
@@ -979,10 +975,8 @@ jobs:
           path: ${{ runner.temp }}/conformance
           if-no-files-found: ignore
 
-  # The runtime's own tests on main, in a job the deploy does not wait for: `build-pages` shows the newest finished run's
-  # report, as it shows the vocabulary's. A timeout stops a hang. The log stays the spec reporter's; the JUnit file is the
-  # test page's, node's own with each case's line in its TypeScript source added, for the page to link to. The tests read the vocabulary beside this checkout, which the start action checks out and does not run. A
-  # failing case fails the job, and the report is still kept.
+  # The runtime's own tests on main, in a job the deploy does not wait for. A timeout stops a hang. The tests read the
+  # vocabulary beside this checkout, which the start action checks out and does not run.
   # Nightly this is the one run of the suite: `tests and conformance` leaves it out then, and `compatibility` waits for this job.
   runtime-tests:
     name: runtime tests
@@ -1029,38 +1023,22 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       # npm test transpiles its own sources, so it needs no build first.
       - name: The runtime's tests
-        shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          kept="$RUNNER_TEMP/runtime-tests"
-          mkdir -p "$kept"
-          printf '{"commit":"%s","at":"%s","url":"%s"}\n' "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$kept/run.json"
-          npm test -- --test-reporter=./scripts/junit-reporter.mjs --test-reporter-destination="$kept/junit.xml" \
-            --test-reporter=spec --test-reporter-destination=stdout
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: runtime-tests
-          path: ${{ runner.temp }}/runtime-tests
-          if-no-files-found: ignore
+        run: npm test -- --test-reporter=spec --test-reporter-destination=stdout
 
   # The vocabulary, the adapters and the Bridge are each read at the head of their default branch. On a push to main, and
   # nightly, so a merge in the vocabulary or an adapter reaches the pages the next night. It waits for the conformance
   # run's report and not for its verdict: a red run still deploys, with its failures on the pages, and a run that kept no
-  # report deploys with every result shown as not run. It does not wait for the runtime's tests (the page shows their newest
-  # finished run, at most one push behind), so the deploy waits no longer than the conformance job.
+  # report deploys with every result shown as not run. It does not wait for the runtime's tests, so the deploy waits no
+  # longer than the conformance job.
   build-pages:
     name: build-pages
     needs: [conformance, builds]
     if: ${{ !cancelled() && needs.builds.result == 'success' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    # `actions` lets the test reports' lookup list this repository's runs, which a private one would refuse by default.
     permissions:
       contents: read
-      actions: read
     env:
       CASCADE_ROWS_CACHE: ${{ github.workspace }}/.rows-cache
     steps:
@@ -1099,62 +1077,8 @@ jobs:
         with:
           name: conformance
           path: build/conformance
-      # Each repository's unit test page shows the newest run of its suite on main, case by case: for each suite of
-      # packages/site/test-suites.json, the newest push or nightly run of its workflow that still holds the report's
-      # artifact (a cancelled or unfinished run does not), so a page is at most one push behind and the deploy never waits
-      # for a suite. Where the job's token may not download it, or the repository uploads none yet, its page says "not
-      # available" and the deploy goes on.
-      - name: The test reports
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -uo pipefail
-          # fetch <repository> <workflow> <artifact> <the report's file in the artifact> <folder>
-          fetch() {
-            local repository=$1 workflow=$2 artifact=$3 file=$4 kept=$5 runs held id sha at url try="$5/.try"
-            mkdir -p "$kept"
-            if ! runs=$(gh run list -R "$repository" -w "$workflow" -b main --limit 20 \
-              --json databaseId,event,headSha,createdAt,url \
-              --jq '.[] | select(.event == "push" or .event == "schedule") | [.databaseId, .headSha, .createdAt, .url] | @tsv'); then
-              echo "::warning::cannot list the $workflow runs of $repository, so its test report is not available"
-              return 0
-            fi
-            # The runs that still hold an artifact of that name, so a repository that uploads none costs one call, not a
-            # download for each of its runs.
-            if ! held=$(gh api --paginate "repos/$repository/actions/artifacts?name=$artifact&per_page=100" \
-              --jq '.artifacts[] | select(.expired | not) | .workflow_run.id'); then
-              echo "::warning::cannot list the $artifact artifacts of $repository, so its test report is not available"
-              return 0
-            fi
-            while IFS=$'\t' read -r id sha at url; do
-              [ -n "$id" ] || continue
-              grep -qx "$id" <<< "$held" || continue
-              # A fresh folder per candidate: gh does not overwrite and exits 0 on "The file exists", so a half-kept artifact
-              # (run.json without the report) would poison every older candidate. The report being there is the success.
-              rm -rf "$try"
-              mkdir -p "$try"
-              gh run download "$id" -R "$repository" -n "$artifact" -D "$try" </dev/null >/dev/null 2>&1 || true
-              if [ -f "$try/$file" ]; then
-                [ "$file" = report ] || mv "$try/$file" "$try/report"
-                [ -f "$try/run.json" ] || printf '{"commit":"%s","at":"%s","url":"%s"}\n' "$sha" "$at" "$url" > "$try/run.json"
-                mv "$try"/* "$kept"/
-                rm -rf "$try"
-                echo "the test report of $repository is of run $id ($url)"
-                return 0
-              fi
-            done <<< "$runs"
-            rm -rf "$try"
-            echo "::warning::none of the newest runs of $repository holds a $artifact artifact this job can download, so its test report is not available"
-          }
-          mapfile -t suites < <(jq -r '.[] | [.repository, .workflow, .artifact, .report] | @tsv' packages/site/test-suites.json)
-          for suite in "${suites[@]}"; do
-            IFS=$'\t' read -r repository workflow artifact file <<< "$suite"
-            fetch "$repository" "$workflow" "$artifact" "$file" "build/tests/${repository#*/}"
-          done
       - name: Build the Pages tree
-        run: npm run build:pages -- --report build/conformance/earl.ttl --tests build/tests --website "${WEBSITE_URL:?WEBSITE_URL is empty, so the hub would link no website}" --hub "${HUB_URL:?HUB_URL is empty, so the hub would link no page of itself}" --built "$(git log -1 --format=%cs)"
+        run: npm run build:pages -- --report build/conformance/earl.ttl --website "${WEBSITE_URL:?WEBSITE_URL is empty, so the hub would link no website}" --hub "${HUB_URL:?HUB_URL is empty, so the hub would link no page of itself}" --built "$(git log -1 --format=%cs)"
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # llms.txt links absolutely under the address the deploy serves; the pull request's artifact leaves it unset.

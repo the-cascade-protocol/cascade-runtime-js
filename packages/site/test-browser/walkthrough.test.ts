@@ -66,7 +66,7 @@ function fixture(
 
 const TREE = process.env["WALK_TREE"];
 const LIVE = process.env["PAGES_URL"];
-const RETITLED = "The runtime's tests · Cascade unit test reports";
+const RETITLED = "Cascade runtime conformance results";
 
 /**
  * A newcomer starts at the front page or at a repository's README. `walk()` clicks every link of every row of the front

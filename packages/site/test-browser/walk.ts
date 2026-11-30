@@ -56,13 +56,7 @@ export const ROWS: ReadonlyMap<string, readonly Target[]> = new Map([
   ],
   [
     "want-conformance",
-    [
-      { href: "conformance/", title: "Cascade runtime conformance results" },
-      {
-        href: "conformance/tests/cascade-runtime-js/",
-        title: "The runtime's tests · Cascade unit test reports",
-      },
-    ],
+    [{ href: "conformance/", title: "Cascade runtime conformance results" }],
   ],
   [
     "want-adapters",

@@ -157,7 +157,7 @@ interface Pulled {
 /**
  * The launcher is a public test hospital whose records anyone may change, so these checks hold `connect` and `pull` to
  * the protocol and to the shape of what comes back, never to particular records. They need the network, run nightly as
- * `npm run test:launcher`, and are not on the tests page.
+ * `npm run test:launcher`, and are not part of `npm test`.
  */
 describe("Pulling from a hospital this project did not write · connect(), pull()", () => {
   describe("given a patient of the launcher, signed in with no sign-in page", () => {
