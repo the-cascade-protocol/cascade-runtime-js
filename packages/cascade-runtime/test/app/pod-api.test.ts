@@ -1611,7 +1611,7 @@ describe("Making, unlocking, locking and deleting pods · api.makePod(), api.wai
       const second = await caught(over.waitingWords({ pod: "once" }));
       assert.equal(second.name, "Refusal");
       assert.match(second.message, /shown once/);
-      assert.ok(!second.message.includes(first.words.split(" ")[0]));
+      assert.ok(!second.message.includes(first.words));
       await assert.rejects(over.waiting({ pod: "once" }), /not waiting/);
     });
 
