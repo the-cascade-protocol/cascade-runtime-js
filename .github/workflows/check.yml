@@ -1004,6 +1004,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # Named by attempt: a re-run that builds again uploads beside the first attempt's artifact, and `pages` deploys the
+    # name this job last wrote, which a re-run of only the failed jobs keeps from the attempt that built it.
+    outputs:
+      artifact: pages-${{ github.run_attempt }}
     env:
       CASCADE_ROWS_CACHE: ${{ github.workspace }}/.rows-cache
     steps:
@@ -1105,6 +1109,7 @@ jobs:
           fi
       - uses: actions/upload-pages-artifact@v5
         with:
+          name: pages-${{ github.run_attempt }}
           path: build/pages
 
   pages:
@@ -1141,6 +1146,8 @@ jobs:
       - id: deployment
         if: ${{ steps.tip.outputs.latest == 'true' }}
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build-pages.outputs.artifact }}
 
   # The deployed site, as a person reaches it, once its deploy is served.
   live:

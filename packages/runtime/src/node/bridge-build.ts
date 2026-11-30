@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve as absolute } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { download } from "./download.js";
 import { git } from "./git.js";
 
 /** The tag of the release cascade-bridge-rs publishes for every commit of its main and every head of a pull request from itself. */
@@ -403,19 +404,17 @@ async function got(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Response> {
   const token = tokenOf(env);
-  const response = await fetch(url, {
-    headers: {
-      "user-agent": "cascade-runtime-js",
-      ...(json ? { accept: "application/vnd.github+json" } : {}),
-      ...(json && token ? { authorization: `Bearer ${token}` } : {}),
-    },
-  });
-  if (!response.ok)
-    throw Object.assign(
-      new Error(`${url} answered ${response.status} ${response.statusText}`),
-      { status: response.status },
-    );
-  return response;
+  return download(
+    (address) =>
+      fetch(address, {
+        headers: {
+          "user-agent": "cascade-runtime-js",
+          ...(json ? { accept: "application/vnd.github+json" } : {}),
+          ...(json && token ? { authorization: `Bearer ${token}` } : {}),
+        },
+      }),
+    url,
+  );
 }
 
 const notFound = (error: unknown): boolean =>

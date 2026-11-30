@@ -825,7 +825,7 @@ describe("The Bridge build a release publishes · releasedBuild()", () => {
     it("finds the package through the API when the run has a token", async () => {
       process.env.GITHUB_TOKEN = "token";
       await download({
-        ...refused(429),
+        ...refused(403),
         [`${api}/build-${commit}`]: () =>
           Response.json({
             assets: [
@@ -847,9 +847,9 @@ describe("The Bridge build a release publishes · releasedBuild()", () => {
       await assert.rejects(
         download({
           [`${base}/cascade-bridge.tgz`]: () =>
-            new Response("", { status: 503, statusText: "Unavailable" }),
+            new Response("", { status: 400, statusText: "Bad Request" }),
         }),
-        /503/,
+        /400/,
       );
       assert.deepEqual(asked, [`${base}/cascade-bridge.tgz`]);
     });
