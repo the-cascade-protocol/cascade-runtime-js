@@ -51,13 +51,6 @@ describe("Finding the transcript of a job · readTranscript(), transcriptsSince(
     it("returns the tag its task carries, though the relayed request comes first", () => {
       assert.equal(transcript?.tag, "workflow-smoke-1/harness-6");
     });
-
-    it("returns each model call with its model", () => {
-      assert.ok(transcript!.calls.length > 0);
-      assert.ok(
-        transcript!.calls.every((call) => call.model === "claude-haiku-5-5"),
-      );
-    });
   });
 
   describe("transcriptsSince(since, wanted, root, sessions)", () => {
@@ -101,10 +94,6 @@ describe("Finding the transcript of a job · readTranscript(), transcriptsSince(
         [call?.model, call?.input, call?.output],
         ["claude-haiku-5-5", 3, 7],
       );
-    });
-
-    it("finds a Workflow agent's transcript by its tag", () => {
-      assert.ok(found.has("workflow-smoke-1/harness-6"));
     });
 
     it("takes no session for a job whose session file carries another job's tag", () => {

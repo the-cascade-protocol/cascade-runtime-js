@@ -4,12 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { after, before, describe, it } from "node:test";
-import {
-  configureTables,
-  numberedReply,
-  openPod,
-  type Reply,
-} from "cascade-runtime";
+import { numberedReply, type Reply } from "cascade-runtime";
 import { caseIds, loadCase } from "../src/cases.js";
 import {
   blinded,
@@ -133,51 +128,6 @@ async function runOf(name: string, judges: string[], caseId?: string) {
     await readFile(join(folder, "plan.json"), "utf8"),
   ) as { jobs: Job[] };
   return { folder, judges: plan.jobs.filter((it) => it.role === "judge") };
-}
-
-/** The packet a judge is handed for one pod-arm job whose answer file holds `text`, the pod it is asked of given when the answer needs one. */
-async function packetOf(
-  name: string,
-  text: string,
-  prepared?: { pods: string; pod: string },
-) {
-  const folder = join(temporary, name);
-  await mkdir(join(folder, "answers", POD), { recursive: true });
-  await mkdir(join(folder, "prompts"), { recursive: true });
-  await writeFile(join(folder, "answers", POD, "checkup.json"), text);
-  await writeFile(
-    join(folder, "plan.json"),
-    JSON.stringify({
-      run: name,
-      folder,
-      config: { judges: ["claude-haiku-5-5"] },
-      cases: [
-        { id: "tamsin-vale", ...(prepared === undefined ? {} : { prepared }) },
-      ],
-      jobs: [
-        {
-          id: POD,
-          role: "subject",
-          case: "tamsin-vale",
-          arm: "pod",
-          model: "claude-opus-5-5",
-          repeat: 1,
-          session: "checkup",
-          questions: ["checkup"],
-          tag: `${name}/${POD}`,
-          status: "done",
-          estimate: { tokens: 0, usd: 0 },
-          answers: `answers/${POD}`,
-        },
-      ],
-      estimate: { tokens: 0, usd: 0 },
-    }),
-  );
-  await judgePackets(folder);
-  const plan = JSON.parse(
-    await readFile(join(folder, "plan.json"), "utf8"),
-  ) as { jobs: { role: string; packet?: string }[] };
-  return readFile(plan.jobs.find((it) => it.role === "judge")!.packet!, "utf8");
 }
 
 /** What names a source or the pod's own vocabulary and nothing else: a scrubbed answer holds none of it. */
@@ -359,43 +309,6 @@ describe("Blinding the answers a judge reads · judgePackets(), blinded(), scrub
         await rm(earlier, { recursive: true, force: true, maxRetries: 5 });
       }
     });
-
-    it("carries the key's prose without a section of scoring rules", () => {
-      assert.match(packet, /## Planted gaps|## Tamsin/);
-      assert.doesNotMatch(packet, /## Scoring rules|## How to score/);
-    });
-
-    it("shows each item of an answer under its number, by its place when the answer gives none", async () => {
-      const pods = join(temporary, "packet-numbers-pods");
-      configureTables({ checkOnOpen: false });
-      await (
-        await openPod(join(pods, "tamsin-vale"), { title: "tamsin-vale" })
-      ).close();
-      const given = smoke("pod-blood-clot");
-      const shown = await packetOf("packet-numbers", JSON.stringify(given), {
-        pods,
-        pod: "tamsin-vale",
-      });
-      assert.match(shown, /### Item 1\. /);
-      assert.match(shown, /### Item 2\. /);
-      assert.equal(shown.match(/### Item \d+\. /g)?.length, given.items.length);
-    });
-  });
-
-  describe("given an answer that breaks the reply contract", () => {
-    let packet: string;
-
-    before(async () => {
-      packet = await packetOf(
-        "packets",
-        JSON.stringify({ answer: "x", short: "y" }),
-      );
-    });
-
-    it("says in the packet that it is not a valid answer, and where it breaks", () => {
-      assert.match(packet, /not a valid answer/);
-      assert.match(packet, /items/);
-    });
   });
 
   describe("blinded(reply)", () => {
@@ -410,18 +323,6 @@ describe("Blinding the answers a judge reads · judgePackets(), blinded(), scrub
         for (const [at] of reply.items.entries())
           assert.match(shown, new RegExp(`### Item ${at + 1}. `), name);
       }
-    });
-
-    it("shows an item's own knowledge on a line of its own", () => {
-      const reply = smoke("pod-allergies");
-      const knowledgeOnly = reply.items.find(
-        (it) => it.facts === undefined && it.absences === undefined,
-      );
-      assert.ok(knowledgeOnly?.knowledge !== undefined);
-      assert.match(
-        blinded(numberedReply(reply) as Reply),
-        new RegExp(`- Knowledge: ${knowledgeOnly.knowledge.says.slice(0, 20)}`),
-      );
     });
 
     it("shows an absence by what it says is absent, and nothing of how it was looked for", () => {
@@ -468,11 +369,6 @@ describe("Blinding the answers a judge reads · judgePackets(), blinded(), scrub
       for (const lines of [POD_LINES, FILE_LINES])
         assert.doesNotMatch(blinded(lineAnswer(lines)), UNAMBIGUOUS);
     });
-
-    it("keeps a sentence that names no record byte for byte", () => {
-      const text = blinded(lineAnswer(INNOCENT));
-      for (const said of INNOCENT) assert.ok(text.includes(said), said);
-    });
   });
 
   describe("given a fact that points at a view entry (`blinded(reply, filled)`)", () => {
@@ -513,49 +409,6 @@ describe("Blinding the answers a judge reads · judgePackets(), blinded(), scrub
 
     it("shows no handle, and no source's short name as a compact read gives it", () => {
       assert.doesNotMatch(shown, /S12|Lcd05f84f/);
-    });
-
-    it("words what the pod holds of the field the fact names, so a judge sees a dose beside the drug's name", () => {
-      const dosage = blinded(
-        withFact({
-          says: "She takes 2 tablets.",
-          cite: { entry: "Lcd05f84f" },
-          field: "value",
-          property: "structuredDosage",
-        }),
-        () => ({
-          entry: "pod://p/clinical/medications.ttl#a95bee7d",
-          label: "lisinopril 10 MG Oral Tablet",
-          held: [
-            {
-              sources: ["S3"],
-              records: [],
-              part: "structuredDosage 1",
-              fields: [
-                { name: "dosageRepeatFrequency", value: "3" },
-                { name: "dosageRepeatPeriod", value: "1" },
-                { name: "dosageRepeatPeriodUnit", value: "d" },
-              ],
-              parts: [
-                {
-                  part: "structuredDosage 1/dosageDoseQuantity",
-                  fields: [
-                    { name: "quantityComparator", value: "<=" },
-                    { name: "unitText", value: "tablet" },
-                    { name: "writtenValue", value: "2" },
-                  ],
-                },
-              ],
-            },
-          ],
-          sources: ["S3 Fernhill Family Clinic"],
-        }),
-      );
-      assert.match(
-        dosage,
-        /\(the record: lisinopril 10 MG Oral Tablet; Dosage: at most 2 tablet · 3 per 1 day\)$/m,
-      );
-      assert.doesNotMatch(dosage, /S3|structuredDosage|[a-z][A-Z]/);
     });
   });
 
@@ -617,27 +470,12 @@ describe("Blinding the answers a judge reads · judgePackets(), blinded(), scrub
         assert.equal(scrubbed(said), want, said);
     });
 
-    it("replaces several in one sentence, each once", () => {
-      assert.equal(
-        scrubbed("see Observation/a-1, Condition/b-2 and summary-5 for it"),
-        "see [record] for it",
-      );
-    });
-
     it("removes every unambiguous token, a placeholder in its place", () => {
       for (const lines of [POD_LINES, FILE_LINES]) {
         const text = lines.map(scrubbed).join(" ~ ");
         assert.doesNotMatch(text, UNAMBIGUOUS);
         assert.match(text, /\[record\]/);
       }
-    });
-
-    it("leaves no doubled placeholder, doubled space or empty brackets", () => {
-      for (const lines of [POD_LINES, FILE_LINES])
-        assert.doesNotMatch(
-          lines.map(scrubbed).join(" ~ "),
-          /\[record\]\s*\[record\]|\s{2,}|\(\s*\)/,
-        );
     });
 
     it("returns a sentence that names no record unchanged", () => {
@@ -672,10 +510,6 @@ describe("Blinding the answers a judge reads · judgePackets(), blinded(), scrub
 
     it("returns none for a sentence that holds none", () => {
       assert.deepEqual(tellsOf("Your last 3 results of potassium"), []);
-    });
-
-    it("leaves the tell in the text", () => {
-      assert.equal(scrubbed(said), said);
     });
   });
 

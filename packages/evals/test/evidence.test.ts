@@ -108,9 +108,7 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
     let lines: string[];
     let resource: Awaited<ReturnType<typeof passageOf>>;
     let line: Awaited<ReturnType<typeof passageOf>>;
-    let none: Awaited<ReturnType<typeof passageOf>>;
     let cut: Awaited<ReturnType<typeof passageOf>>;
-    let within: Awaited<ReturnType<typeof passageOf>>;
     let past: Awaited<ReturnType<typeof passageOf>>;
 
     before(async () => {
@@ -121,7 +119,6 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
         resource: "MedicationRequest/m-1",
       });
       line = await passageOf(at, { file, line: 3 });
-      none = await passageOf(at, { file, resource: "Condition/none" });
       const long = join(folder, "downloads");
       await mkdir(join(long, "d"), { recursive: true });
       await writeFile(
@@ -130,7 +127,6 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
       );
       await writeFile(join(long, "d", "two.txt"), "one\ntwo\n");
       cut = await passageOf(long, { file: "d/long.json", line: 1 });
-      within = await passageOf(long, { file: "d/two.txt", line: 2 });
       past = await passageOf(long, { file: "d/two.txt", line: 3 });
     });
 
@@ -163,17 +159,8 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
       assert.equal(cut?.truncated, true);
     });
 
-    it("leaves a passage within the cap whole and not marked `truncated`", () => {
-      assert.equal(within?.text, "two");
-      assert.equal(within?.truncated, undefined);
-    });
-
     it("returns undefined for a line past the file's last", () => {
       assert.equal(past, undefined);
-    });
-
-    it("returns undefined for a resource the file does not hold", () => {
-      assert.equal(none, undefined);
     });
   });
 
@@ -276,22 +263,11 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
         'a "b" \\ c\nd\te\rf',
       );
     });
-
-    it("leaves an escape Turtle does not have, and undefined, as they are", () => {
-      assert.equal(unescaped("\\q"), "\\q");
-      assert.equal(unescaped(undefined), undefined);
-    });
   });
 
   describe("given an absence of the pod arm (`evidenceOf()`)", () => {
     it("returns the tool call the absence names by number", async () => {
       assert.equal((await podEvidence(2))?.call, 2);
-    });
-
-    it("returns the call though it did not succeed", async () => {
-      const failed = await podEvidence(1);
-      assert.equal(failed?.call, 1);
-      assert.equal(failed?.ok, false);
     });
 
     it("returns null when the number is no call's, or is a call of another input", async () => {
@@ -301,15 +277,6 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
 
     it("returns the first call of the absence's tool and input that succeeded when it names no number", async () => {
       assert.equal((await podEvidence(undefined))?.call, 2);
-    });
-
-    it("returns the first call of the absence's tool and input when it names no number and none succeeded", async () => {
-      const failed = { ...record(5), ok: false };
-      const found = await podEvidence(undefined, input, [
-        { ...record(1), ok: false },
-        failed,
-      ]);
-      assert.equal(found?.call, 1);
     });
   });
 

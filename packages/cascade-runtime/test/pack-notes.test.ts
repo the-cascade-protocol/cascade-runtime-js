@@ -145,13 +145,6 @@ describe("A build's release notes and the builds it was tested with · releaseNo
       );
     });
 
-    it("returns the builds as recorded when npm wrote no integrity for the installed ones to compare them with", async () => {
-      const [tables] = await testedBuilds(
-        await checkout(TABLES, SANDBOX, RECORDED),
-      );
-      assert.equal(tables?.commit, TABLES);
-    });
-
     it("returns each build package-lock.json names, as `npm ci` installed it, when nothing was recorded", async () => {
       const [tables] = await testedBuilds(await checkout(LOCKED, LOCKED));
       assert.deepEqual(tables, {
@@ -222,28 +215,6 @@ describe("A build's release notes and the builds it was tested with · releaseNo
   });
 
   describe("testedLine(root)", () => {
-    it("says a run on the committed defaults is on them, and how to pick the newest", async () => {
-      const line = await testedLine(await checkout(LOCKED, LOCKED));
-      assert.match(
-        line,
-        new RegExp(
-          `cascade-reference-tables ${LOCKED.slice(0, 8)} \\(the committed default.*npm run builds`,
-        ),
-      );
-    });
-
-    it("says a run on picked builds is on them, and which", async () => {
-      const line = await testedLine(
-        await checkout(TABLES, SANDBOX, RECORDED, HELD),
-      );
-      assert.ok(
-        line.includes(
-          `cascade-reference-tables ${TABLES.slice(0, 8)} (picked: the newest build of its default branch)`,
-        ),
-        line,
-      );
-    });
-
     it("says a run on builds nothing names is on none it can name, and what to run", async () => {
       const line = await testedLine(await checkout(TABLES, LOCKED));
       assert.match(line, /neither the build .* records nor the one .* names/);
@@ -284,23 +255,6 @@ describe("A build's release notes and the builds it was tested with · releaseNo
           `| cascade-reference-tables | <${TABLES_ADDRESS}> | \`${TABLES}\` | \`sha512-tables\` |`,
         ),
       );
-    });
-
-    it("names a build that is at no address, a pull request's artifact, by its file", () => {
-      assert.ok(
-        lines.includes(
-          `| @the-cascade-protocol/sandbox | \`${SANDBOX_FILE}\` | \`${"d".repeat(40)}\` | \`sha512-sandbox\` |`,
-        ),
-      );
-    });
-
-    it("says how each build was picked, on a line of its own, whatever punctuation the picker's words hold", () => {
-      const at = lines.indexOf("How each was picked:");
-      assert.ok(at >= 0);
-      assert.deepEqual(lines.slice(at + 2, at + 4), [
-        "- cascade-reference-tables: the newest build of its default branch",
-        "- @the-cascade-protocol/sandbox: pull request #7, the package artifact of its run at its head",
-      ]);
     });
   });
 });

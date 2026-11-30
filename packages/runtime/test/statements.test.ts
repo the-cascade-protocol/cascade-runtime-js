@@ -19,14 +19,18 @@ import {
   sqlTest,
   vectorFailures,
 } from "../src/sql-check.js";
-import { iri, literal, type Term } from "../src/rdf.js";
+import { iri, literal, type Term, written } from "../src/rdf.js";
 import { Union } from "../src/store.js";
 import {
   askedOf,
   askedWhole,
   heldNt,
+  instantKey,
+  LITERAL,
   loadStatements,
   sparqlDecimal,
+  sparqlLcase,
+  SqlFunctionRefused,
   sqlAnswer,
   SQL_FUNCTION_VECTORS,
   sqlDatabaseFunctions,
@@ -1212,5 +1216,130 @@ describe("Answering the vocabulary's SQL from a pod's statements · loadStatemen
       ),
       [],
     );
+  });
+
+  it("refuses to load a pod into a schema that needs a newer SQLite than the one the runtime ships", () => {
+    const db = openDatabase(":memory:");
+    try {
+      assert.throws(
+        () =>
+          loadStatements(db, "-- It needs SQLite 99.0.0 or later.\n", [], "t"),
+        /SQLite \d+\.\d+\.\d+ is older than the 99\.0\.0 the schema needs/,
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("orders strings, times and counts by the keys of queries/statements.sql's paging convention as Oxigraph orders them", async () => {
+    const db = openDatabase(":memory:");
+    const turned = (text: string): string => {
+      let found = "hex(:text)";
+      for (const [digit, letter] of [..."0123456789ABCDEF"].map(
+        (each, at) => [each, "ponmlkjihgfedcba"[at]] as const,
+      ))
+        found = `replace(${found}, '${digit}', '${letter}')`;
+      return found + text;
+    };
+    const flipped = (digits: string): string =>
+      [...digits].map((digit) => String(9 - Number(digit))).join("");
+    const ascending = db.prepare("SELECT '3' || hex(:text) || '.' AS key");
+    const descending = db.prepare(`SELECT ${turned(" || '~'")} AS key`);
+    const countText = (value: number): string => {
+      const digits = String(Math.abs(value)).padStart(19, "0");
+      return value >= 0 ? `p${digits}` : `n${flipped(digits)}`;
+    };
+    const cases: [string, string[]][] = [
+      ["string", ["", "a", "ab", "b", "B", "é", "Z", "a b"]],
+      [
+        "dateTime",
+        [
+          "2025-01-01T10:00:00+05:00",
+          "2025-01-01T06:00:00Z",
+          "2025-01-01T05:30:00Z",
+          "2024-12-31T23:00:00-08:00",
+          "2025-01-01T05:00:00.5Z",
+        ],
+      ],
+      ["date", ["2024-06-01", "2023-01-01Z", "2024-06-02+13:00"]],
+      ["integer", ["0", "7", "-7", "12", "-12", "100", "-100", "9", "-1"]],
+    ];
+    const union = new Union(new OxigraphStore());
+    for (const [type, values] of cases) {
+      const terms = values.map((value) =>
+        written(literal(value, `${XSD}${type}`)),
+      );
+      const keyOf = (value: string): string =>
+        type === "integer"
+          ? countText(Number(value))
+          : type === "string"
+            ? value
+            : (instantKey({
+                kind: LITERAL,
+                value,
+                datatype: `${XSD}${type}`,
+              }) ?? "");
+      for (const [direction, key] of [
+        ["", ascending],
+        ["DESC", descending],
+      ] as const) {
+        const { rows } = await union.select(
+          `SELECT ?x WHERE { VALUES ?x { ${terms.join(" ")} } } ORDER BY ${direction}(?x)`,
+        );
+        const byKey = [...values].sort((a, b) => {
+          const [x, y] = [a, b].map((value) =>
+            String(key.get({ text: keyOf(value) })?.key),
+          );
+          return (x ?? "") < (y ?? "") ? -1 : (x ?? "") > (y ?? "") ? 1 : 0;
+        });
+        assert.deepEqual(
+          byKey,
+          rows.map((row) => row.get("x")?.value),
+          `${type} ${direction}`,
+        );
+      }
+    }
+    db.close();
+  });
+
+  it("lower-cases each cased character as Oxigraph's LCASE does, and refuses only those Oxigraph lower-cases that Unicode 15.0 does not", async () => {
+    const characters = [
+      ...new Set([
+        ...Array.from({ length: 0x20000 }, (_, code) =>
+          String.fromCodePoint(code),
+        ).filter(
+          (character) =>
+            character !== character.toLowerCase() &&
+            !/[\p{Cc}\p{Cs}]/u.test(character),
+        ),
+        ...[0x1c89, 0xa7cb, 0xa7ce, 0x10d50, 0x10d65, 0x16ea0, 0x16eb8].map(
+          (code) => String.fromCodePoint(code),
+        ),
+        "İ",
+        "Σ",
+      ]),
+    ];
+    const union = new Union(new OxigraphStore());
+    const refused: string[] = [];
+    const differing: string[] = [];
+    for (let at = 0; at < characters.length; at += 1000) {
+      const chunk = characters.slice(at, at + 1000);
+      const { rows } = await union.select(
+        `SELECT ?c ?l WHERE { VALUES ?c { ${chunk.map((character) => written(literal(character))).join(" ")} } BIND(LCASE(?c) AS ?l) }`,
+      );
+      for (const row of rows) {
+        const character = row.get("c")?.value ?? "";
+        const lowered = row.get("l")?.value;
+        try {
+          if (sparqlLcase(character) !== lowered) differing.push(character);
+        } catch (error) {
+          if (!(error instanceof SqlFunctionRefused)) throw error;
+          if (lowered === character) differing.push(character);
+          refused.push(character);
+        }
+      }
+    }
+    assert.deepEqual(differing, []);
+    assert.equal(refused.length, 55);
   });
 });

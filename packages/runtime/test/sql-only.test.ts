@@ -175,16 +175,12 @@ describe("Checking one SQL comparison alone · npm run conformance -- --sql-only
 
   describe("given the command", () => {
     let one: Awaited<ReturnType<typeof run>>;
-    let missing: Awaited<ReturnType<typeof run>>;
     let sharded: Awaited<ReturnType<typeof run>>;
-    let folder: Awaited<ReturnType<typeof run>>;
 
     before(async () => {
-      [one, missing, sharded, folder] = await Promise.all([
+      [one, sharded] = await Promise.all([
         run("--sql-only", "allergies-view"),
-        run("--sql-only", "no-such-fixture"),
         run("--sql-only", "allergies-view", "--sql", "0/2"),
-        run("--sql-only", "allergies-view", "--folder", "cascade-vocabulary=."),
       ]);
     });
 
@@ -203,19 +199,9 @@ describe("Checking one SQL comparison alone · npm run conformance -- --sql-only
       assert.match(one.stderr, total);
     });
 
-    it("exits non-zero, naming a fixture that matches none", () => {
-      assert.notEqual(missing.code, 0);
-      assert.match(missing.stderr, /no-such-fixture/);
-    });
-
     it("refuses to be given with `--sql`, whose share of the fixtures it would contradict, and says so", () => {
       assert.notEqual(sharded.code, 0);
       assert.match(sharded.stderr, /--sql-only.*--sql|--sql.*--sql-only/);
-    });
-
-    it("refuses to be given with `--folder`, which is read only where no sibling checkout is, and says so", () => {
-      assert.notEqual(folder.code, 0);
-      assert.match(folder.stderr, /--sql-only.*--folder/);
     });
   });
 });

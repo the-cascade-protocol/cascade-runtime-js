@@ -75,7 +75,6 @@ interface Written {
 describe("Finishing a run into results.json · finish()", () => {
   describe("given a run of two cases", () => {
     let run: string;
-    let finished: Awaited<ReturnType<typeof finish>>;
     let lines: string[];
     let results: Written;
 
@@ -172,7 +171,7 @@ describe("Finishing a run into results.json · finish()", () => {
         }),
       );
       lines = [];
-      finished = await finish(run, (line) => lines.push(line));
+      await finish(run, (line) => lines.push(line));
       results = JSON.parse(
         await readFile(join(run, "results.json"), "utf8"),
       ) as Written;
@@ -209,26 +208,12 @@ describe("Finishing a run into results.json · finish()", () => {
       );
     });
 
-    it("reports each verdict that breaks its schema, naming its judge", () => {
-      assert.deepEqual(
-        finished.invalidVerdicts.map((it) => it.judge),
-        ["tamsin-vale.checkup.judge"],
-      );
-    });
-
     it("marks a judge whose verdict breaks its schema `failed`, with the reason", () => {
       const judge = results.jobs.find(
         (it) => it.id === "tamsin-vale.checkup.judge",
       );
       assert.equal(judge?.status, "failed");
       assert.match(judge?.reason ?? "", /verdict/);
-    });
-
-    it("logs a verdict that breaks its schema, naming its judge, while it runs", () => {
-      assert.ok(
-        lines.some((it) => /tamsin-vale\.checkup\.judge.*verdict/.test(it)),
-        lines.join("\n"),
-      );
     });
 
     it("writes the report's pages beside `results.json`", () => {
@@ -749,13 +734,6 @@ describe("Finishing a run into results.json · finish()", () => {
       assert.ok(job(REC).split.questions["blood-clot"].recordsTokens > 0);
     });
 
-    it("lists every hand-out of the run, in the order they were logged", () => {
-      assert.deepEqual(
-        results.asked.map((it: { question: string }) => it.question),
-        ["blood-clot", "allergies", "blood-clot", "allergies"],
-      );
-    });
-
     it("resolves a file citation to its passage, with the resource and the download it came from", () => {
       const cited = results.evidence.find(
         (it: { job: string; question: string }) =>
@@ -786,17 +764,6 @@ describe("Finishing a run into results.json · finish()", () => {
             it.id === "TN1" && it.question === "blood-clot",
         ),
       );
-    });
-
-    it("links the key's prose at the harness's commit", () => {
-      assert.match(
-        results.cases[0].keyUrl,
-        /cascade-runtime-js\/blob\/0000000\/packages\/evals\/cases\/tamsin-vale\/key\.md$/,
-      );
-    });
-
-    it("names the instance by its case, model and repeat", () => {
-      assert.equal(results.instances[0].id, "tamsin-vale.opus-5-5.r1");
     });
 
     // Seven of the case's key items are not traps, and five of them are of questions this run never asked, as

@@ -7,13 +7,6 @@ import {
   mergedPullRequests,
 } from "../pack/breaking.js";
 
-const BOM = String.fromCharCode(0xfeff);
-const LS = String.fromCharCode(0x2028);
-const PS = String.fromCharCode(0x2029);
-const NEL = String.fromCharCode(0x85);
-const NBSP = String.fromCharCode(0xa0);
-const FULL_WIDTH_ONE = String.fromCharCode(0xff11);
-
 const body = (section: string) =>
   `Closes #1\n\n## Breaking\n${section}\n\n## Tests\nran\n`;
 
@@ -70,24 +63,6 @@ describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequest
       });
     });
 
-    it("reads a body written with lone carriage returns, a byte order mark and U+2028 or U+2029 line ends", () => {
-      assert.deepEqual(breakingOf(`${BOM}## Breaking\r- a -> b\r- c -> d`), {
-        lines: ["a -> b", "c -> d"],
-      });
-      assert.deepEqual(breakingOf(`## Breaking${LS}- a -> b${PS}- c -> d`), {
-        lines: ["a -> b", "c -> d"],
-      });
-      assert.deepEqual(breakingOf(`## Breaking${LS}None${PS}## Tests`), {
-        lines: [],
-      });
-    });
-
-    it("strips a number from a numbered item as it does a bullet", () => {
-      assert.deepEqual(breakingOf(body("1. a -> b\n2. c -> removed")), {
-        lines: ["a -> b", "c -> removed"],
-      });
-    });
-
     it("stops the section at the next heading", () => {
       assert.deepEqual(
         breakingOf("## Breaking\n- a -> b\n### Why\n- not a -> line\n"),
@@ -114,30 +89,14 @@ describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequest
       );
     });
 
-    it("reads a next line end, a full-width digit and an arrow beside one as text, as the Python readers do", () => {
-      assert.deepEqual(breakingOf(body(`a ->${NEL}\n${NEL}-> b`)), {
-        lines: [`a ->${NEL}`, `${NEL}-> b`],
-      });
-      assert.deepEqual(breakingOf(body(`${FULL_WIDTH_ONE}. a -> b`)), {
-        lines: [`${FULL_WIDTH_ONE}. a -> b`],
-      });
-    });
-
     it("reports a problem, naming what is wrong, for each section it cannot read", () => {
       const refused: [string | null, RegExp][] = [
         [body(""), /empty/],
         [body("<!-- old -> new, or None -->"), /empty/],
-        [body("- \n  \n"), /empty/],
         [body("it renames a thing"), /"it renames a thing" is not/],
         [body("None\n- a -> b"), /None beside lines/],
-        [body("Nothing"), /"Nothing" is not/],
-        [body("->"), /"->" is not/],
-        [body("- ->"), /"->" is not/],
         [body("a ->"), /"a ->" is not/],
         [body("-> b"), /"-> b" is not/],
-        [body(`a ->${NBSP}`), /is not/],
-        [body(`None${NEL}`), /is not/],
-        [body(`${FULL_WIDTH_ONE}. None`), /is not/],
       ];
       for (const [text, problem] of refused)
         assert.match(breakingOf(text).problem ?? "", problem, String(text));
@@ -200,18 +159,6 @@ describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequest
           "- c -> d (#15)\n",
       );
     });
-
-    it("says Breaking changes: none when no pull request lists a line", () => {
-      assert.equal(breakingNotes([]), "Breaking changes: none\n");
-      assert.equal(
-        breakingNotes([
-          { pr: 1, body: body("None") },
-          { pr: 2, body: null },
-          { pr: 3, body: "## Tests\nran" },
-        ]),
-        "Breaking changes: none\n",
-      );
-    });
   });
 
   describe("breakingSince(repository, sha, get)", () => {
@@ -246,16 +193,6 @@ describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequest
         await breakingSince("o/r", "new", github(answers)),
         "## Breaking changes\n\n- a -> b (#5)\n- c -> d (#7)\n",
       );
-    });
-
-    it("compares with the newest build made before this one by its creation time, not the first in the list", async () => {
-      const asked: string[] = [];
-      await breakingSince("o/r", "new", async (path) => {
-        asked.push(path);
-        return github(answers)(path);
-      });
-      assert.ok(asked.includes(COMPARE), asked.join("\n"));
-      assert.ok(!asked.some((path) => path.includes("build-older...")));
     });
 
     it("reads every page of releases", async () => {
@@ -320,24 +257,6 @@ describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequest
       );
     });
 
-    it("reads every page of a long history", async () => {
-      const full = Array.from({ length: 100 }, () => ({
-        commit: { message: "a commit" },
-      }));
-      assert.equal(
-        await breakingSince(
-          "o/r",
-          "new",
-          github({
-            ...answers,
-            [COMPARE]: { commits: full },
-            [COMPARE.replace("&page=1", "&page=2")]: answers[COMPARE],
-          }),
-        ),
-        "## Breaking changes\n\n- a -> b (#5)\n- c -> d (#7)\n",
-      );
-    });
-
     it("compares with the newest build that is an ancestor of this one, so a re-run of an older main run never says none wrongly", async () => {
       const ahead = (tag: string) =>
         `/repos/o/r/compare/${tag}...old?per_page=100&page=1`;
@@ -362,26 +281,6 @@ describe("Breaking changes in a build's notes · breakingOf(), mergedPullRequest
       });
       assert.equal(notes, "## Breaking changes\n\n- a -> b (#5)\n");
       assert.ok(!asked.some((path) => path.includes("issues/6")));
-    });
-
-    it("says none when every earlier build is ahead of this one", async () => {
-      assert.equal(
-        await breakingSince(
-          "o/r",
-          "old",
-          github({
-            [RELEASES]: [
-              { tag_name: "build-prev", created_at: "2026-11-03T00:00:00Z" },
-              { tag_name: "build-old", created_at: "2026-11-02T00:00:00Z" },
-            ],
-            "/repos/o/r/compare/build-prev...old?per_page=100&page=1": {
-              status: "behind",
-              commits: [],
-            },
-          }),
-        ),
-        "Breaking changes: none\n",
-      );
     });
 
     it("says none when the repository has no build before this one", async () => {

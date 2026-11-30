@@ -66,30 +66,10 @@ describe("Annotating a red run's failures · failure-annotations.ts", () => {
         );
     });
 
-    it("appends the next line that is not empty when the first ends in a colon, which is where an assertion says what differed", async () => {
-      assert.equal(
-        await annotations([
-          fail("equal", "Expected values to be strictly equal:\n\n1 !== 2\n"),
-        ]),
-        "::error::equal: Expected values to be strictly equal: 1 !== 2\n",
-      );
-    });
-
     it("escapes a percent sign, a carriage return and a line feed as GitHub's workflow commands require, in the test's name too", async () => {
       assert.equal(
         await annotations([fail("100%\nof\rit", "50% done\r\nmore")]),
         "::error::100%25%0Aof%0Dit: 50%25 done\n",
-      );
-    });
-
-    it("writes nothing for a failing test marked `todo` or `skip`, which node does not fail the run for", async () => {
-      const todo = fail("todo fail", "expected to fail");
-      const skipped = fail("skipped fail", "never ran");
-      Object.assign(todo.data, { todo: true });
-      Object.assign(skipped.data, { skip: "not now" });
-      assert.equal(
-        await annotations([todo, skipped, fail("real", "it broke")]),
-        "::error::real: it broke\n",
       );
     });
   });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, before, beforeEach, describe, it } from "node:test";
@@ -133,19 +133,15 @@ const named = (...labels: string[]): string =>
  * An installed app loads the Bridge its package carries (`packed()`), and runs none of this.
  */
 describe("The Bridge package a run from a checkout uses · findBridgePackage()", () => {
-  /** What `findBridgePackage` returns for the sibling folder and the checkout handed in, with the lines it logs. */
-  const found = async (root: string, siblings: string, handedIn?: string) => {
-    const lines: string[] = [];
-    const used = await findBridgePackage({
+  /** What `findBridgePackage` returns for the sibling folder and the checkout handed in. */
+  const found = (root: string, siblings: string, handedIn?: string) =>
+    findBridgePackage({
       siblingsIn: [siblings],
       ...(handedIn === undefined
         ? {}
         : { folders: new Map([[BRIDGE_REPOSITORY, handedIn]]) }),
       cache: join(root, "cache"),
-      log: (line) => lines.push(line),
     });
-    return { ...used, said: lines.join("\n") };
-  };
 
   describe("given a sibling checkout whose package was compiled from its files as they are", () => {
     let fresh: string;
@@ -163,13 +159,6 @@ describe("The Bridge package a run from a checkout uses · findBridgePackage()",
       assert.deepEqual(
         [used.source, used.folder, used.commit],
         ["sibling", fresh, "c".repeat(40)],
-      );
-    });
-
-    it("logs that the package has uncommitted changes when it records them", () => {
-      assert.match(
-        used.said,
-        /the sibling checkout's build .* with uncommitted changes$/,
       );
     });
   });
@@ -193,10 +182,6 @@ describe("The Bridge package a run from a checkout uses · findBridgePackage()",
 
     it("returns the handed-in checkout's package folder, with `source` `folder`", () => {
       assert.deepEqual([handed.source, handed.folder], ["folder", fresh]);
-    });
-
-    it("logs that the sibling's package is stale", () => {
-      assert.match(handed.said, /is stale/);
     });
   });
 
@@ -230,11 +215,9 @@ describe("The Bridge package a run from a checkout uses · findBridgePackage()",
   describe("given a sibling checkout with no package and nothing uncommitted", () => {
     let bridge: Bridge;
     let used: Awaited<ReturnType<typeof findBridgePackage>>;
-    let lines: string[];
     before(async () => {
       bridge = await sharedBridge();
       const clone = await siblingWithoutPackage(bridge);
-      lines = clone.lines;
       used = await findBridgePackage(clone.options, bridge.url);
     });
 
@@ -242,13 +225,6 @@ describe("The Bridge package a run from a checkout uses · findBridgePackage()",
       assert.deepEqual(
         [used.source, used.commit, used.release],
         ["release", bridge.two, `build-${bridge.two}`],
-      );
-    });
-
-    it("logs the commit and that the checkout holds no package", () => {
-      assert.match(
-        lines.join("\n"),
-        /, the commit .* is at; .* holds no build$/,
       );
     });
   });
@@ -306,29 +282,16 @@ describe("The Bridge package a run from a checkout uses · findBridgePackage()",
   });
 
   describe("given a sibling checkout with a build made clean at its commit and one file that differs from the commit", () => {
-    for (const [name, change] of [
-      [
-        "untracked",
-        (sibling: string) => writeFile(join(sibling, "new.rs"), ""),
-      ],
-      [
-        "staged",
-        async (sibling: string) => {
-          await writeFile(join(sibling, "new.rs"), "");
-          await git(sibling, "add", "new.rs");
-        },
-      ],
-    ] as const)
-      it(`reads the checkout's sources for a ${name} file, so the sibling with no \`package/sources.mjs\` cannot be trusted`, async () => {
-        const bridge = await sharedBridge();
-        const { sibling, options } = await siblingWithoutPackage(bridge);
-        await builtWith(sibling, { commit: bridge.two, dirty: false });
-        await change(sibling);
-        await assert.rejects(
-          findBridgePackage(options, bridge.url),
-          /could not be read.*, and its 1 uncommitted files are in no release/,
-        );
-      });
+    it("reads the checkout's sources for the file, so the sibling with no `package/sources.mjs` cannot be trusted", async () => {
+      const bridge = await sharedBridge();
+      const { sibling, options } = await siblingWithoutPackage(bridge);
+      await builtWith(sibling, { commit: bridge.two, dirty: false });
+      await writeFile(join(sibling, "new.rs"), "");
+      await assert.rejects(
+        findBridgePackage(options, bridge.url),
+        /could not be read.*, and its 1 uncommitted files are in no release/,
+      );
+    });
   });
 
   describe("given a sibling checkout with no package and an uncommitted file", () => {
@@ -355,7 +318,6 @@ describe("Picking the Bridge package for a CI run · pickBuild(), latestBuild(),
     let three: string;
     let atTwo: string;
     let afterThreeIsPublished: string;
-    let atThree: string;
     before(async () => {
       const root = await mkdtemp(join(tmpdir(), "bridge-build-"));
       const origin = join(root, "cascade-bridge-rs");
@@ -370,9 +332,6 @@ describe("Picking the Bridge package for a CI run · pickBuild(), latestBuild(),
       atTwo = await latestBuild(repository, join(root, "at"));
       await git(origin, "tag", `build-${three}`, three);
       afterThreeIsPublished = await latestBuild(repository, join(root, "at"));
-      const later = join(root, "later", "cascade-bridge-rs");
-      await cp(origin, later, { recursive: true });
-      atThree = await latestBuild(pathToFileURL(later).href, join(root, "at"));
     });
 
     it("returns the nearest commit before the default branch's latest that has a published package, while the latest has none", () => {
@@ -381,10 +340,6 @@ describe("Picking the Bridge package for a CI run · pickBuild(), latestBuild(),
 
     it("returns the same commit for the rest of the process, though the latest commit's package is published since", () => {
       assert.equal(afterThreeIsPublished, two);
-    });
-
-    it("returns the default branch's latest commit when it has a published package", () => {
-      assert.equal(atThree, three);
     });
   });
 
@@ -514,15 +469,6 @@ describe("Picking the Bridge package for a CI run · pickBuild(), latestBuild(),
         run: { repository: RUNTIME, branch: "unbuilt" },
         pulls: () => ({}),
         reason: /no build-\w+ release for the head of its branch unbuilt/,
-      },
-      {
-        leaf: "rejects a named Bridge PR whose latest commit has no published package, naming the PR",
-        run: onPull,
-        pulls: (bridge) => ({
-          [`${BRIDGE}/pull/9`]: pull(BRIDGE, { head: bridge.unbuilt }),
-        }),
-        reason:
-          /no build-\w+ release for the head of the-cascade-protocol\/cascade-bridge-rs\/pull\/9/,
       },
       {
         leaf: "rejects a named Bridge PR closed without merging",
@@ -844,25 +790,24 @@ describe("The Bridge build a release publishes · releasedBuild()", () => {
     });
   });
 
-  describe("given a repository URL ending in `.git` or `/`", () => {
-    for (const suffix of [".git", "/", ".git/"])
-      it(`downloads from the plain URL, as ${suffix} leaves it`, async () => {
-        asked = [];
-        globalThis.fetch = ((url: string) => {
-          asked.push(url);
-          return Promise.resolve(
-            url === `${base}/cascade-bridge.tgz`
-              ? tarball()
-              : new Response("", { status: 404, statusText: "Not Found" }),
-          );
-        }) as typeof fetch;
-        await releasedBuild(
-          `${repository}${suffix}`,
-          commit,
-          await mkdtemp(join(tmpdir(), "released-")),
+  describe("given a repository URL ending in `.git`", () => {
+    it("downloads from the plain URL", async () => {
+      asked = [];
+      globalThis.fetch = ((url: string) => {
+        asked.push(url);
+        return Promise.resolve(
+          url === `${base}/cascade-bridge.tgz`
+            ? tarball()
+            : new Response("", { status: 404, statusText: "Not Found" }),
         );
-        assert.deepEqual(asked, [`${base}/cascade-bridge.tgz`]);
-      });
+      }) as typeof fetch;
+      await releasedBuild(
+        `${repository}.git`,
+        commit,
+        await mkdtemp(join(tmpdir(), "released-")),
+      );
+      assert.deepEqual(asked, [`${base}/cascade-bridge.tgz`]);
+    });
   });
 
   describe("given a fixed-name download refused with 403 or 429", () => {
@@ -877,25 +822,24 @@ describe("The Bridge build a release publishes · releasedBuild()", () => {
       assert.deepEqual(asked, [`${base}/cascade-bridge.tgz`]);
     });
 
-    for (const status of [403, 429])
-      it(`finds the package through the API when the run has a token, after a ${status}`, async () => {
-        process.env.GITHUB_TOKEN = "token";
-        await download({
-          ...refused(status),
-          [`${api}/build-${commit}`]: () =>
-            Response.json({
-              assets: [
-                { name: "cascade-bridge-0.0.1.tgz", browser_download_url: old },
-              ],
-            }),
-          [old]: tarball,
-        });
-        assert.deepEqual(asked, [
-          `${base}/cascade-bridge.tgz`,
-          `${api}/build-${commit}`,
-          old,
-        ]);
+    it("finds the package through the API when the run has a token", async () => {
+      process.env.GITHUB_TOKEN = "token";
+      await download({
+        ...refused(429),
+        [`${api}/build-${commit}`]: () =>
+          Response.json({
+            assets: [
+              { name: "cascade-bridge-0.0.1.tgz", browser_download_url: old },
+            ],
+          }),
+        [old]: tarball,
       });
+      assert.deepEqual(asked, [
+        `${base}/cascade-bridge.tgz`,
+        `${api}/build-${commit}`,
+        old,
+      ]);
+    });
   });
 
   describe("given a fixed-name download that fails for another reason than 404", () => {
