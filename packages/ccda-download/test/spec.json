@@ -1,5 +1,4 @@
 {
   "about": "The importer for a C-CDA document downloaded from a patient portal: it hands the file on whole for an import, with what the document's header says. pod.look() and pod.import() call it; an app does not.",
-  "build": [],
-  "randomOrder": ["importer.test.ts"]
+  "build": []
 }

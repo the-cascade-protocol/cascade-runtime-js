@@ -472,7 +472,7 @@ const EXPLORER_PAGE = /^adapters\/[^/]+\/(?:index\.html)?$/;
 
 /**
  * The performance history page, which github-action-benchmark generates on the `perf-data` branch with no link back to the
- * front page. check.yml's `build-pages` job copies it to `/perf/detail/` after explorer-check and build:pages, so no check
+ * front page. check.yml's `build-pages` job copies it to `/perf/detail/` after build:pages, so no check
  * of a pull request sees it; once the site links to it, the crawl of the deployed site does. The pages of `/perf/` and
  * `/perf/runs/` that this repository writes link back themselves.
  */
