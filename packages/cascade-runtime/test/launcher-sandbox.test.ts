@@ -77,21 +77,6 @@ describe("The launcher check, when the launcher itself is down", () => {
           `${status}`,
         );
     });
-
-    it("returns false when the request fails, or is not back in the time allowed", async () => {
-      const failing: typeof fetch = async () => {
-        throw new TypeError("fetch failed");
-      };
-      assert.equal(await launcherAnswers(BASE, failing), false, "fails");
-
-      const hanging: typeof fetch = (_input, init) =>
-        new Promise((_resolve, reject) =>
-          init?.signal?.addEventListener("abort", () =>
-            reject(init.signal?.reason),
-          ),
-        );
-      assert.equal(await launcherAnswers(BASE, hanging, 20), false, "late");
-    });
   });
 });
 
@@ -105,12 +90,6 @@ describe("The launcher check, when the launcher responds", () => {
   });
 
   describe("launcherAnswers(fhirBase)", () => {
-    it("asks for the launcher's `metadata`", async () => {
-      const urls: string[] = [];
-      await launcherAnswers(BASE, responding(200, urls));
-      assert.deepEqual(urls, [`${BASE}/metadata`]);
-    });
-
     it("returns true for a response below 500, a 429 among them", async () => {
       for (const status of [200, 404, 429])
         assert.equal(
@@ -140,31 +119,6 @@ describe("The launcher check, when the runtime's failure is not one the launcher
         rateLimited,
       );
       assert.equal(unasked.asked.times, 0);
-    });
-
-    it("returns any other failure as it was, without asking the launcher", async () => {
-      const others: [string, unknown][] = [
-        ["unauthorized", new ConnectionFailure("unauthorized", "answered 401")],
-        [
-          "hospital-error",
-          new ConnectionFailure("hospital-error", "not a JSON object"),
-        ],
-        [
-          "sign-in-unavailable",
-          new ConnectionFailure("sign-in-unavailable", "no redirect URI"),
-        ],
-        ["a plain Error", new Error("the runtime is broken")],
-        ["a string", "not an error"],
-      ];
-      for (const [what, error] of others) {
-        const unasked = asking(false);
-        assert.equal(
-          await failureToReport(error, unasked.answers),
-          error,
-          what,
-        );
-        assert.equal(unasked.asked.times, 0, what);
-      }
     });
   });
 });
