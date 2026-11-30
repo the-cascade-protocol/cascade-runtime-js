@@ -7,9 +7,9 @@ import {
   matcherJudgmentAssertionName,
   byCodePoint,
   matcherJudgmentName,
-  documentName,
   findingName,
   inUtc,
+  queryFingerprint,
   releaseRetractionName,
 } from "./names.js";
 import { counted, timed, timedAside } from "./probe.js";
@@ -43,7 +43,7 @@ export interface MatcherRule {
   /** The record classes it compares. */
   readonly appliesTo: ReadonlySet<string>;
   readonly query: string;
-  /** The name of the query's bytes, which the rule's matcher judgments are asserted with. */
+  /** The query's fingerprint (N5), which the rule's matcher judgments are asserted with. */
   readonly hash: string;
   readonly kind?: string;
   /** Whether the rule files findings for review of the kind `justification` names rather than judgments (R16, R17). */
@@ -127,7 +127,7 @@ export async function matcherRules(
         `the rule for ${justification} names ${query}, which is not under matcher/`,
       );
     const bytes = await vocabulary.read(path);
-    if (bytes === undefined || (await documentName(bytes)) !== expected)
+    if (bytes === undefined || (await queryFingerprint(bytes)) !== expected)
       throw new Refusal(
         `${query} does not hash to ${expected}, as the rule for ${justification} says it does`,
       );

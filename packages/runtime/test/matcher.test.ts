@@ -6,7 +6,7 @@ import {
   matcherRules,
   originsJoining,
 } from "../src/matcher.js";
-import { documentName } from "../src/names.js";
+import { queryFingerprint } from "../src/names.js";
 import { blank, iri, literal, type Term, type Triple } from "../src/rdf.js";
 import { CASCADE, Refusal } from "../src/step.js";
 import { vocabulary } from "./vocabulary.js";
@@ -41,7 +41,7 @@ async function row(
       iri(`${CASCADE}ProblemOrDiagnosis`),
     ],
     [rule, iri(`${CASCADE}queryPath`), literal(query)],
-    [rule, iri(`${CASCADE}queryHash`), iri(await documentName(bytes))],
+    [rule, iri(`${CASCADE}queryHash`), iri(await queryFingerprint(bytes))],
   ];
 }
 

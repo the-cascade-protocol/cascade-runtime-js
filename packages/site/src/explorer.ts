@@ -4,7 +4,7 @@ import {
   fileStem,
   Graph,
   iri,
-  documentName,
+  queryFingerprint,
   enteredRecordName,
   recordNamedByInputs,
   comparison,
@@ -498,8 +498,8 @@ const object = (graph: Graph, subject: string, predicate: string) =>
 /**
  * Each rule of each rule-list version the pod states a row for (a rule, a query hash and the version it is a row of), with
  * the query it names: the path the vocabulary's rule list gives for the version, or, for a version the vocabulary's rule
- * list does not hold, the query under `matcher/` whose bytes hash to the pod's hash. Either way the query's bytes must hash
- * to the pod's hash, as `matcherRules()` checks the rule list's; one that does not is reported with why.
+ * list does not hold, the query under `matcher/` whose fingerprint is the pod's hash. Either way the query's fingerprint must be
+ * the pod's hash, as `matcherRules()` checks the rule list's; one that is not is reported with why.
  */
 async function ruleRows(
   site: Site,
@@ -516,7 +516,7 @@ async function ruleRows(
     if (known !== undefined) return known;
     const bytes = await vocabulary.read(path);
     if (bytes === undefined) return undefined;
-    const hash = await documentName(bytes);
+    const hash = await queryFingerprint(bytes);
     hashes.set(path, hash);
     return hash;
   };
