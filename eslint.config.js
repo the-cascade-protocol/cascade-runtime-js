@@ -53,7 +53,7 @@ export default tseslint.config(
     languageOptions: { globals: { console: "readonly" } },
   },
   {
-    files: ["scripts/builds.mjs", "scripts/link-check.mjs"],
+    files: ["scripts/builds.mjs"],
     languageOptions: {
       globals: { URL: "readonly", fetch: "readonly", AbortSignal: "readonly" },
     },

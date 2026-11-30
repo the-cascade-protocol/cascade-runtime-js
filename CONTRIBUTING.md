@@ -70,7 +70,7 @@ A pull request waits for the jobs that can show a logic break: `lint and types`,
 `conformance (native)` and `package`. The jobs that guard a platform, the starter, the installed package or the docs site run
 after the merge, on a push to `main`, nightly and on a run started by hand, where a red one is the next fix; `git bisect`
 finds the commit. A pull request also runs one of them when it touches what that job guards: the `changes` job at the top of
-`.github/workflows/check.yml` holds the three path rules (`docs` for `docs site` and `external links`, `starter` for the
+`.github/workflows/check.yml` holds the three path rules (`docs` for `docs site`, `starter` for the
 starter-kit jobs and `starter (windows-latest)`, `install` for `database (...)` and `package-install (...)`), and reads the
 pull request's body for a `Depends-On:` line naming a starter kit pull request. Read the rules there; a copy here would drift.
 
