@@ -121,7 +121,7 @@ function referencedPatients(resource: Record<string, unknown>): string[] {
 
 /**
  * What the network work of a `describe` came to, kept as a value. A `before` that throws is reported by node as "failed
- * running before hook" with each leaf cancelled and the real error in a `cause` that the annotations do not print, so
+ * running before hook" with each leaf cancelled and the real error in a `cause` that the reporter does not print, so
  * a night the launcher is down would never name it. Every leaf instead gives the failure itself, which is
  * `LauncherUnavailable` when the launcher is down.
  */

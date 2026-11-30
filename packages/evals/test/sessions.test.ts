@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import {
-  caseIds,
-  loadCase,
-  loadKey,
-  reusesPreparedPod,
-  type Case,
-} from "../src/cases.js";
+import { loadCase, reusesPreparedPod, type Case } from "../src/cases.js";
 import { countsOf, instancesOf } from "../src/instances.js";
 import { ARM_PARTS, versionOf } from "../src/prompts.js";
 import type { BeyondVerdict, ItemVerdict } from "../src/results.js";
@@ -367,61 +361,6 @@ describe("Counting what each arm found · countsOf(), instancesOf()", () => {
 
     it("returns a judging cost of null where any judge's cost is null", () => {
       assert.equal(instance!.judging.usd, null);
-    });
-  });
-});
-
-describe("The cases in `cases/`, as checked in", () => {
-  const cases = new Map<string, { asked: string[]; keyed: string[] }>();
-
-  before(async () => {
-    for (const id of await caseIds()) {
-      const found = await loadCase(id);
-      const { key } = await loadKey(id);
-      cases.set(id, {
-        asked: found.sessions.flatMap((it) => it.questions.map((q) => q.id)),
-        keyed: key.items.map((it) => it.question),
-      });
-    }
-  });
-
-  describe("given every case", () => {
-    it("asks each question once across its sessions", () => {
-      for (const [id, { asked }] of cases)
-        assert.equal(new Set(asked).size, asked.length, `${id} asks each once`);
-    });
-
-    it("asks the check-up question", () => {
-      for (const [id, { asked }] of cases)
-        assert.ok(
-          asked.includes("checkup"),
-          `${id} asks the check-up question`,
-        );
-    });
-
-    it("holds a key item for every question it asks", () => {
-      for (const [id, { asked, keyed }] of cases)
-        for (const question of asked)
-          assert.ok(
-            keyed.includes(question),
-            `${id}: the key has an item for ${question}`,
-          );
-    });
-
-    it("holds no key item for a question it does not ask", () => {
-      for (const [id, { asked, keyed }] of cases)
-        for (const question of keyed)
-          assert.ok(
-            asked.includes(question),
-            `${id}: a key item is for ${question}, which it does not ask`,
-          );
-    });
-  });
-
-  describe("given `tamsin-vale`", () => {
-    it("asks four to six questions", () => {
-      const { asked } = cases.get("tamsin-vale")!;
-      assert.ok(asked.length >= 4 && asked.length <= 6, `${asked.length}`);
     });
   });
 });

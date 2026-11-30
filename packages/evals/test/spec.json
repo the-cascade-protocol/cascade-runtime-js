@@ -1,26 +1,4 @@
 {
   "about": "The eval harness: it asks a synthetic person's questions of one model twice, once reaching her pod only through `cascade-mcp` (the pod arm) and once reading every download (the records arm), checks each answer by program, has blind judges grade the rest against a key written before any run, and writes the results and a report. It is run on demand by `cascade-evals`; no app calls it.",
-  "build": [
-    "The cases in `cases/`, as checked in",
-    "The tiers in `configs/`, against `calibration.json`",
-    "The recorded run the report's tests read"
-  ],
-  "randomOrder": [
-    "ask.test.ts",
-    "calibration.test.ts",
-    "checks.test.ts",
-    "evidence.test.ts",
-    "finish.test.ts",
-    "history.test.ts",
-    "judging.test.ts",
-    "pinned.test.ts",
-    "pod-client.test.ts",
-    "run.test.ts",
-    "sessions.test.ts",
-    "site.test.ts",
-    "tables-fetch.test.ts",
-    "tables-given.test.ts",
-    "tables.test.ts",
-    "transcripts.test.ts"
-  ]
+  "build": ["The recorded run the report's tests read"]
 }

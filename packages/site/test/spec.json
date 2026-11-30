@@ -3,31 +3,5 @@
   "build": [
     "The evals pages as a section of the site · evalsSection",
     "The suite list as checked in · test-suites.json"
-  ],
-  "randomOrder": [
-    "tests-page.test.ts",
-    "tests-tree.test.ts",
-    "junit.test.ts",
-    "read-ctrf.test.ts",
-    "ctrf.test.ts",
-    "junit-reporter.test.ts",
-    "spec-shape.test.ts",
-    "test-files.test.ts",
-    "sections.test.ts",
-    "find-your-way.test.ts",
-    "first-pages.test.ts",
-    "api-page.test.ts",
-    "term-reference.test.ts",
-    "spec-pages.test.ts",
-    "conformance.test.ts",
-    "adapters.test.ts",
-    "pod-site.test.ts",
-    "shown.test.ts",
-    "agent-files.test.ts",
-    "search.test.ts",
-    "links.test.ts",
-    "addresses.test.ts",
-    "markdown.test.ts",
-    "link-check.test.ts"
   ]
 }

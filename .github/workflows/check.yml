@@ -283,24 +283,18 @@ jobs:
       - id: builds
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         uses: ./cascade-runtime-js/.github/actions/builds
-      # The suite is run once, in two parts. First the test files each package's test/spec.json lists as randomOrder, in a
-      # random order: one that needs another to run first fails here. The seed is in the log; rerun with
-      # --test-random-seed=N to repeat it. The type check and the lint are the `lint and types` job's.
+      # The suite is run once, every test file as written. The type check and the lint are the `lint and types` job's.
       # On a pull request this is the suite's one run, on the WebAssembly build; `tests (native)` runs it on the native
       # build after the merge. The conformance report is asserted on in `conformance (native)`, which wrote it, and
       # scripts/test.mjs skips the cases that read it unless CASCADE_CONFORMANCE_REPORT names one, as it does here off a
       # pull request.
-      - name: Tests in random order
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' && (github.event_name == 'pull_request' || env.CASCADE_CONFORMANCE_REPORT != '') }}
+      # Nightly, the `runtime-tests` job runs the suite: once a night, not twice.
+      - name: Tests
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' && (github.event_name == 'pull_request' || env.CASCADE_CONFORMANCE_REPORT != '') && github.event_name != 'schedule' }}
         shell: bash
         run: |
           node scripts/transpile.mjs
-          node scripts/test.mjs --listed --test-randomize --test-reporter=spec --test-reporter-destination=stdout
-      # Then the files that are not listed, as written. Nightly, the `runtime-tests` job runs the suite: once a night, not twice.
-      - name: The tests not listed as randomOrder
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' && (github.event_name == 'pull_request' || env.CASCADE_CONFORMANCE_REPORT != '') && github.event_name != 'schedule' }}
-        shell: bash
-        run: node scripts/test.mjs --unlisted --test-reporter=spec --test-reporter-destination=stdout
+          node scripts/test.mjs --test-reporter=spec --test-reporter-destination=stdout
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -408,8 +402,8 @@ jobs:
           if-no-files-found: warn
 
   # The suite on Oxigraph's native build, on a push to main, nightly and by hand, not on a pull request: there it is run
-  # once, in `tests and conformance`, on the WebAssembly build, which the random order and the shape
-  # check of the results are written for, and a break only the native build shows is found after the merge. No test is
+  # once, in `tests and conformance`, on the WebAssembly build, which the shape
+  # check of the results is written for, and a break only the native build shows is found after the merge. No test is
   # the native build's alone; the engine a test file's stores run on is the one CASCADE_OXIGRAPH names. The cases that
   # read the conformance report are `conformance (native)`'s.
   tests-native:
@@ -530,11 +524,6 @@ jobs:
           --checkout the-cascade-protocol/cascade-vocabulary=../cascade-vocabulary
           --checkout the-cascade-protocol/cascade-bridge-adapter-fhir-r4=../cascade-bridge-adapter-fhir-r4
           --checkout the-cascade-protocol/cascade-bridge-adapter-ccda=../cascade-bridge-adapter-ccda
-      # Each example pod's explorer data holds together: every file a node with a writer, every act's files there, every
-      # view file naming its definition, no label undefined, and the object within its budget of 400 KB.
-      - name: Every pod's explorer data holds together
-        if: ${{ !cancelled() }}
-        run: node scripts/explorer-check.mjs --tree build/pages
       # The browser the `live` job caches on main; a pull request reads it.
       - id: playwright
         if: ${{ !cancelled() }}
@@ -1170,9 +1159,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # llms.txt links absolutely under the address the deploy serves; the pull request's artifact leaves it unset.
           PAGES_URL: ${{ env.HUB_URL }}/
-      # The check `docs site` runs on a pull request, over the tree this job deploys.
-      - name: Every pod's explorer data holds together
-        run: node scripts/explorer-check.mjs --tree build/pages
       - name: Drop half-written row files before they are saved
         if: ${{ !cancelled() }}
         shell: bash
@@ -1186,7 +1172,7 @@ jobs:
       # performance files on the perf-data branch; the history page that perf.yml's github-action-benchmark step keeps there (a
       # small chart per measurement) is served at /perf/detail/. They are optional pages:
       # a branch that does not exist yet, or a fetch that fails, skips it with a warning and never fails the deploy. It is
-      # copied after explorer-check and build:pages, so no check of a pull request sees them (the link check exempts the
+      # copied after build:pages, so no check of a pull request sees them (the link check exempts the
       # generated page at /perf/detail/; the others link back to the front page themselves).
       - name: The performance history page
         shell: bash

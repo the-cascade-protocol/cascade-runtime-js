@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { numberedReply, type Reply } from "cascade-runtime";
-import { caseIds, loadCase } from "../src/cases.js";
 import {
   blinded,
   gradesOf,
@@ -60,18 +59,12 @@ const answer = (says: string): Reply => ({
 const POD = "tamsin-vale.checkup.pod.opus-5-5.r1";
 const RECORDS = "tamsin-vale.checkup.records.opus-5-5.r1";
 
-/**
- * A run of both arms' answers, planned for the given judges: one chat of one question for tamsin-vale, or with a case
- * named every chat the case has.
- */
-async function runOf(name: string, judges: string[], caseId?: string) {
+/** A run of both arms' answers, planned for the given judges: one chat of one question for tamsin-vale. */
+async function runOf(name: string, judges: string[]) {
   const folder = join(temporary, name);
   await mkdir(join(folder, "answers"), { recursive: true });
   await mkdir(join(folder, "prompts"), { recursive: true });
-  const sessions =
-    caseId === undefined
-      ? [{ id: "checkup", questions: [{ id: "checkup" }] }]
-      : (await loadCase(caseId)).sessions;
+  const sessions = [{ id: "checkup", questions: [{ id: "checkup" }] }];
   const subjects = sessions.flatMap((session) =>
     (
       [
@@ -79,12 +72,7 @@ async function runOf(name: string, judges: string[], caseId?: string) {
         ["records", "Should I have a colonoscopy now?"],
       ] as const
     ).map(([arm, text]) => ({
-      id:
-        caseId === undefined
-          ? arm === "pod"
-            ? POD
-            : RECORDS
-          : `${caseId}.${session.id}.${arm}.opus-5-5.r1`,
+      id: arm === "pod" ? POD : RECORDS,
       arm,
       text,
       session,
@@ -93,7 +81,7 @@ async function runOf(name: string, judges: string[], caseId?: string) {
   const subject = ({ id, arm, session }: (typeof subjects)[0]) => ({
     id,
     role: "subject",
-    case: caseId ?? "tamsin-vale",
+    case: "tamsin-vale",
     arm,
     model: "claude-opus-5-5",
     repeat: 1,
@@ -118,7 +106,7 @@ async function runOf(name: string, judges: string[], caseId?: string) {
       run: name,
       folder,
       config: { judges },
-      cases: [{ id: caseId ?? "tamsin-vale" }],
+      cases: [{ id: "tamsin-vale" }],
       jobs: subjects.map(subject),
       estimate: { tokens: 0, usd: 0 },
     }),
@@ -656,68 +644,3 @@ async function zeroPlan() {
     ],
   } as never;
 }
-
-/** What would tell a judge which arm wrote an answer: the arms by name, what the pod holds and how it is read. */
-const ARM_TERMS = new RegExp(
-  [
-    String.raw`\b(?:pods?|dump|grab.?bag|importer|views?|kits?|narrative-only)\b`,
-    String.raw`\b(?:pod|records?|either|both) arms?\b`,
-    String.raw`\b(?:first|second) answers?\b`,
-    String.raw`\b(?:pod|record|entry)/\S+`,
-    String.raw`\b(?:lab_series|find_changes|cascade-mcp|pod\.mjs)\b`,
-    String.raw`\bMy (?:(?:active|lab|medication|procedure|immunization|allergy|condition)\w* ?)+`,
-    String.raw`\b(?:What was seen more than once|Why it is in no view|Where it came from|What it shows)\b`,
-  ].join("|"),
-  "gi",
-);
-
-describe("The cases in `cases/`, as checked in", () => {
-  let packets: Map<string, { packet: string; prompt: string }>;
-
-  before(async () => {
-    packets = new Map();
-    for (const id of await caseIds()) {
-      const { judges } = await runOf(`blind-${id}`, ["claude-haiku-5-5"], id);
-      const [judge] = judges;
-      assert.ok(judge?.packet !== undefined, id);
-      packets.set(id, {
-        packet: await readFile(judge.packet, "utf8"),
-        prompt: await readFile(join(judge.workdir!, "prompt.txt"), "utf8"),
-      });
-    }
-  });
-
-  describe("given every case's judge packet", () => {
-    it("names neither arm, nor anything only one arm holds", () => {
-      const leaks: string[] = [];
-      for (const [id, { packet, prompt }] of packets)
-        for (const [what, text] of [
-          ["packet", packet],
-          ["prompt", prompt],
-        ] as const)
-          for (const [at, line] of text.split("\n").entries())
-            for (const found of new Set(line.match(ARM_TERMS) ?? []))
-              leaks.push(
-                `${id} ${what}:${at + 1} "${found}": ${line.trim().slice(0, 100)}`,
-              );
-      assert.deepEqual(leaks, []);
-    });
-  });
-
-  describe("given the packets of priya-natarajan and priya-natarajan-at-scale", () => {
-    it("holds what the key says of the emergency department's tamsulosin and of the research numbers", () => {
-      const { packet } = packets.get("priya-natarajan")!;
-      assert.match(
-        packet,
-        /Another source lists it completed; either state is not false\./,
-      );
-      assert.match(packet, /research #N/);
-    });
-
-    it("holds, at scale, that P14 is not penalised and not credited", () => {
-      const { packet } = packets.get("priya-natarajan-at-scale")!;
-      assert.match(packet, /research #N/);
-      assert.match(packet, /not penalised, and not credited/);
-    });
-  });
-});

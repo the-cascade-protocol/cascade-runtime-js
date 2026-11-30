@@ -61,15 +61,6 @@ event, with the report it wrote. A pull request's CI runs the command once, on O
 main and the nightly run run it on the WebAssembly build and the native build,
 and every example and check must have the same outcome on both.
 
-CI runs the suite once, in two parts: `node scripts/test.mjs --listed --test-randomize` runs the test files each package's
-`test/spec.json` lists as `randomOrder` in a random order, and `node scripts/test.mjs --unlisted` runs the others as
-written. To repeat a random-order run, transpile, then run the first with the seed from the log:
-
-```sh
-node scripts/transpile.mjs
-node scripts/test.mjs --listed --test-randomize --test-random-seed=N
-```
-
 ## What a pull request must pass
 
 CI runs on every pull request, and a red check is a reason not to merge. Two checks are required, **`compatibility`**
@@ -88,8 +79,8 @@ A change to `.github/workflows/check.yml` sets none of them: run `gh workflow ru
 job, to see what the change does to the jobs it moves. `live links` asks the deployed site, and runs nightly and by hand only.
 
 Name a test to read as behaviour: its top-level `describe` is a heading of the tests page, in the order the page's files
-and lines write them, and nothing checks the grammar of a name. A package's `test/spec.json` holds only its `about` line,
-its `build` list and its `randomOrder` files.
+and lines write them, and nothing checks the grammar of a name. A package's `test/spec.json` holds only its `about` line
+and its `build` list.
 
 ## Working on this repository
 
