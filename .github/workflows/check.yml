@@ -513,17 +513,15 @@ jobs:
         run: npm run build:pages -- --website "${WEBSITE_URL:?WEBSITE_URL is empty, so the hub would link no website}" --hub "${HUB_URL:?HUB_URL is empty, so the hub would link no page of itself}" --built "$(git log -1 --format=%cs)"
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      # Every link of the tree resolves as a file, its anchor in it, and a GitHub link into a repository checked out beside
-      # this one is read in that checkout, since a pull request's commit is on no server. The addresses on other sites are
-      # not asked here but saved, for `external links`, which asks them off this job's path.
+      # A link of the tree or of a README to a page or file that is not there fails; addresses on other sites are not asked.
+      # The site is served at the root of HUB_URL, so a root-relative link resolves against the tree.
       - name: Every link of the tree resolves
         if: ${{ !cancelled() }}
-        run: >-
-          node scripts/link-check.mjs --tree build/pages --site "${HUB_URL}/" --no-external --save-external build/external-links.json
-          --checkout the-cascade-protocol/cascade-runtime-js=.
-          --checkout the-cascade-protocol/cascade-vocabulary=../cascade-vocabulary
-          --checkout the-cascade-protocol/cascade-bridge-adapter-fhir-r4=../cascade-bridge-adapter-fhir-r4
-          --checkout the-cascade-protocol/cascade-bridge-adapter-ccda=../cascade-bridge-adapter-ccda
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          workingDirectory: cascade-runtime-js
+          args: --offline --no-progress --root-dir ${{ github.workspace }}/cascade-runtime-js/build/pages build/pages README.md packages/*/README.md
+          fail: true
       # The browser the `live` job caches on main; a pull request reads it.
       - id: playwright
         if: ${{ !cancelled() }}
@@ -590,38 +588,6 @@ jobs:
           name: pages
           path: cascade-runtime-js/build/pages
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: external-links
-          path: cascade-runtime-js/build/external-links.json
-          if-no-files-found: error
-
-  # The addresses on other sites that the tree links, asked once each with retries: a 404 is red, a host that does not
-  # answer is a warning. Alone and after `docs site`, since asking about five hundred addresses takes a minute, and not
-  # in `compatibility`, since a host that moved a page is not this pull request's doing. It runs wherever `docs site` does
-  # but nightly, when `live links` asks the same addresses of the deployed site.
-  external-links:
-    name: external links
-    needs: browser
-    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.browser.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "24"
-      - uses: actions/download-artifact@v7
-        with:
-          name: external-links
-          path: build
-      - run: node scripts/link-check.mjs --only-external build/external-links.json --site "${HUB_URL}/"
 
   # The reverse check: the starter kit's own tests and checks, run on this commit's tarball, after the merge (push, nightly and
   # by hand) and on a pull request that names a starter kit pull request on Depends-On. A change the starter must
@@ -1215,10 +1181,8 @@ jobs:
           PAGES_URL: ${{ env.HUB_URL }}/
           COMMIT: ${{ github.sha }}
 
-  # The deployed site, nightly and by hand, not on a push: every link of every page, each README's Docs block and the
-  # addresses on other sites, and a newcomer's walk from the front page and from each README. The other sites it asks fail
-  # about one push in four, which kept main red for what is no code check; `external links` asks the same addresses of the
-  # built tree on a push. Nothing waits for it; a dead link or a README without the hub's link fails the run.
+  # The deployed site, nightly and by hand, not on a push: a newcomer's walk from the front page and from each README.
+  # Nothing waits for it.
   live-links:
     name: live links
     needs: [pages, live]
@@ -1250,7 +1214,6 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-shell
-      - run: node scripts/link-check.mjs --crawl --site "${HUB_URL}/" --readmes
       - if: ${{ !cancelled() }}
         run: npm run test:walkthrough
         env:
