@@ -64,7 +64,13 @@ import {
   sqlStaticAssertions,
   sqlWholeRunAssertions,
 } from "../sql-static-check.js";
-import { seconds, sqlCheckOptions, sqlOnly, summary } from "./sql-run.js";
+import {
+  exitCodeOf,
+  seconds,
+  sqlCheckOptions,
+  sqlOnly,
+  summary,
+} from "./sql-run.js";
 
 const RUNTIME = "cascade-runtime-js";
 const KIT = "conformance/";
@@ -248,7 +254,7 @@ async function conformance(args: string[]): Promise<number> {
       );
     const sqlSeen =
       values.feature === undefined ? [...assertions, ...(await checked)] : [];
-    await reported(
+    const everything =
       values.feature === undefined
         ? [
             ...assertions,
@@ -256,13 +262,9 @@ async function conformance(args: string[]): Promise<number> {
             ...(await checked),
             ...sqlWholeRunAssertions(files, sqlSeen),
           ]
-        : assertions,
-      report,
-      vocabulary,
-      adapters,
-      bridge,
-    );
-    return 0;
+        : assertions;
+    await reported(everything, report, vocabulary, adapters, bridge);
+    return exitCodeOf(everything);
   } finally {
     await converting.end();
   }

@@ -49,7 +49,7 @@ check, so run it when you change a rule:
 npm run conformance -- --report earl.nt   # every example and each kit's checks, as one EARL report
 ```
 
-`npm run conformance` is for conformance testing only: its exit code means nothing, the report does. It reads every
+`npm run conformance` exits non-zero when any example or check does not pass, and writes the report either way. It reads every
 feature file of the vocabulary with Gherkin's parser and reports each example and each kit's checks
 ([`the-kit.feature`](https://github.com/the-cascade-protocol/cascade-vocabulary/blob/main/runtime/the-kit.feature)); each
 step of `runtime/steps.md` is implemented once, in `packages/runtime/src/phrases.ts`.
@@ -58,7 +58,7 @@ step of `runtime/steps.md` is implemented once, in `packages/runtime/src/phrases
 `CASCADE_CONFORMANCE_REPORT=<report>` they run against that report; CI's `conformance (native)` job does that on every
 event, with the report it wrote. A pull request's CI runs the command once, on Oxigraph's native build; a push to
 main and the nightly run run it on the WebAssembly build and the native build,
-and every example and check must have the same outcome on both.
+and each must pass every example and check.
 
 ## What a pull request must pass
 

@@ -10,6 +10,7 @@ import { featuresOf, readFeature } from "../src/features.js";
 import { MemoryFiles } from "../src/files.js";
 import { KIT_CHECKS, kitsOf } from "../src/kit.js";
 import { KIT_FINDINGS_CHECK } from "../src/kit-findings.js";
+import { exitCodeOf } from "../src/node/sql-run.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { PERFORMERS } from "../src/replay.js";
 import { Shapes } from "../src/shapes.js";
@@ -39,6 +40,19 @@ interface Outcome {
   readonly outcome: string;
   readonly why?: string;
 }
+
+describe("The conformance command exits non-zero when any check does not pass · exitCodeOf()", () => {
+  it("is 0 for passed checks alone, and 1 once one failed or was inapplicable", () => {
+    const check = (outcome: "passed" | "failed" | "inapplicable") => ({
+      test: "urn:test",
+      name: "a check",
+      outcome,
+    });
+    assert.equal(exitCodeOf([check("passed"), check("passed")]), 0);
+    assert.equal(exitCodeOf([check("passed"), check("failed")]), 1);
+    assert.equal(exitCodeOf([check("passed"), check("inapplicable")]), 1);
+  });
+});
 
 /** The outcome and why of each example a run reported, by its name, and the names in the order and number reported. */
 interface Reported {
