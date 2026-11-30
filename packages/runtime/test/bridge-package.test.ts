@@ -263,15 +263,22 @@ describe("The Bridge package a run from a checkout uses · findBridgePackage()",
     });
   });
 
-  describe("given a sibling checkout whose build was made with uncommitted changes", () => {
-    it("reads the checkout's sources, which here it cannot, and so passes over the build", async () => {
-      const bridge = await sharedBridge();
-      const { sibling, options, lines } = await siblingWithoutPackage(bridge);
-      await builtWith(sibling, { commit: bridge.two, dirty: true });
-      const used = await findBridgePackage(options, bridge.url);
-      assert.equal(used.source, "release");
-      assert.match(lines.join("\n"), /could not be read/);
-    });
+  describe("given a sibling checkout whose build was made with uncommitted changes, or from another commit", () => {
+    for (const [name, built] of [
+      [
+        "with uncommitted changes",
+        (two: string) => ({ commit: two, dirty: true }),
+      ],
+      ["from another commit", () => ({ commit: "c".repeat(40), dirty: false })],
+    ] as const)
+      it(`reads the checkout's sources, which here it cannot, and so passes over a build made ${name}`, async () => {
+        const bridge = await sharedBridge();
+        const { sibling, options, lines } = await siblingWithoutPackage(bridge);
+        await builtWith(sibling, built(bridge.two));
+        const used = await findBridgePackage(options, bridge.url);
+        assert.equal(used.source, "release");
+        assert.match(lines.join("\n"), /could not be read/);
+      });
   });
 
   describe("given a sibling checkout with a build made clean at its commit and one file that differs from the commit", () => {
@@ -366,6 +373,20 @@ describe("Picking the Bridge package for a CI run · pickBuild(), latestBuild(),
         expected: (bridge) => bridge.built,
       },
       {
+        leaf: "matches the repository on a `Depends-On:` line whatever its case",
+        run: onPull,
+        pulls: (bridge) => ({
+          [`${RUNTIME}/pull/1`]: pull(RUNTIME, {
+            body: named("The-Cascade-Protocol/Cascade-Bridge-RS/pull/7"),
+          }),
+          "The-Cascade-Protocol/Cascade-Bridge-RS/pull/7": pull(BRIDGE, {
+            head: bridge.built,
+            from: "THE-CASCADE-PROTOCOL/cascade-bridge-rs",
+          }),
+        }),
+        expected: (bridge) => bridge.built,
+      },
+      {
         leaf: "passes over a named PR of another repository that cannot be read, and follows a later one that can",
         run: onPull,
         pulls: (bridge) => ({
@@ -405,6 +426,14 @@ describe("Picking the Bridge package for a CI run · pickBuild(), latestBuild(),
         leaf: "picks the default branch's newest published package when the run's PR targets the default branch",
         run: onPull,
         pulls: () => ({ [`${RUNTIME}/pull/1`]: pull(RUNTIME) }),
+        expected: (bridge) => bridge.two,
+      },
+      {
+        leaf: "picks the default branch's newest published package when the Bridge has no branch named like the target",
+        run: onPull,
+        pulls: () => ({
+          [`${RUNTIME}/pull/1`]: pull(RUNTIME, { base: "elsewhere" }),
+        }),
         expected: (bridge) => bridge.two,
       },
     ];
@@ -540,6 +569,11 @@ describe("Picking the Bridge package for a CI run · pickBuild(), latestBuild(),
       await keep("5.1", bridge.url);
       await assert.rejects(keptPick(bridge.url, at, run, env, asked), /asked/);
     });
+
+    it("picks again when the kept pick is another repository's", async () => {
+      await keep("5.2", BRIDGE_REPOSITORY);
+      await assert.rejects(keptPick(bridge.url, at, run, env, asked), /asked/);
+    });
   });
 
   describe("runOf(env)", () => {
@@ -561,6 +595,14 @@ describe("Picking the Bridge package for a CI run · pickBuild(), latestBuild(),
         repository: RUNTIME,
         number: 12,
         branch: "12/merge",
+      });
+    });
+
+    it("returns no PR number for a push", async () => {
+      await writeFile(event, JSON.stringify({ ref: "refs/heads/main" }));
+      assert.deepEqual(runOf({ ...ci, GITHUB_REF_NAME: "main" }), {
+        repository: RUNTIME,
+        branch: "main",
       });
     });
 

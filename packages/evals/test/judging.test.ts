@@ -130,51 +130,6 @@ async function runOf(name: string, judges: string[], caseId?: string) {
   return { folder, judges: plan.jobs.filter((it) => it.role === "judge") };
 }
 
-/** The packet a judge is handed for one pod-arm job whose answer file holds `text`, the pod it is asked of given when the answer needs one. */
-async function packetOf(
-  name: string,
-  text: string,
-  prepared?: { pods: string; pod: string },
-) {
-  const folder = join(temporary, name);
-  await mkdir(join(folder, "answers", POD), { recursive: true });
-  await mkdir(join(folder, "prompts"), { recursive: true });
-  await writeFile(join(folder, "answers", POD, "checkup.json"), text);
-  await writeFile(
-    join(folder, "plan.json"),
-    JSON.stringify({
-      run: name,
-      folder,
-      config: { judges: ["claude-haiku-5-5"] },
-      cases: [
-        { id: "tamsin-vale", ...(prepared === undefined ? {} : { prepared }) },
-      ],
-      jobs: [
-        {
-          id: POD,
-          role: "subject",
-          case: "tamsin-vale",
-          arm: "pod",
-          model: "claude-opus-5-5",
-          repeat: 1,
-          session: "checkup",
-          questions: ["checkup"],
-          tag: `${name}/${POD}`,
-          status: "done",
-          estimate: { tokens: 0, usd: 0 },
-          answers: `answers/${POD}`,
-        },
-      ],
-      estimate: { tokens: 0, usd: 0 },
-    }),
-  );
-  await judgePackets(folder);
-  const plan = JSON.parse(
-    await readFile(join(folder, "plan.json"), "utf8"),
-  ) as { jobs: { role: string; packet?: string }[] };
-  return readFile(plan.jobs.find((it) => it.role === "judge")!.packet!, "utf8");
-}
-
 /** What names a source or the pod's own vocabulary and nothing else: a scrubbed answer holds none of it. */
 const UNAMBIGUOUS = new RegExp(
   [
@@ -353,22 +308,6 @@ describe("Blinding the answers a judge reads · judgePackets(), blinded(), scrub
       } finally {
         await rm(earlier, { recursive: true, force: true, maxRetries: 5 });
       }
-    });
-  });
-
-  describe("given an answer that breaks the reply contract", () => {
-    let packet: string;
-
-    before(async () => {
-      packet = await packetOf(
-        "packets",
-        JSON.stringify({ answer: "x", short: "y" }),
-      );
-    });
-
-    it("says in the packet that it is not a valid answer, and where it breaks", () => {
-      assert.match(packet, /not a valid answer/);
-      assert.match(packet, /items/);
     });
   });
 

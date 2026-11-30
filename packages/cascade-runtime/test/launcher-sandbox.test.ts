@@ -77,6 +77,21 @@ describe("The launcher check, when the launcher itself is down", () => {
           `${status}`,
         );
     });
+
+    it("returns false when the request fails, or is not back in the time allowed", async () => {
+      const failing: typeof fetch = async () => {
+        throw new TypeError("fetch failed");
+      };
+      assert.equal(await launcherAnswers(BASE, failing), false, "fails");
+
+      const hanging: typeof fetch = (_input, init) =>
+        new Promise((_resolve, reject) =>
+          init?.signal?.addEventListener("abort", () =>
+            reject(init.signal?.reason),
+          ),
+        );
+      assert.equal(await launcherAnswers(BASE, hanging, 20), false, "late");
+    });
   });
 });
 
