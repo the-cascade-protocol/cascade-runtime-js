@@ -26,7 +26,6 @@
     "test": "node scripts/transpile.mjs && node scripts/test.mjs",
     "transpile": "node scripts/transpile.mjs",
     "test:live": "tsc -b && node --test packages/site/dist/test-browser/live.test.js",
-    "test:tests-page": "tsc -b && node --test packages/site/dist/test-browser/tests-page.test.js",
     "test:explorer": "tsc -b && node --test packages/site/dist/test-browser/explorer.test.js",
     "test:evals-page": "tsc -b && node --test packages/evals/dist/test-browser/run-page.test.js",
     "test:search": "tsc -b && node --test packages/site/dist/test-browser/search.test.js",

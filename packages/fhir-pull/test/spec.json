@@ -1,4 +1,0 @@
-{
-  "about": "The importer for a pull: it saves what pull() fetched from a hospital as files, and reads them back as documents for an import. It does the same for what a hospital's server said of itself at a connection. cascade-runtime exports pullFiles() and connectFiles() from here; the rest is called by pod.look(), pod.import() and pod.connect().",
-  "build": []
-}

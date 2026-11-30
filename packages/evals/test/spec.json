@@ -1,4 +1,0 @@
-{
-  "about": "The eval harness: it asks a synthetic person's questions of one model twice, once reaching her pod only through `cascade-mcp` (the pod arm) and once reading every download (the records arm), checks each answer by program, has blind judges grade the rest against a key written before any run, and writes the results and a report. It is run on demand by `cascade-evals`; no app calls it.",
-  "build": ["The recorded run the report's tests read"]
-}

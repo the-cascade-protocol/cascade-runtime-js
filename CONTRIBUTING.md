@@ -38,8 +38,7 @@ npm test
 
 `npm test` transpiles without checking types, so run `npm run typecheck` before you push. `npm run format` fixes what the
 formatting check in `npm run lint` finds. The suite runs in seconds. While you work, pass node's own test flags through
-it, for example `npm test -- --test-name-pattern="<words from a test name>"`. Do not pass `--test-force-exit`: it ends the run before the JUnit reporter has the last events
-and leaves describes unclosed in the report.
+it, for example `npm test -- --test-name-pattern="<words from a test name>"`.
 
 The runtime reads the vocabulary and the adapters from the repositories [`cascade-runtime.json`](cascade-runtime.json) names; CI checks them out beside this repository.
 
@@ -77,10 +76,6 @@ pull request's body for a `Depends-On:` line naming a starter kit pull request. 
 
 A change to `.github/workflows/check.yml` sets none of them: run `gh workflow run check.yml --ref <branch>`, which runs every
 job, to see what the change does to the jobs it moves. `live links` asks the deployed site, and runs nightly and by hand only.
-
-Name a test to read as behaviour: its top-level `describe` is a heading of the tests page, in the order the page's files
-and lines write them, and nothing checks the grammar of a name. A package's `test/spec.json` holds only its `about` line
-and its `build` list.
 
 ## Working on this repository
 
