@@ -15,7 +15,6 @@ export interface Release {
     readonly commit: string;
   }[];
   readonly bridge: { readonly release: string; readonly commit: string };
-  readonly breaking: string;
   readonly tested: readonly TestedBuild[];
 }
 
@@ -25,10 +24,8 @@ function source({ address, file }: Pick<TestedBuild, "address" | "file">) {
 }
 
 export function releaseNotes(release: Release): string {
-  const { address, mcp, commit, files, carried, bridge, breaking, tested } =
-    release;
+  const { address, mcp, commit, files, carried, bridge, tested } = release;
   return [
-    ...(breaking === "" ? [] : [breaking]),
     "```sh",
     `npm install ${address}`,
     "```",

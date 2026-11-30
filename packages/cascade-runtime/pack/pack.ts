@@ -24,7 +24,6 @@ import {
   repositoryName,
   WasmBridge,
 } from "@cascade-runtime/runtime";
-import { breakingSince } from "./breaking.js";
 import {
   checkout,
   compiledBridge,
@@ -468,42 +467,6 @@ async function packMcp(
   return await npmPack(MCP_STAGE);
 }
 
-/**
- * What the pull requests merged since the previous build say they break, for the release of a push to main; empty
- * anywhere else, where no release is made. A refusal from GitHub fails the build rather than drop a line.
- */
-async function breakingChanges(
-  commit: string,
-  resolved: readonly Resolved[],
-): Promise<string> {
-  const { GITHUB_EVENT_NAME, GITHUB_REPOSITORY, GITHUB_TOKEN } = process.env;
-  if (
-    GITHUB_EVENT_NAME !== "push" ||
-    GITHUB_REPOSITORY === undefined ||
-    GITHUB_TOKEN === undefined
-  )
-    return "";
-  return await breakingSince(
-    GITHUB_REPOSITORY,
-    commit,
-    async (path) => {
-      const response = await fetch(`https://api.github.com${path}`, {
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${GITHUB_TOKEN}`,
-        },
-      });
-      if (!response.ok)
-        throw new Error(`GitHub answered ${response.status} to ${path}`);
-      return await response.json();
-    },
-    resolved.map(({ component, version }) => ({
-      repository: component.repository,
-      commit: version,
-    })),
-  );
-}
-
 async function main(): Promise<void> {
   const head = await checkout(ROOT);
   if (head === undefined) throw new Error(`${ROOT} is no git checkout`);
@@ -572,7 +535,6 @@ async function main(): Promise<void> {
         commit: version,
       })),
       bridge,
-      breaking: await breakingChanges(commit, resolved),
       tested,
     }),
   );

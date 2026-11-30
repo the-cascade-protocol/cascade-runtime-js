@@ -235,7 +235,6 @@ describe("A build's release notes and the builds it was tested with · releaseNo
       ],
       carried: [{ name: "cascade-vocabulary", iri: "urn:v", commit: "2" }],
       bridge: { release: "build-3", commit: "3" },
-      breaking: "",
       tested,
     });
     const lines = notes.split("\n");
