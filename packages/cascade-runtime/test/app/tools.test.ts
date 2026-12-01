@@ -172,7 +172,7 @@ describe("The tool list a model is offered · TOOLS, NEVER", () => {
       );
     });
 
-    it("offers `ask` each question of the vocabulary about the person's own records, named `pod/My ...`", async () => {
+    it("the model can ask every question the vocabulary has about the person's own records", async () => {
       const vocabulary = await localVocabulary(
         findRoot(dirname(fileURLToPath(import.meta.url))),
       );

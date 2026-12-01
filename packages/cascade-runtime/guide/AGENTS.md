@@ -17,8 +17,8 @@ of `cascade-runtime` below: <https://reference.cascadeprotocol.org/>.
 - **Medication dispenses**: a pharmacy's fill: drug, RxNorm and NDC codes, when it
   was handed over, the prescription it fills, whether it was picked up.
 - **Lab results**: test, LOINC code, value, unit, the time taken.
-- **Observations**: what anyone measured or noticed: name, code, value (a number
-  or words), unit, the time.
+- **Observations**, once a source supplies them: what anyone measured or
+  noticed: name, code, value (a number or words), unit, the time.
 - **Variants**: gene, HGVS expression, ClinVar variation ID.
 - **Variant interpretations**: a report's ACMG classification of a variant, and
   the day it was issued.
@@ -28,7 +28,7 @@ of `cascade-runtime` below: <https://reference.cascadeprotocol.org/>.
 - **Patient profile**: how each hospital names the person.
 
 Nothing else. A daily measurement is an observation, which no template below
-enters, so tell the person and build none of them. Records come from two formats: an Apple
+enters, so tell the person and build none. Records come from two formats: an Apple
 Health export, unzipped, whose clinical records are FHIR R4, and a C-CDA file,
 a summary of care as a patient portal hands it out.
 

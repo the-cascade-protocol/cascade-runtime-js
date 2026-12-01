@@ -126,11 +126,23 @@ export interface Tie {
 }
 
 export type RecordKind =
-  "lab" | "immunization" | "procedure" | "condition" | "medication";
+  | "lab"
+  | "observation"
+  | "immunization"
+  | "procedure"
+  | "condition"
+  | "medication";
+
+/** Whether a record of kind `held` answers an absence of kind `kind`: labs and observations share LOINC codes, so each answers the other's. */
+const answersKind = (held: RecordKind | undefined, kind: RecordKind) =>
+  held === kind ||
+  ((held === "lab" || held === "observation") &&
+    (kind === "lab" || kind === "observation"));
 
 /** The kind of record a pod question answers with; undefined for one that answers of several kinds. */
 export function kindOfQuestion(question: string): RecordKind | undefined {
   if (/lab results/.test(question)) return "lab";
+  if (/observations/.test(question)) return "observation";
   if (/immunizations/.test(question)) return "immunization";
   if (/procedures/.test(question)) return "procedure";
   if (/condition/.test(question)) return "condition";
@@ -492,7 +504,8 @@ function compactPage(answer: string): CompactPage | undefined {
 /** The views of a page an absence is held to: those of its kind, or every one when it is of none. */
 const viewsOf = (page: CompactPage, kind: RecordKind | undefined) =>
   page.views.filter(
-    ({ question }) => kind === undefined || kindOfQuestion(question) === kind,
+    ({ question }) =>
+      kind === undefined || answersKind(kindOfQuestion(question), kind),
   );
 
 /** The cells of a compact view that say where a line came from, not what it records: its handle and its sources. */
@@ -738,7 +751,7 @@ export function checkAbsence(
     return { backed: false, reason: "no coverage" };
   if (query === undefined) return { backed: false, reason: "no query" };
   const asked = kindOfCall(query);
-  if (kind !== undefined && asked !== undefined && asked !== kind)
+  if (kind !== undefined && asked !== undefined && !answersKind(asked, kind))
     return { backed: false, reason: "a question of another kind" };
   const calls = callsFor(ran, query);
   if (calls.length === 0)
