@@ -15,8 +15,22 @@ import {
 
 const ABOUT = `Each view's rows are tab-separated, under a header row: one line per entry, newest first by its first date, undated last. A column no row of the view fills is left out; a row's empty cell is a field it lacks, or a text that says only what the row's earlier cells already say (a source's text restating its values). id is the entry's handle: its view's letter and the start of its entry's name. Cite it as the entry ({"entry": "<handle>"}); give handles to ${PROVENANCE_QUESTION} as entries for each one's records and documents. from names the sources the entry's records came from, as sources lists them; a value given per source starts with the sources that gave it ("S1,S3 active"); "in <handle>" names another entry a record is merged into. A report's results are the handles of their entries. Codes are system:code beside their names. A line break in a text is written \\n. total is how many rows a view has, offset where this page's start, shown how many are here; when next is given the read goes on: ask again with it.`;
 
-const SOURCE =
-  /^(\S+)(?: from (\S+?))?(?:, (kept by [^,]+|retrieved \S+))?(?:, written by (.+))?$/;
+/** Where a `sources` line divides: before each part it names by its first words, whatever commas a name holds. */
+const SOURCE_PART =
+  /, (?=(?:retrieved|kept by|written by|asserted by|recorded by) )/;
+/** A `sources` line's record, its document if it came from one, and the document's retrieval date and author. */
+function parseSource(line: string) {
+  const [first = "", ...parts] = line.split(SOURCE_PART);
+  const [, record, document] = /^(\S+)(?: from (\S+))?$/.exec(first) ?? [];
+  const named = (words: string) =>
+    parts.find((part) => part.startsWith(words))?.slice(words.length);
+  return {
+    record,
+    document,
+    retrieved: named("retrieved ")?.slice(0, 10),
+    writtenBy: named("written by "),
+  };
+}
 const IRI =
   /pod:\/\/[^\s;,]+#[0-9a-f]{64}|urn:uuid:[0-9a-f-]{36}|ni:\/\/\/sha-256;[A-Za-z0-9_-]{43}/g;
 const CODES: readonly (readonly [RegExp, string])[] = [
@@ -170,17 +184,18 @@ class Rewriter {
     for (const rows of views)
       for (const row of rows)
         for (const part of [row.sources ?? []].flat()) {
-          const [, record, iri, how, writtenBy] = SOURCE.exec(part) ?? [];
+          const {
+            record,
+            document: iri,
+            retrieved,
+            writtenBy,
+          } = parseSource(part);
           if (record === undefined || iri === undefined) continue;
           if (!this.#recordDocument.has(record))
             this.#recordDocument.set(record, iri);
           const it = document(iri);
           it.author ??= writtenBy;
-          if (how?.startsWith("retrieved "))
-            it.retrieved ??= how.slice(
-              "retrieved ".length,
-              "retrieved ".length + 10,
-            );
+          it.retrieved ??= retrieved;
         }
     const sources = new Map<string, string[]>();
     for (const [iri, it] of this.#documents) {
