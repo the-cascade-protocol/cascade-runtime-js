@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { dirname } from "node:path";
 import { before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { questions } from "@cascade-runtime/runtime";
+import { findRoot, localVocabulary } from "@cascade-runtime/runtime/node";
 import { NEVER, PAGE_TOOLS, TOOLS } from "cascade-runtime/app";
 import {
   QUESTIONS,
@@ -165,6 +169,20 @@ describe("The tool list a model is offered · TOOLS, NEVER", () => {
       assert.deepEqual(
         (ask?.inputSchema.properties?.question as { enum?: string[] }).enum,
         QUESTIONS,
+      );
+    });
+
+    it("offers `ask` each question of the vocabulary about the person's own records, named `pod/My ...`", async () => {
+      const vocabulary = await localVocabulary(
+        findRoot(dirname(fileURLToPath(import.meta.url))),
+      );
+      const mine = [...(await questions(vocabulary.files)).keys()].filter(
+        (question) => question.startsWith("pod/My "),
+      );
+      assert.ok(mine.length > 0, "the vocabulary names no pod/My question");
+      assert.deepEqual(
+        mine.filter((question) => !QUESTIONS.includes(question)),
+        [],
       );
     });
   });
