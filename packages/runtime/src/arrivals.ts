@@ -1648,14 +1648,18 @@ export async function fileEntry(
     typedInPod: await typedInPod(context, recorder),
   });
   const [at] = graph.objects(session, STARTED) as [Literal];
+  const revisions = await Revisions.of(context);
   const records = new Map<string, NamedNode>();
   for (const draft of graph.subjects(TYPE)) {
+    if (draft.termType !== "NamedNode") continue;
     const position = DRAFT.exec(draft.value)?.[1];
-    if (draft.termType === "NamedNode" && position !== undefined)
+    if (position !== undefined)
       records.set(
         draft.value,
         iri(await enteredRecordName(session.value, Number(position))),
       );
+    else if (revisions.held(draft.value).heads.length > 0)
+      records.set(draft.value, draft);
   }
   const { layout } = context;
   const sessions = layout.place(`${PROV}Activity`);
@@ -1667,7 +1671,6 @@ export async function fileEntry(
     throw new Refusal(
       `${entry.name}: its session states what the layout files in ${stated.folder}, not ${sessions.folder}`,
     );
-  const revisions = await Revisions.of(context);
   const drafts = graph
     .subjects(SPECIALIZATION_OF)
     .sort((a, b) => (a.value < b.value ? -1 : 1));
