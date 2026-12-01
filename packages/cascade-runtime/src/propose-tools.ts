@@ -22,6 +22,7 @@ import {
 
 export {
   describeProposal,
+  modelsOwnTurtle,
   proposedTurtle,
   THIS_JUDGMENT,
   VERDICTS,

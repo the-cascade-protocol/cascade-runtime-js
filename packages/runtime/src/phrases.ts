@@ -158,6 +158,7 @@ function timeOf(text: string): string {
 }
 
 parameter("person", /[A-Z][a-z]+/);
+parameter("someone", /[A-Z][a-z]+/);
 parameter(
   "time",
   /\d{4}-\d{2}-\d{2} at \d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?/,
@@ -968,13 +969,21 @@ const importDownloaded: Act = (
 /** A model's proposal `proposals/<name>.ttl` makes, which the person answers so. */
 const proposes =
   (answer: ProposalAnswer): Act =>
-  (compiled, [name, , when], _stated, _compiling, label) => {
+  (compiled, [name, someone, when], _stated, _compiling, label) => {
     happen(compiled, label, name as string, when as string, {
       kind: "proposal",
       file: `proposals/${String(name)}.ttl`,
       answer,
+      ...byUnlessSubject(compiled, someone),
     });
   };
+
+/** `{by}` for a step a related person takes, nothing for the subject. */
+const byUnlessSubject = (
+  compiled: Compiled,
+  someone: unknown,
+): { by?: string } =>
+  someone === compiled.person?.name ? {} : { by: someone as string };
 
 const DEFINITIONS: Definition[] = [
   // Given and When: what happened.
@@ -1013,11 +1022,23 @@ const DEFINITIONS: Definition[] = [
     },
   ],
   [
-    "{person} enters {name} on {time}",
-    (compiled, [, name, when], _stated, _compiling, label) => {
+    "{someone} enters {name} on {time}",
+    (compiled, [someone, name, when], _stated, _compiling, label) => {
       happen(compiled, label, name as string, when as string, {
         kind: "entry",
         file: `entries/${String(name)}.ttl`,
+        ...byUnlessSubject(compiled, someone),
+      });
+    },
+  ],
+  [
+    "{someone} runs {person}'s pod",
+    (compiled, [someone, owner], _stated, _compiling, label) => {
+      if (owner !== compiled.person?.name)
+        throw new Error(`the example's pod is not ${String(owner)}'s`);
+      happen(compiled, label, undefined, compiled.steps.at(-1)?.when ?? "", {
+        kind: "runs",
+        ...(someone === owner ? {} : { person: someone as string }),
       });
     },
   ],
@@ -1148,14 +1169,14 @@ const DEFINITIONS: Definition[] = [
       compiled.toolsListed = { canAsk: false };
     },
   ],
-  ["a model proposes {name} and {person} says yes on {time}", proposes("yes")],
-  ["a model proposes {name} and {person} says no on {time}", proposes("no")],
+  ["a model proposes {name} and {someone} says yes on {time}", proposes("yes")],
+  ["a model proposes {name} and {someone} says no on {time}", proposes("no")],
   [
-    "a model proposes {name} and {person} dismisses the question on {time}",
+    "a model proposes {name} and {someone} dismisses the question on {time}",
     proposes("dismissed"),
   ],
   [
-    "a model proposes {name} and {person} leaves the question unanswered on {time}",
+    "a model proposes {name} and {someone} leaves the question unanswered on {time}",
     proposes("unanswered"),
   ],
   ["the pod is read as it stood after {step}", readAfter],

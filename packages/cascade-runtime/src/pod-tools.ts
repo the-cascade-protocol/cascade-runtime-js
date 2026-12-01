@@ -266,7 +266,7 @@ export interface PodReads {
   check?(input: { pod: string; proposal: Proposal }): Promise<ProposalCheck>;
   /**
    * Files a write the person said yes to, as `proposedTurtle` records it, naming `model` as its proposer and the pod's
-   * owner as the person who said yes; absent when the host writes nothing, which a tool at ask then refuses.
+   * subject as the person who said yes; absent when the host writes nothing, which a tool at ask then refuses.
    */
   write?(input: {
     pod: string;

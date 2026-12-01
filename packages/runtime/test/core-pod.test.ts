@@ -16,6 +16,7 @@ import { archived, zipOf } from "./zip.js";
 
 const CREATED = "http://purl.org/dc/terms/created";
 const ADDRESS = "https://pod.example/";
+const SUBJECT = "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
 const newStore = (): OxigraphStore => new OxigraphStore();
@@ -30,7 +31,7 @@ function options(
     runtime: RUNTIME,
     pod,
     address: ADDRESS,
-    subject: "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53",
+    subject: SUBJECT,
     title: "",
     vocabulary: new MemoryFiles("https://vocabulary.example/"),
     layout: laidOut,
@@ -667,7 +668,7 @@ describe("Writing a step's files · CorePod.import(), CorePod.open(), CorePod.ju
 <${name}> a prov:Activity ;
   prov:invalidated <urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e> ;
   prov:used <urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> ;
-  prov:wasAssociatedWith <https://pod.example/profile/card.ttl#me> .
+  prov:wasAssociatedWith <${SUBJECT}> .
 `),
       });
       assert.deepEqual(wrote, [
@@ -692,7 +693,7 @@ describe("Writing a step's files · CorePod.import(), CorePod.open(), CorePod.ju
 <${name}> a cascade:Judgment ; cascade:verdict cascade:Same ;
   prov:hadMember <urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e>, <urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> ;
   prov:generatedAtTime "${time}"^^<http://www.w3.org/2001/XMLSchema#dateTime> ;
-  prov:wasAttributedTo <https://pod.example/profile/card.ttl#me> .
+  prov:wasAttributedTo <${SUBJECT}> .
 `),
       });
       const first = await pod.judge(filing("2026-03-04T07:00:00Z"));

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
   appendFile,
@@ -72,6 +72,7 @@ import {
   Unopened,
 } from "cascade-runtime";
 import { kitDownload, kitStory, replayKit } from "cascade-runtime/fixtures";
+import { modelsOwnTurtle } from "cascade-runtime/tools/propose";
 import {
   loadSample,
   sampleExport,
@@ -479,8 +480,8 @@ describe("Opening a pod · openPod()", () => {
     assert.notEqual(inMemory.address, fresh.address);
   });
 
-  it("gives an owner and files that all lie under its address", async () => {
-    assert.ok(fresh.owner.startsWith(fresh.address));
+  it("gives an owner, who is its subject, and files that all lie under its address", async () => {
+    assert.equal(fresh.owner, fresh.subject);
     const rows = (await fresh.ask("pod/Which file states each thing")).map(
       textRow,
     );
@@ -2012,6 +2013,74 @@ describe("Entering a record by hand · pod.enter()", () => {
     assert.ok(twice.refused);
     assert.deepEqual(twice.wrote, []);
     assert.deepEqual(left, held);
+  });
+});
+
+/**
+ * An entry's session names who asserted what it states and who recorded it: the recorder is the subject unless the app
+ * names another, and a model's own claim reads back as the model's, with its version, never as a person's.
+ * @rule runtime/arrivals.feature A12
+ */
+describe("Reading who said an entry and who recorded it · pod.enter()", () => {
+  const MODEL = {
+    iri: "urn:uuid:0f3b6c2a-81d4-4e57-9b0e-5a7c1d9e2f64",
+    label: "Example assistant model",
+    version: "2026-11",
+  };
+  const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
+  let owned: Pod;
+  let rows: TextRow[];
+
+  const drafts = (name: string, subject: string) =>
+    `@prefix cascade: <${CASCADE}> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:cascade:output-0> a cascade:ProblemOrDiagnosis .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  cascade:conditionName "${name}" ; cascade:patient <${subject}> .
+`;
+  const condition = (name: string, subject: string) => `${drafts(name, subject)}
+@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:${randomUUID()}> a prov:Activity ;
+  prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
+`;
+
+  before(async () => {
+    owned = await openPodWith(kept, join(pods, "who-said-what"));
+    const { subject } = owned;
+    await owned.enter(condition("Asthma", subject));
+    await owned.enter(condition("Eczema", subject), { recorder: SALLY });
+    await owned.enter(
+      modelsOwnTurtle(
+        drafts("Fever", subject),
+        MODEL,
+        `urn:uuid:${randomUUID()}`,
+      ),
+    );
+    rows = (await owned.ask("entry/Where it came from")).map(textRow);
+  });
+
+  after(async () => {
+    await owned.close();
+  });
+
+  const read = (name: string) =>
+    rows.find((row) => row.recordLabel?.includes(name));
+
+  it("records an entry by the subject when the app names no one else", () => {
+    assert.equal(read("Asthma")?.asserter, owned.subject);
+    assert.equal(read("Asthma")?.recorder, owned.subject);
+  });
+
+  it("records an entry by the person the app says is running the pod", () => {
+    assert.equal(read("Eczema")?.asserter, owned.subject);
+    assert.equal(read("Eczema")?.recorder, SALLY);
+  });
+
+  it("reads a claim a model made as the model's, with its version, and not as a person's", () => {
+    const fever = read("Fever");
+    assert.equal(fever?.asserter, MODEL.iri);
+    assert.equal(fever?.asserterVersion, MODEL.version);
+    assert.equal(fever?.recorder, MODEL.iri);
   });
 });
 

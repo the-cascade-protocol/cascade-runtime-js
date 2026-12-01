@@ -90,6 +90,8 @@ const SERVER = `${CASCADE}Server`;
 const DOCUMENT_IMPORT = `${CASCADE}DocumentImport`;
 const RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label";
 const HAND_ENTRY_SESSION = `${CASCADE}HandEntrySession`;
+const ENTERER_ROLE = `${CASCADE}EntererRole`;
+const AGENT_VERSION = `${PAV}version`;
 const SERVER_BASE_URL = `${CASCADE}serverBaseUrl`;
 const PATIENT = `${CASCADE}patient`;
 const OA = "http://www.w3.org/ns/oa#";
@@ -1606,11 +1608,15 @@ export async function entryChecked(
   return { statements: graph.triples, labels };
 }
 
-/** An entry: its session's description, and each draft as a record (N2) with its version and first revision (A12). */
+/**
+ * An entry: its session's description, and each draft as a record (N2) with its version and first revision (A12). An
+ * entry that names no association in `cascade:EntererRole` is recorded by `recorder`, whoever runs the pod.
+ */
 export async function fileEntry(
   context: StepContext,
   entry: StepFile,
   shapes: Shapes,
+  recorder: string,
 ): Promise<string> {
   const { graph, session } = await entryGraph(context, entry, shapes);
   const [at] = graph.objects(session, STARTED) as [Literal];
@@ -1685,6 +1691,15 @@ export async function fileEntry(
   }
   await revisions.write(context.writes);
   const act = graph.closure(session);
+  const recorded = act.some(
+    ([, p, o]) => p.value === `${PROV}hadRole` && o.value === ENTERER_ROLE,
+  );
+  const association = blank("recorder");
+  const described = agentsDescribed(graph, act);
+  const typed = described.some(
+    ([s, p, o]) =>
+      s.value === recorder && p.value === TYPE && o.value === `${PROV}Person`,
+  );
   context.writes.act({
     name: session.value,
     path: sessions.path(session.value),
@@ -1694,15 +1709,29 @@ export async function fileEntry(
         session,
         HAND_ENTRY_SESSION,
       ),
-      ...agentsDescribed(graph, act),
+      ...described,
+      ...(recorded
+        ? []
+        : [
+            [
+              session,
+              iri(`${PROV}qualifiedAssociation`),
+              association,
+            ] as Triple,
+            [association, iri(`${PROV}agent`), iri(recorder)] as Triple,
+            [association, iri(`${PROV}hadRole`), iri(ENTERER_ROLE)] as Triple,
+            ...(typed
+              ? []
+              : [[iri(recorder), iri(TYPE), iri(`${PROV}Person`)] as Triple]),
+          ]),
     ],
   });
   return session.value;
 }
 
 /**
- * What `graph` says of each agent the associations in `act` name by an IRI: its types and its label, which the act's file
- * holds so that it can be read alone.
+ * What `graph` says of each agent the associations in `act` name by an IRI: its types, its label and its version, which
+ * the act's file holds so that it can be read alone.
  */
 function agentsDescribed(graph: Graph, act: readonly Triple[]): Triple[] {
   const agents = new Map(
@@ -1715,7 +1744,12 @@ function agentsDescribed(graph: Graph, act: readonly Triple[]): Triple[] {
   return [...agents.values()].flatMap((agent) =>
     graph
       .match(agent)
-      .filter(([, p]) => p.value === TYPE || p.value === RDFS_LABEL),
+      .filter(
+        ([, p]) =>
+          p.value === TYPE ||
+          p.value === RDFS_LABEL ||
+          p.value === AGENT_VERSION,
+      ),
   );
 }
 

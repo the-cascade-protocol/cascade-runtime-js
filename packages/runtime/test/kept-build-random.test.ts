@@ -17,7 +17,7 @@ import { ROOT } from "./vocabulary.js";
 
 const CLEO = "urn:uuid:e3b7a9c2-4d16-4f85-9a3e-7c1b5d9f2e48";
 const ADDRESS = "https://pod.example/";
-const ME = `${ADDRESS}profile/card.ttl#me`;
+const ME = CLEO;
 /** The profile of the patient Cleo's export names, which her About in the matcher's rules claims. */
 const PROFILE = "urn:uuid:dccb6776-d640-88e5-a7b3-7e2e1b860abe";
 const FOLDER = "runtime/scripted-input/cleo/";

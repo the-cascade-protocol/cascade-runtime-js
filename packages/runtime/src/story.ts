@@ -1,3 +1,7 @@
+/**
+ * What a step does. `by` and `person` name a related person by the `foaf:name` their record's current version has, and
+ * are absent for the subject.
+ */
 export type Happened =
   | { readonly kind: "creation" }
   | {
@@ -6,7 +10,7 @@ export type Happened =
       readonly converted: string;
     }
   | { readonly kind: "connect"; readonly folder: string }
-  | { readonly kind: "entry"; readonly file: string }
+  | { readonly kind: "entry"; readonly file: string; readonly by?: string }
   | {
       readonly kind: "judgment";
       readonly file: string;
@@ -18,7 +22,10 @@ export type Happened =
       readonly file: string;
       /** What the person answers the door's question: yes, no, a dismissed question, or none before the door stops waiting. */
       readonly answer: ProposalAnswer;
+      /** The related person who says it, by the name their record's current version has; the subject when absent. */
+      readonly by?: string;
     }
+  | { readonly kind: "runs"; readonly person?: string }
   | { readonly kind: "reference"; readonly name: string }
   | { readonly kind: "matcher"; readonly takes?: string }
   | { readonly kind: "open"; readonly tables: string }

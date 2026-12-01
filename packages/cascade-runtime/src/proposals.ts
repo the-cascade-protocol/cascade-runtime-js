@@ -17,6 +17,8 @@ export type Answer = "yes" | "no" | "dismissed" | "unanswered";
 export interface Model {
   readonly iri: string;
   readonly label: string;
+  /** The model's version, written as `pav:version` of the model where the Turtle names it. */
+  readonly version?: string;
 }
 
 /** The verdicts a model may propose, by the local name in `cascade:` that each is, lower-cased. */
@@ -44,8 +46,13 @@ export interface Written {
 /** What turns a proposal into the Turtle a host files: who proposed it, who said yes, and the session's name for an entry. */
 export interface Recording {
   readonly model: Model;
-  /** The pod's owner, who said yes: `<pod address>profile/card.ttl#me`. */
-  readonly owner: string;
+  /** The pod's subject. */
+  readonly subject: string;
+  /**
+   * Who said yes, by the IRI that names them in the pod: the subject, or the record of a related person. The subject
+   * when absent.
+   */
+  readonly by?: string;
   /** The new name of an entry's session, a random `urn:uuid:` the host mints. */
   readonly session?: string;
 }
@@ -67,52 +74,86 @@ function quoted(text: string): string {
     .replaceAll("\r", "\\r")}"`;
 }
 
+const PREFIXES = `@prefix cascade: <${CASCADE}> .
+@prefix pav: <http://purl.org/pav/> .
+@prefix prov: <${PROV}> .
+@prefix rdfs: <${RDFS}> .
+`;
+
+/** The model as the act's file describes it: a `prov:SoftwareAgent` with its label and, when it has one, its version. */
+const modelDescribed = ({ iri, label, version }: Model): string =>
+  `<${iri}> a prov:SoftwareAgent ; rdfs:label ${quoted(label)}${version === undefined ? "" : ` ; pav:version ${quoted(version)}`} .
+`;
+
 /**
  * What a write a model proposed records, in the Turtle a host files (Y3): the act that wrote it has an association in
- * `cascade:ModelProposerRole` whose agent is the model, a `prov:SoftwareAgent` typed in the same file, and one in
- * `cascade:PatientRole` whose agent is the owner, who said yes, a `prov:Person`. A judgment is attributed to the owner,
- * and a retraction associated with them, as the owner's own are. The host adds the time, and for a judgment or a
- * retraction the name, which stands for it as `urn:cascade:this-judgment`.
+ * `cascade:ModelProposerRole` whose agent is the model, a `prov:SoftwareAgent` typed in the same file, and one whose
+ * agent is the person who said yes, a `prov:Person`, in `cascade:PatientRole` when they are the subject and in
+ * `cascade:RelatedPersonRole` when they are not. On an entry's session that association is also in `cascade:AuthorRole`,
+ * the claims being theirs, and the same person is its recorder, in `cascade:EntererRole`. A judgment is attributed to the
+ * person who said yes, and a retraction associated with them, as their own are. The host adds the time, and for a
+ * judgment or a retraction the name, which stands for it as `urn:cascade:this-judgment`.
  *
  * @throws Refusal when an entry's `session` is not given.
  */
 export function proposedTurtle(
   proposal: Proposal,
-  { model, owner, session }: Recording,
+  { model, subject, by = subject, session }: Recording,
 ): string {
+  const capacity = by === subject ? "PatientRole" : "RelatedPersonRole";
+  const association = (roles: string): string =>
+    `[ prov:agent <${by}> ; prov:hadRole ${roles} ]`;
+  const proposer = `[ prov:agent <${model.iri}> ; prov:hadRole cascade:ModelProposerRole ]`;
   const associations = `prov:qualifiedAssociation
-      [ prov:agent <${model.iri}> ; prov:hadRole cascade:ModelProposerRole ] ,
-      [ prov:agent <${owner}> ; prov:hadRole cascade:PatientRole ]`;
-  const agents = `<${owner}> a prov:Person .
-<${model.iri}> a prov:SoftwareAgent ; rdfs:label ${quoted(model.label)} .
-`;
-  const prefixes = `@prefix cascade: <${CASCADE}> .
-@prefix prov: <${PROV}> .
-@prefix rdfs: <${RDFS}> .
-`;
+      ${proposer} ,
+      ${association(`cascade:${capacity}`)}`;
+  const agents = `<${by}> a prov:Person .
+${modelDescribed(model)}`;
   switch (proposal.kind) {
     case "entry":
       if (session === undefined)
         throw new Refusal("an entry's session needs a name");
       return `${proposal.turtle}
-${prefixes}<${session}> a cascade:HandEntrySession , prov:Activity ;
+${PREFIXES}<${session}> a cascade:HandEntrySession , prov:Activity ;
   rdfs:label "entered by a model, which the person said yes to" ;
-  ${associations} .
+  prov:qualifiedAssociation
+      ${proposer} ,
+      ${association(`cascade:AuthorRole , cascade:${capacity}`)} ,
+      ${association("cascade:EntererRole")} .
 ${agents}`;
     case "judgment":
-      return `${prefixes}<${THIS_JUDGMENT}> a cascade:Judgment ;
+      return `${PREFIXES}<${THIS_JUDGMENT}> a cascade:Judgment ;
   cascade:verdict cascade:${proposal.verdict.replace(/^./, (first) => first.toUpperCase())} ;
   prov:hadMember ${proposal.members.map((member) => `<${member}>`).join(" , ")} ;
-  prov:wasAttributedTo <${owner}> ;
+  prov:wasAttributedTo <${by}> ;
   prov:wasGeneratedBy [ ${associations} ] .
 ${agents}`;
     case "retraction":
-      return `${prefixes}<${THIS_JUDGMENT}> a prov:Activity ;
+      return `${PREFIXES}<${THIS_JUDGMENT}> a prov:Activity ;
   prov:invalidated <${proposal.judgment}> ;
-  prov:wasAssociatedWith <${owner}> ;
+  prov:wasAssociatedWith <${by}> ;
   ${associations} .
 ${agents}`;
   }
+}
+
+/**
+ * An entry a model makes in its own name, in the Turtle a host files: the model is the asserter of what it states, in
+ * `cascade:AuthorRole`, and its recorder, in `cascade:EntererRole`, a `prov:SoftwareAgent` described in the same file
+ * with its label and its `version`. It names no person, who is not asked and has not said yes.
+ */
+export function modelsOwnTurtle(
+  entry: string,
+  model: Model,
+  session: string,
+): string {
+  return `${entry}
+${PREFIXES}<${session}> a cascade:HandEntrySession , prov:Activity ;
+  rdfs:label "entered by a model in its own name" ;
+  prov:qualifiedAssociation
+      [ prov:agent <${model.iri}> ; prov:hadRole cascade:AuthorRole ] ,
+      [ prov:agent <${model.iri}> ; prov:hadRole cascade:EntererRole ] .
+${modelDescribed(model)}`;
 }
 
 /** What a host found of a proposal before the person is asked, nothing written. */

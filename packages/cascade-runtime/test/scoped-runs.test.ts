@@ -12,7 +12,6 @@ import { resolved } from "../src/node/resolved.js";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const ADDRESS = "https://pod.example/";
 const SUBJECT = "urn:uuid:5b0c6a3e-2f41-4d8b-9e07-c1a4f8d26b93";
-const OWNER = `${ADDRESS}profile/card.ttl#me`;
 /** Allergen codes the records draw from, few enough that acts share them. */
 const CODES = [
   "10180",
@@ -71,7 +70,7 @@ function entry(
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 <${activity}> a prov:Activity ; rdfs:label "entered in the Cascade app" ;
-  prov:qualifiedAssociation [ prov:agent <${OWNER}> ; prov:hadRole cascade:PatientRole ] .
+  prov:qualifiedAssociation [ prov:agent <${SUBJECT}> ; prov:hadRole cascade:PatientRole ] .
 ${outputs.join("\n")}
 `;
   return {
@@ -179,8 +178,8 @@ test("a run that takes records writes what it writes reading every record, over 
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 <${time.newId()}> a cascade:Judgment ; cascade:verdict cascade:${verdict} ;
   prov:hadMember ${members.map((member) => `<${member}>`).join(" , ")} ;
-  prov:wasAttributedTo <${OWNER}> ; prov:generatedAtTime "${when}"^^xsd:dateTime .
-<${OWNER}> a prov:Person .
+  prov:wasAttributedTo <${SUBJECT}> ; prov:generatedAtTime "${when}"^^xsd:dateTime .
+<${SUBJECT}> a prov:Person .
 `),
     });
     assert.equal(judged.refused, undefined);

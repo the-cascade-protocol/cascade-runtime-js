@@ -62,6 +62,8 @@ export const proposer: Proposer = async ({
   pod,
   file,
   answer,
+  person,
+  subject,
   address,
   layout,
   time,
@@ -88,7 +90,8 @@ export const proposer: Proposer = async ({
         );
       const turtle = proposedTurtle(proposal as Proposal, {
         model,
-        owner: `${address}${layout.card}#me`,
+        subject,
+        by: person,
         session: time.newId(),
       });
       performed =

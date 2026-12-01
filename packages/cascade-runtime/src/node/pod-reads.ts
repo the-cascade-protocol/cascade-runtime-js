@@ -138,7 +138,7 @@ export function podReads(
       if (refused !== undefined) return { refused };
       const turtle = proposedTurtle(proposal, {
         model,
-        owner: pod.owner,
+        subject: pod.subject,
         session: randomId(),
       });
       if (proposal.kind === "entry") {

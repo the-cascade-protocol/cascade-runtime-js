@@ -1416,10 +1416,16 @@ export class CorePod {
     });
   }
 
-  /** An entry (A12), refused where its statements break the vocabulary's shapes. */
-  enter(entry: StepFile): Promise<Performed> {
+  /**
+   * An entry (A12), refused where its statements break the vocabulary's shapes. One that names no recorder is recorded
+   * by `recorder`, whoever runs the pod as the app says: the subject unless it says another.
+   */
+  enter(
+    entry: StepFile,
+    recorder: string = this.#options.subject,
+  ): Promise<Performed> {
     return this.#step(async (context) =>
-      fileEntry(context, entry, await this.#shapes()),
+      fileEntry(context, entry, await this.#shapes(), recorder),
     );
   }
 

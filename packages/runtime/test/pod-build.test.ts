@@ -631,7 +631,7 @@ describe("Keeping one build of a pod across steps · CorePodOptions.build, CoreP
         .filter((path) => layout.isRdf(path))
         .map((path) => address + path);
       const entering = opened(entered, counting.newStore);
-      const owner = `${address}${layout.card}#me`;
+      const owner = subject;
       ({ refused } = await entering.enter({
         bytes: new TextEncoder().encode(`
           <urn:uuid:${crypto.randomUUID()}> a <http://www.w3.org/ns/prov#Activity> ;
@@ -729,7 +729,7 @@ describe("Keeping one build of a pod across steps · CorePodOptions.build, CoreP
       const counting = countingStores();
       const stepping = opened(files, counting.newStore);
       await stepping.refuse("a first step");
-      const owner = `${address}${layout.card}#me`;
+      const owner = subject;
       const { wrote, refused } = await stepping.enter({
         bytes: new TextEncoder().encode(`
           <urn:uuid:${crypto.randomUUID()}> a <http://www.w3.org/ns/prov#Activity> ;
@@ -796,15 +796,15 @@ describe("Keeping one build of a pod across steps · CorePodOptions.build, CoreP
 
   /** An About judgment of `profile`, as the owner files it, named at random. */
   function aboutJudgment(profile: string): StepFile {
-    return aboutJudgmentIn({ address, subject }, profile);
+    return aboutJudgmentIn({ subject }, profile);
   }
 
-  /** An About judgment of `profile` as the owner of the pod at `in.address`, whose person is `in.subject`, files it. */
+  /** An About judgment of `profile` as the owner of the pod whose person is `in.subject`, files it. */
   function aboutJudgmentIn(
-    { address, subject }: { address: string; subject: string },
+    { subject }: { readonly subject: string },
     profile: string,
   ): StepFile {
-    const owner = `${address}${layout.card}#me`;
+    const owner = subject;
     return {
       bytes: new TextEncoder().encode(`
           <urn:uuid:${crypto.randomUUID()}> a <https://ns.cascadeprotocol.org/cascade#Judgment> ;

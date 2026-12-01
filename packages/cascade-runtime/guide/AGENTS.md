@@ -64,7 +64,7 @@ A missing or empty folder is a new pod, the only time `title` is read;
 `openPod()` is one in memory. A pod made with no `title` has `pod.titled` false and
 is named for its folder; `await pod.retitle(name)` titles it, in its manifest and
 its `pod.json`, for every later open, and changes no kept answer. `subject` is whom the records are about, `owner`
-who keeps the pod, `address` a random base its names are made from: no identity
+the same IRI, under which the person acts in the pod, `address` a random base its names are made from: no identity
 is registered under either.
 A pod's answers are kept beside it, never in it: in `.answers/<name>/` beside
 its folder. An ask by name returns what was kept until any step changes the
@@ -407,7 +407,7 @@ function entrySession(pod, type, statements) {
   const session = `urn:uuid:${crypto.randomUUID()}`;
   return `${PREFIXES}
 <${session}> a prov:Activity ; rdfs:label "entered by the person" ;
-  prov:qualifiedAssociation [ prov:agent <${pod.owner}> ; prov:hadRole cascade:PatientRole ] .
+  prov:qualifiedAssociation [ prov:agent <${pod.owner}> ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
 <urn:cascade:output-0> a ${type} .
 <urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
   ${statements.filter(Boolean).join(" ;\n  ")} ;
@@ -471,6 +471,11 @@ code, a vaccine code and a procedure's SNOMED code are each an absolute IRI in
 their system, else `iri()` throws. `enter` runs the matcher. Only a
 hospital's record gives an entry a status: an entered allergy joined to none has
 none, and `pod/My active allergies` lists it with the status `not stated`.
+
+The session's `cascade:AuthorRole` association names who asserted what the entry states, with the capacity they
+state it in: `cascade:PatientRole` for the subject, `cascade:RelatedPersonRole` for another person, whose record
+(a `cascade:RelatedPerson` draft) names them. An entry that names no `cascade:EntererRole` association is
+recorded by whoever runs the pod: the subject, unless `pod.enter(turtle, { recorder })` names another person's IRI.
 
 ## Judge
 

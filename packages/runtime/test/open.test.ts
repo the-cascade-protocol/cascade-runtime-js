@@ -129,7 +129,7 @@ async function variantPod(
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 <urn:uuid:9d3e7a14-52b8-4c61-a0f2-6e8b1d4c7a95> a prov:Activity ; rdfs:label "entered in the Cascade app" ;
-  prov:qualifiedAssociation [ prov:agent <${story.address}profile/card.ttl#me> ; prov:hadRole cascade:PatientRole ] .
+  prov:qualifiedAssociation [ prov:agent <${story.subject}> ; prov:hadRole cascade:PatientRole ] .
 ${variant(0)}
 ${variant(1)}`),
     base: "https://tables.example/variants.ttl",
@@ -581,7 +581,7 @@ describe("Opening a pod with tables other than the ones it was matched with · C
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 <urn:uuid:9d3e7a14-52b8-4c61-a0f2-6e8b1d4c7a95> a prov:Activity ; rdfs:label "entered in the Cascade app" ;
-  prov:qualifiedAssociation [ prov:agent <${address}profile/card.ttl#me> ; prov:hadRole cascade:PatientRole ] .
+  prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:PatientRole ] .
 ${variant(0)}
 ${variant(1)}`),
         base: "https://tables.example/variants.ttl",
