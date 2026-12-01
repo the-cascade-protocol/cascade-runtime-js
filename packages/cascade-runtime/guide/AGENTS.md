@@ -324,9 +324,10 @@ your own has no list columns. Each question's columns, and how to read a list's 
 - `entry/What it shows`: each entry's fields and its members', each with the record it came from, the lead's first, and the parts of a dose, a reference bound or a time written short of the second, each value with the `Part` it sits on.
 - `entry/What needs review`: entries a person should look at, and why.
 - `entry/Where it came from`: each member's arrival, import and hospital, who asserted it and how they know it, and who recorded it.
+- `entry/What a person made or agreed to`: each claim a person made or agreed to, and which.
 - `judgment/What needs review`: Same judgments a newer version may undo.
 - `judgment/Whether it counts`: whether each judgment counts, and why not.
-- `judgment/Who judged what`: everything each judgment says.
+- `judgment/Who judged what`: everything each judgment says, a link's `fromMember` included.
 - `pod/How many judgments count`: counting judgments by verdict and maker.
 - `pod/How many of each kind`: things of each type.
 - `pod/My active allergies`: allergies a hospital gave the status active, or none gave a status (`not stated`), each
@@ -574,8 +575,21 @@ record leaves every view; one over a revision only stops it being current. A
 `record/Its revisions, in the order they arrived` or `record/What needs review`
 gives them, the earlier first: it outranks every clock, so it is how the person
 fixes a pick `record/What needs review` lists, and picks which member of an
-entry leads. A retraction takes a judgment back; none is edited.
+entry leads. A retraction takes a statement back, a judgment, an assertion, a note or a record; none is edited,
+and what it takes back stays in every view, read as withdrawn from `judgment/Who judged what`.
 `cascade:OwnerStatement` is the one basis a person states.
+
+A person answers a claim, a record, with `cascade:Agreed` or `cascade:Declined` over it, a decline never an
+Erroneous: nothing leaves any view for it, and `entry/What a person made or agreed to` lists what each person made
+or agreed to. Of a medication record, `cascade:Taking`, `cascade:StoppedTaking` or `cascade:NotSureIfTaking` says
+whether they take it as of the judgment's time, and the next answer names the earlier by `dct:replaces`. A link,
+`cascade:IsAboutLink`, `cascade:SupportsLink`, `cascade:CountsAgainstLink`, `cascade:GivenForLink` or
+`cascade:AnswersLink`, names two records or more and the one it is from, as `cascade:fromMember`. A note or a visit
+question is a Web Annotation (`oa:Annotation`, `oa:motivatedBy` `oa:commenting` or `oa:questioning`, an
+`oa:hasTarget` of each record it is about and an `oa:hasBody` that is an `oa:TextualBody`), named and filed with
+`pod.judge` as a judgment is; no question lists notes, so read them with SPARQL over `oa:hasTarget`. A judgment, a note
+or a retraction that names no `cascade:EntererRole` association is recorded by whoever runs the pod: the subject,
+unless `pod.judge(turtle, { recorder })` names another person's IRI.
 
 When a newer rule list stops joining pairs the matcher joined, its first run
 files one finding naming those matcher judgments, and `entry/What needs review` lists it

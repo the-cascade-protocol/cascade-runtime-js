@@ -249,7 +249,7 @@ export interface Pod {
     statements?: readonly Triple[];
     labels?: ReadonlyMap<string, string>;
   }>;
-  judge(turtle: string): Promise<Done>;
+  judge(turtle: string, options?: { recorder?: string }): Promise<Done>;
   /** Why `judge` would fail on the Turtle before the pod's rules are asked, or nothing, writing nothing. */
   checkJudgment(turtle: string): Promise<string | undefined>;
   /**
@@ -1058,9 +1058,10 @@ class OpenPod implements Pod {
     });
   }
 
-  judge(turtle: string): Promise<Done> {
+  judge(turtle: string, options: { recorder?: string } = {}): Promise<Done> {
+    acceptOptions("pod.judge", options, { recorder: true });
     this.#writing();
-    return this.#next(() => this.#judge(turtle));
+    return this.#next(() => this.#judge(turtle, options.recorder));
   }
 
   checkJudgment(turtle: string): Promise<string | undefined> {
@@ -1631,7 +1632,7 @@ class OpenPod implements Pod {
     return `${this.address}${this.#parts.layout.viewsFolder}`;
   }
 
-  #judge(turtle: string): Promise<Done> {
+  #judge(turtle: string, recorder?: string): Promise<Done> {
     return judged(
       {
         core: this.#core,
@@ -1641,6 +1642,7 @@ class OpenPod implements Pod {
         time: clock,
       },
       turtle,
+      recorder,
     );
   }
 

@@ -2211,6 +2211,71 @@ describe("Recording the owner's judgment · pod.judge()", () => {
     });
   });
 
+  describe("given who runs the pod when a person's judgment, note or retraction is filed (N10)", () => {
+    const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
+    const NOTE = "urn:uuid:0b664034-d65f-4afe-bfba-06def43af1a6";
+    const TURTLE = `${PREFIXES}PREFIX oa: <${OA}>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+`;
+
+    const recorders = async (name: string): Promise<string[]> =>
+      (
+        await select(
+          owned,
+          `SELECT ?agent WHERE {
+            { <${name}> prov:wasGeneratedBy ?act } UNION { BIND (<${name}> AS ?act) }
+            ?act prov:qualifiedAssociation [ prov:hadRole cascade:EntererRole ; prov:agent ?agent ]
+          }`,
+        )
+      ).map((row) => row.agent ?? "");
+    const note = (target: string) => `${TURTLE}
+<${NOTE}> a oa:Annotation ; oa:motivatedBy oa:questioning ; oa:hasTarget <${target}> ;
+  oa:hasBody [ a oa:TextualBody ; rdf:value "Is it safe?" ] ;
+  prov:wasAttributedTo <${owned.owner}> ;
+  prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${owned.owner}> ; prov:hadRole cascade:PatientRole ] ] .
+<${owned.owner}> a prov:Person .`;
+
+    it("records a judgment by the subject unless the app names another who runs the pod", async () => {
+      const [mine, hers] = [
+        await owned.judge(verdict(owned, "Agreed", [record])),
+        await owned.judge(verdict(owned, "Declined", [record]), {
+          recorder: SALLY,
+        }),
+      ];
+      assert.deepEqual(await recorders(mine.judgment ?? ""), [owned.subject]);
+      assert.deepEqual(await recorders(hers.judgment ?? ""), [SALLY]);
+    });
+
+    it("files a note under the name it arrives with, and a retraction of it, each recorded by whoever runs the pod", async () => {
+      const filed = await owned.judge(note(record), { recorder: SALLY });
+      assert.deepEqual([filed.refused, filed.judgment], [undefined, NOTE]);
+      assert.deepEqual(await recorders(NOTE), [SALLY]);
+      const withdrawn = await owned.judge(
+        `${TURTLE}
+<urn:cascade:this-judgment> a prov:Activity ; prov:invalidated <${NOTE}> ; prov:wasAssociatedWith <${owned.owner}> ;
+  prov:qualifiedAssociation [ prov:agent <${owned.owner}> ; prov:hadRole cascade:PatientRole ] .
+<${owned.owner}> a prov:Person .`,
+      );
+      assert.deepEqual(await recorders(withdrawn.judgment ?? ""), [
+        owned.subject,
+      ]);
+    });
+
+    it("counts no note that is not typed oa:Annotation, and says the file holds none", async () => {
+      await assert.rejects(
+        owned.judge(note(record).replace("a oa:Annotation ;", "")),
+        /holds no judgment, note or retraction/,
+      );
+    });
+
+    it("refuses a note of a row of a view, as it refuses a judgment of one", async () => {
+      await assert.rejects(
+        owned.judge(note(`${owned.address}clinical/allergies.ttl#abc`)),
+        /view entry/,
+      );
+    });
+  });
+
   describe("given an acknowledgement of a warning", () => {
     const KIND = "ClockBehind";
     const PAIR_KIND = "MatcherJudgmentsNoLongerReached";

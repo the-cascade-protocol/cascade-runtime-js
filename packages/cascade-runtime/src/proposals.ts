@@ -90,8 +90,9 @@ const modelDescribed = ({ iri, label, version }: Model): string =>
  * `cascade:ModelProposerRole` whose agent is the model, a `prov:SoftwareAgent` typed in the same file, and one whose
  * agent is the person who said yes, a `prov:Person`, in `cascade:PatientRole` when they are the subject and in
  * `cascade:RelatedPersonRole` when they are not. On an entry's session that association is also in `cascade:AuthorRole`,
- * the claims being theirs, and the same person is its recorder, in `cascade:EntererRole`. A judgment is attributed to the
- * person who said yes, and a retraction associated with them, as their own are. The host adds the time, and for a
+ * the claims being theirs. The same person is the recorder, in `cascade:EntererRole`, of the entry's session, of a
+ * judgment and of a retraction. A judgment is attributed to the person who said yes, and a retraction associated with
+ * them, as their own are. The host adds the time, and for a
  * judgment or a retraction the name, which stands for it as `urn:cascade:this-judgment`.
  *
  * @throws Refusal when an entry's `session` is not given.
@@ -106,7 +107,8 @@ export function proposedTurtle(
   const proposer = `[ prov:agent <${model.iri}> ; prov:hadRole cascade:ModelProposerRole ]`;
   const associations = `prov:qualifiedAssociation
       ${proposer} ,
-      ${association(`cascade:${capacity}`)}`;
+      ${association(`cascade:${capacity}`)} ,
+      ${association("cascade:EntererRole")}`;
   const agents = `<${by}> a prov:Person .
 ${modelDescribed(model)}`;
   switch (proposal.kind) {
