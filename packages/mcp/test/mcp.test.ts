@@ -89,6 +89,7 @@ function endsWith(args: string[], inFolder?: string): Promise<Ended> {
 }
 
 const USAGE = "usage: cascade-mcp --pods <folder> [--check-tables]";
+const RUNNER = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
 
 before(
   async () => {
@@ -165,6 +166,61 @@ describe("Serving a folder of pods to an MCP client · cascade-mcp --pods, --che
     });
   });
 
+  describe("when started with `--runner`", () => {
+    it("asks the runner, and reads back an entry the person said yes to as the runner's, as asserter and recorder", async () => {
+      const own = await mkdtemp(join(tmpdir(), "cascade-mcp-runner-"));
+      const asked: string[] = [];
+      const runs = new Client(
+        { name: "test", version: "0.0.0" },
+        { capabilities: { elicitation: {} } },
+      );
+      runs.setRequestHandler("elicitation/create", async (request) => {
+        asked.push(request.params.message);
+        return { action: "accept", content: { yes: true } };
+      });
+      try {
+        const made = await openPod(join(own, "p"));
+        const subject = made.subject;
+        await made.close();
+        await runs.connect(
+          new StdioClientTransport(
+            command(["--pods", own, "--runner", RUNNER]),
+          ),
+        );
+        const turtle = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:cascade:output-0> a cascade:ProblemOrDiagnosis .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  cascade:conditionName "Asthma" ;
+  cascade:patient <${subject}> .
+`;
+        const proposed = await runs.callTool({
+          name: "propose_entry",
+          arguments: { pod: "p", turtle },
+        });
+        const [said] = proposed.content as { text: string }[];
+        assert.equal(
+          (JSON.parse(said!.text) as { written: boolean }).written,
+          true,
+        );
+        assert.match(asked[0]!, new RegExp(`as ${RUNNER}, who runs this pod`));
+        const read = await runs.callTool({
+          name: "ask",
+          arguments: { pod: "p", question: "entry/Where it came from" },
+        });
+        const [first] = read.content as { text: string }[];
+        const { rows } = JSON.parse(first!.text) as {
+          rows: Record<string, string>[];
+        };
+        assert.equal(rows[0]?.asserter, RUNNER);
+        assert.equal(rows[0]?.recorder, RUNNER);
+      } finally {
+        await runs.close();
+        await rm(own, { recursive: true, force: true, maxRetries: 5 });
+      }
+    });
+  });
+
   describe("when started without `--check-tables`", () => {
     it('answers `reference_table_checks` with `tables: "off"` and a sentence that names the flag', async () => {
       const { value } = await call("reference_table_checks", {
@@ -191,6 +247,7 @@ describe("Starting cascade-mcp · --pods, --help", () => {
         none: [],
         missing: ["--pods", never()],
         unknown: ["--nope"],
+        notIri: ["--pods", folder, "--runner", "Sally"],
         help: ["--help"],
       };
       await Promise.all(
@@ -226,6 +283,16 @@ describe("Starting cascade-mcp · --pods, --help", () => {
       const { status, stdout, stderr } = started.get("unknown")!;
       assert.equal(status, 2);
       assert.match(stderr.split("\n")[0]!, /--nope/);
+      assert.ok(stderr.includes(USAGE));
+      assert.equal(stdout, "");
+    });
+  });
+
+  describe("with a `--runner` that is no IRI", () => {
+    it("exits with status 2, naming `--runner`, with the usage", () => {
+      const { status, stdout, stderr } = started.get("notIri")!;
+      assert.equal(status, 2);
+      assert.equal(stderr.split("\n")[0], "--runner is no IRI: Sally");
       assert.ok(stderr.includes(USAGE));
       assert.equal(stdout, "");
     });
@@ -305,6 +372,20 @@ describe("Printing Claude Desktop's settings · cascade-mcp --settings", () => {
         [option, realpathSync(printed!), kept],
         ["--pods", realpathSync(folder), "--check-tables"],
       );
+    });
+  });
+
+  describe("when given `--runner`", () => {
+    it("keeps it in the printed arguments", async () => {
+      const { stdout } = await endsWith([
+        "--pods",
+        folder,
+        "--settings",
+        "--runner",
+        RUNNER,
+      ]);
+      const [server] = Object.values((JSON.parse(stdout) as Block).mcpServers);
+      assert.deepEqual(server!.args.slice(-2), ["--runner", RUNNER]);
     });
   });
 

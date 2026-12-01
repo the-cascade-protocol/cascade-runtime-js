@@ -844,8 +844,15 @@ describe("Recording a write a model proposed in a pod's files · podReads().writ
 
   describe("given the question a person is asked", () => {
     /** The question the tool for `proposal` puts to the person over this pod, which says no. */
-    async function questionFor(name: string, input: Record<string, unknown>) {
-      const again = podReads(podsIn(folder));
+    async function questionFor(
+      name: string,
+      input: Record<string, unknown>,
+      runner?: string,
+    ) {
+      const again = podReads(
+        podsIn(folder),
+        runner === undefined ? {} : { runner },
+      );
       try {
         const { door, asked } = asking("no");
         await toolNamed(name).run(again, { pod: "p", ...input }, door);
@@ -866,7 +873,20 @@ problem or diagnosis
 - condition name: Asthma
 - patient: the person this pod is about
 
-Say yes to write it; nothing is written otherwise.`,
+Say yes, as the patient, to write it; nothing is written otherwise.`,
+      );
+    });
+
+    it("names the person who runs the pod as the one asked, when the host names them", async () => {
+      assert.match(
+        (await questionFor(
+          "propose_judgment",
+          { verdict: "erroneous", members: [held.record] },
+          SALLY,
+        ))!,
+        new RegExp(
+          `\\n\\nSay yes, as ${SALLY}, who runs this pod, to write it; nothing is written otherwise\\.$`,
+        ),
       );
     });
 
@@ -880,7 +900,7 @@ Say yes to write it; nothing is written otherwise.`,
 
 - Condition · Eczema · own entry (entered by a model, which the person said yes to)
 
-Say yes to write it; nothing is written otherwise.`,
+Say yes, as the patient, to write it; nothing is written otherwise.`,
       );
     });
 
@@ -893,7 +913,7 @@ Say yes to write it; nothing is written otherwise.`,
 
 Retracting a judgment sets aside what it said.
 
-Say yes to write it; nothing is written otherwise.`,
+Say yes, as the patient, to write it; nothing is written otherwise.`,
       );
     });
   });
