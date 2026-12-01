@@ -1043,15 +1043,19 @@ const DEFINITIONS: Definition[] = [
       });
     },
   ],
-  [
-    "{person} files the judgment {name} on {time}",
-    (compiled, [, name, when], _stated, _compiling, label) => {
+  ...[
+    ["judgment", "judgments"],
+    ["note", "annotations"],
+  ].map(([thing, folder]): Definition => [
+    `{someone} files the ${thing} {name} on {time}`,
+    (compiled, [someone, name, when], _stated, _compiling, label) => {
       happen(compiled, label, name as string, when as string, {
         kind: "judgment",
-        file: `judgments/${String(name)}.ttl`,
+        file: `${folder}/${String(name)}.ttl`,
+        ...byUnlessSubject(compiled, someone),
       });
     },
-  ],
+  ]),
   [
     "version {name} of {name} arrives on {time}",
     async (

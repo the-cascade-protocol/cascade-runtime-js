@@ -44,9 +44,11 @@ import {
   type OnProgress,
   parseStepFile,
   CASCADE,
+  recorderIri,
   Refusal,
   type StepContext,
   type StepFile,
+  typedInPod,
 } from "./step.js";
 import type { Shapes } from "./shapes.js";
 import { podFiles } from "./dataset.js";
@@ -1641,16 +1643,9 @@ export async function fileEntry(
   shapes: Shapes,
   recorder: string,
 ): Promise<string> {
-  if (!URL.canParse(recorder) || /[\s<>"{}|\\^`]/.test(recorder))
-    throw new Refusal(
-      `the option recorder must be an absolute IRI, not ${JSON.stringify(recorder)}`,
-    );
-  const typed = `SELECT ?type WHERE { <${recorder}> a ?type } LIMIT 1`;
-  const kept = await context.keptDataset();
-  const { rows } = await (kept?.select(typed) ?? context.selectStated(typed));
   const { graph, session } = await entryGraph(context, entry, shapes, {
-    iri: recorder,
-    typedInPod: rows.length > 0,
+    iri: recorderIri(recorder),
+    typedInPod: await typedInPod(context, recorder),
   });
   const [at] = graph.objects(session, STARTED) as [Literal];
   const records = new Map<string, NamedNode>();

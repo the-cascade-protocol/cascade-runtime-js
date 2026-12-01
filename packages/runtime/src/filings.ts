@@ -1,18 +1,30 @@
 import type { CorePod } from "./core-pod.js";
-import { iri, ntriples, RDF, type Term, type Triple, written } from "./rdf.js";
+import { Graph } from "./graph.js";
+import {
+  blank,
+  iri,
+  ntriples,
+  RDF,
+  type Term,
+  type Triple,
+  written,
+} from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
 import type { Shapes } from "./shapes.js";
 import { judgmentFiled } from "./shown.js";
 import {
   parseStepFile,
   CASCADE,
+  recorderIri,
   Refusal,
   type StepContext,
   type StepFile,
+  typedInPod,
 } from "./step.js";
 
 const FOAF = "http://xmlns.com/foaf/0.1/";
 const PROV = "http://www.w3.org/ns/prov#";
+const OA = "http://www.w3.org/ns/oa#";
 const PIM = "http://www.w3.org/ns/pim/space#";
 const SOLID = "http://www.w3.org/ns/solid/terms#";
 
@@ -48,38 +60,44 @@ export async function fileCreation(context: StepContext): Promise<void> {
 }
 
 /**
- * A person's judgment or retraction, filed by its name (N10), a retraction where the layout files what states
- * prov:invalidated: as N16 keeps it (`judgmentFiled`), which is its file as it is when that changes nothing. `read` is
- * the pod as the matcher reads it.
+ * A person's judgment, note or retraction, filed by its name (N10), a note where the layout files what states
+ * oa:motivatedBy and a retraction where it files what states prov:invalidated: as N16 keeps it (`judgmentFiled`), which
+ * is its file as it is when that changes nothing, but that an act that names no association in `cascade:EntererRole`
+ * is given one for `recorder`, whoever runs the pod. `read` is the pod as the matcher reads it.
  */
 export async function fileJudgment(
   context: StepContext,
   judgment: StepFile,
   read: Pick<CorePod, "select">,
   shapes: () => Promise<Shapes>,
+  recorder: string,
 ): Promise<void> {
+  recorderIri(recorder);
   const graph = await parseStepFile(judgment, context.newStore);
-  const judgments = graph.subjects(`${RDF}type`, iri(`${CASCADE}Judgment`));
-  const retractions = graph
-    .subjects(`${PROV}invalidated`)
-    .filter(
-      (s) => graph.match(s, `${RDF}type`, iri(`${PROV}Activity`)).length > 0,
-    );
-  const found = [...judgments, ...retractions];
+  const stated = (kind: string, property?: string) =>
+    graph
+      .subjects(`${RDF}type`, iri(kind))
+      .filter(
+        (s) => property === undefined || graph.match(s, property).length > 0,
+      );
+  const judgments = stated(`${CASCADE}Judgment`);
+  const notes = stated(`${OA}Annotation`, `${OA}motivatedBy`);
+  const retractions = stated(`${PROV}Activity`, `${PROV}invalidated`);
+  const found = [...judgments, ...notes, ...retractions];
   const [one] = found;
   if (found.length !== 1 || one === undefined)
     throw new Refusal(
-      `${judgment.name} holds ${judgments.length} judgments and ${retractions.length} retractions, not one of either`,
+      `${judgment.name} holds ${judgments.length} judgments, ${notes.length} notes and ${retractions.length} retractions, not one of any`,
     );
   const { layout } = context;
   const placement =
     judgments.length === 1
       ? layout.place(`${CASCADE}Judgment`)
       : layout.place(
-          `${PROV}Activity`,
+          notes.length === 1 ? `${OA}Annotation` : `${PROV}Activity`,
           graph.match(one).map(([, p]) => p.value),
         );
-  const filed = await judgmentFiled(
+  const kept = await judgmentFiled(
     read,
     graph.triples,
     context.address + context.layout.viewsFolder,
@@ -88,7 +106,18 @@ export async function fileJudgment(
     async () =>
       (await tableTerms(context.vocabulary, context.newStore)).findingKinds,
   );
-  if ("refused" in filed) throw new Refusal(filed.refused);
+  if ("refused" in kept) throw new Refusal(kept.refused);
+  const recorded = await recordedBy(
+    context,
+    kept.triples,
+    one,
+    retractions.length === 1,
+    recorder,
+  );
+  const filed = {
+    triples: recorded,
+    changed: kept.changed || recorded.length !== kept.triples.length,
+  };
   const path = placement.path(one.value);
   const held = await context.pod.read(path);
   if (held !== undefined) {
@@ -98,16 +127,72 @@ export async function fileJudgment(
     );
     if (
       statedOf(before.triples, one.value) !== statedOf(filed.triples, one.value)
-    )
+    ) {
+      const [was] = recordersOf(before.triples);
+      const [now] = recordersOf(filed.triples);
       throw new Refusal(
-        `${one.value} names a judgment the pod holds already, and this one states something else: a retry states the same`,
+        was !== now
+          ? `${one.value} names a judgment the pod holds already, recorded by ${was ?? "no one"}, and this one is recorded by ${now ?? "no one"}: a different recorder is a different statement`
+          : `${one.value} names a judgment the pod holds already, and this one states something else: a retry states the same`,
       );
+    }
     return;
   }
   context.writes.add(
     path,
     filed.changed ? ntriples(filed.triples) : judgment.bytes,
   );
+}
+
+/**
+ * `triples` with an association in `cascade:EntererRole` on the act of `statement`, whose agent is `recorder`, unless
+ * the act has one or `statement` names no act. A retraction is its own act. The recorder is typed a person only where
+ * neither the file nor the pod types it, so a model that runs the pod stays a software agent.
+ */
+async function recordedBy(
+  context: StepContext,
+  triples: readonly Triple[],
+  statement: Triple[0],
+  retracting: boolean,
+  recorder: string,
+): Promise<Triple[]> {
+  const graph = new Graph(triples);
+  const [act] = retracting
+    ? [statement]
+    : graph.objects(statement, `${PROV}wasGeneratedBy`);
+  const role = iri(`${CASCADE}EntererRole`);
+  if (
+    act === undefined ||
+    act.termType === "Literal" ||
+    graph
+      .objects(act, `${PROV}qualifiedAssociation`)
+      .some((each) => graph.match(each, `${PROV}hadRole`, role).length > 0)
+  )
+    return [...triples];
+  const association = blank("recorder");
+  const typed =
+    graph.match(iri(recorder), `${RDF}type`).length > 0 ||
+    (await typedInPod(context, recorder));
+  return [
+    ...triples,
+    [act, iri(`${PROV}qualifiedAssociation`), association],
+    [association, iri(`${PROV}agent`), iri(recorder)],
+    [association, iri(`${PROV}hadRole`), role],
+    ...(typed
+      ? []
+      : [[iri(recorder), iri(`${RDF}type`), iri(`${PROV}Person`)] as Triple]),
+  ];
+}
+
+/** The agents of the associations in `cascade:EntererRole` in `triples`. */
+function recordersOf(triples: readonly Triple[]): string[] {
+  const graph = new Graph(triples);
+  const role = iri(`${CASCADE}EntererRole`);
+  return graph
+    .match(undefined, `${PROV}hadRole`, role)
+    .flatMap(([association]) =>
+      graph.objects(association, `${PROV}agent`).map((agent) => agent.value),
+    );
 }
 
 /**

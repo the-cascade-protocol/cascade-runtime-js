@@ -1129,7 +1129,7 @@ const BAD_INPUT = {
   ],
   "no judgment": [
     { kind: "judgment", file: "no-judgment.ttl" },
-    /^no-judgment\.ttl holds 0 judgments and 0 retractions, not one of either$/,
+    /^no-judgment\.ttl holds 0 judgments, 0 notes and 0 retractions, not one of any$/,
   ],
   "not Turtle": [
     { kind: "judgment", file: "no-turtle.ttl" },
