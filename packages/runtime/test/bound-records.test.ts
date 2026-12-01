@@ -3,6 +3,7 @@ import { before, describe, it } from "node:test";
 import {
   answersWithARecord,
   bindsARecord,
+  boundTo,
   boundToPairs,
   boundToRecords,
   TOKEN,
@@ -26,7 +27,7 @@ const SIDES = `SELECT DISTINCT ?record ?other WHERE {
  * records and not the whole pod.
  * @rule runtime/matcher.feature M4a
  */
-describe("Binding a comparison query to a run's records · boundToRecords(), boundToPairs()", () => {
+describe("Binding a comparison query to a run's records · boundToRecords(), boundToPairs(), boundTo()", () => {
   let store: OxigraphStore;
 
   /** The pairs the query returns over three records of one code, as `record other`, sorted. */
@@ -80,6 +81,18 @@ describe("Binding a comparison query to a run's records · boundToRecords(), bou
           error instanceof Refusal &&
           /has no group to bind \?record in/.test(error.message),
       );
+    });
+  });
+
+  describe("boundTo(query, variable, terms)", () => {
+    it("returns a query whose rows are those of the terms given alone, the VALUES on a line of its own", async () => {
+      const bound = boundTo(
+        `# A record's { code }.\nSELECT ?record ?other WHERE {\n  ?record <urn:code> ?code .\n  ?other <urn:code> ?code .\n  FILTER (?record != ?other)\n}`,
+        "other",
+        ["<urn:a>"],
+      );
+      assert.match(bound, /WHERE \{\n {2}VALUES \?other \{ <urn:a> \}\n/);
+      assert.deepEqual(await pairsOf(bound), ["urn:b urn:a", "urn:c urn:a"]);
     });
   });
 
