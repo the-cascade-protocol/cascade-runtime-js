@@ -323,7 +323,7 @@ your own has no list columns. Each question's columns, and how to read a list's 
 
 - `entry/What it shows`: each entry's fields and its members', each with the record it came from, the lead's first, and the parts of a dose, a reference bound or a time written short of the second, each value with the `Part` it sits on.
 - `entry/What needs review`: entries a person should look at, and why.
-- `entry/Where it came from`: each member's arrival, import and hospital.
+- `entry/Where it came from`: each member's arrival, import and hospital, who asserted it and how they know it, and who recorded it.
 - `entry/What a person made or agreed to`: each claim a person made or agreed to, and which.
 - `judgment/What needs review`: Same judgments a newer version may undo.
 - `judgment/Whether it counts`: whether each judgment counts, and why not.
@@ -367,7 +367,7 @@ your own has no list columns. Each question's columns, and how to read a list's 
 - `profile/Which judgments name it`: the About judgments on each profile.
 - `profile/Which records name it`: the records naming each profile.
 - `profile/Whose it is counted as`: whose each profile is, by hospital.
-- `record/Its revisions, in the order they arrived`: each record's arrivals.
+- `record/Its revisions, in the order they arrived`: each record's arrivals, with the words of each version as its maker wrote them.
 - `record/What each version says`: each version's statements.
 - `record/What needs review`: records whose current state no source change time
   decided, with the state shown, one not shown and why; one Before fixes each.
