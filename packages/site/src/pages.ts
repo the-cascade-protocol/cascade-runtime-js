@@ -4,8 +4,8 @@ import {
   type Triple,
   written,
 } from "@cascade-runtime/runtime";
-import { type Answer, withoutComment } from "./answer.js";
-import { foldScript } from "./fold-script.js";
+import { type Answer, withoutSqlComment } from "./answer.js";
+import { foldScript, tabScript } from "./fold-script.js";
 import { type Content, Html, markup, shell } from "./html.js";
 import { namedInQuery } from "./term-reference.js";
 import {
@@ -87,28 +87,91 @@ function term(site: Site, value: Term, label?: Term, linked = true): Html {
   ]);
 }
 
-function block(
-  site: Site,
-  answer: Answer,
-  inner: Content,
-  id?: string,
-  fold = false,
-): Html {
-  const { defaultLens, name } = site.options;
-  const question = answer.question;
-  const source =
-    site.options.blob !== undefined &&
-    markup` <a href="${fileHref(answer.query.path.split("/").map(encodeURIComponent).join("/"), site.options.blob)}">on GitHub</a>`;
-  const about =
-    answer.about !== undefined &&
-    markup`<p>It prints the rows for every ${answer.about}; this block keeps those whose <code>?${answer.about}</code> is
-<code>${answer.thing?.value}</code>.</p>
+/** A column's heading in words, where splitting its variable's name at each capital letter reads wrong. */
+const HEADINGS: Readonly<Record<string, string>> = {
+  hgvs: "HGVS",
+};
+
+/** A column's heading: its variable's name split into words at each capital letter, the first word capitalised. */
+export function heading(column: string): string {
+  const said = HEADINGS[column];
+  if (said !== undefined) return said;
+  const words = column.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+}
+
+/** The query's own page, where the site knows where the query pages are. */
+function questionPage(site: Site, answer: Answer): string | undefined {
+  const { queries } = site.options;
+  const address = site.queryPages.get(answer.query.path);
+  return queries === undefined || address === undefined
+    ? undefined
+    : `${queries}${address.slice(QUERIES_FOLDER.length)}`;
+}
+
+/**
+ * The Query control under a table, folded: the query's SPARQL bound to what the table is about, so it gives the table's
+ * rows, and its SQL with the `asked` table and the named parameters it takes, each in a tab, and what each is asked with.
+ */
+function queryControl(site: Site, answer: Answer): Html {
+  const { defaultLens, name, blob, terms } = site.options;
+  const { question, about, thing, records } = answer;
+  const { sql } = answer.query;
+  const file =
+    blob !== undefined &&
+    markup` <a href="${fileHref(answer.query.path.split("/").map(encodeURIComponent).join("/"), blob)}">Full file on GitHub</a>`;
+  const own = questionPage(site, answer);
+  const page =
+    own !== undefined && markup` <a href="${own}">The question's page</a>`;
+  const linked = answer.lens === site.options.lens;
+  const parameter = (named: string, language: string, value: Content): Html =>
+    markup`<tr><td data-label="Parameter"><code>${named}</code></td><td data-label="Language">${language}</td><td data-label="Value for this page">${value}</td></tr>\n`;
+  const listed = (things: readonly Term[]): Html[] =>
+    things.map(
+      (one, at) =>
+        markup`${at === 0 ? "" : "; "}${term(site, one, undefined, linked)}`,
+    );
+  const asked =
+    sql !== undefined &&
+    (!answer.readsAsked
+      ? parameter(
+          "asked",
+          "SQL, a table of records",
+          about === undefined
+            ? "not read: it runs whole, on the whole pod"
+            : markup`not read: it runs whole, on the whole pod, and gives the rows of every ${about}`,
+        )
+      : about === undefined
+        ? parameter("asked", "SQL, a table of records", "empty: the whole pod")
+        : parameter("asked", "SQL, a table of records", listed(records)));
+  const rows = [
+    about !== undefined &&
+      thing !== undefined &&
+      parameter(`?${about}`, "SPARQL, as VALUES", listed([thing])),
+    asked,
+    ...(sql === undefined ? [] : answer.parameters).map((named) =>
+      parameter(named, "SQL, named", "none: every row"),
+    ),
+  ];
+  const bind =
+    rows.some(Boolean) &&
+    markup`<table class="bind">
+<caption>Asked with</caption>
+<thead><tr><th>Parameter</th><th>Language</th><th>Value for this page</th></tr></thead>
+<tbody>
+${rows}</tbody>
+</table>
 `;
   const graphdb =
-    answer.lens === defaultLens
-      ? markup`<p>Or in GraphDB, open the saved query <code>${question}</code> in the repository <code>${name}</code>.</p>`
-      : markup`<p>GraphDB holds the pod under the ${defaultLens} lens only.</p>`;
-  const { terms } = site.options;
+    question !== undefined &&
+    (answer.lens === defaultLens
+      ? markup`<p>Or in GraphDB, open the saved query <code>${question}</code> in the repository <code>${name}</code>${about !== undefined && markup`, which gives the rows of every ${about}`}.</p>\n`
+      : markup`<p>GraphDB holds the pod under the ${defaultLens} lens only.</p>\n`);
+  const runIt =
+    question !== undefined &&
+    markup`<p>Run it yourself, from the runtime's root: save the SPARQL above as <code>query.rq</code>, then</p>
+<pre><code>${site.options.ask} --query query.rq${answer.lens !== defaultLens && ` --lens ${answer.lens}`}</code></pre>
+`;
   const uses =
     terms === undefined
       ? []
@@ -117,20 +180,37 @@ function block(
         );
   const using =
     uses.length > 0 &&
-    markup`<p>The terms it uses: ${uses.map((iri, at) => markup`${at === 0 ? "" : ", "}<a href="${termHref(iri, terms ?? "", site.properties.has(iri))}"><code>${prefixed(iri) ?? iri}</code></a>`)}.</p>`;
-  const runIt =
-    question !== undefined &&
+    markup`<p>The terms it uses: ${uses.map((iri, at) => markup`${at === 0 ? "" : ", "}<a href="${termHref(iri, terms ?? "", site.properties.has(iri))}"><code>${prefixed(iri) ?? iri}</code></a>`)}.</p>\n`;
+  return markup`<details class="query-control">
+<summary>Query · SPARQL${sql !== undefined && " / SQL"}</summary>
+<div class="tabs"><code class="query-path">${answer.query.path}</code>
+<button type="button" class="tab" data-tab="sparql" aria-pressed="true">SPARQL</button>${
+    sql !== undefined &&
     markup`
-<p>Run it yourself, from the runtime's root:</p>
-<pre><code>${site.options.ask} "${question}"${answer.lens !== defaultLens && ` --lens ${answer.lens}`}</code></pre>
-${about}${graphdb}`;
+<button type="button" class="tab" data-tab="sql" aria-pressed="false">SQL</button>`
+  }${file}${page}</div>
+${bind}<div class="tab-panel" data-tab="sparql">
+<pre><code>${answer.sparql}</code></pre>
+${runIt}${graphdb}</div>
+${
+  sql !== undefined &&
+  markup`<div class="tab-panel" data-tab="sql">
+<pre><code>${withoutSqlComment(sql)}</code></pre>
+</div>
+`
+}${using}</details>`;
+}
+
+function block(
+  site: Site,
+  answer: Answer,
+  inner: Content,
+  id?: string,
+  fold = false,
+): Html {
   const count = answer.rows.length;
-  const body = markup`<p class="prose">${answer.prose}</p>
-${inner}
-<details>
-<summary>The query: <code>${answer.query.path}</code>${source}</summary>
-<pre><code>${withoutComment(answer.query.text)}</code></pre>${using}${runIt}
-</details>`;
+  const body = markup`${answer.question === undefined && markup`<p class="prose">${answer.prose}</p>\n`}${inner}
+${queryControl(site, answer)}`;
   return markup`
 <section class="query"${id !== undefined && markup` id="${id}"`}>
 ${
@@ -151,11 +231,11 @@ function rowsTable(site: Site, answer: Answer): Html {
   const count = answer.rows.length;
   const cell = (row: Answer["rows"][number], column: string): Html => {
     const value = row.get(column);
-    return markup`<td data-label="?${column}">${value !== undefined && term(site, value, row.get(`${column}Label`), linked)}</td>`;
+    return markup`<td data-label="${heading(column)}">${value !== undefined && term(site, value, row.get(`${column}Label`), linked)}</td>`;
   };
   return markup`<div class="answer">
 <table>
-<thead><tr>${columns.map((column) => markup`<th>?${column}</th>`)}</tr></thead>
+<thead><tr>${columns.map((column) => markup`<th data-column="${column}">${heading(column)}</th>`)}</tr></thead>
 <tbody>
 ${answer.rows.map((row) => markup`<tr>${columns.map((column) => cell(row, column))}</tr>\n`)}</tbody>
 </table>
@@ -165,12 +245,7 @@ ${answer.rows.map((row) => markup`<tr>${columns.map((column) => cell(row, column
 
 /** A question that returned no row, in one line: its title, none, and the question's own page when the site knows where the queries are. */
 function none(site: Site, answer: Answer, lensed: boolean): Html {
-  const { queries } = site.options;
-  const address = site.queryPages.get(answer.query.path);
-  const href =
-    queries === undefined || address === undefined
-      ? undefined
-      : `${queries}${address.slice(QUERIES_FOLDER.length)}`;
+  const href = questionPage(site, answer);
   return markup`<p class="none"><strong>${answer.title}</strong>: none${lensed && ` under the ${answer.lens} lens`}.${href !== undefined && markup` <a href="${href}">The question</a>`}</p>
 `;
 }
@@ -187,8 +262,6 @@ function question(
     answer,
     [
       lensed && markup`<p class="lens">Under the ${answer.lens} lens.</p>\n`,
-      answer.about !== undefined &&
-        markup`<p class="about">Only the rows whose <code>?${answer.about}</code> is this one.</p>\n`,
       rowsTable(site, answer),
     ],
     undefined,
@@ -221,7 +294,7 @@ function layout(
     stylesheet: "site.css",
     nav: navOf(site),
     main: markup`${main}\n`,
-    after,
+    after: [after, markup`<script>${new Html(tabScript())}</script>\n`],
   });
 }
 
@@ -237,7 +310,7 @@ function home(site: Site): Html {
 <p>A pod is a person's own store of data on a Solid server, at an address of its own: this one is at
 <code>${site.pod.address}</code>. It is a tree of files, and every file but the stored documents is Turtle, statements of
 the form <em>subject property value</em>. Everything on this site was asked of those files with SPARQL, and every section
-shows the question it asked: open <em>The query</em> under any answer to read it, and run it yourself.</p>
+shows the question it asked: open <em>Query</em> under any table to read it in SPARQL or SQL, and run it yourself.</p>
 <dl class="layout">
 <dt><code>records/</code></dt>
 <dd>What each source told the pod, one folder per type. A record's own file says only what it is; each time its source sends
