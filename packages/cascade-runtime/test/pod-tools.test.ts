@@ -1020,6 +1020,62 @@ describe("Reading a whole pod in pages · ask tool", () => {
     });
   });
 
+  describe("given a source line that says who asserted a record and who recorded it", () => {
+    const retrieved = "retrieved 2025-08-01T00:00:00Z";
+    /** The legend names a document by the start of its hash. */
+    const FIRST = "11111111";
+    /** The legend's lines under its header, as their cells, over a condition entry whose records have `lines` as their sources. */
+    async function legendOf(lines: readonly string[]) {
+      const entry = entryOf("conditions", 1);
+      const reads = podOf(
+        {
+          "pod/My condition history": [
+            { condition: "Fever", entry, sources: lines },
+          ],
+        },
+        [],
+      );
+      try {
+        const page = (await ask.run(reads, {
+          pod: "p",
+          format: "compact",
+          question: "pod/My condition history",
+        })) as Compact & { sources: string };
+        return page.sources
+          .split("\n")
+          .slice(1)
+          .map((line) => line.split("\t"));
+      } finally {
+        await reads.close();
+      }
+    }
+
+    it("takes the document's author to be what `written by` names, not the asserters and recorders after it", async () => {
+      assert.deepEqual(
+        await legendOf([
+          `${sourced(1, 1)}, ${retrieved}, kept by Bay Area Health Exchange, written by Fernhill Clinic, asserted by Sally as a related person, recorded by Sally`,
+        ]),
+        [["S1", "Fernhill Clinic", "2025-08-01", "", FIRST]],
+      );
+    });
+
+    it("keeps a document that no hospital wrote, whose asserter's name has a comma, a source with no author", async () => {
+      assert.deepEqual(
+        await legendOf([
+          `${sourced(1, 1)}, ${retrieved}, asserted by Smith, Jo (version 2) as a related person, recorded by Smith, Jo`,
+        ]),
+        [["S1", "", "2025-08-01", "", FIRST]],
+      );
+    });
+
+    it("makes no source of a record that came from no document", async () => {
+      assert.deepEqual(
+        await legendOf([`${record(1)}, asserted by Sally, recorded by Sally`]),
+        [],
+      );
+    });
+  });
+
   describe("given `entry/What needs review`", () => {
     const [one, other] = [
       entryOf("medications", 1),
