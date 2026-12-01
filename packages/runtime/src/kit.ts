@@ -233,7 +233,8 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
             await enteredRecordName(session, Number(position)),
           );
       const edits = (graph?.triples ?? []).some(
-        ([, p]) => p.value === `${PROV}specializationOf`,
+        ([, p, o]) =>
+          p.value === `${PROV}specializationOf` && expectedRecords.has(o.value),
       );
       if (drafts.size === 0 && !edits)
         faults.push(`entry ${name} holds no draft`);

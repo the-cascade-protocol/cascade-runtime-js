@@ -458,6 +458,8 @@ export class Revisions {
   readonly #held = new Map<string, Set<string>>();
   /** The pod's files holding each record and its revisions. */
   readonly #recordFiles = new Map<string, Set<string>>();
+  /** The types the pod's record files give each record. */
+  readonly #kinds = new Map<string, Set<string>>();
   readonly #files: [string, Uint8Array][] = [];
   /** The files the step holds for each record it revised, until `write`: the record's and its new revisions'. */
   readonly #pending = new Map<string, [string, Uint8Array][]>();
@@ -539,7 +541,7 @@ export class Revisions {
         }`),
       dataset.select(`
         PREFIX cascade: <${CASCADE}>
-        SELECT DISTINCT ?record ?file WHERE {
+        SELECT DISTINCT ?record ?file ?kind WHERE {
           ?revision cascade:revisionOf ?record .
           { GRAPH ?file { ?revision cascade:revisionOf ?record } } UNION { GRAPH ?file { ?record a ?kind } }
           ${inRecords}
@@ -554,6 +556,12 @@ export class Revisions {
       const held = revisions.#recordFiles.get(record) ?? new Set();
       held.add(file.slice(base.length));
       revisions.#recordFiles.set(record, held);
+      const kind = row.get("kind")?.value;
+      if (kind !== undefined)
+        revisions.#kinds.set(
+          record,
+          (revisions.#kinds.get(record) ?? new Set()).add(kind),
+        );
     }
     const revised = new Set(rows.map((row) => row.get("previous")?.value));
     for (const row of rows) {
@@ -603,6 +611,17 @@ export class Revisions {
         .sort(),
       files: [...(this.#recordFiles.get(record) ?? [])].sort(),
     };
+  }
+
+  /** The types the pod's record files give the record, as read before the step. */
+  kindsOf(record: string): readonly string[] {
+    return [...(this.#kinds.get(record) ?? [])].sort();
+  }
+
+  /** Whether the record's one head is at the version (A4). */
+  isCurrent(record: string, version: string): boolean {
+    const heads = this.#heads.get(record) ?? [];
+    return heads.length === 1 && heads[0]?.version === version;
   }
 
   #add(
@@ -807,8 +826,12 @@ export class Revisions {
   /** Adds the record and its version, and holds the revision after each of the record's heads (A2, A5) until `write`. */
   async revise(arrival: Arrival, writes: StepWrites): Promise<string> {
     const record = arrival.record.value;
-    const recordFile = ntriples(arrival.recordTriples);
-    writes.add(arrival.place.path(record), recordFile, CONTENT_WAVE);
+    const recordFiles: [string, Uint8Array][] =
+      arrival.recordTriples.length > 0
+        ? [[arrival.place.path(record), ntriples(arrival.recordTriples)]]
+        : [];
+    for (const [path, bytes] of recordFiles)
+      writes.add(path, bytes, CONTENT_WAVE);
     writes.add(
       this.layout.version(arrival.place, arrival.version.value),
       ntriples(arrival.versionTriples),
@@ -857,9 +880,7 @@ export class Revisions {
         object.termType === "NamedNode"
       )
         this.patients.add(object.value);
-    const pending = this.#pending.get(record) ?? [
-      [arrival.place.path(record), recordFile],
-    ];
+    const pending = this.#pending.get(record) ?? recordFiles;
     this.#pending.set(record, [...pending, revision]);
     this.#current.delete(record);
     const observed = arrival.observedAsOf.value;
@@ -1704,11 +1725,22 @@ export async function fileEntry(
       content,
       `${entry.name}: ${draftVersion.value}`,
     );
+    const edit = record.value === draft.value;
+    if (edit) {
+      const heldAs = revisions
+        .kindsOf(record.value)
+        .filter((type) => layout.records(type) !== undefined);
+      if (heldAs.length > 0 && !heldAs.includes(kind.value))
+        throw new Refusal(
+          `${entry.name}: ${record.value} is held as ${heldAs.join(", ")}, and the entry types it as ${kind.value}`,
+        );
+      if (revisions.isCurrent(record.value, version.value)) continue;
+    }
     await revisions.revise(
       {
         record,
         place,
-        recordTriples: [[record, iri(TYPE), kind]],
+        recordTriples: edit ? [] : [[record, iri(TYPE), kind]],
         version,
         versionTriples: renamedWithin(content, THIS_VERSION, version.value),
         statements: [],

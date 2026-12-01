@@ -24,7 +24,7 @@ import { same, StepWrites } from "../src/pod.js";
 import { StoryTime } from "../src/ids.js";
 import { Graph, parseGraph } from "../src/graph.js";
 import { iri, RDF, written } from "../src/rdf.js";
-import { documentName } from "../src/names.js";
+import { documentName, enteredRecordName } from "../src/names.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { probing } from "../src/probe.js";
 import { importing, PERFORMERS, type Replayed, replay } from "../src/replay.js";
@@ -1022,6 +1022,154 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
           .sort(),
         ["http://www.w3.org/ns/prov#Activity", `${CASCADE}HandEntrySession`],
       );
+    });
+  });
+
+  describe("given entries that name a record the pod holds", () => {
+    const PEANUT = "urn:uuid:beaefb13-def8-8f7f-882d-eff4a1ee11d9";
+    const session = (at: number): string =>
+      `urn:uuid:5b2e8f14-9c3a-4d71-a6e0-2f8b7c4d1e9${at}`;
+    const entry = (
+      at: number,
+      record: string,
+      kind: string,
+      says: string,
+    ): string => `<${session(at)}> a <${PROV}Activity> .
+<${record}> a <${CASCADE}${kind}> .
+<urn:cascade:output-0-version> <${PROV}specializationOf> <${record}> ;
+  ${says} .`;
+    const allergy = (name: string): string =>
+      `<${CASCADE}allergenName> "${name}"`;
+
+    /** Ada's first export imported or not, then each entry as a step a day apart; each is written from the record entry 1 enters. */
+    async function entered(
+      imported: boolean,
+      entries: (record: string) => string[],
+    ): Promise<{ done: Replayed; record: string }> {
+      const files = await vocabulary();
+      const source = new MemoryFiles("https://story.example/");
+      const ada = "runtime/scripted-input/ada/downloads/first-export/";
+      for (const path of await files.list(ada.slice(0, -1)))
+        await source.write(
+          `s/first/${path.slice(ada.length)}`,
+          (await files.read(path)) ?? new Uint8Array(),
+        );
+      const record = await enteredRecordName(session(1), 0);
+      const texts = entries(record);
+      for (const [at, text] of texts.entries())
+        await source.write(`s/e${at}.ttl`, new TextEncoder().encode(text));
+      const story: Story = {
+        address: "https://pod.example/",
+        subject: "urn:uuid:1b4e6a52-8c3f-4d71-9e0a-5f2c7d8b9a10",
+        steps: [
+          {
+            name: "create",
+            when: "2026-01-01T09:00:00Z",
+            happened: { kind: "creation" },
+          },
+          ...(imported
+            ? [
+                {
+                  name: "import",
+                  when: "2026-01-02T09:00:00Z",
+                  happened: {
+                    kind: "import" as const,
+                    export: "first/apple_health_export",
+                    converted: "bridge/first",
+                  },
+                },
+              ]
+            : []),
+          ...texts.map((_, at) => ({
+            name: `e${at}`,
+            when: `2026-01-0${at + 3}T09:00:00Z`,
+            happened: { kind: "entry" as const, file: `e${at}.ttl` },
+          })),
+        ],
+      };
+      const done = await replay({
+        runtime: RUNTIME,
+        story,
+        source,
+        vocabulary: files,
+        folder: "s",
+        title: "",
+        pod: new MemoryFiles(story.address),
+        newStore,
+        layout: await layout(),
+        importers: [appleHealthExport],
+        performers: converting(PERFORMERS),
+      });
+      return { done, record };
+    }
+
+    /** How many revisions of the record the pod holds. */
+    async function revisionsOf(done: Replayed, record: string) {
+      let count = 0;
+      for (const path of await done.pod.list(""))
+        if ((await layout()).isRdf(path))
+          count += (
+            await parseGraph(
+              (await done.pod.read(path)) ?? new Uint8Array(),
+              done.pod.iri + path,
+              newStore,
+            )
+          ).triples.filter(
+            ([, p, o]) =>
+              p.value === `${CASCADE}revisionOf` && o.value === record,
+          ).length;
+      return count;
+    }
+
+    it("takes an edit of a record an import wrote, and writes no file of the record", async () => {
+      const { done } = await entered(true, () => [
+        entry(1, PEANUT, "AllergyOrIntolerance", allergy("Peanut, edited")),
+      ]);
+      assert.equal(done.stopped, undefined);
+      assert.equal(done.steps.at(-1)?.refused, undefined);
+      assert.equal(await revisionsOf(done, PEANUT), 2);
+      assert.deepEqual(
+        (done.steps.at(-1)?.wrote ?? []).filter((path) =>
+          path.includes("beaefb13"),
+        ),
+        [],
+      );
+    });
+
+    it("refuses an edit that types a record the pod holds as another kind, naming the record and both kinds", async () => {
+      const { done, record } = await entered(false, (held) => [
+        entry(
+          1,
+          "urn:cascade:output-0",
+          "AllergyOrIntolerance",
+          allergy("Peanut"),
+        ),
+        entry(
+          2,
+          held,
+          "ProblemOrDiagnosis",
+          `<${CASCADE}conditionName> "Peanut"`,
+        ),
+      ]);
+      const stopped = String(done.steps.at(-1)?.refused ?? done.stopped);
+      assert.ok(stopped.includes(record), stopped);
+      assert.ok(stopped.includes("AllergyOrIntolerance"), stopped);
+      assert.ok(stopped.includes("ProblemOrDiagnosis"), stopped);
+      assert.equal(await revisionsOf(done, record), 1);
+    });
+
+    it("writes no revision for an edit that restates the record's current version", async () => {
+      const { done, record } = await entered(false, (held) => [
+        entry(
+          1,
+          "urn:cascade:output-0",
+          "AllergyOrIntolerance",
+          allergy("Peanut"),
+        ),
+        entry(2, held, "AllergyOrIntolerance", allergy("Peanut")),
+      ]);
+      assert.equal(done.stopped, undefined);
+      assert.equal(await revisionsOf(done, record), 1);
     });
   });
 
