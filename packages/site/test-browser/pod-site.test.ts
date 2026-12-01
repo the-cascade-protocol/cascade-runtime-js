@@ -138,6 +138,34 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     });
   });
 
+  describe("when a table's Query control is opened", () => {
+    /** Whether each panel of the page's first Query control shows, by its tab, and which tab is pressed. */
+    const tabs = () =>
+      tab.evaluate(() => {
+        const control = document.querySelector("details.query-control");
+        const shown = [...(control?.querySelectorAll(".tab-panel") ?? [])]
+          .filter((panel) => (panel as HTMLElement).offsetParent !== null)
+          .map((panel) => panel.getAttribute("data-tab"));
+        const pressed = [
+          ...(control?.querySelectorAll('button.tab[aria-pressed="true"]') ??
+            []),
+        ].map((button) => button.getAttribute("data-tab"));
+        return { shown, pressed };
+      });
+
+    it("shows the SPARQL alone, and the SQL alone once its tab is pressed", async () => {
+      await opened("not-shown.html");
+      await tab.click("details.query-control > summary");
+      assert.deepEqual(await tabs(), {
+        shown: ["sparql"],
+        pressed: ["sparql"],
+      });
+      await tab.click('details.query-control button.tab[data-tab="sql"]');
+      assert.deepEqual(await tabs(), { shown: ["sql"], pressed: ["sql"] });
+      assert.deepEqual(errors, []);
+    });
+  });
+
   describe("when the address names nothing on the page", () => {
     it("stays where it is, with no phase opened and no script error", async () => {
       await opened("pipeline.html#nothing-here");

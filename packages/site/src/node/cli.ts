@@ -667,21 +667,36 @@ async function servePagesCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+/**
+ * Prints the rows of a question of the vocabulary, by its name, or of the SPARQL in the file `--query` names, such as a
+ * table's Query control shows, asked of the pod.
+ */
 async function ask(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { pod: { type: "string" }, lens: { type: "string" } },
+    options: {
+      pod: { type: "string" },
+      lens: { type: "string" },
+      query: { type: "string" },
+    },
   });
   const [name, question] = positionals;
   const { pod } = target(name, values.pod);
   const vocabulary = await localVocabulary(ROOT);
-  const asked = await questions(vocabulary.files);
-  const query = asked.get(question ?? "");
-  if (query === undefined) {
-    throw new Error(
-      `no question ${question ?? ""}; there are ${[...asked.keys()].join(", ")}`,
-    );
+  let text: string;
+  if (values.query !== undefined) {
+    if (question !== undefined)
+      throw new Error("name a question or give --query, not both");
+    text = await readFile(absolute(values.query), "utf8");
+  } else {
+    const asked = await questions(vocabulary.files);
+    const query = asked.get(question ?? "");
+    if (query === undefined)
+      throw new Error(
+        `no question ${question ?? ""}; there are ${[...asked.keys()].join(", ")}`,
+      );
+    text = query.text;
   }
   const { store } = await podDataset(
     archivedFiles(pod, vocabulary.layout, () => new OxigraphStore()),
@@ -691,7 +706,7 @@ async function ask(args: string[]): Promise<number> {
     new OxigraphStore(),
     { title: name ?? "", at: clock.now() },
   );
-  const { rows } = await store.select(query.text);
+  const { rows } = await store.select(text);
   for (const row of rows) {
     process.stdout.write(
       `${[...row].map(([column, term]) => `?${column}=${written(term)}`).join("\t")}\n`,
