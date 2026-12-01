@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { dirname } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -9,20 +12,23 @@ import {
   OxigraphStore,
   questions,
   tableTerms,
+  type Term,
   written,
 } from "@cascade-runtime/runtime";
 import {
   featurePod,
+  FolderFiles,
   findRoot,
   type LocalVocabulary,
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
+import { withoutSqlComment } from "../src/answer.js";
 import { PLAIN } from "../src/html.js";
 import { termHref } from "../src/links.js";
 import { QUERIES_PAGE, queryPages } from "../src/query-pages.js";
 import { Site, type SiteOptions, viewRules } from "../src/site.js";
 import { namedInQuery } from "../src/term-reference.js";
-import { type Page, readPage } from "./page.js";
+import { type Block, type Page, readPage } from "./page.js";
 
 const FEATURE = "runtime/matcher.feature";
 const EXAMPLE =
@@ -151,10 +157,23 @@ const blockOf = (on: Page, title: string) => {
  */
 describe("The pages of a pod · Site.build(), Site.files()", () => {
   describe("given a pod in which the matcher found two records to be one thing", () => {
-    it("shows every named question of the vocabulary with its query's text less the comment its section prints as prose, or in one line when it has no rows", async () => {
+    it("shows every named question of the vocabulary with its query's text less its comment, or in one line when it has no rows", async () => {
       const shown = new Map(
         [...pages.values()].flatMap(({ blocks }) =>
-          blocks.map((block) => [block.path, block.text] as const),
+          blocks.map(({ path, sparql, asked }) => {
+            const bound = [...asked.keys()].find((named) =>
+              named.startsWith("?"),
+            );
+            const line = sparql
+              .split("\n")
+              .find((one) => one.startsWith(`  VALUES ${bound} {`));
+            return [
+              path,
+              bound === undefined || line === undefined
+                ? sparql
+                : sparql.replace(`\n${line}`, ""),
+            ] as const;
+          }),
         ),
       );
       const lines = new Set(
@@ -240,6 +259,233 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
           page(site.page(entry)).hrefs.includes(site.page(record) ?? ""),
           `${entry.value} ${record.value}`,
         );
+    });
+  });
+
+  describe("with every table's Query control", () => {
+    /** The tables of the home page, the page of what is not shown, each view's page and one page of each kind, then one more for each question none of those shows with rows. */
+    let tables: { readonly path: string; readonly block: Block }[];
+
+    before(() => {
+      const chosen = [
+        "layout.html",
+        "not-shown.html",
+        ...site.views.map((view) => site.page(view) ?? ""),
+        ...[...site.things.values()].flatMap(([thing]) =>
+          thing === undefined ? [] : [site.page(thing) ?? ""],
+        ),
+      ];
+      const tablesOf = (path: string) =>
+        page(path)
+          .blocks.filter(
+            ({ columns, said }) =>
+              columns.length > 0 && !said.includes("--lens"),
+          )
+          .map((block) => ({ path, block }));
+      tables = chosen.flatMap(tablesOf);
+      const covered = new Set(tables.map(({ block }) => block.path));
+      for (const [path] of pages)
+        for (const table of tablesOf(path))
+          if (!covered.has(table.block.path)) {
+            tables.push(table);
+            covered.add(table.block.path);
+          }
+      assert.ok(tables.length > 0);
+    });
+
+    it("gives the table's rows when the SPARQL it shows is run against the same pod", async () => {
+      const cells = (pairs: readonly (readonly [string, string?])[]) =>
+        pairs
+          .flatMap(([column, value]) =>
+            value === undefined ? [] : [`${column}=${value}`],
+          )
+          .join(" ");
+      for (const { path, block } of tables) {
+        const { rows } = await site.pod.store.select(block.sparql);
+        const expected = rows
+          .map((row) =>
+            cells(
+              block.columns.map((column) => {
+                const value = row.get(column);
+                return [column, value && written(value)] as const;
+              }),
+            ),
+          )
+          .sort();
+        const found = block.rows
+          .map((row) =>
+            cells(
+              block.columns.map(
+                (column) => [column, row.get(column)?.value] as const,
+              ),
+            ),
+          )
+          .sort();
+        assert.deepEqual(found, expected, `${path}: ${block.title}`);
+      }
+    });
+
+    it("heads each column with words, not the query's variable", () => {
+      for (const { path, block } of tables) {
+        assert.equal(block.headings.length, block.columns.length);
+        for (const heading of block.headings)
+          assert.ok(
+            !heading.startsWith("?") && !/[a-z][A-Z]/.test(heading),
+            `${path}: ${block.title}: ${heading}`,
+          );
+      }
+    });
+
+    it("holds in its SQL tab the question's SQL, the records its `asked` table holds and its named parameters", async () => {
+      const sqlOf = new Map(
+        [...(await questions(vocabulary.files)).values()].map(
+          ({ path, sql }) => [path, sql ?? ""] as const,
+        ),
+      );
+      const record = site.things.get("record")?.[0];
+      assert.ok(record);
+      const revisions = blockOf(
+        page(site.page(record)),
+        "Its revisions, in the order they arrived",
+      );
+      assert.equal(
+        revisions.sql,
+        withoutSqlComment(sqlOf.get(revisions.path) ?? ""),
+      );
+      assert.deepEqual(revisions.asked.get("?record")?.values, [
+        written(record),
+      ]);
+      assert.deepEqual(revisions.asked.get("asked")?.values, [written(record)]);
+
+      const members = new Map<string, string[]>();
+      for (const [entry, predicate, member] of [
+        ...site.pod.built.values(),
+      ].flat())
+        if (predicate.value === ENTRY_MEMBER)
+          members.set(written(entry), [
+            ...(members.get(written(entry)) ?? []),
+            written(member),
+          ]);
+      const [joined, records] =
+        [...members].find(([, of]) => of.length > 1) ?? [];
+      assert.ok(joined && records, "no entry joins two records");
+      const entry = [...(site.things.get("entry") ?? [])].find(
+        (thing) => written(thing) === joined,
+      );
+      assert.ok(entry);
+      const came = blockOf(page(site.page(entry)), "Where it came from");
+      assert.deepEqual(
+        [...(came.asked.get("asked")?.values ?? [])].sort(),
+        [...records].sort(),
+      );
+
+      const list = page("layout.html").blocks.find(({ asked }) =>
+        asked.has(":page_size"),
+      );
+      assert.ok(list, "no question on the home page takes :page_size");
+      assert.match(list.asked.get(":page_size")?.said ?? "", /every row/);
+      assert.match(list.asked.get(":after")?.said ?? "", /every row/);
+      assert.match(list.asked.get("asked")?.said ?? "", /the whole pod/);
+
+      const judgment = site.things.get("judgment")?.[0];
+      assert.ok(judgment);
+      const counts = blockOf(page(site.page(judgment)), "Whether it counts");
+      assert.match(counts.asked.get("asked")?.said ?? "", /runs whole/);
+    });
+
+    it("asks an entry's SQL of its members, also when a member is not a record, and a profile's of the records that name it", async () => {
+      const { rows: notRecords } = await site.pod.store.select(
+        `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
+SELECT DISTINCT ?entry ?member WHERE {
+  GRAPH ?view { ?entry cascade:entryMember ?member }
+  FILTER NOT EXISTS { ?member a cascade:Record }
+}`,
+      );
+      assert.ok(
+        notRecords.length > 0,
+        "no entry has a member that is no record",
+      );
+      for (const row of notRecords) {
+        const entry = row.get("entry");
+        const member = row.get("member");
+        assert.ok(entry && member);
+        for (const answer of site.about(entry, "entry"))
+          assert.ok(
+            answer.records.map(written).includes(written(member)),
+            `${answer.query.path}: asked lacks ${written(member)}`,
+          );
+      }
+
+      const profile = site.things.get("profile")?.[0];
+      assert.ok(profile);
+      const { rows: naming } = await site.pod.store.select(
+        `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
+PREFIX pav: <http://purl.org/pav/>
+SELECT DISTINCT ?record WHERE { ?record pav:hasCurrentVersion/cascade:patient ${written(profile)} }`,
+      );
+      assert.ok(naming.length > 0, "no record names the profile");
+      assert.deepEqual(
+        site.recordsOf(profile, "profile").map(written).sort(),
+        naming.map((row) => written(row.get("record") as Term)).sort(),
+      );
+    });
+  });
+
+  describe("with `npm run ask -- <name> --pod <folder> --query <file>`", () => {
+    it("prints the rows of the SPARQL a table's Query control shows", async () => {
+      const record = site.things.get("record")?.[0];
+      assert.ok(record);
+      const { sparql } = blockOf(
+        page(site.page(record)),
+        "Its revisions, in the order they arrived",
+      );
+      const folder = mkdtempSync(join(tmpdir(), "ask-"));
+      try {
+        const pod = new FolderFiles(join(folder, "pod"));
+        for (const path of await options.pod.list(""))
+          await pod.write(
+            path,
+            (await options.pod.read(path)) ?? new Uint8Array(),
+          );
+        writeFileSync(join(folder, "query.rq"), sparql);
+        const run = spawnSync(
+          process.execPath,
+          [
+            join(
+              dirname(fileURLToPath(import.meta.url)),
+              "..",
+              "src",
+              "node",
+              "cli.js",
+            ),
+            "ask",
+            "matching",
+            "--pod",
+            join(folder, "pod"),
+            "--query",
+            join(folder, "query.rq"),
+          ],
+          { encoding: "utf8", cwd: ROOT },
+        );
+        assert.equal(run.status, 0, run.stderr);
+        const { rows } = await site.pod.store.select(sparql);
+        assert.ok(rows.length > 0);
+        assert.deepEqual(
+          run.stdout
+            .split("\n")
+            .filter((line) => line !== "")
+            .sort(),
+          rows
+            .map((row) =>
+              [...row]
+                .map(([column, term]) => `?${column}=${written(term)}`)
+                .join("\t"),
+            )
+            .sort(),
+        );
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
     });
   });
 
