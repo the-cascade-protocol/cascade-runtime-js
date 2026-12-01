@@ -330,6 +330,7 @@ your own has no list columns. Each question's columns, and how to read a list's 
 - `judgment/Who judged what`: everything each judgment says, a link's `fromMember` included.
 - `pod/How many judgments count`: counting judgments by verdict and maker.
 - `pod/How many of each kind`: things of each type.
+- `pod/Who said what, by person`: a row for each maker (the patient, a related person, a model, an organisation, the matcher) counting the claims it said, the judgments it agreed with or declined, the links, notes and joins it made, what it withdrew and what it wrote down for another.
 - `pod/My active allergies`: allergies a hospital gave the status active, or none gave a status (`not stated`), each
   with its most severe criticality and what each record says of the reaction.
 - `pod/My active conditions`: conditions whose status is active and not ruled out, with what was given for each.
