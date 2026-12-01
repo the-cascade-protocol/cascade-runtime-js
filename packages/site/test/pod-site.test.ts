@@ -12,6 +12,7 @@ import {
   OxigraphStore,
   questions,
   tableTerms,
+  type Term,
   written,
 } from "@cascade-runtime/runtime";
 import {
@@ -21,6 +22,7 @@ import {
   type LocalVocabulary,
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
+import { withoutSqlComment } from "../src/answer.js";
 import { PLAIN } from "../src/html.js";
 import { termHref } from "../src/links.js";
 import { QUERIES_PAGE, queryPages } from "../src/query-pages.js";
@@ -348,7 +350,7 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       );
       assert.equal(
         revisions.sql,
-        (sqlOf.get(revisions.path) ?? "").replace(/^(?:--[^\n]*\n)+\s*/, ""),
+        withoutSqlComment(sqlOf.get(revisions.path) ?? ""),
       );
       assert.deepEqual(revisions.asked.get("?record")?.values, [
         written(record),
@@ -389,6 +391,43 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       assert.ok(judgment);
       const counts = blockOf(page(site.page(judgment)), "Whether it counts");
       assert.match(counts.asked.get("asked")?.said ?? "", /runs whole/);
+    });
+
+    it("asks an entry's SQL of its members, also when a member is not a record, and a profile's of the records that name it", async () => {
+      const { rows: notRecords } = await site.pod.store.select(
+        `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
+SELECT DISTINCT ?entry ?member WHERE {
+  GRAPH ?view { ?entry cascade:entryMember ?member }
+  FILTER NOT EXISTS { ?member a cascade:Record }
+}`,
+      );
+      assert.ok(
+        notRecords.length > 0,
+        "no entry has a member that is no record",
+      );
+      for (const row of notRecords) {
+        const entry = row.get("entry");
+        const member = row.get("member");
+        assert.ok(entry && member);
+        for (const answer of site.about(entry, "entry"))
+          assert.ok(
+            answer.records.map(written).includes(written(member)),
+            `${answer.query.path}: asked lacks ${written(member)}`,
+          );
+      }
+
+      const profile = site.things.get("profile")?.[0];
+      assert.ok(profile);
+      const { rows: naming } = await site.pod.store.select(
+        `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
+PREFIX pav: <http://purl.org/pav/>
+SELECT DISTINCT ?record WHERE { ?record pav:hasCurrentVersion/cascade:patient ${written(profile)} }`,
+      );
+      assert.ok(naming.length > 0, "no record names the profile");
+      assert.deepEqual(
+        site.recordsOf(profile, "profile").map(written).sort(),
+        naming.map((row) => written(row.get("record") as Term)).sort(),
+      );
     });
   });
 

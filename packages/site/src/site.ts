@@ -42,7 +42,7 @@ import { CALLED, COPY, PROPERTY_TYPES, STATED, terms } from "./terms.js";
 
 export const STYLESHEET_FILE = "site.css";
 const CRATE = "ro-crate-metadata.json";
-const SHOWN_IN = "record/Which entry shows it";
+const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
 const NAMING = "profile/Which records name it";
 
 export interface SiteOptions {
@@ -400,23 +400,24 @@ export class Site {
   }
 
   /**
-   * The records a question's `.sql` is asked of, in `asked`, for the thing: a record itself, the records an entry shows,
+   * The records a question's `.sql` is asked of, in `asked`, for the thing: a record itself, the members of an entry,
    * the records that name a patient profile; none for any other kind, whose questions read no `asked`.
    */
   recordsOf(thing: Term, kind: string): Term[] {
-    const rows =
-      kind === "record"
-        ? [new Map([["record", thing]])]
-        : kind === "entry"
-          ? this.question(SHOWN_IN).of("entry", thing).rows
-          : kind === "profile"
-            ? this.question(NAMING).of("profile", thing).rows
-            : [];
     const found = new Map<string, Term>();
-    for (const row of rows) {
-      const record = row.get("record");
+    const add = (record: Term | undefined) => {
       if (record !== undefined) found.set(written(record), record);
-    }
+    };
+    if (kind === "record") add(thing);
+    else if (kind === "entry") {
+      const entry = written(thing);
+      for (const triples of this.pod.built.values())
+        for (const [subject, predicate, member] of triples)
+          if (predicate.value === ENTRY_MEMBER && written(subject) === entry)
+            add(member);
+    } else if (kind === "profile")
+      for (const row of this.question(NAMING).of("profile", thing).rows)
+        add(row.get("record"));
     return [...found.values()];
   }
 
