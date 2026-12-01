@@ -58,6 +58,30 @@ export interface StepContext {
   selectStated(query: string): Promise<Rows>;
 }
 
+/**
+ * `recorder`, whoever runs the pod, as the agent of an association in `cascade:EntererRole`: an absolute IRI.
+ *
+ * @throws Refusal when it is none.
+ */
+export function recorderIri(recorder: string): string {
+  if (!URL.canParse(recorder) || /[\s<>"{}|\\^`]/.test(recorder))
+    throw new Refusal(
+      `the option recorder must be an absolute IRI, not ${JSON.stringify(recorder)}`,
+    );
+  return recorder;
+}
+
+/** Whether the pod's files type `agent`, as the pod keeps them. */
+export async function typedInPod(
+  context: Pick<StepContext, "keptDataset" | "selectStated">,
+  agent: string,
+): Promise<boolean> {
+  const typed = `SELECT ?type WHERE { <${agent}> a ?type } LIMIT 1`;
+  const kept = await context.keptDataset();
+  const { rows } = await (kept?.select(typed) ?? context.selectStated(typed));
+  return rows.length > 0;
+}
+
 /** A file a step is given: an entry's or a person's judgment's Turtle. */
 export interface StepFile {
   readonly bytes: Uint8Array;
