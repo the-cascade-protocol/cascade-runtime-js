@@ -176,6 +176,22 @@ function runPartWay(): Promise<Reported> {
   ).then(reportedBy);
 }
 
+/** Runs the conformance command, in memory, on a vocabulary whose one example reads the view of observations of a pod that holds none. */
+function runObservationsView(): Promise<Reported> {
+  return inMemory(
+    {
+      ...ADA_AND_BOB,
+      "runtime/observations.feature": `Feature: Observations
+  Rule: Z1. A rule
+    Example: a pod with no observation
+      Given a new pod for Ada on 2026-01-01 at 09:00
+      Then the observations view has no entry
+`,
+    },
+    { creation: PERFORMERS.creation },
+  ).then(reportedBy);
+}
+
 const PLANTED_VERSION = "urn:uuid:0b7c9e4a-3f21-4d8e-9a65-c2d4e8f1a730";
 
 /**
@@ -450,6 +466,15 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
     it("reads `that step` as the step the pod is read after, not a later step that files the same judgment again", () => {
       assert.deepEqual(
         reported.byName.get("a-judgment-filed-twice-read-after-the-first"),
+        ["passed", ""],
+      );
+    });
+  });
+
+  describe("given an example that reads the view of observations", () => {
+    it("passes an example whose pod holds no observation and which says the observations view has no entry", async () => {
+      assert.deepEqual(
+        (await runObservationsView()).byName.get("a-pod-with-no-observation"),
         ["passed", ""],
       );
     });

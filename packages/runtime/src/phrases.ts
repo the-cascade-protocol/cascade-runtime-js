@@ -176,7 +176,7 @@ parameter("count", /no file|1 file|\d+ files/, (text) =>
 );
 parameter(
   "view",
-  /allergies|conditions|immunizations|procedures|medications|lab-results|patient-profile|variants|variant-interpretations/,
+  /allergies|conditions|immunizations|procedures|medications|lab-results|observations|patient-profile|variants|variant-interpretations/,
 );
 parameter("lens", /[a-z]+/);
 parameter("writer", /the first writer|the second writer/, (text) =>

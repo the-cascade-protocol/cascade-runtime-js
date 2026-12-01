@@ -486,6 +486,25 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       );
     });
 
+    it("reads the observations view for an absence of LOINC codes, which labs and observations share", () => {
+      const temperature: Absence = {
+        what: "a temperature on record",
+        coverage: "every lab result and observation",
+        match: { codes: ["8310-5"] },
+      };
+      const observations = view(
+        "pod/My observations",
+        "id\tobserved\ttest\ttestCode\tvalue\tunit\tstatus\tfrom",
+        [
+          "Ot000001\t2026-02-16\tBody temperature\tloinc:8310-5\t37.0\tCel\tfinal\tS2",
+        ],
+      );
+      assert.deepEqual(
+        check(temperature, ran([labs([a1c2023]), observations])),
+        found,
+      );
+    });
+
     it("returns `query found it` for a matching line dated after the absence's day", () => {
       assert.deepEqual(check(a1c, ran([labs([a1c2023, a1c2026])]), lab), found);
     });
