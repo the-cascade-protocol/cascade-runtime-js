@@ -1,11 +1,5 @@
 # cascade-runtime-js — Agent Context
 
-The reference implementation of cascade-vocabulary's runtime rules;
-[`README.md`](README.md) names the parts. The contract is
-[cascade-vocabulary](https://github.com/the-cascade-protocol/cascade-vocabulary): its
-`runtime/rules.md`, its feature files and its queries. This repository copies none of
-it; it resolves the vocabulary as `cascade-runtime.json` says.
-
 ## The rules
 
 - **The core knows five interfaces, `Files`, `Bridge`, `Store`, `IdsAndTime`
