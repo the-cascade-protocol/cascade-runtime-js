@@ -348,6 +348,8 @@ your own has no list columns. Each question's columns, and how to read a list's 
   adapter does not carry. An empty answer means no such rows were kept, not that everything came across.
 - `pod/What each folder holds`: each folder's things by type.
 - `pod/What each import brought in`: each import's or entry session's revisions.
+- `pod/What each pull answered and refused`: for each document a pull brought, each class of record its source
+  answered a search for or refused one for. A refusal is not an absence: the pod may hold part of that class.
 - `pod/What each report says of a variant`: each report's ACMG classification of the variant it names, and its lab.
 - `pod/What everything is called`: every label.
 - `pod/What was seen more than once`: entries with more than one record, by place.
