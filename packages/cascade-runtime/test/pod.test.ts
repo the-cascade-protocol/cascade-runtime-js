@@ -2031,23 +2031,34 @@ describe("Reading who said an entry and who recorded it · pod.enter()", () => {
   let owned: Pod;
   let rows: TextRow[];
 
-  const drafts = (name: string, subject: string) =>
+  const WORDS = "he snores and stops breathing at night. possible sleep apnea";
+  const remembers = "cascade:basis cascade:RemembersIt";
+
+  const drafts = (name: string, subject: string, words = "") =>
     `@prefix cascade: <${CASCADE}> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 <urn:cascade:output-0> a cascade:ProblemOrDiagnosis .
 <urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  ${words === "" ? "" : `cascade:narrativeText "${words}" ;`}
   cascade:conditionName "${name}" ; cascade:patient <${subject}> .
 `;
-  const condition = (name: string, subject: string) => `${drafts(name, subject)}
+  const condition = (
+    name: string,
+    subject: string,
+    { basis = "", words = "" } = {},
+  ) => `${drafts(name, subject, words)}
 @prefix prov: <http://www.w3.org/ns/prov#> .
 <urn:uuid:${randomUUID()}> a prov:Activity ;
-  prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
+  prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ${basis === "" ? "" : `; ${basis}`} ] .
 `;
 
   before(async () => {
     owned = await openPodWith(kept, join(pods, "who-said-what"));
     const { subject } = owned;
     await owned.enter(condition("Asthma", subject));
+    await owned.enter(
+      condition("Gout", subject, { basis: remembers, words: WORDS }),
+    );
     await owned.enter(condition("Eczema", subject), { recorder: SALLY });
     await owned.enter(
       modelsOwnTurtle(
@@ -2074,6 +2085,40 @@ describe("Reading who said an entry and who recorded it · pod.enter()", () => {
   it("records an entry by the person the app says is running the pod", () => {
     assert.equal(read("Eczema")?.asserter, owned.subject);
     assert.equal(read("Eczema")?.recorder, SALLY);
+  });
+
+  it("reads how the asserter knows it from the session's association, and none the entry gave none", () => {
+    assert.equal(read("Gout")?.asserterBasis, `${CASCADE}RemembersIt`);
+    assert.equal(read("Asthma")?.asserterBasis, undefined);
+    assert.equal(read("Fever")?.asserterBasis, undefined);
+  });
+
+  it("refuses a basis that is no way of knowing, and files the next entry", async () => {
+    const pod = await openPodWith(kept, join(pods, "bad-basis"));
+    try {
+      const refused = await pod.enter(
+        condition("Gout", pod.subject, {
+          basis: "cascade:basis cascade:OwnerStatement",
+        }),
+      );
+      assert.ok(refused.refused);
+      const filed = await pod.enter(
+        condition("Gout", pod.subject, { basis: remembers }),
+      );
+      assert.equal(filed.refused, undefined);
+    } finally {
+      await pod.close();
+    }
+  });
+
+  it("keeps a person's words as typed on the version, which an entry with none leaves unbound", async () => {
+    const revisions = (
+      await owned.ask("record/Its revisions, in the order they arrived")
+    ).map(textRow);
+    const typed = (name: string) =>
+      revisions.find((row) => row.recordLabel?.includes(name))?.versionText;
+    assert.equal(typed("Gout"), WORDS);
+    assert.equal(typed("Asthma"), undefined);
   });
 
   it("refuses a recorder that is no IRI, naming the option, and files the next entry", async () => {
