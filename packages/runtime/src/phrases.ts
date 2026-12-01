@@ -62,6 +62,7 @@ const UUID_V4 =
 
 export const PREFIXES: Readonly<Record<string, string>> = {
   dct: "http://purl.org/dc/terms/",
+  foaf: "http://xmlns.com/foaf/0.1/",
   rdf: RDF,
   rdfs: RDFS,
   xsd: XSD,
