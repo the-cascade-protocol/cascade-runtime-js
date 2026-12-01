@@ -127,10 +127,15 @@ export async function fileJudgment(
     );
     if (
       statedOf(before.triples, one.value) !== statedOf(filed.triples, one.value)
-    )
+    ) {
+      const [was] = recordersOf(before.triples);
+      const [now] = recordersOf(filed.triples);
       throw new Refusal(
-        `${one.value} names a judgment the pod holds already, and this one states something else: a retry states the same`,
+        was !== now
+          ? `${one.value} names a judgment the pod holds already, recorded by ${was ?? "no one"}, and this one is recorded by ${now ?? "no one"}: a different recorder is a different statement`
+          : `${one.value} names a judgment the pod holds already, and this one states something else: a retry states the same`,
       );
+    }
     return;
   }
   context.writes.add(
@@ -177,6 +182,17 @@ async function recordedBy(
       ? []
       : [[iri(recorder), iri(`${RDF}type`), iri(`${PROV}Person`)] as Triple]),
   ];
+}
+
+/** The agents of the associations in `cascade:EntererRole` in `triples`. */
+function recordersOf(triples: readonly Triple[]): string[] {
+  const graph = new Graph(triples);
+  const role = iri(`${CASCADE}EntererRole`);
+  return graph
+    .match(undefined, `${PROV}hadRole`, role)
+    .flatMap(([association]) =>
+      graph.objects(association, `${PROV}agent`).map((agent) => agent.value),
+    );
 }
 
 /**

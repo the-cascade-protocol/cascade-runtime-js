@@ -2216,6 +2216,13 @@ PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
       ]);
     });
 
+    it("counts no note that is not typed oa:Annotation, and says the file holds none", async () => {
+      await assert.rejects(
+        owned.judge(note(record).replace("a oa:Annotation ;", "")),
+        /holds no judgment, note or retraction/,
+      );
+    });
+
     it("refuses a note of a row of a view, as it refuses a judgment of one", async () => {
       await assert.rejects(
         owned.judge(note(`${owned.address}clinical/allergies.ttl#abc`)),

@@ -113,8 +113,15 @@ async function prepared(
   const judgments = stated
     .filter(([, p, o]) => p.value === TYPE && o.value === `${CASCADE}Judgment`)
     .map(([s]) => s.value);
+  const annotations = new Set(
+    stated
+      .filter(([, p, o]) => p.value === TYPE && o.value === `${OA}Annotation`)
+      .map(([s]) => s.value),
+  );
   const notes = stated
-    .filter(([, p]) => p.value === `${OA}motivatedBy`)
+    .filter(
+      ([s, p]) => p.value === `${OA}motivatedBy` && annotations.has(s.value),
+    )
     .map(([s]) => s.value);
   const retractions = stated
     .filter(([, p]) => p.value === `${PROV}invalidated`)

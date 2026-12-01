@@ -164,28 +164,30 @@ async function memberRefused(
 }
 
 /**
- * Why `name`, the name a judgment (`retraction` false) or a retraction is filed under, is no name for it: the pod holds
+ * Why `name`, the name a judgment, a note or a retraction (`kind`) is filed under, is no name for it: the pod holds
  * that IRI as something else already, which includes a retraction under a judgment's name and the reverse. Nothing when
  * the pod holds it as no more than the same kind, as a retry meets, or does not hold it.
  */
 async function nameTaken(
   read: Pick<CorePod, "select">,
   name: string,
-  retraction: boolean,
+  kind: "judgment" | "note" | "retraction",
 ): Promise<string | undefined> {
   const { rows } =
-    await read.select(`PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}>
-      SELECT ?judgment ?retraction ?stated WHERE {
+    await read.select(`PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}> PREFIX oa: <${OA}>
+      SELECT ?judgment ?note ?retraction ?stated WHERE {
         BIND (EXISTS { <${name}> a cascade:Judgment } AS ?judgment)
+        BIND (EXISTS { <${name}> a oa:Annotation } AS ?note)
         BIND (EXISTS { <${name}> prov:invalidated ?target } AS ?retraction)
         BIND (EXISTS { <${name}> ?p ?o } AS ?stated)
       }`);
   const [row] = rows;
   const is = (variable: string): boolean =>
     row?.get(variable)?.value === "true";
-  const [same, other] = retraction
-    ? [is("retraction"), is("judgment")]
-    : [is("judgment"), is("retraction")];
+  const same = is(kind);
+  const other = (["judgment", "note", "retraction"] as const).some(
+    (each) => each !== kind && is(each),
+  );
   return is("stated") && (!same || other)
     ? `${name} is the name of something else in the pod already: a judgment is named with an IRI nothing else has`
     : undefined;
@@ -309,9 +311,18 @@ export async function judgmentFiled(
     );
   const [judged] = subjectsOf(`${RDF}type`, `${CASCADE}Judgment`);
   const [retracting] = subjectsOf(`${PROV}invalidated`);
-  const name = judged ?? retracting;
+  const [noted] = subjectsOf(`${RDF}type`, `${OA}Annotation`);
+  const name = judged ?? noted ?? retracting;
   if (name !== undefined) {
-    const taken = await nameTaken(stated, name, judged === undefined);
+    const taken = await nameTaken(
+      stated,
+      name,
+      judged !== undefined
+        ? "judgment"
+        : noted !== undefined
+          ? "note"
+          : "retraction",
+    );
     if (taken !== undefined) return { refused: taken };
   }
   for (const subject of new Set([

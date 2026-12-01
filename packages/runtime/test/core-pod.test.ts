@@ -830,6 +830,31 @@ describe("Writing a step's files · CorePod.import(), CorePod.open(), CorePod.ju
         );
         assert.match(other.refused ?? "", /states something else/);
       });
+
+      it("refuses a note under the name of a judgment the pod holds, and writes nothing", async () => {
+        const pod = await newPod();
+        await pod.judge(file(AGREED), SALLY);
+        const note = await pod.judge(
+          file(
+            NOTE.replace(
+              "urn:uuid:0b664034-d65f-4afe-bfba-06def43af1a6",
+              "urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15",
+            ),
+          ),
+          SALLY,
+        );
+        assert.match(note.refused ?? "", /name of something else/);
+        assert.deepEqual(note.wrote, []);
+      });
+
+      it("refuses a note given again under another recorder, naming both", async () => {
+        const pod = await newPod();
+        await pod.judge(file(NOTE), SALLY);
+        const other = await pod.judge(file(NOTE), SUBJECT);
+        assert.match(other.refused ?? "", /recorded by/);
+        assert.match(other.refused ?? "", new RegExp(SALLY));
+        assert.match(other.refused ?? "", new RegExp(SUBJECT));
+      });
     });
   });
 });
