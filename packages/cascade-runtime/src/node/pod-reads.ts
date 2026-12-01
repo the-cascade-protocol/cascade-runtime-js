@@ -134,7 +134,10 @@ export function podReads(
       return { value: found.map(citedLabChange), found };
     },
     async check({ pod: name, proposal }) {
-      return checkProposal(await podNamed(name), proposal);
+      return {
+        ...(await checkProposal(await podNamed(name), proposal)),
+        ...(options.runner === undefined ? {} : { runner: options.runner }),
+      };
     },
     async write({ pod: name, proposal, model }) {
       const pod = await podNamed(name);
