@@ -3,8 +3,8 @@
 ## What this is
 
 A pod holds one person's health records, from their hospitals and what they
-entered themselves, with their judgments on them, read and written only through the calls
-of `cascade-runtime` below: <https://reference.cascadeprotocol.org/>.
+entered themselves, with their judgments on them. Only the calls of
+`cascade-runtime` below read and write it: <https://reference.cascadeprotocol.org/>.
 
 ## What a pod holds
 
@@ -25,75 +25,84 @@ of `cascade-runtime` below: <https://reference.cascadeprotocol.org/>.
 - **Notes and documents**: a note's type, title, date and text.
 - **Patient profile**: how each hospital names the person.
 
-Nothing else: a daily measurement needs new terms in the vocabulary first, so
-tell the person and build none of them. Records come from two formats: an Apple
+A pod holds nothing else. A daily measurement needs new terms in the vocabulary
+first: tell the person, and build none of it. Records come in two formats: an Apple
 Health export, unzipped, whose clinical records are FHIR R4, and a C-CDA file,
 a summary of care as a patient portal hands it out.
 
 ## What an app never does
 
-It never writes a pod's files, and reads them only through `ask`. It never
-parses Turtle: it asks a question. It never names a thing: it uses the
-templates' placeholders and IRIs that `ask` or a call returned. It never
-imports or claims what the person has not said is theirs. It opens a folder
-once, awaits each call, and passes no address. A result with `refused` is the
-rules turning the person's data down: nothing was written; show them the
-reason. A rejected promise is the app's mistake: an unknown question or lens,
-a query that is no `SELECT`, Turtle that is not one judgment, a member that
-names no record, a folder holding files but no pod, a call after `close`. Only
-`look` of a folder or file that is no export is the person's doing, caught below.
+An app never:
+
+- writes a pod's files, or reads them except through `ask`;
+- parses Turtle: it asks a question;
+- names a thing: it uses the templates' placeholders and the IRIs `ask` or a call returned;
+- imports or claims what the person has not said is theirs.
+
+It opens a folder once, awaits each call, and passes no address. A call fails in
+one of two ways:
+
+- A result with `refused` is the rules turning the person's data down: nothing
+  was written; show them the reason.
+- A rejected promise is the app's mistake: an unknown question or lens, a query
+  that is no `SELECT`, Turtle that is not one judgment, a member that names no
+  record, a folder holding files but no pod, a call after `close`. Only `look`
+  of a folder or file that is no export is the person's doing, caught below.
 
 ## The starter
 
 An app made with `create-cascade-app` comes from the starter kit,
-<https://github.com/the-cascade-protocol/cascade-starter-kit>, and the `AGENTS.md` at its
+<https://github.com/the-cascade-protocol/cascade-starter-kit>. The `AGENTS.md` at its
 root lists the starter's scripts and the variables its server reads.
 
 ## Open a pod
 
-The examples are one app's code, top to bottom. Three stand-ins for the person,
-which an app writes itself: `pickExport()` returns the folder they chose,
-`askPerson(question, shown)` their yes or no, `showPerson(shown)` tells them.
+The examples are one app's code, top to bottom. Three functions the app writes
+stand in for the person: `pickExport()` returns the folder they chose,
+`askPerson(question, shown)` their yes or no, and `showPerson(shown)` tells them.
 
 ```js
 import { openPod } from "cascade-runtime";
 const pod = await openPod("pods/mine", { title: "My records" });
 ```
 
-A missing or empty folder is a new pod, the only time `title` is read;
-`openPod()` is one in memory. A pod made with no `title` has `pod.titled` false and
-is named for its folder; `await pod.retitle(name)` titles it, in its manifest and
-its `pod.json`, for every later open, and changes no kept answer. `subject` is whom the records are about, `owner`
-who keeps the pod, `address` a random base its names are made from: no identity
-is registered under either.
-A pod's answers are kept beside it, never in it: in `.answers/<name>/` beside
-its folder. An ask by name returns what was kept until any step changes the
-pod or the tables; removing a pod's folder, remove its `.answers/<name>` too.
+A missing or empty folder makes a new pod, the only time `title` is read;
+`openPod()` makes one in memory. A pod made with no `title` is named for its
+folder, and `pod.titled` is false. `await pod.retitle(name)` titles it, in its
+manifest and `pod.json`, for every later open, and changes no kept answer.
+`subject` is whom the records are about and `owner` who keeps the pod; no identity
+is registered under either. `address` is a random base the pod's names are made from.
 
-To seal a pod, give `openPod` a `secret`: a new pod is made encrypted under it,
-and an encrypted pod opens only with it. Make one with `sixWords()` (six words
-the person writes down), and pass what they type back as it is: `openPod` also
-tries it as `typedWords(text)` cleans it. A wrong secret, or a secret for a
-pod that is not sealed, throws `Unopened`. `await checkSecret(folder, secret)`
-answers `true` or `false` without opening the pod or writing anything.
+A pod's answers are kept beside it, never in it: in `.answers/<name>/` next to its
+folder. Asking by name returns the kept answer until a step changes the pod or the
+tables. When you remove a pod's folder, remove its `.answers/<name>` too.
 
-An app that keeps a key of its own, not words a person types, gives `openPod`
-a `key` in place of the secret: 32 random bytes in a `Uint8Array`, made once
-with `newPodKey()` and kept where the app keeps
-its secrets. A pod sealed under a key opens without the Argon2id stretch that
-words pay on every opening, and opens with that key alone.
-A string, or bytes that are not 32 or read as text, throws a `TypeError`:
-words or a passphrase are always the `secret`.
+To seal (encrypt) a pod, give `openPod` a `secret`: a new pod is sealed under it,
+and a sealed pod opens only with it. Make one with `sixWords()`, six words the
+person writes down, and pass what they type back as it is: `openPod` also tries it
+as `typedWords(text)` cleans it. A wrong secret, or one for a pod not sealed,
+throws `Unopened`. `await checkSecret(folder, secret)` answers `true` or `false`
+without opening the pod or writing anything.
+
+An app that keeps its own key, not words a person types, gives `openPod` a `key`
+instead: 32 random bytes in a `Uint8Array`, made once with `newPodKey()` and kept
+where the app keeps its secrets. A pod sealed under a key opens with that key
+alone, without the Argon2id stretch words pay on every open. A string, or bytes
+that are not 32 or read as text, throws a `TypeError`: words or a passphrase
+always go in `secret`.
 
 In a browser, `openPod(name, { from })` and the rest differ: see [In a browser](#in-a-browser). The reference tables an app shows, and how it sets its own, are under [The reference tables](#the-reference-tables).
 
 ## Bring in an export
 
-On each export or downloaded C-CDA file the person picks, `look` reads its index
-and writes nothing: one source per hospital server, or per document's custodian,
-with its `name`, a FHIR source's `server`, `records` by kind, a C-CDA's entries
-per `sections` title, the times `received`, and `holdsSubjectsRecords`. Ask the person
-whether the export is theirs; `import` it only after a yes. On a no, call nothing: the pod keeps none of it.
+For each export or downloaded C-CDA file the person picks, call `look`, ask the
+person whether it is theirs, and `import` it only after a yes. On a no, call
+nothing: the pod keeps none of it.
+
+`look` reads the export's index and writes nothing. It gives one source per
+hospital server, or per document's custodian (the organisation that keeps the
+document), each with its `name`, a FHIR source's `server`, `records` by kind, a
+C-CDA's entries per `sections` title, the times `received`, and `holdsSubjectsRecords`.
 
 ```js
 async function recordsBy(question, by) {
@@ -137,21 +146,31 @@ await bringIn(pickExport());
 await bringIn(pickExport());
 ```
 
-The look names no patient: `holdsSubjectsRecords` means the pod holds the subject's records
-from that server, or from a document that custodian wrote, not that this
-export's are theirs; a second server is a source of its own, and so is a
-hospital's custodian beside its server. `import` claims no profile by itself: `bringIn` gives `claimProfiles` a function of the profiles the
-import names, so that one call files the export and an About for every profile not yet claimed, and the pod is rebuilt once for both. Then
-`bringIn` runs the matcher (call no `match`), and writes nothing of an export already in. A list, `claimProfiles: [profile]`, claims the
-profiles it names where the app has them beforehand; an app that learns them from the import uses the function.
+A profile is how one hospital names the person; an About, the person's judgment
+that a profile is theirs, claims it. `claimProfiles` takes a list, `[profile]`,
+where the app has the profiles beforehand, and a function where it learns them
+from the import. `bringIn` then runs the matcher, which joins records of one
+thing from different sources.
 
-The four lists are of the profiles of the versions this import wrote: `claimedProfiles` (the Abouts `bringIn` filed),
-`unclaimedProfiles` (no counting About or NotAbout answers them), `disclaimedProfiles` (a counting NotAbout answers them: the
-person already said they are not theirs) and `heldBackProfiles` (a person's About stands against a counting NotAbout, which
-`profile/What needs review` lists). Show the person all four. An export the pod already holds wrote no version, so a second
-`bringIn` of it lists nothing and claims nothing: a `bringIn` that stopped before it claimed a profile is retried through
-`profile/What needs review`, which lists every profile a record names that no one has answered, and each held back one, not
-by importing again.
+`look` names no patient. `holdsSubjectsRecords` means the pod holds the subject's
+records from that server, or from a document that custodian wrote; it does not
+mean this export's records are theirs. A second server is a source of its own,
+and so is a hospital's custodian beside its server.
+
+The result lists the profiles of the versions this import wrote, in four lists.
+A judgment counts when the [lens](#lenses) lets it stand. Show the person all four:
+
+- `claimedProfiles`: the Abouts `bringIn` filed.
+- `unclaimedProfiles`: no counting About or NotAbout answers them.
+- `disclaimedProfiles`: a counting NotAbout answers them, so the person already
+  said they are not theirs.
+- `heldBackProfiles`: a person's About stands against a counting NotAbout;
+  `profile/What needs review` lists them.
+
+An export the pod already holds wrote no version, so a second `bringIn` of it
+lists nothing and claims nothing. Do not import again to retry a `bringIn` that
+stopped before it claimed a profile: use `profile/What needs review`, which lists
+every profile a record names that no one has answered, and each held-back one.
 
 ## Connect to a hospital
 
@@ -171,14 +190,14 @@ person said no or closed the sign-in.
 
 **The sign-in step** differs:
 
-- In Node, an app with a server of its own, as the starter is, sends the
-  person to the authorize URL and receives the redirect on a route of its own:
-  the starter's `/callback`, at its registration's redirect URI, finds the
-  waiting sign-in by the redirect's `state`. An app with no server uses
-  `loopbackSignIn`, which listens for the redirect itself.
+- In Node, an app with its own server, like the starter, sends the person to
+  the authorize URL and receives the redirect on its own route. The starter's
+  `/callback`, at its registration's redirect URI, finds the waiting sign-in by
+  the redirect's `state`. An app with no server uses `loopbackSignIn`, which
+  listens for the redirect itself.
 - In a browser it is `popupSignIn({ popup })`. Open the popup with
-  `window.open` in the click that asked to connect, since a browser blocks it
-  once the click is over, and pass it in.
+  `window.open` in the click that asked to connect, and pass it in: a browser
+  blocks a popup once the click is over.
 - The page at the registration's redirect URI, on the app's own origin, calls
   `finishSignIn()`. It hands the URL back to the window that opened the popup.
 - A real hospital's login page that sends `Cross-Origin-Opener-Policy` cuts the
@@ -187,8 +206,8 @@ person said no or closed the sign-in.
 **The demo hospitals** need no account:
 
 - In Node, pass `fetch: demoFetch(hospitals)`.
-- In a browser, a service worker serves them. The app hosts its file on its own
-  origin, in the folder of the page, and calls `useDemoHospitals(scriptUrl)`
+- In a browser, a service worker serves them. The app hosts the worker's file on
+  its own origin, in the page's folder, and calls `useDemoHospitals(scriptUrl)`
   with that file's address before connecting.
 - Their addresses are `https:`, so a CSP's `connect-src` must allow
   `https://*.demo.invalid`.
@@ -255,25 +274,24 @@ if (
 await hospitalPod.close();
 ```
 
-`openBrowser(authorize)` is the app's: it sends the person to the hospital's
-page and resolves with the URL the hospital redirected back to, the redirect
-URI with its `code` and `state`. The hospital's page is under the app's
-`/demo-hospitals/`, which the app's server answers with `demoHospitals`.
+The app writes `openBrowser(authorize)`. It sends the person to the hospital's
+page and resolves with the URL the hospital redirected back to: the redirect URI
+with its `code` and `state`. The app's server answers that page, under its
+`/demo-hospitals/`, with `demoHospitals`.
 
 ## Ask
 
 `ask` takes a question's name, or `{ query }` with the app's own `SELECT`, and
-an optional `{ lens }`. Rows come in the query's order, each plain strings by
-variable name, an unbound variable absent; `entry`, `record`, `profile` and
-`judgment` hold IRIs, which the calls take as they are.
+an optional `{ lens }`. It returns rows in the query's order. Each row holds plain
+strings by variable name, and leaves out a variable with no value. `entry`,
+`record`, `profile` and `judgment` hold IRIs, which the calls take as they are.
 
-An entry is what an app shows: one allergy, joining its records from every
-source. Show it first: read an allergy's criticality and status from
-`pod/My active allergies` (each active, or with no status stated, which it reads
-"not stated"; its criticality the most severe its records give), never from `entry/What it shows`, whose fields are each
-record's. Its records go beneath (`entry/Where it came from`,
-`record/What each version says`). Search the entries in the views, never the
-records: no view shows another person's records, or ones entered in error.
+An entry is what an app shows: one allergy, say, joining its records from every
+source. Show the entry first and its records beneath it (`entry/Where it came
+from`, `record/What each version says`). Read an allergy's criticality and status
+from `pod/My active allergies`, never from `entry/What it shows`, whose fields are
+each record's. Search the entries in the views, the pod's lists of entries, never
+the records: no view shows another person's records, or ones entered in error.
 
 ```js
 const allergies = await pod.ask("pod/My active allergies");
@@ -294,16 +312,10 @@ async function search(word) {
 }
 ```
 
-Show a long list a page at a time: `askPage(question, { size, after })` gives the
-rows of `size` entries, after the key `after` (from the first entry without it),
-and `next`, the key of the page after it, none on the last; a page never splits an
-entry's rows, and the pages joined are `ask`'s rows. In Node, a question with a
-`.sql` beside its `.rq`, under the app's lens, is answered from `pod.db` beside
-the pod without waiting for a step that is running: it gives the pod as the last
-finished step left it, so ask again once the step's promise settles. Any other
-question waits for that step, so a page that shows both kinds while a step runs
-mixes the pod before the step with the pod after it: ask them once the step
-settles, or ask again then.
+Show a long list a page at a time. `askPage(question, { size, after })` gives the
+rows of `size` entries after the key `after`, or from the first entry without it,
+and `next`, the key of the following page, absent on the last. A page never splits
+an entry's rows, and the pages joined are `ask`'s rows.
 
 ```js
 const labPage = await pod.askPage("pod/My lab results", { size: 50 });
@@ -312,12 +324,22 @@ if (labPage.next)
   await showPerson((await pod.askPage("pod/My lab results", { size: 50, after: labPage.next })).rows);
 ```
 
+While a step runs:
+
+- In Node, a question with a `.sql` beside its `.rq`, under the app's lens, is
+  answered from `pod.db` beside the pod without waiting. It gives the pod as the
+  last finished step left it: ask again once the step's promise settles.
+- Any other question waits for the step.
+
+A page that shows both kinds while a step runs mixes the pod before the step with
+the pod after it: ask them once the step settles, or ask again then.
+
 ### Questions
 
-A column the vocabulary's `ro-crate-metadata.json` gives a `csvw:separator` for a question comes back as an array of
-strings, split at that separator (the unit separator, U+001F, which no text a source wrote holds). `ask` with a query of
-your own has no list columns. Each question's columns, and how to read a list's items, are written at the top of its
-`.rq` file, under `components/cascade-vocabulary/<commit>/queries/questions/` in the installed package.
+Each question's columns, and how to read a list's items, are written at the top of its `.rq` file, under
+`components/cascade-vocabulary/<commit>/queries/questions/` in the installed package. A list column comes back as an array
+of strings: it is a column the vocabulary's `ro-crate-metadata.json` gives a `csvw:separator` for, split at that separator
+(the unit separator, U+001F, which no text a source wrote holds). A query of the app's own has no list columns.
 
 - `entry/What it shows`: each entry's fields and its members', each with the record it came from, the lead's first, and the parts of a dose, a reference bound or a time written short of the second, each value with the `Part` it sits on.
 - `entry/What needs review`: entries a person should look at, and why.
@@ -381,11 +403,11 @@ your own has no list columns. Each question's columns, and how to read a list's 
 
 ## Enter what the person wrote
 
-The app names each entry session once, a new `urn:uuid:` kept in its Turtle, so
-its records keep their names on every replay; `enter` refuses
-`<urn:cascade:this-entry>`. The record is `<urn:cascade:output-0>` and its content
+Fill one template per kind and pass it to `enter`; every value typed goes in
+through `text()`. The app names each entry session (the `prov:Activity`) once, a
+new `urn:uuid:` kept in its Turtle, so its records keep their names on every
+replay; `enter` refuses `<urn:cascade:this-entry>`. The record is `<urn:cascade:output-0>` and its content
 `<urn:cascade:output-0-version>`.
-One template per kind; every value typed goes in through `text()`.
 
 ```js
 const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
@@ -462,27 +484,37 @@ await entered(
 );
 ```
 
-`criticality` is `low`, `high` or `unable-to-assess`; a condition's `status` is
-`active`, `recurrence`, `relapse`, `inactive`, `remission` or `resolved`; an
-allergen or condition name is never blank, else `enter` refuses it; an allergen
-code, a vaccine code and a procedure's SNOMED code are each an absolute IRI in
-their system, else `iri()` throws. `enter` runs the matcher. Only a
-hospital's record gives an entry a status: an entered allergy joined to none has
-none, and `pod/My active allergies` lists it with the status `not stated`.
+- `criticality` is `low`, `high` or `unable-to-assess`.
+- A condition's `status` is `active`, `recurrence`, `relapse`, `inactive`,
+  `remission` or `resolved`.
+- An allergen or condition name is never blank, else `enter` refuses it.
+- An allergen code, a vaccine code and a procedure's SNOMED code are each an
+  absolute IRI in their system, else `iri()` throws.
+
+`enter` runs the matcher. Only a hospital's record gives an entry a status: an
+entered allergy joined to none has none, and `pod/My active allergies` lists it
+as `not stated`.
 
 ## Judge
 
-A judgment is `<urn:cascade:this-judgment>`, by the owner as the patient, on
-records, never entries. The package names it, adds its time, and to a Same, Different or
-Erroneous each member's current version as `prov:wasDerivedFrom`. A retraction is named
-so too: no judgment, but an activity that `prov:invalidated` one. An app that may retry
-names the judgment itself, with a lowercase `urn:uuid:` it mints once and nothing else in
-the pod has, and may state its time (`prov:generatedAtTime`, a retraction's
-`prov:startedAtTime`): an `xsd:dateTime` with seconds and an offset, `Z` or one from -14:00 to +14:00 (a time with neither is refused), and end of day is
-`00:00:00` of the next day, never `24:00:00`. The pod files it under that name, with that
-time and that author, and the same name again states the same and writes nothing. A name
-that is no lowercase `urn:uuid:`, or that the pod has for something else, throws. A judgment of a record the pod does not hold
-is kept, not refused.
+A judgment is what the person says of records, never entries. It is
+`<urn:cascade:this-judgment>`, by the owner as the patient. The package names it,
+adds its time, and to a Same, Different or Erroneous each member's current
+version as `prov:wasDerivedFrom`. A retraction is named so too: no judgment, but
+an activity that `prov:invalidated` one. A judgment of a record the pod does not
+hold is kept, not refused.
+
+An app that may retry names the judgment itself, and may state its time:
+
+- The name is a lowercase `urn:uuid:` it mints once and nothing else in the pod
+  has. Any other name, or one the pod has for something else, throws.
+- The time is `prov:generatedAtTime`, a retraction's `prov:startedAtTime`: an
+  `xsd:dateTime` with seconds and an offset, `Z` or one from -14:00 to +14:00 (a
+  time with neither is refused). End of day is `00:00:00` of the next day, never
+  `24:00:00`.
+
+The pod files it under that name, with that time and author; the same name again
+states the same and writes nothing.
 
 ```js
 function judgment(pod, reason, statements) {
@@ -554,35 +586,44 @@ const neverHad = inEntry((await search("back pain"))[0]?.entry);
 for (const one of neverHad) await judged(erroneous(pod, one, "never had it"));
 ```
 
-A Same or Different names the records the person means, typically two: "the new
-asthma record is not the same as the old one". Offer it per record or pair
-inside an entry, never one Different over a whole group, which overrides the
-person's own Sames. A Different wins over a Same, though a later record can
-rejoin them. A Same over the records the matcher joined rests the join on the person, who never replaces or retracts the matcher's judgment. An Erroneous
-record leaves every view; one over a revision only stops it being current. A
-`before` names two revisions, of one record or of two an entry joins, as
-`record/Its revisions, in the order they arrived` or `record/What needs review`
-gives them, the earlier first: it outranks every clock, so it is how the person
-fixes a pick `record/What needs review` lists, and picks which member of an
-entry leads. A retraction takes a judgment back; none is edited.
+- **Same** or **Different** names the records the person means, typically two:
+  "the new asthma record is not the same as the old one". Offer it per record or
+  pair inside an entry, never one Different over a whole group, which overrides
+  the person's own Sames. A Different wins over a Same, though a later record can
+  rejoin them. A Same over the records the matcher joined rests the join on the
+  person, who never replaces or retracts the matcher's judgment.
+- **Erroneous** over a record takes it out of every view; over a revision, it
+  only stops that revision being current.
+- **Before** names two revisions, the earlier first: of one record, or of two an
+  entry joins, as `record/Its revisions, in the order they arrived` or
+  `record/What needs review` gives them. It outranks every clock, so it is how the
+  person fixes a pick `record/What needs review` lists, and picks which member of
+  an entry leads.
+- A **retraction** takes a judgment back; no judgment is edited.
+
 `cascade:OwnerStatement` is the one basis a person states.
 
-When a newer rule list stops joining pairs the matcher joined, its first run
-files one finding naming those matcher judgments, and `entry/What needs review` lists it
-as rows sharing one `finding`, one per pair now apart, each with its `record` and
-`otherRecord`. Show it as one line the person answers once, by the records of each
-pair, never by the finding, whose name the pod derives and which a judgment
-cannot name: a Same over a pair's two records joins it, or one
-`cascade:Acknowledged` of kind `cascade:MatcherJudgmentsNoLongerReached`
-(`cascade:answersWarningOfKind`) for each pair, whose members are exactly that
-pair's two records, takes that row off and changes nothing else. File one for each
-row to take the line off: a longer list of records answers no pair.
+When a newer rule list stops joining pairs the matcher joined, its first run files
+one finding naming those matcher judgments. `entry/What needs review` lists it as
+rows sharing one `finding`, one per pair now apart, each with its `record` and
+`otherRecord`. Show it as one line the person answers once, by each pair's
+records, never by the finding, whose name the pod derives and a judgment cannot
+name. For each pair, either:
+
+- a Same over the pair's two records joins it; or
+- a `cascade:Acknowledged` of kind `cascade:MatcherJudgmentsNoLongerReached`
+  (`cascade:answersWarningOfKind`), whose members are exactly the pair's two
+  records, takes that row off and changes nothing else.
+
+File one for each row to take the line off: one over a longer list of records
+answers no pair.
 
 ## When an export holds someone else's records
 
-An export can carry another person's records, a child's, under a hospital the
-look lists as holding the subject's records (`holdsSubjectsRecords`), and `bringIn` claims that profile too. Only `claimedProfiles`, shown
-to the person, catches it: retract the About of any profile not theirs.
+An export can carry another person's records, a child's say, under a hospital
+`look` marks `holdsSubjectsRecords`, and `bringIn` claims that profile too. Only
+`claimedProfiles`, shown to the person, catches it: retract the About of any
+profile that is not theirs.
 
 ```js
 const isMine = (profile, naming) =>
@@ -599,14 +640,15 @@ await confirmClaims(await bringIn(pickExport()));
 
 ## The steps run separately
 
-After the yes, `import` with `{ match: false }` and no `claimProfiles` only files, and claims nothing
-(`claimProfiles` names the profiles the person confirmed beforehand, as a list or as a function of the profiles the import names), so each profile is asked about alone: claim each
-`unclaimedProfiles` one with an About, then `match` the import's `activity`. A stop
-between the import and its `match` is made good by the pod: the next open, and the next
-`import`, `connect`, `enter` or `match()`, first match each arrival no matcher run took. `match()`
-with no argument is a recheck of the joins the pod holds: it takes no record of an arrival by itself,
-and it is the pod, before it, that matches the arrivals no run took. Then offer each counting join of the matcher's, a pair at a
-time, filing a Different over a pair the person says no to.
+After the yes, `import` with `{ match: false }` and no `claimProfiles` only files,
+and claims nothing. The app then asks the person about each profile alone, claims
+each one they confirm with an About, runs `match`, and offers each counting join
+of the matcher's a pair at a time, filing a Different over a pair they say no to.
+
+If the app stops between the import and its `match`, the pod makes it good: the
+next open, and the next `import`, `connect`, `enter` or `match()`, first match
+each arrival no matcher run took. `match()` with no argument rechecks the joins
+the pod holds; it takes no arrival's records itself.
 
 ```js
 const fileOnly = { claim: false, match: false };
@@ -626,16 +668,19 @@ await pod.close();
 ## Sample people
 
 `cascade-runtime/samples`, in Node, carries the made-up people the package ships, for a first run, a demo
-or a test of an app. `await samplePeople()` lists them: each `person`'s name (`alex-rivera`), their own name
-(`title`) and the `exports` their story brings in, in its order, each by the name of its download in the person's kit
-(`harbourline-2022`, `st-columba-2024`).
-`await sampleExport(person, name)` is the path of one export, which `look` and `import` take: the folder of an Apple
-Health export, a C-CDA file or the folder of a saved pull, as a person's phone or portal handed it out.
-`await loadSample(person, folder, { through })` makes the person's pod in a missing or empty folder on the tables
-of the folder it is in, performing their story to its end or through the step `through` names, as the starter's
-`npm run reset` does; it returns the steps performed. A person or an export the package does not carry is a
-`Refusal` naming those it does, and so is a folder that is not empty or absent. `cascade-runtime/fixtures` is for tests only: what a test of the package builds
-on, which an app does not import.
+or a test of an app.
+
+- `await samplePeople()` lists them: each `person`'s name (`alex-rivera`), their own name (`title`), and the `exports`
+  their story brings in, in order, each by the name of its download in the person's kit (`harbourline-2022`,
+  `st-columba-2024`).
+- `await sampleExport(person, name)` is the path of one export, which `look` and `import` take: the folder of an Apple
+  Health export, a C-CDA file or the folder of a saved pull, as a person's phone or portal handed it out.
+- `await loadSample(person, folder, { through })` makes the person's pod in a missing or empty folder, on the tables of
+  the folder it is in. It performs their story to its end, or through the step `through` names, as the starter's
+  `npm run reset` does, and returns the steps performed.
+
+A person or an export the package does not carry is a `Refusal` naming those it does, and so is a folder that is not
+empty or absent. `cascade-runtime/fixtures` is only for the package's own tests: an app does not import it.
 
 ```js
 import { loadSample, sampleExport } from "cascade-runtime/samples";
@@ -649,14 +694,17 @@ await her.close();
 
 ## The app's core
 
-`cascade-runtime/app` is this runtime's own aid to app builders; a conforming runtime need not provide it. It is what
-every screen of an app reads and writes through, with no framework: `podApi(host)`
-gives each operation of the starter's app (`pods`, `answers`, `ask`, `makePod`, `unlock`, `connect`, `bring` and
-the rest), each taking and giving plain JSON and refusing bad input with a `Refusal`, which it exports. In Node, `nodeHost({ folder })`
-is the host whose pods are the folders in `folder`, with the reference tables beside them; in a browser the same import
-gives `browserHost({ samples })`, whose pods are the IndexedDB databases. `remoteApi(base)` calls the same operations
-at a server's `POST /api/<operation>`. Close it once, as a pod is closed. The starter is built on it: its code shows
-the server, the page and the build around it.
+`cascade-runtime/app` is what every screen of an app reads and writes through, with no framework. It is this runtime's
+own aid to app builders; a conforming runtime need not provide it.
+
+- `podApi(host)` gives each operation of the starter's app (`pods`, `answers`, `ask`, `makePod`, `unlock`, `connect`,
+  `bring` and the rest). Each takes and gives plain JSON, and refuses bad input with a `Refusal`, which the module exports.
+- In Node, `nodeHost({ folder })` is the host whose pods are the folders in `folder`, with the reference tables beside
+  them. In a browser the same import gives `browserHost({ samples })`, whose pods are the IndexedDB databases.
+- `remoteApi(base)` calls the same operations at a server's `POST /api/<operation>`.
+
+Close it once, as a pod is closed. The starter is built on it: its code shows the server, the page and the build
+around it.
 
 ```js
 import { nodeHost, podApi } from "cascade-runtime/app";
@@ -671,92 +719,105 @@ await api.close();
 
 ## In a browser
 
-In a browser, the same import, served with the package's `components/` beside
-its `dist/`, runs every call. A pod's name names
-its IndexedDB database, `cascade-pod:<name>`; `openPod(name, { from })` starts
-an empty one as a copy of the pod published at the URL `from`: from its pack,
-`<folder>.pack.json`, when one is published beside it, else as its `files.json`
-lists it, with the `answers.json` and `pod.json` published beside it. Its
-answers are kept in `cascade-answers:<name>`, `podTitle(name)` reads the title typed when
-it was made (undefined where none is kept), and `deletePod(name)` deletes both. Its address is a name, never the page's. A browser may clear its storage,
-and the pod with it. A pod with kept answers opens and answers its questions
-without the engine, a 4 MB module; the first call that computes loads it, and
-`warm()` loads it and compiles the Bridge ahead, so both are ready when a
-record arrives.
+In a browser, the same import runs every call, served with the package's
+`components/` beside its `dist/`.
+
+A pod's name names its IndexedDB database, `cascade-pod:<name>`, and its answers
+are kept in `cascade-answers:<name>`; `deletePod(name)` deletes both.
+`podTitle(name)` reads the title typed when the pod was made, undefined where none
+is kept. The pod's address is a name, never the page's. A browser may clear its
+storage, and the pod with it. `openPod(name, { from })` starts an empty pod as a
+copy of the pod published at the URL `from`: from its pack, `<folder>.pack.json`,
+when one is published beside it, else as its `files.json` lists it, with the
+`answers.json` and `pod.json` published beside it.
+
+A pod with kept answers opens and answers its questions without the engine, a 4 MB
+module; the first call that computes loads it. The first `import` loads the Bridge,
+about 4.5 MB. `warm()` loads the engine and compiles the Bridge ahead, so both are
+ready when a record arrives.
+
 A browser has no path, so `look` and `import` take the files the person picked,
 each by its path: `new Map([...input.files].map((file) => [file.webkitRelativePath || file.name, file]))`
 from an `<input type="file">`, with `webkitdirectory` for an export's folder.
-Node takes such a map too. The first `import` loads the Bridge, about 4.5 MB.
-A browser keeps its tables in one IndexedDB database for the app,
-`<name>:cascade-tables`, `name` the page's folder unless
-`configureTables({ name, fetch })` says otherwise before the first pod opens.
-It reads the feeds once the engine loads, and `checkTables()` is "Check now".
-`configureTables` also takes `feeds`, `preference` and `checkOnOpen`, as Node
-does; a browser runs no builder and reads no file of the app's.
-An empty database starts from the package's starter copies, as a folder does:
-each version is copied in when first read, and `start()` copies the rest
-and then lists them for search, one at a time.
-A pod copied with `from` is taken as published: its first open records the
-tables the browser then holds without adopting them, and a later open adopts
-only tables newer than those.
+Node takes such a map too.
 
-A Vite app serves the browser build and what it reads with `cascadeRuntime()` of
-`cascade-runtime/vite` in its plugins, as the starter's `app/vite.config.ts`
-does. A browser app's TypeScript reads the browser build's types only with
-`"customConditions": ["browser"]` in its `tsconfig.json`; without it, it is
-given Node's.
+A browser keeps the app's tables in one IndexedDB database, `<name>:cascade-tables`,
+where `name` is the page's folder unless `configureTables({ name, fetch })` says
+otherwise before the first pod opens. It reads the feeds once the engine loads, and
+`checkTables()` is "Check now". `configureTables` also takes `feeds`, `preference`
+and `checkOnOpen`, as in Node; a browser runs no builder and reads no file of the
+app's. An empty database starts from the package's starter copies, as a folder
+does: each version is copied in when first read, and `start()` copies the rest,
+then lists them for search one at a time. A pod copied with `from` is taken as
+published: its first open records the tables the browser then holds without
+adopting them, and a later open adopts only tables newer than those.
+
+A Vite app serves the browser build, and what it reads, with `cascadeRuntime()`
+from `cascade-runtime/vite` in its plugins, as the starter's `app/vite.config.ts`
+does. A browser app's TypeScript gets the browser build's types only with
+`"customConditions": ["browser"]` in its `tsconfig.json`; without it, it gets Node's.
 
 ## The reference tables
 
-The matcher's reference tables come from the feeds `cascade-runtime.json`
-names. The pods in a folder share `.tables/` in it: the first `openPod` in a
-process reads the feeds, unless `tables.checkOnOpen` is `false`, and keeps each
-newer version that verifies, however long the downloads take in all; a feed or
-download that has not answered in 10 s is left for a later check. `(await tablesBeside("pods")).check({ cache: "no-cache" })`
-checks again ("Check now"); a feed that cannot be read now says `later`, and
-nothing is thrown. Opening a pod after its tables changed gives it them, in
-the background: `openPod` returns first, and that starts once the pod has no
-call waiting, so a question asked as it returns, or from those answers, is
-answered over the pod as it was (calls that keep it busy hold it back 2 s at
-most); one asked while that runs is answered with the
-rows kept for the pod as it was, or else once it is done; `pod.unheldTableVersions()`
-answers over the pod as it was, and any other call, `close()` too, waits for
-it. `await pod.opened` settles
-once that is done, saying what it wrote, and `unheld`, the versions the pod
-names that the app does not hold, which it is matched without; an app asks
-again then to show the newer answers. It rejects if that failed, and the pod
-stays open; the next open runs it again. It waits on a timer, so under
-`mock.timers` it never settles until the timers are ticked.
+The matcher's reference tables, the code tables it reads, come from the feeds
+`cascade-runtime.json` names. The pods in a folder share its `.tables/`.
+
+The first `openPod` in a process reads the feeds, unless `tables.checkOnOpen` is
+`false`, and keeps each newer version that verifies, however long the downloads
+take in all. A feed or download that has not answered in 10 s is left for a later
+check. `(await tablesBeside("pods")).check({ cache: "no-cache" })` checks again
+("Check now"); a feed that cannot be read now says `later`, and nothing is thrown.
+
+Opening a pod after its tables changed gives it them in the background.
+`openPod` returns first, and the update starts once the pod has no call waiting
+(calls that keep it busy hold it back 2 s at most). Meanwhile:
+
+- a question asked as `openPod` returns, or from those answers, is answered over
+  the pod as it was;
+- one asked during the update gets the rows kept for the pod as it was, or else
+  waits for it;
+- `pod.unheldTableVersions()` answers over the pod as it was;
+- any other call, `close()` too, waits for it.
+
+`await pod.opened` settles once the update is done, saying what it wrote, and
+`unheld`: the versions the pod names that the app does not hold, which it is
+matched without. Ask again then to show the newer answers. It rejects if the
+update failed, and the pod stays open; the next open runs it again. It waits on
+a timer, so under `mock.timers` it never settles until the timers are ticked.
 
 What a page shows of the tables is the same `Tables` in Node and in a browser
 (`appTables()`): what is held, a search of codes, and what each table says of
 a code. A combination maps to its own multiple-ingredient concept (RxNorm's
 MIN), never to each of its ingredients, so lisinopril and lisinopril with
 hydrochlorothiazide share none, and a combination is in no MED-RT class.
-`pod.unheldTableVersions()` names the pod's current table versions this
-device's tables lack, of series a machine Same used another version of: such a
-Same does not count here (M7), so an app says so. `(await pod.opened).unheld` names them
-only at the open that changed the tables; this answers on every read, and is
-undefined, not known yet, while a page draws a copied pod before the engine
-loads.
 
-An app sets its own tables in a `cascade-runtime.json` of its own, in the
-folder it runs in, naming `tables` and nothing else, or in code with
-`configureTables({ ... })` before the first pod opens; each field given replaces
-the package's, and code wins over the file. `feeds` lists every feed the app
-reads, the package's among them if it keeps it; `preference` gives each table
-kind's IRI the series a person reads it from, first first; `checkOnOpen: false`
-leaves only "Check now". `(await tablesBeside("pods")).about([codeIri])` gives
-each code asked, with its notation (the code as written) and its name, status
-and ingredients from the first series in that order that holds it; a code no
-table holds has its notation alone.
-In Node only, `builders` names sources whose builders run on this machine in
-each check, a name under cascade-reference-tables' `builders/` or a path from
-the file; what one builds is kept as a feed's versions are, from
-`pods/.builds/<name>/`. A version that does not descend from the one held of
-its series is never kept. A builder runs through cascade-reference-tables,
-which the app installs itself, at the build the package was tested with, which
-its release's notes name:
+`pod.unheldTableVersions()` names the pod's current table versions this device's
+tables lack, of series a machine Same used another version of. Such a Same does
+not count here (M7), so an app says so. `(await pod.opened).unheld` names them only
+at the open that changed the tables; this answers on every read, and is undefined,
+not known yet, while a page draws a copied pod before the engine loads.
+
+An app sets its own tables in a `cascade-runtime.json` of its own, in the folder
+it runs in, naming `tables` and nothing else, or in code with
+`configureTables({ ... })` before the first pod opens. Each field given replaces
+the package's, and code wins over the file:
+
+- `feeds` lists every feed the app reads, the package's among them if it keeps it.
+- `preference` gives each table kind's IRI the series a person reads it from,
+  first first.
+- `checkOnOpen: false` leaves only "Check now".
+
+`(await tablesBeside("pods")).about([codeIri])` gives each code asked, with its
+notation (the code as written) and its name, status and ingredients from the first
+series in the `preference` order that holds it. A code no table holds has its
+notation alone.
+
+In Node only, `builders` names sources whose builders run on this machine in each
+check: a name under cascade-reference-tables' `builders/`, or a path from the file.
+What one builds is kept as a feed's versions are, from `pods/.builds/<name>/`. A
+version that does not descend from the one held of its series is never kept. A
+builder runs through cascade-reference-tables, which the app installs itself, at
+the build the package was tested with, which its release's notes name:
 
 <!-- TABLES -->
 
