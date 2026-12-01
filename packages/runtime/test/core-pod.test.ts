@@ -804,7 +804,9 @@ describe("Writing a step's files · CorePod.import(), CorePod.open(), CorePod.ju
       });
 
       it("refuses a recorder that is no IRI, naming the option, and writes nothing", async () => {
-        const refused = await (await newPod()).judge(file(AGREED), "not an iri");
+        const refused = await (
+          await newPod()
+        ).judge(file(AGREED), "not an iri");
         assert.match(refused.refused ?? "", /the option recorder/);
         assert.deepEqual(refused.wrote, []);
       });

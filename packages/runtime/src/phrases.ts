@@ -1046,18 +1046,16 @@ const DEFINITIONS: Definition[] = [
   ...[
     ["judgment", "judgments"],
     ["note", "annotations"],
-  ].map(
-    ([thing, folder]): Definition => [
-      `{someone} files the ${thing} {name} on {time}`,
-      (compiled, [someone, name, when], _stated, _compiling, label) => {
-        happen(compiled, label, name as string, when as string, {
-          kind: "judgment",
-          file: `${folder}/${String(name)}.ttl`,
-          ...byUnlessSubject(compiled, someone),
-        });
-      },
-    ],
-  ),
+  ].map(([thing, folder]): Definition => [
+    `{someone} files the ${thing} {name} on {time}`,
+    (compiled, [someone, name, when], _stated, _compiling, label) => {
+      happen(compiled, label, name as string, when as string, {
+        kind: "judgment",
+        file: `${folder}/${String(name)}.ttl`,
+        ...byUnlessSubject(compiled, someone),
+      });
+    },
+  ]),
   [
     "version {name} of {name} arrives on {time}",
     async (
