@@ -1645,9 +1645,9 @@ export async function fileEntry(
     throw new Refusal(
       `the option recorder must be an absolute IRI, not ${JSON.stringify(recorder)}`,
     );
-  const { rows } = await context.selectStated(
-    `SELECT ?type WHERE { <${recorder}> a ?type } LIMIT 1`,
-  );
+  const typed = `SELECT ?type WHERE { <${recorder}> a ?type } LIMIT 1`;
+  const kept = await context.keptDataset();
+  const { rows } = await (kept?.select(typed) ?? context.selectStated(typed));
   const { graph, session } = await entryGraph(context, entry, shapes, {
     iri: recorder,
     typedInPod: rows.length > 0,
