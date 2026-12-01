@@ -604,6 +604,29 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       );
     });
 
+    it("ignores a source's short name where it only marks which source gave a condition's category", () => {
+      const calls = ran([
+        {
+          question: "pod/My condition history",
+          total: 1,
+          offset: 0,
+          shown: 1,
+          text: "id\tcondition\tcategories\nC0000cafe1\tSleep apnea\tS2 health-concern",
+        },
+      ]);
+      assert.deepEqual(
+        check(
+          {
+            what: "S2",
+            coverage: "every condition",
+            match: { terms: ["S2"] },
+          },
+          calls,
+        ),
+        stillBacked,
+      );
+    });
+
     it("ignores a source's short name where it only marks which source gave a reason a medication was taken for", () => {
       const calls = ran([
         {
