@@ -1068,11 +1068,62 @@ describe("Reading a whole pod in pages · ask tool", () => {
       );
     });
 
-    it("makes no source of a record that came from no document", async () => {
+    it("makes a source of a record that came from no document, naming who asserted it and who recorded it", async () => {
       assert.deepEqual(
-        await legendOf([`${record(1)}, asserted by Sally, recorded by Sally`]),
+        await legendOf([
+          `${record(1)}, asserted by Dan as a related person, recorded by Sally`,
+          `${record(2)}, asserted by Dan as a related person, recorded by Sally`,
+          `${record(3)}, asserted by Claude (version 4) as a model, recorded by Sally`,
+        ]),
+        [
+          [
+            "S1",
+            "",
+            "",
+            "",
+            "asserted by Claude (version 4) as a model, recorded by Sally",
+          ],
+          [
+            "S2",
+            "",
+            "",
+            "",
+            "asserted by Dan as a related person, recorded by Sally",
+          ],
+        ],
+      );
+    });
+
+    it("names that source, not the record, in the row's statuses and its from", async () => {
+      const entry = entryOf("conditions", 1);
+      const reads = podOf(
+        {
+          "pod/My condition history": [
+            {
+              condition: "Ankle sprain",
+              entry,
+              statuses: [`${record(1)} with no status`],
+              sources: [
+                `${record(1)}, asserted by Dan as a related person, recorded by Sally`,
+              ],
+            },
+          ],
+        },
         [],
       );
+      try {
+        const { views } = (await ask.run(reads, {
+          pod: "p",
+          format: "compact",
+          question: "pod/My condition history",
+        })) as Compact;
+        assert.deepEqual(
+          linesOf(views[0]!.text).map(({ statuses, from }) => [statuses, from]),
+          [["S1 with no status", "S1"]],
+        );
+      } finally {
+        await reads.close();
+      }
     });
   });
 
