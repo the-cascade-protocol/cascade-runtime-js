@@ -1637,7 +1637,6 @@ describe("Comparing the recorded runs · renderSite()", () => {
       assert.equal(/\d%/.test(text(page("compare.html", site))), false);
     });
   });
-
 });
 
 describe("The recorded run the report's tests read", () => {

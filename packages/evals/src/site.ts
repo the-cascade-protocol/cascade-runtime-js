@@ -185,10 +185,7 @@ function personPage(
   });
 }
 
-function frontPage(
-  entries: readonly Entry[],
-  above: Above,
-): string {
+function frontPage(entries: readonly Entry[], above: Above): string {
   const from = "index.html";
   const latest = entries[0];
   const compare = entries.length > 0;
