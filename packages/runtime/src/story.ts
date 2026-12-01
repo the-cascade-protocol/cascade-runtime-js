@@ -12,8 +12,11 @@ export type Happened =
   | { readonly kind: "connect"; readonly folder: string }
   | { readonly kind: "entry"; readonly file: string; readonly by?: string }
   | {
+      /** A person's judgment, note or retraction, the file under `judgments/` or `annotations/`. */
       readonly kind: "judgment";
       readonly file: string;
+      /** The related person who files it, by the name their record's current version has; the subject when absent. */
+      readonly by?: string;
       /** The name each earlier step is performed under, by the name the story gives it, where the two differ. */
       readonly steps?: Readonly<Record<string, string>>;
     }

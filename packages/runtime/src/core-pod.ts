@@ -1438,8 +1438,15 @@ export class CorePod {
     );
   }
 
-  /** A person's judgment, filed as N16 keeps it (N10). */
-  judge(judgment: StepFile): Promise<Performed> {
+  /**
+   * A person's judgment, note or retraction, filed as N16 keeps it (N10). One whose act names no recorder
+   * (`cascade:EntererRole`) is recorded by `recorder`, whoever runs the pod as the app says: the subject unless it
+   * says another.
+   */
+  judge(
+    judgment: StepFile,
+    recorder: string = this.#options.subject,
+  ): Promise<Performed> {
     return this.#step(
       (context) =>
         fileJudgment(
@@ -1451,6 +1458,7 @@ export class CorePod {
               (await context.matcherView()).select(query),
           },
           () => this.#shapes(),
+          recorder,
         ),
       false,
       "judge",

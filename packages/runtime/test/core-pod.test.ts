@@ -704,6 +704,111 @@ describe("Writing a step's files · CorePod.import(), CorePod.open(), CorePod.ju
       assert.deepEqual([retry.refused, retry.wrote], [undefined, []]);
       assert.equal(await pod.revision(), before);
     });
+
+    describe("naming who recorded what a person states (N10)", () => {
+      const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
+      const ENTERER = `${CASCADE}EntererRole`;
+      const PREFIXES = `@prefix cascade: <${CASCADE}> .
+@prefix oa: <http://www.w3.org/ns/oa#> .
+@prefix prov: <${PROV}> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+`;
+      const AGREED = `<urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15> a cascade:Judgment ; cascade:verdict cascade:Agreed ;
+  prov:hadMember <urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e> ;
+  prov:wasAttributedTo <${SALLY}> ;
+  prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${SALLY}> ; prov:hadRole cascade:RelatedPersonRole ] ] ;
+  prov:generatedAtTime "2026-03-04T07:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+      const NOTE = `<urn:uuid:0b664034-d65f-4afe-bfba-06def43af1a6> a oa:Annotation ; oa:motivatedBy oa:questioning ;
+  oa:hasTarget <urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e> ;
+  oa:hasBody [ a oa:TextualBody ; rdf:value "Is it safe?" ] ;
+  prov:wasAttributedTo <${SUBJECT}> ;
+  prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${SUBJECT}> ; prov:hadRole cascade:PatientRole ] ] ;
+  prov:generatedAtTime "2026-03-04T07:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+      const WITHDRAWN = `<urn:uuid:2a2356dc-7edd-4d2a-b6ee-24afdfda38cd> a prov:Activity ;
+  prov:invalidated <urn:uuid:0b664034-d65f-4afe-bfba-06def43af1a6> ;
+  prov:wasAssociatedWith <${SUBJECT}> ;
+  prov:startedAtTime "2026-03-04T09:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+
+      const newPod = async (): Promise<CorePod> =>
+        new CorePod({
+          ...options(new MemoryFiles(ADDRESS), await layout(), {
+            now: "2026-02-01T08:00:00Z",
+          }),
+          vocabulary: await vocabulary(),
+        });
+      const file = (turtle: string) => ({
+        name: "it.ttl",
+        base: ADDRESS,
+        bytes: new TextEncoder().encode(PREFIXES + turtle),
+      });
+
+      /** Files `turtle` and says where it went and who is recorded as having written it down. */
+      async function filed(
+        turtle: string,
+        recorder?: string,
+      ): Promise<{ path: string; recorders: string[] }> {
+        const pod = await newPod();
+        const { wrote, refused } = await pod.judge(file(turtle), recorder);
+        assert.equal(refused, undefined);
+        const [path = ""] = wrote;
+        const { triples } = await parseGraph(
+          (await pod.files.read(path)) ?? new Uint8Array(),
+          ADDRESS + path,
+          newStore,
+        );
+        const of = (s: string, p: string) =>
+          triples.filter((t) => t[0].value === s && t[1].value === p);
+        const recorders = triples.flatMap(([, p, association]) =>
+          p.value === `${PROV}qualifiedAssociation` &&
+          of(association.value, `${PROV}hadRole`).some(
+            (t) => t[2].value === ENTERER,
+          )
+            ? of(association.value, `${PROV}agent`).map((t) => t[2].value)
+            : [],
+        );
+        return { path, recorders };
+      }
+
+      it("records a judgment that names no recorder by whoever runs the pod", async () => {
+        assert.deepEqual((await filed(AGREED, SALLY)).recorders, [SALLY]);
+      });
+
+      it("records it by the subject when the pod is not told who runs it", async () => {
+        assert.deepEqual((await filed(AGREED)).recorders, [SUBJECT]);
+      });
+
+      it("keeps the recorder a judgment names, and adds no second", async () => {
+        const named = AGREED.replace(
+          `prov:hadRole cascade:RelatedPersonRole ] ]`,
+          `prov:hadRole cascade:RelatedPersonRole ] , [ prov:agent <${SUBJECT}> ; prov:hadRole cascade:EntererRole ] ]`,
+        );
+        assert.deepEqual((await filed(named, SALLY)).recorders, [SUBJECT]);
+      });
+
+      it("files a note under its own name in the folder the layout gives what states oa:motivatedBy, recorded as a judgment is", async () => {
+        const { path, recorders } = await filed(NOTE, SALLY);
+        assert.deepEqual(
+          [path.startsWith("annotations/"), recorders],
+          [true, [SALLY]],
+        );
+        assert.match(path, /0b664034-d65f-4afe-bfba-06def43af1a6\.ttl$/);
+      });
+
+      it("files a retraction of a note with the retractions, naming its recorder on its own association", async () => {
+        const { path, recorders } = await filed(WITHDRAWN, SALLY);
+        assert.ok(path.startsWith("judgments/retractions/"));
+        assert.deepEqual(recorders, [SALLY]);
+      });
+
+      it("refuses a recorder that is no IRI, naming the option, and writes nothing", async () => {
+        const refused = await (await newPod()).judge(file(AGREED), "not an iri");
+        assert.match(refused.refused ?? "", /the option recorder/);
+        assert.deepEqual(refused.wrote, []);
+      });
+    });
   });
 });
 

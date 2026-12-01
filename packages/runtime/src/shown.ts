@@ -6,6 +6,7 @@ import type { ShapeResult, Shapes } from "./shapes.js";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
 const PAV = "http://purl.org/pav/";
+const OA = "http://www.w3.org/ns/oa#";
 const DCT_REPLACES = "http://purl.org/dc/terms/replaces";
 /** The verdicts that say something of their members' versions, which name the document each member was shown from. */
 const SEEN = new Set(
@@ -320,6 +321,17 @@ export async function judgmentFiled(
     const refused = await matcherJudgmentTouched(read, triples, subject);
     if (refused !== undefined) return { refused };
   }
+  const aimed = triples
+    .flatMap(([, p, o]) =>
+      p.value === `${OA}hasTarget` || p.value === `${PROV}invalidated`
+        ? [o.value]
+        : [],
+    )
+    .find((target) => target.startsWith(views));
+  if (aimed !== undefined)
+    return {
+      refused: `${aimed} is a view entry: a note or a retraction is of what was stated, never of entries`,
+    };
   const judgment = judged;
   if (judgment === undefined) return { triples: [...triples], changed: false };
   const of = (predicate: string): string[] =>

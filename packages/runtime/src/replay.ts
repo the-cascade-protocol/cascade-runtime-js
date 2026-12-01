@@ -274,7 +274,7 @@ export const PERFORMERS: Performers = {
         ),
       };
       // N16 is the pod's own (core.judge); a story differs from an app only in keeping the times and prov:used it states.
-      return pod.judge(named);
+      return pod.judge(named, story.runner);
     });
   },
   reference: (pod, step, story) => {
@@ -522,7 +522,11 @@ export class Replay {
         return;
       }
       let runner = this.#options.story.subject;
-      if (happened.kind === "entry" || happened.kind === "proposal") {
+      if (
+        happened.kind === "entry" ||
+        happened.kind === "judgment" ||
+        happened.kind === "proposal"
+      ) {
         runner = await this.#runner(pod, writer);
         const by = await this.#personNamed(pod, happened.by);
         if (by !== runner)

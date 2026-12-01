@@ -20,6 +20,7 @@ import { THIS_JUDGMENT } from "./proposals.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
+const OA = "http://www.w3.org/ns/oa#";
 const TYPE = `${RDF}type`;
 const USED = `${PROV}used`;
 const GENERATED_AT = `${PROV}generatedAtTime`;
@@ -112,14 +113,17 @@ async function prepared(
   const judgments = stated
     .filter(([, p, o]) => p.value === TYPE && o.value === `${CASCADE}Judgment`)
     .map(([s]) => s.value);
+  const notes = stated
+    .filter(([, p]) => p.value === `${OA}motivatedBy`)
+    .map(([s]) => s.value);
   const retractions = stated
     .filter(([, p]) => p.value === `${PROV}invalidated`)
     .map(([s]) => s.value);
-  const found = [...new Set([...judgments, ...retractions])];
+  const found = [...new Set([...judgments, ...notes, ...retractions])];
   const [given] = found;
   if (found.length !== 1 || given === undefined)
     throw new Error(
-      `the judgment's Turtle holds ${found.length === 0 ? "no judgment or retraction" : found.join(", ")}; it holds one judgment or one retraction`,
+      `the judgment's Turtle holds ${found.length === 0 ? "no judgment, note or retraction" : found.join(", ")}; it holds one judgment, one note or one retraction`,
     );
   if (stated.some(([s]) => s.value === given && s.termType !== "NamedNode"))
     throw new Error(
@@ -188,13 +192,17 @@ async function prepared(
 export async function judged(
   judging: Judging,
   turtle: string,
+  recorder?: string,
 ): Promise<Judged> {
   const { name, triples } = await prepared(judging, turtle);
-  const filed = await judging.core.judge({
-    bytes: ntriples(triples),
-    base: judging.address,
-    name: "the judgment",
-  });
+  const filed = await judging.core.judge(
+    {
+      bytes: ntriples(triples),
+      base: judging.address,
+      name: "the judgment",
+    },
+    recorder,
+  );
   return filed.refused === undefined ? { ...filed, judgment: name } : filed;
 }
 

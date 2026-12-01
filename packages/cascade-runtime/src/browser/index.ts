@@ -704,8 +704,12 @@ class BrowserPod implements Pod {
     return (await this.#pod()).checkEntry(turtle);
   }
 
-  async judge(turtle: string): Promise<Done> {
-    return (await this.#pod()).judge(turtle);
+  async judge(
+    turtle: string,
+    options?: { recorder?: string },
+  ): Promise<Done> {
+    acceptOptions("pod.judge", options, { recorder: true });
+    return (await this.#pod()).judge(turtle, options);
   }
 
   async checkJudgment(turtle: string) {
