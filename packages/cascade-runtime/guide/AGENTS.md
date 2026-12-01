@@ -17,6 +17,8 @@ of `cascade-runtime` below: <https://reference.cascadeprotocol.org/>.
 - **Medication dispenses**: a pharmacy's fill: drug, RxNorm and NDC codes, when it
   was handed over, the prescription it fills, whether it was picked up.
 - **Lab results**: test, LOINC code, value, unit, the time taken.
+- **Observations**: what anyone measured or noticed: name, code, value (a number
+  or words), unit, the time.
 - **Variants**: gene, HGVS expression, ClinVar variation ID.
 - **Variant interpretations**: a report's ACMG classification of a variant, and
   the day it was issued.
@@ -25,8 +27,8 @@ of `cascade-runtime` below: <https://reference.cascadeprotocol.org/>.
 - **Notes and documents**: a note's type, title, date and text.
 - **Patient profile**: how each hospital names the person.
 
-Nothing else: a daily measurement needs new terms in the vocabulary first, so
-tell the person and build none of them. Records come from two formats: an Apple
+Nothing else. A daily measurement is an observation, which no template below
+enters, so tell the person and build none of them. Records come from two formats: an Apple
 Health export, unzipped, whose clinical records are FHIR R4, and a C-CDA file,
 a summary of care as a patient portal hands it out.
 
@@ -339,6 +341,7 @@ your own has no list columns. Each question's columns, and how to read a list's 
 - `pod/My lab results`: lab results, newest first, with their flags and reference ranges.
 - `pod/My medication history`: every medication whatever its status, with its lifecycle class (whether it is still
   taken).
+- `pod/My observations`: what anyone measured or noticed, newest first, with its value as a number and unit or as words.
 - `pod/My procedures`: procedures, newest first.
 - `pod/My reports, notes and documents`: one row for each report and note, newest first; a report sent only as a PDF
   has an attachment and no text.

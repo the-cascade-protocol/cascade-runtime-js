@@ -192,7 +192,7 @@ function runObservationsView(): Promise<Reported> {
   ).then(reportedBy);
 }
 
-const PLANTED_VERSION ="urn:uuid:0b7c9e4a-3f21-4d8e-9a65-c2d4e8f1a730";
+const PLANTED_VERSION = "urn:uuid:0b7c9e4a-3f21-4d8e-9a65-c2d4e8f1a730";
 
 /**
  * Runs the conformance command, in memory, on a vocabulary whose one feature file reads a version that an open gives

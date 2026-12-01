@@ -192,6 +192,7 @@ export const QUESTIONS = [
   "pod/My active medications",
   HISTORY_QUESTION,
   "pod/My lab results",
+  "pod/My observations",
   "pod/My immunizations",
   "pod/My procedures",
   VARIANTS_QUESTION,
@@ -615,7 +616,7 @@ export const TOOLS: readonly PodTool[] = (
     ),
     {
       name: "ask",
-      description: `A pod's records by the name of a question, as rows, each naming its entry and the records, documents and hospitals it came from: its allergies with their reactions and severity, conditions (active, or all with each ruled out or resolved one and when it ended), medications (active, or all with when each started and stopped) with each source's own status, lab results with their flags and reference ranges, immunizations, procedures, the text a source wrote for a lab result, procedure or medication, genetic variants, the person it is about with each source's date of birth, gender and death, where an entry came from, which entries need review and why, or what each document held that its adapter does not carry (an empty answer means the pod keeps no such rows, because a document was imported before the count existed, its adapter has no list of what it carries, or the Bridge does not count that kind of document yet, not that everything came across; a field it names is still in the kept document at the address it gives). With format compact and no question, the whole pod in one read, a page of at most ${PAGE_CHARACTERS} characters at a time: ${COMPACT_QUESTIONS.join(", ")}, each view's rows tab-separated with its count, each entry by a short handle that can be cited as its entry, each source by a short name its legend explains. It leaves out ${Object.entries(
+      description: `A pod's records by the name of a question, as rows, each naming its entry and the records, documents and hospitals it came from: its allergies with their reactions and severity, conditions (active, or all with each ruled out or resolved one and when it ended), medications (active, or all with when each started and stopped) with each source's own status, lab results with their flags and reference ranges, observations (what anyone measured or noticed, with its value and unit), immunizations, procedures, the text a source wrote for a lab result, procedure or medication, genetic variants, the person it is about with each source's date of birth, gender and death, where an entry came from, which entries need review and why, or what each document held that its adapter does not carry (an empty answer means the pod keeps no such rows, because a document was imported before the count existed, its adapter has no list of what it carries, or the Bridge does not count that kind of document yet, not that everything came across; a field it names is still in the kept document at the address it gives). With format compact and no question, the whole pod in one read, a page of at most ${PAGE_CHARACTERS} characters at a time: ${COMPACT_QUESTIONS.join(", ")}, each view's rows tab-separated with its count, each entry by a short handle that can be cited as its entry, each source by a short name its legend explains. It leaves out ${Object.entries(
         LEFT_OUT_OF_THE_COMPACT_READ,
       )
         .map(([question, reason]) => `${question} (${reason})`)

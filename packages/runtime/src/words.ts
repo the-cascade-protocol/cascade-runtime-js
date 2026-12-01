@@ -36,6 +36,7 @@ export const KINDS: Readonly<Record<string, string>> = {
   procedure: `${CASCADE}MedicalProcedure`,
   medication: `${CASCADE}PrescribedOrReportedMedication`,
   "lab result": `${CASCADE}LaboratoryTestResult`,
+  observation: `${CASCADE}Observation`,
   note: `${CASCADE}ClinicalNoteOrDocument`,
   variant: `${CASCADE}GeneticVariantFinding`,
   "variant interpretation": `${CASCADE}VariantInterpretation`,
