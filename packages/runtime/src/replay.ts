@@ -516,13 +516,14 @@ export class Replay {
     }
     let performed: Performed;
     try {
-      const runner = await this.#runner(pod, writer);
       if (happened.kind === "runs") {
         await this.#personNamed(pod, happened.person);
         this.#record(step, { wrote: [] });
         return;
       }
+      let runner = this.#options.story.subject;
       if (happened.kind === "entry" || happened.kind === "proposal") {
+        runner = await this.#runner(pod, writer);
         const by = await this.#personNamed(pod, happened.by);
         if (by !== runner)
           throw new Error(

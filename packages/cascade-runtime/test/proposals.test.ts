@@ -809,6 +809,36 @@ describe("Recording a write a model proposed in a pod's files · podReads().writ
     }
   });
 
+  it("reads a write as a related person's when the host names her as the person who runs the pod", async () => {
+    const own = await mkdtemp(join(tmpdir(), "runner-"));
+    try {
+      const made = await openPod(join(own, "p"));
+      const subject = made.subject;
+      await made.close();
+      const again = podReads(podsIn(own), { runner: SALLY });
+      try {
+        const written = await again.write!({
+          pod: "p",
+          model: FILED_BY,
+          proposal: {
+            kind: "entry",
+            turtle: ASTHMA.replace(/<urn:uuid:1b4e[^>]*>/, `<${subject}>`),
+          },
+        });
+        assert.equal(written.refused, undefined);
+        const [row] = (
+          await again.ask({ pod: "p", question: "entry/Where it came from" })
+        ).rows.map(textRow);
+        assert.equal(row?.asserter, SALLY);
+        assert.equal(row?.recorder, SALLY);
+      } finally {
+        await again.close();
+      }
+    } finally {
+      await rm(own, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
   describe("given the question a person is asked", () => {
     /** The question the tool for `proposal` puts to the person over this pod, which says no. */
     async function questionFor(name: string, input: Record<string, unknown>) {

@@ -181,8 +181,14 @@ export async function checkProposal(
   pod: Pod,
   proposal: Proposal,
   model: Model = NO_ONE,
+  by?: string,
 ): Promise<ProposalCheck> {
-  const recording = { model, subject: pod.subject, session: randomId() };
+  const recording = {
+    model,
+    subject: pod.subject,
+    ...(by === undefined ? {} : { by }),
+    session: randomId(),
+  };
   if (proposal.kind === "entry") {
     let drafts: readonly Triple[];
     try {

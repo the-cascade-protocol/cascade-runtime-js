@@ -2076,6 +2076,45 @@ describe("Reading who said an entry and who recorded it · pod.enter()", () => {
     assert.equal(read("Eczema")?.recorder, SALLY);
   });
 
+  it("refuses a recorder that is no IRI, naming the option, and files the next entry", async () => {
+    const pod = await openPodWith(kept, join(pods, "bad-recorder"));
+    try {
+      const refused = await pod.enter(condition("Asthma", pod.subject), {
+        recorder: "not an iri",
+      });
+      assert.match(refused.refused ?? "", /the option recorder/);
+      const filed = await pod.enter(condition("Asthma", pod.subject));
+      assert.equal(filed.refused, undefined);
+    } finally {
+      await pod.close();
+    }
+  });
+
+  it("reads an entry a model recorded as the model's, never as a person's", async () => {
+    const pod = await openPodWith(kept, join(pods, "model-runs"));
+    try {
+      const filed = await pod.enter(
+        `${condition("Fever", pod.subject)}
+<${MODEL.iri}> a prov:SoftwareAgent ; <http://www.w3.org/2000/01/rdf-schema#label> "${MODEL.label}" .
+`,
+        { recorder: MODEL.iri },
+      );
+      assert.equal(filed.refused, undefined);
+      const [fever] = (await pod.ask("entry/Where it came from")).map(textRow);
+      assert.equal(fever?.recorder, MODEL.iri);
+      const types = await select(
+        pod,
+        `SELECT ?type WHERE { <${MODEL.iri}> a ?type }`,
+      );
+      assert.deepEqual(
+        types.map((row) => row.type),
+        ["http://www.w3.org/ns/prov#SoftwareAgent"],
+      );
+    } finally {
+      await pod.close();
+    }
+  });
+
   it("reads a claim a model made as the model's, with its version, and not as a person's", () => {
     const fever = read("Fever");
     assert.equal(fever?.asserter, MODEL.iri);

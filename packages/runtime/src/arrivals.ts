@@ -1526,6 +1526,7 @@ async function entryGraph(
   { newStore, time }: Pick<StepContext, "newStore" | "time">,
   entry: StepFile,
   shapes: Shapes,
+  recorder?: { iri: string; typedInPod: boolean },
 ): Promise<{ graph: Graph; session: Triple[0] }> {
   let graph = await parseStepFile(entry, newStore);
   const activities = [
@@ -1557,6 +1558,28 @@ async function entryGraph(
     throw new Refusal(
       `${entry.name}'s session's start: ${error instanceof Error ? error.message : String(error)}`,
     );
+  }
+  if (
+    recorder !== undefined &&
+    !graph
+      .closure(session)
+      .some(
+        ([, p, o]) => p.value === `${PROV}hadRole` && o.value === ENTERER_ROLE,
+      )
+  ) {
+    const association = blank("recorder");
+    const typed =
+      recorder.typedInPod ||
+      graph.match(iri(recorder.iri)).some(([, p]) => p.value === TYPE);
+    graph = new Graph([
+      ...graph.triples,
+      [session, iri(`${PROV}qualifiedAssociation`), association],
+      [association, iri(`${PROV}agent`), iri(recorder.iri)],
+      [association, iri(`${PROV}hadRole`), iri(ENTERER_ROLE)],
+      ...(typed
+        ? []
+        : [[iri(recorder.iri), iri(TYPE), iri(`${PROV}Person`)] as Triple]),
+    ]);
   }
   const unfit = await shapes.resultLines(graph.triples);
   if (unfit.length > 0)
@@ -1618,7 +1641,17 @@ export async function fileEntry(
   shapes: Shapes,
   recorder: string,
 ): Promise<string> {
-  const { graph, session } = await entryGraph(context, entry, shapes);
+  if (!URL.canParse(recorder) || /[\s<>"{}|\\^`]/.test(recorder))
+    throw new Refusal(
+      `the option recorder must be an absolute IRI, not ${JSON.stringify(recorder)}`,
+    );
+  const { rows } = await context.selectStated(
+    `SELECT ?type WHERE { <${recorder}> a ?type } LIMIT 1`,
+  );
+  const { graph, session } = await entryGraph(context, entry, shapes, {
+    iri: recorder,
+    typedInPod: rows.length > 0,
+  });
   const [at] = graph.objects(session, STARTED) as [Literal];
   const records = new Map<string, NamedNode>();
   for (const draft of graph.subjects(TYPE)) {
@@ -1691,15 +1724,7 @@ export async function fileEntry(
   }
   await revisions.write(context.writes);
   const act = graph.closure(session);
-  const recorded = act.some(
-    ([, p, o]) => p.value === `${PROV}hadRole` && o.value === ENTERER_ROLE,
-  );
-  const association = blank("recorder");
   const described = agentsDescribed(graph, act);
-  const typed = described.some(
-    ([s, p, o]) =>
-      s.value === recorder && p.value === TYPE && o.value === `${PROV}Person`,
-  );
   context.writes.act({
     name: session.value,
     path: sessions.path(session.value),
@@ -1710,20 +1735,6 @@ export async function fileEntry(
         HAND_ENTRY_SESSION,
       ),
       ...described,
-      ...(recorded
-        ? []
-        : [
-            [
-              session,
-              iri(`${PROV}qualifiedAssociation`),
-              association,
-            ] as Triple,
-            [association, iri(`${PROV}agent`), iri(recorder)] as Triple,
-            [association, iri(`${PROV}hadRole`), iri(ENTERER_ROLE)] as Triple,
-            ...(typed
-              ? []
-              : [[iri(recorder), iri(TYPE), iri(`${PROV}Person`)] as Triple]),
-          ]),
     ],
   });
   return session.value;

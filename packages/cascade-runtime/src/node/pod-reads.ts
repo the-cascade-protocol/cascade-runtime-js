@@ -15,6 +15,7 @@ import {
   type TableLookups,
   unknownChangeTool,
 } from "../pod-tools.js";
+import { checkIri } from "../proposals.js";
 import { proposedTurtle } from "../propose-tools.js";
 import { checkProposal } from "./proposal-check.js";
 import { acceptOptions } from "../options.js";
@@ -56,13 +57,16 @@ export function podsIn(folder: string): PodsHost {
 
 /**
  * The reads over the pods `host` gives, each pod opened once however many calls arrive together; `close()` closes
- * them. An encrypted pod is refused. The reference tables are read only with `options.tables`.
+ * them. An encrypted pod is refused. The reference tables are read only with `options.tables`. A write the door files
+ * is the subject's, as asserter and recorder, unless `options.runner` names, by the IRI the pod knows them by, the
+ * person who runs the pod: the write is then theirs, in the capacity of a related person when they are not the subject.
  */
 export function podReads(
   host: PodsHost,
-  options: { tables?: boolean } = {},
+  options: { tables?: boolean; runner?: string } = {},
 ): PodReads & { close(): Promise<void> } {
-  acceptOptions("podReads", options, { tables: true });
+  acceptOptions("podReads", options, { tables: true, runner: true });
+  if (options.runner !== undefined) checkIri(options.runner, "options.runner");
   const opened = new Map<string, Promise<Pod>>();
 
   /** The pod named, which must be one there is, opened once; a failed opening is forgotten. */
@@ -134,11 +138,17 @@ export function podReads(
     },
     async write({ pod: name, proposal, model }) {
       const pod = await podNamed(name);
-      const { refused } = await checkProposal(pod, proposal, model);
+      const { refused } = await checkProposal(
+        pod,
+        proposal,
+        model,
+        options.runner,
+      );
       if (refused !== undefined) return { refused };
       const turtle = proposedTurtle(proposal, {
         model,
         subject: pod.subject,
+        ...(options.runner === undefined ? {} : { by: options.runner }),
         session: randomId(),
       });
       if (proposal.kind === "entry") {
