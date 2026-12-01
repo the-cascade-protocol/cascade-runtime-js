@@ -1325,4 +1325,42 @@ describe("Keeping one build of a pod across steps · CorePodOptions.build, CoreP
         assert.ok(step.sorted <= step.written, JSON.stringify(step));
     });
   });
+
+  describe("given a note on a record, and the retractions of the note and of the record, filed into a pod that rebuilds in part", () => {
+    const rebuiltInPart = async (example: string) =>
+      (
+        await replayed("runtime/naming.feature", example, {
+          importers: [appleHealthExport],
+          build: {
+            lens: "everyday",
+            derive: deriveWith(
+              await vocabularyBuild(await vocabulary(), await layout()),
+            ),
+            incremental: await vocabularyBuild(
+              await vocabulary(),
+              await layout(),
+            ),
+            verify: true,
+          },
+        })
+      ).stopped;
+
+    it("rebuilds in part what a whole rebuild builds, after a note and its retraction", async () => {
+      assert.equal(
+        await rebuiltInPart(
+          "a person's retraction of a note is filed in the retractions folder and leaves the note where it is",
+        ),
+        undefined,
+      );
+    });
+
+    it("rebuilds in part what a whole rebuild builds, after the retraction of a record", async () => {
+      assert.equal(
+        await rebuiltInPart(
+          "a person's retraction of a record leaves it in its view, and says who withdrew it",
+        ),
+        undefined,
+      );
+    });
+  });
 });

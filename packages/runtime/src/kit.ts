@@ -35,6 +35,7 @@ import type { Shapes } from "./shapes.js";
 import type { Dataset, StoreFactory } from "./store.js";
 
 const PROV = "http://www.w3.org/ns/prov#";
+const OA = "http://www.w3.org/ns/oa#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const BRIDGE = "https://ns.cascadeprotocol.org/bridge/v1-draft#";
 const PAV = "http://purl.org/pav/";
@@ -429,13 +430,14 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
       faults.push(`N9: ${path} is named for nothing it holds`);
   }
 
-  // N10: each person's judgment, and each person's retraction, keeps the IRI its input gives it.
+  // N10: each person's judgment, note and retraction keeps the IRI its input gives it.
   for (const { name, happened } of story.steps) {
     if (happened.kind !== "judgment") continue;
     const input = await inputGraph(run, at(happened.file));
     for (const judgment of new Set([
       ...(input?.subjects(TYPE, iri(`${CASCADE}Judgment`)) ?? []),
       ...(input?.subjects(`${PROV}invalidated`) ?? []),
+      ...(input?.subjects(`${OA}motivatedBy`) ?? []),
     ])) {
       const wrote = [...by]
         .filter(([, step]) => step.step.name === name)

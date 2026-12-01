@@ -452,7 +452,7 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
     );
   });
 
-  it("gives a judgment the person as its author, and the model's association beside the person's on its act", () => {
+  it("gives a judgment the person as its author and its recorder, and the model's association beside the person's on its act", () => {
     const turtle = proposedTurtle(
       { kind: "judgment", verdict: "erroneous", members: [RECORD_A, RECORD_B] },
       by,
@@ -475,6 +475,7 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
     assert.deepEqual(associated(turtle), {
       "cascade:ModelProposerRole": [MODEL.iri],
       "cascade:PatientRole": [SUBJECT],
+      "cascade:EntererRole": [SUBJECT],
     });
     assert.ok(
       !lines.some((line) => line.includes(`${PROV}wasAssociatedWith`)),
@@ -482,7 +483,7 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
     );
   });
 
-  it("gives a retraction the person as its only unqualified association, and both roles", () => {
+  it("gives a retraction the person as its only unqualified association, and its recorder, and both roles", () => {
     const turtle = proposedTurtle(
       { kind: "retraction", judgment: JUDGMENT },
       by,
@@ -503,10 +504,11 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
     assert.deepEqual(associated(turtle), {
       "cascade:ModelProposerRole": [MODEL.iri],
       "cascade:PatientRole": [SUBJECT],
+      "cascade:EntererRole": [SUBJECT],
     });
   });
 
-  it("names a related person who said yes in the capacity of a related person, as the claim's asserter and its recorder", () => {
+  it("names a related person who said yes in the capacity of a related person, as the claim's asserter and its recorder, on a retraction as on an entry", () => {
     assert.deepEqual(
       associated(
         proposedTurtle({ kind: "entry", turtle: ASTHMA }, { ...by, by: SALLY }),
@@ -528,6 +530,7 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
       {
         "cascade:ModelProposerRole": [MODEL.iri],
         "cascade:RelatedPersonRole": [SALLY],
+        "cascade:EntererRole": [SALLY],
       },
     );
   });
