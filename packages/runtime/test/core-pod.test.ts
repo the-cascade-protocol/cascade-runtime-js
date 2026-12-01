@@ -810,6 +810,26 @@ describe("Writing a step's files · CorePod.import(), CorePod.open(), CorePod.ju
         assert.match(refused.refused ?? "", /the option recorder/);
         assert.deepEqual(refused.wrote, []);
       });
+
+      it("refuses a file that holds a judgment and a note, or an annotation that states no motivation", async () => {
+        const both = await (await newPod()).judge(file(AGREED + NOTE));
+        assert.match(both.refused ?? "", /1 judgments, 1 notes/);
+        const unmotivated = await (
+          await newPod()
+        ).judge(file(NOTE.replace("oa:motivatedBy oa:questioning ;", "")));
+        assert.match(unmotivated.refused ?? "", /0 notes/);
+      });
+
+      it("writes nothing for a note it is given again, and refuses the same name stating something else", async () => {
+        const pod = await newPod();
+        assert.equal((await pod.judge(file(NOTE), SALLY)).wrote.length, 1);
+        assert.deepEqual((await pod.judge(file(NOTE), SALLY)).wrote, []);
+        const other = await pod.judge(
+          file(NOTE.replace("Is it safe?", "Is it fine?")),
+          SALLY,
+        );
+        assert.match(other.refused ?? "", /states something else/);
+      });
     });
   });
 });
