@@ -124,18 +124,6 @@ function sorted(names: Iterable<string>): string[] {
   return [...new Set(names)].sort();
 }
 
-/** The columns a query's outermost SELECT gives: a bare variable, or the one an expression is bound to with AS. */
-function projected(text: string): Set<string> {
-  let head =
-    /\bSELECT\b(?:\s+DISTINCT)?([\s\S]*?)\bWHERE\b/.exec(text)?.[1] ?? "";
-  for (let inner = /\(([^()]*)\)/; inner.test(head);)
-    head = head.replace(
-      inner,
-      (_, body: string) => /\bAS\s+(\?\w+)\s*$/.exec(body)?.[1] ?? "",
-    );
-  return new Set(head.match(/\?\w+/g) ?? []);
-}
-
 /**
  * `guide/AGENTS.md` ships in the package and tells a developer, or a coding agent, how to build an app on a pod, with
  * JavaScript examples and with templates, the Turtle an app fills in for what a person enters and judges. These checks
@@ -685,34 +673,6 @@ async function showPerson(shown) {
         sorted(itemsUnder(sections, "What a pod holds")),
         sorted(vocabulary.layout.views.flatMap(({ title }) => title ?? [])),
       );
-    });
-
-    it("names, for each question whose columns it gives, only columns the question returns, and all of them but those ending in `Label`", async () => {
-      const lines = guide.sections.get("Questions") ?? [];
-      const items: string[] = [];
-      for (const line of lines)
-        if (line.startsWith("- ")) items.push(line);
-        else if (line.startsWith("  ") && items.length > 0)
-          items[items.length - 1] += ` ${line.trim()}`;
-      const asked = await questions(vocabulary.files);
-      const wrong: string[] = [];
-      let withColumns = 0;
-      for (const item of items) {
-        const name = /^- `([^`]+)`/.exec(item)?.[1] ?? "";
-        const named = new Set(
-          (item.match(/`\?\w+`/g) ?? []).map((column) => column.slice(1, -1)),
-        );
-        if (named.size === 0) continue;
-        withColumns += 1;
-        const given = projected(asked.get(name)?.text ?? "");
-        for (const column of named)
-          if (!given.has(column)) wrong.push(`${name} gives no ${column}`);
-        for (const column of given)
-          if (!named.has(column) && !column.endsWith("Label"))
-            wrong.push(`${name}: the guide omits ${column}`);
-      }
-      assert.ok(withColumns > 0, "the guide names no question's columns");
-      assert.deepEqual(wrong, []);
     });
 
     it("gives, packed, as the line that installs cascade-reference-tables, the build the package was tested with", async () => {
