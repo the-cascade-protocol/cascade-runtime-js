@@ -505,6 +505,7 @@ const SAID_BY = /^S\d+(?:,S\d+)*(?: |$)/;
 /** The columns whose cells are given per source, which the sources that said a part start. */
 const PER_SOURCE = new Set([
   "statuses",
+  "categories",
   "narrativeTexts",
   "reasons",
   "record",
