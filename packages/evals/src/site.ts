@@ -10,7 +10,6 @@ import type { ArmSummary, Results } from "./results.js";
 import { runFolder } from "./results.js";
 import { valid } from "./schemas.js";
 import { type Chrome, hrefTo, page, withChrome } from "./site-page.js";
-import { type RenderMarkdown, calibrationPage } from "./site-calibration.js";
 import {
   type Above,
   type Entry,
@@ -189,15 +188,14 @@ function personPage(
 function frontPage(
   entries: readonly Entry[],
   above: Above,
-  calibration: boolean,
 ): string {
   const from = "index.html";
   const latest = entries[0];
   const compare = entries.length > 0;
-  const body = `<p class="small muted">Cascade evals${latest === undefined ? "" : ` · latest run ${esc(latest.results.run.id)} · ${esc(latest.results.run.finished.slice(0, 10))}`} · <a href="${hrefTo(from, "how_it_works.html")}">how the test works</a>${compare ? ` · <a href="${hrefTo(from, "compare.html")}">runs side by side</a>` : ""}${calibration ? ` · <a href="${hrefTo(from, "calibration.html")}">judge calibration</a>` : ""}</p>
+  const body = `<p class="small muted">Cascade evals${latest === undefined ? "" : ` · latest run ${esc(latest.results.run.id)} · ${esc(latest.results.run.finished.slice(0, 10))}`} · <a href="${hrefTo(from, "how_it_works.html")}">how the test works</a>${compare ? ` · <a href="${hrefTo(from, "compare.html")}">runs side by side</a>` : ""}</p>
 <h1>The same question, two ways of giving a model a person&rsquo;s records. Which answer would you rather build on?</h1>
 <p class="lead">Cascade joins a person's downloaded health records into one <b>pod</b>: one entry per real thing, with its history across sources, read by a model through tools. The <b>grab bag</b> is the same downloads read whole, as if pasted into the chat. The same model answers the same questions both ways. Below: how each model did, then every run, one row per model per sitting. Open a row to read both answers and the evidence behind each.</p>
-<div class="links"><a href="https://github.com/the-cascade-protocol/cascade-runtime-js#readme">What Cascade is</a><a href="${hrefTo(from, "how_it_works.html")}">How this test works</a>${compare ? `<a href="${hrefTo(from, "compare.html")}">Runs side by side</a>` : ""}${calibration ? `<a href="${hrefTo(from, "calibration.html")}">How far the judges are trusted</a>` : ""}${people(
+<div class="links"><a href="https://github.com/the-cascade-protocol/cascade-vocabulary/blob/main/PRINCIPLES.md">What Cascade is</a><a href="${hrefTo(from, "how_it_works.html")}">How this test works</a>${compare ? `<a href="${hrefTo(from, "compare.html")}">Runs side by side</a>` : ""}${people(
     entries,
   )
     .map(
@@ -265,7 +263,6 @@ ${t.question}`,
 function howPage(
   runs: readonly { results: Results }[],
   above: Above,
-  calibration: boolean,
   compare: boolean,
 ): string {
   const body = `<h1>How the test works</h1>
@@ -280,7 +277,7 @@ function howPage(
 <li><b>Render.</b></li></ol>
 <p>Nothing infers a link the agent did not state, and nothing explains an answer after the fact. Each arm's graph is exactly as rich as its agent's own output. Were a secondary agent ever used to explain or link, its cost would be added to that arm and shown.</p>
 <h2>Judging</h2>
-<p>Models score each answer against the key without being told which arm produced it. Answers are scrubbed of what names the arm.${tellsLine(runs)}${calibration ? ` How far the judges are trusted is on <a href="${hrefTo("how_it_works.html", "calibration.html")}">the calibration page</a>.` : ""}</p>
+<p>Models score each answer against the key without being told which arm produced it. Answers are scrubbed of what names the arm.${tellsLine(runs)}</p>
 <h2>Costs</h2>
 <p>Each answer's cost is shown under it: time, tokens with the cache split, dollars at list prices, and the session's own start beside it (the grab bag reads its files once per session). <b>Judging</b> is the harness's own judgment and is paid by the harness: shown as the test's overhead, separately, never charged to either arm.</p>
 <h3 id="build">The pod is built once per person</h3>
@@ -309,8 +306,6 @@ export function renderSite(
   runs: readonly { name: string; results: Results }[],
   history = runs.length !== 1,
   home?: string,
-  calibration?: string,
-  renderMarkdown?: RenderMarkdown,
 ): Map<string, string> {
   const above: Above =
     home === undefined ? [] : [["Cascade Protocol reference", home]];
@@ -331,17 +326,9 @@ export function renderSite(
     }
   for (const [id] of people(entries))
     site.set(personPath(id), personPage(id, entries, above));
-  site.set("index.html", frontPage(entries, above, calibration !== undefined));
+  site.set("index.html", frontPage(entries, above));
   if (entries.length > 0) site.set("compare.html", comparePage(entries, above));
-  if (calibration !== undefined)
-    site.set(
-      "calibration.html",
-      calibrationPage(calibration, above, renderMarkdown),
-    );
-  site.set(
-    "how_it_works.html",
-    howPage(runs, above, calibration !== undefined, entries.length > 0),
-  );
+  site.set("how_it_works.html", howPage(runs, above, entries.length > 0));
   return site;
 }
 
@@ -369,20 +356,12 @@ async function load(path: string): Promise<Results> {
   );
 }
 
-/** The judge calibration the package keeps, for the site of every run. */
-async function calibrationOf() {
-  const dir = join(HISTORY, "..");
-  if (!existsSync(join(dir, "calibration.md"))) return undefined;
-  return readFile(join(dir, "calibration.md"), "utf8");
-}
-
 /** Builds the site of one run's folder, or of every run in history/, with a crumb to `home` when given and the pages inside `chrome` when given. Returns the index. */
 export async function buildSite(
   from: { run?: string; history?: boolean },
   out?: string,
   home?: string,
   chrome?: Chrome,
-  renderMarkdown?: RenderMarkdown,
 ): Promise<string> {
   if (from.history !== true) {
     const folder = runFolder(from.run ?? "");
@@ -400,7 +379,7 @@ export async function buildSite(
       if (existsSync(path)) runs.push({ name, results: await load(path) });
     }
   return write(
-    renderSite(runs, true, home, await calibrationOf(), renderMarkdown),
+    renderSite(runs, true, home),
     resolve(out ?? join(HISTORY, "..", "site")),
     chrome,
   );

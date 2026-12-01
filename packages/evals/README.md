@@ -11,33 +11,19 @@ Recorded runs: **[reference.cascadeprotocol.org/evals/](https://reference.cascad
 
 ## What is here
 
-- `cases/<case>/`: a synthetic person. `case.json` (who, today, the description a report shows, the downloads and the
-  order the pod imports and the records arm reads them, and her questions in sessions), `generate.mjs` (writes the
-  downloads beside the vocabulary kit's copies), `key.json` (the machine-readable key: for each question, one item per
-  expected fact, absence or negation, planted gap, trap or near-trap, with its evidence, the links the reasoning must
-  state, and what counts as found, partly found or wrong) and `key.md` (the rationale and its guideline citations). A case must say `"synthetic": true`, and its downloads must hash to the digest its key was
+- `cases/<case>/`: a synthetic person. A case must say `"synthetic": true`, and its downloads must hash to the digest its key was
   written against. A judge reads both halves of the key and is not told which arm wrote an answer, so what is true of one
   arm only (where the pod holds an item, what a view shows) goes in a `- **Pod:**` bullet of `key.md`, a `pod` field of an
   item or a `podNote` of a pre-existing item, none of which reach the judge; a test builds each case's packet and fails on
   any term that names an arm.
 - `configs/`: the tiers. **smoke**: one case, one run per arm, one judge (so the judging path runs end to end). **standard**: every case, one run, one
-  judge. **full**: three runs, two judges and their agreement. Each config names the subject and judge models (judges
-  are cheap models picked by calibration: [calibration.md](calibration.md)) and a hard cap in tokens and dollars.
+  judge. **full**: three runs, two judges and their agreement. Each config names the subject and judge models and a
+  hard cap in tokens and dollars.
 - `schemas/`: case, key, config, verdict and results. `results.schema.json` is the contract a runner fills. The reply a
   subject writes, its schema and the citation checker are `cascade-runtime`'s (`replySchema`, `checkReply`: a cited line,
   FHIR resource or pod entry exists and holds the date and values claimed; an absence counts only when its query ran and
   its coverage is stated), the one copy an app and the harness share; `src/checks.ts` calls them for each answer.
-- `src/sessions.ts`: a subject job is one session; its `ask` command hands out the questions one at a time, each once
-  the last is answered, and its calls are split at each hand-out, so each question's cost and time stand apart from the
-  session's own (the grab bag's reading of every file). `src/evidence.ts`: every citation resolved mechanically, a pod
-  entry to the records merged into it, their revisions and source documents, a file to its passage and download.
-  `src/instances.ts`: each case, model and repeat counted for the report: both arms, and judging apart.
-  `src/site.ts` (with `site-run.ts`, `site-answer.ts`, `site-graph.ts`): the report, rendered from `results.json` alone:
-  a front page, a page per instance (each answer in tabs Answer, Reasoning and The doctor's card), a print view of the
-  doctor cards per arm, and how the test works.
 - `workflow/eval-run.js` and the skill `.claude/skills/cascade-evals/`: how Claude Code runs it.
-- `prices.json` (dated list prices) and `priors.json` (the first estimates, from the hand-run comparison of
-  2026-10-30, until recorded runs replace them).
 
 ## Running it
 

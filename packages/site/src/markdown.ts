@@ -42,11 +42,6 @@ export interface MarkdownOptions {
   /** Each heading carries a GitHub-style `id`. */
   readonly ids?: boolean;
   /**
-   * Where a link goes, given what the source wrote; undefined shows the link's text alone. A link to a place in the
-   * document (`#why`) is left as written.
-   */
-  readonly link?: (href: string) => string | undefined;
-  /**
    * Called with the text of each inline code span, and, with `heading` true, of each heading when `ids` is on; an empty
    * anchor with each id it returns is written before the span, or first in the heading, which shows as it would without.
    */
@@ -59,7 +54,7 @@ export interface MarkdownOptions {
  * `headings`; a slug taken twice gets `-1`, `-2`, as GitHub does, skipping
  * any id already used; a heading with no letters or digits is `section`.
  */
-function markdown({ ids = false, link, code }: MarkdownOptions): {
+function markdown({ ids = false, code }: MarkdownOptions): {
   marked: Marked;
   headings: Heading[];
 } {
@@ -72,10 +67,6 @@ function markdown({ ids = false, link, code }: MarkdownOptions): {
       html: ({ text }) => escape(text),
       link(token) {
         if (!safe(token.href)) return this.parser.parseInline(token.tokens);
-        if (link === undefined || token.href.startsWith("#")) return false;
-        const to = link(token.href);
-        if (to === undefined) return this.parser.parseInline(token.tokens);
-        token.href = to;
         return false;
       },
       ...(code === undefined
@@ -121,7 +112,7 @@ function markdown({ ids = false, link, code }: MarkdownOptions): {
   return { marked, headings };
 }
 
-/** The one place a page renders Markdown (GFM). `ids` gives each heading a GitHub-style `id`; `link` is for a page that knows its source. */
+/** The one place a page renders Markdown (GFM). `ids` gives each heading a GitHub-style `id`. */
 export function renderMarkdown(
   source: string,
   options: MarkdownOptions = {},
