@@ -149,7 +149,7 @@ details.query-control pre { max-height: 20rem; }
 button.tab { font: inherit; border: 1px solid var(--rule); border-radius: 4px; padding: .15rem .75rem; background: none; color: var(--ink); cursor: pointer; }
 button.tab[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
 table.bind { font-size: .85rem; margin: .5rem 0; }
-table.bind caption { text-align: left; font-weight: 600; }
+table.bind caption { text-align: left; font-weight: 600; white-space: nowrap; }
 @media (max-width: 40rem) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .layout dd { margin-bottom: .5rem; }
