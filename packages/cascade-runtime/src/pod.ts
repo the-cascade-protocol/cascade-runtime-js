@@ -176,7 +176,7 @@ export interface Pod {
   readonly address: string;
   /** The one cascade:Subject. */
   readonly subject: string;
-  /** The owner's profile's #me. */
+  /** The pod's owner, who acts in it as the subject: the subject's IRI. */
   readonly owner: string;
   /**
    * What the open gives the pod: the app's newer tables (O1, O2), and a matcher run for each arrival no run is informed
@@ -231,7 +231,15 @@ export interface Pod {
    * matcher run taking the server (M20), on unless false.
    */
   connect(saved: Exported, options?: { match?: boolean }): Promise<Done>;
-  enter(turtle: string, options?: { match?: boolean }): Promise<Done>;
+  /**
+   * An entry, matched as `connect` is. One whose session names no recorder (`cascade:EntererRole`) is recorded by
+   * `recorder`, whoever is running the pod when it is made, by the IRI that names them in the pod: the subject, or a
+   * related person's record. It is the subject unless the app says another.
+   */
+  enter(
+    turtle: string,
+    options?: { match?: boolean; recorder?: string },
+  ): Promise<Done>;
   /**
    * What `enter` would say to the entry, writing nothing: `refused` with why when the vocabulary refuses it or it states
    * a property the vocabulary does not declare, else its `statements` and the `labels` the vocabulary gives its terms.
@@ -762,7 +770,7 @@ export async function keptPod(
   let tables: Promise<readonly string[]> | undefined;
   return {
     ...described,
-    owner: `${described.address}${layout.card}#me`,
+    owner: described.subject,
     rows: async (question, lens = reading.lens) => {
       const offered = await askable(vocabulary);
       offeredLens(offered, lens);
@@ -813,16 +821,16 @@ function failure(error: unknown): string {
  * is theirs, one at a time.
  */
 export function ownerAbout(
-  { subject, owner }: { readonly subject: string; readonly owner: string },
+  { subject }: { readonly subject: string },
   profile: string,
 ): string {
   return `@prefix cascade: <${CASCADE}> .
 @prefix prov: <${PROV}> .
 <${THIS_JUDGMENT}> a cascade:Judgment ;
     cascade:verdict cascade:About ; cascade:subject <${subject}> ; cascade:basis cascade:OwnerStatement ;
-    prov:hadMember <${profile}> ; prov:wasAttributedTo <${owner}> ;
-    prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${owner}> ; prov:hadRole cascade:PatientRole ] ] .
-<${owner}> a prov:Person .
+    prov:hadMember <${profile}> ; prov:wasAttributedTo <${subject}> ;
+    prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:PatientRole ] ] .
+<${subject}> a prov:Person .
 `;
 }
 
@@ -937,7 +945,7 @@ class OpenPod implements Pod {
   }
 
   get owner(): string {
-    return `${this.address}${this.#parts.layout.card}#me`;
+    return this.subject;
   }
 
   get head(): Head | undefined {
@@ -1013,16 +1021,19 @@ class OpenPod implements Pod {
 
   async enter(
     turtle: string,
-    options: { match?: boolean } = {},
+    options: { match?: boolean; recorder?: string } = {},
   ): Promise<Done> {
-    acceptOptions("pod.enter", options, { match: true });
+    acceptOptions("pod.enter", options, { match: true, recorder: true });
     this.#writing();
     return this.#next(async () => {
-      const entered = await this.#core.enter({
-        bytes: new TextEncoder().encode(turtle),
-        base: this.address,
-        name: "the entry",
-      });
+      const entered = await this.#core.enter(
+        {
+          bytes: new TextEncoder().encode(turtle),
+          base: this.address,
+          name: "the entry",
+        },
+        options.recorder,
+      );
       if (
         options.match === false ||
         entered.refused !== undefined ||

@@ -42,6 +42,7 @@ import {
   type Answer,
   offeredToolsOf,
   PROPOSAL_TOOLS,
+  modelsOwnTurtle,
   type Proposal,
   proposedTurtle,
   toolsFor,
@@ -50,7 +51,8 @@ import {
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-const OWNER = "https://pod.example/profile/card.ttl#me";
+const SUBJECT = "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53";
+const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
 const MODEL = {
   iri: "urn:uuid:4f1c0b3e-8a2d-4c57-9e61-0d7b5a3c2f19",
   label: "Test client 1.2.3",
@@ -423,7 +425,7 @@ function associated(text: string): Record<string, string[]> {
  * @rule runtime/consent.feature Y3
  */
 describe("Recording a write a model proposed · proposedTurtle()", () => {
-  const by = { model: MODEL, owner: OWNER, session: SESSION };
+  const by = { model: MODEL, subject: SUBJECT, session: SESSION };
 
   it("gives an entry a session of the door's naming, with the model and the owner in their roles, beside the model's drafts", () => {
     const turtle = proposedTurtle({ kind: "entry", turtle: ASTHMA }, by);
@@ -433,10 +435,12 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
     );
     assert.deepEqual(associated(turtle), {
       "cascade:ModelProposerRole": [MODEL.iri],
-      "cascade:PatientRole": [OWNER],
+      "cascade:AuthorRole": [SUBJECT],
+      "cascade:PatientRole": [SUBJECT],
+      "cascade:EntererRole": [SUBJECT],
     });
     assert.ok(lines.includes(`${MODEL.iri} ${RDF_TYPE} ${PROV}SoftwareAgent`));
-    assert.ok(lines.includes(`${OWNER} ${RDF_TYPE} ${PROV}Person`));
+    assert.ok(lines.includes(`${SUBJECT} ${RDF_TYPE} ${PROV}Person`));
     assert.ok(
       lines.includes(
         `urn:cascade:output-0 ${RDF_TYPE} ${CASCADE}ProblemOrDiagnosis`,
@@ -456,7 +460,7 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
     const lines = statements(turtle);
     assert.ok(
       lines.includes(
-        `urn:cascade:this-judgment ${PROV}wasAttributedTo ${OWNER}`,
+        `urn:cascade:this-judgment ${PROV}wasAttributedTo ${SUBJECT}`,
       ),
     );
     assert.ok(
@@ -470,7 +474,7 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
       );
     assert.deepEqual(associated(turtle), {
       "cascade:ModelProposerRole": [MODEL.iri],
-      "cascade:PatientRole": [OWNER],
+      "cascade:PatientRole": [SUBJECT],
     });
     assert.ok(
       !lines.some((line) => line.includes(`${PROV}wasAssociatedWith`)),
@@ -486,7 +490,7 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
     const lines = statements(turtle);
     assert.deepEqual(
       lines.filter((line) => line.includes(`${PROV}wasAssociatedWith`)),
-      [`urn:cascade:this-judgment ${PROV}wasAssociatedWith ${OWNER}`],
+      [`urn:cascade:this-judgment ${PROV}wasAssociatedWith ${SUBJECT}`],
     );
     assert.ok(
       lines.includes(
@@ -498,8 +502,52 @@ describe("Recording a write a model proposed · proposedTurtle()", () => {
     );
     assert.deepEqual(associated(turtle), {
       "cascade:ModelProposerRole": [MODEL.iri],
-      "cascade:PatientRole": [OWNER],
+      "cascade:PatientRole": [SUBJECT],
     });
+  });
+
+  it("names a related person who said yes in the capacity of a related person, as the claim's asserter and its recorder", () => {
+    assert.deepEqual(
+      associated(
+        proposedTurtle({ kind: "entry", turtle: ASTHMA }, { ...by, by: SALLY }),
+      ),
+      {
+        "cascade:ModelProposerRole": [MODEL.iri],
+        "cascade:AuthorRole": [SALLY],
+        "cascade:RelatedPersonRole": [SALLY],
+        "cascade:EntererRole": [SALLY],
+      },
+    );
+    assert.deepEqual(
+      associated(
+        proposedTurtle(
+          { kind: "retraction", judgment: JUDGMENT },
+          { ...by, by: SALLY },
+        ),
+      ),
+      {
+        "cascade:ModelProposerRole": [MODEL.iri],
+        "cascade:RelatedPersonRole": [SALLY],
+      },
+    );
+  });
+
+  it("writes a claim a model makes in its own name as the model's, with its version, and names no person", () => {
+    const turtle = modelsOwnTurtle(
+      ASTHMA,
+      { ...MODEL, version: "2026-11" },
+      SESSION,
+    );
+    assert.deepEqual(associated(turtle), {
+      "cascade:AuthorRole": [MODEL.iri],
+      "cascade:EntererRole": [MODEL.iri],
+    });
+    const lines = statements(turtle);
+    assert.ok(lines.includes(`${MODEL.iri} ${RDF_TYPE} ${PROV}SoftwareAgent`));
+    assert.ok(
+      lines.includes(`${MODEL.iri} http://purl.org/pav/version 2026-11`),
+    );
+    assert.ok(!lines.some((line) => line.endsWith(`${PROV}Person`)));
   });
 
   it("writes a label with a quote, a backslash and a line break in it as the one label it is", () => {
@@ -761,6 +809,36 @@ describe("Recording a write a model proposed in a pod's files · podReads().writ
     }
   });
 
+  it("reads a write as a related person's when the host names her as the person who runs the pod", async () => {
+    const own = await mkdtemp(join(tmpdir(), "runner-"));
+    try {
+      const made = await openPod(join(own, "p"));
+      const subject = made.subject;
+      await made.close();
+      const again = podReads(podsIn(own), { runner: SALLY });
+      try {
+        const written = await again.write!({
+          pod: "p",
+          model: FILED_BY,
+          proposal: {
+            kind: "entry",
+            turtle: ASTHMA.replace(/<urn:uuid:1b4e[^>]*>/, `<${subject}>`),
+          },
+        });
+        assert.equal(written.refused, undefined);
+        const [row] = (
+          await again.ask({ pod: "p", question: "entry/Where it came from" })
+        ).rows.map(textRow);
+        assert.equal(row?.asserter, SALLY);
+        assert.equal(row?.recorder, SALLY);
+      } finally {
+        await again.close();
+      }
+    } finally {
+      await rm(own, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
   describe("given the question a person is asked", () => {
     /** The question the tool for `proposal` puts to the person over this pod, which says no. */
     async function questionFor(name: string, input: Record<string, unknown>) {
@@ -827,7 +905,7 @@ Say yes to write it; nothing is written otherwise.`,
         lines.some(
           (line) =>
             line.endsWith(` ${RDF_TYPE} ${PROV}Person`) &&
-            line.includes("/profile/card.ttl#me"),
+            line.includes(patient),
         ),
       );
       assert.ok(
@@ -865,7 +943,7 @@ describe("Recording a write a model proposed under the vocabulary's shapes · pr
   const NAMED = "urn:uuid:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const at = (kind: "generatedAtTime" | "startedAtTime") =>
     `<${NAMED}> <${PROV}${kind}> "2026-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .`;
-  const by = { model: MODEL, owner: OWNER, session: SESSION };
+  const by = { model: MODEL, subject: SUBJECT, session: SESSION };
 
   it("breaks no shape for a judgment, as the pod files it", async () => {
     const turtle = `${proposedTurtle({ kind: "judgment", verdict: "same", members: [RECORD_A, RECORD_B] }, by).replaceAll("urn:cascade:this-judgment", NAMED)}\n${at("generatedAtTime")}`;
@@ -878,7 +956,7 @@ describe("Recording a write a model proposed under the vocabulary's shapes · pr
   });
 
   it("breaks no shape for a retraction of a judgment, as the pod files it", async () => {
-    const turtle = `${proposedTurtle({ kind: "retraction", judgment: JUDGMENT }, by).replaceAll("urn:cascade:this-judgment", NAMED)}\n${at("startedAtTime")}\n<${JUDGMENT}> a <${CASCADE}Judgment> ; <${CASCADE}verdict> <${CASCADE}Same> ; <${PROV}wasAttributedTo> <${OWNER}> .`;
+    const turtle = `${proposedTurtle({ kind: "retraction", judgment: JUDGMENT }, by).replaceAll("urn:cascade:this-judgment", NAMED)}\n${at("startedAtTime")}\n<${JUDGMENT}> a <${CASCADE}Judgment> ; <${CASCADE}verdict> <${CASCADE}Same> ; <${PROV}wasAttributedTo> <${SUBJECT}> .`;
     assert.deepEqual(
       (
         await shapes.resultLines(
@@ -896,7 +974,7 @@ describe("Recording a write a model proposed under the vocabulary's shapes · pr
     )
       .replaceAll("urn:cascade:this-judgment", NAMED)
       .replace(
-        `prov:wasAttributedTo <${OWNER}>`,
+        `prov:wasAttributedTo <${SUBJECT}>`,
         `prov:wasAttributedTo <${MODEL.iri}>`,
       )}\n${at("generatedAtTime")}`;
     assert.notDeepEqual(

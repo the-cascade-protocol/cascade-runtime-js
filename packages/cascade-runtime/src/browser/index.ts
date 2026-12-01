@@ -692,8 +692,11 @@ class BrowserPod implements Pod {
     return (await this.#pod()).connect(saved, options);
   }
 
-  async enter(turtle: string, options?: { match?: boolean }): Promise<Done> {
-    acceptOptions("pod.enter", options, { match: true });
+  async enter(
+    turtle: string,
+    options?: { match?: boolean; recorder?: string },
+  ): Promise<Done> {
+    acceptOptions("pod.enter", options, { match: true, recorder: true });
     return (await this.#pod()).enter(turtle, options);
   }
 

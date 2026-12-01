@@ -621,7 +621,7 @@ describe("Receiving another writer's files · CorePod.receive()", () => {
             )?.[0].value ?? matcher;
         }
         assert.ok(matcher !== "", "the replay's matcher judged some records");
-        const person = "https://pod.example/profile/card.ttl#me";
+        const person = "urn:uuid:e3b7a9c2-4d16-4f85-9a3e-7c1b5d9f2e48";
         const replacing = "urn:uuid:5d0e7a2c-91b4-4c38-8f16-b2a4e6c90d13";
         const retracting = "urn:uuid:8c3f6b15-27a9-4e04-b7d2-1f95a0e4c6b8";
         const files = {
@@ -930,7 +930,7 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
     it("is kept by `judge()` and by `receive()`, as the one file under its own name", async () => {
       const { local, replayed: story } = await cleosReplay();
       const name = "urn:uuid:2b8e5d71-0c46-4a93-9f1d-7e3a6c0b4d58";
-      const person = "https://pod.example/profile/card.ttl#me";
+      const person = "urn:uuid:e3b7a9c2-4d16-4f85-9a3e-7c1b5d9f2e48";
       const path = local.layout.place(`${CASCADE}Judgment`).path(name);
       const bytes = new TextEncoder().encode(`@prefix cascade: <${CASCADE}> .
 @prefix prov: <${PROV}> .

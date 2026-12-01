@@ -26,7 +26,7 @@ import {
   serverReport,
   type SignIn,
 } from "../connect/index.js";
-import type { ImportProgress, Pod } from "../pod.js";
+import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
 import {
   citedLabChange,
   type CompactAnswer,
@@ -365,15 +365,7 @@ async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
 
 /** The owner's About for `profile`: the person says the hospital's patient is them. */
 async function claim(pod: Pod, profile: string) {
-  const { refused } =
-    await pod.judge(`@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
-@prefix prov: <http://www.w3.org/ns/prov#> .
-<urn:cascade:this-judgment> a cascade:Judgment ;
-    cascade:verdict cascade:About ; cascade:subject <${pod.subject}> ; cascade:basis cascade:OwnerStatement ;
-    prov:hadMember <${profile}> ; prov:wasAttributedTo <${pod.owner}> ;
-    prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${pod.owner}> ; prov:hadRole cascade:PatientRole ] ] .
-<${pod.owner}> a prov:Person .
-`);
+  const { refused } = await pod.judge(ownerAbout(pod, profile));
   if (refused !== undefined)
     throw new Error(`the About of ${profile} was refused: ${refused}`);
 }

@@ -14,7 +14,9 @@ import { SavedOutputBridge, stemsOf } from "./saved-output-bridge.js";
 import { CASCADE, type StepFile } from "./step.js";
 import type { StoreFactory } from "./store.js";
 import type { ProposalAnswer, Step, StepKind, Story } from "./story.js";
-import { PROV } from "./words.js";
+import { PAV, PROV } from "./words.js";
+
+const FOAF = "http://xmlns.com/foaf/0.1/";
 
 /** What the replay holds of the story when it performs one of its steps. */
 interface StorySide {
@@ -30,6 +32,8 @@ interface StorySide {
   readonly layout: Layout;
   /** The pod of the writer so numbered, the first's 0. */
   readonly writer: (index: number) => CorePod;
+  /** Who runs the pod at this step, by IRI: the subject, until a step says another does. */
+  readonly runner: string;
 }
 
 /** What a runtime performs of a model's proposal: the proposal as the story gives it, and what the person answers. */
@@ -38,7 +42,11 @@ export interface Proposal {
   /** `proposals/<name>.ttl`: what the model proposes, saying nothing of who or when. */
   readonly file: StepFile;
   readonly answer: ProposalAnswer;
-  /** The pod's address and layout, which name the person who says yes. */
+  /** The person who says yes, by the IRI that names them in the pod: whoever runs it. */
+  readonly person: string;
+  /** The pod's subject, by IRI. */
+  readonly subject: string;
+  /** The pod's address and layout. */
   readonly address: string;
   readonly layout: Layout;
   /** The step's time, and the names it mints. */
@@ -249,7 +257,7 @@ export const PERFORMERS: Performers = {
     if (happened.kind !== "entry") throw new Error("the step is no entry");
     begun(story, step);
     return withStoryFile(pod, story, happened.file, (entry) =>
-      pod.enter(entry),
+      pod.enter(entry, story.runner),
     );
   },
   judgment: async (pod, step, story) => {
@@ -473,6 +481,8 @@ export class Replay {
         pod,
         file,
         answer: happened.answer,
+        person: story.runner,
+        subject: told.subject,
         address: told.address,
         layout,
         time: story.time,
@@ -493,19 +503,35 @@ export class Replay {
     }
     const pod = this.#pods[writer];
     if (pod === undefined) throw new Error(`the pod has no writer ${writer}`);
+    const { happened } = step;
     const perform =
-      (options.performers ?? PERFORMERS)[step.happened.kind] ??
-      (step.happened.kind === "proposal" ? this.#proposal : undefined);
-    if (perform === undefined) {
+      (options.performers ?? PERFORMERS)[happened.kind] ??
+      (happened.kind === "proposal" ? this.#proposal : undefined);
+    if (perform === undefined && happened.kind !== "runs") {
       this.#stopped = {
         step,
-        why: `this runtime cannot yet perform a step of kind ${step.happened.kind}`,
+        why: `this runtime cannot yet perform a step of kind ${happened.kind}`,
       };
       return;
     }
     let performed: Performed;
     try {
-      performed = await perform(pod, step, {
+      if (happened.kind === "runs") {
+        await this.#personNamed(pod, happened.person);
+        this.#record(step, { wrote: [] });
+        return;
+      }
+      let runner = this.#options.story.subject;
+      if (happened.kind === "entry" || happened.kind === "proposal") {
+        runner = await this.#runner(pod, writer);
+        const by = await this.#personNamed(pod, happened.by);
+        if (by !== runner)
+          throw new Error(
+            `${happened.by ?? "the subject"} does not run the pod: ${runner} does`,
+          );
+      }
+      performed = await perform!(pod, step, {
+        runner,
         source: options.source,
         folder: options.folder,
         vocabulary: options.vocabulary,
@@ -532,6 +558,33 @@ export class Replay {
       return;
     }
     this.#record(step, performed);
+  }
+
+  /** Who runs the pod of the writer so numbered, by IRI: whom the last step saying so named, else the subject. */
+  async #runner(pod: CorePod, writer: number): Promise<string> {
+    const runs = this.#steps.findLast(
+      ({ step }) =>
+        (step.writer ?? 0) === writer && step.happened.kind === "runs",
+    )?.step.happened;
+    return this.#personNamed(
+      pod,
+      runs?.kind === "runs" ? runs.person : undefined,
+    );
+  }
+
+  /** The subject when no name is given, else the related person whose record's current version has the name. */
+  async #personNamed(pod: CorePod, name: string | undefined): Promise<string> {
+    if (name === undefined) return this.#options.story.subject;
+    const { rows } = await pod.select(
+      `SELECT DISTINCT ?person WHERE { ?person a <${CASCADE}RelatedPerson> ; <${PAV}hasCurrentVersion>/<${FOAF}name> ${JSON.stringify(name)} }`,
+    );
+    const [only] = rows;
+    const person = only?.get("person")?.value;
+    if (rows.length !== 1 || person === undefined)
+      throw new Error(
+        `the pod holds ${rows.length === 0 ? "no" : String(rows.length)} related person${rows.length === 1 ? "" : "s"} named ${name}`,
+      );
+    return person;
   }
 
   #record(step: Step, performed: Performed): void {
