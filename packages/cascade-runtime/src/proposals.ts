@@ -167,6 +167,8 @@ export interface ProposalCheck {
    * each record a judgment names by what it is and where it came from.
    */
   readonly shown?: readonly string[];
+  /** Who runs the pod, by IRI, when the host names them: they are the one asked, not the patient. */
+  readonly runner?: string;
   /** For a retraction, the verdict of the judgment it retracts. */
   readonly verdict?: Verdict;
 }
@@ -195,7 +197,11 @@ export function describeProposal(
   pod: string,
   proposal: Proposal,
   model: Model,
-  { shown, verdict }: Pick<ProposalCheck, "shown" | "verdict"> = {},
+  {
+    shown,
+    verdict,
+    runner,
+  }: Pick<ProposalCheck, "shown" | "verdict" | "runner"> = {},
 ): string {
   const lines = (fallback: readonly string[]) => (shown ?? fallback).join("\n");
   let what: string;
@@ -212,5 +218,7 @@ export function describeProposal(
     what = `to retract, in the pod ${pod}, your judgment${says}:\n\n${lines([`- ${proposal.judgment}`])}`;
     after = "\n\nRetracting a judgment sets aside what it said.";
   }
-  return `${model.label} proposes ${what}${after}\n\nSay yes to write it; nothing is written otherwise.`;
+  const asked =
+    runner === undefined ? "the patient" : `${runner}, who runs this pod`;
+  return `${model.label} proposes ${what}${after}\n\nSay yes, as ${asked}, to write it; nothing is written otherwise.`;
 }

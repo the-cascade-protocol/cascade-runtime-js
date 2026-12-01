@@ -11,9 +11,11 @@ import { configureTables } from "cascade-runtime";
 import { podReads, podsIn } from "cascade-runtime/tools/node";
 import { podServer } from "./server.js";
 
-const USAGE = `usage: cascade-mcp --pods <folder> [--check-tables] [--settings]
+const USAGE = `usage: cascade-mcp --pods <folder> [--check-tables] [--runner <iri>] [--settings]
 
   --pods <folder>   the folder whose folders are the pods, as an app keeps them
+  --runner <iri>    the person who runs the pods, by the IRI the pods know them by: a write a model proposes is
+                    theirs, and they are the one asked to say yes; without it, it is the patient's
   --settings        print the block for Claude Desktop's claude_desktop_config.json, with absolute paths, and
                     start no server
   --check-tables    check the reference tables' feeds for newer tables when the first pod opens (a network call),
@@ -34,6 +36,7 @@ try {
       pods: { type: "string" },
       "check-tables": { type: "boolean", default: false },
       settings: { type: "boolean", default: false },
+      runner: { type: "string" },
       help: { type: "boolean", default: false },
     },
   }));
@@ -48,6 +51,14 @@ if (values.pods === undefined) refuse("give the pods' folder with --pods");
 const folder = resolve(values.pods);
 if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
   refuse(`${folder} is no folder`);
+const runner = values.runner;
+if (runner !== undefined) {
+  try {
+    void podReads(podsIn(folder), { runner }).close();
+  } catch {
+    refuse(`--runner is no IRI: ${runner}`);
+  }
+}
 
 if (values.settings) {
   stderr.write(
@@ -55,15 +66,19 @@ if (values.settings) {
   );
   const args = [fileURLToPath(import.meta.url), "--pods", folder];
   if (values["check-tables"]) args.push("--check-tables");
+  if (runner !== undefined) args.push("--runner", runner);
   const block = { mcpServers: { cascade: { command: execPath, args } } };
   stdout.write(`${JSON.stringify(block, null, 2)}\n`, () => exit(0));
 } else {
-  serve(folder, values["check-tables"]);
+  serve(folder, values["check-tables"], runner);
 }
 
-function serve(pods: string, checkTables: boolean): void {
+function serve(pods: string, checkTables: boolean, runner?: string): void {
   configureTables({ checkOnOpen: checkTables });
-  const reads = podReads(podsIn(pods), { tables: checkTables });
+  const reads = podReads(podsIn(pods), {
+    tables: checkTables,
+    ...(runner === undefined ? {} : { runner }),
+  });
   const serving = serveStdio(() => podServer(reads));
 
   stdin.on("close", async () => {
