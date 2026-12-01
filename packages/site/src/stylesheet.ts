@@ -142,6 +142,14 @@ pre.code { background: var(--paper); padding: .75rem; overflow-x: auto; max-widt
 ul.queries { padding-left: 1.1rem; }
 ul.queries li { margin: .25rem 0; }
 details pre { background: var(--paper); padding: .75rem; overflow-x: auto; border-radius: 4px; }
+details.query-control > summary { display: inline-block; font-size: .85rem; border: 1px solid var(--rule); border-radius: 999px; padding: .15rem .75rem; }
+details.query-control pre { max-height: 20rem; }
+.tabs { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .5rem 0; font-size: .85rem; }
+.tabs .query-path { font-weight: 600; margin-right: .5rem; }
+button.tab { font: inherit; border: 1px solid var(--rule); border-radius: 4px; padding: .15rem .75rem; background: none; color: var(--ink); cursor: pointer; }
+button.tab[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+table.bind { font-size: .85rem; margin: .5rem 0; }
+table.bind caption { text-align: left; font-weight: 600; }
 @media (max-width: 40rem) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .layout dd { margin-bottom: .5rem; }

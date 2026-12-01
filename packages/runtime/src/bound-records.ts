@@ -51,6 +51,19 @@ export function boundToPairs(
   ]);
 }
 
+/**
+ * The query with `VALUES ?variable { … }` on a line of its own opening its outermost group: its rows whose `?variable` is
+ * one of the terms given, each written as N-Triples writes it.
+ */
+export function boundTo(
+  query: string,
+  variable: string,
+  terms: readonly string[],
+): string {
+  const { outermost } = groups(query);
+  return `${query.slice(0, outermost)}\n  VALUES ?${variable} { ${terms.join(" ")} }${query.slice(outermost)}`;
+}
+
 function valuesOf(records: readonly string[]): string {
   return `VALUES ?record { ${records.map((record) => `<${record}>`).join(" ")} }`;
 }

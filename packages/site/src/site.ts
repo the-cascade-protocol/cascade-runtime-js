@@ -42,6 +42,8 @@ import { CALLED, COPY, PROPERTY_TYPES, STATED, terms } from "./terms.js";
 
 export const STYLESHEET_FILE = "site.css";
 const CRATE = "ro-crate-metadata.json";
+const SHOWN_IN = "record/Which entry shows it";
+const NAMING = "profile/Which records name it";
 
 export interface SiteOptions {
   readonly vocabulary: Files;
@@ -57,7 +59,7 @@ export interface SiteOptions {
   readonly name: string;
   /** The time the pod's manifest is written for when the pod has none. */
   readonly at: string;
-  /** The command a reader runs, from the runtime's root, to ask the pod a question, less the question. */
+  /** The command a reader runs, from the runtime's root, to ask the pod a question, less the question or the `--query` file. */
   readonly ask: string;
   /** The vocabulary's files on GitHub at the commit the site is built from, `…/blob/<commit>/`: a query links its file there. */
   readonly blob?: string;
@@ -386,14 +388,36 @@ export class Site {
 
   /** Which files state the thing, then each question of its kind, with only the rows about it. */
   about(thing: Term, kind?: string): Answer[] {
+    const records = kind === undefined ? [] : this.recordsOf(thing, kind);
     return [
-      this.question(STATED).of("thing", thing),
+      this.question(STATED).of("thing", thing, records),
       ...(kind === undefined
         ? []
         : [...this.questions]
             .filter(([name]) => name.startsWith(`${kind}/`))
-            .map(([, answer]) => answer.of(kind, thing))),
+            .map(([, answer]) => answer.of(kind, thing, records))),
     ];
+  }
+
+  /**
+   * The records a question's `.sql` is asked of, in `asked`, for the thing: a record itself, the records an entry shows,
+   * the records that name a patient profile; none for any other kind, whose questions read no `asked`.
+   */
+  recordsOf(thing: Term, kind: string): Term[] {
+    const rows =
+      kind === "record"
+        ? [new Map([["record", thing]])]
+        : kind === "entry"
+          ? this.question(SHOWN_IN).of("entry", thing).rows
+          : kind === "profile"
+            ? this.question(NAMING).of("profile", thing).rows
+            : [];
+    const found = new Map<string, Term>();
+    for (const row of rows) {
+      const record = row.get("record");
+      if (record !== undefined) found.set(written(record), record);
+    }
+    return [...found.values()];
   }
 
   get derivedGraph(): string {

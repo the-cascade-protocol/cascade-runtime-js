@@ -158,13 +158,20 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     it("shows every named question of the vocabulary with its query's text less its comment, or in one line when it has no rows", async () => {
       const shown = new Map(
         [...pages.values()].flatMap(({ blocks }) =>
-          blocks.map(
-            (block) =>
-              [
-                block.path,
-                block.sparql.replace(/\n {2}VALUES [^\n]*/, ""),
-              ] as const,
-          ),
+          blocks.map(({ path, sparql, asked }) => {
+            const bound = [...asked.keys()].find((named) =>
+              named.startsWith("?"),
+            );
+            const line = sparql
+              .split("\n")
+              .find((one) => one.startsWith(`  VALUES ${bound} {`));
+            return [
+              path,
+              bound === undefined || line === undefined
+                ? sparql
+                : sparql.replace(`\n${line}`, ""),
+            ] as const;
+          }),
         ),
       );
       const lines = new Set(

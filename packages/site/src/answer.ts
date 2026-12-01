@@ -1,9 +1,17 @@
 import type { Row, Term, VocabularyQuery } from "@cascade-runtime/runtime";
-import { prose, QUESTIONS, written } from "@cascade-runtime/runtime";
+import { boundTo, prose, QUESTIONS, written } from "@cascade-runtime/runtime";
 
 /** A query's text less its leading comment block, which a page prints as prose, and the blank lines after it. */
 export const withoutComment = (text: string): string =>
   text.replace(/^(?:#[^\n]*\r?\n)+\s*/, "");
+
+/** A `.sql`'s text less its leading comment block, a line that opens a part kept. */
+export const withoutSqlComment = (text: string): string =>
+  text.replace(/^(?:--(?!\s*part:)[^\n]*\r?\n)+\s*/, "");
+
+/** A `.sql`'s text with its comments and its quoted strings blanked, so a word in one is not read as SQL. */
+const sqlCode = (text: string): string =>
+  text.replace(/'(?:[^']|'')*'|--[^\n]*/g, " ");
 
 /**
  * A query of the vocabulary with its prose and, for a question, its name, the lens it was asked under and its answer:
@@ -20,6 +28,8 @@ export class Answer {
     readonly rows: readonly Row[] = [],
     readonly about?: string,
     readonly thing?: Term,
+    /** The records its `.sql` is asked of in `asked`, where it reads `asked`: none asks it of the whole pod. */
+    readonly records: readonly Term[] = [],
   ) {
     this.prose = prose(query.text);
     this.title =
@@ -45,7 +55,30 @@ export class Answer {
     );
   }
 
-  of(column: string, thing: Term): Answer {
+  /** The query less its comment, bound by a `VALUES` line to the thing its rows are about: run, it gives these rows. */
+  get sparql(): string {
+    const text = withoutComment(this.query.text);
+    return this.about === undefined || this.thing === undefined
+      ? text
+      : boundTo(text, this.about, [written(this.thing)]);
+  }
+
+  /** Whether its `.sql` reads the `asked` table; one that does not runs whole. */
+  get readsAsked(): boolean {
+    return /\basked\b/.test(sqlCode(this.query.sql ?? ""));
+  }
+
+  /** The named parameters its `.sql` takes, as written, in the order they first appear. */
+  get parameters(): string[] {
+    return [
+      ...new Set(
+        sqlCode(this.query.sql ?? "").match(/(?<![\w:]):[A-Za-z_]\w*/g) ?? [],
+      ),
+    ];
+  }
+
+  /** Its rows whose column is the thing, the records its `.sql` would be asked of beside them. */
+  of(column: string, thing: Term, records: readonly Term[] = []): Answer {
     return new Answer(
       this.query,
       this.lens,
@@ -56,6 +89,7 @@ export class Answer {
       }),
       column,
       thing,
+      records,
     );
   }
 }
