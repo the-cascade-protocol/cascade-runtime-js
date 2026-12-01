@@ -13,12 +13,12 @@ import {
   PROVENANCE_QUESTION,
 } from "./pod-tools.js";
 
-const ABOUT = `Each view's rows are tab-separated, under a header row: one line per entry, newest first by its first date, undated last. A column no row of the view fills is left out; a row's empty cell is a field it lacks, or a text that says only what the row's earlier cells already say (a source's text restating its values). id is the entry's handle: its view's letter and the start of its entry's name. Cite it as the entry ({"entry": "<handle>"}); give handles to ${PROVENANCE_QUESTION} as entries for each one's records and documents. from names the sources the entry's records came from, as sources lists them; a value given per source starts with the sources that gave it ("S1,S3 active"); "in <handle>" names another entry a record is merged into. A report's results are the handles of their entries. Codes are system:code beside their names. A line break in a text is written \\n. total is how many rows a view has, offset where this page's start, shown how many are here; when next is given the read goes on: ask again with it.`;
+const ABOUT = `Each view's rows are tab-separated, under a header row: one line per entry, newest first by its first date, undated last. A column no row of the view fills is left out; a row's empty cell is a field it lacks, or a text that says only what the row's earlier cells already say (a source's text restating its values). id is the entry's handle: its view's letter and the start of its entry's name. Cite it as the entry ({"entry": "<handle>"}); give handles to ${PROVENANCE_QUESTION} as entries for each one's records and documents. from names the sources the entry's records came from, as sources lists them; a value given per source starts with the sources that gave it ("S1,S3 active"); "in <handle>" names another entry a record is merged into. A source with no document says in its document column who asserted the record and who recorded it. A report's results are the handles of their entries. Codes are system:code beside their names. A line break in a text is written \\n. total is how many rows a view has, offset where this page's start, shown how many are here; when next is given the read goes on: ask again with it.`;
 
 /** Where a `sources` line divides: before each part it names by its first words, whatever commas a name holds. */
 const SOURCE_PART =
   /, (?=(?:retrieved|kept by|written by|asserted by|recorded by) )/;
-/** A `sources` line's record, its document if it came from one, and the document's retrieval date and author. */
+/** A `sources` line's record, its document if it came from one, the document's retrieval date and author, and who asserted and recorded the record. */
 function parseSource(line: string) {
   const [first = "", ...parts] = line.split(SOURCE_PART);
   const [, record, document] = /^(\S+)(?: from (\S+))?$/.exec(first) ?? [];
@@ -29,6 +29,9 @@ function parseSource(line: string) {
     document,
     retrieved: named("retrieved ")?.slice(0, 10),
     writtenBy: named("written by "),
+    said: parts
+      .filter((part) => /^(?:asserted|recorded) by /.test(part))
+      .join(", "),
   };
 }
 const IRI =
@@ -150,6 +153,8 @@ interface Document {
   kind?: string;
   /** The import that brought it, which with its author makes its source. */
   from?: string;
+  /** For a record that came from no document, who asserted it and who recorded it, which is its source. */
+  said?: string;
 }
 
 /** The rows of the compact read's questions, rewritten: handles for entries, sources for records and documents. */
@@ -189,8 +194,15 @@ class Rewriter {
             document: iri,
             retrieved,
             writtenBy,
+            said,
           } = parseSource(part);
-          if (record === undefined || iri === undefined) continue;
+          if (record === undefined) continue;
+          if (iri === undefined) {
+            if (said === "" || this.#recordDocument.has(record)) continue;
+            this.#recordDocument.set(record, record);
+            document(record).said = said;
+            continue;
+          }
           if (!this.#recordDocument.has(record))
             this.#recordDocument.set(record, iri);
           const it = document(iri);
@@ -203,7 +215,7 @@ class Rewriter {
         it.author ?? "",
         it.retrieved ?? "",
         it.kind ?? "",
-        it.from ?? iri,
+        it.said ?? it.from ?? iri,
       ].join("\t");
       sources.set(key, [...(sources.get(key) ?? []), iri]);
     }
@@ -216,6 +228,7 @@ class Rewriter {
         const handle = `S${at + 1}`;
         for (const iri of iris) this.#sourceOf.set(iri, handle);
         const [author, retrieved, kind] = key.split("\t");
+        const said = this.#documents.get(iris[0]!)!.said;
         if (author) this.writtenBy.set(handle, author);
         lines.push(
           [
@@ -223,9 +236,11 @@ class Rewriter {
             author,
             retrieved,
             kind,
-            iris.length === 1
-              ? iris[0]!.replace(/^ni:\/\/\/sha-256;/, "").slice(0, 8)
-              : `${iris.length} documents`,
+            said !== undefined
+              ? said
+              : iris.length === 1
+                ? iris[0]!.replace(/^ni:\/\/\/sha-256;/, "").slice(0, 8)
+                : `${iris.length} documents`,
           ].join("\t"),
         );
       });
