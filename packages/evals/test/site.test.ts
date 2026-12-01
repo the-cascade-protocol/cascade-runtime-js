@@ -11,12 +11,11 @@ import {
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HISTORY, PACKAGE } from "../src/paths.js";
+import { HISTORY } from "../src/paths.js";
 import { after, before, describe, it } from "node:test";
 import { instancesOf } from "../src/instances.js";
 import type { Job, Results } from "../src/results.js";
 import { errorsOf } from "../src/schemas.js";
-import type { RenderMarkdown } from "../src/site-calibration.js";
 import { runInNewContext } from "node:vm";
 import { buildSite, renderSite } from "../src/site.js";
 import { SCRIPT } from "../src/site-style.js";
@@ -1371,12 +1370,9 @@ describe("Publishing the report · renderSite(), buildSite()", () => {
 });
 
 /**
- * One page sets every recorded run side by side, and one renders the judge calibration.
+ * One page sets every recorded run side by side.
  */
-describe("Comparing the recorded runs, and reading the judges' calibration · renderSite()", () => {
-  /** What the hub injects, shrunk: the source shown in a block, and where a link written in it would go. */
-  const markdownStub: RenderMarkdown = (source, link) =>
-    `<div data-markdown data-link-file="${link("calibration.json")}" data-link-web="${link("https://example.org/x")}">${source.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</div>`;
+describe("Comparing the recorded runs · renderSite()", () => {
   const saved = lazy(async () => {
     const names = (await readdir(HISTORY)).sort().reverse();
     const runs = await Promise.all(
@@ -1387,12 +1383,7 @@ describe("Comparing the recorded runs, and reading the judges' calibration · re
         ) as Results,
       })),
     );
-    const calibration = await readFile(join(PACKAGE, "calibration.md"), "utf8");
-    return {
-      runs,
-      calibration,
-      site: renderSite(runs, true, undefined, calibration, markdownStub),
-    };
+    return { runs, site: renderSite(runs, true) };
   });
   const runsTable = async () =>
     element(
@@ -1644,57 +1635,6 @@ describe("Comparing the recorded runs, and reading the judges' calibration · re
       for (const path of ["index.html", "how_it_works.html"])
         assert.match(page(path, site), /href="compare\.html"/, path);
       assert.equal(/\d%/.test(text(page("compare.html", site))), false);
-    });
-  });
-
-  describe("given calibration.md and calibration.json", () => {
-    it("hands calibration.md to the injected renderer whole, so its figures and date stand once", async () => {
-      const { site, calibration } = await saved();
-      const cal = page("calibration.html", site);
-      assert.ok(!cal.includes('data-table="calibration"'), "no second table");
-      const body = text(element(cal, /<div data-markdown/));
-      for (const [, h] of calibration.matchAll(/^## (.*)$/gm))
-        assert.ok(body.includes(h!), h);
-      assert.ok(body.includes("| judge "), "the markdown's own table");
-      const done = /Done on \d{4}-\d{2}-\d{2}/.exec(calibration)![0];
-      assert.equal(text(cal).split(done).length - 1, 1, "the date once");
-      for (const path of ["index.html", "how_it_works.html"])
-        assert.match(page(path, site), /href="calibration\.html"/, path);
-    });
-
-    it("sends a link written in the markdown to where the file is kept, and leaves a web link as written", async () => {
-      const cal = page("calibration.html", (await saved()).site);
-      assert.match(
-        cal,
-        /data-link-file="https:\/\/github\.com\/the-cascade-protocol\/cascade-runtime-js\/blob\/main\/packages\/evals\/calibration\.json"/,
-      );
-      assert.match(cal, /data-link-web="https:\/\/example\.org\/x"/);
-    });
-
-    it("shows calibration.md as escaped preformatted text when no renderer is given", async () => {
-      const { calibration } = await saved();
-      const cal = page(
-        "calibration.html",
-        renderSite(
-          [{ name: "x", results: recorded }],
-          false,
-          undefined,
-          `${calibration}\n<script>alert(1)</script>\n`,
-        ),
-      );
-      const block = element(cal, /<pre/);
-      assert.ok(block.includes("## What was measured"));
-      assert.ok(block.includes("&lt;script&gt;"));
-      assert.ok(!cal.includes("<script>alert"));
-    });
-  });
-
-  describe("given one run and no calibration", () => {
-    it("writes no calibration page and links none", () => {
-      assert.equal(one.has("calibration.html"), false);
-      for (const [path, html] of one)
-        assert.ok(!html.includes("calibration.html"), path);
-      assert.ok(one.has("compare.html"));
     });
   });
 });
