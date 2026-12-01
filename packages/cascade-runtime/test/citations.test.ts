@@ -625,6 +625,18 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
         ),
         stillBacked,
       );
+      assert.deepEqual(
+        check(
+          {
+            what: "health-concern",
+            coverage: "every condition",
+            match: { terms: ["health-concern"] },
+          },
+          calls,
+        ),
+        found,
+        "the category itself still counts",
+      );
     });
 
     it("ignores a source's short name where it only marks which source gave a reason a medication was taken for", () => {
