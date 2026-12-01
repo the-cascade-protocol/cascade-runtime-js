@@ -13,7 +13,7 @@ import {
   PROVENANCE_QUESTION,
 } from "./pod-tools.js";
 
-const ABOUT = `Each view's rows are tab-separated, under a header row: one line per entry, newest first by its first date, undated last. A column no row of the view fills is left out; a row's empty cell is a field it lacks, or a text that says only what the row's earlier cells already say (a source's text restating its values). id is the entry's handle: its view's letter and the start of its entry's name. Cite it as the entry ({"entry": "<handle>"}); give handles to ${PROVENANCE_QUESTION} as entries for each one's records and documents. from names the sources the entry's records came from, as sources lists them; a value given per source starts with the sources that gave it ("S1,S3 active"); "in <handle>" names another entry a record is merged into. A report's results are the handles of their entries. Codes are system:code beside their names. A line break in a text is written \\n. total is how many rows a view has, offset where this page's start, shown how many are here; when next is given the read goes on: ask again with it.`;
+const ABOUT = `Each view's rows are tab-separated, under a header row: one line per entry, newest first by its first date, undated last. A column no row of the view fills is left out; a row's empty cell is a field it lacks, or a text that says only what the row's earlier cells already say (a source's text restating its values). id is the entry's handle: its view's letter and the start of its entry's name. Cite it as the entry ({"entry": "<handle>"}); give handles to ${PROVENANCE_QUESTION} as entries for each one's records and documents. from names the sources the entry's records came from, as sources lists them; a value given per source starts with the sources that gave it ("S1,S3 active"); "in <handle>" names another entry a record is merged into. A source with no document says in its document column who asserted the record and who recorded it. A report's results are the handles of their entries. Codes are system:code beside their names. A line break in a text is written \\n. total is how many rows a view has, offset where this page's start, shown how many are here; when next is given the read goes on: ask again with it.`;
 
 /** Where a `sources` line divides: before each part it names by its first words, whatever commas a name holds. */
 const SOURCE_PART =
@@ -198,7 +198,7 @@ class Rewriter {
           } = parseSource(part);
           if (record === undefined) continue;
           if (iri === undefined) {
-            if (said === "") continue;
+            if (said === "" || this.#recordDocument.has(record)) continue;
             this.#recordDocument.set(record, record);
             document(record).said = said;
             continue;

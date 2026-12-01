@@ -1125,6 +1125,45 @@ describe("Reading a whole pod in pages · ask tool", () => {
         await reads.close();
       }
     });
+
+    it("names the document's source, not the said text, when provenance gives the record a document", async () => {
+      const entry = entryOf("conditions", 1);
+      const reads = podOf(
+        {
+          "pod/My condition history": [
+            {
+              condition: "Ankle sprain",
+              entry,
+              statuses: [`${record(1)} active`],
+              sources: [
+                `${record(1)}, asserted by Dan as a related person, recorded by Sally`,
+              ],
+            },
+          ],
+        },
+        [recordOf(entry, 1, 1)],
+      );
+      try {
+        const { views, sources } = (await ask.run(reads, {
+          pod: "p",
+          format: "compact",
+          question: "pod/My condition history",
+        })) as Compact & { sources: string };
+        assert.deepEqual(
+          linesOf(views[0]!.text).map(({ statuses }) => statuses),
+          ["S1 active"],
+        );
+        assert.deepEqual(
+          sources
+            .split("\n")
+            .slice(1)
+            .map((line) => line.split("\t")[1]),
+          ["Alpha Clinic"],
+        );
+      } finally {
+        await reads.close();
+      }
+    });
   });
 
   describe("given `entry/What needs review`", () => {
