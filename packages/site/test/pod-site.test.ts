@@ -946,13 +946,11 @@ describe("What a page of the pod says first · Site.files()", () => {
         ),
       );
       const built = await siteOf(pod, "one-withdrawal-of-two");
-      for (const [kind, name] of [
-        [
-          "record",
-          "Allergy · Peanut · Fernhill Clinic · received 2026-01-01",
-        ],
+      const pages: [string, string][] = [
+        ["record", "Allergy · Peanut · Fernhill Clinic · received 2026-01-01"],
         ["entry", "Procedure entry · Biopsy"],
-      ])
+      ];
+      for (const [kind, name] of pages)
         assert.match(
           pageNamed(built, kind, name).opens,
           /The person this pod is about withdrew it on 10 March 2026\./,

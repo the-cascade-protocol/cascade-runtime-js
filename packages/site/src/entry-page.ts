@@ -136,9 +136,15 @@ interface Judged {
   readonly verdict?: string;
   readonly author?: Term;
   readonly recorder?: Term;
-  readonly retracts?: string;
-  readonly retractsLabel?: string;
+  readonly retracts: readonly string[];
+  readonly retractsLabels: readonly string[];
   readonly members: readonly string[];
+}
+
+function added(held: readonly string[], more: string | undefined): string[] {
+  return more === undefined || held.includes(more)
+    ? [...held]
+    : [...held, more];
 }
 
 function judgedOf(rows: readonly Row[]): Judged[] {
@@ -149,17 +155,21 @@ function judgedOf(rows: readonly Row[]): Judged[] {
     const key = written(judgment);
     const held = found.get(key);
     const member = cell(row, "memberLabel");
-    if (held !== undefined) {
-      if (member !== undefined && !held.members.includes(member))
-        found.set(key, { ...held, members: [...held.members, member] });
-      continue;
-    }
-    const [made, verdict, retracts, retractsLabel] = [
-      cell(row, "made"),
-      cell(row, "verdict"),
-      row.get("retracts"),
+    const retracts = row.get("retracts");
+    const [retracted, label] = [
+      retracts === undefined ? undefined : written(retracts),
       cell(row, "retractsLabel"),
     ];
+    if (held !== undefined) {
+      found.set(key, {
+        ...held,
+        retracts: added(held.retracts, retracted),
+        retractsLabels: added(held.retractsLabels, label),
+        members: added(held.members, member),
+      });
+      continue;
+    }
+    const [made, verdict] = [cell(row, "made"), cell(row, "verdict")];
     const [author, recorder] = [row.get("author"), row.get("recorder")];
     found.set(key, {
       judgment: key,
@@ -167,9 +177,9 @@ function judgedOf(rows: readonly Row[]): Judged[] {
       ...(verdict === undefined ? {} : { verdict }),
       ...(author === undefined ? {} : { author }),
       ...(recorder === undefined ? {} : { recorder }),
-      ...(retracts === undefined ? {} : { retracts: written(retracts) }),
-      ...(retractsLabel === undefined ? {} : { retractsLabel }),
-      members: member === undefined ? [] : [member],
+      retracts: added([], retracted),
+      retractsLabels: added([], label),
+      members: added([], member),
     });
   }
   return [...found.values()].sort((a, b) =>
@@ -196,11 +206,8 @@ function judgedSentences(
 ): string[] {
   const withdrawals = new Map<string, Judged[]>();
   for (const one of judged)
-    if (one.retracts !== undefined)
-      withdrawals.set(one.retracts, [
-        ...(withdrawals.get(one.retracts) ?? []),
-        one,
-      ]);
+    for (const retracted of one.retracts)
+      withdrawals.set(retracted, [...(withdrawals.get(retracted) ?? []), one]);
   const said = judged.flatMap((one) => {
     if (one.verdict === undefined) return [];
     const by = capitalised(calledIn(names, one.author));
@@ -321,7 +328,8 @@ function withdrawalSentences(
   const of = new Set(records.map(written));
   const said = new Map<string, number>();
   for (const one of judged) {
-    if (one.verdict !== undefined || !of.has(one.retracts ?? "")) continue;
+    if (one.verdict !== undefined || !one.retracts.some((it) => of.has(it)))
+      continue;
     const sentence = `${capitalised(calledIn(names, one.author))} withdrew ${alone ? "it" : "@"}${one.made === undefined ? "" : ` on ${day(one.made)}`}.`;
     said.set(sentence, (said.get(sentence) ?? 0) + 1);
   }
@@ -457,8 +465,8 @@ function judgmentPage(
     const what =
       one.verdict !== undefined
         ? verdictSays(site, one.verdict, object)
-        : one.retracts !== undefined
-          ? `withdrew ${one.retractsLabel ?? "something said before"}`
+        : one.retracts.length > 0
+          ? `withdrew ${one.retractsLabels.length === 0 ? "something said before" : listed(one.retractsLabels)}`
           : "wrote a note";
     sentences.push(
       `${by} ${what}${one.made === undefined ? "" : ` on ${day(one.made)}`}${writtenDown(names, one.author, one.recorder)}.`,
@@ -468,7 +476,7 @@ function judgmentPage(
     const by = capitalised(calledIn(names, response.author));
     const when = response.made === undefined ? "" : ` on ${day(response.made)}`;
     sentences.push(
-      response.retracts === written(thing)
+      response.retracts.includes(written(thing))
         ? `${by} withdrew it${when}.`
         : `${by} replaced it${when}.`,
     );
