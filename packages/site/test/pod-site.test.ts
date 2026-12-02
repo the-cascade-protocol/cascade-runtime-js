@@ -28,7 +28,7 @@ import { termHref } from "../src/links.js";
 import { QUERIES_PAGE, queryPages } from "../src/query-pages.js";
 import { Site, type SiteOptions, viewRules } from "../src/site.js";
 import { namedInQuery } from "../src/term-reference.js";
-import { type Block, type Page, readPage } from "./page.js";
+import { type Block, controlsBelowRows, type Page, readPage } from "./page.js";
 
 const FEATURE = "runtime/matcher.feature";
 const EXAMPLE =
@@ -250,6 +250,16 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
   });
 
   describe("with a view entry's page", () => {
+    it("puts each section's Query control above its table", () => {
+      const entry = [...site.pod.built.values()]
+        .flat()
+        .find(([, predicate]) => predicate.value === ENTRY_MEMBER)?.[0];
+      assert.ok(entry);
+      const html = new TextDecoder().decode(files.get(site.page(entry) ?? ""));
+      assert.ok(html.includes('<details class="query-control">'));
+      assert.deepEqual(controlsBelowRows(html), []);
+    });
+
     it("links the page of each record the view entry is made of", () => {
       const joined = [...site.pod.built.values()]
         .flat()

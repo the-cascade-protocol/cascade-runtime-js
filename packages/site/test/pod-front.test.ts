@@ -21,6 +21,7 @@ import {
 import { escape, markup, PLAIN } from "../src/html.js";
 import { historyOf, said, whatTheyAre } from "../src/pod-front.js";
 import { Site } from "../src/site.js";
+import { controlsBelowRows } from "./page.js";
 
 const KIT = "alex-rivera";
 const HISTORY = "pod/What happened, in order";
@@ -321,6 +322,10 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
   });
 
   describe("given each control on the front page", () => {
+    it("puts each section's and each expansion's Query control above its table", () => {
+      assert.deepEqual(controlsBelowRows(front), []);
+    });
+
     /** The SPARQL each Query control in `markup` shows, with the path of the question it belongs to. */
     const controls = (html: string): { path: string; sparql: string }[] =>
       [
