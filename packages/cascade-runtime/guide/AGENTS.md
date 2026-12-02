@@ -330,7 +330,7 @@ have a `withdrawn` column saying who withdrew it and when, empty when no one did
 - `entry/What a person made or agreed to`: each claim a person made or agreed to, and which.
 - `judgment/What needs review`: Same judgments a newer version may undo.
 - `judgment/Whether it counts`: whether each judgment counts, and why not.
-- `judgment/Who judged what`: everything each judgment says, a link's `fromMember` included.
+- `judgment/Who judged what`: everything each judgment says, a link's `fromMember` included; a note or a question as well, with what it targets as `about`.
 - `pod/How many judgments count`: counting judgments by verdict and maker.
 - `pod/How many of each kind`: things of each type.
 - `pod/Who said what, by maker`: a row for each maker (the patient, a related person, a model, an organisation, the matcher) counting the claims it said, the judgments it agreed with or declined, the links, notes and joins it made, what it withdrew and what it wrote down for another.
@@ -596,7 +596,7 @@ whether they take it as of the judgment's time, and the next answer names the ea
 `cascade:AnswersLink`, names two records or more and the one it is from, as `cascade:fromMember`. A note or a visit
 question is a Web Annotation (`oa:Annotation`, `oa:motivatedBy` `oa:commenting` or `oa:questioning`, an
 `oa:hasTarget` of each record it is about and an `oa:hasBody` that is an `oa:TextualBody`), named and filed with
-`pod.judge` as a judgment is; no question lists notes, so read them with SPARQL over `oa:hasTarget`. A judgment, a note
+`pod.judge` as a judgment is; `judgment/Who judged what` lists them, with what each targets as `about`. A judgment, a note
 or a retraction that names no `cascade:EntererRole` association is recorded by whoever runs the pod: the subject,
 unless `pod.judge(turtle, { recorder })` names another person's IRI.
 
