@@ -204,6 +204,28 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     });
   });
 
+  describe("with the pages that explained the pod", () => {
+    it("builds no page at layout.html, pipeline.html, labels.html or not-shown.html, and no page links one", () => {
+      const gone = [
+        "layout.html",
+        "pipeline.html",
+        "labels.html",
+        "not-shown.html",
+      ];
+      for (const path of gone) assert.ok(!files.has(path), path);
+      const text = (path: string) =>
+        new TextDecoder().decode(files.get(path) ?? new Uint8Array());
+      for (const [path, { hrefs }] of pages)
+        for (const href of hrefs)
+          assert.ok(
+            !gone.some((one) => href.split("#")[0]?.endsWith(one)),
+            `${path} links ${href}`,
+          );
+      for (const one of gone)
+        assert.ok(!text("explorer.js").includes(one), one);
+    });
+  });
+
   describe("with `layout.html`", () => {
     it("shows each folder of the pod that holds a record", () => {
       const folders = blockOf(
