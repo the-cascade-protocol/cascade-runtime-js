@@ -898,11 +898,14 @@ describe("What a page of the pod says first · Site.files()", () => {
         apnea.opens,
         /^Example assistant model \(version 2026-11\) said it on 4 January 2026, and Example assistant model wrote it down\./,
       );
-      assert.match(apnea.opens, /Sally agreed/);
-      assert.match(apnea.opens, /the patient agreed/);
+      assert.match(apnea.opens, /Sally agreed with it on 5 January 2026\./);
+      assert.match(
+        apnea.opens,
+        /The patient agreed with it on 5 January 2026\./,
+      );
       assert.match(
         pageNamed(pod, "entry", "Condition entry · Anemia").opens,
-        /Sally declined/,
+        /Sally declined it on 5 January 2026\./,
       );
     });
 
