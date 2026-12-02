@@ -333,6 +333,7 @@ have a `withdrawn` column saying who withdrew it and when, empty when no one did
 - `judgment/Who judged what`: everything each judgment says, a link's `fromMember` included.
 - `pod/How many judgments count`: counting judgments by verdict and maker.
 - `pod/How many of each kind`: things of each type.
+- `pod/Who said what, by maker`: a row for each maker (the patient, a related person, a model, an organisation, the matcher) counting the claims it said, the judgments it agreed with or declined, the links, notes and joins it made, what it withdrew and what it wrote down for another.
 - `pod/My active allergies`: allergies a hospital gave the status active, or none gave a status (`not stated`), each
   with its most severe criticality and what each record says of the reaction.
 - `pod/My active conditions`: conditions whose status is active and not ruled out, with what was given for each.
@@ -355,6 +356,8 @@ have a `withdrawn` column saying who withdrew it and when, empty when no one did
   adapter does not carry. An empty answer means no such rows were kept, not that everything came across.
 - `pod/What each folder holds`: each folder's things by type.
 - `pod/What each import brought in`: each import's or entry session's revisions.
+- `pod/What each matcher run filed`: each matcher run's judgments, a row for each record a judgment joins, with its
+  justification and the rule list version it is asserted under. A run that joined nothing has no row.
 - `pod/What each pull answered and refused`: for each document a pull brought, each class of record its source
   answered a search for or refused one for. A refusal is not an absence: the pod may hold part of that class.
 - `pod/What each report says of a variant`: each report's ACMG classification of the variant it names, and its lab.
