@@ -232,7 +232,12 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
           expectedRecords.add(
             await enteredRecordName(session, Number(position)),
           );
-      if (drafts.size === 0) faults.push(`entry ${name} holds no draft`);
+      const edits = (graph?.triples ?? []).some(
+        ([, p, o]) =>
+          p.value === `${PROV}specializationOf` && expectedRecords.has(o.value),
+      );
+      if (drafts.size === 0 && !edits)
+        faults.push(`entry ${name} holds no draft`);
     }
     if (happened.kind === "connect" && activityOf.has(name))
       expectedRecords.add(
