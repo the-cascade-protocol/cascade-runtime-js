@@ -832,8 +832,8 @@ describe("Recording a write a model proposed in a pod's files · podReads().writ
         const [row] = (
           await again.ask({ pod: "p", question: "entry/Where it came from" })
         ).rows.map(textRow);
-        assert.equal(row?.asserter, SALLY);
-        assert.equal(row?.recorder, SALLY);
+        assert.equal(row?.saidBy, SALLY);
+        assert.equal(row?.writtenDownBy, SALLY);
       } finally {
         await again.close();
       }

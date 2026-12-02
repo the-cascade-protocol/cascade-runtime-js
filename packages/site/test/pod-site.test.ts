@@ -845,7 +845,11 @@ describe("What a page of the pod says first · Site.files()", () => {
           .question("entry/Where it came from")
           .of("entry", entry).rows) {
           const said = blockOf(page, "Where it came from").said;
-          for (const column of ["asserterName", "hospital", "recorderName"]) {
+          for (const column of [
+            "saidByLabel",
+            "hospital",
+            "writtenDownByLabel",
+          ]) {
             const who = row.get(column);
             if (who === undefined) continue;
             assert.ok(
@@ -1136,17 +1140,35 @@ describe("What a page of the pod says first · Site.files()", () => {
     });
 
     it("shows a parent who entered a medicine as the one who said it and the one who wrote it down", () => {
-      const [row] = blockOf(
+      const came = blockOf(
         pageNamed(
           fixture("two-parents-each-enter-a-medicine"),
           "entry",
           "Medication entry · Ibuprofen",
         ),
         "Where it came from",
-      ).rows;
+      );
+      const [row] = came.rows;
       assert.ok(row);
-      assert.equal(cellOf(row, "asserterName"), '"Sally"');
-      assert.equal(cellOf(row, "recorderName"), '"Sally"');
+      assert.equal(cellOf(row, "saidBy"), "<urn:x:sally>");
+      assert.equal(cellOf(row, "writtenDownBy"), "<urn:x:sally>");
+      assert.match(came.said, /Sally/);
+    });
+
+    it("gives Where it came from no column of names: the maker's name is in its Said by cell", () => {
+      const came = blockOf(
+        pageNamed(
+          fixture("two-parents-each-enter-a-medicine"),
+          "entry",
+          "Medication entry · Ibuprofen",
+        ),
+        "Where it came from",
+      );
+      assert.ok(came.columns.includes("saidBy"));
+      assert.deepEqual(
+        came.columns.filter((column) => /name|label/i.test(column)),
+        [],
+      );
     });
 
     it("shows a model with its version, and each person who agreed to its claim or declined it, as rows", () => {
@@ -1154,7 +1176,7 @@ describe("What a page of the pod says first · Site.files()", () => {
       const apnea = pageNamed(pod, "entry", "Condition entry · Sleep apnea");
       const [said] = blockOf(apnea, "Where it came from").rows;
       assert.ok(said);
-      assert.equal(cellOf(said, "asserterName"), '"Example assistant model"');
+      assert.equal(cellOf(said, "saidBy"), "<urn:x:model>");
       assert.equal(cellOf(said, "asserterVersion"), '"2026-11"');
       assert.deepEqual(
         blockOf(apnea, WHO).rows.map((row) => [
