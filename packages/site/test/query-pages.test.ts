@@ -50,6 +50,17 @@ const COUNTING = `# Which vaccinations count.
 PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
 CONSTRUCT { ?v cascade:vaccineCode ?c } WHERE { ?v a cascade:Vaccination . ?v cascade:vaccineCode ?c }
 `;
+const POINTERS = `# Each vaccination points at where its code came from.
+PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
+CONSTRUCT { ?v ?pointer ?from } WHERE {
+  VALUES (?property ?pointer) {
+    (cascade:vaccineCode cascade:vaccineCodeFrom)
+    (cascade:vaccineLot  cascade:vaccineLotFrom)
+  }
+  ?v ?property ?c .
+  ?from cascade:vaccineCode ?c .
+}
+`;
 const CRATE = JSON.stringify({
   "@graph": [
     {
@@ -98,6 +109,7 @@ async function vocabulary(): Promise<Files> {
   await put("queries/derivations/vaccines-coded.rq", CODED);
   await put("queries/lenses/everyday.rq", COUNTING);
   await put("queries/derivations/no comment here.rq", BARE);
+  await put("queries/derivations/pointers.rq", POINTERS);
   await put("queries/labels.rq", BARE);
   await put("runtime/vaccines.feature", FEATURE);
   return files;
@@ -180,6 +192,7 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
           .sort(),
         [
           "queries/derivations/no-comment-here.html",
+          "queries/derivations/pointers.html",
           "queries/derivations/vaccines-coded.html",
           "queries/index.html",
           "queries/labels/labels.html",
@@ -191,15 +204,29 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
       );
     });
 
-    it("lists the derivations in the order the build runs them, under their sections", () => {
-      const html = read(tree, "queries/index.html");
-      const cells = [...html.matchAll(/<tr>(.*?)<\/tr>/gs)]
-        .map(([, row]) =>
+    const stepRows = () =>
+      [...read(tree, "queries/index.html").matchAll(/<tr>(.*?)<\/tr>/gs)].map(
+        ([, row]) =>
           [...(row ?? "").matchAll(/<t[dh][^>]*>(.*?)<\/t[dh]>/gs)].map(
             ([, cell]) => (cell ?? "").replace(/<[^>]*>/g, "").trim(),
           ),
-        )
-        .filter((row) => row[3] === "vaccines-coded" || row[3] === "everyday");
+      );
+
+    it("shows a step the crate does not list in no section, with nothing added", () => {
+      const row = stepRows().find((one) => one[3] === "no comment here");
+      assert.deepEqual(row?.slice(1), ["", "", "no comment here"]);
+    });
+
+    it("shows the terms a template writes by a variable a VALUES block gives, by prefixed name where the ontology has none", () => {
+      const row = stepRows().find((one) => one[3] === "pointers");
+      assert.equal(row?.[2], "cascade:vaccineCodeFrom; cascade:vaccineLotFrom");
+    });
+
+    it("lists the derivations in the order the build runs them, under their sections", () => {
+      const html = read(tree, "queries/index.html");
+      const cells = stepRows().filter(
+        (row) => row[3] === "vaccines-coded" || row[3] === "everyday",
+      );
       assert.deepEqual(cells, [
         ["1", "Reading", "Vaccination; vaccine code", "vaccines-coded"],
         ["2", "Which count", "vaccine code", "everyday"],

@@ -35,12 +35,12 @@ import type { Chrome } from "./html.js";
 import { addressesOf, queryAddresses } from "./links.js";
 import { navOf, pages } from "./pages.js";
 import { podFront } from "./pod-front.js";
+import { CRATE, type CrateEntity } from "./query-pages.js";
 import { STYLESHEET } from "./stylesheet.js";
 import { storyPage } from "./story-page.js";
 import { CALLED, COPY, IMPORTED, PROPERTY_TYPES, STATED } from "./terms.js";
 
 export const STYLESHEET_FILE = "site.css";
-const CRATE = "ro-crate-metadata.json";
 const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
 const NAMING = "profile/Which records name it";
 
@@ -457,16 +457,6 @@ function importsOf(
     found.set(thing.value, { thing, name: words });
   }
   return [...found.values()];
-}
-
-interface CrateEntity {
-  readonly "@id"?: string;
-  readonly "@type"?: string;
-  readonly about?: { readonly "@id"?: string };
-  readonly name?: string;
-  readonly position?: number;
-  readonly mentions?: readonly { readonly "@id"?: string }[];
-  readonly itemListElement?: readonly { readonly "@id"?: string }[];
 }
 
 /** The labels the vocabulary's own ontologies give their terms, read with the question that names everything, and their comments. */

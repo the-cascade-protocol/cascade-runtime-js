@@ -459,11 +459,12 @@ ${
 
 const fold = (text: string): string => text.toLowerCase();
 
-const CRATE = "ro-crate-metadata.json";
+export const CRATE = "ro-crate-metadata.json";
 
-interface CrateEntity {
+export interface CrateEntity {
   readonly "@id"?: string;
   readonly "@type"?: string;
+  readonly about?: { readonly "@id"?: string };
   readonly name?: string;
   readonly position?: number;
   readonly mentions?: readonly { readonly "@id"?: string }[];
@@ -508,25 +509,59 @@ export async function pipelineSections(
 /** The groups whose queries are steps of the build, which the index lists in one table in the order the build runs them. */
 const BUILD_STEPS = new Set(["derivations", "lenses"]);
 
-/** The text between the braces of a query's CONSTRUCT template, with the query's prefixes before it; empty for a query with no template. */
-function templateOf(text: string): string {
-  const code = withoutComment(text);
-  const open = /CONSTRUCT\s*\{/i.exec(code);
-  if (open === null) return "";
+/** The text from `start`, just after an opening brace, to its closing brace. */
+function braced(code: string, start: number): string {
   let depth = 1;
-  let at = open.index + open[0].length;
-  const start = at;
+  let at = start;
   for (; at < code.length && depth > 0; at++)
     depth += code[at] === "{" ? 1 : code[at] === "}" ? -1 : 0;
+  return code.slice(start, at - 1);
+}
+
+/** A VALUES block's variables: `?one` or `(?one ?two)`. */
+const VALUES = /VALUES\s*(\([^)]*\)|\?\w+)\s*\{/gi;
+const VALUE = /<[^>]*>|"[^"]*"|[^\s()]+/g;
+
+/**
+ * The terms a query's CONSTRUCT template writes: those it names, and those the VALUES blocks give the variables the
+ * template uses, which is how a step writes a predicate it takes from a table; none for a query with no template.
+ */
+function writtenBy(text: string): string[] {
+  const code = withoutComment(text);
+  const open = /CONSTRUCT\s*\{/i.exec(code);
+  if (open === null) return [];
+  const template = braced(code, open.index + open[0].length);
   const prefixes = code.match(/^\s*PREFIX\s.*$/gim) ?? [];
-  return `${prefixes.join("\n")}\n${code.slice(start, at - 1)}`;
+  const bound: string[] = [];
+  for (const block of code.matchAll(VALUES)) {
+    const variables = block[1]?.match(/\?\w+/g) ?? [];
+    const used = variables.map((one) =>
+      new RegExp(`\\${one}\\b`).test(template),
+    );
+    const body = braced(code, block.index + block[0].length);
+    const rows =
+      variables.length === 1
+        ? [body]
+        : (body.match(/\([^()]*\)/g) ?? []).map((row) => row.slice(1, -1));
+    for (const row of rows)
+      (row.match(VALUE) ?? []).forEach((value, at) => {
+        if (used[at] === true) bound.push(value);
+      });
+  }
+  const written = namedInQuery(
+    `${prefixes.join("\n")}\n${template}\n${bound.join(" ")}`,
+  );
+  const namespaces = new Set(
+    prefixes.flatMap((line) => /<([^>]*)>/.exec(line)?.[1] ?? []),
+  );
+  return [...written].filter((iri) => !namespaces.has(iri));
 }
 
 /** The rows of the build's table: each step in the order the build runs it, its section, the terms its template writes by label, and its page. */
 function buildRows(
   queries: readonly Query[],
   sections: readonly PipelineSection[],
-  facts: { terms: ReadonlySet<string>; label: (iri: string) => string },
+  facts: { label: (iri: string) => string },
 ): Content[][] {
   const steps = queries.filter(({ group }) => BUILD_STEPS.has(group));
   const byPath = new Map(steps.map((query) => [query.path, query]));
@@ -542,10 +577,7 @@ function buildRows(
   return ordered.map(([section, query], at) => [
     String(at + 1),
     section,
-    [...namedInQuery(templateOf(query.text))]
-      .filter((iri) => facts.terms.has(iri))
-      .map(facts.label)
-      .join("; "),
+    writtenBy(query.text).map(facts.label).join("; "),
     markup`<a href="${query.page.slice(QUERIES_FOLDER.length)}">${query.name}</a>`,
   ]);
 }
@@ -699,7 +731,6 @@ export async function queryPages({
   const { terms, properties, naming, appliesTo, label } =
     await queryFacts(vocabulary);
   const build = buildRows(queries, await pipelineSections(vocabulary), {
-    terms,
     label,
   });
   const rows = rowsOf(example);
