@@ -201,7 +201,9 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
       for (const act of [imported, run]) {
         const row = actRows().find((one) => one.act === act);
         assert.ok(row, `${act} is in History`);
-        const [own = "", expansion = ""] = row.markup.split("</tr>");
+        const [own = "", expansion = ""] = row.markup.split(
+          /(?=<tr class="expansion")/,
+        );
         const cells = own.split("<td").slice(1);
         assert.equal(cells.length, columns, "the act's own cells");
         assert.ok(
@@ -214,7 +216,11 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
             `<tr class="expansion"[^>]*>\\s*<td colspan="${columns}"[^>]*>\\s*<details class="expand">`,
           ),
         );
-        assert.equal(expansion.split("<td").length, 2, "one cell");
+        assert.equal(
+          expansion.slice(0, expansion.indexOf("<details")).split("<td").length,
+          2,
+          "one cell before what it opens",
+        );
         assert.match(expansion, /<table class="(brought|judged)">/);
         assert.match(expansion, /class="query-path"/);
       }
