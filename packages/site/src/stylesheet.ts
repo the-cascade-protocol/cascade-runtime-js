@@ -174,7 +174,9 @@ table.history time { white-space: nowrap; }
 details.expand > summary { font-size: .9rem; }
 details.expand table { font-size: .9rem; margin: .5rem 0; }
 table.history tr.expansion td { padding-top: 0; }
+table.history tr.expansion details.expand { position: sticky; left: 0; box-sizing: border-box; width: min(calc(100vw - 3rem), 66rem); }
 @media (max-width: 40rem) {
+  table.history tr.expansion details.expand { position: static; width: auto; }
   .layout { grid-template-columns: minmax(0, 1fr); }
   .layout dd { margin-bottom: .5rem; }
   thead { display: none; }
