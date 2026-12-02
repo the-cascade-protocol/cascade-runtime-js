@@ -929,6 +929,37 @@ describe("What a page of the pod says first · Site.files()", () => {
       );
     });
 
+    it("names one withdrawal on the page of each record it invalidates, when one activity invalidates two", async () => {
+      const pod = await fixturePod(
+        "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer",
+      );
+      await pod.write(
+        "fixture/one-withdrawal-of-two.ttl",
+        new TextEncoder().encode(
+          [
+            "@prefix : <urn:x:> .",
+            "@prefix prov: <http://www.w3.org/ns/prov#> .",
+            "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .",
+            ':both a prov:Activity ; prov:invalidated :peanut, :biopsy ; prov:wasAssociatedWith :subject ; prov:startedAtTime "2026-03-10T09:00:00Z"^^xsd:dateTime .',
+            "",
+          ].join("\n"),
+        ),
+      );
+      const built = await siteOf(pod, "one-withdrawal-of-two");
+      for (const [kind, name] of [
+        [
+          "record",
+          "Allergy · Peanut · Fernhill Clinic · received 2026-01-01",
+        ],
+        ["entry", "Procedure entry · Biopsy"],
+      ])
+        assert.match(
+          pageNamed(built, kind, name).opens,
+          /The person this pod is about withdrew it on 10 March 2026\./,
+          name,
+        );
+    });
+
     it("says nothing of what a record is made of when the pod holds no row about it", () => {
       const { pages } = fixture("a-model-proposed-judgment-reads-as-a-persons");
       const records = [...pages].filter(([path]) =>
