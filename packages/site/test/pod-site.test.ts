@@ -711,3 +711,210 @@ describe("Text, times and codes as a page shows them · markup, shown(), code(),
     });
   });
 });
+
+const ALEX = "conformance/alex-rivera/alex-rivera.feature";
+const STORAGE = "http://www.w3.org/ns/pim/space#storage";
+const KINDS_WITH_PAGES = ["entries/", "records/", "judgments/", "profiles/"];
+
+/** A site built over the pod, under the vocabulary's lens, and its pages. */
+async function siteOf(
+  pod: MemoryFiles,
+  name: string,
+  kit?: string,
+): Promise<{ site: Site; pages: Map<string, Page> }> {
+  const built = await Site.build({
+    ...options,
+    pod,
+    name,
+    ask: `npm run ask -- ${name}`,
+    ...(kit === undefined ? {} : { kit }),
+  });
+  return { site: built, pages: readPages(await built.files()) };
+}
+
+/**
+ * A pod of one of the vocabulary's fixtures: its Turtle files but its manifest, an owner's profile naming the pod, and
+ * an empty preferences file.
+ */
+async function fixturePod(name: string): Promise<MemoryFiles> {
+  const pod = new MemoryFiles("https://pod.example/");
+  const folder = `tests/fixtures/${name}`;
+  await pod.write(
+    vocabulary.layout.card,
+    new TextEncoder().encode(`<#me> <${STORAGE}> <https://pod.example/> .\n`),
+  );
+  await pod.write(vocabulary.layout.preferences, new Uint8Array());
+  for (const path of await vocabulary.files.list(folder))
+    if (path.endsWith(".ttl") && !path.endsWith("/manifest.ttl")) {
+      const bytes = await vocabulary.files.read(path);
+      assert.ok(bytes, path);
+      await pod.write(`fixture/${path.slice(folder.length + 1)}`, bytes);
+    }
+  return pod;
+}
+
+/** The page of the thing of the kind the site names so. */
+function pageNamed(
+  built: { site: Site; pages: Map<string, Page> },
+  kind: string,
+  name: string,
+): Page {
+  const thing = built.site.things
+    .get(kind)
+    ?.find((one) => built.site.name(one) === name);
+  assert.ok(thing, `no ${kind} is named ${name}`);
+  const found = built.pages.get(built.site.page(thing) ?? "");
+  assert.ok(found, `${name} has no page`);
+  return found;
+}
+
+/** The sentences of a feature file, each of five words or more, its keywords and its tables left out. */
+function sentencesOf(feature: string): string[] {
+  return feature
+    .split("\n")
+    .map((line) =>
+      line
+        .trim()
+        .replace(
+          /^(?:Feature|Background|Rule|Example|Scenario|Given|When|Then|And|But)\b:?\s*/,
+          "",
+        ),
+    )
+    .filter((line) => line !== "" && !line.startsWith("|"))
+    .flatMap((line) => line.split(/(?<=[.:;])\s+/))
+    .map((sentence) => sentence.replace(/\s+/g, " ").trim())
+    .filter((sentence) => sentence.split(" ").length >= 5);
+}
+
+/**
+ * The page of an entry, a record, a judgment or a patient profile says what it is and who said it before any table: a
+ * sentence written from the page's own rows, then its tables folded under what it says, who said it, its versions and
+ * what was said about it. It is written from the pod alone, so a kit's story never appears on it. Alex Rivera's pod has
+ * a hospital's records, joined, and her own entry; a pod of one of the vocabulary's fixtures has a parent's entry, a
+ * model's claim that people agreed to or declined, and a withdrawn claim.
+ */
+describe("What a page of the pod says first · Site.files()", () => {
+  let alex: { site: Site; pages: Map<string, Page> };
+  const fixtures = new Map<string, { site: Site; pages: Map<string, Page> }>();
+  const fixture = (name: string) => {
+    const found = fixtures.get(name);
+    assert.ok(found, name);
+    return found;
+  };
+
+  before(async () => {
+    const pod = new MemoryFiles("https://pod.example/");
+    await featurePod(vocabulary, ALEX, pod, {});
+    alex = await siteOf(pod, "alex-rivera", "alex-rivera");
+    for (const name of [
+      "two-parents-each-enter-a-medicine",
+      "a-models-claim-a-parent-agreed-to",
+      "a-withdrawn-statement-reads-back-with-who-withdrew-it",
+    ])
+      fixtures.set(name, await siteOf(await fixturePod(name), name));
+  });
+
+  describe("given Alex Rivera's pod", () => {
+    it("opens an entry's page with a sentence naming, from its rows, who said each of its records and who wrote it down", () => {
+      const entries = alex.site.things.get("entry") ?? [];
+      assert.ok(entries.length > 0);
+      for (const entry of entries) {
+        const opens = (
+          alex.pages.get(alex.site.page(entry) ?? "")?.opens ?? ""
+        ).toLowerCase();
+        assert.ok(opens !== "", `${alex.site.name(entry)} opens with nothing`);
+        for (const row of alex.site
+          .question("entry/Where it came from")
+          .of("entry", entry).rows) {
+          const who = row.get("asserterName") ?? row.get("hospital");
+          if (who !== undefined)
+            assert.ok(
+              opens.includes(who.value.toLowerCase()),
+              `${alex.site.name(entry)}: ${opens} names no ${who.value}`,
+            );
+          const recorder = row.get("recorderName");
+          if (recorder !== undefined)
+            assert.ok(
+              opens.includes(`${recorder.value.toLowerCase()} wrote`),
+              `${alex.site.name(entry)}: ${opens} names no ${recorder.value} as writing it down`,
+            );
+        }
+      }
+      assert.match(
+        pageNamed(alex, "entry", "Allergy entry · Peanuts").opens,
+        /^The patient said it on 1 September 2026, and the patient wrote it down\./,
+      );
+    });
+
+    it("shows no sentence of the kit's feature on the page of any entry, record, judgment or profile", async () => {
+      const sentences = sentencesOf(
+        new TextDecoder().decode(await vocabulary.files.read(ALEX)),
+      );
+      assert.ok(sentences.length > 20);
+      const shown = [...alex.pages].filter(([path]) =>
+        KINDS_WITH_PAGES.some((folder) => path.startsWith(folder)),
+      );
+      assert.ok(shown.length > 0);
+      for (const [path, { said }] of shown)
+        for (const sentence of sentences)
+          assert.ok(!said.includes(sentence), `${path} says ${sentence}`);
+    });
+
+    it("folds an entry's tables under what it says, who said it, its versions and what was said about it, then where it is in the pod", () => {
+      const { groups } = pageNamed(alex, "entry", "Allergy entry · Penicillin");
+      assert.deepEqual(
+        groups.map(({ said }) => said.replace(/ \d+ tables?$/, "")),
+        [
+          "What it says",
+          "Who said it",
+          "Versions",
+          "What was said about it",
+          "Where it is in the pod",
+        ],
+      );
+      assert.deepEqual(
+        groups.map(({ open }) => open),
+        [true, true, true, true, false],
+      );
+    });
+  });
+
+  describe("given a pod of one of the vocabulary's fixtures", () => {
+    it("names a parent who entered a medicine as the one who said it and the one who wrote it down", () => {
+      assert.match(
+        pageNamed(
+          fixture("two-parents-each-enter-a-medicine"),
+          "entry",
+          "Medication entry · Ibuprofen",
+        ).opens,
+        /^Sally said it on 2 January 2026, and Sally wrote it down\./,
+      );
+    });
+
+    it("names a model with its version, and each person who agreed to its claim or declined it", () => {
+      const pod = fixture("a-models-claim-a-parent-agreed-to");
+      const apnea = pageNamed(pod, "entry", "Condition entry · Sleep apnea");
+      assert.match(
+        apnea.opens,
+        /^Example assistant model \(version 2026-11\) said it on 4 January 2026, and Example assistant model wrote it down\./,
+      );
+      assert.match(apnea.opens, /Sally agreed/);
+      assert.match(apnea.opens, /the patient agreed/);
+      assert.match(
+        pageNamed(pod, "entry", "Condition entry · Anemia").opens,
+        /Sally declined/,
+      );
+    });
+
+    it("names who withdrew a claim and when", () => {
+      assert.match(
+        pageNamed(
+          fixture("a-withdrawn-statement-reads-back-with-who-withdrew-it"),
+          "entry",
+          "Condition entry · Cough",
+        ).opens,
+        /Sally withdrew it on 6 January 2026\./,
+      );
+    });
+  });
+});

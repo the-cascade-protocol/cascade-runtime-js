@@ -30,6 +30,8 @@ export interface Block {
 
 export interface Page {
   readonly h1: string;
+  /** The words of the paragraph the page opens with, its lede, or "" where it has none. */
+  readonly opens: string;
   /** The page's text, its tags left out. */
   readonly said: string;
   /** The text of each preformatted block, as it is. */
@@ -169,6 +171,9 @@ export function readPage(whole: string, page?: string): Page {
     .replace(/<footer class="sx-footer">[\s\S]*?<\/footer>\s*/, "");
   return {
     h1: first(/<h1(?:\s[^>]*)?>([\s\S]*?)<\/h1>/, markup),
+    opens: said(
+      /<p class="lede">([\s\S]*?)<\/p>/.exec(markup)?.[1] ?? "",
+    ).trim(),
     said: said(markup),
     code: all(/<pre[^>]*><code[^>]*>([\s\S]*?)<\/code><\/pre>/g, markup),
     hrefs: links(markup, page),
