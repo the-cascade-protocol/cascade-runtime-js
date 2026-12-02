@@ -21,7 +21,7 @@ import {
 import { explorerData, rowAt } from "../src/explorer.js";
 import { aboutOf, answered } from "../src/import-page.js";
 import { navOf } from "../src/pages.js";
-import { said } from "../src/pod-front.js";
+import { when } from "../src/terms.js";
 import { escape, PLAIN } from "../src/html.js";
 import { Site } from "../src/site.js";
 import { controlsBelowRows } from "./page.js";
@@ -410,7 +410,7 @@ describe("An import page and the story page · Site.files()", () => {
         for (const about of aboutsOf(act)) {
           for (const row of rowsOf("judgment/Who judged what")) {
             if (valueOf(row, "retracts") !== valueOf(about, "about")) continue;
-            const when = rowsOf(HISTORY).find(
+            const withdrawal = rowsOf(HISTORY).find(
               (one) => valueOf(one, "act") === valueOf(row, "judgment"),
             );
             if (!next.includes(escape(valueOf(about, "aboutLabel") ?? "?")))
@@ -418,7 +418,9 @@ describe("An import page and the story page · Site.files()", () => {
             seen += 1;
             assert.ok(next.includes("withdrawn by"), act);
             assert.ok(
-              next.includes(escape(said(valueOf(when as Row, "started")))),
+              next.includes(
+                escape(when(valueOf(withdrawal as Row, "started"))),
+              ),
               act,
             );
           }

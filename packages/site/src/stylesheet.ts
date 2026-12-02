@@ -65,7 +65,7 @@ h2 { font: 500 1.4rem/1.2 var(--serif); margin: 0 0 .25rem; }
 h2.part { font-size: 1.75rem; margin: 2.5rem 0 .5rem; }
 h3 { font: 600 1.05rem/1.3 var(--sans); margin: 1.5rem 0 .25rem; }
 code, pre { font: .86em/1.45 var(--mono); }
-p code, dd code, dt code, td code { overflow-wrap: anywhere; }
+p code, dd code, dt code { overflow-wrap: anywhere; }
 .kind { color: var(--muted); margin: 0; text-transform: uppercase; letter-spacing: .04em; font-size: .8rem; }
 .iri { color: var(--muted); margin: 0 0 1rem; }
 .layout { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem 1rem; }
@@ -116,12 +116,23 @@ pre.command { background: var(--paper); padding: .75rem; border-radius: 4px; max
               overflow-wrap: anywhere; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; vertical-align: top; padding: .3rem .6rem; border-bottom: 1px solid var(--rule-soft);
-         overflow-wrap: anywhere; }
+         overflow-wrap: normal; }
+td a, td code, td :not(pre) > code { overflow-wrap: normal; }
+tr[hidden] { display: none; }
 th { background: var(--paper); font: 600 .85rem/1.4 var(--mono); white-space: nowrap; }
 table.results th { white-space: normal; }
-.shape td:first-child { min-width: 14rem; overflow-wrap: break-word; }
+.shape td:first-child { min-width: 14rem; }
 table.rows { width: max-content; min-width: 100%; }
-table.rows th, table.rows td { min-width: 6rem; max-width: 28rem; overflow-wrap: break-word; }
+table.rows th, table.rows td { min-width: 6rem; max-width: 28rem; }
+.page-head { margin: 0 0 1.5rem; }
+.page-head .lede { margin: .25rem 0 .75rem; }
+.page-head .links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin: 0; font-size: .9rem; color: var(--muted); }
+.page-head .links code { font-size: .9rem; overflow-wrap: normal; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .75rem 0 .5rem; font-size: .85rem; color: var(--muted); }
+.chips[hidden] { display: none; }
+button.chip { font: inherit; border: 1px solid var(--rule); border-radius: 999px; padding: .15rem .75rem; background: none; color: var(--ink);
+              cursor: pointer; min-height: 2rem; }
+button.chip[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
 #find-your-way ul { margin: 0; padding-left: 1.1rem; }
 #find-your-way th[scope="row"], #repository-list th[scope="row"], #v1-repository-list th[scope="row"] { white-space: normal; font: 600 .95rem/1.4 var(--sans); width: 14rem; }
 td code { color: var(--muted); font-size: .8rem; }

@@ -4,15 +4,23 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { MemoryFiles, OxigraphStore } from "@cascade-runtime/runtime";
+import {
+  literal,
+  MemoryFiles,
+  OxigraphStore,
+  type Term,
+  XSD,
+} from "@cascade-runtime/runtime";
 import {
   featurePod,
   findRoot,
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
 import { chromium, type Browser, type Page } from "playwright";
+import { Answer } from "../src/answer.js";
 import { PLAIN } from "../src/html.js";
 import { type Served, servePages } from "../src/node/serve.js";
+import { countChips, layout, question } from "../src/pages.js";
 import { Site } from "../src/site.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
@@ -60,6 +68,32 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       mkdirSync(dirname(join(folder, path)), { recursive: true });
       writeFileSync(join(folder, path), bytes);
     }
+    const kinds = ["a", "a", "a", "b", "b", "b"];
+    const flags = ["x", "y", "x", "x", "y", "y"];
+    const history = site.question("pod/What happened, in order");
+    const made = new Answer(
+      history.query,
+      history.lens,
+      ["kind", "flag"],
+      kinds.map(
+        (kind, at) =>
+          new Map<string, Term>([
+            ["kind", literal(kind, `${XSD}string`)],
+            ["flag", literal(flags[at] ?? "", `${XSD}string`)],
+          ]),
+      ),
+    );
+    writeFileSync(
+      join(folder, "chips.html"),
+      layout(
+        site,
+        "Chips",
+        question(site, made, false, false, [
+          countChips(made, "kind", "Kind"),
+          countChips(made, "flag", "Flag"),
+        ]),
+      ).text,
+    );
     served = await servePages(folder);
     browser = await chromium.launch();
     tab = await browser.newPage({ viewport: WINDOW });
@@ -103,6 +137,34 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       });
       await tab.click('details.query-control button.tab[data-tab="sql"]');
       assert.deepEqual(await tabs(), { shown: ["sql"], pressed: ["sql"] });
+      assert.deepEqual(errors, []);
+    });
+  });
+
+  describe("when a count chip of a question's table is pressed", () => {
+    const visible = () => tab.locator("tbody tr:visible").count();
+    const press = (group: string, text: string) =>
+      tab.click(
+        `.chips[aria-label="${group}"] button.chip:has-text("${text}")`,
+      );
+
+    it("shows only the rows that hold its value, and every row once it is pressed again", async () => {
+      await opened("chips.html");
+      assert.equal(await visible(), 6);
+      await press("Kind", "a ");
+      assert.equal(await visible(), 3);
+      await press("Kind", "a ");
+      assert.equal(await visible(), 6);
+      assert.deepEqual(errors, []);
+    });
+
+    it("shows only the rows that every group with a pressed chip lets through", async () => {
+      await opened("chips.html");
+      await press("Kind", "a ");
+      await press("Flag", "x ");
+      assert.equal(await visible(), 2);
+      await press("Kind", "b ");
+      assert.equal(await visible(), 3);
       assert.deepEqual(errors, []);
     });
   });

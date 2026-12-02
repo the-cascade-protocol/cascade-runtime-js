@@ -4,9 +4,9 @@ import type { StoryStep } from "./explorer.js";
 import { type Content, type Html, markup } from "./html.js";
 import { actsOf } from "./import-page.js";
 import { layout, queryControl } from "./pages.js";
-import { type ActRow, channelClass, plural, said } from "./pod-front.js";
+import { type ActRow, channelClass, plural } from "./pod-front.js";
 import type { Site } from "./site.js";
-import { FILED, HISTORY } from "./terms.js";
+import { FILED, HISTORY, when } from "./terms.js";
 
 const val = (row: Row, column: string): string | undefined =>
   row.get(column)?.value;
@@ -99,7 +99,7 @@ export function storyPage(site: Site, steps: readonly StoryStep[]): Html {
     if (together === undefined)
       for (const one of own) shown.set(one.act.value, one.act);
     return markup`<tr data-step="${step.name}">
-<td data-label="Date"><time datetime="${step.when}">${said(step.when)}</time></td>
+<td data-label="Date"><time datetime="${step.when}">${when(step.when)}</time></td>
 <td data-label="From the story"><span class="sid">${step.name}</span> ${step.sentence}</td>
 <td data-label="Left in the pod">${together === undefined ? left(site, step, own) : markup`<em>Its acts are listed with ${together}, which shares its time.</em>`}</td>
 </tr>

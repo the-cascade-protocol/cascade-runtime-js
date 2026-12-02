@@ -4,7 +4,7 @@ import { tabScript } from "./fold-script.js";
 import { type Content, Html, markup, shell } from "./html.js";
 import { navOf, none, queryControl, question } from "./pages.js";
 import type { Site } from "./site.js";
-import { FILED, HISTORY, IMPORTED, PEOPLE, prefixed } from "./terms.js";
+import { FILED, HISTORY, IMPORTED, PEOPLE, prefixed, when } from "./terms.js";
 
 /** One act of the History table, its row and the names it was said and written down by, each once. */
 export interface ActRow {
@@ -71,33 +71,6 @@ export function historyOf(
     else shown.push(one);
   }
   return { shown, folded };
-}
-
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-
-/** A time as the page says it, in UTC to the minute; a value that is no time as it was written. */
-export function said(started: string | undefined): string {
-  const at = new Date(started ?? "");
-  if (
-    Number.isNaN(at.getTime()) ||
-    !/T\d\d:\d\d.*(?:Z|[+-]\d\d(?::?\d\d)?)$/i.test(started ?? "")
-  )
-    return started ?? "";
-  const two = (number: number): string => String(number).padStart(2, "0");
-  return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`;
 }
 
 /**
@@ -341,7 +314,7 @@ function history(site: Site): Html {
     const cause = val(one.row, "cause");
     const own = records(one);
     return markup`<tr class="${how === "top" ? "act" : `act ${how}`}" data-act="${one.act.value}"${how === "sub" && cause !== undefined && markup` data-cause="${cause}"`}>
-<td data-label="Date">${how === "sub" && "↳ "}<time datetime="${started}">${said(started)}</time></td>
+<td data-label="Date">${how === "sub" && "↳ "}<time datetime="${started}">${when(started)}</time></td>
 <td data-label="Channel"><span class="ch ${channelClass(channel)}">${channel}</span></td>
 <td data-label="What happened">${linkImport(one, what(one))}</td>
 <td data-label="Said by">${one.saidBy.join(", ")}</td>
