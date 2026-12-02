@@ -24,20 +24,19 @@ const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const CLASSES: Readonly<Record<string, readonly string[]>> = {
   entry: [`${CASCADE}View`],
   record: [`${CASCADE}Record`],
-  judgment: [`${CASCADE}Judgment`, "http://www.w3.org/ns/oa#Annotation"],
+  judgment: [`${CASCADE}Judgment`],
   profile: [`${CASCADE}PatientProfile`],
 };
 
-/** The columns of a record's revisions that the table of where the record came from, on the same page, already shows. Arrived stays: it is the order. */
+/** The class of a note, which is an annotation and no verdict. */
+const NOTE_CLASSES: readonly string[] = ["http://www.w3.org/ns/oa#Annotation"];
+
+/**
+ * The columns of a record's revisions that the import page one click away shows. Import, said by, written down by and
+ * arrived stay: an older revision's own source differs from the current one's.
+ */
 const REPEATED: Shape = {
-  without: [
-    "import",
-    "document",
-    "retrieved",
-    "hospital",
-    "saidBy",
-    "writtenDownBy",
-  ],
+  without: ["document", "retrieved", "hospital"],
 };
 
 const shapeOf = (answer: Answer): Shape =>
@@ -165,7 +164,10 @@ export function thingPage(site: Site, kind: string, thing: Term): Html {
         (named === undefined || !answer.query.path.endsWith(`${COUNTS}.rq`)),
     );
   const name = site.name(thing);
-  const classes = CLASSES[kind] ?? [];
+  const classes =
+    kind === "judgment" && named !== undefined
+      ? NOTE_CLASSES
+      : (CLASSES[kind] ?? []);
   return layout(
     site,
     name,

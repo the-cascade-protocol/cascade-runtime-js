@@ -933,14 +933,10 @@ describe("What a page of the pod says first · Site.files()", () => {
 
     it("names the class of an entry, record, judgment or profile after its IRI, with its Definition and its Turtle on GitHub, above the first table", () => {
       const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-      const OA = "http://www.w3.org/ns/oa#";
       const classes: Record<string, [string, string][]> = {
         entry: [[`${CASCADE}View`, "cascade:View"]],
         record: [[`${CASCADE}Record`, "cascade:Record"]],
-        judgment: [
-          [`${CASCADE}Judgment`, "cascade:Judgment"],
-          [`${OA}Annotation`, "oa:Annotation"],
-        ],
+        judgment: [[`${CASCADE}Judgment`, "cascade:Judgment"]],
         profile: [[`${CASCADE}PatientProfile`, "cascade:PatientProfile"]],
       };
       for (const [kind, named] of Object.entries(classes)) {
@@ -976,15 +972,32 @@ describe("What a page of the pod says first · Site.files()", () => {
       }
     });
 
+    it("names oa:Annotation alone on a note's page and cascade:Judgment alone on a verdict's", () => {
+      const built = [alex, ...fixtures.values()];
+      let notes = 0;
+      let verdicts = 0;
+      for (const { site, pages } of built)
+        for (const thing of site.things.get("judgment") ?? []) {
+          const page = pages.get(site.page(thing) ?? "");
+          assert.ok(page);
+          const head = page.said.slice(
+            0,
+            page.said.indexOf(page.blocks[0]?.title ?? ""),
+          );
+          const verdict = head.includes(`Judgment ${page.h1}`);
+          assert.equal(head.includes("cascade:Judgment"), verdict, page.h1);
+          assert.equal(head.includes("oa:Annotation"), !verdict, page.h1);
+          if (verdict) verdicts++;
+          else notes++;
+        }
+      assert.ok(notes > 0, "a pod has a note");
+      assert.ok(verdicts > 0, "a pod has a verdict");
+    });
+
     it("leaves out of Its revisions the columns that Where it came from shows above it, on an entry's page and a record's", () => {
-      const repeated = [
-        "import",
-        "document",
-        "retrieved",
-        "hospital",
-        "saidBy",
-        "writtenDownBy",
-      ];
+      const repeated = ["document", "retrieved", "hospital"];
+      const kept = ["import", "arrived"];
+      const shown = new Set<string>();
       let seen = 0;
       for (const kind of ["entry", "record"])
         for (const thing of alex.site.things.get(kind) ?? []) {
@@ -999,10 +1012,17 @@ describe("What a page of the pod says first · Site.files()", () => {
               !revisions.columns.includes(column),
               `${on.h1}: Its revisions repeats ${column}`,
             );
-          assert.ok(revisions.columns.includes("arrived"), on.h1);
+          for (const column of kept)
+            assert.ok(
+              revisions.columns.includes(column),
+              `${on.h1}: Its revisions lacks ${column}`,
+            );
+          for (const column of ["saidBy", "writtenDownBy"])
+            if (revisions.columns.includes(column)) shown.add(column);
           seen++;
         }
       assert.ok(seen > 10, "pages have revisions");
+      assert.deepEqual([...shown].sort(), ["saidBy", "writtenDownBy"]);
       assert.ok(
         blockOf(
           pageNamed(alex, "entry", "Allergy entry · Penicillin"),
