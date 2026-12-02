@@ -205,8 +205,19 @@ const group = (rows: readonly Row[], column: string): Map<string, Row[]> => {
   return grouped;
 };
 
+/** What an act opens: the words for its Records cell, and the details that fill a row of their own under the act. */
+interface Expansion {
+  count: string;
+  opens: Html;
+}
+
 /** An import's or session's records: each, how it arrived and the entry it is shown in. */
-function brought(site: Site, answer: Answer, act: Term, rows: Row[]): Html {
+function brought(
+  site: Site,
+  answer: Answer,
+  act: Term,
+  rows: Row[],
+): Expansion {
   const records = [
     ...new Map(
       rows.flatMap((row) => {
@@ -215,8 +226,9 @@ function brought(site: Site, answer: Answer, act: Term, rows: Row[]): Html {
       }),
     ).values(),
   ];
-  return markup`<details class="expand">
-<summary>${plural(records.length, "record")}</summary>
+  const count = plural(records.length, "record");
+  const opens = markup`<details class="expand">
+<summary>Show the ${count}</summary>
 <table class="brought">
 <thead><tr><th>Record</th><th>Arrived as</th><th>Shown in the entry</th></tr></thead>
 <tbody>
@@ -228,6 +240,7 @@ ${rows.map(
 )}</tbody>
 </table>
 ${queryControl(site, answer.of("import", act, records, "import"))}</details>`;
+  return { count, opens };
 }
 
 /** A matcher run's judgments: the records each joins, the justification it gives and the rule list version it is under. */
@@ -236,10 +249,11 @@ export function judged(
   answer: Answer,
   run: Term,
   rows: Row[],
-): Html {
+): Expansion {
   const judgments = group(rows, "judgment");
-  return markup`<details class="expand">
-<summary>${plural(judgments.size, "judgment")} filed</summary>
+  const count = `${plural(judgments.size, "judgment")} filed`;
+  const opens = markup`<details class="expand">
+<summary>Show the judgments</summary>
 <table class="judged">
 <thead><tr><th>Judgment</th><th>Records</th><th>Justification</th><th>Rule list version</th></tr></thead>
 <tbody>
@@ -266,6 +280,7 @@ ${[...judgments.values()].map((own) => {
 })}</tbody>
 </table>
 ${queryControl(site, answer.of("run", run))}</details>`;
+  return { count, opens };
 }
 
 function history(site: Site): Html {
@@ -294,7 +309,7 @@ function history(site: Site): Html {
       ? "A matcher run"
       : `The matcher took the records of ${cause}`;
   };
-  const records = (one: ActRow): Content => {
+  const records = (one: ActRow): Expansion | string => {
     const own = brings.get(one.act.value);
     if (own !== undefined) {
       shownControls.add(IMPORTED);
@@ -312,21 +327,34 @@ function history(site: Site): Html {
     const page = brings.has(one.act.value) ? site.page(one.act) : undefined;
     return page === undefined ? said : markup`<a href="${page}">${said}</a>`;
   };
+  const headings = [
+    "Date",
+    "Channel",
+    "What happened",
+    "Said by",
+    "Written down by",
+    "Records",
+  ];
   const row = (one: ActRow, how: "top" | "sub" | "folded"): Html => {
     const channel = val(one.row, "channel") ?? "";
     const started = val(one.row, "started");
     const cause = val(one.row, "cause");
+    const own = records(one);
     return markup`<tr class="${how === "top" ? "act" : `act ${how}`}" data-act="${one.act.value}"${how === "sub" && cause !== undefined && markup` data-cause="${cause}"`}>
 <td data-label="Date">${how === "sub" && "↳ "}<time datetime="${started}">${said(started)}</time></td>
 <td data-label="Channel"><span class="ch ${channelClass(channel)}">${channel}</span></td>
 <td data-label="What happened">${linkImport(one, what(one))}</td>
 <td data-label="Said by">${one.saidBy.join(", ")}</td>
 <td data-label="Written down by">${one.writtenDownBy.join(", ")}</td>
-<td data-label="Records">${records(one)}</td>
+<td data-label="Records">${typeof own === "string" ? own : own.count}</td>
 </tr>
-`;
+${
+  typeof own !== "string" &&
+  markup`<tr class="expansion" data-of="${one.act.value}"><td colspan="${headings.length}">${own.opens}</td></tr>
+`
+}`;
   };
-  const head = markup`<thead><tr><th>Date</th><th>Channel</th><th>What happened</th><th>Said by</th><th>Written down by</th><th>Records</th></tr></thead>`;
+  const head = markup`<thead><tr>${headings.map((heading) => markup`<th>${heading}</th>`)}</tr></thead>`;
   const table =
     answer.rows.length === 0
       ? none(site, answer, false)

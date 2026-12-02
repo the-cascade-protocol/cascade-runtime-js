@@ -229,7 +229,7 @@ function runsOf(site: Site, act: Term, count: number): Item[] {
       at: instant(started),
       html: markup`<div class="next" data-act="${run.act.value}">
 <p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}<span class="ch match">Matcher</span> A matcher run, informed by this import, took its ${plural(count, "record")}${judgments.length === 0 ? " and filed no judgment" : ""}.</p>
-${judgments.length > 0 && judged(site, filed, run.act, judgments)}</div>
+${judgments.length > 0 && judged(site, filed, run.act, judgments).opens}</div>
 `,
     };
   });
