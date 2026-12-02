@@ -104,7 +104,11 @@ export function said(started: string | undefined): string {
  * A thing as the page names it: its label, linked to its page or file where it has one. Never a blank node's identifier: a
  * thing with no name and no IRI is "unnamed".
  */
-function named(site: Site, thing: Term | undefined, label?: string): Content {
+export function named(
+  site: Site,
+  thing: Term | undefined,
+  label?: string,
+): Content {
   if (thing === undefined) return label;
   if (thing.termType === "Literal") return thing.value;
   if (thing.termType === "BlankNode") return label ?? "(unnamed)";
@@ -118,11 +122,14 @@ function named(site: Site, thing: Term | undefined, label?: string): Content {
   return href === undefined ? text : markup`<a href="${href}">${text}</a>`;
 }
 
-const plural = (count: number, noun: string): string =>
-  `${count} ${noun}${count === 1 ? "" : "s"}`;
+export const plural = (
+  count: number,
+  noun: string,
+  many = `${noun}s`,
+): string => `${count} ${count === 1 ? noun : many}`;
 
 /** The channel's colour class. */
-function channelClass(channel: string): string {
+export function channelClass(channel: string): string {
   if (channel === MATCHER) return "match";
   if (channel === "Model proposal") return "model";
   if (channel === "Entered in an app") return "app";
@@ -237,7 +244,12 @@ ${queryControl(site, answer.of("import", act, records, "import"))}</details>`;
 }
 
 /** A matcher run's judgments: the records each joins, the justification it gives and the rule list version it is under. */
-function judged(site: Site, answer: Answer, run: Term, rows: Row[]): Expansion {
+export function judged(
+  site: Site,
+  answer: Answer,
+  run: Term,
+  rows: Row[],
+): Expansion {
   const judgments = group(rows, "judgment");
   const count = `${plural(judgments.size, "judgment")} filed`;
   const opens = markup`<details class="expand">
@@ -311,6 +323,10 @@ function history(site: Site): Html {
     const count = Number(val(one.row, "records") ?? 0);
     return count === 0 ? "" : plural(count, "record");
   };
+  const linkImport = (one: ActRow, said: Content): Content => {
+    const page = brings.has(one.act.value) ? site.page(one.act) : undefined;
+    return page === undefined ? said : markup`<a href="${page}">${said}</a>`;
+  };
   const headings = [
     "Date",
     "Channel",
@@ -327,7 +343,7 @@ function history(site: Site): Html {
     return markup`<tr class="${how === "top" ? "act" : `act ${how}`}" data-act="${one.act.value}"${how === "sub" && cause !== undefined && markup` data-cause="${cause}"`}>
 <td data-label="Date">${how === "sub" && "↳ "}<time datetime="${started}">${said(started)}</time></td>
 <td data-label="Channel"><span class="ch ${channelClass(channel)}">${channel}</span></td>
-<td data-label="What happened">${what(one)}</td>
+<td data-label="What happened">${linkImport(one, what(one))}</td>
 <td data-label="Said by">${one.saidBy.join(", ")}</td>
 <td data-label="Written down by">${one.writtenDownBy.join(", ")}</td>
 <td data-label="Records">${typeof own === "string" ? own : own.count}</td>

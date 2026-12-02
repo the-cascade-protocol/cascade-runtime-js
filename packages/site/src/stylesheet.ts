@@ -171,6 +171,16 @@ table.history td:nth-child(3) { min-width: 14rem; }
 table.history tr.sub td { background: #fcfcfd; }
 table.history tr.sub td:first-child { padding-left: 1.5rem; }
 table.history time { white-space: nowrap; }
+table.story { min-width: 46rem; }
+table.story td:first-child { white-space: nowrap; }
+th.story-label { color: var(--link); text-transform: uppercase; letter-spacing: .04em; font-size: .8rem; }
+.sid { font: .8rem var(--mono); color: var(--muted); }
+ul.left { margin: 0; padding-left: 1rem; }
+ul.left li { margin: .15rem 0; }
+.next { margin: .5rem 0; }
+.next p { margin: 0; }
+table.brought td:nth-child(2) { white-space: nowrap; }
+table.brought, table.answered { font-size: .95rem; }
 details.expand > summary { font-size: .9rem; }
 details.expand table { font-size: .9rem; margin: .5rem 0; }
 table.history tr.expansion td { padding-top: 0; }
@@ -187,7 +197,7 @@ table.history tr.expansion details.expand { position: sticky; left: 0; box-sizin
   td { border: 0; padding: .1rem 0; }
   #find-your-way th[scope="row"], #repository-list th[scope="row"], #v1-repository-list th[scope="row"] { display: block; width: auto; background: none; padding-left: 0; border: 0; }
   td:empty { display: none; }
-  table.people, table.history { min-width: 0; }
+  table.people, table.history, table.story { min-width: 0; }
   table.people td, table.history td { min-width: 0 !important; }
   table.people tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; }
   table.people td:nth-child(-n+2) { grid-column: 1 / -1; }
