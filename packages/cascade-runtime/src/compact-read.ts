@@ -13,7 +13,7 @@ import {
   PROVENANCE_QUESTION,
 } from "./pod-tools.js";
 
-const ABOUT = `Each view's rows are tab-separated, under a header row: one line per entry, newest first by its first date, undated last. A column no row of the view fills is left out; a row's empty cell is a field it lacks, or a text that says only what the row's earlier cells already say (a source's text restating its values). id is the entry's handle: its view's letter and the start of its entry's name. Cite it as the entry ({"entry": "<handle>"}); give handles to ${PROVENANCE_QUESTION} as entries for each one's records and documents. from names the sources the entry's records came from, as sources lists them; a value given per source starts with the sources that gave it ("S1,S3 active"); "in <handle>" names another entry a record is merged into. A source with no document says in its document column who asserted the record and who recorded it. A report's results are the handles of their entries. Codes are system:code beside their names. A line break in a text is written \\n. total is how many rows a view has, offset where this page's start, shown how many are here; when next is given the read goes on: ask again with it.`;
+const ABOUT = `Each view's rows are tab-separated, under a header row: one line per entry, newest first by its first date, undated last. A column no row of the view fills is left out; a row's empty cell is a field it lacks, or a text that says only what the row's earlier cells already say (a source's text restating its values). id is the entry's handle: its view's letter and the start of its entry's name. Cite it as the entry ({"entry": "<handle>"}); give handles to ${PROVENANCE_QUESTION} as entries for each one's records and documents. from names the sources the entry's records came from, as sources lists them; a value given per source starts with the sources that gave it ("S1,S3 active"); "in <handle>" names another entry a record is merged into. A source with no document says in its document column who asserted the record and who recorded it. withdrawn names, by source, each record its maker withdrew, who withdrew it and when; the entry's row stays. A report's results are the handles of their entries. Codes are system:code beside their names. A line break in a text is written \\n. total is how many rows a view has, offset where this page's start, shown how many are here; when next is given the read goes on: ask again with it.`;
 
 /** Where a `sources` line divides: before each part it names by its first words, whatever commas a name holds. */
 const SOURCE_PART =
@@ -43,6 +43,8 @@ const CODES: readonly (readonly [RegExp, string])[] = [
   [/https:\/\/ns\.cascadeprotocol\.org\/cascade#(\w+)/g, "$1"],
 ];
 const DATE = /^\d{4}-\d{2}/;
+/** A `withdrawn` part's record, whose comma the part's words follow. */
+const WITHDRAWN = /^(urn:\S+?), (?=withdrawn by )/;
 /** The sources a part of a cell starts with, when one or more of them said it. */
 const SAID_BY = /^S\d+(?:,S\d+)* /;
 /** An entry's handle within a cell, whose letters and digits are no words. */
@@ -272,7 +274,9 @@ class Rewriter {
   cell(parts: readonly string[], entry: string | undefined): string[] {
     const bySaid = new Map<string, string[]>();
     parts.forEach((part, at) => {
-      const [first = "", rest = ""] = part.split(/ (.*)/s);
+      const [first = "", rest = ""] = part
+        .replace(WITHDRAWN, "$1 ")
+        .split(/ (.*)/s);
       const handle = this.handles.get(first);
       const source = first.startsWith("urn:")
         ? this.sourceOf(first)

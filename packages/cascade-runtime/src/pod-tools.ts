@@ -622,7 +622,7 @@ export const TOOLS: readonly PodTool[] = (
         .map(([question, reason]) => `${question} (${reason})`)
         .join(
           ", ",
-        )}, and when each record arrived; ${PROVENANCE_QUESTION} with entries gives an entry's records and documents, and entry/What it shows with entries every field of an entry, each with its source, and for a dose or a reference bound the part it sits on, which a reply can cite by the field's name. A record the pod leaves out of every view (entered in error at its source, an allergy its source refutes, a record about no one known to be the person, or one a judgment sets aside) is in no question's answer.`,
+        )}, and when each record arrived; ${PROVENANCE_QUESTION} with entries gives an entry's records and documents, and entry/What it shows with entries every field of an entry, each with its source, and for a dose or a reference bound the part it sits on, which a reply can cite by the field's name. A record its maker withdrew stays in every list, and its row's withdrawn column says who withdrew it and when. A record the pod leaves out of every view (entered in error at its source, an allergy its source refutes, a record about no one known to be the person, or one a judgment sets aside) is in no question's answer.`,
       inputSchema: {
         type: "object",
         properties: {
