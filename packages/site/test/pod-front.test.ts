@@ -212,6 +212,43 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
       }
     });
 
+    it("opens an import's records and a matcher run's judgments in a row of their own, as wide as the table, not in the Records cell", () => {
+      const header =
+        /<table class="history">\s*<thead>([\s\S]*?)<\/thead>/.exec(
+          front,
+        )?.[1] ?? "";
+      const columns = header.match(/<th>/g)?.length ?? 0;
+      assert.ok(columns > 1, "a header");
+      const imported = valueOf(rowsOf(IMPORTED)[0] as Row, "import");
+      const run = valueOf(rowsOf(FILED)[0] as Row, "run");
+      for (const act of [imported, run]) {
+        const row = actRows().find((one) => one.act === act);
+        assert.ok(row, `${act} is in History`);
+        const [own = "", expansion = ""] = row.markup.split(
+          /(?=<tr class="expansion")/,
+        );
+        const cells = own.split("<td").slice(1);
+        assert.equal(cells.length, columns, "the act's own cells");
+        assert.ok(
+          !/<table|<details/.test(cells.at(-1) ?? ""),
+          "nothing opens inside the Records cell",
+        );
+        assert.match(
+          expansion,
+          new RegExp(
+            `<tr class="expansion"[^>]*>\\s*<td colspan="${columns}"[^>]*>\\s*<details class="expand">`,
+          ),
+        );
+        assert.equal(
+          expansion.slice(0, expansion.indexOf("<details")).split("<td").length,
+          2,
+          "one cell before what it opens",
+        );
+        assert.match(expansion, /<table class="(brought|judged)">/);
+        assert.match(expansion, /class="query-path"/);
+      }
+    });
+
     it("says, under an import's records, that the SQL gives the rows of these records from every import that brought them", () => {
       const act = valueOf(rowsOf(IMPORTED)[0] as Row, "import");
       const row = actRows().find((one) => one.act === act);
