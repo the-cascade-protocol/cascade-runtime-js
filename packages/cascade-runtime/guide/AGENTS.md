@@ -321,6 +321,9 @@ strings, split at that separator (the unit separator, U+001F, which no text a so
 your own has no list columns. Each question's columns, and how to read a list's items, are written at the top of its
 `.rq` file, under `components/cascade-vocabulary/<commit>/queries/questions/` in the installed package.
 
+A claim its maker withdrew stays in every list. Each `pod/My ...` question and `entry/What a person made or agreed to`
+have a `withdrawn` column saying who withdrew it and when, empty when no one did: filter on it, no second question.
+
 - `entry/What it shows`: each entry's fields and its members', each with the record it came from, the lead's first, and the parts of a dose, a reference bound or a time written short of the second, each value with the `Part` it sits on.
 - `entry/What needs review`: entries a person should look at, and why.
 - `entry/Where it came from`: each member's arrival, import and hospital, who asserted it and how they know it, and who recorded it.

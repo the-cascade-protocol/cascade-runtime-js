@@ -982,6 +982,22 @@ describe("Reading a whole pod in pages · ask tool", () => {
       }
     });
 
+    it("gives a withdrawn record by its source's short name, who withdrew it and when, in `withdrawn`", async () => {
+      const reads = conditionRead({
+        withdrawn: [`${record(1)}, withdrawn by Sally at 2025-09-01T10:00:00Z`],
+      });
+      try {
+        const line = await firstLine(reads, "pod/My condition history");
+        assert.equal(
+          line.withdrawn,
+          "S1 withdrawn by Sally at 2025-09-01T10:00:00Z",
+        );
+        assert.equal(line.from, "S1,S2");
+      } finally {
+        await reads.close();
+      }
+    });
+
     it("compares a text with the values its own source gave, not with the row's", async () => {
       const contradicting = conditionRead({
         status: "ruled out",
