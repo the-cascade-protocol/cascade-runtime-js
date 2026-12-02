@@ -111,13 +111,10 @@ describe("A page's head and count chips · pageHead(), countChips()", () => {
         site,
         made(
           ["status"],
-          [new Map([["status", iri(`${CASCADE}MedicationActive`)]])],
+          [new Map([["status", iri("http://xmlns.com/foaf/0.1/name")]])],
         ),
       ).text;
-      assert.match(
-        page,
-        /<a href="[^"]+"><code>cascade:MedicationActive<\/code><\/a>/,
-      );
+      assert.match(page, /<a href="[^"]+"><code>foaf:name<\/code><\/a>/);
     });
   });
 
