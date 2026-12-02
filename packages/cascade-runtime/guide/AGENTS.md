@@ -364,7 +364,7 @@ have a `withdrawn` column saying who withdrew it and when, empty when no one did
 - `pod/What everything is called`: every label.
 - `pod/What happened, in order`: every act that changed the pod, oldest first, with its channel, who said it, who wrote
   it down and how many records it touched; a matcher run names the act whose records it took
-  and is said by the runtime that ran it, as the Cascade matcher.
+  and is said by the Cascade matcher.
 - `pod/What was seen more than once`: entries with more than one record, by place.
 - `pod/Which arrivals has the matcher not taken`: each arrival no matcher run has taken. The pod matches each at its
   next open or write, so an app has no need to ask.
