@@ -19,7 +19,7 @@ import {
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
 import { explorerData, rowAt } from "../src/explorer.js";
-import { aboutOf, answered } from "../src/import-page.js";
+import { answered } from "../src/import-page.js";
 import { navOf } from "../src/pages.js";
 import { when } from "../src/terms.js";
 import { escape, PLAIN } from "../src/html.js";
@@ -30,10 +30,7 @@ const KIT = "alex-rivera";
 const FEATURE = `conformance/${KIT}/${KIT}.feature`;
 const HISTORY = "pod/What happened, in order";
 const IMPORTED = "pod/What each import brought in";
-const FILED = "pod/What each matcher run filed";
 const REVISIONS = "record/Its revisions, in the order they arrived";
-const NAMING = "profile/Which records name it";
-const WHOSE = "profile/Whose it is counted as";
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const text = (bytes: Uint8Array | undefined): string =>
   new TextDecoder().decode(bytes);
@@ -213,37 +210,6 @@ describe("An import page and the story page · Site.files()", () => {
       }
     });
 
-    it("says what happened next: the matcher run informed by the import and the judgments it filed", () => {
-      const next = section(page, "next");
-      const run = rowsOf(HISTORY).find(
-        (row) =>
-          valueOf(row, "cause") === act &&
-          valueOf(row, "channel") === "Matcher",
-      );
-      assert.ok(run, "a matcher run informed by the first import");
-      const runPage = valueOf(run, "act");
-      assert.ok(next.includes(`data-act="${runPage}"`), "the run is listed");
-      const filed = rowsOf(FILED).filter(
-        (row) => valueOf(row, "run") === runPage,
-      );
-      for (const row of filed)
-        assert.ok(
-          next.includes(escape(valueOf(row, "memberLabel") ?? "?")),
-          valueOf(row, "memberLabel"),
-        );
-    });
-
-    it("says what happened next: the About that says whose the profile is, with who said it", () => {
-      const next = section(page, "next");
-      const profiles = rowsOf("profile/Whose it is counted as");
-      const about = profiles.find((row) =>
-        valueOf(row, "aboutLabel")?.includes("2026-09-01"),
-      );
-      assert.ok(about, "the About of the first import's profile");
-      assert.ok(next.includes(escape(valueOf(about, "aboutLabel") ?? "?")));
-      assert.ok(next.includes(escape(valueOf(about, "hospital") ?? "?")));
-    });
-
     it("shows no blank node's identifier and none of the story's text", () => {
       assert.ok(page.length > 0, "a page");
       assert.ok(!/_:\w/.test(page.replace(/<pre>[\s\S]*?<\/pre>/g, "")));
@@ -266,37 +232,6 @@ describe("An import page and the story page · Site.files()", () => {
     const imports = (): string[] => [
       ...new Set(rowsOf(IMPORTED).map((row) => valueOf(row, "import") ?? "")),
     ];
-    const startOf = (act: string): number =>
-      Date.parse(
-        valueOf(
-          rowsOf(HISTORY).find((row) => valueOf(row, "act") === act) as Row,
-          "started",
-        ) ?? "",
-      );
-    const aboutsOf = (act: string): Row[] => {
-      const mine = new Set(
-        rowsOf(IMPORTED)
-          .filter((row) => valueOf(row, "import") === act)
-          .map((row) => valueOf(row, "record")),
-      );
-      const profiles = new Set(
-        rowsOf(NAMING)
-          .filter((row) => mine.has(valueOf(row, "record")))
-          .map((row) => valueOf(row, "profile")),
-      );
-      return rowsOf(WHOSE).filter((row) =>
-        profiles.has(valueOf(row, "profile")),
-      );
-    };
-    const aboutStarted = (about: Row): number =>
-      Date.parse(
-        valueOf(
-          rowsOf(HISTORY).find(
-            (row) => valueOf(row, "act") === valueOf(about, "about"),
-          ) as Row,
-          "started",
-        ) ?? "",
-      );
     const entrySession = (): string =>
       imports().find((act) => {
         const channel = valueOf(
@@ -347,74 +282,6 @@ describe("An import page and the story page · Site.files()", () => {
       assert.ok(withCaused > 0, "an import a matcher run was informed by");
     });
 
-    it("lists as what happened next only the Abouts started at or after the import, the earlier ones under Already said", () => {
-      let later = 0;
-      let earlier = 0;
-      for (const act of imports()) {
-        const page = at(pageOf(act));
-        const next = section(page, "next");
-        for (const about of aboutsOf(act)) {
-          const label = escape(valueOf(about, "aboutLabel") ?? "?");
-          if (aboutStarted(about) >= startOf(act)) {
-            later += 1;
-            assert.ok(next.includes(label), `${act} lists ${label} as next`);
-          } else {
-            earlier += 1;
-            assert.ok(!next.includes(label), `${act} lists ${label} as next`);
-            assert.ok(
-              section(page, "already").includes(label),
-              `${act} says ${label} was already said`,
-            );
-          }
-        }
-      }
-      assert.ok(later > 0 && earlier > 0, `${later} later, ${earlier} earlier`);
-    });
-
-    it("puts the two Query controls that answer an About under a heading of their own, not under what happened next or already said", () => {
-      let checked = 0;
-      for (const act of imports()) {
-        if (aboutsOf(act).length === 0) continue;
-        checked += 1;
-        const page = at(pageOf(act));
-        const paths = (id: string): string[] =>
-          controls(section(page, id)).map(({ path }) => path);
-        for (const question of [NAMING, WHOSE]) {
-          assert.ok(
-            paths("about").some((path) => path.includes(question)),
-            `${act} answers ${question} under its own heading`,
-          );
-          for (const id of ["next", "already"].filter((one) =>
-            page.includes(`id="${one}"`),
-          ))
-            assert.ok(
-              !paths(id).some((path) => path.includes(question)),
-              `${act} has ${question} under ${id}`,
-            );
-        }
-      }
-      assert.ok(checked > 0, "an import with an About");
-    });
-
-    it("sends every About to what happened next when the import's start is unknown", () => {
-      const act = imports().find((one) => aboutsOf(one).length > 0) ?? "";
-      const records = rowsOf(IMPORTED)
-        .filter((row) => valueOf(row, "import") === act)
-        .flatMap((row) => row.get("record") ?? []);
-      const about = aboutOf(site, records, undefined);
-      assert.ok(about, "an About of the import's records");
-      assert.equal(about.already.length, 0);
-      assert.ok(about.next.length > 0, "the Abouts are next");
-    });
-
-    it("says no About is needed for the pod's own person: the entry session page prints no `No About` line", () => {
-      const page = at(pageOf(entrySession()));
-      assert.ok(entrySession() !== "", "an entry session");
-      assert.ok(!/No About says/.test(section(page, "next")));
-      for (const act of imports())
-        assert.ok(!/whose The /.test(at(pageOf(act))), act);
-    });
-
     it("drops the empty download and source-answered parts on an entry session page, and keeps them on an import's", () => {
       const page = at(pageOf(entrySession()));
       assert.ok(!page.includes('id="download"'));
@@ -425,14 +292,15 @@ describe("An import page and the story page · Site.files()", () => {
     it("counts only the acts it lists, in the order of their times", () => {
       for (const act of imports()) {
         const next = section(at(pageOf(act)), "next");
-        const listed = [...next.matchAll(/<div class="next"/g)].length;
+        const listed = [...next.matchAll(/<tr data-act="/g)].length;
         const said = /<span class="about">(\d+) acts?<\/span>/.exec(next)?.[1];
         assert.equal(Number(said), listed, act);
         const times = [
           ...next.matchAll(
-            /<div class="next"[^>]*>\s*<p><time datetime="([^"]*)"/g,
+            /<tr data-act="[^"]*">\s*<td[^>]*><time datetime="([^"]*)"/g,
           ),
         ].map(([, time]) => Date.parse(time ?? ""));
+        assert.equal(times.length, listed, act);
         assert.deepEqual(
           times,
           [...times].sort((a, b) => a - b),
@@ -450,32 +318,6 @@ describe("An import page and the story page · Site.files()", () => {
         none ||= page.includes("0 searches");
       }
       assert.ok(none, "an import page with no search");
-    });
-
-    it("says who withdrew an About and when", () => {
-      let seen = 0;
-      for (const act of imports()) {
-        const next = section(at(pageOf(act)), "next");
-        for (const about of aboutsOf(act)) {
-          for (const row of rowsOf("judgment/Who judged what")) {
-            if (valueOf(row, "retracts") !== valueOf(about, "about")) continue;
-            const withdrawal = rowsOf(HISTORY).find(
-              (one) => valueOf(one, "act") === valueOf(row, "judgment"),
-            );
-            if (!next.includes(escape(valueOf(about, "aboutLabel") ?? "?")))
-              continue;
-            seen += 1;
-            assert.ok(next.includes("withdrawn by"), act);
-            assert.ok(
-              next.includes(
-                escape(when(valueOf(withdrawal as Row, "started"))),
-              ),
-              act,
-            );
-          }
-        }
-      }
-      assert.ok(seen > 0, "a withdrawn About on an import page");
     });
   });
 
@@ -499,42 +341,20 @@ describe("An import page and the story page · Site.files()", () => {
               act,
             );
           }
-          if (name === FILED) {
+          if (name === HISTORY) {
             opened += 1;
-            const runs = new Set(
+            const shown = new Set(
               rowsOf(HISTORY)
-                .filter((row) => valueOf(row, "cause") === act)
+                .filter(
+                  (row) =>
+                    valueOf(row, "act") === act ||
+                    valueOf(row, "cause") === act,
+                )
                 .map((row) => valueOf(row, "act")),
             );
             assert.deepEqual(
               await asked(name, control.sparql),
-              shownOf(name, (row) => runs.has(valueOf(row, "run"))),
-              act,
-            );
-          }
-          const mine = new Set(
-            rowsOf(IMPORTED)
-              .filter((row) => valueOf(row, "import") === act)
-              .map((row) => valueOf(row, "record")),
-          );
-          if (name === NAMING) {
-            opened += 1;
-            assert.deepEqual(
-              await asked(name, control.sparql),
-              shownOf(name, (row) => mine.has(valueOf(row, "record"))),
-              act,
-            );
-          }
-          if (name === WHOSE) {
-            opened += 1;
-            const profiles = new Set(
-              rowsOf(NAMING)
-                .filter((row) => mine.has(valueOf(row, "record")))
-                .map((row) => valueOf(row, "profile")),
-            );
-            assert.deepEqual(
-              await asked(name, control.sparql),
-              shownOf(name, (row) => profiles.has(valueOf(row, "profile"))),
+              shownOf(name, (row) => shown.has(valueOf(row, "act"))),
               act,
             );
           }
