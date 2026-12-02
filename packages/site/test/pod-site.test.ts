@@ -335,6 +335,57 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       }
     });
 
+    it("shows a term once, by its label, linked", () => {
+      let labelled = 0;
+      for (const [path, bytes] of files) {
+        if (!path.endsWith(".html")) continue;
+        const html = new TextDecoder().decode(bytes);
+        assert.ok(
+          !/<td[^>]*>(?:(?!<\/td>)[^])*class="also"/.test(html),
+          `${path}: a cell links a term's page, Turtle or term besides its label`,
+        );
+        for (const [, cell] of html.matchAll(
+          /<td data-label="[^"]*"><data value="[^"]*">([^]*?)<\/data><\/td>/g,
+        )) {
+          const links = [...(cell ?? "").matchAll(/<a /g)].length;
+          assert.ok(links <= 1, `${path}: ${cell}`);
+          assert.ok(
+            !/[^<>\s]\s*<code>/.test(cell ?? ""),
+            `${path}: a label and its CURIE: ${cell}`,
+          );
+          if (/^<a href="[^"]*">[^<]+<\/a>$/.test(cell ?? "")) labelled += 1;
+        }
+      }
+      assert.ok(labelled > 0, "a linked label is shown");
+    });
+
+    it("hides a column no row fills", () => {
+      let checked = 0;
+      for (const [path, bytes] of files) {
+        if (!path.endsWith(".html")) continue;
+        const html = new TextDecoder().decode(bytes);
+        for (const [, table] of html.matchAll(
+          /<div class="answer">\s*<table>([^]*?)<\/table>/g,
+        )) {
+          const rows = [...(table ?? "").matchAll(/<tr>([^]*?)<\/tr>/g)].map(
+            ([, row]) =>
+              [...(row ?? "").matchAll(/<td[^>]*>([^]*?)<\/td>/g)].map(
+                ([, cell]) => cell ?? "",
+              ),
+          );
+          const width = (table ?? "").match(/<th /g)?.length ?? 0;
+          for (let column = 0; column < width; column += 1) {
+            checked += 1;
+            assert.ok(
+              rows.some((row) => row[column] !== ""),
+              `${path}: column ${column} is empty on every row`,
+            );
+          }
+        }
+      }
+      assert.ok(checked > 0);
+    });
+
     it("holds in its SQL tab the question's SQL, the records its `asked` table holds and its named parameters", async () => {
       const sqlOf = new Map(
         [...(await questions(vocabulary.files)).values()].map(

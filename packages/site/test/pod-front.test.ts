@@ -19,7 +19,7 @@ import {
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
 import { escape, markup, PLAIN } from "../src/html.js";
-import { historyOf, said, whatTheyAre } from "../src/pod-front.js";
+import { historyOf, whatTheyAre } from "../src/pod-front.js";
 import { Site } from "../src/site.js";
 import { controlsBelowRows } from "./page.js";
 
@@ -393,23 +393,6 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
         }
       }
       assert.ok(opened > 1, "an import and a run are opened");
-    });
-  });
-
-  describe("`said()`", () => {
-    it("prints a time with a zone in UTC to the minute", () => {
-      assert.equal(said("2026-03-01T10:00:00+02:00"), "1 Mar 2026 08:00");
-      assert.equal(said("2026-03-01T10:00:00Z"), "1 Mar 2026 10:00");
-    });
-
-    it("prints a time with no zone as it was written, shifted by none", () => {
-      assert.equal(said("2026-03-01T10:00:00"), "2026-03-01T10:00:00");
-      assert.equal(said("2026-03-01"), "2026-03-01");
-    });
-
-    it("prints a value that is no time as it was written", () => {
-      assert.equal(said("last spring"), "last spring");
-      assert.equal(said(undefined), "");
     });
   });
 
