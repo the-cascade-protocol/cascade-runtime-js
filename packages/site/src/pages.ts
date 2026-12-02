@@ -5,6 +5,7 @@ import {
   written,
 } from "@cascade-runtime/runtime";
 import { type Answer, withoutSqlComment } from "./answer.js";
+import { thingPage } from "./entry-page.js";
 import { foldScript, tabScript } from "./fold-script.js";
 import { type Content, Html, markup, shell } from "./html.js";
 import { namedInQuery } from "./term-reference.js";
@@ -129,7 +130,7 @@ function questionPage(site: Site, answer: Answer): string | undefined {
  */
 export function queryControl(site: Site, answer: Answer): Html {
   const { defaultLens, name, blob, terms } = site.options;
-  const { question, about, thing, records } = answer;
+  const { question, about, things, records } = answer;
   const { sql } = answer.query;
   const file =
     blob !== undefined &&
@@ -166,8 +167,8 @@ export function queryControl(site: Site, answer: Answer): Html {
           ));
   const rows = [
     about !== undefined &&
-      thing !== undefined &&
-      parameter(`?${about}`, "SPARQL, as VALUES", listed([thing])),
+      things.length > 0 &&
+      parameter(`?${about}`, "SPARQL, as VALUES", listed(things)),
     asked,
     ...(sql === undefined ? [] : answer.parameters).map((named) =>
       parameter(named, "SQL, named", "none: every row"),
@@ -270,6 +271,7 @@ export function none(site: Site, answer: Answer, lensed: boolean): Html {
 `;
 }
 
+/** A question's table with its Query control, or, with no rows, its one line. */
 export function question(
   site: Site,
   answer: Answer,
@@ -546,32 +548,6 @@ ${ruled}${site.about(view).map((answer) => question(site, answer))}
 ${wrote}
 ${question(site, site.question(VIEWS).of("view", view))}
 ${question(site, site.question(SHOWS).of("view", view))}`,
-  );
-}
-
-const KIND_PROSE: Readonly<Record<string, string>> = {
-  entry:
-    "An entry is what an app shows: one allergy, one condition, one vaccination. The build makes it in a view by joining the records judged to be the same thing, and takes each of its values from one of them. Follow a member to see where it came from.",
-  record:
-    "A record is one thing a source told the pod about, such as one hospital's note of a penicillin allergy. Its file says only what type it is. Each time the source sends it, a revision arrives: it carries a version, which is the content, and names the document it was derived from. A document whose bytes the pod keeps links to them.",
-  judgment:
-    "A judgment is a decision about records or patient profiles: that two are the same, that they differ, that one is wrong, or whose a profile is. A machine or a person makes it. It is never edited; a later judgment supersedes or retracts it.",
-  profile:
-    "A patient profile is how one hospital names the person. Each record names a profile as its patient, and an About judgment says whose the profile is. Until one counts, the records naming it stay out of every view.",
-};
-
-function thingPage(site: Site, kind: string, thing: Term): Html {
-  const name = site.name(thing);
-  const prose = KIND_PROSE[kind];
-  return layout(
-    site,
-    name,
-    markup`<p class="kind">${kind.charAt(0).toUpperCase()}${kind.slice(1)}</p>
-<h1>${name}</h1>
-<p class="iri"><code>${thing.value}</code></p>
-${prose !== undefined && markup`<p>${prose}</p>\n`}<p>Every section below is one question with only the rows about this ${kind}. The first lists the files of the pod
-that say something about it or name it. A <em>Turtle</em> link beside a thing opens the file it arrived in; a thing only ever named, or written by the build, has none.</p>
-${site.about(thing, kind).map((answer) => question(site, answer))}`,
   );
 }
 

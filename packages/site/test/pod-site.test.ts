@@ -711,3 +711,332 @@ describe("Text, times and codes as a page shows them · markup, shown(), code(),
     });
   });
 });
+
+const ALEX = "conformance/alex-rivera/alex-rivera.feature";
+const STORAGE = "http://www.w3.org/ns/pim/space#storage";
+const KINDS_WITH_PAGES = ["entries/", "records/", "judgments/", "profiles/"];
+
+/** A site built over the pod, under the vocabulary's lens, and its pages. */
+async function siteOf(
+  pod: MemoryFiles,
+  name: string,
+  kit?: string,
+): Promise<{ site: Site; pages: Map<string, Page> }> {
+  const built = await Site.build({
+    ...options,
+    pod,
+    name,
+    ask: `npm run ask -- ${name}`,
+    ...(kit === undefined ? {} : { kit }),
+  });
+  return { site: built, pages: readPages(await built.files()) };
+}
+
+/**
+ * A pod of one of the vocabulary's fixtures: its Turtle files but its manifest, an owner's profile naming the pod, and
+ * an empty preferences file.
+ */
+async function fixturePod(name: string): Promise<MemoryFiles> {
+  const pod = new MemoryFiles("https://pod.example/");
+  const folder = `tests/fixtures/${name}`;
+  await pod.write(
+    vocabulary.layout.card,
+    new TextEncoder().encode(`<#me> <${STORAGE}> <https://pod.example/> .\n`),
+  );
+  await pod.write(vocabulary.layout.preferences, new Uint8Array());
+  for (const path of await vocabulary.files.list(folder))
+    if (path.endsWith(".ttl") && !path.endsWith("/manifest.ttl")) {
+      const bytes = await vocabulary.files.read(path);
+      assert.ok(bytes, path);
+      await pod.write(`fixture/${path.slice(folder.length + 1)}`, bytes);
+    }
+  return pod;
+}
+
+/** The page of the thing of the kind the site names so. */
+function pageNamed(
+  built: { site: Site; pages: Map<string, Page> },
+  kind: string,
+  name: string,
+): Page {
+  const thing = built.site.things
+    .get(kind)
+    ?.find((one) => built.site.name(one) === name);
+  assert.ok(thing, `no ${kind} is named ${name}`);
+  const found = built.pages.get(built.site.page(thing) ?? "");
+  assert.ok(found, `${name} has no page`);
+  return found;
+}
+
+/** The sentences of a feature file, each of five words or more, its keywords and its tables left out. */
+function sentencesOf(feature: string): string[] {
+  return feature
+    .split("\n")
+    .map((line) =>
+      line
+        .trim()
+        .replace(
+          /^(?:Feature|Background|Rule|Example|Scenario|Given|When|Then|And|But)\b:?\s*/,
+          "",
+        ),
+    )
+    .filter((line) => line !== "" && !line.startsWith("|"))
+    .flatMap((line) => line.split(/(?<=[.:;])\s+/))
+    .map((sentence) => sentence.replace(/\s+/g, " ").trim())
+    .filter((sentence) => sentence.split(" ").length >= 5);
+}
+
+/**
+ * The page of an entry, a record, a judgment or a patient profile says what it is and who said it before any table: a
+ * sentence written from the page's own rows, then its tables folded under what it says, who said it, its versions and
+ * what was said about it. It is written from the pod alone, so a kit's story never appears on it. Alex Rivera's pod has
+ * a hospital's records, joined, and her own entry; a pod of one of the vocabulary's fixtures has a parent's entry, a
+ * model's claim that people agreed to or declined, and a withdrawn claim.
+ */
+describe("What a page of the pod says first · Site.files()", () => {
+  let alex: { site: Site; pages: Map<string, Page> };
+  const fixtures = new Map<string, { site: Site; pages: Map<string, Page> }>();
+  const fixture = (name: string) => {
+    const found = fixtures.get(name);
+    assert.ok(found, name);
+    return found;
+  };
+
+  before(async () => {
+    const pod = new MemoryFiles("https://pod.example/");
+    await featurePod(vocabulary, ALEX, pod, {});
+    alex = await siteOf(pod, "alex-rivera", "alex-rivera");
+    for (const name of [
+      "two-parents-each-enter-a-medicine",
+      "a-models-claim-a-parent-agreed-to",
+      "a-withdrawn-statement-reads-back-with-who-withdrew-it",
+      "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer",
+      "a-replacement-that-was-taken-back",
+      "a-profiles-hospital-is-its-organizations-current-name",
+      "a-model-proposed-judgment-reads-as-a-persons",
+    ])
+      fixtures.set(name, await siteOf(await fixturePod(name), name));
+  });
+
+  describe("given Alex Rivera's pod", () => {
+    it("opens an entry's page with a sentence naming, from its rows, who said each of its records and who wrote it down", () => {
+      const entries = alex.site.things.get("entry") ?? [];
+      assert.ok(entries.length > 0);
+      for (const entry of entries) {
+        const opens = (
+          alex.pages.get(alex.site.page(entry) ?? "")?.opens ?? ""
+        ).toLowerCase();
+        assert.ok(opens !== "", `${alex.site.name(entry)} opens with nothing`);
+        for (const row of alex.site
+          .question("entry/Where it came from")
+          .of("entry", entry).rows) {
+          const who = row.get("asserterName") ?? row.get("hospital");
+          if (who !== undefined)
+            assert.ok(
+              opens.includes(who.value.toLowerCase()),
+              `${alex.site.name(entry)}: ${opens} names no ${who.value}`,
+            );
+          const recorder = row.get("recorderName");
+          if (recorder !== undefined)
+            assert.ok(
+              opens.includes(`${recorder.value.toLowerCase()} wrote`),
+              `${alex.site.name(entry)}: ${opens} names no ${recorder.value} as writing it down`,
+            );
+        }
+      }
+      assert.match(
+        pageNamed(alex, "entry", "Allergy entry · Peanuts").opens,
+        /^The patient said it on 1 September 2026, and the patient wrote it down\./,
+      );
+    });
+
+    it("shows no sentence of the kit's feature on the page of any entry, record, judgment or profile", async () => {
+      const sentences = sentencesOf(
+        new TextDecoder().decode(await vocabulary.files.read(ALEX)),
+      );
+      assert.ok(sentences.length > 20);
+      const shown = [...alex.pages].filter(([path]) =>
+        KINDS_WITH_PAGES.some((folder) => path.startsWith(folder)),
+      );
+      assert.ok(shown.length > 0);
+      for (const [path, { said }] of shown)
+        for (const sentence of sentences)
+          assert.ok(!said.includes(sentence), `${path} says ${sentence}`);
+    });
+
+    it("folds an entry's tables under what it says, who said it, its versions and what was said about it, then where it is in the pod", () => {
+      const { groups } = pageNamed(alex, "entry", "Allergy entry · Penicillin");
+      assert.deepEqual(
+        groups.map(({ said }) => said.replace(/ \d+ tables?$/, "")),
+        [
+          "What it says",
+          "Who said it",
+          "Versions",
+          "What was said about it",
+          "Where it is in the pod",
+        ],
+      );
+      assert.deepEqual(
+        groups.map(({ open }) => open),
+        [true, true, true, true, false],
+      );
+    });
+    it("says which version of a record is the current one and when it arrived, never calling a newer version that is not current the latest", () => {
+      assert.match(
+        pageNamed(alex, "entry", "Condition entry · Low back pain · 2026-06-01")
+          .opens,
+        /It has 2 versions; the current one arrived on 20 August 2027\./,
+      );
+    });
+  });
+
+  describe("given a pod of one of the vocabulary's fixtures", () => {
+    it("names, on the page of a record or an entry, each withdrawal of it by whoever withdrew it, whoever made the record", () => {
+      const pod = fixture(
+        "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer",
+      );
+      const opens = (kind: string, name: string) =>
+        pageNamed(pod, kind, name).opens;
+      assert.equal(
+        opens(
+          "record",
+          "Procedure · Colonoscopy · Kestrel Harbor Hospital · received 2026-02-01",
+        ),
+        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The person this pod is about withdrew it on 1 March 2026. Someone the pod does not name withdrew it on 3 March 2026.",
+      );
+      assert.equal(
+        opens("entry", "Condition entry · Asthma"),
+        "Bay Area Health Exchange and Fernhill Clinic said it, in a document that arrived on 1 January 2026. The person this pod is about withdrew it on 1 March 2026. The person this pod is about withdrew it on 2 March 2026.",
+      );
+      assert.equal(
+        opens("entry", "Procedure entry · Biopsy"),
+        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The person this pod is about withdrew it.",
+      );
+      assert.equal(
+        opens("entry", "Procedure entry · Appendectomy"),
+        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. Someone the pod does not name withdrew it on 1 March 2026.",
+      );
+      assert.match(
+        opens(
+          "record",
+          "Allergy · Peanut · Fernhill Clinic · received 2026-01-01",
+        ),
+        /The person this pod is about withdrew it on 1 March 2026\. Avery Lind withdrew it on 4 March 2026\.$/,
+      );
+      assert.match(
+        opens("entry", "Lab result entry · Glucose"),
+        /The person this pod is about withdrew one on 1 March 2026\.$/,
+      );
+    });
+
+    it("names one withdrawal on the page of each record it invalidates, when one activity invalidates two", async () => {
+      const pod = await fixturePod(
+        "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer",
+      );
+      await pod.write(
+        "fixture/one-withdrawal-of-two.ttl",
+        new TextEncoder().encode(
+          [
+            "@prefix : <urn:x:> .",
+            "@prefix prov: <http://www.w3.org/ns/prov#> .",
+            "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .",
+            ':both a prov:Activity ; prov:invalidated :peanut, :biopsy ; prov:wasAssociatedWith :subject ; prov:startedAtTime "2026-03-10T09:00:00Z"^^xsd:dateTime .',
+            "",
+          ].join("\n"),
+        ),
+      );
+      const built = await siteOf(pod, "one-withdrawal-of-two");
+      const pages: [string, string][] = [
+        ["record", "Allergy · Peanut · Fernhill Clinic · received 2026-01-01"],
+        ["entry", "Procedure entry · Biopsy"],
+      ];
+      for (const [kind, name] of pages)
+        assert.match(
+          pageNamed(built, kind, name).opens,
+          /The person this pod is about withdrew it on 10 March 2026\./,
+          name,
+        );
+    });
+
+    it("says nothing of what a record is made of when the pod holds no row about it", () => {
+      const { pages } = fixture("a-model-proposed-judgment-reads-as-a-persons");
+      const records = [...pages].filter(([path]) =>
+        path.startsWith("records/"),
+      );
+      assert.ok(records.length > 0);
+      for (const [path, { opens }] of records)
+        assert.doesNotMatch(opens, /made of/, path);
+    });
+
+    it("says who withdrew a judgment, and who replaced it, on the page of a judgment", () => {
+      const { site, pages } = fixture("a-replacement-that-was-taken-back");
+      const opens = (site.things.get("judgment") ?? [])
+        .filter((one) =>
+          site
+            .name(one)
+            .startsWith("Different · the patient · 2026-03-01 · Latex"),
+        )
+        .map((one) => pages.get(site.page(one) ?? "")?.opens)
+        .sort();
+      const same =
+        "Someone the pod does not name judged Allergy · Latex · unknown source and Allergy · Peanut · unknown source different on 1 March 2026.";
+      assert.deepEqual(opens, [
+        `${same} Someone the pod does not name replaced it on 1 April 2026. It does not count under the everyday lens.`,
+        `${same} Someone the pod does not name withdrew it on 1 April 2026. It does not count under the everyday lens.`,
+      ]);
+    });
+
+    it("says how many records name a patient profile as theirs, from which hospital, and who said whose it is", () => {
+      const { site, pages } = fixture(
+        "a-profiles-hospital-is-its-organizations-current-name",
+      );
+      const opens = (site.things.get("profile") ?? [])
+        .map((one) => pages.get(site.page(one) ?? "")?.opens)
+        .sort();
+      assert.deepEqual(opens, [
+        "One record names it as their patient, from Fernhill Family Clinic. Someone the pod does not name said who it is about on 1 February 2026. It is counted as The person this pod is about's.",
+        "One record names it as their patient. No About judgment that counts says whose it is.",
+      ]);
+    });
+
+    it("names a parent who entered a medicine as the one who said it and the one who wrote it down", () => {
+      assert.match(
+        pageNamed(
+          fixture("two-parents-each-enter-a-medicine"),
+          "entry",
+          "Medication entry · Ibuprofen",
+        ).opens,
+        /^Sally said it on 2 January 2026, and Sally wrote it down\./,
+      );
+    });
+
+    it("names a model with its version, and each person who agreed to its claim or declined it", () => {
+      const pod = fixture("a-models-claim-a-parent-agreed-to");
+      const apnea = pageNamed(pod, "entry", "Condition entry · Sleep apnea");
+      assert.match(
+        apnea.opens,
+        /^Example assistant model \(version 2026-11\) said it on 4 January 2026, and Example assistant model wrote it down\./,
+      );
+      assert.match(apnea.opens, /Sally agreed with it on 5 January 2026\./);
+      assert.match(
+        apnea.opens,
+        /The patient agreed with it on 5 January 2026\./,
+      );
+      assert.match(
+        pageNamed(pod, "entry", "Condition entry · Anemia").opens,
+        /Sally declined it on 5 January 2026\./,
+      );
+    });
+
+    it("names who withdrew a claim and when", () => {
+      assert.match(
+        pageNamed(
+          fixture("a-withdrawn-statement-reads-back-with-who-withdrew-it"),
+          "entry",
+          "Condition entry · Cough",
+        ).opens,
+        /Sally withdrew it on 6 January 2026\./,
+      );
+    });
+  });
+});

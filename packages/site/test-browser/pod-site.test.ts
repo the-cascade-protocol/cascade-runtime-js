@@ -61,6 +61,7 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
   let first: string;
   let last: string;
   let middle: string;
+  let joined: string;
   const errors: string[] = [];
 
   before(async () => {
@@ -92,6 +93,10 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     );
     [first = "", last = ""] = [names.at(0), names.at(-1)];
     middle = names[Math.floor(names.length / 2)] ?? "";
+    const entry = (site.things.get("entry") ?? []).find(
+      (one) => site.recordsOf(one, "entry").length > 1,
+    );
+    joined = entry === undefined ? "" : (site.page(entry) ?? "");
     folder = mkdtempSync(join(tmpdir(), "pod-"));
     for (const [path, bytes] of await site.files()) {
       mkdirSync(dirname(join(folder, path)), { recursive: true });
@@ -163,6 +168,32 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       await tab.click('details.query-control button.tab[data-tab="sql"]');
       assert.deepEqual(await tabs(), { shown: ["sql"], pressed: ["sql"] });
       assert.deepEqual(errors, []);
+    });
+  });
+
+  describe("when an entry's page is opened in a narrow window", () => {
+    it("shows its sentence before its first table, and nothing wider than the window", async () => {
+      assert.ok(joined !== "", "no entry joins two records");
+      await tab.setViewportSize({ width: 500, height: 900 });
+      try {
+        await opened(joined);
+        const laid = await tab.evaluate(() => {
+          const lede = document.querySelector("p.lede");
+          const table = document.querySelector("section.query table");
+          return {
+            lede: lede?.getBoundingClientRect().bottom ?? null,
+            table: table?.getBoundingClientRect().top ?? null,
+            wide: document.documentElement.scrollWidth,
+            window: window.innerWidth,
+          };
+        });
+        assert.ok(laid.lede !== null && laid.table !== null);
+        assert.ok(laid.lede < laid.table, "the sentence is below a table");
+        assert.ok(laid.wide <= laid.window, `${laid.wide} > ${laid.window}`);
+        assert.deepEqual(errors, []);
+      } finally {
+        await tab.setViewportSize(WINDOW);
+      }
     });
   });
 
