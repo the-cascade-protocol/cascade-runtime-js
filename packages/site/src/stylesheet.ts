@@ -164,6 +164,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .ch.app { background: #e6f3ec; color: #1f7a4d; }
 .ch.model { background: #f0ecf7; color: #6b4fa0; }
 .ch.match { background: #fbf3e2; color: #8a5a0d; }
+table.people { min-width: 46rem; }
+table.history { min-width: 62rem; }
+table.people td:first-child, table.history td:nth-child(2), table.history td:nth-child(4), table.history td:nth-child(5) { min-width: 9rem; }
+table.history td:nth-child(3) { min-width: 14rem; }
 table.history tr.sub td { background: #fcfcfd; }
 table.history tr.sub td:first-child { padding-left: 1.5rem; }
 table.history time { white-space: nowrap; }
@@ -180,6 +184,12 @@ details.expand table { font-size: .9rem; margin: .5rem 0; }
   td { border: 0; padding: .1rem 0; }
   #find-your-way th[scope="row"], #repository-list th[scope="row"], #v1-repository-list th[scope="row"] { display: block; width: auto; background: none; padding-left: 0; border: 0; }
   td:empty { display: none; }
+  table.people, table.history { min-width: 0; }
+  table.people td, table.history td { min-width: 0 !important; }
+  table.people tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; }
+  table.people td:nth-child(-n+2) { grid-column: 1 / -1; }
+  td.num { text-align: left; }
+  table.history td:first-child { white-space: nowrap; }
   td::before { content: attr(data-label); display: block; color: var(--muted); font: .75rem var(--mono); }
 }
 `;
