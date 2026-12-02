@@ -16,6 +16,7 @@ import {
   type Tie,
 } from "cascade-runtime";
 import { checkCopiedReply } from "cascade-runtime/copied-reply";
+import { podLike } from "./prompts.js";
 import { type Key, loadKey, prepare, type Prepared } from "./cases.js";
 import type { Job, SubjectChecks, ToolCallRecord, ToolUse } from "./results.js";
 import { answerPath } from "./sessions.js";
@@ -363,7 +364,7 @@ export async function checkAnswer(options: {
   const pod = options.pod;
   const tie = (absence: Absence) => tieOf(absence, key);
   const checked =
-    job.arm === "pod" && pod !== undefined
+    podLike(job.arm) && pod !== undefined
       ? await (options.copies ? checkCopiedReply : checkReply)(options.answer, {
           ask: (question) => pod.ask(question),
           ran,

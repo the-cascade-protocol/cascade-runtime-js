@@ -21,7 +21,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--soft);padding:12
 .links{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:.9rem;margin:8px 0 0}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.82rem;color:var(--muted);align-items:center;margin:10px 0 0}
 .badge{display:inline-block;border-radius:999px;padding:1px 9px;font-size:.76rem;font-weight:600;white-space:nowrap;vertical-align:middle}
-.b-pod{background:var(--pod-bg);color:var(--pod)}.b-records{background:var(--records-bg);color:var(--records)}.b-test{background:var(--test-bg);color:var(--test)}
+.b-pod,.b-pod-everything,.b-pod-slice{background:var(--pod-bg);color:var(--pod)}.b-records{background:var(--records-bg);color:var(--records)}.b-test{background:var(--test-bg);color:var(--test)}
 .mark{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:1px 9px 1px 6px;font-size:.8rem;font-weight:600;line-height:1.5}
 .mark i{font-style:normal;font-weight:800;width:1em;text-align:center}
 .m-yes{background:var(--yes-bg);color:var(--yes)}.m-part{background:var(--part-bg);color:var(--part)}.m-no{background:var(--no-bg);color:var(--no)}

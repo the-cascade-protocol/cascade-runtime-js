@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { appendFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Case, type Session, sha256 } from "./cases.js";
-import { copiesFacts, PROMPT_VERSIONS, type Arm } from "./prompts.js";
+import { copiesFacts, podLike, PROMPT_VERSIONS, type Arm } from "./prompts.js";
 import type { CallRecord, Job, Part, Split, TokenCounts } from "./results.js";
 import { runFolder } from "./results.js";
 import { replyErrors } from "cascade-runtime";
@@ -41,7 +41,7 @@ export function sessionInputsHash(o: {
       repeat: o.repeat,
       tools: o.tools,
       runner: o.runner,
-      ...(o.arm === "pod" ? { pod: o.pod } : {}),
+      ...(podLike(o.arm) ? { pod: o.pod } : {}),
     }),
   );
 }

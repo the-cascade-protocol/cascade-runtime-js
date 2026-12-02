@@ -5,8 +5,8 @@ import type { ArmSummary, Instance, Results } from "./results.js";
 import { type Where } from "./site-run.js";
 import { hrefTo, page } from "./site-page.js";
 import {
-  ARMS,
   ARM_NAME,
+  armsOf,
   badge,
   day,
   esc,
@@ -85,7 +85,7 @@ function reuses(entries: readonly Entry[]): Map<string, string> {
   );
   const found = new Map<string, string>();
   byTime.forEach(([name, results], at) => {
-    for (const arm of ARMS) {
+    for (const arm of armsOf(results)) {
       const mine = answersOf(results, arm);
       if (mine.size === 0) continue;
       for (const [earlier, other] of byTime.slice(0, at)) {
@@ -120,11 +120,13 @@ const cell = (
   return `<td data-arm="${arm}"><b>${t.right} of ${t.of}</b>${extras(t)}${noteOf(reused, group[0]!.name, arm)}</td>`;
 };
 
-const difference = (group: readonly Entry[]) => {
-  const [pod, records] = ARMS.map((arm) =>
+/** The first arm's count right minus the second's, when both ran every question the group asked. */
+const difference = (group: readonly Entry[], arms: readonly Arm[]) => {
+  if (arms.length < 2) return "";
+  const [pod, records] = arms.slice(0, 2).map((arm) =>
     tally(group.map((e) => e.instance.arms[arm])),
   ) as [ReturnType<typeof tally>, ReturnType<typeof tally>];
-  const ran = ARMS.every((arm) =>
+  const ran = arms.slice(0, 2).every((arm) =>
     group.every((e) => e.instance.arms[arm] !== undefined),
   );
   if (!ran || pod.of !== records.of)
@@ -133,8 +135,8 @@ const difference = (group: readonly Entry[]) => {
   return `<td data-cell="difference" class="n"><b>${d > 0 ? `+${d}` : d < 0 ? `−${-d}` : "0"}</b></td>`;
 };
 
-const head = (first: string) =>
-  `<thead><tr><th>${first}</th><th>${ARM_NAME.pod}: right</th><th>${ARM_NAME.records}: right</th><th title="${ARM_NAME.pod} minus ${ARM_NAME.records}">Difference</th></tr></thead>`;
+const head = (first: string, arms: readonly Arm[]) =>
+  `<thead><tr><th>${first}</th>${arms.map((arm) => `<th>${ARM_NAME[arm]}: right</th>`).join("")}${arms.length < 2 ? "" : `<th title="${ARM_NAME[arms[0]!]} minus ${ARM_NAME[arms[1]!]}">Difference</th>`}</tr></thead>`;
 
 const sha = (r: Results) => r.versions.harness.commit.slice(0, 7);
 
@@ -158,6 +160,7 @@ function byRun(
   entries: readonly Entry[],
   reused: Map<string, string>,
 ): string {
+  const arms = armsOf(...entries.map((e) => e.results));
   const rows = runsOf(entries).map(([name, group]) => {
     const r = group[0]!.results;
     const models = [...new Set(group.map((e) => e.instance.model))].sort();
@@ -169,9 +172,9 @@ function byRun(
       0,
     );
     const repeats = new Set(group.map((e) => e.instance.repeat)).size;
-    return `<tr data-run="${esc(name)}"><td><b>${esc(day(r.run.finished))}</b> · commit <code>${esc(sha(r))}</code><div class="tiny muted">${esc(models.map(modelName).join(", "))}</div><div class="tiny muted">${people.map(esc).join(", ")}${questions === 0 ? "" : ` · ${questions} questions`} · ${repeats} repeat${repeats === 1 ? "" : "s"}</div><details class="tiny"><summary>${group.length} instance${group.length === 1 ? "" : "s"}</summary>${instanceLinks(from, group)}</details></td>${ARMS.map((arm) => cell(arm, group, reused)).join("")}${difference(group)}</tr>`;
+    return `<tr data-run="${esc(name)}"><td><b>${esc(day(r.run.finished))}</b> · commit <code>${esc(sha(r))}</code><div class="tiny muted">${esc(models.map(modelName).join(", "))}</div><div class="tiny muted">${people.map(esc).join(", ")}${questions === 0 ? "" : ` · ${questions} questions`} · ${repeats} repeat${repeats === 1 ? "" : "s"}</div><details class="tiny"><summary>${group.length} instance${group.length === 1 ? "" : "s"}</summary>${instanceLinks(from, group)}</details></td>${arms.map((arm) => cell(arm, group, reused)).join("")}${difference(group, arms)}</tr>`;
   });
-  return `<div class="hl"><table class="headline cmp" data-table="runs">${head("Run")}<tbody>${rows.join("")}</tbody></table></div>`;
+  return `<div class="hl"><table class="headline cmp" data-table="runs">${head("Run", arms)}<tbody>${rows.join("")}</tbody></table></div>`;
 }
 
 /** One row per (group, run), in the order the groups first come, and each group's runs newest first. */
@@ -183,6 +186,7 @@ function breakdown(
   key: (e: Entry) => [string, string],
   reused: Map<string, string>,
 ): string {
+  const arms = armsOf(...entries.map((e) => e.results));
   const groups = new Map<string, { label: string; entries: Entry[] }>();
   for (const e of entries) {
     const [id, label] = key(e);
@@ -193,18 +197,18 @@ function breakdown(
   const rows = [...groups].flatMap(([id, g]) =>
     runsOf(g.entries).map(([name, group]) => {
       const r = group[0]!.results;
-      return `<tr data-group="${esc(id)}" data-run="${esc(name)}"><td><b>${esc(g.label)}</b><div class="tiny muted"><a href="${hrefTo(from, group[0]!.where.run)}">${esc(day(r.run.finished))} · <code>${esc(sha(r))}</code></a> · ${group.length} instance${group.length === 1 ? "" : "s"}</div></td>${ARMS.map((arm) => cell(arm, group, reused)).join("")}${difference(group)}</tr>`;
+      return `<tr data-group="${esc(id)}" data-run="${esc(name)}"><td><b>${esc(g.label)}</b><div class="tiny muted"><a href="${hrefTo(from, group[0]!.where.run)}">${esc(day(r.run.finished))} · <code>${esc(sha(r))}</code></a> · ${group.length} instance${group.length === 1 ? "" : "s"}</div></td>${arms.map((arm) => cell(arm, group, reused)).join("")}${difference(group, arms)}</tr>`;
     }),
   );
-  return `<div class="hl"><table class="headline cmp" data-table="${table}">${head(first)}<tbody>${rows.join("")}</tbody></table></div>`;
+  return `<div class="hl"><table class="headline cmp" data-table="${table}">${head(first, arms)}<tbody>${rows.join("")}</tbody></table></div>`;
 }
 
 export function comparePage(entries: readonly Entry[], above: Above): string {
   const from = "compare.html";
   const reused = reuses(entries);
   const body = `<p class="small muted">Cascade evals · <a href="${hrefTo(from, "index.html")}">the front page</a> · <a href="${hrefTo(from, "how_it_works.html")}">how the test works</a></p>
-<h1>Runs side by side: ${badge("pod")} against ${badge("records")}</h1>
-<p class="lead">Every recorded run, with what each way of giving a model a person's records got right. The same model answers the same questions both ways. &ldquo;Right&rdquo; counts the answer key's expected items said and its traps avoided, over every question asked, as counts, the same measure as the front page. The difference is ${ARM_NAME.pod} minus ${ARM_NAME.records}: above zero, the pod got more right.</p>
+<h1>Runs side by side: ${armsOf(...entries.map((e) => e.results)).map(badge).join(" against ")}</h1>
+<p class="lead">Every recorded run, with what each way of giving a model a person's records got right. The same model answers the same questions each way. &ldquo;Right&rdquo; counts the answer key's expected items said and its traps avoided, over every question asked, as counts, the same measure as the front page. The difference is the first arm minus the second: above zero, the first got more right.</p>
 <p class="small muted">Added up from each run's results.json. These are ${new Set(entries.flatMap((e) => e.results.cases.map((c) => c.id))).size} made-up people and a few sittings; read a count as what happened in that run, not as a rate to expect.${reused.size === 0 ? "" : ` Where every answer of an arm is word for word an earlier run's, its figure says so, because the counts then repeat: <a href="${REUSED_ISSUE}">#783</a> tracks it.`}</p>
 <h2>By run</h2>
 ${byRun(from, entries, reused)}

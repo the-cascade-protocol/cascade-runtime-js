@@ -15,7 +15,7 @@ import { passageOf, podProvenance } from "./evidence.js";
 import { instancesOf } from "./instances.js";
 import { answerPath, askedIn, splitSession } from "./sessions.js";
 import { askerOf } from "./pinned.js";
-import { copiesFacts } from "./prompts.js";
+import { copiesFacts, podLike } from "./prompts.js";
 import { type KeyItem, loadCase, loadKey, type Prepared } from "./cases.js";
 import { agreementOf, gradesOf, tellsIn, verdictProblems } from "./judging.js";
 import { loadPlan, type Plan, savePlan } from "./plan.js";
@@ -344,7 +344,7 @@ export async function evidenceOf(o: {
     for (const [absence, { query, sources }] of (
       item.absences ?? []
     ).entries()) {
-      if (o.job.arm === "pod") {
+      if (podLike(o.job.arm)) {
         const named = query === undefined ? [] : callsFor(calls, query);
         const call = named.find((it) => it.ok) ?? named[0];
         found.push({
@@ -488,7 +488,7 @@ export async function finish(given: string, log: (line: string) => void) {
             reading: found.reading,
             key,
             toolCalls,
-            pod: job.arm === "pod" ? pod : undefined,
+            pod: podLike(job.arm) ? pod : undefined,
             copies: copiesFacts(job.arm ?? "pod", plan.prompts),
           });
           (checks[job.id] ??= {})[question] = checked;

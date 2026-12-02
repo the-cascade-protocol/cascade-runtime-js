@@ -13,7 +13,15 @@ import {
 import { sha256 } from "./cases.js";
 import { tagLine } from "./transcripts.js";
 
-export type Arm = "pod" | "records";
+export type Arm = "pod" | "records" | "pod-everything" | "pod-slice";
+
+/** The arms whose answers point at pod entries and are checked against the pod. */
+export const podLike = (arm: Arm | undefined) =>
+  arm === "pod" || arm === "pod-everything" || arm === "pod-slice";
+
+/** The arms the harness reads the pod for, before the session, and pastes into the prompt. */
+export const givesContext = (arm: Arm | undefined) =>
+  arm === "pod-everything" || arm === "pod-slice";
 
 /** A session's prompt, given the contract its answers are written to: the pod's, which points, or the records', which copies. */
 const session = (
@@ -38,6 +46,8 @@ with the word done.`;
 const SESSIONS = {
   pod: session(REPLY_CONTRACT),
   records: session(RECORDS_REPLY_CONTRACT),
+  "pod-everything": session(REPLY_CONTRACT),
+  "pod-slice": session(REPLY_CONTRACT),
 };
 
 const RECORDS = `Your access: {PRONOUN_POSSESSIVE} records are the {COUNT} files listed below, under {FOLDER}. Before you ask for the first
@@ -61,6 +71,25 @@ rows, each entry by a short handle), run:
 Run the command once per Bash call, exactly as written, with one tool and its input: no
 loops, variables, pipes or chained commands (several Bash calls in one turn run together). Use no other command and
 read no file; use no tool except Bash for these two commands and Write for each answer.`;
+
+/** Where a context arm's prompt takes the pod as the harness read it, once the job starts. */
+export const CONTEXT_MARK = "{CONTEXT}";
+
+const contextAccess = (
+  what: string,
+) => `Your access: {PRONOUN_POSSESSIVE} records are in a pod, and ${what} Each page below is a read of the pod, as the pod's
+"ask" tool answers it with format compact: every view's entries as tab-separated rows, each entry by a short handle. Cite an
+entry by its handle. You have no tool to read the pod again, and no file to read: answer from what is below. Use Bash
+only for the command above and Write for each answer.
+
+${CONTEXT_MARK}`;
+
+const POD_EVERYTHING = contextAccess(
+  "this is the whole pod as read, every page of it.",
+);
+const POD_SLICE = contextAccess(
+  "this is a slice of the pod as read, not the whole of it: the person; the medications current today or ended in the 24 months before it; the conditions; and the lab results of the 24 months before today, the newest of each test, at most 40. Nothing else is given, and an absence from it is not an absence from the pod.",
+);
 
 const QUESTION = `{ASKS}
 
@@ -88,6 +117,8 @@ export interface SessionPrompt {
 /** What differs by arm in a session's prompt: its access, how a fact is cited, the absence line and the example. */
 export const ARM_PARTS = {
   pod: { access: POD, ...podReplyParts },
+  "pod-everything": { access: POD_EVERYTHING, ...podReplyParts },
+  "pod-slice": { access: POD_SLICE, ...podReplyParts },
   records: {
     access: RECORDS,
     cite: FILE_CITE,
@@ -104,6 +135,8 @@ export const ARM_PARTS = {
 export const TOOLS = {
   records: ["Read", "Write", "Bash"],
   pod: ["Bash", "Write"],
+  "pod-everything": ["Bash", "Write"],
+  "pod-slice": ["Bash", "Write"],
   judge: ["Read", "Write"],
 } as const;
 
@@ -226,6 +259,8 @@ export const copiesFacts = (
 export const PROMPT_VERSIONS = {
   pod: versionOf("pod"),
   records: versionOf("records"),
+  "pod-everything": versionOf("pod-everything"),
+  "pod-slice": versionOf("pod-slice"),
   question: sha256(QUESTION).slice(0, 16),
   judge: sha256(JUDGE).slice(0, 16),
 };

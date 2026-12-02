@@ -19,8 +19,8 @@ import {
 } from "./site-compare.js";
 import { runPages, whereIs } from "./site-run.js";
 import {
-  ARMS,
   ARM_NAME,
+  armsOf,
   badge,
   dollars,
   esc,
@@ -53,20 +53,21 @@ const perAnswer = (a: ArmSummary | undefined) =>
     : a.usd / a.questions;
 
 function headline(entries: readonly Entry[]): string {
+  const arms = armsOf(...entries.map((e) => e.results));
   const models = [...new Set(entries.map((it) => it.instance.model))].sort();
-  return `<div class="hl"><table class="headline"><thead><tr><th>Model</th><th>Runs</th><th>${ARM_NAME.pod}: right</th><th>${ARM_NAME.records}: right</th><th>Typical cost per answer<br><span class="tiny">${ARM_NAME.pod} · ${ARM_NAME.records}</span></th></tr></thead><tbody>${models
+  return `<div class="hl"><table class="headline"><thead><tr><th>Model</th><th>Runs</th>${arms.map((arm) => `<th>${ARM_NAME[arm]}: right</th>`).join("")}<th>Typical cost per answer<br><span class="tiny">${arms.map((arm) => ARM_NAME[arm]).join(" · ")}</span></th></tr></thead><tbody>${models
     .map((model) => {
       const own = entries.filter((it) => it.instance.model === model);
-      const cells = ARMS.map((arm) => {
+      const cells = arms.map((arm) => {
         const t = tally(own.map((it) => it.instance.arms[arm]));
         return `<td data-arm="${arm}"><b>${t.right} of ${t.of}</b> ${dots(t)}${extras(t)}</td>`;
       }).join("");
-      const typical = ARMS.map((arm) =>
+      const typical = arms.map((arm) =>
         dollars(
           median(own.flatMap((it) => perAnswer(it.instance.arms[arm]) ?? [])),
         ),
       );
-      return `<tr data-model="${esc(model)}"><td><b>${esc(modelName(model))}</b><div class="tiny muted">${esc(model)}</div></td><td>${own.length} run${own.length === 1 ? "" : "s"}</td>${cells}<td class="money" data-cell="cost"><b>${typical[0]}</b> · <b>${typical[1]}</b></td></tr>`;
+      return `<tr data-model="${esc(model)}"><td><b>${esc(modelName(model))}</b><div class="tiny muted">${esc(model)}</div></td><td>${own.length} run${own.length === 1 ? "" : "s"}</td>${cells}<td class="money" data-cell="cost">${typical.map((c) => `<b>${c}</b>`).join(" · ")}</td></tr>`;
     })
     .join("")}</tbody></table></div>`;
 }
@@ -121,7 +122,7 @@ function citationTotals(entries: readonly Entry[]): string {
   const many = (n: number, one: string, more: string) =>
     `${n} ${n === 1 ? one : more}`;
   const named = [...models].sort().map((m) => esc(m));
-  const sums = ARMS.map((which) => {
+  const sums = armsOf(...entries.map((e) => e.results)).map((which) => {
     const t = total(which);
     return `<span data-total="${which}">${badge(which)} <b>${t.held} of ${t.of}</b></span>`;
   }).join(" · ");
@@ -145,7 +146,7 @@ function runRow(
     const t = tally([a]);
     return `${open}<div>${badge(which)} ${dots(t)} <span class="small"><b>${t.right} of ${t.of}</b>${t.beyond === 0 ? "" : ` · +${t.beyond} beyond the key`}</span></div>${extras(t)}<div class="money"><b>${dollars(a.usd)}</b> · ${seconds(a.seconds)} · ${thousands(a.tokens)} tokens</div><div class="tiny muted">${a.citations.held} of ${a.citations.held + a.citations.failed} cited facts borne out</div></div>`;
   };
-  return `<a class="runrow" data-instance="${esc(i.id)}" href="${hrefTo(from, e.where.run)}"><div class="who"><b>${esc(modelName(i.model))} · run ${i.repeat}</b><div class="tiny muted">${esc(personIn(e.results, i.case).name)} · ${esc(e.name)} · ${esc(e.results.run.finished.slice(0, 10))}</div></div>${ARMS.map(arm).join("")}<div class="overhead">judging ${dollars(i.judging.usd)} (the test's overhead, charged to neither arm)</div></a>`;
+  return `<a class="runrow" data-instance="${esc(i.id)}" href="${hrefTo(from, e.where.run)}"><div class="who"><b>${esc(modelName(i.model))} · run ${i.repeat}</b><div class="tiny muted">${esc(personIn(e.results, i.case).name)} · ${esc(e.name)} · ${esc(e.results.run.finished.slice(0, 10))}</div></div>${armsOf(e.results).map(arm).join("")}<div class="overhead">judging ${dollars(i.judging.usd)} (the test's overhead, charged to neither arm)</div></a>`;
 }
 
 /** Each person the runs are about, once, in the order the runs come. */

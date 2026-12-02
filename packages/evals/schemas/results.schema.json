@@ -46,8 +46,22 @@
         },
         "held": {
           "type": "array",
+          "description": "What the pod holds of the field the fact names: cascade-runtime's HeldItem, each with the records and sources that state it.",
           "items": {
-            "type": "string"
+            "anyOf": [
+              { "type": "string" },
+              {
+            "type": "object",
+            "required": ["records", "sources", "fields"],
+            "properties": {
+              "records": { "type": "array", "items": { "type": "string" } },
+              "sources": { "type": "array", "items": { "type": "string" } },
+              "part": { "type": "string" },
+              "fields": { "type": "array" },
+              "parts": { "type": "array" }
+            }
+          }
+            ]
           }
         },
         "sources": {
@@ -727,7 +741,7 @@
             "type": "string"
           },
           "arm": {
-            "enum": ["pod", "records"]
+            "enum": ["pod", "records", "pod-everything", "pod-slice"]
           },
           "model": {
             "type": "string"
