@@ -146,7 +146,7 @@ const instant = (started: string | undefined): number =>
  * The About that says whose each profile of the import's records is, or that none does: those started at or after the
  * import apart from those already said before it. The profile that is the pod's own person needs no About.
  */
-function aboutOf(
+export function aboutOf(
   site: Site,
   records: readonly Term[],
   importStarted: string | undefined,

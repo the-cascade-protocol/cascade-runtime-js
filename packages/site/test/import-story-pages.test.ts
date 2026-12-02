@@ -19,7 +19,7 @@ import {
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
 import { explorerData, rowAt } from "../src/explorer.js";
-import { answered } from "../src/import-page.js";
+import { aboutOf, answered } from "../src/import-page.js";
 import { navOf } from "../src/pages.js";
 import { said } from "../src/pod-front.js";
 import { escape, PLAIN } from "../src/html.js";
@@ -314,6 +314,42 @@ describe("An import page and the story page · Site.files()", () => {
         }
       }
       assert.ok(later > 0 && earlier > 0, `${later} later, ${earlier} earlier`);
+    });
+
+    it("puts the two Query controls that answer an About under a heading of their own, not under what happened next or already said", () => {
+      let checked = 0;
+      for (const act of imports()) {
+        if (aboutsOf(act).length === 0) continue;
+        checked += 1;
+        const page = at(pageOf(act));
+        const paths = (id: string): string[] =>
+          controls(section(page, id)).map(({ path }) => path);
+        for (const question of [NAMING, WHOSE]) {
+          assert.ok(
+            paths("about").some((path) => path.includes(question)),
+            `${act} answers ${question} under its own heading`,
+          );
+          for (const id of ["next", "already"].filter((one) =>
+            page.includes(`id="${one}"`),
+          ))
+            assert.ok(
+              !paths(id).some((path) => path.includes(question)),
+              `${act} has ${question} under ${id}`,
+            );
+        }
+      }
+      assert.ok(checked > 0, "an import with an About");
+    });
+
+    it("sends every About to what happened next when the import's start is unknown", () => {
+      const act = imports().find((one) => aboutsOf(one).length > 0) ?? "";
+      const records = rowsOf(IMPORTED)
+        .filter((row) => valueOf(row, "import") === act)
+        .flatMap((row) => row.get("record") ?? []);
+      const about = aboutOf(site, records, undefined);
+      assert.ok(about, "an About of the import's records");
+      assert.equal(about.already.length, 0);
+      assert.ok(about.next.length > 0, "the Abouts are next");
     });
 
     it("says no About is needed for the pod's own person: the entry session page prints no `No About` line", () => {
