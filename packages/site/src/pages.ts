@@ -296,11 +296,7 @@ export function question(
 
 /** The links at the head of every page of the site. */
 export function navOf(site: Site): Html {
-  return markup`${
-    site.options.front !== undefined &&
-    markup`<a href="${site.options.front}">Cascade Protocol reference</a>
-`
-  }<a href="index.html">The pod</a>
+  return markup`<a href="index.html">The pod</a>
 <a href="files.html">The explorer</a>
 ${
   site.storyWritten &&
