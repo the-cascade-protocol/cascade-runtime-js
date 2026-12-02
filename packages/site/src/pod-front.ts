@@ -169,7 +169,10 @@ ${answer.rows.map(
 `;
 }
 
-const group = (rows: readonly Row[], column: string): Map<string, Row[]> => {
+export const group = (
+  rows: readonly Row[],
+  column: string,
+): Map<string, Row[]> => {
   const grouped = new Map<string, Row[]>();
   for (const row of rows) {
     const key = val(row, column);
@@ -179,7 +182,7 @@ const group = (rows: readonly Row[], column: string): Map<string, Row[]> => {
 };
 
 /** What an act opens: the words for its Records cell, and the details that fill a row of their own under the act. */
-interface Expansion {
+export interface Expansion {
   count: string;
   opens: Html;
 }
