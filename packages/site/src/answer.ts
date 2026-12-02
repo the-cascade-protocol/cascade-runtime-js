@@ -15,7 +15,7 @@ const sqlCode = (text: string): string =>
 
 /**
  * A query of the vocabulary with its prose and, for a question, its name, the lens it was asked under and its answer:
- * all its rows, or those whose column `about` is `thing`.
+ * all its rows, or those whose column `about` is one of `things`.
  */
 export class Answer {
   readonly prose: string;
@@ -27,7 +27,7 @@ export class Answer {
     readonly columns: readonly string[] = [],
     readonly rows: readonly Row[] = [],
     readonly about?: string,
-    readonly thing?: Term,
+    readonly things: readonly Term[] = [],
     /** The records its `.sql` is asked of in `asked`, where it reads `asked`: none asks it of the whole pod. */
     readonly records: readonly Term[] = [],
   ) {
@@ -55,12 +55,12 @@ export class Answer {
     );
   }
 
-  /** The query less its comment, bound by a `VALUES` line to the thing its rows are about: run, it gives these rows. */
+  /** The query less its comment, bound by a `VALUES` line to the things its rows are about: run, it gives these rows. */
   get sparql(): string {
     const text = withoutComment(this.query.text);
-    return this.about === undefined || this.thing === undefined
+    return this.about === undefined || this.things.length === 0
       ? text
-      : boundTo(text, this.about, [written(this.thing)]);
+      : boundTo(text, this.about, this.things.map(written));
   }
 
   /** Whether its `.sql` reads the `asked` table; one that does not runs whole. */
@@ -79,16 +79,26 @@ export class Answer {
 
   /** Its rows whose column is the thing, the records its `.sql` would be asked of beside them. */
   of(column: string, thing: Term, records: readonly Term[] = []): Answer {
+    return this.ofAny(column, [thing], records);
+  }
+
+  /** Its rows whose column is one of the things, the records its `.sql` would be asked of beside them. */
+  ofAny(
+    column: string,
+    things: readonly Term[],
+    records: readonly Term[] = [],
+  ): Answer {
+    const wanted = new Set(things.map(written));
     return new Answer(
       this.query,
       this.lens,
       this.columns,
       this.rows.filter((row) => {
         const value = row.get(column);
-        return value !== undefined && written(value) === written(thing);
+        return value !== undefined && wanted.has(written(value));
       }),
       column,
-      thing,
+      things,
       records,
     );
   }
