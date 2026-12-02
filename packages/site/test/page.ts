@@ -37,6 +37,8 @@ export interface Page {
   readonly hrefs: readonly string[];
   readonly ids: ReadonlySet<string>;
   readonly blocks: readonly Block[];
+  /** Every Query control on the page, wherever it sits: under a table, or inside a row that expands. Only its path, queries, parameters and links are read. */
+  readonly controls: readonly Block[];
   /** The sections folded under their own title: the summary's words and whether it is open. */
   readonly folds: readonly {
     readonly title: string;
@@ -204,6 +206,10 @@ export function readPage(whole: string, page?: string): Page {
       said: unescaped(`${title}${between}${link}`),
       href: rooted(unescaped(href ?? ""), page),
     })),
+    controls: markup
+      .split('<details class="query-control">')
+      .slice(1)
+      .map((part) => block(part, page)),
     blocks: markup
       .split('<section class="query"')
       .slice(1)

@@ -98,8 +98,8 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
         `conformance/${KIT}/${KIT}.feature`,
       );
       assert.ok(
-        introduction.split(". ").length > 2,
-        "a paragraph of several sentences",
+        introduction.length > 300,
+        "a paragraph longer than a few words, so a cut would show",
       );
       assert.match(
         front,

@@ -159,8 +159,8 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
   describe("given a pod in which the matcher found two records to be one thing", () => {
     it("shows every named question of the vocabulary with its query's text less its comment, or in one line when it has no rows", async () => {
       const shown = new Map(
-        [...pages.values()].flatMap(({ blocks }) =>
-          blocks.map(({ path, sparql, asked }) => {
+        [...pages.values()].flatMap(({ controls }) =>
+          controls.map(({ path, sparql, asked }) => {
             const bound = [...asked.keys()].find((named) =>
               named.startsWith("?"),
             );

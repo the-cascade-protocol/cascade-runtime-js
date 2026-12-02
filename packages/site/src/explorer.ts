@@ -197,7 +197,7 @@ export interface ExplorerAct {
 export interface ExplorerKit {
   readonly name: string;
   readonly feature: string;
-  /** The two sentences the kit opens with; absent when it has none. */
+  /** The first paragraph of the kit's feature, whole; absent when the feature has no paragraph after it. */
   readonly introduction?: string;
   readonly steps: readonly {
     readonly name: string;

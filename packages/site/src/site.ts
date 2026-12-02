@@ -13,6 +13,7 @@ import {
   type PodBuild,
   podDataset,
   questions,
+  readFeature,
   readText,
   readWrittenFeature,
   type StoreFactory,
@@ -36,6 +37,7 @@ import {
 import type { Chrome } from "./html.js";
 import { addressesOf, queryAddresses } from "./links.js";
 import { navOf, pages } from "./pages.js";
+import { podFront } from "./pod-front.js";
 import { numberOf } from "./spec.js";
 import { STYLESHEET } from "./stylesheet.js";
 import { CALLED, COPY, PROPERTY_TYPES, STATED, terms } from "./terms.js";
@@ -178,6 +180,8 @@ export class Site {
     readonly queryPages: ReadonlyMap<string, string>,
     /** The sections the pipeline page folds its steps under, in order, each with the paths of the queries it holds. */
     readonly sections: readonly PipelineSection[],
+    /** The first paragraph of the kit's feature, whole, as the story's own words; empty for a pod built from no kit. */
+    readonly story: string,
   ) {
     this.questions = answers.get(options.lens) ?? new Map();
     this.things = things;
@@ -342,6 +346,14 @@ export class Site {
         (await vocabulary.list(QUERIES)).filter((path) => path.endsWith(".rq")),
       ),
       await pipelineSections(vocabulary),
+      options.kit === undefined
+        ? ""
+        : (
+            await readFeature(
+              vocabulary,
+              `conformance/${options.kit}/${options.kit}.feature`,
+            )
+          ).introduction,
     );
   }
 
@@ -432,8 +444,9 @@ export class Site {
     for (const [path, page] of pages(this))
       files.set(path, encoder.encode(page.text));
     files.set(STYLESHEET_FILE, encoder.encode(STYLESHEET));
+    files.set("index.html", encoder.encode(podFront(this).text));
     files.set(
-      "index.html",
+      "files.html",
       encoder.encode(explorerPage(this, navOf(this)).text),
     );
     files.set(EXPLORER_SCRIPT_FILE, encoder.encode(EXPLORER_SCRIPT));
