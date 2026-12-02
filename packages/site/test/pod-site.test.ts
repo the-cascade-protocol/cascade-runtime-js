@@ -864,6 +864,38 @@ describe("What a page of the pod says first · Site.files()", () => {
       assert.ok(page.folds.every(({ open }) => !open));
     });
 
+    it("puts the line of an empty question the page does not place inside its closed fold, after every placed section", () => {
+      const placed = new Set([
+        "What it shows",
+        "Where it came from",
+        "Its revisions, in the order they arrived",
+        "Which judgments name it",
+        WHO,
+        "What a person made or agreed to",
+      ]);
+      let folded = 0;
+      for (const entry of alex.site.things.get("entry") ?? []) {
+        const page = alex.pages.get(alex.site.page(entry) ?? "");
+        assert.ok(page);
+        const lastPlaced = Math.max(
+          ...[...placed].map((title) => page.said.indexOf(title)),
+        );
+        for (const { title } of page.nones.filter(
+          ({ title }) => !placed.has(title),
+        )) {
+          const fold = page.folds.find((one) => one.title === title);
+          assert.ok(fold, `${page.h1}: ${title} is between the folds`);
+          assert.ok(!fold.open);
+          assert.ok(
+            page.said.indexOf(`${title} 0 rows`) > lastPlaced,
+            `${page.h1}: ${title} is above a placed section`,
+          );
+          folded++;
+        }
+      }
+      assert.ok(folded > 0, "an entry has an empty unplaced question");
+    });
+
     it("says None in this pod, under its title, for a section with no row, and shows no section twice", () => {
       let none = 0;
       for (const entry of alex.site.things.get("entry") ?? []) {

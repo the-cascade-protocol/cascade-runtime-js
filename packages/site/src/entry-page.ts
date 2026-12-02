@@ -88,7 +88,7 @@ function judgmentPage(site: Site, thing: Term): Opening {
     ? { sections: [said, counts] }
     : {
         kind: capitalised(site.labels.get(motivation) ?? "note"),
-        sections: [said.withoutEmpty(...said.columns)],
+        sections: [said],
       };
 }
 
@@ -115,14 +115,20 @@ function section(site: Site, answer: Answer, fold = false): Html {
     queries === undefined || address === undefined
       ? undefined
       : `${queries}${address.slice(QUERIES_FOLDER.length)}`;
-  return markup`<p class="none"><strong>${answer.title}</strong>: None in this pod.${href !== undefined && markup` <a href="${href}">The question</a>`}</p>
+  const line = markup`<p class="none"><strong>${answer.title}</strong>: None in this pod.${href !== undefined && markup` <a href="${href}">The question</a>`}</p>
 `;
+  return fold
+    ? markup`<details class="fold">
+<summary><h2>${answer.title}</h2> <span class="about">0 rows</span></summary>
+${line}</details>
+`
+    : line;
 }
 
 /**
  * The page of an entry, a record, a judgment or a patient profile: its name under its kind, the IRI, then one section for
  * each question of its kind with only the rows about it, and, folded shut, every other question of its kind and the files
- * that state it. A section with no row says so.
+ * that state it. A section with no row says so, inside its fold where it is one of those.
  */
 export function thingPage(site: Site, kind: string, thing: Term): Html {
   const records =
