@@ -5,12 +5,7 @@ import { importPage } from "./import-page.js";
 import { tabScript } from "./fold-script.js";
 import { type Content, Html, markup, shell } from "./html.js";
 import { namedInQuery } from "./term-reference.js";
-import {
-  fileHref,
-  QUERIES_FOLDER,
-  sharedPageOf,
-  termHref,
-} from "./links.js";
+import { fileHref, QUERIES_FOLDER, sharedPageOf, termHref } from "./links.js";
 import type { Site } from "./site.js";
 import { code, codePage, COPY, prefixed, shown } from "./terms.js";
 

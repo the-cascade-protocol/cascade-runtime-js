@@ -156,9 +156,7 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         "rows and no rows both occur",
       );
       const kinds = ["record/", "entry/", "judgment/", "profile/"];
-      for (const [name, { path, text }] of await questions(
-        vocabulary.files,
-      )) {
+      for (const [name, { path, text }] of await questions(vocabulary.files)) {
         if (!kinds.some((kind) => name.startsWith(kind))) continue;
         const given = shown.get(path);
         if (given !== undefined) {
