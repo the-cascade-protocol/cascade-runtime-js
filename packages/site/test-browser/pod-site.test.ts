@@ -170,23 +170,36 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
   });
 
   describe("when an entry's page is opened in a narrow window", () => {
-    it("shows its sentence before its first table, and nothing wider than the window", async () => {
+    it("shows its head, and no sentence but its IRI, before its first table, and nothing wider than the window", async () => {
       assert.ok(joined !== "", "no entry joins two records");
       await tab.setViewportSize({ width: 500, height: 900 });
       try {
         await opened(joined);
         const laid = await tab.evaluate(() => {
-          const lede = document.querySelector("p.lede");
+          const head = document.querySelector("header.page-head");
           const table = document.querySelector("section.query table");
+          const between: string[] = [];
+          for (
+            let next = head?.nextElementSibling ?? null;
+            next !== null && !next.matches("section.query");
+            next = next.nextElementSibling
+          )
+            if (next.matches("p")) between.push(next.className);
           return {
-            lede: lede?.getBoundingClientRect().bottom ?? null,
+            head: head?.getBoundingClientRect().bottom ?? null,
             table: table?.getBoundingClientRect().top ?? null,
+            between,
             wide: document.documentElement.scrollWidth,
             window: window.innerWidth,
           };
         });
-        assert.ok(laid.lede !== null && laid.table !== null);
-        assert.ok(laid.lede < laid.table, "the sentence is below a table");
+        assert.ok(laid.head !== null && laid.table !== null);
+        assert.ok(laid.head < laid.table, "the head is below a table");
+        assert.deepEqual(
+          laid.between,
+          [],
+          "a paragraph before the first table",
+        );
         assert.ok(laid.wide <= laid.window, `${laid.wide} > ${laid.window}`);
         assert.deepEqual(errors, []);
       } finally {
