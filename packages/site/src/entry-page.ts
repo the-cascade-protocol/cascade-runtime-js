@@ -139,6 +139,8 @@ interface Judged {
   readonly retracts: readonly string[];
   readonly retractsLabels: readonly string[];
   readonly members: readonly string[];
+  /** Of a note or a question: its motivation. */
+  readonly motivation?: string;
 }
 
 function added(held: readonly string[], more: string | undefined): string[] {
@@ -171,8 +173,10 @@ function judgedOf(rows: readonly Row[]): Judged[] {
     }
     const [made, verdict] = [cell(row, "made"), cell(row, "verdict")];
     const [author, recorder] = [row.get("author"), row.get("recorder")];
+    const motivation = cell(row, "motivation");
     found.set(key, {
       judgment: key,
+      ...(motivation === undefined ? {} : { motivation }),
       ...(made === undefined ? {} : { made }),
       ...(verdict === undefined ? {} : { verdict }),
       ...(author === undefined ? {} : { author }),
@@ -439,7 +443,7 @@ function recordsPage(
 function judgmentPage(
   site: Site,
   thing: Term,
-): { sentence: string; parts: Parts } {
+): { sentence: string; parts: Parts; kind?: string } {
   const said = site.question(JUDGED).of("judgment", thing);
   const counts = site.question(COUNTS).of("judgment", thing);
   const responses = site
@@ -458,7 +462,7 @@ function judgmentPage(
   const names = namesOf([said, ...answered]);
   const [one] = judgedOf(said.rows);
   const sentences: string[] = [];
-  if (one !== undefined) {
+  if (one !== undefined && one.motivation === undefined) {
     const by = capitalised(calledIn(names, one.author));
     const object =
       one.members.length === 0
@@ -492,13 +496,19 @@ function judgmentPage(
         ? `It counts under the ${site.options.lens} lens.`
         : `It does not count under the ${site.options.lens} lens.`,
     );
+  const note = one?.motivation !== undefined;
   return {
     sentence: sentences.join(" "),
+    ...(note
+      ? {
+          kind: capitalised(site.labels.get(one.motivation) ?? "note"),
+        }
+      : {}),
     parts: {
-      says: [said],
+      says: [note ? said.withoutEmpty(...said.columns) : said],
       who: [],
       versions: [],
-      said: [counts, ...answered],
+      said: note ? answered : [counts, ...answered],
     },
   };
 }
@@ -561,17 +571,21 @@ export function thingPage(site: Site, kind: string, thing: Term): Html {
       : kind === "entry" || kind === "profile"
         ? site.recordsOf(thing, kind)
         : [];
-  const { sentence, parts } =
-    kind === "entry" || kind === "record"
-      ? recordsPage(site, records, kind, thing)
-      : kind === "judgment"
-        ? judgmentPage(site, thing)
-        : kind === "profile"
-          ? profilePage(site, records, thing)
-          : {
-              sentence: "",
-              parts: { says: [], who: [], versions: [], said: [] },
-            };
+  const {
+    sentence,
+    parts,
+    kind: named,
+  }: { sentence: string; parts: Parts; kind?: string } = kind === "entry" ||
+  kind === "record"
+    ? recordsPage(site, records, kind, thing)
+    : kind === "judgment"
+      ? judgmentPage(site, thing)
+      : kind === "profile"
+        ? profilePage(site, records, thing)
+        : {
+            sentence: "",
+            parts: { says: [], who: [], versions: [], said: [] },
+          };
   const placed = new Set(
     [...parts.says, ...parts.who, ...parts.versions, ...parts.said].map(
       (answer) => answer.query.path,
@@ -588,11 +602,11 @@ export function thingPage(site: Site, kind: string, thing: Term): Html {
     linked.length > 0
       ? markup`<p>${kind === "profile" ? "The records that name it" : "Its members"}: ${linked.map((link, at) => markup`${at === 0 ? "" : "; "}${link}`)}.</p>\n`
       : undefined;
-  const prose = KIND_PROSE[kind];
+  const prose = named === undefined ? KIND_PROSE[kind] : undefined;
   return layout(
     site,
     name,
-    markup`<p class="kind">${capitalised(kind)}</p>
+    markup`<p class="kind">${named ?? capitalised(kind)}</p>
 <h1>${name}</h1>
 ${sentence !== "" && markup`<p class="lede">${sentence}</p>\n`}<p class="iri"><code>${thing.value}</code></p>
 ${prose !== undefined && markup`<p class="prose">${prose} Each table below is one question of the vocabulary with only the rows about this ${kind}: open <em>Query</em> above it to read and run it.</p>\n`}${[

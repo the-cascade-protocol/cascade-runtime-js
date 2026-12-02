@@ -32,6 +32,7 @@ export const EXPLORER_BUDGET = 400 * 1024;
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
+const OA = "http://www.w3.org/ns/oa#";
 const DCT = "http://purl.org/dc/terms/";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const PIM = "http://www.w3.org/ns/pim/space#";
@@ -47,7 +48,8 @@ export type Curie = string;
 
 /**
  * What a file is. A stored document's bytes are `bytes`; every other kind is read from the file's own statements:
- * `revision`, `version` (anything that specializes a thing), `record`, `judgment`, `assertion` (a matcher judgment's
+ * `revision`, `version` (anything that specializes a thing), `record`, `judgment`, `note` (a note or a question: a web
+ * annotation), `assertion` (a matcher judgment's
  * assertion), `retraction`, `import`, `session`, `matcherrun`, `act` (any other act's file), `document`, `series`,
  * `subject`, `profile`, `preferences`, `typeindex`, `manifest`; a file the build writes is a `view` when the layout gives
  * it a class and `built` when it gives none; any other is `other`.
@@ -58,6 +60,7 @@ export type FileKind =
   | "version"
   | "record"
   | "judgment"
+  | "note"
   | "assertion"
   | "retraction"
   | "import"
@@ -115,6 +118,8 @@ export interface ExplorerFile {
   readonly record?: number;
   /** A judgment. */
   readonly judgment?: ExplorerJudgment;
+  /** A note or a question. */
+  readonly note?: ExplorerNote;
   /** A stored document's bytes: the document file that names them. */
   readonly document?: number;
   /** A view: its index in `views`. */
@@ -129,6 +134,16 @@ export interface Arrival {
   /** The version's file index; absent when the pod holds none. */
   readonly version?: number;
   readonly time: string;
+}
+
+/** What the pod states of a note or a question: no verdict, and nothing about whether it counts. */
+export interface ExplorerNote {
+  readonly motivation?: Curie;
+  /** The record files it is about. */
+  readonly about: readonly number[];
+  /** The IRIs it is about that are no file of the pod, ascending; absent when there are none. */
+  readonly others?: readonly string[];
+  readonly text?: string;
 }
 
 export interface ExplorerJudgment {
@@ -743,6 +758,7 @@ export async function explorerBuild(
     if (graph.match(iri(thing), `${PROV}specializationOf`).length > 0)
       return "version";
     if (types.has(`${CASCADE}Judgment`)) return "judgment";
+    if (types.has(`${OA}Annotation`)) return "note";
     if (types.has(`${CASCADE}MatcherJudgmentAssertion`)) return "assertion";
     if (graph.match(iri(thing), `${PROV}invalidated`).length > 0)
       return "retraction";
@@ -836,7 +852,7 @@ export async function explorerBuild(
     const kind = kinds[file];
     if (
       graph === undefined ||
-      (kind !== "judgment" && kind !== "retraction") ||
+      (kind !== "judgment" && kind !== "note" && kind !== "retraction") ||
       snapshotted.has((loaded[file] as Held).path)
     )
       return;
@@ -1101,6 +1117,28 @@ export async function explorerBuild(
       ...(others.length === 0 ? {} : { others }),
       ...(counted === undefined ? {} : { counts: counted }),
       ...(ruleRow === undefined ? {} : { rule: ruleRow }),
+    });
+  });
+  const notes = new Map<number, ExplorerNote>();
+  loaded.forEach(({ graph, thing }, file) => {
+    if (kinds[file] !== "note" || graph === undefined) return;
+    const motivation = object(graph, thing, `${OA}motivatedBy`)?.value;
+    const text = graph.match(undefined, `${RDF}value`)[0]?.[2].value;
+    const targets = graph
+      .objects(iri(thing), `${OA}hasTarget`)
+      .map(({ value }) => value);
+    const others = [
+      ...new Set(targets.filter((value) => fileOf(value) === undefined)),
+    ].sort(compare);
+    notes.set(file, {
+      ...(motivation === undefined
+        ? {}
+        : { motivation: used.curie(motivation) }),
+      about: [...new Set(targets.flatMap((value) => fileOf(value) ?? []))].sort(
+        (a, b) => a - b,
+      ),
+      ...(others.length === 0 ? {} : { others }),
+      ...(text === undefined ? {} : { text }),
     });
   });
   const queryRules = new Map<number, number[]>();
@@ -1420,6 +1458,7 @@ export async function explorerBuild(
       const record =
         kind === "revision" || kind === "version" ? recordOf(file) : undefined;
       const judgment = judgments.get(file);
+      const note = notes.get(file);
       const view = viewOf.get(file);
       const writtenBy = builtAt.get(path);
       const handle = handleOfRecord.get(file);
@@ -1443,6 +1482,7 @@ export async function explorerBuild(
         ...(entry === undefined ? {} : { entry }),
         ...(record === undefined ? {} : { record }),
         ...(judgment === undefined ? {} : { judgment }),
+        ...(note === undefined ? {} : { note }),
         ...(documentFile === undefined ? {} : { document: documentFile }),
         ...(view === undefined ? {} : { view }),
         ...(writtenBy === undefined ? {} : { writtenBy }),

@@ -33,7 +33,7 @@ export const EXPLORER_SCRIPT = String.raw`'use strict';
 var root = document.getElementById('explorer');
 var D, F, Q, E, NSTEPS, END, answers, byThing, labels, viewDir, storedIn, builtIn, readSets, bytesOf, shownAct = -1;
 var state = { sel: 'p:', step: 0, open: { 'p:': 1, 'q:': 1 }, pane: 'ins', filter: '' };
-var KIND = { bytes: 'source bytes', revision: 'revision', version: 'version', record: 'record', judgment: 'judgment', assertion: 'matcher assertion', retraction: 'retraction', import: 'import', session: 'hand-entry session', matcherrun: 'matcher run', act: 'act', document: 'document', series: 'reference series', subject: 'subject', profile: 'profile', preferences: 'preferences', typeindex: 'type index', manifest: 'manifest', view: 'materialized view', built: 'built file', other: 'file' };
+var KIND = { bytes: 'source bytes', revision: 'revision', version: 'version', record: 'record', judgment: 'judgment', note: 'note', assertion: 'matcher assertion', retraction: 'retraction', import: 'import', session: 'hand-entry session', matcherrun: 'matcher run', act: 'act', document: 'document', series: 'reference series', subject: 'subject', profile: 'profile', preferences: 'preferences', typeindex: 'type index', manifest: 'manifest', view: 'materialized view', built: 'built file', other: 'file' };
 var FIXED = {
   pod: 'A pod is a directory of files on a server the person controls. What its sources told it is kept as it arrived, decisions about it are kept apart, and what an app reads is built from both by queries and can be built again.',
   twoRoots: 'Two directories are shown. The first is the pod. The second is not in the pod: it is the vocabulary’s queries, which a runtime runs over the pod’s files.',
@@ -351,13 +351,14 @@ function turtleSection(f) {
 function filePanel(f) {
   var i = D.files.indexOf(f);
   var h = '<h1 class="path">' + esc(shortPath(f.path)) + '</h1>' + (f.label ? '<p class="sub">' + esc(f.label) + tag('pod', 'The label the pod gives the thing') + '</p>' : '') +
-    '<div class="chips"><span class="pill">' + esc(KIND[f.kind] || f.kind) + '</span><span class="pill">' + f.bytes + ' bytes</span>' + (f.writer === 'build' ? '<span class="pill built">rebuilt</span>' : '') + (isNew(f) ? '<span class="pill new">written by the selected act</span>' : '') + (f.page ? '<a class="pill" href="' + esc(f.page) + '">its page</a>' : '') + (f.handle ? '<span class="pill" title="The id the kit gives it">' + esc(f.handle) + '</span>' : '') + '</div>';
+    '<div class="chips"><span class="pill">' + (f.note && f.note.motivation ? esc(termLabel(f.note.motivation)) : esc(KIND[f.kind] || f.kind)) + '</span><span class="pill">' + f.bytes + ' bytes</span>' + (f.writer === 'build' ? '<span class="pill built">rebuilt</span>' : '') + (isNew(f) ? '<span class="pill new">written by the selected act</span>' : '') + (f.page ? '<a class="pill" href="' + esc(f.page) + '">its page</a>' : '') + (f.handle ? '<span class="pill" title="The id the kit gives it">' + esc(f.handle) + '</span>' : '') + '</div>';
   if (f['class']) h += vocabulary(f['class']) || '<p class="gen">Filed under ' + term(f['class']) + '.' + tag('layout') + '</p>';
   if (f.types.length) h += '<p class="gen">Types: ' + f.types.map(term).join(', ') + tag('pod') + '</p>';
   if (f.writer === 'build') h += fixed('built');
   if (f.record != null) h += '<p class="gen">Belongs to the record ' + fileRef(f.record) + tag('pod') + '</p>';
   if (f.entry && E.has('p:' + f.entry)) h += '<p class="gen">Shown in the entry <a class="ref" data-go="' + esc('p:' + f.entry) + '">' + esc(E.get('p:' + f.entry).en.label) + '</a>' + tag('pod') + '</p>';
   if (f.judgment) h += judgingHtml(f);
+  if (f.note) h += noteHtml(f);
   if (f.arrivals && f.arrivals.length) h += arrivalsHtml(f);
   if (f.view != null && D.views[f.view].entries.length) h += entriesHtml(D.views[f.view]);
   if (D.chain.some(function (hop) { return hop.file === i; })) h += section('How an app finds things <span>· the Solid chain</span>', fixed('chain') + hopsHtml(i));
@@ -395,6 +396,12 @@ function countsText(j) { return j.counts === true ? 'counts under the ' + esc(D.
 function judgmentLine(i) {
   var j = D.files[i].judgment || {};
   return fileRef(i) + ' ' + (j.verdict ? term(j.verdict) : '') + ' <span class="lbl">by ' + (j.by === 'matcher' ? 'the matcher' : 'a person') + ' · ' + countsText(j) + '</span>';
+}
+function noteHtml(f) {
+  var n = f.note;
+  return '<div class="judging"><h3>What the pod states</h3><dl class="kv">' + (n.motivation ? '<dt>motivation</dt><dd>' + term(n.motivation) + '</dd>' : '') +
+    '<dt>about</dt><dd>' + (n.about.length || (n.others && n.others.length) ? n.about.map(fileRef).concat((n.others || []).map(function (o) { return '<span class="mono">' + esc(o) + '</span>'; })).join('<br>') : none('none')) + '</dd>' +
+    (n.text ? '<dt>text</dt><dd>' + esc(n.text) + '</dd>' : '') + '</dl></div>';
 }
 function judgingHtml(f) {
   var j = f.judgment, h = '<div class="judging"><h3>The judgment</h3>';
