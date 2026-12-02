@@ -96,6 +96,14 @@ describe("Every hub page carries the website's header, footer and tokens", () =>
       }
     });
 
+    it("has no link to the hub's front page in a page's nav, which stays inside the pod", () => {
+      for (const [path, html] of pages)
+        assert.ok(
+          !html.includes('<a href="../index.html">Cascade Protocol reference'),
+          `${path} links out of the pod from its nav`,
+        );
+    });
+
     it("links nothing at the website with no website address, and still writes the build date", () => {
       assert.ok(off.size > 4);
       for (const [path, html] of off) {
