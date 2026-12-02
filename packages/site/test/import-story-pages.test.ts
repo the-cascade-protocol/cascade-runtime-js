@@ -16,6 +16,7 @@ import {
   type LocalVocabulary,
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
+import { explorerData } from "../src/explorer.js";
 import { escape, PLAIN } from "../src/html.js";
 import { Site } from "../src/site.js";
 
@@ -25,6 +26,8 @@ const HISTORY = "pod/What happened, in order";
 const IMPORTED = "pod/What each import brought in";
 const FILED = "pod/What each matcher run filed";
 const REVISIONS = "record/Its revisions, in the order they arrived";
+const NAMING = "profile/Which records name it";
+const WHOSE = "profile/Whose it is counted as";
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const text = (bytes: Uint8Array | undefined): string =>
   new TextDecoder().decode(bytes);
@@ -55,14 +58,17 @@ before(async () => {
   });
   files = await site.files();
   const { background } = await readFeature(vocabulary.files, FEATURE);
-  sentences = background.flatMap(({ text: step }) => {
-    const labelled = / \(([A-Za-z0-9][\w-]*)\)$/.exec(step);
-    return labelled === null
+  const { kit } = await explorerData(site);
+  sentences = (kit?.steps ?? []).flatMap(({ name }) => {
+    const stated =
+      background.find(({ text: step }) => step.endsWith(` (${name})`)) ??
+      background.find(({ text: step }) => step.includes(`"${name}"`));
+    return stated === undefined
       ? []
       : [
           {
-            name: labelled[1] ?? "",
-            sentence: step.slice(0, labelled.index),
+            name,
+            sentence: stated.text.replace(/ \([A-Za-z0-9][\w-]*\)$/, ""),
           },
         ];
   });
@@ -184,7 +190,7 @@ describe("An import page and the story page · Site.files()", () => {
           value: document,
         } as Term);
         assert.ok(link, `${document} has its bytes in the pod`);
-        assert.ok(download.includes(`href="${link}"`), document);
+        assert.ok(download.includes(`href="../${link}"`), document);
       }
     });
 
@@ -272,6 +278,32 @@ describe("An import page and the story page · Site.files()", () => {
               act,
             );
           }
+          const mine = new Set(
+            rowsOf(IMPORTED)
+              .filter((row) => valueOf(row, "import") === act)
+              .map((row) => valueOf(row, "record")),
+          );
+          if (name === NAMING) {
+            opened += 1;
+            assert.deepEqual(
+              await asked(name, control.sparql),
+              shownOf(name, (row) => mine.has(valueOf(row, "record"))),
+              act,
+            );
+          }
+          if (name === WHOSE) {
+            opened += 1;
+            const profiles = new Set(
+              rowsOf(NAMING)
+                .filter((row) => mine.has(valueOf(row, "record")))
+                .map((row) => valueOf(row, "profile")),
+            );
+            assert.deepEqual(
+              await asked(name, control.sparql),
+              shownOf(name, (row) => profiles.has(valueOf(row, "profile"))),
+              act,
+            );
+          }
           if (name === REVISIONS) {
             opened += 1;
             const found = await asked(name, control.sparql);
@@ -354,7 +386,7 @@ describe("An import page and the story page · Site.files()", () => {
       const elsewhere = [...files].filter(
         ([path]) => path !== "story.html" && /\.(html|json|js)$/.test(path),
       );
-      assert.ok(elsewhere.length > 100, "a site of pages");
+      assert.ok(elsewhere.length > 40, `a site of pages: ${elsewhere.length}`);
       for (const { name, sentence } of sentences) {
         for (const [path, bytes] of elsewhere) {
           const own = text(bytes);

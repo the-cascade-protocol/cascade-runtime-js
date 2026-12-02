@@ -6,6 +6,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { type Answer, withoutSqlComment } from "./answer.js";
 import { thingPage } from "./entry-page.js";
+import { importPage } from "./import-page.js";
 import { foldScript, tabScript } from "./fold-script.js";
 import { type Content, Html, markup, shell } from "./html.js";
 import { namedInQuery } from "./term-reference.js";
@@ -299,7 +300,11 @@ export function navOf(site: Site): Html {
 `
   }<a href="index.html">The pod</a>
 <a href="files.html">The explorer</a>
-<a href="layout.html">How the pod is laid out</a>
+${
+  site.options.kit !== undefined &&
+  markup`<a href="story.html">The story</a>
+`
+}<a href="layout.html">How the pod is laid out</a>
 <a href="pipeline.html">How a view is built</a>
 <a href="not-shown.html">Not shown</a>
 `;
@@ -586,7 +591,12 @@ export function pages(site: Site): Map<string, Html> {
     for (const thing of things) {
       const page = site.page(thing);
       if (page !== undefined && !found.has(page))
-        found.set(page, thingPage(site, kind, thing));
+        found.set(
+          page,
+          kind === "import"
+            ? importPage(site, thing)
+            : thingPage(site, kind, thing),
+        );
     }
   }
   const shared = new Map<string, Term[]>();

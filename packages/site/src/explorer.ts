@@ -189,8 +189,6 @@ export interface ExplorerAct {
     readonly name: string;
     readonly performed: boolean;
     readonly wrote?: StepWrote;
-    /** The sentence the feature's Background states for the step, without the label that names it. */
-    readonly text?: string;
   }[];
 }
 
@@ -610,8 +608,50 @@ const STRUCTURE = new Set([
   `${PROV}wasDerivedFrom`,
 ]);
 
+/**
+ * The row of the log a step at `when` falls on, given the time of each row (none for the making of the pod): the row of
+ * exactly that time, row 0 for a time before the first, else the last row at or before it, where the pod holds no act of
+ * the step's time.
+ */
+export function rowAt(
+  times: readonly (number | undefined)[],
+  when: string,
+): { row: number; performed: boolean } {
+  const time = Date.parse(when);
+  const exact = times.indexOf(time);
+  if (exact > 0) return { row: exact, performed: true };
+  const first = times.find((each) => each !== undefined);
+  if (first === undefined || time < first) return { row: 0, performed: true };
+  let row = 0;
+  times.forEach((each, index) => {
+    if (each !== undefined && each <= time) row = index;
+  });
+  return { row, performed: false };
+}
+
+/** A step of the kit's story as the story page shows it: where the log places it and the sentence the feature states for it. */
+export interface StoryStep {
+  readonly name: string;
+  readonly kind: StepKind;
+  readonly when: string;
+  /** The sentence the feature's Background states for the step, without the label that names it; the story page alone shows it. */
+  readonly sentence?: string;
+  /** The row of the log it falls on, and that row's time; none for the making of the pod. */
+  readonly row: number;
+  readonly time?: string;
+  readonly performed: boolean;
+  readonly wrote?: StepWrote;
+}
+
 /** The data object of the site's pod, built from what `Site.build` holds. */
 export async function explorerData(site: Site): Promise<ExplorerData> {
+  return (await explorerBuild(site)).data;
+}
+
+/** The data object, and with it the kit's steps and their sentences, which no data object holds. */
+export async function explorerBuild(
+  site: Site,
+): Promise<{ data: ExplorerData; story: StoryStep[] }> {
   const { options, pod } = site;
   const { layout, vocabulary } = options;
   const used = new Used();
@@ -880,19 +920,6 @@ export async function explorerData(site: Site): Promise<ExplorerData> {
     const times = [making, ...drafts].map(({ time }) =>
       time === undefined ? undefined : Date.parse(time),
     );
-    const rowAt = (when: string): { row: number; performed: boolean } => {
-      const time = Date.parse(when);
-      const exact = times.indexOf(time);
-      if (exact > 0) return { row: exact, performed: true };
-      const first = times.find((each) => each !== undefined);
-      if (first === undefined || time < first)
-        return { row: 0, performed: true };
-      let row = 0;
-      times.forEach((each, index) => {
-        if (each !== undefined && each <= time) row = index;
-      });
-      return { row, performed: false };
-    };
     const { steps, feature: story } = await featureStory(
       vocabulary,
       feature,
@@ -908,7 +935,7 @@ export async function explorerData(site: Site): Promise<ExplorerData> {
     const written = await readWrittenFeature(vocabulary, feature);
     const said = stepsThatWroteNoFile(written);
     const placed = steps.map((step) => {
-      const at = rowAt(step.when);
+      const at = rowAt(times, step.when);
       if (at.performed) return { step, ...at, wrote: undefined };
       // a step with no act at its time that the kit says wrote no file, or refused, ran and wrote nothing
       const wrote: StepWrote | undefined = said.get(step.name);
@@ -962,15 +989,11 @@ export async function explorerData(site: Site): Promise<ExplorerData> {
   const kitSteps = (row: number): ExplorerAct["kitSteps"] =>
     kit?.steps
       .filter((step) => step.row === row)
-      .map(({ name, performed, wrote }) => {
-        const text = sentences.get(name);
-        return {
-          name,
-          performed,
-          ...(wrote === undefined ? {} : { wrote }),
-          ...(text === undefined ? {} : { text }),
-        };
-      }) ?? [];
+      .map(({ name, performed, wrote }) => ({
+        name,
+        performed,
+        ...(wrote === undefined ? {} : { wrote }),
+      })) ?? [];
   const log: ExplorerAct[] = [making, ...drafts].map((draft, row) => {
     const { snapshotParent, ...rest } = draft;
     const parent =
@@ -1572,7 +1595,16 @@ export async function explorerData(site: Site): Promise<ExplorerData> {
         ...(comment === undefined ? {} : { comment }),
       };
   }
-  return {
+  const told: StoryStep[] = (kit?.steps ?? []).map((step) => {
+    const sentence = sentences.get(step.name);
+    const time = log[step.row]?.time;
+    return {
+      ...step,
+      ...(sentence === undefined ? {} : { sentence }),
+      ...(time === undefined ? {} : { time }),
+    };
+  });
+  const data: ExplorerData = {
     version: 1,
     pod: {
       address: pod.address,
@@ -1607,6 +1639,7 @@ export async function explorerData(site: Site): Promise<ExplorerData> {
     lenses,
     chain,
   };
+  return { data, story: told };
 }
 
 function expandedTerm(term: string): string {
@@ -1617,12 +1650,13 @@ function expandedTerm(term: string): string {
 /** `explorer.json`, and each query of the vocabulary under `queries/`, as the explorer fetches them. */
 export async function explorerFiles(
   site: Site,
+  data?: ExplorerData,
 ): Promise<Map<string, Uint8Array>> {
   const encoder = new TextEncoder();
   const files = new Map<string, Uint8Array>();
   files.set(
     EXPLORER_FILE,
-    encoder.encode(JSON.stringify(await explorerData(site))),
+    encoder.encode(JSON.stringify(data ?? (await explorerData(site)))),
   );
   const { vocabulary } = site.options;
   for (const path of await vocabulary.list(QUERIES)) {

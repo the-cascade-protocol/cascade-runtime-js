@@ -26,7 +26,7 @@ import {
   written,
 } from "@cascade-runtime/runtime";
 import { Answer } from "./answer.js";
-import { explorerFiles } from "./explorer.js";
+import { explorerBuild, explorerFiles } from "./explorer.js";
 import {
   EXPLORER_SCRIPT,
   EXPLORER_SCRIPT_FILE,
@@ -40,7 +40,15 @@ import { navOf, pages } from "./pages.js";
 import { podFront } from "./pod-front.js";
 import { numberOf } from "./spec.js";
 import { STYLESHEET } from "./stylesheet.js";
-import { CALLED, COPY, PROPERTY_TYPES, STATED, terms } from "./terms.js";
+import { storyPage } from "./story-page.js";
+import {
+  CALLED,
+  COPY,
+  IMPORTED,
+  PROPERTY_TYPES,
+  STATED,
+  terms,
+} from "./terms.js";
 
 export const STYLESHEET_FILE = "site.css";
 const CRATE = "ro-crate-metadata.json";
@@ -266,7 +274,14 @@ export class Site {
       );
     }
     const defaults = answers.get(lens) as Map<string, Answer>;
-    const things = thingsWithPages(defaults);
+    const imports = importsOf(defaults);
+    const things = new Map([
+      ...thingsWithPages(defaults),
+      ["import", imports.map(({ thing }) => thing)],
+    ]);
+    const importNames = new Map(
+      imports.map(({ thing, name }) => [thing.value, name]),
+    );
     const placed = options.layout.views.filter(({ file }) =>
       pod.built.has(file ?? ""),
     );
@@ -283,7 +298,7 @@ export class Site {
         of.map(({ value }) => ({
           iri: value,
           folder: folderOf(kind),
-          name: names.get(value) ?? "",
+          name: (kind === "import" ? importNames : names).get(value) ?? "",
           fallback: kind,
         })),
       ),
@@ -451,7 +466,10 @@ export class Site {
     );
     files.set(EXPLORER_SCRIPT_FILE, encoder.encode(EXPLORER_SCRIPT));
     files.set(EXPLORER_STYLE_FILE, encoder.encode(EXPLORER_STYLE));
-    for (const [path, bytes] of await explorerFiles(this))
+    const { data, story } = await explorerBuild(this);
+    if (story.length > 0)
+      files.set("story.html", encoder.encode(storyPage(this, story).text));
+    for (const [path, bytes] of await explorerFiles(this, data))
       files.set(path, bytes);
     for (const path of this.pod.files) {
       const rebuilt = this.pod.built.get(path);
@@ -492,6 +510,25 @@ function thingsWithPages(
       return [kind, [...found.values()]];
     }),
   );
+}
+
+/**
+ * The imports and entry sessions the pod holds, which have pages though no folder of questions is about them: each with
+ * the name its page's address is made from, its label and the time it started, so two imports of one label differ.
+ */
+function importsOf(
+  answers: ReadonlyMap<string, Answer>,
+): { thing: Term; name: string }[] {
+  const found = new Map<string, { thing: Term; name: string }>();
+  for (const row of answers.get(IMPORTED)?.rows ?? []) {
+    const thing = row.get("import");
+    if (thing?.termType !== "NamedNode" || found.has(thing.value)) continue;
+    const words = [row.get("importLabel"), row.get("started")]
+      .flatMap((term) => (term === undefined ? [] : [term.value]))
+      .join(" ");
+    found.set(thing.value, { thing, name: words });
+  }
+  return [...found.values()];
 }
 
 interface CrateEntity {
