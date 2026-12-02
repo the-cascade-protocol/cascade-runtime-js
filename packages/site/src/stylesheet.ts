@@ -106,7 +106,10 @@ section.query, section.term { margin: 1.5rem 0; padding: 1rem 0 0; border-top: 1
   .fact .join { height: 1.5rem; margin: 0; }
   .fact .join::before { display: none; }
 }
-.answer { overflow-x: auto; }
+.answer { overflow-x: auto; background: linear-gradient(to right, #fff 30%, rgba(255, 255, 255, 0)) 0 0 / 2rem 100% no-repeat local,
+            linear-gradient(to left, #fff 30%, rgba(255, 255, 255, 0)) 100% 0 / 2rem 100% no-repeat local,
+            radial-gradient(farthest-side at 0 50%, rgba(20, 32, 42, .45), rgba(20, 32, 42, 0)) 0 0 / 1.1rem 100% no-repeat scroll,
+            radial-gradient(farthest-side at 100% 50%, rgba(20, 32, 42, .45), rgba(20, 32, 42, 0)) 100% 0 / 1.1rem 100% no-repeat scroll; }
 .lenses { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 0 2rem; }
 .also { font-size: .8rem; }
 pre.command { background: var(--paper); padding: .75rem; border-radius: 4px; max-width: 46rem; white-space: pre-wrap;
