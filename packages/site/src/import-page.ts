@@ -5,7 +5,10 @@ import { layout, none, question, queryControl } from "./pages.js";
 import {
   type ActRow,
   channelClass,
+  type Expansion,
+  group,
   historyOf,
+  judged,
   named,
   plural,
 } from "./pod-front.js";
@@ -180,23 +183,76 @@ function happened(site: Site, act: Term, rows: readonly ActRow[]): Content {
     rows.map((one) => one.act),
   );
   if (rows.length === 0) return none(site, answer, false);
+  const filedAnswer = site.question(FILED);
+  const files = group(filedAnswer.rows, "run");
+  const judgments = (one: ActRow): Expansion | undefined => {
+    const own = files.get(one.act.value);
+    return own === undefined
+      ? undefined
+      : judged(site, filedAnswer, one.act, own);
+  };
+  const columns: [string, boolean, (one: ActRow) => Content][] = [
+    [
+      "Date",
+      rows.some((one) => val(one.row, "started") !== undefined),
+      (one) => {
+        const started = val(one.row, "started");
+        return (
+          started !== undefined &&
+          markup`<time datetime="${started}">${when(started)}</time>`
+        );
+      },
+    ],
+    [
+      "Channel",
+      rows.some((one) => val(one.row, "channel") !== undefined),
+      (one) => {
+        const channel = val(one.row, "channel") ?? "";
+        return markup`<span class="ch ${channelClass(channel)}">${channel}</span>`;
+      },
+    ],
+    [
+      "What happened",
+      rows.some((one) => val(one.row, "actLabel") !== undefined),
+      (one) => {
+        const label = val(one.row, "actLabel");
+        return one.act.value === act.value || label === undefined
+          ? label
+          : named(site, one.act, label);
+      },
+    ],
+    [
+      "Said by",
+      rows.some((one) => one.saidBy.length > 0),
+      (one) => one.saidBy.join(", "),
+    ],
+    [
+      "Written down by",
+      rows.some((one) => one.writtenDownBy.length > 0),
+      (one) => one.writtenDownBy.join(", "),
+    ],
+    [
+      "Records",
+      rows.some(
+        (one) =>
+          val(one.row, "records") !== undefined || judgments(one) !== undefined,
+      ),
+      (one) => judgments(one)?.count ?? val(one.row, "records"),
+    ],
+  ];
+  const kept = columns.filter(([, present]) => present);
   return markup`${queryControl(site, answer)}<div class="answer">
 <table class="happened">
-<thead><tr><th>Date</th><th>Channel</th><th>What happened</th><th>Said by</th><th>Written down by</th><th>Records</th></tr></thead>
+<thead><tr>${kept.map(([heading]) => markup`<th>${heading}</th>`)}</tr></thead>
 <tbody>
 ${rows.map((one) => {
-  const started = val(one.row, "started");
-  const channel = val(one.row, "channel") ?? "";
-  const label = val(one.row, "actLabel");
-  return markup`<tr data-act="${one.act.value}">
-<td data-label="Date">${started !== undefined && markup`<time datetime="${started}">${when(started)}</time>`}</td>
-<td data-label="Channel"><span class="ch ${channelClass(channel)}">${channel}</span></td>
-<td data-label="What happened">${one.act.value === act.value || label === undefined ? label : named(site, one.act, label)}</td>
-<td data-label="Said by">${one.saidBy.join(", ")}</td>
-<td data-label="Written down by">${one.writtenDownBy.join(", ")}</td>
-<td data-label="Records">${val(one.row, "records")}</td>
-</tr>
-`;
+  const opens = judgments(one)?.opens;
+  return markup`<tr data-act="${one.act.value}">${kept.map(([heading, , cell]) => markup`<td data-label="${heading}">${cell(one)}</td>`)}</tr>
+${
+  opens !== undefined &&
+  markup`<tr class="expansion" data-of="${one.act.value}"><td colspan="${kept.length}">${opens}</td></tr>
+`
+}`;
 })}</tbody>
 </table>
 </div>

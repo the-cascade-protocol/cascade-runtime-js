@@ -30,6 +30,7 @@ const KIT = "alex-rivera";
 const FEATURE = `conformance/${KIT}/${KIT}.feature`;
 const HISTORY = "pod/What happened, in order";
 const IMPORTED = "pod/What each import brought in";
+const FILED_RUNS = "pod/What each matcher run filed";
 const REVISIONS = "record/Its revisions, in the order they arrived";
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const text = (bytes: Uint8Array | undefined): string =>
@@ -264,7 +265,10 @@ describe("An import page and the story page · Site.files()", () => {
           assert.ok(own.includes(escape(when(valueOf(row, "started")))), one);
         }
         const controlPaths = controls(next).map(({ path }) => path);
-        assert.equal(controlPaths.length, 1, act);
+        const judged = wanted.filter((one) =>
+          rowsOf(FILED_RUNS).some((row) => valueOf(row, "run") === one),
+        );
+        assert.equal(controlPaths.length, 1 + judged.length, act);
         assert.ok(controlPaths[0]?.includes(HISTORY), act);
         assert.deepEqual(controlsBelowRows(next), [], act);
         assert.ok(!/class="next"/.test(page), act);
@@ -543,5 +547,121 @@ describe("An import page and the story page · Site.files()", () => {
       assert.match(own, /refused/);
       assert.equal((answered(site, []).text.match(/<tr><td/g) ?? []).length, 0);
     });
+  });
+});
+
+/** What happened next on an import's page, for an import whose matcher run filed judgments and whose acts name no one who wrote them down. */
+describe("An import page's History rows · Site.files() · given sam-rivera's FHIR imports", () => {
+  let sam: Site;
+  let samFiles: Map<string, Uint8Array>;
+
+  before(async () => {
+    const pod = new MemoryFiles("https://pod.example/");
+    const feature = "conformance/sam-rivera/sam-rivera.feature";
+    await featurePod(vocabulary, feature, pod, {});
+    sam = await Site.build({
+      vocabulary: vocabulary.files,
+      layout: vocabulary.layout,
+      build: vocabulary.build,
+      pod,
+      lens: vocabulary.config.lens,
+      defaultLens: vocabulary.config.lens,
+      newStore: () => new OxigraphStore(),
+      name: "sam-rivera",
+      at: "2026-03-30T08:00:00Z",
+      ask: "npm run ask -- sam-rivera",
+      chrome: PLAIN,
+      kit: "sam-rivera",
+    });
+    samFiles = await sam.files();
+  });
+
+  const nextOf = (act: string): string => {
+    const thing = sam.things.get("import")?.find(({ value }) => value === act);
+    const path = thing === undefined ? undefined : sam.page(thing);
+    return section(text(samFiles.get(path ?? "no such page")), "next");
+  };
+  const imports = (): string[] => [
+    ...new Set(
+      sam.question(IMPORTED).rows.map((row) => valueOf(row, "import") ?? ""),
+    ),
+  ];
+  const headings = (next: string): string[] =>
+    [
+      ...(
+        /<table class="happened">\s*<thead>([\s\S]*?)<\/thead>/.exec(
+          next,
+        )?.[1] ?? ""
+      ).matchAll(/<th>([^<]*)<\/th>/g),
+    ].map(([, name]) => name ?? "");
+
+  it("shows only the columns that say something on some row", () => {
+    assert.ok(imports().length > 0, "imports");
+    for (const act of imports()) {
+      const next = nextOf(act);
+      const rows = [...next.matchAll(/<tr data-act="[^"]*">([\s\S]*?)<\/tr>/g)];
+      const shown = headings(next);
+      for (const name of shown)
+        assert.ok(
+          rows.some(
+            ([, cells]) =>
+              new RegExp(`data-label="${name}">[^<]`).test(cells ?? "") ||
+              new RegExp(`data-label="${name}"><(?!/td)`).test(cells ?? ""),
+          ),
+          `${act}: ${name} says something`,
+        );
+      for (const [, cells] of rows)
+        assert.equal(
+          (cells?.match(/<td data-label=/g) ?? []).length,
+          shown.length,
+          act,
+        );
+    }
+    const fhir = imports().filter((act) =>
+      /import$/.test(
+        valueOf(
+          sam
+            .question(HISTORY)
+            .rows.find((row) => valueOf(row, "act") === act) as Row,
+          "channel",
+        ) ?? "",
+      ),
+    );
+    assert.ok(fhir.length > 0, "a FHIR import");
+    for (const act of fhir) {
+      const shown = headings(nextOf(act));
+      assert.ok(!shown.includes("Written down by"), `${act}: an empty column`);
+      assert.ok(shown.includes("Date"), act);
+    }
+  });
+
+  it("opens the judgments a matcher run filed under its row, as the front page's History does", () => {
+    const filed = sam.question(FILED_RUNS).rows;
+    let opened = 0;
+    for (const act of imports()) {
+      const next = nextOf(act);
+      for (const [, run] of next.matchAll(/<tr data-act="([^"]*)"/g)) {
+        const judgments = new Set(
+          filed
+            .filter((row) => valueOf(row, "run") === run)
+            .map((row) => valueOf(row, "judgment")),
+        );
+        if (judgments.size === 0) continue;
+        opened += 1;
+        const own = next.slice(
+          next.indexOf(`<tr class="expansion" data-of="${run}"`),
+        );
+        assert.ok(own.startsWith('<tr class="expansion"'), String(run));
+        assert.ok(own.includes("Show the judgments"), String(run));
+        assert.match(
+          next.slice(
+            next.indexOf(`<tr data-act="${run}"`),
+            next.indexOf(`<tr class="expansion" data-of="${run}"`),
+          ),
+          new RegExp(`${judgments.size} judgments? filed`),
+        );
+      }
+    }
+    assert.ok(opened > 0, "a matcher run that filed judgments");
   });
 });
