@@ -195,6 +195,14 @@ describe("An import page and the story page · Site.files()", () => {
         ),
       );
       assert.ok(download.includes("Retrieved"));
+      assert.ok(!download.includes("<dl"), "a table, not a list of terms");
+      const table = /<table class="download">[\s\S]*?<\/table>/.exec(download);
+      assert.ok(table, "the download is a table");
+      assert.equal(
+        [...table[0].matchAll(/<tr\b/g)].length,
+        2,
+        "its heading row and one row",
+      );
       for (const document of documents) {
         const link = site.href({
           termType: "NamedNode",
@@ -297,6 +305,47 @@ describe("An import page and the story page · Site.files()", () => {
         );
         return !/import$/.test(channel ?? "");
       }) ?? "";
+
+    it("shows what happened next as History rows, with no sentence", () => {
+      let withCaused = 0;
+      for (const act of imports()) {
+        const page = at(pageOf(act));
+        const next = section(page, "next");
+        const caused = rowsOf(HISTORY).filter(
+          (row) => valueOf(row, "cause") === act,
+        );
+        withCaused += caused.length > 0 ? 1 : 0;
+        const wanted = [act, ...caused.map((row) => valueOf(row, "act") ?? "")];
+        const shown = [...next.matchAll(/<tr data-act="([^"]*)"/g)].map(
+          ([, one]) => one,
+        );
+        assert.deepEqual([...shown].sort(), [...wanted].sort(), act);
+        for (const one of wanted) {
+          const row = rowsOf(HISTORY).find(
+            (each) => valueOf(each, "act") === one,
+          ) as Row;
+          const own = next.slice(next.indexOf(`<tr data-act="${one}"`));
+          assert.ok(own.includes(escape(valueOf(row, "channel") ?? "?")), one);
+          assert.ok(own.includes(escape(when(valueOf(row, "started")))), one);
+        }
+        const controlPaths = controls(next).map(({ path }) => path);
+        assert.equal(controlPaths.length, 1, act);
+        assert.ok(controlPaths[0]?.includes(HISTORY), act);
+        assert.deepEqual(controlsBelowRows(next), [], act);
+        assert.ok(!/class="next"/.test(page), act);
+        for (const sentence of [
+          "informed by this import",
+          "said whose",
+          "No About says",
+          "This import started",
+          "This session started",
+        ])
+          assert.ok(!page.includes(sentence), `${act}: ${sentence}`);
+        for (const id of ["already", "about"])
+          assert.ok(!page.includes(`id="${id}"`), `${act}: ${id}`);
+      }
+      assert.ok(withCaused > 0, "an import a matcher run was informed by");
+    });
 
     it("lists as what happened next only the Abouts started at or after the import, the earlier ones under Already said", () => {
       let later = 0;
