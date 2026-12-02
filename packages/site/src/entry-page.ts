@@ -15,7 +15,6 @@ const JUDGED = "judgment/Who judged what";
 const COUNTS = "judgment/Whether it counts";
 const PROFILE_NAMED = "profile/Which judgments name it";
 const WHOSE = "profile/Whose it is counted as";
-const SEPARATOR = "\u001F";
 const MONTHS = [
   "January",
   "February",
@@ -312,22 +311,18 @@ function claimSentence(
   return `${capitalised(object)} arrived${dated}${how}, and the pod names no one who said ${them}.`;
 }
 
-/** Each withdrawal of the records, from `entry/What a person made or agreed to`'s withdrawn column: "Sally withdrew it on 6 January 2026." */
-function withdrawalSentences(made: Answer, alone: boolean): string[] {
+/** Each withdrawal of the records, from the rows of `judgment/Who judged what`: "Sally withdrew it on 6 January 2026." */
+function withdrawalSentences(
+  names: ReadonlyMap<string, string>,
+  judged: readonly Judged[],
+  records: readonly Term[],
+  alone: boolean,
+): string[] {
+  const of = new Set(records.map(written));
   const said = new Map<string, number>();
-  for (const withdrawn of distinct(
-    made.rows.flatMap((row) => {
-      const record = row.get("record");
-      const value = cell(row, "withdrawn");
-      return record === undefined || value === undefined || value === ""
-        ? []
-        : value.split(SEPARATOR).map((one) => `${written(record)} ${one}`);
-    }),
-  )) {
-    const found = /^\S+ withdrawn by (.+?)(?: at (\S+))?$/.exec(withdrawn);
-    if (found === null) continue;
-    const [, who = "", at] = found;
-    const sentence = `${capitalised(who)} withdrew ${alone ? "it" : "@"}${at === undefined ? "" : ` on ${day(at)}`}.`;
+  for (const one of judged) {
+    if (one.verdict !== undefined || !of.has(one.retracts ?? "")) continue;
+    const sentence = `${capitalised(calledIn(names, one.author))} withdrew ${alone ? "it" : "@"}${one.made === undefined ? "" : ` on ${day(one.made)}`}.`;
     said.set(sentence, (said.get(sentence) ?? 0) + 1);
   }
   return [...said].map(([sentence, times]) =>
@@ -335,18 +330,23 @@ function withdrawalSentences(made: Answer, alone: boolean): string[] {
   );
 }
 
-/** How many versions the records have, where any has more than one: "It has 2 versions; the latest arrived on …". */
+/** How many versions the records have, where any has more than one: "It has 2 versions; the current one arrived on …". */
 function versionSentence(revisions: Answer, records: number): string[] {
-  const fresh = revisions.rows.filter(
-    (row) => cell(row, "change") === "a new version",
-  );
-  const versions = distinct(fresh.map((row) => cell(row, "version"))).length;
+  const versions = distinct(
+    revisions.rows
+      .filter((row) => cell(row, "change") === "a new version")
+      .map((row) => cell(row, "version")),
+  ).length;
   if (versions <= records) return [];
-  const latest = distinct(fresh.map((row) => cell(row, "arrived")))
+  const current = distinct(
+    revisions.rows
+      .filter((row) => cell(row, "current") === "true")
+      .map((row) => cell(row, "arrived")),
+  )
     .sort()
-    .at(-1);
+    .map(day);
   return [
-    `${records === 1 ? "It has" : "Its records have"} ${versions} versions${latest === undefined ? "" : `; the latest arrived on ${day(latest)}`}.`,
+    `${records === 1 ? "It has" : "Its records have"} ${versions} versions${current.length === 0 ? "" : `; the current ${current.length === 1 && records === 1 ? "one" : "ones"} arrived on ${listed(current)}`}.`,
   ];
 }
 
@@ -392,9 +392,10 @@ function recordsPage(
   const names = namesOf([came, made, judged]);
   const alone = records.length === 1;
   const claims = claimsOf(site, names, records, came, revisions);
+  const judgments = judgedOf(judged.rows);
   const sentences = [
     ...(claims.length === 0
-      ? records.length === 0
+      ? records.length === 0 || kind === "record"
         ? []
         : [
             `It is made of ${records.some(({ termType }) => termType === "BlankNode") ? `${records.length} things` : listed(records.map((one) => site.label(one)))}.`,
@@ -404,8 +405,8 @@ function recordsPage(
         : [`It joins ${records.length} records.`]),
     ...claims.map((claim) => claimSentence(claim, alone)),
     ...versionSentence(revisions, records.length),
-    ...judgedSentences(site, names, judgedOf(judged.rows)),
-    ...withdrawalSentences(made, alone),
+    ...judgedSentences(site, names, judgments),
+    ...withdrawalSentences(names, judgments, records, alone),
   ];
   return {
     sentence: sentences.join(" "),
