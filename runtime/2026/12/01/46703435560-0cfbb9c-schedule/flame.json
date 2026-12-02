@@ -1,0 +1,2764 @@
+{
+  "builds": [
+    {
+      "name": "fresh-first-screen-synthea-10y",
+      "scenario": "fresh-first-screen",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "fresh-first-screen-synthea-10y.trace.json",
+        "bytes": 363892,
+        "calls": 3962,
+        "drawn": 3886,
+        "shortestMs": 0,
+        "merged": 76,
+        "mergedEvents": 2,
+        "runMs": 2849.288,
+        "top": [
+          {
+            "name": "arrivals.convert",
+            "selfMs": 462.707,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 319.336,
+            "calls": 249,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "pod.judge",
+            "selfMs": 158.01,
+            "calls": 1,
+            "says": "Claiming one confirmed profile as the pod's owner, by filing the judgment that says so."
+          },
+          {
+            "name": "pod-database.build.load",
+            "selfMs": 150.984,
+            "calls": 1,
+            "says": "Loading the pod's facts into the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "bridge.stage:mapping",
+            "selfMs": 140.852,
+            "calls": 1,
+            "says": "The Bridge runs the adapter's mappings over the source record's facts to produce the pod's facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "union.add",
+            "selfMs": 119.172,
+            "calls": 124,
+            "says": "Adding facts to the pod's in-memory facts."
+          },
+          {
+            "name": "union.loadFiles",
+            "selfMs": 118.571,
+            "calls": 14,
+            "says": "Loading the pod's files into memory as facts."
+          },
+          {
+            "name": "core-pod.import.adapters",
+            "selfMs": 100.02,
+            "calls": 1,
+            "says": "Reading the adapter that knows how to convert this kind of record. Sits inside scenario.import."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 81.165,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "arrivals.parseGraph",
+            "selfMs": 76.987,
+            "calls": 1,
+            "says": "Reading the converted records as facts. Sits inside scenario.import."
+          }
+        ],
+        "bridgeQueries": [
+          {
+            "name": "record.rq",
+            "ms": 52.095,
+            "calls": 647,
+            "says": "The Bridge's query for record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "referenced-record.rq",
+            "ms": 29.939,
+            "calls": 647,
+            "says": "The Bridge's query for referenced record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "date-table.rq",
+            "ms": 22.171,
+            "calls": 647,
+            "says": "The Bridge's query for date table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "coding-system-table.rq",
+            "ms": 14.561,
+            "calls": 647,
+            "says": "The Bridge's query for coding system table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "lab-result-codes.rq",
+            "ms": 8.955,
+            "calls": 647,
+            "says": "The Bridge's query for lab result codes, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "lab-result.rq",
+            "ms": 8.552,
+            "calls": 647,
+            "says": "The Bridge's query for lab result, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "number-table.rq",
+            "ms": 7.626,
+            "calls": 647,
+            "says": "The Bridge's query for number table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "medication-table.rq",
+            "ms": 6.646,
+            "calls": 647,
+            "says": "The Bridge's query for medication table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "detect.rq",
+            "ms": 6.459,
+            "calls": 1,
+            "says": "The query that recognises what kind of record this is. Sits inside bridge.stage-detect."
+          },
+          {
+            "name": "lab-result-quantities.rq",
+            "ms": 5.687,
+            "calls": 647,
+            "says": "The Bridge's query for lab result quantities, which pulls those out of the converted source. Sits inside arrivals.convert."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "fresh-first-screen-synthea-10y.cpuprofile",
+        "bytes": 659949,
+        "workers": [
+          {
+            "file": "fresh-first-screen-synthea-10y.wasm-worker.cpuprofile",
+            "bytes": 69768,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "fresh-first-screen-synthea-10y.wasm-worker-2.cpuprofile",
+            "bytes": 51400,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "fresh-first-screen-synthea-10y.wasm-worker-3.cpuprofile",
+            "bytes": 1310943,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "fresh-first-screen-synthea-10y.pod-database-worker.cpuprofile",
+            "bytes": 81994,
+            "role": "pod-database-worker"
+          }
+        ]
+      }
+    },
+    {
+      "name": "close-synthea-10y",
+      "scenario": "close",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "close-synthea-10y.trace.json",
+        "bytes": 1787,
+        "calls": 7,
+        "drawn": 7,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 73.755,
+        "top": [
+          {
+            "name": "core-pod.keepBuild.dump",
+            "selfMs": 36.857,
+            "calls": 1,
+            "says": "Gathering the pod's facts to put in the saved database. Sits inside core-pod.keepbuild."
+          },
+          {
+            "name": "core-pod.keepBuild",
+            "selfMs": 22.074,
+            "calls": 1,
+            "says": "Preparing the content of the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 11.864,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "files.write.file",
+            "selfMs": 2.309,
+            "calls": 1,
+            "says": "Writing one file into the pod's folder."
+          },
+          {
+            "name": "core-pod.keepBuild.write",
+            "selfMs": 0.324,
+            "calls": 1,
+            "says": "Writing the gathered facts into the saved database. Sits inside core-pod.keepbuild."
+          },
+          {
+            "name": "core-pod.keepDatabase",
+            "selfMs": 0.27,
+            "calls": 1,
+            "says": "Saving the pod's database so the next opening is fast. Sits inside scenario.close."
+          },
+          {
+            "name": "files.write.rename",
+            "selfMs": 0.057,
+            "calls": 1,
+            "says": "Moving a finished file into place, so a half-written file is never seen."
+          }
+        ],
+        "bridgeQueries": []
+      },
+      "cpu": {
+        "file": "fresh-first-screen-synthea-10y.cpuprofile",
+        "bytes": 659949,
+        "workers": [
+          {
+            "file": "fresh-first-screen-synthea-10y.wasm-worker.cpuprofile",
+            "bytes": 69768,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "fresh-first-screen-synthea-10y.wasm-worker-2.cpuprofile",
+            "bytes": 51400,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "fresh-first-screen-synthea-10y.wasm-worker-3.cpuprofile",
+            "bytes": 1310943,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "fresh-first-screen-synthea-10y.pod-database-worker.cpuprofile",
+            "bytes": 81994,
+            "role": "pod-database-worker"
+          }
+        ],
+        "processOf": "fresh-first-screen"
+      }
+    },
+    {
+      "name": "reopen-first-answer-synthea-10y",
+      "scenario": "reopen-first-answer",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "reopen-first-answer-synthea-10y.trace.json",
+        "bytes": 22778,
+        "calls": 221,
+        "drawn": 197,
+        "shortestMs": 0,
+        "merged": 24,
+        "mergedEvents": 1,
+        "runMs": 155.768,
+        "top": [
+          {
+            "name": "files.read.file",
+            "selfMs": 78.28,
+            "calls": 189,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 66.965,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "question:pod/My active conditions",
+            "selfMs": 48.378,
+            "calls": 1,
+            "says": "The answer to: pod my active conditions."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 10.168,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 9.397,
+            "calls": 20,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "question:pod/My active medications",
+            "selfMs": 1.918,
+            "calls": 1,
+            "says": "The answer to: pod my active medications."
+          },
+          {
+            "name": "core-pod.inputsHash",
+            "selfMs": 1.252,
+            "calls": 1,
+            "says": "Working out a fingerprint of everything a result depends on, to know when it can be reused."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 1.077,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "union.loadTurtle",
+            "selfMs": 0.78,
+            "calls": 1,
+            "says": "Loading text-format facts into memory."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 0.709,
+            "calls": 1,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          }
+        ],
+        "bridgeQueries": []
+      },
+      "cpu": {
+        "file": "reopen-first-answer-synthea-10y.cpuprofile",
+        "bytes": 229477,
+        "workers": []
+      }
+    },
+    {
+      "name": "question-page-synthea-10y",
+      "scenario": "question-page",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "question-page-synthea-10y.trace.json",
+        "bytes": 3813,
+        "calls": 16,
+        "drawn": 16,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 23.36,
+        "top": [
+          {
+            "name": "question.page:pod/What each import brought in",
+            "selfMs": 5.184,
+            "calls": 1,
+            "says": "One page of the answer to: pod what each import brought in."
+          },
+          {
+            "name": "question.page:pod/What everything is called",
+            "selfMs": 4.684,
+            "calls": 1,
+            "says": "One page of the answer to: pod what everything is called."
+          },
+          {
+            "name": "question.page:pod/My medication history",
+            "selfMs": 2.477,
+            "calls": 1,
+            "says": "One page of the answer to: pod my medication history."
+          },
+          {
+            "name": "question.page:pod/My active medications",
+            "selfMs": 1.96,
+            "calls": 1,
+            "says": "One page of the answer to: pod my active medications."
+          },
+          {
+            "name": "question.page:profile/What needs review",
+            "selfMs": 1.703,
+            "calls": 1,
+            "says": "One page of the answer to: profile what needs review."
+          },
+          {
+            "name": "question.page:pod/My condition history",
+            "selfMs": 1.155,
+            "calls": 1,
+            "says": "One page of the answer to: pod my condition history."
+          },
+          {
+            "name": "question.page:pod/How many of each kind",
+            "selfMs": 1.092,
+            "calls": 1,
+            "says": "One page of the answer to: pod how many of each kind."
+          },
+          {
+            "name": "question.page:pod/My lab results",
+            "selfMs": 1.064,
+            "calls": 1,
+            "says": "One page of the answer to: pod my lab results."
+          },
+          {
+            "name": "question.page:pod/The person this pod is about",
+            "selfMs": 0.716,
+            "calls": 1,
+            "says": "One page of the answer to: pod the person this pod is about."
+          },
+          {
+            "name": "question.page:pod/My reports, notes and documents",
+            "selfMs": 0.686,
+            "calls": 1,
+            "says": "One page of the answer to: pod my reports notes and documents."
+          }
+        ],
+        "bridgeQueries": []
+      },
+      "cpu": {
+        "file": "question-page-synthea-10y.cpuprofile",
+        "bytes": 221861,
+        "workers": []
+      }
+    },
+    {
+      "name": "reimport-identical-synthea-10y",
+      "scenario": "reimport-identical",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "reimport-identical-synthea-10y.trace.json",
+        "bytes": 27172,
+        "calls": 253,
+        "drawn": 229,
+        "shortestMs": 0,
+        "merged": 24,
+        "mergedEvents": 1,
+        "runMs": 245.236,
+        "top": [
+          {
+            "name": "files.read.file",
+            "selfMs": 87.848,
+            "calls": 200,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 59.055,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "kept.readBack.restore",
+            "selfMs": 53.535,
+            "calls": 1,
+            "says": "Restoring the saved answers into memory. Sits inside kept.readback."
+          },
+          {
+            "name": "scenario.import",
+            "selfMs": 46.411,
+            "calls": 1,
+            "says": "Bringing the whole record into the pod: converting it, checking it, saving it and judging which records are the same."
+          },
+          {
+            "name": "core-pod.besideDigest",
+            "selfMs": 18.805,
+            "calls": 1,
+            "says": "Fingerprinting the saved state kept beside the pod, to check it is intact when the pod opens."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 11.277,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 10.071,
+            "calls": 21,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "core-pod.builtDigests",
+            "selfMs": 6.752,
+            "calls": 1,
+            "says": "Checking that each saved answer file is still the one the saved state was made with."
+          },
+          {
+            "name": "pod.profilesTied",
+            "selfMs": 5.327,
+            "calls": 1,
+            "says": "Looking up which profiles the person has already said are, or are not, themselves."
+          },
+          {
+            "name": "question.page:pod/My lab results",
+            "selfMs": 3.537,
+            "calls": 1,
+            "says": "One page of the answer to: pod my lab results."
+          }
+        ],
+        "bridgeQueries": []
+      },
+      "cpu": {
+        "file": "reimport-identical-synthea-10y.cpuprofile",
+        "bytes": 244621,
+        "workers": []
+      }
+    },
+    {
+      "name": "reimport-changed-synthea-10y",
+      "scenario": "reimport-changed",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "reimport-changed-synthea-10y.trace.json",
+        "bytes": 206459,
+        "calls": 2151,
+        "drawn": 2099,
+        "shortestMs": 0,
+        "merged": 52,
+        "mergedEvents": 2,
+        "runMs": 1824.289,
+        "top": [
+          {
+            "name": "arrivals.convert",
+            "selfMs": 468.361,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "bridge.stage:mapping",
+            "selfMs": 145.094,
+            "calls": 1,
+            "says": "The Bridge runs the adapter's mappings over the source record's facts to produce the pod's facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "core-pod.import.adapters",
+            "selfMs": 120.641,
+            "calls": 1,
+            "says": "Reading the adapter that knows how to convert this kind of record. Sits inside scenario.import."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 120.306,
+            "calls": 321,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 102.649,
+            "calls": 116,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "bridge.stage:documentTable",
+            "selfMs": 80.954,
+            "calls": 1,
+            "says": "The Bridge builds the table of documents that the source record contains. Sits inside arrivals.convert."
+          },
+          {
+            "name": "pod-database.keyed.screens",
+            "selfMs": 70.985,
+            "calls": 2,
+            "says": "Updating the saved database's ready-made answer tables."
+          },
+          {
+            "name": "bridge.stage:lift",
+            "selfMs": 68.687,
+            "calls": 1,
+            "says": "The Bridge lifts the source record into facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.parseGraph",
+            "selfMs": 67.156,
+            "calls": 1,
+            "says": "Reading the converted records as facts. Sits inside scenario.import."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 60.413,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          }
+        ],
+        "bridgeQueries": [
+          {
+            "name": "record.rq",
+            "ms": 53.33,
+            "calls": 647,
+            "says": "The Bridge's query for record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "referenced-record.rq",
+            "ms": 31.241,
+            "calls": 647,
+            "says": "The Bridge's query for referenced record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "date-table.rq",
+            "ms": 27.307,
+            "calls": 647,
+            "says": "The Bridge's query for date table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "coding-system-table.rq",
+            "ms": 15.712,
+            "calls": 647,
+            "says": "The Bridge's query for coding system table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "lab-result-codes.rq",
+            "ms": 9.107,
+            "calls": 647,
+            "says": "The Bridge's query for lab result codes, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "lab-result.rq",
+            "ms": 8.789,
+            "calls": 647,
+            "says": "The Bridge's query for lab result, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "number-table.rq",
+            "ms": 8.35,
+            "calls": 647,
+            "says": "The Bridge's query for number table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "detect.rq",
+            "ms": 6.693,
+            "calls": 1,
+            "says": "The query that recognises what kind of record this is. Sits inside bridge.stage-detect."
+          },
+          {
+            "name": "lab-result-quantities.rq",
+            "ms": 5.805,
+            "calls": 647,
+            "says": "The Bridge's query for lab result quantities, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "medication.rq",
+            "ms": 4.571,
+            "calls": 647,
+            "says": "The Bridge's query for medication, which pulls those out of the converted source. Sits inside arrivals.convert."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "reimport-changed-synthea-10y.cpuprofile",
+        "bytes": 499313,
+        "workers": [
+          {
+            "file": "reimport-changed-synthea-10y.wasm-worker.cpuprofile",
+            "bytes": 62140,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "reimport-changed-synthea-10y.wasm-worker-2.cpuprofile",
+            "bytes": 62635,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "reimport-changed-synthea-10y.wasm-worker-3.cpuprofile",
+            "bytes": 1298778,
+            "role": "wasm-worker"
+          }
+        ]
+      }
+    },
+    {
+      "name": "add-one-record-synthea-10y",
+      "scenario": "add-one-record",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "add-one-record-synthea-10y.trace.json",
+        "bytes": 204188,
+        "calls": 2125,
+        "drawn": 2073,
+        "shortestMs": 0,
+        "merged": 52,
+        "mergedEvents": 2,
+        "runMs": 1794.111,
+        "top": [
+          {
+            "name": "arrivals.convert",
+            "selfMs": 467.121,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "bridge.stage:mapping",
+            "selfMs": 145.218,
+            "calls": 1,
+            "says": "The Bridge runs the adapter's mappings over the source record's facts to produce the pod's facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 120.025,
+            "calls": 321,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "core-pod.import.adapters",
+            "selfMs": 111.622,
+            "calls": 1,
+            "says": "Reading the adapter that knows how to convert this kind of record. Sits inside scenario.import."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 108.37,
+            "calls": 121,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "bridge.stage:documentTable",
+            "selfMs": 71.782,
+            "calls": 1,
+            "says": "The Bridge builds the table of documents that the source record contains. Sits inside arrivals.convert."
+          },
+          {
+            "name": "pod-database.keyed.screens",
+            "selfMs": 67.264,
+            "calls": 2,
+            "says": "Updating the saved database's ready-made answer tables."
+          },
+          {
+            "name": "bridge.stage:lift",
+            "selfMs": 66.907,
+            "calls": 1,
+            "says": "The Bridge lifts the source record into facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.parseGraph",
+            "selfMs": 63.368,
+            "calls": 1,
+            "says": "Reading the converted records as facts. Sits inside scenario.import."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 60.703,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          }
+        ],
+        "bridgeQueries": [
+          {
+            "name": "record.rq",
+            "ms": 52.868,
+            "calls": 648,
+            "says": "The Bridge's query for record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "referenced-record.rq",
+            "ms": 31.999,
+            "calls": 648,
+            "says": "The Bridge's query for referenced record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "date-table.rq",
+            "ms": 21.679,
+            "calls": 648,
+            "says": "The Bridge's query for date table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "coding-system-table.rq",
+            "ms": 14.884,
+            "calls": 648,
+            "says": "The Bridge's query for coding system table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "lab-result-codes.rq",
+            "ms": 9.188,
+            "calls": 648,
+            "says": "The Bridge's query for lab result codes, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "lab-result.rq",
+            "ms": 8.641,
+            "calls": 648,
+            "says": "The Bridge's query for lab result, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "number-table.rq",
+            "ms": 7.674,
+            "calls": 648,
+            "says": "The Bridge's query for number table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "detect.rq",
+            "ms": 6.453,
+            "calls": 1,
+            "says": "The query that recognises what kind of record this is. Sits inside bridge.stage-detect."
+          },
+          {
+            "name": "lab-result-quantities.rq",
+            "ms": 5.883,
+            "calls": 648,
+            "says": "The Bridge's query for lab result quantities, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "medication.rq",
+            "ms": 4.648,
+            "calls": 648,
+            "says": "The Bridge's query for medication, which pulls those out of the converted source. Sits inside arrivals.convert."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "add-one-record-synthea-10y.cpuprofile",
+        "bytes": 507769,
+        "workers": [
+          {
+            "file": "add-one-record-synthea-10y.wasm-worker.cpuprofile",
+            "bytes": 58582,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "add-one-record-synthea-10y.wasm-worker-2.cpuprofile",
+            "bytes": 57746,
+            "role": "wasm-worker"
+          },
+          {
+            "file": "add-one-record-synthea-10y.wasm-worker-3.cpuprofile",
+            "bytes": 1326221,
+            "role": "wasm-worker"
+          }
+        ]
+      }
+    },
+    {
+      "name": "question-after-update-synthea-10y",
+      "scenario": "question-after-update",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "question-after-update-synthea-10y.trace.json",
+        "bytes": 22765,
+        "calls": 221,
+        "drawn": 197,
+        "shortestMs": 0,
+        "merged": 24,
+        "mergedEvents": 1,
+        "runMs": 150.397,
+        "top": [
+          {
+            "name": "files.read.file",
+            "selfMs": 80.767,
+            "calls": 189,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 59.728,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "question:pod/My active conditions",
+            "selfMs": 46.914,
+            "calls": 1,
+            "says": "The answer to: pod my active conditions."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 10.492,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 9.396,
+            "calls": 20,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "question:pod/My active medications",
+            "selfMs": 1.85,
+            "calls": 1,
+            "says": "The answer to: pod my active medications."
+          },
+          {
+            "name": "core-pod.inputsHash",
+            "selfMs": 1.223,
+            "calls": 1,
+            "says": "Working out a fingerprint of everything a result depends on, to know when it can be reused."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 0.978,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "union.loadTurtle",
+            "selfMs": 0.709,
+            "calls": 1,
+            "says": "Loading text-format facts into memory."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 0.679,
+            "calls": 1,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          }
+        ],
+        "bridgeQueries": []
+      },
+      "cpu": {
+        "file": "question-after-update-synthea-10y.cpuprofile",
+        "bytes": 216508,
+        "workers": []
+      }
+    },
+    {
+      "name": "reopen-after-kill-synthea-10y",
+      "scenario": "reopen-after-kill",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "reopen-after-kill-synthea-10y.trace.json",
+        "bytes": 48814,
+        "calls": 445,
+        "drawn": 380,
+        "shortestMs": 0,
+        "merged": 65,
+        "mergedEvents": 2,
+        "runMs": 1058.941,
+        "top": [
+          {
+            "name": "scenario.close",
+            "selfMs": 379.23,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 177.252,
+            "calls": 44,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "pod-database.build.load",
+            "selfMs": 162.482,
+            "calls": 1,
+            "says": "Loading the pod's facts into the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 84.422,
+            "calls": 200,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "pod-database.build.screens:fill",
+            "selfMs": 69.109,
+            "calls": 1,
+            "says": "Filling in the database's ready-made answer tables. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 64.337,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "pod-database.build.worker",
+            "selfMs": 57.656,
+            "calls": 1,
+            "says": "Starting the helper that builds the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "question:pod/My active conditions",
+            "selfMs": 50.3,
+            "calls": 1,
+            "says": "The answer to: pod my active conditions."
+          },
+          {
+            "name": "union.loadFiles",
+            "selfMs": 45.606,
+            "calls": 1,
+            "says": "Loading the pod's files into memory as facts."
+          },
+          {
+            "name": "union.add",
+            "selfMs": 45.561,
+            "calls": 37,
+            "says": "Adding facts to the pod's in-memory facts."
+          }
+        ],
+        "bridgeQueries": []
+      },
+      "cpu": {
+        "file": "reopen-after-kill-synthea-10y.cpuprofile",
+        "bytes": 314512,
+        "workers": [
+          {
+            "file": "reopen-after-kill-synthea-10y.pod-database-worker.cpuprofile",
+            "bytes": 80446,
+            "role": "pod-database-worker"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh-first-screen-synthea-lifetime",
+      "scenario": "fresh-first-screen",
+      "dataset": "synthea-lifetime",
+      "encrypted": false,
+      "trace": {
+        "file": "fresh-first-screen-synthea-lifetime.trace.json",
+        "bytes": 4061862,
+        "calls": 47483,
+        "drawn": 47407,
+        "shortestMs": 0,
+        "merged": 76,
+        "mergedEvents": 2,
+        "runMs": 72274.647,
+        "top": [
+          {
+            "name": "bridge.stage:mapping",
+            "selfMs": 22856.836,
+            "calls": 1,
+            "says": "The Bridge runs the adapter's mappings over the source record's facts to produce the pod's facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.convert",
+            "selfMs": 9155.306,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 7094.652,
+            "calls": 699,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "pod-database.build.load",
+            "selfMs": 3002.284,
+            "calls": 1,
+            "says": "Loading the pod's facts into the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "bridge.stage:lift",
+            "selfMs": 2444.379,
+            "calls": 1,
+            "says": "The Bridge lifts the source record into facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "question:entry/Where it came from",
+            "selfMs": 2433.446,
+            "calls": 1,
+            "says": "The answer to: entry where it came from."
+          },
+          {
+            "name": "question:pod/What was seen more than once",
+            "selfMs": 2433.443,
+            "calls": 1,
+            "says": "The answer to: pod what was seen more than once."
+          },
+          {
+            "name": "question:entry/What needs review",
+            "selfMs": 2433.442,
+            "calls": 1,
+            "says": "The answer to: entry what needs review."
+          },
+          {
+            "name": "question:pod/My genetic variants",
+            "selfMs": 2433.441,
+            "calls": 1,
+            "says": "The answer to: pod my genetic variants."
+          },
+          {
+            "name": "question:pod/What each report says of a variant",
+            "selfMs": 2433.44,
+            "calls": 1,
+            "says": "The answer to: pod what each report says of a variant."
+          }
+        ],
+        "bridgeQueries": [
+          {
+            "name": "referenced-record.rq",
+            "ms": 20584.746,
+            "calls": 16833,
+            "says": "The Bridge's query for referenced record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record.rq",
+            "ms": 859.363,
+            "calls": 16833,
+            "says": "The Bridge's query for record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "coding-system-table.rq",
+            "ms": 385.081,
+            "calls": 16833,
+            "says": "The Bridge's query for coding system table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "date-table.rq",
+            "ms": 292.564,
+            "calls": 16833,
+            "says": "The Bridge's query for date table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "number-table.rq",
+            "ms": 189.285,
+            "calls": 16833,
+            "says": "The Bridge's query for number table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "narrative-text.rq",
+            "ms": 154.967,
+            "calls": 16833,
+            "says": "The Bridge's query for narrative text, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report-results.rq",
+            "ms": 129.155,
+            "calls": 16833,
+            "says": "The Bridge's query for report results, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record-table.rq",
+            "ms": 119.869,
+            "calls": 16833,
+            "says": "The Bridge's query for record table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report.rq",
+            "ms": 105.291,
+            "calls": 16833,
+            "says": "The Bridge's query for report, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "lab-result.rq",
+            "ms": 89.48,
+            "calls": 16833,
+            "says": "The Bridge's query for lab result, which pulls those out of the converted source. Sits inside arrivals.convert."
+          }
+        ]
+      }
+    },
+    {
+      "name": "close-synthea-lifetime",
+      "scenario": "close",
+      "dataset": "synthea-lifetime",
+      "encrypted": false,
+      "trace": {
+        "file": "close-synthea-lifetime.trace.json",
+        "bytes": 1821,
+        "calls": 7,
+        "drawn": 7,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 1943.355,
+        "top": [
+          {
+            "name": "core-pod.keepBuild.dump",
+            "selfMs": 1052.299,
+            "calls": 1,
+            "says": "Gathering the pod's facts to put in the saved database. Sits inside core-pod.keepbuild."
+          },
+          {
+            "name": "core-pod.keepBuild",
+            "selfMs": 421.141,
+            "calls": 1,
+            "says": "Preparing the content of the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 382.509,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "files.write.file",
+            "selfMs": 86.021,
+            "calls": 1,
+            "says": "Writing one file into the pod's folder."
+          },
+          {
+            "name": "core-pod.keepBuild.write",
+            "selfMs": 0.773,
+            "calls": 1,
+            "says": "Writing the gathered facts into the saved database. Sits inside core-pod.keepbuild."
+          },
+          {
+            "name": "core-pod.keepDatabase",
+            "selfMs": 0.512,
+            "calls": 1,
+            "says": "Saving the pod's database so the next opening is fast. Sits inside scenario.close."
+          },
+          {
+            "name": "files.write.rename",
+            "selfMs": 0.101,
+            "calls": 1,
+            "says": "Moving a finished file into place, so a half-written file is never seen."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "reopen-first-answer-synthea-lifetime",
+      "scenario": "reopen-first-answer",
+      "dataset": "synthea-lifetime",
+      "encrypted": false,
+      "trace": {
+        "file": "reopen-first-answer-synthea-lifetime.trace.json",
+        "bytes": 22819,
+        "calls": 221,
+        "drawn": 197,
+        "shortestMs": 0,
+        "merged": 24,
+        "mergedEvents": 1,
+        "runMs": 345.67,
+        "top": [
+          {
+            "name": "question:pod/My active conditions",
+            "selfMs": 224.324,
+            "calls": 1,
+            "says": "The answer to: pod my active conditions."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 208.301,
+            "calls": 189,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 111.888,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 74.609,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "core-pod.databaseAnswers",
+            "selfMs": 34.953,
+            "calls": 1,
+            "says": "Checking whether the saved database holds the pod as it stands now, so it can answer in place of a rebuild."
+          },
+          {
+            "name": "core-pod.inputsHash",
+            "selfMs": 15.002,
+            "calls": 1,
+            "says": "Working out a fingerprint of everything a result depends on, to know when it can be reused."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 8.79,
+            "calls": 20,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "question:pod/My active medications",
+            "selfMs": 2.786,
+            "calls": 1,
+            "says": "The answer to: pod my active medications."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 1.219,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "union.loadTurtle",
+            "selfMs": 0.839,
+            "calls": 1,
+            "says": "Loading text-format facts into memory."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "question-page-synthea-lifetime",
+      "scenario": "question-page",
+      "dataset": "synthea-lifetime",
+      "encrypted": false,
+      "trace": {
+        "file": "question-page-synthea-lifetime.trace.json",
+        "bytes": 3849,
+        "calls": 16,
+        "drawn": 16,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 280.589,
+        "top": [
+          {
+            "name": "question.page:pod/What everything is called",
+            "selfMs": 120.623,
+            "calls": 1,
+            "says": "One page of the answer to: pod what everything is called."
+          },
+          {
+            "name": "question.page:pod/What each import brought in",
+            "selfMs": 109.041,
+            "calls": 1,
+            "says": "One page of the answer to: pod what each import brought in."
+          },
+          {
+            "name": "question.page:pod/How many of each kind",
+            "selfMs": 27.392,
+            "calls": 1,
+            "says": "One page of the answer to: pod how many of each kind."
+          },
+          {
+            "name": "question.page:profile/What needs review",
+            "selfMs": 4.459,
+            "calls": 1,
+            "says": "One page of the answer to: profile what needs review."
+          },
+          {
+            "name": "question.page:pod/My reports, notes and documents",
+            "selfMs": 2.95,
+            "calls": 1,
+            "says": "One page of the answer to: pod my reports notes and documents."
+          },
+          {
+            "name": "question.page:pod/My active medications",
+            "selfMs": 2.753,
+            "calls": 1,
+            "says": "One page of the answer to: pod my active medications."
+          },
+          {
+            "name": "question.page:pod/My medication history",
+            "selfMs": 2.663,
+            "calls": 1,
+            "says": "One page of the answer to: pod my medication history."
+          },
+          {
+            "name": "question.page:pod/My condition history",
+            "selfMs": 2.221,
+            "calls": 1,
+            "says": "One page of the answer to: pod my condition history."
+          },
+          {
+            "name": "question.page:pod/The person this pod is about",
+            "selfMs": 1.789,
+            "calls": 1,
+            "says": "One page of the answer to: pod the person this pod is about."
+          },
+          {
+            "name": "question.page:pod/My lab results",
+            "selfMs": 1.345,
+            "calls": 1,
+            "says": "One page of the answer to: pod my lab results."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "reimport-identical-synthea-lifetime",
+      "scenario": "reimport-identical",
+      "dataset": "synthea-lifetime",
+      "encrypted": false,
+      "trace": {
+        "file": "reimport-identical-synthea-lifetime.trace.json",
+        "bytes": 27538,
+        "calls": 255,
+        "drawn": 231,
+        "shortestMs": 0,
+        "merged": 24,
+        "mergedEvents": 1,
+        "runMs": 2096.723,
+        "top": [
+          {
+            "name": "kept.readBack.restore",
+            "selfMs": 980.452,
+            "calls": 1,
+            "says": "Restoring the saved answers into memory. Sits inside kept.readback."
+          },
+          {
+            "name": "core-pod.besideDigest",
+            "selfMs": 339.847,
+            "calls": 1,
+            "says": "Fingerprinting the saved state kept beside the pod, to check it is intact when the pod opens."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 317.067,
+            "calls": 202,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "scenario.import",
+            "selfMs": 200.486,
+            "calls": 1,
+            "says": "Bringing the whole record into the pod: converting it, checking it, saving it and judging which records are the same."
+          },
+          {
+            "name": "core-pod.builtDigests",
+            "selfMs": 146.993,
+            "calls": 1,
+            "says": "Checking that each saved answer file is still the one the saved state was made with."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 105.924,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 97.166,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "pod.profilesTied",
+            "selfMs": 74.289,
+            "calls": 1,
+            "says": "Looking up which profiles the person has already said are, or are not, themselves."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 44.675,
+            "calls": 21,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "arrivals.fileExport",
+            "selfMs": 31.117,
+            "calls": 1,
+            "says": "Taking in every document of the record: converting each, working out its records and writing them to the pod. Sits inside core-pod.step.perform."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "reimport-changed-synthea-lifetime",
+      "scenario": "reimport-changed",
+      "dataset": "synthea-lifetime",
+      "encrypted": false,
+      "trace": {
+        "file": "reimport-changed-synthea-lifetime.trace.json",
+        "bytes": 150493,
+        "calls": 1441,
+        "drawn": 1389,
+        "shortestMs": 0,
+        "merged": 52,
+        "mergedEvents": 2,
+        "runMs": 50822.251,
+        "top": [
+          {
+            "name": "bridge.stage:mapping",
+            "selfMs": 24485.933,
+            "calls": 1,
+            "says": "The Bridge runs the adapter's mappings over the source record's facts to produce the pod's facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.convert",
+            "selfMs": 9323.447,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "bridge.stage:lift",
+            "selfMs": 2389.567,
+            "calls": 1,
+            "says": "The Bridge lifts the source record into facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "bridge.stage:index",
+            "selfMs": 1516.005,
+            "calls": 1,
+            "says": "The Bridge builds a lookup index of the source facts for its compiled queries. Sits inside arrivals.convert."
+          },
+          {
+            "name": "bridge.stage:documentTable",
+            "selfMs": 1442.627,
+            "calls": 1,
+            "says": "The Bridge builds the table of documents that the source record contains. Sits inside arrivals.convert."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 1383.209,
+            "calls": 149,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "core-pod.compact",
+            "selfMs": 1320.678,
+            "calls": 1,
+            "says": "Tidying the pod's files into fewer, larger ones."
+          },
+          {
+            "name": "arrivals.parseGraph",
+            "selfMs": 1071.021,
+            "calls": 1,
+            "says": "Reading the converted records as facts. Sits inside scenario.import."
+          },
+          {
+            "name": "kept.readBack.restore",
+            "selfMs": 993.906,
+            "calls": 1,
+            "says": "Restoring the saved answers into memory. Sits inside kept.readback."
+          },
+          {
+            "name": "union.add",
+            "selfMs": 616.89,
+            "calls": 58,
+            "says": "Adding facts to the pod's in-memory facts."
+          }
+        ],
+        "bridgeQueries": [
+          {
+            "name": "referenced-record.rq",
+            "ms": 22171.813,
+            "calls": 16833,
+            "says": "The Bridge's query for referenced record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record.rq",
+            "ms": 870.002,
+            "calls": 16833,
+            "says": "The Bridge's query for record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "coding-system-table.rq",
+            "ms": 364.277,
+            "calls": 16833,
+            "says": "The Bridge's query for coding system table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "date-table.rq",
+            "ms": 275.897,
+            "calls": 16833,
+            "says": "The Bridge's query for date table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "number-table.rq",
+            "ms": 177.37,
+            "calls": 16833,
+            "says": "The Bridge's query for number table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "narrative-text.rq",
+            "ms": 158.834,
+            "calls": 16833,
+            "says": "The Bridge's query for narrative text, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report-results.rq",
+            "ms": 131.939,
+            "calls": 16833,
+            "says": "The Bridge's query for report results, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record-table.rq",
+            "ms": 122.568,
+            "calls": 16833,
+            "says": "The Bridge's query for record table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report.rq",
+            "ms": 107.791,
+            "calls": 16833,
+            "says": "The Bridge's query for report, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "medication.rq",
+            "ms": 94.22,
+            "calls": 16833,
+            "says": "The Bridge's query for medication, which pulls those out of the converted source. Sits inside arrivals.convert."
+          }
+        ]
+      }
+    },
+    {
+      "name": "add-one-record-synthea-lifetime",
+      "scenario": "add-one-record",
+      "dataset": "synthea-lifetime",
+      "encrypted": false,
+      "trace": {
+        "file": "add-one-record-synthea-lifetime.trace.json",
+        "bytes": 112481,
+        "calls": 986,
+        "drawn": 934,
+        "shortestMs": 0,
+        "merged": 52,
+        "mergedEvents": 2,
+        "runMs": 49804.261,
+        "top": [
+          {
+            "name": "bridge.stage:mapping",
+            "selfMs": 24804.034,
+            "calls": 1,
+            "says": "The Bridge runs the adapter's mappings over the source record's facts to produce the pod's facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.convert",
+            "selfMs": 9257.005,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "bridge.stage:lift",
+            "selfMs": 2384.062,
+            "calls": 1,
+            "says": "The Bridge lifts the source record into facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "bridge.stage:index",
+            "selfMs": 1491.332,
+            "calls": 1,
+            "says": "The Bridge builds a lookup index of the source facts for its compiled queries. Sits inside arrivals.convert."
+          },
+          {
+            "name": "bridge.stage:documentTable",
+            "selfMs": 1477.001,
+            "calls": 1,
+            "says": "The Bridge builds the table of documents that the source record contains. Sits inside arrivals.convert."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 1227.809,
+            "calls": 148,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "core-pod.compact",
+            "selfMs": 1183.691,
+            "calls": 1,
+            "says": "Tidying the pod's files into fewer, larger ones."
+          },
+          {
+            "name": "kept.readBack.restore",
+            "selfMs": 1031.049,
+            "calls": 1,
+            "says": "Restoring the saved answers into memory. Sits inside kept.readback."
+          },
+          {
+            "name": "arrivals.parseGraph",
+            "selfMs": 1019.336,
+            "calls": 1,
+            "says": "Reading the converted records as facts. Sits inside scenario.import."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 582.604,
+            "calls": 294,
+            "says": "Reading one file from the pod's folder."
+          }
+        ],
+        "bridgeQueries": [
+          {
+            "name": "referenced-record.rq",
+            "ms": 22569.313,
+            "calls": 16834,
+            "says": "The Bridge's query for referenced record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record.rq",
+            "ms": 835.035,
+            "calls": 16834,
+            "says": "The Bridge's query for record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "coding-system-table.rq",
+            "ms": 368.063,
+            "calls": 16834,
+            "says": "The Bridge's query for coding system table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "date-table.rq",
+            "ms": 280.499,
+            "calls": 16834,
+            "says": "The Bridge's query for date table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "number-table.rq",
+            "ms": 181.31,
+            "calls": 16834,
+            "says": "The Bridge's query for number table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "narrative-text.rq",
+            "ms": 152.335,
+            "calls": 16834,
+            "says": "The Bridge's query for narrative text, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report-results.rq",
+            "ms": 128.449,
+            "calls": 16834,
+            "says": "The Bridge's query for report results, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record-table.rq",
+            "ms": 115.781,
+            "calls": 16834,
+            "says": "The Bridge's query for record table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report.rq",
+            "ms": 103.886,
+            "calls": 16834,
+            "says": "The Bridge's query for report, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "medication.rq",
+            "ms": 90.999,
+            "calls": 16834,
+            "says": "The Bridge's query for medication, which pulls those out of the converted source. Sits inside arrivals.convert."
+          }
+        ]
+      }
+    },
+    {
+      "name": "question-after-update-synthea-lifetime",
+      "scenario": "question-after-update",
+      "dataset": "synthea-lifetime",
+      "encrypted": false,
+      "trace": {
+        "file": "question-after-update-synthea-lifetime.trace.json",
+        "bytes": 22814,
+        "calls": 221,
+        "drawn": 197,
+        "shortestMs": 0,
+        "merged": 24,
+        "mergedEvents": 1,
+        "runMs": 329.997,
+        "top": [
+          {
+            "name": "question:pod/My active conditions",
+            "selfMs": 212.65,
+            "calls": 1,
+            "says": "The answer to: pod my active conditions."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 191.649,
+            "calls": 189,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 99.109,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 69.74,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "core-pod.databaseAnswers",
+            "selfMs": 30.288,
+            "calls": 1,
+            "says": "Checking whether the saved database holds the pod as it stands now, so it can answer in place of a rebuild."
+          },
+          {
+            "name": "core-pod.inputsHash",
+            "selfMs": 21.684,
+            "calls": 1,
+            "says": "Working out a fingerprint of everything a result depends on, to know when it can be reused."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 8.45,
+            "calls": 20,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "question:pod/My active medications",
+            "selfMs": 2.449,
+            "calls": 1,
+            "says": "The answer to: pod my active medications."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 1.077,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "union.loadTurtle",
+            "selfMs": 0.801,
+            "calls": 1,
+            "says": "Loading text-format facts into memory."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "reopen-after-kill-synthea-lifetime",
+      "scenario": "reopen-after-kill",
+      "dataset": "synthea-lifetime",
+      "encrypted": false,
+      "trace": {
+        "file": "reopen-after-kill-synthea-lifetime.trace.json",
+        "bytes": 52018,
+        "calls": 455,
+        "drawn": 409,
+        "shortestMs": 0,
+        "merged": 46,
+        "mergedEvents": 1,
+        "runMs": 15717.824,
+        "top": [
+          {
+            "name": "scenario.close",
+            "selfMs": 5629.126,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 3573.593,
+            "calls": 46,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "pod-database.build.load",
+            "selfMs": 2953.923,
+            "calls": 1,
+            "says": "Loading the pod's facts into the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "union.add",
+            "selfMs": 856.96,
+            "calls": 39,
+            "says": "Adding facts to the pod's in-memory facts."
+          },
+          {
+            "name": "core-pod.keepBuild.dump",
+            "selfMs": 845.4,
+            "calls": 1,
+            "says": "Gathering the pod's facts to put in the saved database. Sits inside core-pod.keepbuild."
+          },
+          {
+            "name": "pod-database.build.screens:finish",
+            "selfMs": 830.093,
+            "calls": 1,
+            "says": "Finishing the database's ready-made answer tables. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "question:pod/My active conditions",
+            "selfMs": 775.424,
+            "calls": 1,
+            "says": "The answer to: pod my active conditions."
+          },
+          {
+            "name": "union.loadFiles",
+            "selfMs": 746.545,
+            "calls": 1,
+            "says": "Loading the pod's files into memory as facts."
+          },
+          {
+            "name": "pod-database.build.screens:fill",
+            "selfMs": 737.849,
+            "calls": 1,
+            "says": "Filling in the database's ready-made answer tables. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "pod-database.build.sync",
+            "selfMs": 727.837,
+            "calls": 1,
+            "says": "Making the saved database safely written to disk. Sits inside core-pod.keepdatabase."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "fresh-first-screen-synthea-lifetime-encrypted",
+      "scenario": "fresh-first-screen",
+      "dataset": "synthea-lifetime",
+      "encrypted": true,
+      "trace": {
+        "file": "fresh-first-screen-synthea-lifetime-encrypted.trace.json",
+        "bytes": 9578674,
+        "calls": 138048,
+        "drawn": 107867,
+        "shortestMs": 0,
+        "merged": 30181,
+        "mergedEvents": 4,
+        "runMs": 81642.866,
+        "top": [
+          {
+            "name": "bridge.stage:mapping",
+            "selfMs": 26769.574,
+            "calls": 1,
+            "says": "The Bridge runs the adapter's mappings over the source record's facts to produce the pod's facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.convert",
+            "selfMs": 9178.226,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 8065.581,
+            "calls": 699,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "pod-database.build.load",
+            "selfMs": 3441.898,
+            "calls": 1,
+            "says": "Loading the pod's facts into the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "question:entry/Where it came from",
+            "selfMs": 2540.603,
+            "calls": 1,
+            "says": "The answer to: entry where it came from."
+          },
+          {
+            "name": "question:pod/What was seen more than once",
+            "selfMs": 2540.602,
+            "calls": 1,
+            "says": "The answer to: pod what was seen more than once."
+          },
+          {
+            "name": "question:entry/What needs review",
+            "selfMs": 2540.602,
+            "calls": 1,
+            "says": "The answer to: entry what needs review."
+          },
+          {
+            "name": "question:pod/What each import brought in",
+            "selfMs": 2540.6,
+            "calls": 1,
+            "says": "The answer to: pod what each import brought in."
+          },
+          {
+            "name": "question:pod/My genetic variants",
+            "selfMs": 2540.599,
+            "calls": 1,
+            "says": "The answer to: pod my genetic variants."
+          },
+          {
+            "name": "question:pod/What each report says of a variant",
+            "selfMs": 2540.599,
+            "calls": 1,
+            "says": "The answer to: pod what each report says of a variant."
+          }
+        ],
+        "bridgeQueries": [
+          {
+            "name": "referenced-record.rq",
+            "ms": 24435.487,
+            "calls": 16833,
+            "says": "The Bridge's query for referenced record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record.rq",
+            "ms": 862.248,
+            "calls": 16833,
+            "says": "The Bridge's query for record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "coding-system-table.rq",
+            "ms": 379.157,
+            "calls": 16833,
+            "says": "The Bridge's query for coding system table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "date-table.rq",
+            "ms": 291.243,
+            "calls": 16833,
+            "says": "The Bridge's query for date table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "number-table.rq",
+            "ms": 187.243,
+            "calls": 16833,
+            "says": "The Bridge's query for number table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "narrative-text.rq",
+            "ms": 161.69,
+            "calls": 16833,
+            "says": "The Bridge's query for narrative text, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report-results.rq",
+            "ms": 132.984,
+            "calls": 16833,
+            "says": "The Bridge's query for report results, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record-table.rq",
+            "ms": 118.157,
+            "calls": 16833,
+            "says": "The Bridge's query for record table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report.rq",
+            "ms": 111.193,
+            "calls": 16833,
+            "says": "The Bridge's query for report, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "medication.rq",
+            "ms": 102.046,
+            "calls": 16833,
+            "says": "The Bridge's query for medication, which pulls those out of the converted source. Sits inside arrivals.convert."
+          }
+        ]
+      }
+    },
+    {
+      "name": "close-synthea-lifetime-encrypted",
+      "scenario": "close",
+      "dataset": "synthea-lifetime",
+      "encrypted": true,
+      "trace": {
+        "file": "close-synthea-lifetime-encrypted.trace.json",
+        "bytes": 2045,
+        "calls": 8,
+        "drawn": 8,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 2113.519,
+        "top": [
+          {
+            "name": "core-pod.keepBuild.dump",
+            "selfMs": 937.555,
+            "calls": 1,
+            "says": "Gathering the pod's facts to put in the saved database. Sits inside core-pod.keepbuild."
+          },
+          {
+            "name": "core-pod.keepBuild",
+            "selfMs": 452.925,
+            "calls": 1,
+            "says": "Preparing the content of the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 335.24,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "core-pod.keepBuild.write",
+            "selfMs": 147.989,
+            "calls": 1,
+            "says": "Writing the gathered facts into the saved database. Sits inside core-pod.keepbuild."
+          },
+          {
+            "name": "files.encrypt",
+            "selfMs": 121.671,
+            "calls": 1,
+            "says": "Scrambling a file with the pod's secret before it is written (encrypted pods only)."
+          },
+          {
+            "name": "files.write.file",
+            "selfMs": 117.526,
+            "calls": 1,
+            "says": "Writing one file into the pod's folder."
+          },
+          {
+            "name": "core-pod.keepDatabase",
+            "selfMs": 0.523,
+            "calls": 1,
+            "says": "Saving the pod's database so the next opening is fast. Sits inside scenario.close."
+          },
+          {
+            "name": "files.write.rename",
+            "selfMs": 0.089,
+            "calls": 1,
+            "says": "Moving a finished file into place, so a half-written file is never seen."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "reopen-first-answer-synthea-lifetime-encrypted",
+      "scenario": "reopen-first-answer",
+      "dataset": "synthea-lifetime",
+      "encrypted": true,
+      "trace": {
+        "file": "reopen-first-answer-synthea-lifetime-encrypted.trace.json",
+        "bytes": 23976,
+        "calls": 234,
+        "drawn": 208,
+        "shortestMs": 0,
+        "merged": 26,
+        "mergedEvents": 2,
+        "runMs": 548.79,
+        "top": [
+          {
+            "name": "scenario.open",
+            "selfMs": 377.212,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 121.756,
+            "calls": 193,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "question:pod/My active conditions",
+            "selfMs": 91.482,
+            "calls": 1,
+            "says": "The answer to: pod my active conditions."
+          },
+          {
+            "name": "core-pod.inputsHash",
+            "selfMs": 42.724,
+            "calls": 1,
+            "says": "Working out a fingerprint of everything a result depends on, to know when it can be reused."
+          },
+          {
+            "name": "core-pod.databaseAnswers",
+            "selfMs": 26.628,
+            "calls": 1,
+            "says": "Checking whether the saved database holds the pod as it stands now, so it can answer in place of a rebuild."
+          },
+          {
+            "name": "files.decrypt",
+            "selfMs": 14.705,
+            "calls": 9,
+            "says": "Unscrambling a file with the pod's secret as it is read (encrypted pods only)."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 10.7,
+            "calls": 20,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "question:pod/My active medications",
+            "selfMs": 3.782,
+            "calls": 1,
+            "says": "The answer to: pod my active medications."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 3.148,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 1.169,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "question-page-synthea-lifetime-encrypted",
+      "scenario": "question-page",
+      "dataset": "synthea-lifetime",
+      "encrypted": true,
+      "trace": {
+        "file": "question-page-synthea-lifetime-encrypted.trace.json",
+        "bytes": 3881,
+        "calls": 16,
+        "drawn": 16,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 302.228,
+        "top": [
+          {
+            "name": "question.page:pod/What everything is called",
+            "selfMs": 126.554,
+            "calls": 1,
+            "says": "One page of the answer to: pod what everything is called."
+          },
+          {
+            "name": "question.page:pod/What each import brought in",
+            "selfMs": 121.491,
+            "calls": 1,
+            "says": "One page of the answer to: pod what each import brought in."
+          },
+          {
+            "name": "question.page:pod/How many of each kind",
+            "selfMs": 29.175,
+            "calls": 1,
+            "says": "One page of the answer to: pod how many of each kind."
+          },
+          {
+            "name": "question.page:profile/What needs review",
+            "selfMs": 4.024,
+            "calls": 1,
+            "says": "One page of the answer to: profile what needs review."
+          },
+          {
+            "name": "question.page:pod/My reports, notes and documents",
+            "selfMs": 3.74,
+            "calls": 1,
+            "says": "One page of the answer to: pod my reports notes and documents."
+          },
+          {
+            "name": "question.page:pod/My active medications",
+            "selfMs": 3.203,
+            "calls": 1,
+            "says": "One page of the answer to: pod my active medications."
+          },
+          {
+            "name": "question.page:pod/My medication history",
+            "selfMs": 3.151,
+            "calls": 1,
+            "says": "One page of the answer to: pod my medication history."
+          },
+          {
+            "name": "question.page:pod/My condition history",
+            "selfMs": 2.386,
+            "calls": 1,
+            "says": "One page of the answer to: pod my condition history."
+          },
+          {
+            "name": "question.page:pod/My procedures",
+            "selfMs": 1.906,
+            "calls": 1,
+            "says": "One page of the answer to: pod my procedures."
+          },
+          {
+            "name": "question.page:pod/The person this pod is about",
+            "selfMs": 1.697,
+            "calls": 1,
+            "says": "One page of the answer to: pod the person this pod is about."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "reimport-identical-synthea-lifetime-encrypted",
+      "scenario": "reimport-identical",
+      "dataset": "synthea-lifetime",
+      "encrypted": true,
+      "trace": {
+        "file": "reimport-identical-synthea-lifetime-encrypted.trace.json",
+        "bytes": 29489,
+        "calls": 280,
+        "drawn": 253,
+        "shortestMs": 0,
+        "merged": 27,
+        "mergedEvents": 2,
+        "runMs": 2778.678,
+        "top": [
+          {
+            "name": "kept.readBack.restore",
+            "selfMs": 1102.61,
+            "calls": 1,
+            "says": "Restoring the saved answers into memory. Sits inside kept.readback."
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 401.223,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "core-pod.besideDigest",
+            "selfMs": 347.185,
+            "calls": 1,
+            "says": "Fingerprinting the saved state kept beside the pod, to check it is intact when the pod opens."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 249.744,
+            "calls": 206,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "files.decrypt",
+            "selfMs": 208.902,
+            "calls": 22,
+            "says": "Unscrambling a file with the pod's secret as it is read (encrypted pods only)."
+          },
+          {
+            "name": "core-pod.builtDigests",
+            "selfMs": 173.236,
+            "calls": 1,
+            "says": "Checking that each saved answer file is still the one the saved state was made with."
+          },
+          {
+            "name": "pod.profilesTied",
+            "selfMs": 146.613,
+            "calls": 1,
+            "says": "Looking up which profiles the person has already said are, or are not, themselves."
+          },
+          {
+            "name": "scenario.import",
+            "selfMs": 85.754,
+            "calls": 1,
+            "says": "Bringing the whole record into the pod: converting it, checking it, saving it and judging which records are the same."
+          },
+          {
+            "name": "arrivals.fileExport",
+            "selfMs": 46.996,
+            "calls": 1,
+            "says": "Taking in every document of the record: converting each, working out its records and writing them to the pod. Sits inside core-pod.step.perform."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 46.116,
+            "calls": 21,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "reimport-changed-synthea-lifetime-encrypted",
+      "scenario": "reimport-changed",
+      "dataset": "synthea-lifetime",
+      "encrypted": true,
+      "trace": {
+        "file": "reimport-changed-synthea-lifetime-encrypted.trace.json",
+        "bytes": 761055,
+        "calls": 8307,
+        "drawn": 8253,
+        "shortestMs": 0,
+        "merged": 54,
+        "mergedEvents": 3,
+        "runMs": 55377.494,
+        "top": [
+          {
+            "name": "bridge.stage:mapping",
+            "selfMs": 28263.854,
+            "calls": 1,
+            "says": "The Bridge runs the adapter's mappings over the source record's facts to produce the pod's facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.convert",
+            "selfMs": 9417.303,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "bridge.stage:lift",
+            "selfMs": 2404.073,
+            "calls": 1,
+            "says": "The Bridge lifts the source record into facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "bridge.stage:index",
+            "selfMs": 1508.939,
+            "calls": 1,
+            "says": "The Bridge builds a lookup index of the source facts for its compiled queries. Sits inside arrivals.convert."
+          },
+          {
+            "name": "bridge.stage:documentTable",
+            "selfMs": 1479.655,
+            "calls": 1,
+            "says": "The Bridge builds the table of documents that the source record contains. Sits inside arrivals.convert."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 1294.535,
+            "calls": 149,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "core-pod.compact",
+            "selfMs": 1251.054,
+            "calls": 1,
+            "says": "Tidying the pod's files into fewer, larger ones."
+          },
+          {
+            "name": "arrivals.parseGraph",
+            "selfMs": 1041.967,
+            "calls": 1,
+            "says": "Reading the converted records as facts. Sits inside scenario.import."
+          },
+          {
+            "name": "kept.readBack.restore",
+            "selfMs": 996.127,
+            "calls": 1,
+            "says": "Restoring the saved answers into memory. Sits inside kept.readback."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 728.812,
+            "calls": 3681,
+            "says": "Reading one file from the pod's folder."
+          }
+        ],
+        "bridgeQueries": [
+          {
+            "name": "referenced-record.rq",
+            "ms": 25907.788,
+            "calls": 16833,
+            "says": "The Bridge's query for referenced record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record.rq",
+            "ms": 870.928,
+            "calls": 16833,
+            "says": "The Bridge's query for record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "coding-system-table.rq",
+            "ms": 372.472,
+            "calls": 16833,
+            "says": "The Bridge's query for coding system table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "date-table.rq",
+            "ms": 281.236,
+            "calls": 16833,
+            "says": "The Bridge's query for date table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "number-table.rq",
+            "ms": 182.202,
+            "calls": 16833,
+            "says": "The Bridge's query for number table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "narrative-text.rq",
+            "ms": 161.88,
+            "calls": 16833,
+            "says": "The Bridge's query for narrative text, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report-results.rq",
+            "ms": 134.61,
+            "calls": 16833,
+            "says": "The Bridge's query for report results, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record-table.rq",
+            "ms": 118.516,
+            "calls": 16833,
+            "says": "The Bridge's query for record table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report.rq",
+            "ms": 113.347,
+            "calls": 16833,
+            "says": "The Bridge's query for report, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "medication.rq",
+            "ms": 102.514,
+            "calls": 16833,
+            "says": "The Bridge's query for medication, which pulls those out of the converted source. Sits inside arrivals.convert."
+          }
+        ]
+      }
+    },
+    {
+      "name": "add-one-record-synthea-lifetime-encrypted",
+      "scenario": "add-one-record",
+      "dataset": "synthea-lifetime",
+      "encrypted": true,
+      "trace": {
+        "file": "add-one-record-synthea-lifetime-encrypted.trace.json",
+        "bytes": 643162,
+        "calls": 6955,
+        "drawn": 6903,
+        "shortestMs": 0,
+        "merged": 52,
+        "mergedEvents": 2,
+        "runMs": 53943.648,
+        "top": [
+          {
+            "name": "bridge.stage:mapping",
+            "selfMs": 27532.99,
+            "calls": 1,
+            "says": "The Bridge runs the adapter's mappings over the source record's facts to produce the pod's facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.convert",
+            "selfMs": 9177.929,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "bridge.stage:lift",
+            "selfMs": 2405.727,
+            "calls": 1,
+            "says": "The Bridge lifts the source record into facts. Sits inside arrivals.convert."
+          },
+          {
+            "name": "bridge.stage:index",
+            "selfMs": 1545.821,
+            "calls": 1,
+            "says": "The Bridge builds a lookup index of the source facts for its compiled queries. Sits inside arrivals.convert."
+          },
+          {
+            "name": "bridge.stage:documentTable",
+            "selfMs": 1445.519,
+            "calls": 1,
+            "says": "The Bridge builds the table of documents that the source record contains. Sits inside arrivals.convert."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 1294.546,
+            "calls": 148,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "core-pod.compact",
+            "selfMs": 1251.622,
+            "calls": 1,
+            "says": "Tidying the pod's files into fewer, larger ones."
+          },
+          {
+            "name": "kept.readBack.restore",
+            "selfMs": 1066.116,
+            "calls": 1,
+            "says": "Restoring the saved answers into memory. Sits inside kept.readback."
+          },
+          {
+            "name": "arrivals.parseGraph",
+            "selfMs": 1032.894,
+            "calls": 1,
+            "says": "Reading the converted records as facts. Sits inside scenario.import."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 720.097,
+            "calls": 3258,
+            "says": "Reading one file from the pod's folder."
+          }
+        ],
+        "bridgeQueries": [
+          {
+            "name": "referenced-record.rq",
+            "ms": 25119.301,
+            "calls": 16834,
+            "says": "The Bridge's query for referenced record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record.rq",
+            "ms": 888.262,
+            "calls": 16834,
+            "says": "The Bridge's query for record, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "coding-system-table.rq",
+            "ms": 360.582,
+            "calls": 16834,
+            "says": "The Bridge's query for coding system table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "date-table.rq",
+            "ms": 272.35,
+            "calls": 16834,
+            "says": "The Bridge's query for date table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "number-table.rq",
+            "ms": 176.272,
+            "calls": 16834,
+            "says": "The Bridge's query for number table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "narrative-text.rq",
+            "ms": 167.607,
+            "calls": 16834,
+            "says": "The Bridge's query for narrative text, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report-results.rq",
+            "ms": 140.148,
+            "calls": 16834,
+            "says": "The Bridge's query for report results, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "record-table.rq",
+            "ms": 119.812,
+            "calls": 16834,
+            "says": "The Bridge's query for record table, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "report.rq",
+            "ms": 113.178,
+            "calls": 16834,
+            "says": "The Bridge's query for report, which pulls those out of the converted source. Sits inside arrivals.convert."
+          },
+          {
+            "name": "medication.rq",
+            "ms": 107.709,
+            "calls": 16834,
+            "says": "The Bridge's query for medication, which pulls those out of the converted source. Sits inside arrivals.convert."
+          }
+        ]
+      }
+    },
+    {
+      "name": "question-after-update-synthea-lifetime-encrypted",
+      "scenario": "question-after-update",
+      "dataset": "synthea-lifetime",
+      "encrypted": true,
+      "trace": {
+        "file": "question-after-update-synthea-lifetime-encrypted.trace.json",
+        "bytes": 23975,
+        "calls": 234,
+        "drawn": 208,
+        "shortestMs": 0,
+        "merged": 26,
+        "mergedEvents": 2,
+        "runMs": 534.167,
+        "top": [
+          {
+            "name": "scenario.open",
+            "selfMs": 383.224,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 104.08,
+            "calls": 193,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "question:pod/My active conditions",
+            "selfMs": 85.567,
+            "calls": 1,
+            "says": "The answer to: pod my active conditions."
+          },
+          {
+            "name": "core-pod.inputsHash",
+            "selfMs": 39.279,
+            "calls": 1,
+            "says": "Working out a fingerprint of everything a result depends on, to know when it can be reused."
+          },
+          {
+            "name": "core-pod.databaseAnswers",
+            "selfMs": 25.247,
+            "calls": 1,
+            "says": "Checking whether the saved database holds the pod as it stands now, so it can answer in place of a rebuild."
+          },
+          {
+            "name": "files.decrypt",
+            "selfMs": 14.448,
+            "calls": 9,
+            "says": "Unscrambling a file with the pod's secret as it is read (encrypted pods only)."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 10.421,
+            "calls": 20,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "question:pod/My active medications",
+            "selfMs": 3.64,
+            "calls": 1,
+            "says": "The answer to: pod my active medications."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 3.151,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 0.968,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    },
+    {
+      "name": "reopen-after-kill-synthea-lifetime-encrypted",
+      "scenario": "reopen-after-kill",
+      "dataset": "synthea-lifetime",
+      "encrypted": true,
+      "trace": {
+        "file": "reopen-after-kill-synthea-lifetime-encrypted.trace.json",
+        "bytes": 5341876,
+        "calls": 60821,
+        "drawn": 60795,
+        "shortestMs": 0,
+        "merged": 26,
+        "mergedEvents": 1,
+        "runMs": 18524.507,
+        "top": [
+          {
+            "name": "scenario.close",
+            "selfMs": 6427.705,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 3691.614,
+            "calls": 46,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "pod-database.build.load",
+            "selfMs": 3330.948,
+            "calls": 1,
+            "says": "Loading the pod's facts into the saved database. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 1675.353,
+            "calls": 30376,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "pod-database.build.sync",
+            "selfMs": 879.067,
+            "calls": 1,
+            "says": "Making the saved database safely written to disk. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "question:pod/My active conditions",
+            "selfMs": 876.638,
+            "calls": 1,
+            "says": "The answer to: pod my active conditions."
+          },
+          {
+            "name": "pod-database.build.screens:finish",
+            "selfMs": 858.988,
+            "calls": 1,
+            "says": "Finishing the database's ready-made answer tables. Sits inside core-pod.keepdatabase."
+          },
+          {
+            "name": "union.add",
+            "selfMs": 833.266,
+            "calls": 39,
+            "says": "Adding facts to the pod's in-memory facts."
+          },
+          {
+            "name": "core-pod.keepBuild.dump",
+            "selfMs": 821.522,
+            "calls": 1,
+            "says": "Gathering the pod's facts to put in the saved database. Sits inside core-pod.keepbuild."
+          },
+          {
+            "name": "pod-database.build.screens:fill",
+            "selfMs": 798.889,
+            "calls": 1,
+            "says": "Filling in the database's ready-made answer tables. Sits inside core-pod.keepdatabase."
+          }
+        ],
+        "bridgeQueries": []
+      }
+    }
+  ]
+}
