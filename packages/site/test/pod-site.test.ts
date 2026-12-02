@@ -810,6 +810,10 @@ describe("What a page of the pod says first · Site.files()", () => {
       "two-parents-each-enter-a-medicine",
       "a-models-claim-a-parent-agreed-to",
       "a-withdrawn-statement-reads-back-with-who-withdrew-it",
+      "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer",
+      "a-replacement-that-was-taken-back",
+      "a-profiles-hospital-is-its-organizations-current-name",
+      "a-model-proposed-judgment-reads-as-a-persons",
     ])
       fixtures.set(name, await siteOf(await fixturePod(name), name));
   });
@@ -877,9 +881,95 @@ describe("What a page of the pod says first · Site.files()", () => {
         [true, true, true, true, false],
       );
     });
+    it("says which version of a record is the current one and when it arrived, never calling a newer version that is not current the latest", () => {
+      assert.match(
+        pageNamed(alex, "entry", "Condition entry · Low back pain · 2026-06-01")
+          .opens,
+        /It has 2 versions; the current one arrived on 20 August 2027\./,
+      );
+    });
   });
 
   describe("given a pod of one of the vocabulary's fixtures", () => {
+    it("names, on the page of a record or an entry, each withdrawal of it by whoever withdrew it, whoever made the record", () => {
+      const pod = fixture(
+        "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer",
+      );
+      const opens = (kind: string, name: string) =>
+        pageNamed(pod, kind, name).opens;
+      assert.equal(
+        opens(
+          "record",
+          "Procedure · Colonoscopy · Kestrel Harbor Hospital · received 2026-02-01",
+        ),
+        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The person this pod is about withdrew it on 1 March 2026. Someone the pod does not name withdrew it on 3 March 2026.",
+      );
+      assert.equal(
+        opens("entry", "Condition entry · Asthma"),
+        "Bay Area Health Exchange and Fernhill Clinic said it, in a document that arrived on 1 January 2026. The person this pod is about withdrew it on 1 March 2026. The person this pod is about withdrew it on 2 March 2026.",
+      );
+      assert.equal(
+        opens("entry", "Procedure entry · Biopsy"),
+        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The person this pod is about withdrew it.",
+      );
+      assert.equal(
+        opens("entry", "Procedure entry · Appendectomy"),
+        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. Someone the pod does not name withdrew it on 1 March 2026.",
+      );
+      assert.match(
+        opens(
+          "record",
+          "Allergy · Peanut · Fernhill Clinic · received 2026-01-01",
+        ),
+        /The person this pod is about withdrew it on 1 March 2026\. Avery Lind withdrew it on 4 March 2026\.$/,
+      );
+      assert.match(
+        opens("entry", "Lab result entry · Glucose"),
+        /The person this pod is about withdrew one on 1 March 2026\.$/,
+      );
+    });
+
+    it("says nothing of what a record is made of when the pod holds no row about it", () => {
+      const { pages } = fixture("a-model-proposed-judgment-reads-as-a-persons");
+      const records = [...pages].filter(([path]) =>
+        path.startsWith("records/"),
+      );
+      assert.ok(records.length > 0);
+      for (const [path, { opens }] of records)
+        assert.doesNotMatch(opens, /made of/, path);
+    });
+
+    it("says who withdrew a judgment, and who replaced it, on the page of a judgment", () => {
+      const { site, pages } = fixture("a-replacement-that-was-taken-back");
+      const opens = (site.things.get("judgment") ?? [])
+        .filter((one) =>
+          site
+            .name(one)
+            .startsWith("Different · the patient · 2026-03-01 · Latex"),
+        )
+        .map((one) => pages.get(site.page(one) ?? "")?.opens)
+        .sort();
+      const same =
+        "Someone the pod does not name judged Allergy · Latex · unknown source and Allergy · Peanut · unknown source different on 1 March 2026.";
+      assert.deepEqual(opens, [
+        `${same} Someone the pod does not name replaced it on 1 April 2026. It does not count under the everyday lens.`,
+        `${same} Someone the pod does not name withdrew it on 1 April 2026. It does not count under the everyday lens.`,
+      ]);
+    });
+
+    it("says how many records name a patient profile as theirs, from which hospital, and who said whose it is", () => {
+      const { site, pages } = fixture(
+        "a-profiles-hospital-is-its-organizations-current-name",
+      );
+      const opens = (site.things.get("profile") ?? [])
+        .map((one) => pages.get(site.page(one) ?? "")?.opens)
+        .sort();
+      assert.deepEqual(opens, [
+        "One record names it as their patient, from Fernhill Family Clinic. Someone the pod does not name said who it is about on 1 February 2026. It is counted as The person this pod is about's.",
+        "One record names it as their patient. No About judgment that counts says whose it is.",
+      ]);
+    });
+
     it("names a parent who entered a medicine as the one who said it and the one who wrote it down", () => {
       assert.match(
         pageNamed(
