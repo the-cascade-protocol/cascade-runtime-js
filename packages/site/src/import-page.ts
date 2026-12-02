@@ -112,7 +112,7 @@ function download(site: Site, answer: Answer, act: ActRow | undefined): Html {
   const sources = words("hospital");
   const retrieved = words("retrieved");
   const by = act?.writtenDownBy ?? [];
-  return markup`<dl class="layout">
+  return markup`${queryControl(site, answer)}<dl class="layout">
 ${sources.length > 0 && markup`<dt>Source</dt><dd>${sources.join(", ")}</dd>\n`}${retrieved.length > 0 && markup`<dt>Retrieved</dt><dd>${retrieved.map((time, at) => markup`${at === 0 ? "" : "; "}<time datetime="${time}">${said(time)}</time>`)}</dd>\n`}${by.length > 0 && markup`<dt>Written down by</dt><dd>${by.join(", ")}</dd>\n`}<dt>Its bytes</dt><dd>${
     documents.length === 0
       ? "No download: nothing was kept from a file."
@@ -125,7 +125,7 @@ ${sources.length > 0 && markup`<dt>Source</dt><dd>${sources.join(", ")}</dd>\n`}
         )}</ul></details>`
   }</dd>
 </dl>
-${queryControl(site, answer)}`;
+`;
 }
 
 /** One thing that happened, to be listed in the order of the times: the time it started, when the pod says, and its markup. */
@@ -302,7 +302,7 @@ ${
 }<p class="lede">${byHand ? "This session" : "This import"} started on ${said(started)}${history !== undefined && history.saidBy.length > 0 && ` and was said by ${history.saidBy.join(", ")}`}. It brought ${plural(records.length, "record")}: ${arrived}, shown in ${entries.length === 1 ? "1 entry" : `${entries.length} entries`}.</p>
 <p class="iri"><code>${act.value}</code></p>
 <p class="about"><a href="index.html#history">The pod's History</a></p>
-${byHand ? "" : part("download", "The download", plural(documents.length, "document"), download(site, revisions, history))}${part("brought", "What it brought", `${plural(records.length, "record")} · ${arrived}`, [broughtTable(site, own), queryControl(site, brought)])}${byHand ? "" : part("answered", "What the source answered", plural(searches.size, "search", "searches"), pulled.rows.length === 0 ? none(site, pulled, false) : [answered(site, pulled.rows), queryControl(site, pulled)])}${part(
+${byHand ? "" : part("download", "The download", plural(documents.length, "document"), download(site, revisions, history))}${part("brought", "What it brought", `${plural(records.length, "record")} · ${arrived}`, [queryControl(site, brought), broughtTable(site, own)])}${byHand ? "" : part("answered", "What the source answered", plural(searches.size, "search", "searches"), pulled.rows.length === 0 ? none(site, pulled, false) : [queryControl(site, pulled), answered(site, pulled.rows)])}${part(
       "next",
       "What happened next",
       plural(next.length, "act"),

@@ -174,7 +174,8 @@ function people(site: Site): Html {
     ["Wrote down", (row) => sum(row, "wroteDown")],
   ];
   return markup`<section id="people">
-<h2>Who said something in this pod</h2>
+<div class="head"><h2>Who said something in this pod</h2>
+${queryControl(site, answer)}</div>
 <p class="source pod">From the pod</p>
 ${
   answer.rows.length === 0
@@ -190,8 +191,7 @@ ${answer.rows.map(
 `,
 )}</tbody>
 </table>
-</div>
-${queryControl(site, answer)}`
+</div>`
 }</section>
 `;
 }
@@ -229,7 +229,7 @@ function brought(
   const count = plural(records.length, "record");
   const opens = markup`<details class="expand">
 <summary>Show the ${count}</summary>
-<table class="brought">
+${queryControl(site, answer.of("import", act, records, "import"))}<table class="brought">
 <thead><tr><th>Record</th><th>Arrived as</th><th>Shown in the entry</th></tr></thead>
 <tbody>
 ${rows.map(
@@ -239,7 +239,7 @@ ${rows.map(
 `,
 )}</tbody>
 </table>
-${queryControl(site, answer.of("import", act, records, "import"))}</details>`;
+</details>`;
   return { count, opens };
 }
 
@@ -254,7 +254,7 @@ export function judged(
   const count = `${plural(judgments.size, "judgment")} filed`;
   const opens = markup`<details class="expand">
 <summary>Show the judgments</summary>
-<table class="judged">
+${queryControl(site, answer.of("run", run))}<table class="judged">
 <thead><tr><th>Judgment</th><th>Records</th><th>Justification</th><th>Rule list version</th></tr></thead>
 <tbody>
 ${[...judgments.values()].map((own) => {
@@ -279,7 +279,7 @@ ${[...judgments.values()].map((own) => {
 `;
 })}</tbody>
 </table>
-${queryControl(site, answer.of("run", run))}</details>`;
+</details>`;
   return { count, opens };
 }
 
@@ -378,12 +378,13 @@ ${folded.map((one) => row(one, "folded"))}</tbody>
 </div>
 </details>
 `
-}${queryControl(site, answer)}`;
+}`;
   const unshown = [imported, filedAnswer].filter(
     (each) => each.rows.length > 0 && !shownControls.has(each.question ?? ""),
   );
   return markup`<section id="history">
-<h2>History</h2>
+<div class="head"><h2>History</h2>
+${queryControl(site, answer)}</div>
 <p class="source pod">From the pod</p>
 <p class="about">Everything that happened to the pod, in the order the pod's own times give. Open an import to see the records it brought and the entry each landed in, and a matcher run to see the judgments it filed.</p>
 ${table}${[imported, filedAnswer].map((each) => each.rows.length === 0 && none(site, each, false))}${unshown.map((each) => question(site, each, false, true))}</section>

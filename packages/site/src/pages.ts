@@ -231,17 +231,19 @@ function block(
   fold = false,
 ): Html {
   const count = answer.rows.length;
-  const body = markup`${answer.question === undefined && markup`<p class="prose">${answer.prose}</p>\n`}${inner}
-${queryControl(site, answer)}`;
+  const control = queryControl(site, answer);
+  const body = markup`${answer.question === undefined && markup`<p class="prose">${answer.prose}</p>\n`}${inner}`;
   return markup`
 <section class="query"${id !== undefined && markup` id="${id}"`}>
 ${
   fold
     ? markup`<details class="fold">
 <summary><h2>${answer.title}</h2> <span class="about">${count} ${count === 1 ? "row" : "rows"}</span></summary>
+${control}
 ${body}
 </details>`
-    : markup`<h2>${answer.title}</h2>
+    : markup`<div class="head"><h2>${answer.title}</h2>
+${control}</div>
 ${body}`
 }
 </section>`;
