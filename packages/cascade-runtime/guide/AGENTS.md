@@ -359,6 +359,8 @@ have a `withdrawn` column saying who withdrew it and when, empty when no one did
   answered a search for or refused one for. A refusal is not an absence: the pod may hold part of that class.
 - `pod/What each report says of a variant`: each report's ACMG classification of the variant it names, and its lab.
 - `pod/What everything is called`: every label.
+- `pod/What happened, in order`: every act that changed the pod, oldest first, with its channel, who said it, who wrote
+  it down and how many records it touched; a matcher run names the act whose records it took.
 - `pod/What was seen more than once`: entries with more than one record, by place.
 - `pod/Which arrivals has the matcher not taken`: each arrival no matcher run has taken. The pod matches each at its
   next open or write, so an app has no need to ask.

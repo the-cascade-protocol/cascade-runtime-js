@@ -42,6 +42,8 @@ import { CALLED, COPY, PROPERTY_TYPES, STATED, terms } from "./terms.js";
 
 export const STYLESHEET_FILE = "site.css";
 const CRATE = "ro-crate-metadata.json";
+const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
+const NAMING = "profile/Which records name it";
 
 export interface SiteOptions {
   readonly vocabulary: Files;
@@ -57,7 +59,7 @@ export interface SiteOptions {
   readonly name: string;
   /** The time the pod's manifest is written for when the pod has none. */
   readonly at: string;
-  /** The command a reader runs, from the runtime's root, to ask the pod a question, less the question. */
+  /** The command a reader runs, from the runtime's root, to ask the pod a question, less the question or the `--query` file. */
   readonly ask: string;
   /** The vocabulary's files on GitHub at the commit the site is built from, `…/blob/<commit>/`: a query links its file there. */
   readonly blob?: string;
@@ -386,14 +388,37 @@ export class Site {
 
   /** Which files state the thing, then each question of its kind, with only the rows about it. */
   about(thing: Term, kind?: string): Answer[] {
+    const records = kind === undefined ? [] : this.recordsOf(thing, kind);
     return [
-      this.question(STATED).of("thing", thing),
+      this.question(STATED).of("thing", thing, records),
       ...(kind === undefined
         ? []
         : [...this.questions]
             .filter(([name]) => name.startsWith(`${kind}/`))
-            .map(([, answer]) => answer.of(kind, thing))),
+            .map(([, answer]) => answer.of(kind, thing, records))),
     ];
+  }
+
+  /**
+   * The records a question's `.sql` is asked of, in `asked`, for the thing: a record itself, the members of an entry,
+   * the records that name a patient profile; none for any other kind, whose questions read no `asked`.
+   */
+  recordsOf(thing: Term, kind: string): Term[] {
+    const found = new Map<string, Term>();
+    const add = (record: Term | undefined) => {
+      if (record !== undefined) found.set(written(record), record);
+    };
+    if (kind === "record") add(thing);
+    else if (kind === "entry") {
+      const entry = written(thing);
+      for (const triples of this.pod.built.values())
+        for (const [subject, predicate, member] of triples)
+          if (predicate.value === ENTRY_MEMBER && written(subject) === entry)
+            add(member);
+    } else if (kind === "profile")
+      for (const row of this.question(NAMING).of("profile", thing).rows)
+        add(row.get("record"));
+    return [...found.values()];
   }
 
   get derivedGraph(): string {

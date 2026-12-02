@@ -5,11 +5,23 @@ interface Cell {
 }
 
 /** A block of a page: one query, with its rows by shown column. */
-interface Block {
+export interface Block {
   readonly id?: string;
   readonly title: string;
   readonly path: string;
-  readonly text: string;
+  /** The SPARQL its Query control shows. */
+  readonly sparql: string;
+  /** The SQL its Query control shows, or "" where it shows none. */
+  readonly sql: string;
+  /** Its Query control's "Asked with" table: each parameter's value, in words and as the terms it names, by the parameter as written. */
+  readonly asked: ReadonlyMap<
+    string,
+    { readonly said: string; readonly values: readonly string[] }
+  >;
+  /** The variable each column of its table shows, in order. */
+  readonly columns: readonly string[];
+  /** Each column's heading, in order. */
+  readonly headings: readonly string[];
   readonly rows: readonly ReadonlyMap<string, Cell>[];
   /** The block's text, its tags left out. */
   readonly said: string;
@@ -82,31 +94,57 @@ function first(pattern: RegExp, text: string): string {
 
 function block(markup: string, page: string | undefined): Block {
   const id = /^ id="([^"]*)"/.exec(markup)?.[1];
-  const body = /<tbody>([\s\S]*?)<\/tbody>/.exec(markup)?.[1] ?? "";
+  const table =
+    /<div class="answer">\s*<table>([\s\S]*?)<\/table>/.exec(markup)?.[1] ?? "";
+  const head = /<thead>([\s\S]*?)<\/thead>/.exec(table)?.[1] ?? "";
+  const body = /<tbody>([\s\S]*?)<\/tbody>/.exec(table)?.[1] ?? "";
+  const columns = all(/<th data-column="([^"]*)"/g, head);
+  const bind =
+    /<table class="bind">([\s\S]*?)<\/table>/.exec(markup)?.[1] ?? "";
+  const bound = /<tbody>([\s\S]*?)<\/tbody>/.exec(bind)?.[1] ?? "";
   return {
     ...(id === undefined ? {} : { id }),
     title: first(/<h2>([\s\S]*?)<\/h2>/, markup),
-    path: first(/<summary>The query: <code>([\s\S]*?)<\/code>/, markup),
-    text: first(/<pre><code>([\s\S]*?)<\/code><\/pre>/, markup),
+    path: first(/<code class="query-path">([\s\S]*?)<\/code>/, markup),
+    sparql: first(
+      /<div class="tab-panel" data-tab="sparql">\s*<pre><code>([\s\S]*?)<\/code><\/pre>/,
+      markup,
+    ),
+    sql: first(
+      /<div class="tab-panel" data-tab="sql">\s*<pre><code>([\s\S]*?)<\/code><\/pre>/,
+      markup,
+    ),
+    asked: new Map(
+      [...bound.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(([, row]) => {
+        const cells = [...(row ?? "").matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)];
+        const value = cells[2]?.[1] ?? "";
+        return [
+          said(cells[0]?.[1] ?? "").trim(),
+          {
+            said: said(value).trim(),
+            values: all(/<data value="([^"]*)"/g, value),
+          },
+        ] as const;
+      }),
+    ),
+    columns,
+    headings: all(/<th[^>]*>([\s\S]*?)<\/th>/g, head),
     rows: [...body.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(
       ([, row]) =>
         new Map(
-          [
-            ...(row ?? "").matchAll(
-              /<td data-label="\??([^"]*)">([\s\S]*?)<\/td>/g,
-            ),
-          ].flatMap(([, column, cell]) =>
-            cell === undefined || cell === ""
-              ? []
-              : [
-                  [
-                    column ?? "",
-                    {
-                      value: first(/<data value="([^"]*)"/, cell),
-                      hrefs: links(cell, page),
-                    },
-                  ] as const,
-                ],
+          [...(row ?? "").matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].flatMap(
+            ([, cell], at) =>
+              cell === undefined || cell === ""
+                ? []
+                : [
+                    [
+                      columns[at] ?? "",
+                      {
+                        value: first(/<data value="([^"]*)"/, cell),
+                        hrefs: links(cell, page),
+                      },
+                    ] as const,
+                  ],
           ),
         ),
     ),
