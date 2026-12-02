@@ -150,7 +150,9 @@ export function aboutOf(
   site: Site,
   records: readonly Term[],
   importStarted: string | undefined,
-): { next: Item[]; already: Item[]; tables: Html } | undefined {
+):
+  | { next: Item[]; already: Item[]; profiles: number; tables: Html }
+  | undefined {
   const naming = site.question(NAMING).ofAny("record", records, records);
   const own = new Set(
     site.question(OWN).rows.flatMap((row) => val(row, "subject") ?? []),
@@ -168,6 +170,8 @@ export function aboutOf(
       ?.get("profileLabel")?.value;
   const next: Item[] = [];
   const already: Item[] = [];
+  const begun = instant(importStarted);
+  const since = Number.isFinite(begun) ? begun : Number.NEGATIVE_INFINITY;
   for (const profile of profiles) {
     const says = [
       ...new Map(
@@ -204,12 +208,13 @@ export function aboutOf(
       const html = markup`<div class="next"><p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}${channel !== undefined && markup`<span class="ch ${channelClass(channel)}">${channel}</span> `}${act !== undefined && act.saidBy.length > 0 ? `${act.saidBy.join(", ")} said` : "Someone said"} whose ${named(site, profile, label)} is: ${named(site, row.get("about"), val(row, "aboutLabel"))} (an About${counts ? "" : ", which does not count"}${withdrawn.length > 0 && markup`: ${withdrawn.map((one, at) => markup`${at === 0 ? "" : "; "}${one}`)}`}).</p></div>
 `;
       const at = instant(started);
-      (at < instant(importStarted) ? already : next).push({ at, html });
+      (at < since ? already : next).push({ at, html });
     }
   }
   return {
     next,
     already,
+    profiles: profiles.length,
     tables: markup`${queryControl(site, naming)}${queryControl(site, whose)}`,
   };
 }
@@ -304,7 +309,7 @@ ${byHand ? "" : part("download", "The download", plural(documents.length, "docum
       next.length === 0
         ? markup`<p>Nothing is recorded as happening because of this import.</p>
 `
-        : [byTime(next), about?.tables],
+        : byTime(next),
     )}${
       already.length > 0 &&
       part(
@@ -312,6 +317,14 @@ ${byHand ? "" : part("download", "The download", plural(documents.length, "docum
         "Already said",
         plural(already.length, "About"),
         byTime(already),
+      )
+    }${
+      about !== undefined &&
+      part(
+        "about",
+        "Whose the profiles are",
+        plural(about.profiles, "profile"),
+        about.tables,
       )
     }
 <details class="group" id="where">
