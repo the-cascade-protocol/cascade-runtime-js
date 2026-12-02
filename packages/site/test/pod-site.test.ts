@@ -995,7 +995,7 @@ describe("What a page of the pod says first · Site.files()", () => {
         .map((one) => pages.get(site.page(one) ?? "")?.opens)
         .sort();
       assert.deepEqual(opens, [
-        "One record names it as their patient, from Fernhill Family Clinic. Someone the pod does not name said who it is about on 1 February 2026. It is counted as The person this pod is about's.",
+        "One record names it as their patient, from Fernhill Family Clinic. Someone the pod does not name said who it is about on 1 February 2026. It is counted as the patient's.",
         "One record names it as their patient. No About judgment that counts says whose it is.",
       ]);
     });
