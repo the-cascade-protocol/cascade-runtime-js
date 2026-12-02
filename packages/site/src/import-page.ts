@@ -17,6 +17,8 @@ import { FILED, HISTORY, IMPORTED, PULLED } from "./terms.js";
 const REVISIONS = "record/Its revisions, in the order they arrived";
 const NAMING = "profile/Which records name it";
 const WHOSE = "profile/Whose it is counted as";
+const OWN = "pod/The person this pod is about";
+const JUDGED = "judgment/Who judged what";
 
 const val = (row: Row, column: string): string | undefined =>
   row.get(column)?.value;
@@ -126,22 +128,47 @@ ${sources.length > 0 && markup`<dt>Source</dt><dd>${sources.join(", ")}</dd>\n`}
 ${queryControl(site, answer)}`;
 }
 
-/** The About that says whose each profile of the import's records is, or that none does. */
+/** One thing that happened, to be listed in the order of the times: the time it started, when the pod says, and its markup. */
+interface Item {
+  readonly at: number;
+  readonly html: Html;
+}
+
+const byTime = (items: readonly Item[]): Html[] =>
+  [...items].sort((a, b) => a.at - b.at).map(({ html }) => html);
+
+const instant = (started: string | undefined): number =>
+  started === undefined || Number.isNaN(Date.parse(started))
+    ? Number.POSITIVE_INFINITY
+    : Date.parse(started);
+
+/**
+ * The About that says whose each profile of the import's records is, or that none does: those started at or after the
+ * import apart from those already said before it. The profile that is the pod's own person needs no About.
+ */
 function aboutOf(
   site: Site,
   records: readonly Term[],
-): { html: Html; count: number } | undefined {
+  importStarted: string | undefined,
+): { next: Item[]; already: Item[]; tables: Html } | undefined {
   const naming = site.question(NAMING).ofAny("record", records, records);
-  const profiles = distinct(naming.rows.map((row) => row.get("profile")));
+  const own = new Set(
+    site.question(OWN).rows.flatMap((row) => val(row, "subject") ?? []),
+  );
+  const profiles = distinct(
+    naming.rows.map((row) => row.get("profile")),
+  ).filter((profile) => !own.has(profile.value));
   if (profiles.length === 0) return undefined;
   const whose = site.question(WHOSE).ofAny("profile", profiles);
   const acts = actsOf(site);
+  const withdrawals = site.question(JUDGED).rows;
   const labelOf = (profile: Term): string | undefined =>
     naming.rows
       .find((row) => val(row, "profile") === profile.value)
       ?.get("profileLabel")?.value;
-  let count = 0;
-  const lines = profiles.map((profile) => {
+  const next: Item[] = [];
+  const already: Item[] = [];
+  for (const profile of profiles) {
     const says = [
       ...new Map(
         whose.rows
@@ -153,46 +180,59 @@ function aboutOf(
       ).values(),
     ];
     const label = labelOf(profile);
-    count += Math.max(says.length, 1);
-    return says.length === 0
-      ? markup`<div class="next"><p>No About says whose ${named(site, profile, label)} is. Until one counts, the matcher does not take the records that name it.</p></div>\n`
-      : says.map((row) => {
-          const act = acts.get(val(row, "about") ?? "");
-          const started =
-            act === undefined ? undefined : val(act.row, "started");
-          const channel =
-            act === undefined ? undefined : val(act.row, "channel");
-          return markup`<div class="next"><p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}${channel !== undefined && markup`<span class="ch ${channelClass(channel)}">${channel}</span> `}${act !== undefined && act.saidBy.length > 0 ? `${act.saidBy.join(", ")} said` : "Someone said"} whose ${named(site, profile, label)} is: ${named(site, row.get("about"), val(row, "aboutLabel"))} (an About${val(row, "counts") === "true" ? "" : ", which does not count"}).</p></div>\n`;
+    if (says.length === 0)
+      next.push({
+        at: Number.POSITIVE_INFINITY,
+        html: markup`<div class="next"><p>No About says whose ${named(site, profile, label)} is. Until one counts, the matcher does not take the records that name it.</p></div>
+`,
+      });
+    for (const row of says) {
+      const about = val(row, "about") ?? "";
+      const act = acts.get(about);
+      const started = act === undefined ? undefined : val(act.row, "started");
+      const channel = act === undefined ? undefined : val(act.row, "channel");
+      const withdrawn = withdrawals
+        .filter((one) => val(one, "retracts") === about)
+        .map((one) => {
+          const back = acts.get(val(one, "judgment") ?? "");
+          const by = back?.saidBy ?? [];
+          const when =
+            back === undefined ? undefined : val(back.row, "started");
+          return markup`withdrawn by ${by.length > 0 ? by.join(", ") : "someone"}${when !== undefined && markup` on <time datetime="${when}">${said(when)}</time>`}`;
         });
-  });
+      const counts = val(row, "counts") === "true";
+      const html = markup`<div class="next"><p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}${channel !== undefined && markup`<span class="ch ${channelClass(channel)}">${channel}</span> `}${act !== undefined && act.saidBy.length > 0 ? `${act.saidBy.join(", ")} said` : "Someone said"} whose ${named(site, profile, label)} is: ${named(site, row.get("about"), val(row, "aboutLabel"))} (an About${counts ? "" : ", which does not count"}${withdrawn.length > 0 && markup`: ${withdrawn.map((one, at) => markup`${at === 0 ? "" : "; "}${one}`)}`}).</p></div>
+`;
+      const at = instant(started);
+      (at < instant(importStarted) ? already : next).push({ at, html });
+    }
+  }
   return {
-    html: markup`${lines}${queryControl(site, naming)}${queryControl(site, whose)}`,
-    count,
+    next,
+    already,
+    tables: markup`${queryControl(site, naming)}${queryControl(site, whose)}`,
   };
 }
 
 /** The matcher runs this import informed, each with the judgments it filed. */
-function runsOf(
-  site: Site,
-  act: Term,
-  count: number,
-): { html: Html; count: number } | undefined {
+function runsOf(site: Site, act: Term, count: number): Item[] {
   const runs = [...actsOf(site).values()].filter(
     (one) => val(one.row, "cause") === act.value,
   );
-  if (runs.length === 0) return undefined;
   const filed = site.question(FILED);
-  const html = markup`${runs.map((run) => {
+  return runs.map((run) => {
     const judgments = filed.rows.filter(
       (row) => val(row, "run") === run.act.value,
     );
     const started = val(run.row, "started");
-    return markup`<div class="next" data-act="${run.act.value}">
-<p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}<span class="ch match">Matcher</span> A matcher run, informed by this import, took its ${plural(count, "record")} ${judgments.length === 0 ? "and filed no judgment" : ""}.</p>
+    return {
+      at: instant(started),
+      html: markup`<div class="next" data-act="${run.act.value}">
+<p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}<span class="ch match">Matcher</span> A matcher run, informed by this import, took its ${plural(count, "record")}${judgments.length === 0 ? " and filed no judgment" : ""}.</p>
 ${judgments.length > 0 && judged(site, filed, run.act, judgments)}</div>
-`;
-  })}`;
-  return { html, count: runs.length };
+`,
+    };
+  });
 }
 
 /**
@@ -239,12 +279,12 @@ export function importPage(site: Site, act: Term): Html {
   const entries = distinct(own.map((row) => row.get("entry")));
   const documents = distinct(revisions.rows.map((row) => row.get("document")));
   const pulled = site.question(PULLED).ofAny("document", documents);
-  const about = aboutOf(site, records);
-  const runs = runsOf(site, act, records.length);
-  const next = [about, runs].filter((one) => one !== undefined);
+  const about = aboutOf(site, records, started);
+  const next = [...(about?.next ?? []), ...runsOf(site, act, records.length)];
   const where = site.about(act, "import");
   const arrived = `${newRecords} new and ${plural(versions, "new version")}`;
   const searches = new Set(pulled.rows.map((row) => val(row, "recordClass")));
+  const already = about?.already ?? [];
   return layout(
     site,
     title,
@@ -257,18 +297,23 @@ ${
 }<p class="lede">${byHand ? "This session" : "This import"} started on ${said(started)}${history !== undefined && history.saidBy.length > 0 && ` and was said by ${history.saidBy.join(", ")}`}. It brought ${plural(records.length, "record")}: ${arrived}, shown in ${entries.length === 1 ? "1 entry" : `${entries.length} entries`}.</p>
 <p class="iri"><code>${act.value}</code></p>
 <p class="about"><a href="index.html#history">The pod's History</a></p>
-${part("download", "The download", plural(documents.length, "document"), download(site, revisions, history))}${part("brought", "What it brought", `${plural(records.length, "record")} · ${arrived}`, [broughtTable(site, own), queryControl(site, brought)])}${part("answered", "What the source answered", plural(searches.size, "search"), pulled.rows.length === 0 ? none(site, pulled, false) : [answered(site, pulled.rows), queryControl(site, pulled)])}${part(
+${byHand ? "" : part("download", "The download", plural(documents.length, "document"), download(site, revisions, history))}${part("brought", "What it brought", `${plural(records.length, "record")} · ${arrived}`, [broughtTable(site, own), queryControl(site, brought)])}${byHand ? "" : part("answered", "What the source answered", plural(searches.size, "search", "searches"), pulled.rows.length === 0 ? none(site, pulled, false) : [answered(site, pulled.rows), queryControl(site, pulled)])}${part(
       "next",
       "What happened next",
-      plural(
-        next.reduce((total, { count }) => total + count, 0),
-        "act",
-      ),
+      plural(next.length, "act"),
       next.length === 0
         ? markup`<p>Nothing is recorded as happening because of this import.</p>
 `
-        : next.map(({ html }) => html),
-    )}
+        : [byTime(next), about?.tables],
+    )}${
+      already.length > 0 &&
+      part(
+        "already",
+        "Already said",
+        plural(already.length, "About"),
+        byTime(already),
+      )
+    }
 <details class="group" id="where">
 <summary>Where it is in the pod <span class="about">${plural(where.length, "table")}</span></summary>
 ${where.map((one) => question(site, one))}</details>`,

@@ -122,8 +122,11 @@ export function named(
   return href === undefined ? text : markup`<a href="${href}">${text}</a>`;
 }
 
-export const plural = (count: number, noun: string): string =>
-  `${count} ${noun}${count === 1 ? "" : "s"}`;
+export const plural = (
+  count: number,
+  noun: string,
+  many = `${noun}s`,
+): string => `${count} ${count === 1 ? noun : many}`;
 
 /** The channel's colour class. */
 export function channelClass(channel: string): string {

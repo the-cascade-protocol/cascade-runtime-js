@@ -448,6 +448,9 @@ export class Site {
     return [...found.values()];
   }
 
+  /** Whether the site has a story page, known once `files()` has read the kit's steps; the nav links the page only then. */
+  storyWritten = false;
+
   get derivedGraph(): string {
     return DERIVED + this.options.lens;
   }
@@ -456,6 +459,8 @@ export class Site {
   async files(): Promise<Map<string, Uint8Array>> {
     const encoder = new TextEncoder();
     const files = new Map<string, Uint8Array>();
+    const { data, story } = await explorerBuild(this);
+    this.storyWritten = story.length > 0;
     for (const [path, page] of pages(this))
       files.set(path, encoder.encode(page.text));
     files.set(STYLESHEET_FILE, encoder.encode(STYLESHEET));
@@ -466,8 +471,7 @@ export class Site {
     );
     files.set(EXPLORER_SCRIPT_FILE, encoder.encode(EXPLORER_SCRIPT));
     files.set(EXPLORER_STYLE_FILE, encoder.encode(EXPLORER_STYLE));
-    const { data, story } = await explorerBuild(this);
-    if (story.length > 0)
+    if (this.storyWritten)
       files.set("story.html", encoder.encode(storyPage(this, story).text));
     for (const [path, bytes] of await explorerFiles(this, data))
       files.set(path, bytes);

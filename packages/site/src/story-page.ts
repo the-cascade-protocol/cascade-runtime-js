@@ -101,7 +101,7 @@ export function storyPage(site: Site, steps: readonly StoryStep[]): Html {
     return markup`<tr data-step="${step.name}">
 <td data-label="Date"><time datetime="${step.when}">${said(step.when)}</time></td>
 <td data-label="From the story"><span class="sid">${step.name}</span> ${step.sentence}</td>
-<td data-label="Left in the pod">${together === undefined ? left(site, step, own) : markup`<em>Left together with ${together}, which shares its time.</em>`}</td>
+<td data-label="Left in the pod">${together === undefined ? left(site, step, own) : markup`<em>Its acts are listed with ${together}, which shares its time.</em>`}</td>
 </tr>
 `;
   });

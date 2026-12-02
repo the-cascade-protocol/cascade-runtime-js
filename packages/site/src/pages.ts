@@ -301,7 +301,7 @@ export function navOf(site: Site): Html {
   }<a href="index.html">The pod</a>
 <a href="files.html">The explorer</a>
 ${
-  site.options.kit !== undefined &&
+  site.storyWritten &&
   markup`<a href="story.html">The story</a>
 `
 }<a href="layout.html">How the pod is laid out</a>
