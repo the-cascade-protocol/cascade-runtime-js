@@ -333,6 +333,11 @@ have a `withdrawn` column saying who withdrew it and when, empty when no one did
 - `judgment/Who judged what`: everything each judgment says, a link's `fromMember` included; a note or a question as well, with what it targets as `about`.
 - `pod/How many judgments count`: counting judgments by verdict and maker.
 - `pod/How many of each kind`: things of each type.
+- `pod/Every record, who said it and how it arrived`: every record, hidden or not, with its kind, categories, each maker
+  and recorder of the act that said its current revision, when and by which act and channel it first arrived, how many
+  versions it has, the entry that shows it and the judgments about it.
+- `pod/Every entry, by view`: each entry of each view, with the view's title, how many records it joins, its categories,
+  status (a literal or an IRI), date and who said it.
 - `pod/Who said what, by maker`: a row for each maker (the patient, a related person, a model, an organisation, the matcher) counting the claims it said, the judgments it agreed with or declined, the links, notes and joins it made, what it withdrew and what it wrote down for another.
 - `pod/My active allergies`: allergies a hospital gave the status active, or none gave a status (`not stated`), each
   with its most severe criticality and what each record says of the reaction.

@@ -21,6 +21,7 @@ import {
 import { explorerData, rowAt } from "../src/explorer.js";
 import { aboutOf, answered } from "../src/import-page.js";
 import { navOf } from "../src/pages.js";
+import { podFront } from "../src/pod-front.js";
 import { when } from "../src/terms.js";
 import { escape, PLAIN } from "../src/html.js";
 import { Site } from "../src/site.js";
@@ -516,13 +517,15 @@ describe("An import page and the story page · Site.files()", () => {
       story = at("story.html");
     });
 
-    it("is linked from every page's nav and labels its column as from the story", () => {
+    it("is linked from the front page's story block, in no nav, and labels its column as from the story", () => {
       assert.ok(story.length > 0, "a story page");
       assert.match(story, /From the story/);
       assert.match(story, /Left in the pod/);
-      assert.ok(text(files.get("index.html")).includes('href="story.html"'));
+      const front = text(files.get("index.html"));
+      const block = /<section id="story">[\s\S]*?<\/section>/.exec(front);
+      assert.ok(block?.[0].includes('href="story.html"'), "the story block");
       assert.ok(
-        at(pageOf(valueOf(rowsOf(IMPORTED)[0] as Row, "import"))).includes(
+        !at(pageOf(valueOf(rowsOf(IMPORTED)[0] as Row, "import"))).includes(
           'href="../story.html"',
         ),
       );
@@ -601,7 +604,7 @@ describe("An import page and the story page · Site.files()", () => {
   });
 
   describe("given a site built from a kit, before its story page is written", () => {
-    it("links the story page from no page's nav until the page is a file of the site", async () => {
+    it("links the story page from the front page once the page is a file of the site, and from no nav", async () => {
       const pod = new MemoryFiles("https://pod.example/");
       await featurePod(vocabulary, FEATURE, pod, {});
       const own = await Site.build({
@@ -618,10 +621,17 @@ describe("An import page and the story page · Site.files()", () => {
         chrome: PLAIN,
         kit: KIT,
       });
-      assert.ok(!navOf(own).text.includes('href="story.html"'), "no page yet");
+      assert.ok(
+        !podFront(own).text.includes('href="story.html"'),
+        "no page yet",
+      );
       const made = await own.files();
       assert.ok(made.has("story.html"), "the story page");
-      assert.ok(navOf(own).text.includes('href="story.html"'), "the page");
+      assert.ok(text(made.get("index.html")).includes('href="story.html"'));
+      assert.ok(
+        !navOf(own).text.includes('href="story.html"'),
+        "never a nav link",
+      );
     });
   });
 

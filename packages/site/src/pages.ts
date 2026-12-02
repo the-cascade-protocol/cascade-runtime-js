@@ -2,6 +2,7 @@ import { QUESTIONS, type Term, written } from "@cascade-runtime/runtime";
 import { type Answer, withoutSqlComment } from "./answer.js";
 import { thingPage } from "./entry-page.js";
 import { importPage } from "./import-page.js";
+import { entriesPage, judgmentsPage, recordsPage } from "./index-pages.js";
 import { chipScript, tabScript } from "./fold-script.js";
 import { type Content, Html, markup, shell } from "./html.js";
 import { namedInQuery } from "./term-reference.js";
@@ -12,7 +13,13 @@ import { code, codePage, COPY, prefixed, shown } from "./terms.js";
 const VIEWS = "pod/Which view lists each kind";
 const SHOWS = "entry/What it shows";
 
-function term(site: Site, value: Term, label?: Term, linked = true): Html {
+/** A term as a cell shows it: its label or its value, linked to its page, in a `data` element holding the term. */
+export function term(
+  site: Site,
+  value: Term,
+  label?: Term,
+  linked = true,
+): Html {
   const data = (inner: Content): Html =>
     markup`<data value="${written(value)}">${inner}</data>`;
   if (value.termType === "Literal") return data(shown(value));
@@ -216,7 +223,7 @@ ${body}`
 </section>`;
 }
 
-function rowsTable(site: Site, answer: Answer): Html {
+export function rowsTable(site: Site, answer: Answer): Html {
   const linked = answer.lens === site.options.lens;
   const columns = answer.withoutEmpty(...answer.shown).shown;
   const count = answer.rows.length;
@@ -269,12 +276,11 @@ export function question(
 /** The links at the head of every page of the site. */
 export function navOf(site: Site): Html {
   return markup`<a href="index.html">${site.pod.title}</a>
+<a href="records.html">Records</a>
+<a href="judgments.html">Judgments</a>
+<a href="entries.html">Entries</a>
 <a href="files.html">Files</a>
-${
-  site.storyWritten &&
-  markup`<a href="story.html">The story</a>
-`
-}`;
+`;
 }
 
 /**
@@ -421,7 +427,11 @@ ${things.map(
 
 /** Every page of the site, by its path. */
 export function pages(site: Site): Map<string, Html> {
-  const found = new Map<string, Html>();
+  const found = new Map<string, Html>([
+    ["records.html", recordsPage(site)],
+    ["judgments.html", judgmentsPage(site)],
+    ["entries.html", entriesPage(site)],
+  ]);
   for (const view of site.views) {
     const page = site.page(view);
     if (page !== undefined) found.set(page, viewPage(site, view));
