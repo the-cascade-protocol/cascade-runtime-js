@@ -730,11 +730,10 @@ function sentencesOf(feature: string): string[] {
 }
 
 /**
- * The page of an entry, a record, a judgment or a patient profile says what it is and who said it before any table: a
- * sentence written from the page's own rows, then its tables folded under what it says, who said it, its versions and
- * what was said about it. It is written from the pod alone, so a kit's story never appears on it. Alex Rivera's pod has
- * a hospital's records, joined, and her own entry; a pod of one of the vocabulary's fixtures has a parent's entry, a
- * model's claim that people agreed to or declined, and a withdrawn claim.
+ * The page of an entry, a record, a judgment or a patient profile is its name under its kind, the IRI, and then one section
+ * for each question of its kind with only the rows about it: no sentence, and a section with no row says None in this pod.
+ * Alex Rivera's pod has a hospital's records, joined, and her own entry; a pod of one of the vocabulary's fixtures has a
+ * parent's entry, a model's claim that people agreed to or declined, and a withdrawn claim.
  */
 describe("What a page of the pod says first · Site.files()", () => {
   let alex: { site: Site; pages: Map<string, Page> };
@@ -744,6 +743,14 @@ describe("What a page of the pod says first · Site.files()", () => {
     assert.ok(found, name);
     return found;
   };
+  const WITHDRAWN =
+    "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer";
+  const WHO = "Who judged what";
+  /** The row's cell as its term in N-Triples, or "" where the row leaves it empty. */
+  const cellOf = (
+    row: ReadonlyMap<string, { readonly value: string }>,
+    column: string,
+  ): string => row.get(column)?.value ?? "";
 
   before(async () => {
     const pod = new MemoryFiles("https://pod.example/");
@@ -753,43 +760,69 @@ describe("What a page of the pod says first · Site.files()", () => {
       "two-parents-each-enter-a-medicine",
       "a-models-claim-a-parent-agreed-to",
       "a-withdrawn-statement-reads-back-with-who-withdrew-it",
-      "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer",
+      WITHDRAWN,
       "a-replacement-that-was-taken-back",
       "a-profiles-hospital-is-its-organizations-current-name",
-      "a-model-proposed-judgment-reads-as-a-persons",
     ])
       fixtures.set(name, await siteOf(await fixturePod(name), name));
   });
 
   describe("given Alex Rivera's pod", () => {
-    it("opens an entry's page with a sentence naming, from its rows, who said each of its records and who wrote it down", () => {
+    it("opens an entry, record, judgment or profile page with its kind and name, and no sentence", () => {
+      let seen = 0;
+      for (const kind of ["entry", "record", "judgment", "profile"])
+        for (const thing of alex.site.things.get(kind) ?? []) {
+          const name = alex.site.name(thing);
+          const page = alex.pages.get(alex.site.page(thing) ?? "");
+          assert.ok(page, `${name} has no page`);
+          assert.equal(page.h1, name);
+          assert.equal(page.opens, "", `${name} opens with a sentence`);
+          assert.equal(
+            page.groups.length,
+            0,
+            `${name} folds its tables in groups`,
+          );
+          if (kind !== "judgment")
+            assert.ok(
+              ["Entry", "Record", "Profile"].some((word) =>
+                page.said.includes(`${word} ${name}`),
+              ),
+              `${name} names no kind above it`,
+            );
+          seen++;
+        }
+      assert.ok(seen > 10, "the pod has pages of each kind");
+    });
+
+    it("shows who said each record of an entry and who wrote it down in the rows of Where it came from", () => {
       const entries = alex.site.things.get("entry") ?? [];
       assert.ok(entries.length > 0);
+      let named = 0;
       for (const entry of entries) {
-        const opens = (
-          alex.pages.get(alex.site.page(entry) ?? "")?.opens ?? ""
-        ).toLowerCase();
-        assert.ok(opens !== "", `${alex.site.name(entry)} opens with nothing`);
+        const page = alex.pages.get(alex.site.page(entry) ?? "");
+        assert.ok(page);
         for (const row of alex.site
           .question("entry/Where it came from")
           .of("entry", entry).rows) {
-          const who = row.get("asserterName") ?? row.get("hospital");
-          if (who !== undefined)
+          const said = blockOf(page, "Where it came from").said;
+          for (const column of ["asserterName", "hospital", "recorderName"]) {
+            const who = row.get(column);
+            if (who === undefined) continue;
             assert.ok(
-              opens.includes(who.value.toLowerCase()),
-              `${alex.site.name(entry)}: ${opens} names no ${who.value}`,
+              said.includes(who.value),
+              `${alex.site.name(entry)}: Where it came from names no ${who.value}`,
             );
-          const recorder = row.get("recorderName");
-          if (recorder !== undefined)
-            assert.ok(
-              opens.includes(`${recorder.value.toLowerCase()} wrote`),
-              `${alex.site.name(entry)}: ${opens} names no ${recorder.value} as writing it down`,
-            );
+            named++;
+          }
         }
       }
+      assert.ok(named > 0);
       assert.match(
-        pageNamed(alex, "entry", "Allergy entry · Peanuts").opens,
-        /^The patient said it on 1 September 2026, and the patient wrote it down\./,
+        blockOf(
+          pageNamed(alex, "entry", "Allergy entry · Peanuts"),
+          "Where it came from",
+        ).said,
+        /the patient/,
       );
     });
 
@@ -807,75 +840,173 @@ describe("What a page of the pod says first · Site.files()", () => {
           assert.ok(!said.includes(sentence), `${path} says ${sentence}`);
     });
 
-    it("folds an entry's tables under what it says, who said it, its versions and what was said about it, then where it is in the pod", () => {
-      const { groups } = pageNamed(alex, "entry", "Allergy entry · Penicillin");
-      assert.deepEqual(
-        groups.map(({ said }) => said.replace(/ \d+ tables?$/, "")),
-        [
-          "What it says",
-          "Who said it",
-          "Versions",
-          "What was said about it",
-          "Where it is in the pod",
-        ],
+    it("lists an entry's sections in the order of what it shows, where it came from, its revisions and what was said about it, with no group and the rest folded shut", () => {
+      const page = pageNamed(alex, "entry", "Allergy entry · Penicillin");
+      const titles = [
+        "What it shows",
+        "Where it came from",
+        "Its revisions, in the order they arrived",
+        "Which judgments name it",
+        WHO,
+        "What a person made or agreed to",
+      ];
+      const at = titles.map((title) => page.said.indexOf(title));
+      assert.ok(
+        at.every((place) => place >= 0),
+        `${at}`,
       );
       assert.deepEqual(
-        groups.map(({ open }) => open),
-        [true, true, true, true, false],
+        at,
+        [...at].sort((a, b) => a - b),
       );
+      assert.equal(page.groups.length, 0);
+      assert.ok(page.folds.length > 0);
+      assert.ok(page.folds.every(({ open }) => !open));
     });
-    it("says which version of a record is the current one and when it arrived, never calling a newer version that is not current the latest", () => {
-      assert.match(
-        pageNamed(alex, "entry", "Condition entry · Low back pain · 2026-06-01")
-          .opens,
-        /It has 2 versions; the current one arrived on 20 August 2027\./,
+
+    it("puts the line of an empty question the page does not place inside its closed fold, after every placed section", () => {
+      const placed = new Set([
+        "What it shows",
+        "Where it came from",
+        "Its revisions, in the order they arrived",
+        "Which judgments name it",
+        WHO,
+        "What a person made or agreed to",
+      ]);
+      let folded = 0;
+      for (const entry of alex.site.things.get("entry") ?? []) {
+        const page = alex.pages.get(alex.site.page(entry) ?? "");
+        assert.ok(page);
+        const lastPlaced = Math.max(
+          ...[...placed].map((title) => page.said.indexOf(title)),
+        );
+        for (const { title } of page.nones.filter(
+          ({ title }) => !placed.has(title),
+        )) {
+          const fold = page.folds.find((one) => one.title === title);
+          assert.ok(fold, `${page.h1}: ${title} is between the folds`);
+          assert.ok(!fold.open);
+          assert.ok(
+            page.said.indexOf(`${title} 0 rows`) > lastPlaced,
+            `${page.h1}: ${title} is above a placed section`,
+          );
+          folded++;
+        }
+      }
+      assert.ok(folded > 0, "an entry has an empty unplaced question");
+    });
+
+    it("says None in this pod, under its title, for a section with no row, and shows no section twice", () => {
+      let none = 0;
+      for (const entry of alex.site.things.get("entry") ?? []) {
+        const page = alex.pages.get(alex.site.page(entry) ?? "");
+        assert.ok(page);
+        for (const { line, title } of page.nones) {
+          assert.match(line, /<strong>[^<]*<\/strong>: None in this pod\./);
+          assert.ok(
+            !page.blocks.some((block) => block.title === title),
+            `${page.h1}: ${title} is a table and an empty line`,
+          );
+          none++;
+        }
+        for (const block of page.blocks)
+          assert.ok(block.rows.length > 0, `${page.h1}: ${block.title}`);
+        const titles = [
+          ...page.blocks.map(({ title }) => title),
+          ...page.nones.map(({ title }) => title),
+        ];
+        assert.deepEqual(titles, [...new Set(titles)], page.h1);
+      }
+      assert.ok(none > 0, "an entry has an empty section");
+    });
+
+    it("shows every version of a record as a row, saying which is current and when it arrived", () => {
+      const page = pageNamed(
+        alex,
+        "entry",
+        "Condition entry · Low back pain · 2026-06-01",
       );
+      const { rows, said } = blockOf(
+        page,
+        "Its revisions, in the order they arrived",
+      );
+      assert.ok(rows.length >= 2, "a row for each revision");
+      const current = rows.filter((row) =>
+        cellOf(row, "current").startsWith('"true"'),
+      );
+      assert.equal(current.length, 1);
+      assert.ok(
+        cellOf(current[0] ?? new Map(), "arrived").startsWith('"2027-08-20'),
+      );
+      assert.match(said, /20 Aug 2027 /);
+    });
+
+    it("writes every date of a page of a thing as `2 Mar 2026`, never in words", () => {
+      for (const [path, { said }] of [...alex.pages].filter(([path]) =>
+        KINDS_WITH_PAGES.some((folder) => path.startsWith(folder)),
+      ))
+        assert.doesNotMatch(
+          said,
+          /\b\d{1,2} (January|February|March|April|June|July|August|September|October|November|December) \d{4}\b/,
+          path,
+        );
     });
   });
 
   describe("given a pod of one of the vocabulary's fixtures", () => {
-    it("names, on the page of a record or an entry, each withdrawal of it by whoever withdrew it, whoever made the record", () => {
-      const pod = fixture(
-        "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer",
+    it("shows each withdrawal of a record or an entry as a row of Who judged what, with its author and its date, whoever made the record", () => {
+      const pod = fixture(WITHDRAWN);
+      const rows = (kind: string, name: string) =>
+        blockOf(pageNamed(pod, kind, name), WHO).rows;
+      const colonoscopy = rows(
+        "record",
+        "Procedure · Colonoscopy · Kestrel Harbor Hospital · received 2026-02-01",
       );
-      const opens = (kind: string, name: string) =>
-        pageNamed(pod, kind, name).opens;
+      assert.deepEqual(
+        colonoscopy.map((row) => [
+          cellOf(row, "retracts"),
+          cellOf(row, "made").slice(0, 22),
+        ]),
+        [
+          ["<urn:x:colonoscopy>", '"2026-03-01T09:00:00Z"'],
+          ["<urn:x:colonoscopy>", '"2026-03-03T09:00:00Z"'],
+        ],
+      );
       assert.equal(
-        opens(
-          "record",
-          "Procedure · Colonoscopy · Kestrel Harbor Hospital · received 2026-02-01",
+        cellOf(colonoscopy[0] ?? new Map(), "author"),
+        "<urn:x:subject>",
+      );
+      assert.ok(
+        cellOf(colonoscopy[1] ?? new Map(), "author").startsWith("_:"),
+        "the withdrawal of someone the pod does not name",
+      );
+      assert.deepEqual(
+        rows("entry", "Condition entry · Asthma").map((row) =>
+          cellOf(row, "made").slice(0, 22),
         ),
-        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The patient withdrew it on 1 March 2026. Someone the pod does not name withdrew it on 3 March 2026.",
+        ['"2026-03-01T09:00:00Z"', '"2026-03-02T09:00:00Z"'],
       );
-      assert.equal(
-        opens("entry", "Condition entry · Asthma"),
-        "Bay Area Health Exchange and Fernhill Clinic said it, in a document that arrived on 1 January 2026. The patient withdrew it on 1 March 2026. The patient withdrew it on 2 March 2026.",
-      );
-      assert.equal(
-        opens("entry", "Procedure entry · Biopsy"),
-        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The patient withdrew it.",
-      );
-      assert.equal(
-        opens("entry", "Procedure entry · Appendectomy"),
-        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. Someone the pod does not name withdrew it on 1 March 2026.",
-      );
-      assert.match(
-        opens(
+      const biopsy = rows("entry", "Procedure entry · Biopsy");
+      assert.equal(biopsy.length, 1);
+      assert.equal(cellOf(biopsy[0] ?? new Map(), "made"), "");
+      assert.equal(cellOf(biopsy[0] ?? new Map(), "author"), "<urn:x:subject>");
+      assert.deepEqual(
+        rows(
           "record",
           "Allergy · Peanut · Fernhill Clinic · received 2026-01-01",
-        ),
-        /The patient withdrew it on 1 March 2026\. Avery Lind withdrew it on 4 March 2026\.$/,
+        ).map((row) => cellOf(row, "author")),
+        ["<urn:x:subject>", "<urn:x:twoLabels>", "<urn:x:twoLabels>"],
       );
-      assert.match(
-        opens("entry", "Lab result entry · Glucose"),
-        /The patient withdrew one on 1 March 2026\.$/,
+      assert.ok(
+        rows("entry", "Lab result entry · Glucose").some(
+          (row) => cellOf(row, "retracts") === "<urn:x:glucoseCopy>",
+        ),
+        "the withdrawal of the one record of the two",
       );
     });
 
-    it("names one withdrawal on the page of each record it invalidates, when one activity invalidates two", async () => {
-      const pod = await fixturePod(
-        "a-withdrawn-claim-of-every-kind-reads-back-with-its-withdrawer",
-      );
+    it("shows one withdrawal on the page of each record it invalidates, when one activity invalidates two", async () => {
+      const pod = await fixturePod(WITHDRAWN);
       await pod.write(
         "fixture/one-withdrawal-of-two.ttl",
         new TextEncoder().encode(
@@ -894,80 +1025,116 @@ describe("What a page of the pod says first · Site.files()", () => {
         ["entry", "Procedure entry · Biopsy"],
       ];
       for (const [kind, name] of pages)
-        assert.match(
-          pageNamed(built, kind, name).opens,
-          /The patient withdrew it on 10 March 2026\./,
+        assert.ok(
+          blockOf(pageNamed(built, kind, name), WHO).rows.some(
+            (row) =>
+              cellOf(row, "judgment") === "<urn:x:both>" &&
+              cellOf(row, "made").startsWith('"2026-03-10T09:00:00Z"'),
+          ),
           name,
         );
     });
 
-    it("says nothing of what a record is made of when the pod holds no row about it", () => {
-      const { pages } = fixture("a-model-proposed-judgment-reads-as-a-persons");
-      const records = [...pages].filter(([path]) =>
-        path.startsWith("records/"),
-      );
-      assert.ok(records.length > 0);
-      for (const [path, { opens }] of records)
-        assert.doesNotMatch(opens, /made of/, path);
-    });
-
-    it("says who withdrew a judgment, and who replaced it, on the page of a judgment", () => {
+    it("shows who withdrew a judgment, and who replaced it, as rows of Who judged what on the page of the judgment", () => {
       const { site, pages } = fixture("a-replacement-that-was-taken-back");
-      const opens = (site.things.get("judgment") ?? [])
+      const found = (site.things.get("judgment") ?? [])
         .filter((one) =>
           site
             .name(one)
             .startsWith("Different · the patient · 2026-03-01 · Latex"),
         )
-        .map((one) => pages.get(site.page(one) ?? "")?.opens)
-        .sort();
-      const same =
-        "Someone the pod does not name judged Allergy · Latex · unknown source and Allergy · Peanut · unknown source different on 1 March 2026.";
-      assert.deepEqual(opens, [
-        `${same} Someone the pod does not name replaced it on 1 April 2026. It does not count under the everyday lens.`,
-        `${same} Someone the pod does not name withdrew it on 1 April 2026. It does not count under the everyday lens.`,
+        .map((one) => pages.get(site.page(one) ?? ""));
+      assert.equal(found.length, 2);
+      const how = found.map((page) => {
+        assert.ok(page);
+        assert.equal(page.opens, "");
+        const rows = blockOf(page, WHO).rows;
+        return [
+          rows.some(
+            (row) => cellOf(row, "replaces") === "<urn:x:benReplacesS>",
+          ),
+          rows.some(
+            (row) => cellOf(row, "retracts") === "<urn:x:benReplacesR>",
+          ),
+          blockOf(page, "Whether it counts").rows.map((row) =>
+            cellOf(row, "counts").slice(0, 7),
+          ),
+        ];
+      });
+      assert.deepEqual(how.sort(), [
+        [false, true, ['"false"', '"false"']],
+        [true, false, ['"false"', '"false"']],
       ]);
     });
 
-    it("says how many records name a patient profile as theirs, from which hospital, and who said whose it is", () => {
+    it("shows a patient profile's hospital and who it is counted as in the rows of Whose it is counted as, and None in this pod where no judgment counts", () => {
       const { site, pages } = fixture(
         "a-profiles-hospital-is-its-organizations-current-name",
       );
-      const opens = (site.things.get("profile") ?? [])
-        .map((one) => pages.get(site.page(one) ?? "")?.opens)
-        .sort();
-      assert.deepEqual(opens, [
-        "One record names it as their patient, from Fernhill Family Clinic. Someone the pod does not name said who it is about on 1 February 2026. It is counted as the patient's.",
-        "One record names it as their patient. No About judgment that counts says whose it is.",
-      ]);
+      const profiles = (site.things.get("profile") ?? []).flatMap((one) => {
+        const page = pages.get(site.page(one) ?? "");
+        assert.ok(page);
+        assert.equal(page.opens, "");
+        return page.blocks.filter(
+          ({ title }) => title === "Whose it is counted as",
+        );
+      });
+      assert.equal(profiles.length, 1);
+      const [counted] = profiles;
+      assert.ok(counted);
+      assert.equal(counted.rows.length, 1);
+      const row = counted.rows[0];
+      assert.ok(row);
+      assert.equal(cellOf(row, "hospital"), '"Fernhill Family Clinic"');
+      assert.ok(cellOf(row, "counts").startsWith('"true"'));
+      assert.equal(cellOf(row, "subject"), "<urn:x:subject>");
+      const unjudged = (site.things.get("profile") ?? []).flatMap((one) => {
+        const page = pages.get(site.page(one) ?? "");
+        return page?.nones.map(({ title }) => title) ?? [];
+      });
+      assert.ok(unjudged.includes("Whose it is counted as"));
     });
 
-    it("names a parent who entered a medicine as the one who said it and the one who wrote it down", () => {
-      assert.match(
+    it("shows a parent who entered a medicine as the one who said it and the one who wrote it down", () => {
+      const [row] = blockOf(
         pageNamed(
           fixture("two-parents-each-enter-a-medicine"),
           "entry",
           "Medication entry · Ibuprofen",
-        ).opens,
-        /^Sally said it on 2 January 2026, and Sally wrote it down\./,
-      );
+        ),
+        "Where it came from",
+      ).rows;
+      assert.ok(row);
+      assert.equal(cellOf(row, "asserterName"), '"Sally"');
+      assert.equal(cellOf(row, "recorderName"), '"Sally"');
     });
 
-    it("names a model with its version, and each person who agreed to its claim or declined it", () => {
+    it("shows a model with its version, and each person who agreed to its claim or declined it, as rows", () => {
       const pod = fixture("a-models-claim-a-parent-agreed-to");
       const apnea = pageNamed(pod, "entry", "Condition entry · Sleep apnea");
-      assert.match(
-        apnea.opens,
-        /^Example assistant model \(version 2026-11\) said it on 4 January 2026, and Example assistant model wrote it down\./,
+      const [said] = blockOf(apnea, "Where it came from").rows;
+      assert.ok(said);
+      assert.equal(cellOf(said, "asserterName"), '"Example assistant model"');
+      assert.equal(cellOf(said, "asserterVersion"), '"2026-11"');
+      assert.deepEqual(
+        blockOf(apnea, WHO).rows.map((row) => [
+          cellOf(row, "author"),
+          cellOf(row, "verdict").slice(-8),
+        ]),
+        [
+          ["<urn:x:sally>", "#Agreed>"],
+          ["<urn:x:subject>", "#Agreed>"],
+        ],
       );
-      assert.match(apnea.opens, /Sally agreed with it on 5 January 2026\./);
-      assert.match(
-        apnea.opens,
-        /The patient agreed with it on 5 January 2026\./,
-      );
-      assert.match(
-        pageNamed(pod, "entry", "Condition entry · Anemia").opens,
-        /Sally declined it on 5 January 2026\./,
+      assert.deepEqual(
+        blockOf(
+          pageNamed(pod, "entry", "Condition entry · Anemia"),
+          WHO,
+        ).rows.map((row) => [
+          cellOf(row, "author"),
+          cellOf(row, "verdict").slice(-10),
+        ]),
+        [["<urn:x:sally>", "#Declined>"]],
       );
     });
 
@@ -1002,14 +1169,21 @@ describe("What a page of the pod says first · Site.files()", () => {
       }
     });
 
-    it("names who withdrew a claim and when", () => {
-      assert.match(
+    it("shows who withdrew a claim and when as a row of Who judged what", () => {
+      const rows = blockOf(
         pageNamed(
           fixture("a-withdrawn-statement-reads-back-with-who-withdrew-it"),
           "entry",
           "Condition entry · Cough",
-        ).opens,
-        /Sally withdrew it on 6 January 2026\./,
+        ),
+        WHO,
+      ).rows.filter((row) => cellOf(row, "retracts") === "<urn:x:cough>");
+      assert.equal(rows.length, 1);
+      assert.equal(cellOf(rows[0] ?? new Map(), "author"), "<urn:x:sally>");
+      assert.ok(
+        cellOf(rows[0] ?? new Map(), "made").startsWith(
+          '"2026-01-06T09:00:00Z"',
+        ),
       );
     });
   });
