@@ -517,7 +517,7 @@ describe("Reading one run's page · renderSite()", () => {
       );
       assert.match(
         tells,
-        /Judges may have been able to tell the arms apart: merged, latest \(With Cascade\) · document \(Grab bag\)/,
+        /Judges may have been able to tell the arms apart: merged, latest \(Pod, through tools\) · document \(Grab bag\)/,
       );
     });
   });
