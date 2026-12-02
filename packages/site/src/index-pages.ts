@@ -35,11 +35,11 @@ export function recordsPage(site: Site): Html {
       false,
       [
         chip("kind", "Kind"),
-        chip("categories", "Categories"),
-        chip("asserter", "Asserter", "asserterName"),
+        chip("category", "Category"),
+        chip("saidBy", "Said by"),
         chip("channel", "Channel"),
       ],
-      { group },
+      { group, without: ["import"], links: { arrived: "import" } },
     )}`,
   );
 }
@@ -115,7 +115,7 @@ export function entriesPage(site: Site): Html {
         false,
         false,
         [
-          countChips(own, "categories", "Categories", undefined, {
+          countChips(own, "category", "Category", undefined, {
             names: site.labels,
           }),
         ],

@@ -237,6 +237,8 @@ export interface Shape {
   readonly group?: string;
   /** Columns the table leaves out: those every row gives the same value, or that the heading above it says. */
   readonly without?: readonly string[];
+  /** A column whose values link to the page of the thing another column of their row holds: `arrived` to its `import`. */
+  readonly links?: Readonly<Record<string, string>>;
   /** The section's heading, where the question's own title is not it. */
   readonly title?: Content;
 }
@@ -274,7 +276,7 @@ function itemsOf(
 ): [Term, Term | undefined][] {
   const found = new Map<string, [Term, Term | undefined]>();
   for (const row of rows) {
-    const label = row.get(`${column}Label`) ?? row.get(`${column}Name`);
+    const label = row.get(`${column}Label`);
     for (const value of split(row.get(column))) {
       const named =
         value.termType === "Literal" && ADDRESS.test(value.value)
@@ -291,6 +293,28 @@ function itemsOf(
   return [...found.values()];
 }
 
+/** A column's values in the rows of one table row, each linked to the page of the thing its own row holds in the column `to`. */
+function linkedItems(
+  site: Site,
+  rows: readonly Answer["rows"][number][],
+  column: string,
+  to: string,
+): Html[] {
+  const found = new Map<string, Html>();
+  for (const row of rows) {
+    const value = row.get(column);
+    if (value === undefined) continue;
+    const target = row.get(to);
+    const href = target === undefined ? undefined : site.page(target);
+    const inner = term(site, value, undefined, false);
+    found.set(
+      `${written(value)} ${href}`,
+      href === undefined ? inner : markup`<a href="${href}">${inner}</a>`,
+    );
+  }
+  return [...found.values()];
+}
+
 export function rowsTable(site: Site, answer: Answer, shape: Shape = {}): Html {
   const linked = answer.lens === site.options.lens;
   const left = new Set(shape.without);
@@ -300,9 +324,13 @@ export function rowsTable(site: Site, answer: Answer, shape: Shape = {}): Html {
   const grouped = rowsOf(answer, shape.group);
   const count = grouped.length;
   const cell = (rows: Answer["rows"][number][], column: string): Html => {
-    const items = itemsOf(site, rows, column).map(([value, label]) =>
-      term(site, value, label, linked),
-    );
+    const to = shape.links?.[column];
+    const items =
+      to === undefined
+        ? itemsOf(site, rows, column).map(([value, label]) =>
+            term(site, value, label, linked),
+          )
+        : linkedItems(site, rows, column, to);
     return markup`<td data-label="${heading(column)}">${items.length > 1 ? items.map((one) => markup`<div>${one}</div>`) : items}</td>`;
   };
   return markup`<div class="answer">

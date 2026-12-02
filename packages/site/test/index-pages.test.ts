@@ -139,7 +139,7 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
       knee.includes(`<a href="${site.page(judgment)}">${label}</a>`),
       knee,
     );
-    for (const group of ["Kind", "Categories", "Asserter", "Channel"])
+    for (const group of ["Kind", "Category", "Said by", "Channel"])
       assert.ok(page.includes(`data-label="${group}"`), group);
     const chips =
       /<p class="chips"[^>]*data-label="Channel"[\s\S]*?<\/p>/.exec(
@@ -148,28 +148,87 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
     assert.match(chips, /Entered in an app 8/);
     assert.match(chips, /FHIR import 3/);
     const kind =
-      /<p class="chips"[^>]*data-label="Asserter"[\s\S]*?<\/p>/.exec(
+      /<p class="chips"[^>]*data-label="Said by"[\s\S]*?<\/p>/.exec(
         page,
       )?.[0] ?? "";
     assert.match(kind, /Alex \d/);
+    assert.match(shownText(kind), /Larkspur Valley Health 3/);
     assert.ok(!/urn:uuid|cascade:/.test(shownText(chips + kind)));
   });
 
   it("gives the asserter's version and a related person's relationship each its own column, and empties none", () => {
     const [table] = readPage(pageOf("sam-rivera", "records.html")).blocks;
     assert.ok(table !== undefined);
-    for (const column of [
-      "asserter",
-      "asserterVersion",
-      "asserterRole",
-      "relationship",
-    ])
+    for (const column of ["saidBy", "saidByVersion", "role", "relationship"])
       assert.ok(table.columns.includes(column), column);
     for (const column of table.columns)
       assert.ok(
         table.rows.some((row) => row.has(column)),
         `${column} is empty on every row`,
       );
+  });
+
+  it("heads the Records table with the design's words, one column for each distinction, and links Arrived to the act", async () => {
+    const site = await siteOf("sam-rivera");
+    const [table] = readPage(pageOf("sam-rivera", "records.html")).blocks;
+    assert.ok(table !== undefined);
+    for (const heading of [
+      "Record",
+      "Kind",
+      "Category",
+      "Said by",
+      "How they knew",
+      "Written down by",
+      "Arrived",
+      "Channel",
+      "Versions",
+      "What others said",
+    ])
+      assert.ok(table.headings.includes(heading), heading);
+    assert.ok(!table.columns.includes("import"));
+    const brought = site
+      .question("pod/Every record, who said it and how it arrived")
+      .rows.flatMap((row) => {
+        const act = row.get("import");
+        return act === undefined ? [] : [site.page(act)];
+      });
+    assert.ok(brought.length > 0);
+    for (const href of brought)
+      assert.ok(
+        table.rows.some((row) =>
+          row.get("arrived")?.hrefs.includes(href ?? ""),
+        ),
+        String(href),
+      );
+  });
+
+  it("shows no table with two columns that say the same on every row", () => {
+    for (const kit of ["sam-rivera", "alex-rivera"])
+      for (const path of ["records.html", "judgments.html", "entries.html"])
+        for (const [answer] of pageOf(kit, path).matchAll(
+          /<div class="answer">[\s\S]*?<\/table>/g,
+        )) {
+          const rows = [...answer.matchAll(/<tr[ >][\s\S]*?<\/tr>/g)]
+            .filter(([row]) => !row.includes("<th"))
+            .map(([row]) =>
+              [...row.matchAll(/<td[\s\S]*?<\/td>/g)].map(([cell]) =>
+                shownText(cell).replace(/\s+/g, " ").trim(),
+              ),
+            );
+          const heads = [...answer.matchAll(/<th data-column="([^"]*)"/g)].map(
+            ([, name]) => name,
+          );
+          if (rows.length < 2) continue;
+          for (let one = 0; one < heads.length; one += 1)
+            for (let two = one + 1; two < heads.length; two += 1)
+              assert.ok(
+                !(
+                  rows.some((row) => row[one] !== "") &&
+                  rows.every((row) => row[one] === row[two])
+                ),
+                `${kit} ${path}: ${heads[one]} and ${heads[two]} say the same on every row`,
+              );
+        }
   });
 
   it("lists each judgment, note and withdrawal of Sam's pod, a withdrawal as its own row", async () => {
@@ -189,12 +248,8 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
         href,
       );
     }
-    const retracting = new Set(
-      judged.flatMap((row) =>
-        row.get("retracts") === undefined ? [] : [row.get("judgment")?.value],
-      ),
-    );
-    assert.equal(retracting.size, 2);
+    const [table] = readPage(page).blocks;
+    assert.equal(table?.rows.filter((row) => row.has("retracts")).length, 2);
     const two = rows.find(
       (row) => row.includes("Albuterol inhaler") && row.includes("Same"),
     );
@@ -231,7 +286,7 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
       page.indexOf("Conditions"),
       page.indexOf("Medications"),
     );
-    assert.match(conditions, /data-label="Categories"/);
+    assert.match(conditions, /data-label="Category"/);
     assert.ok(!/urn:uuid/.test(shownText(page)));
     assert.match(shownText(page), /\bactive\b/);
     assert.match(page, /An entry is what an app shows/);
