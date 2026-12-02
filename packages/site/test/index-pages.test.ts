@@ -11,6 +11,7 @@ import {
 } from "@cascade-runtime/runtime/node";
 import { PLAIN } from "../src/html.js";
 import { Site } from "../src/site.js";
+import { readPage } from "./page.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const text = (bytes: Uint8Array | undefined): string =>
@@ -46,8 +47,10 @@ async function siteOf(kit: string): Promise<Site> {
 
 const pageOf = (kit: string, path: string): string =>
   text(made.get(kit)?.get(path));
-const rowsOf = (page: string): string[] =>
+/** The rows of the page's tables, or of its `only`th table. */
+const rowsOf = (page: string, only?: number): string[] =>
   [...page.matchAll(/<div class="answer">[\s\S]*?<\/table>/g)]
+    .filter((_, at) => only === undefined || at === only)
     .flatMap(([answer]) => [...answer.matchAll(/<tr[ >][\s\S]*?<\/tr>/g)])
     .map(([row]) => row)
     .filter((row) => !row.includes("<th"));
@@ -121,7 +124,7 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
     );
   });
 
-  it("shows a record's judgments each by its label, linked, and filters its rows by a chip's value", async () => {
+  it("shows a record's judgments each by its label, linked, and a chip for each value its columns hold", async () => {
     const site = await siteOf("sam-rivera");
     const page = pageOf("sam-rivera", "records.html");
     const knee = rowsOf(page).find((row) => row.includes("Left knee pain"));
@@ -136,7 +139,7 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
       knee.includes(`<a href="${site.page(judgment)}">${label}</a>`),
       knee,
     );
-    for (const group of ["Kind", "Category", "Said by", "Channel"])
+    for (const group of ["Kind", "Categories", "Asserter", "Channel"])
       assert.ok(page.includes(`data-label="${group}"`), group);
     const chips =
       /<p class="chips"[^>]*data-label="Channel"[\s\S]*?<\/p>/.exec(
@@ -145,17 +148,34 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
     assert.match(chips, /Entered in an app 8/);
     assert.match(chips, /FHIR import 3/);
     const kind =
-      /<p class="chips"[^>]*data-label="Said by"[\s\S]*?<\/p>/.exec(
+      /<p class="chips"[^>]*data-label="Asserter"[\s\S]*?<\/p>/.exec(
         page,
       )?.[0] ?? "";
     assert.match(kind, /Alex \d/);
     assert.ok(!/urn:uuid|cascade:/.test(shownText(chips + kind)));
   });
 
+  it("gives the asserter's version and a related person's relationship each its own column, and empties none", () => {
+    const [table] = readPage(pageOf("sam-rivera", "records.html")).blocks;
+    assert.ok(table !== undefined);
+    for (const column of [
+      "asserter",
+      "asserterVersion",
+      "asserterRole",
+      "relationship",
+    ])
+      assert.ok(table.columns.includes(column), column);
+    for (const column of table.columns)
+      assert.ok(
+        table.rows.some((row) => row.has(column)),
+        `${column} is empty on every row`,
+      );
+  });
+
   it("lists each judgment, note and withdrawal of Sam's pod, a withdrawal as its own row", async () => {
     const site = await siteOf("sam-rivera");
     const page = pageOf("sam-rivera", "judgments.html");
-    const rows = rowsOf(page);
+    const rows = rowsOf(page, 0);
     assert.equal(rows.length, 12);
     const judged = site.question("judgment/Who judged what").rows;
     const ids = new Map(judged.map((row) => [row.get("judgment")?.value, row]));
@@ -169,8 +189,12 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
         href,
       );
     }
-    const retractions = rows.filter((row) => row.includes("Withdr"));
-    assert.equal(retractions.length, 2);
+    const retracting = new Set(
+      judged.flatMap((row) =>
+        row.get("retracts") === undefined ? [] : [row.get("judgment")?.value],
+      ),
+    );
+    assert.equal(retracting.size, 2);
     const two = rows.find(
       (row) => row.includes("Albuterol inhaler") && row.includes("Same"),
     );
@@ -179,7 +203,7 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
       "About stacks both records of one judgment",
     );
     assert.match(page, /A judgment is something someone said about records/);
-    for (const group of ["Kind", "Said by", "Counts"])
+    for (const group of ["Verdict", "Author", "Counts"])
       assert.ok(page.includes(`data-label="${group}"`), group);
   });
 
@@ -207,10 +231,24 @@ describe("The index pages · records.html, judgments.html, entries.html", () => 
       page.indexOf("Conditions"),
       page.indexOf("Medications"),
     );
-    assert.match(conditions, /data-label="Category"/);
+    assert.match(conditions, /data-label="Categories"/);
     assert.ok(!/urn:uuid/.test(shownText(page)));
     assert.match(shownText(page), /\bactive\b/);
     assert.match(page, /An entry is what an app shows/);
+  });
+
+  it("shows every row of Alex's pod: 27 records, 22 judgments, 12 entries and 6 records in no view", () => {
+    const rows = (path: string, ask: string): number =>
+      readPage(pageOf("alex-rivera", path))
+        .blocks.filter((block) => block.path.endsWith(`${ask}.rq`))
+        .reduce((sum, block) => sum + block.rows.length, 0);
+    assert.equal(
+      rows("records.html", "Every record, who said it and how it arrived"),
+      27,
+    );
+    assert.equal(rows("judgments.html", "Who judged what"), 22);
+    assert.equal(rows("entries.html", "Every entry, by view"), 12);
+    assert.equal(rows("entries.html", "Why it is in no view"), 6);
   });
 
   it("builds the three pages for Alex's pod too, with the story linked from the front page", () => {

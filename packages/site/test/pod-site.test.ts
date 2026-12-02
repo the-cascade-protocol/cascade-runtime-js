@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  iri,
+  literal,
   MemoryFiles,
   OxigraphStore,
   questions,
@@ -33,6 +35,7 @@ const EXAMPLE =
   "the matcher joins the pair a person called different, and not the pair a person called the same";
 const THROUGH = "entry";
 const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
+const INDEX = ["records.html", "judgments.html", "entries.html"];
 const JUDGED_PATH = "queries/questions/judgment/Who judged what.rq";
 const BLOB =
   "https://github.com/the-cascade-protocol/cascade-vocabulary/blob/0123abc/";
@@ -264,7 +267,7 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
   });
 
   describe("with every table's Query control", () => {
-    /** The tables of each view's page and one page of each kind, then one more for each question none of those shows with rows. */
+    /** The tables of each view's page, one page of each kind and every index page, then one more for each question none of those shows with rows. */
     let tables: { readonly path: string; readonly block: Block }[];
 
     before(() => {
@@ -281,7 +284,7 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
               columns.length > 0 && !said.includes("--lens"),
           )
           .map((block) => ({ path, block }));
-      tables = chosen.flatMap(tablesOf);
+      tables = [...chosen, ...INDEX].flatMap(tablesOf);
       const covered = new Set(tables.map(({ block }) => block.path));
       for (const [path] of pages)
         for (const table of tablesOf(path))
@@ -293,21 +296,47 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     });
 
     it("gives the table's rows when the SPARQL it shows is run against the same pod", async () => {
-      const cells = (pairs: readonly (readonly [string, string?])[]) =>
+      /** What a cell holds: a list's values each, and one that is an address as the address it names. */
+      const address = /^(?:https?:\/\/|urn:)\S+$/;
+      const held = (value: Term | undefined): string[] =>
+        value === undefined
+          ? []
+          : value.termType !== "Literal" ||
+              !(value.value.includes("\u001f") || address.test(value.value))
+            ? [written(value)]
+            : value.value
+                .split("\u001f")
+                .filter((one) => one !== "")
+                .map((one) =>
+                  address.test(one) ? written(iri(one)) : written(literal(one)),
+                );
+      const cells = (pairs: readonly (readonly [string, string[]])[]) =>
         pairs
-          .flatMap(([column, value]) =>
-            value === undefined ? [] : [`${column}=${value}`],
+          .flatMap(([column, values]) =>
+            values.length === 0
+              ? []
+              : [`${column}=${[...new Set(values)].sort().join(" ")}`],
           )
-          .join(" ");
+          .join(" ; ");
       for (const { path, block } of tables) {
         const { rows } = await site.pod.store.select(block.sparql);
-        const expected = rows
-          .map((row) =>
+        const placed = new Map<string, Map<string, string[]>>();
+        rows.forEach((row, at) => {
+          const own =
+            block.group === undefined ? undefined : row.get(block.group);
+          const key = own === undefined ? `#${at}` : written(own);
+          const made = placed.get(key) ?? new Map<string, string[]>();
+          for (const column of block.columns)
+            made.set(column, [
+              ...(made.get(column) ?? []),
+              ...held(row.get(column)),
+            ]);
+          placed.set(key, made);
+        });
+        const expected = [...placed.values()]
+          .map((made) =>
             cells(
-              block.columns.map((column) => {
-                const value = row.get(column);
-                return [column, value && written(value)] as const;
-              }),
+              block.columns.map((column) => [column, made.get(column) ?? []]),
             ),
           )
           .sort();
@@ -315,13 +344,24 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
           .map((row) =>
             cells(
               block.columns.map(
-                (column) => [column, row.get(column)?.value] as const,
+                (column) =>
+                  [column, [...(row.get(column)?.values ?? [])]] as const,
               ),
             ),
           )
           .sort();
         assert.deepEqual(found, expected, `${path}: ${block.title}`);
       }
+    });
+
+    it("checks the tables of the Records, Judgments and Entries pages too", () => {
+      const checked = INDEX.map(
+        (path) => tables.filter((one) => one.path === path).length,
+      );
+      assert.ok(
+        checked.every((count) => count > 0),
+        String(checked),
+      );
     });
 
     it("heads each column with words, not the query's variable", () => {
@@ -365,7 +405,7 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         if (!path.endsWith(".html")) continue;
         const html = new TextDecoder().decode(bytes);
         for (const [, table] of html.matchAll(
-          /<div class="answer">\s*<table>([^]*?)<\/table>/g,
+          /<div class="answer">\s*<table[^>]*>([^]*?)<\/table>/g,
         )) {
           const rows = [...(table ?? "").matchAll(/<tr>([^]*?)<\/tr>/g)].map(
             ([, row]) =>

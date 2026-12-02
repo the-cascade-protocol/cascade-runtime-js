@@ -1,7 +1,6 @@
 import { type Term, written } from "@cascade-runtime/runtime";
 import type { Answer } from "./answer.js";
 import { type Html, markup } from "./html.js";
-import { QUERIES_FOLDER } from "./links.js";
 import { layout, question } from "./pages.js";
 import type { Site } from "./site.js";
 
@@ -106,25 +105,6 @@ function profilePage(
   };
 }
 
-/** A question's section: its table, or, with no row, one line: its title, "None in this pod", and the question's own page. */
-function section(site: Site, answer: Answer, fold = false): Html {
-  if (answer.rows.length > 0) return question(site, answer, false, fold);
-  const { queries } = site.options;
-  const address = site.queryPages.get(answer.query.path);
-  const href =
-    queries === undefined || address === undefined
-      ? undefined
-      : `${queries}${address.slice(QUERIES_FOLDER.length)}`;
-  const line = markup`<p class="none"><strong>${answer.title}</strong>: None in this pod.${href !== undefined && markup` <a href="${href}">The question</a>`}</p>
-`;
-  return fold
-    ? markup`<details class="fold">
-<summary><h2>${answer.title}</h2> <span class="about">0 rows</span></summary>
-${line}</details>
-`
-    : line;
-}
-
 /**
  * The page of an entry, a record, a judgment or a patient profile: its name under its kind, the IRI, then one section for
  * each question of its kind with only the rows about it, and, folded shut, every other question of its kind and the files
@@ -162,6 +142,6 @@ export function thingPage(site: Site, kind: string, thing: Term): Html {
 <h1>${name}</h1>
 <p class="iri"><code>${thing.value}</code></p>
 </header>
-${sections.map((answer) => section(site, answer))}${rest.map((answer) => section(site, answer, true))}`,
+${sections.map((answer) => question(site, answer))}${rest.map((answer) => question(site, answer, false, true))}`,
   );
 }
