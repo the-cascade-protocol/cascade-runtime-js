@@ -5,7 +5,6 @@ import { layout, question } from "./pages.js";
 import type { Site } from "./site.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-const OA = "http://www.w3.org/ns/oa#";
 const CAME = "entry/Where it came from";
 const MADE = "entry/What a person made or agreed to";
 const SHOWS = "entry/What it shows";
@@ -502,14 +501,14 @@ function judgmentPage(
     sentence: sentences.join(" "),
     ...(note
       ? {
-          kind: one.motivation === `${OA}questioning` ? "Question" : "Note",
+          kind: capitalised(site.labels.get(one.motivation) ?? "note"),
         }
       : {}),
     parts: {
-      says: [note ? said.withoutEmpty("verdict", "member") : said],
+      says: [note ? said.withoutEmpty(...said.columns) : said],
       who: [],
       versions: [],
-      said: [counts, ...answered],
+      said: note ? answered : [counts, ...answered],
     },
   };
 }

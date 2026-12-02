@@ -102,7 +102,7 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
 
     it("shows a question's page as a question with the pod's rows: who made it, what it is about, its text", () => {
       const page = pageOf(sam, "Question · Alex");
-      assert.match(page, /<p class="kind">Question<\/p>/);
+      assert.match(page, /<p class="kind">Questioning<\/p>/);
       assert.match(page, /<td data-label="Author">[^]*?>Alex<\/a>/);
       assert.match(
         page,
@@ -110,6 +110,24 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
       );
       assert.match(page, /<td data-label="Text">[^]*?Why does his knee hurt/);
       assert.doesNotMatch(page, /asked a question|It says/);
+    });
+
+    it("gives a note the app's note kind, its motivation, what it is about and its text, and no verdict or counts", () => {
+      const held = sam.data.files.filter(({ note }) => note !== undefined);
+      assert.ok(held.length >= 2, "a note and a question");
+      for (const file of held) {
+        assert.equal(file.kind, "note");
+        assert.equal(file.judgment, undefined);
+        assert.ok((file.note?.about.length ?? 0) > 0, "what it is about");
+      }
+      assert.ok(held.some(({ note }) => note?.motivation === "oa:questioning"));
+      assert.ok(
+        held.some(({ note }) => note?.text?.includes("Why does his knee hurt")),
+      );
+      assert.ok(
+        sam.data.files.some(({ kind }) => kind === "judgment"),
+        "the judgments are still counted as judgments",
+      );
     });
 
     it("lists the act a note left in its step's row of the story page, and not Nothing yet", () => {
@@ -125,7 +143,7 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
   describe("given a pod of one note and one question about a thing", () => {
     it("shows the note's page as a note with the pod's rows: who made it, who wrote it down, its date, what it is about, its text", () => {
       const page = pageOf(notes, "Note · ");
-      assert.match(page, /<p class="kind">Note<\/p>/);
+      assert.match(page, /<p class="kind">Commenting<\/p>/);
       assert.match(page, /<td data-label="Made">[^]*?2026-03-15/);
       assert.match(page, /<td data-label="Recorder name">[^]*?Alex Rivera/);
       assert.match(page, /<td data-label="About">[^]*?<a href="[^"]+">/);
@@ -139,11 +157,17 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
     it("shows the question's page as a question with its text, and no Verdict or Member column", () => {
       const asked = pageOf(notes, "urn:x:question");
       assert.ok(asked.includes("Is it safe to swim?"), "its text");
-      assert.match(asked, /<p class="kind">Question<\/p>/);
+      assert.match(asked, /<p class="kind">Questioning<\/p>/);
       assert.match(asked, /<td data-label="Made">[^]*?2026-03-16/);
       assert.doesNotMatch(asked, /asked a question/);
       assert.doesNotMatch(asked, /data-column="verdict"/);
       assert.doesNotMatch(asked, /data-column="member"/);
+    });
+
+    it("shows no column that is empty on a note's page, and no Whether it counts table", () => {
+      const page = pageOf(notes, "Note · ");
+      assert.doesNotMatch(page, /data-label="(Verdict|Member|Justification)/);
+      assert.doesNotMatch(page, /<h2>Whether it counts<\/h2>/);
     });
   });
 });
