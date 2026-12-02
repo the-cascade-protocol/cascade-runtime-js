@@ -1,7 +1,7 @@
 import { type Term, written } from "@cascade-runtime/runtime";
 import type { Answer } from "./answer.js";
 import { type Html, markup } from "./html.js";
-import { layout, question } from "./pages.js";
+import { classLinks, layout, question, type Shape } from "./pages.js";
 import type { Site } from "./site.js";
 
 const CAME = "entry/Where it came from";
@@ -14,6 +14,37 @@ const JUDGED = "judgment/Who judged what";
 const COUNTS = "judgment/Whether it counts";
 const PROFILE_NAMED = "profile/Which judgments name it";
 const WHOSE = "profile/Whose it is counted as";
+
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+
+/**
+ * The classes a page of each kind names. An entry is no class of its own in the vocabulary: it is what a view file
+ * holds, so its class is `cascade:View`, as the Entries page names it.
+ */
+const CLASSES: Readonly<Record<string, readonly string[]>> = {
+  entry: [`${CASCADE}View`],
+  record: [`${CASCADE}Record`],
+  judgment: [`${CASCADE}Judgment`, "http://www.w3.org/ns/oa#Annotation"],
+  profile: [`${CASCADE}PatientProfile`],
+};
+
+/** The columns of a record's revisions that the table of where the record came from, on the same page, already shows. Arrived stays: it is the order. */
+const REPEATED: Shape = {
+  without: [
+    "import",
+    "document",
+    "retrieved",
+    "hospital",
+    "saidBy",
+    "writtenDownBy",
+  ],
+};
+
+const shapeOf = (answer: Answer): Shape =>
+  answer.query.path.endsWith(`${REVISIONS}.rq`) ? REPEATED : {};
+
+/** A question with no row is left out of a page of one thing. */
+const hasRows = (answer: Answer): boolean => answer.rows.length > 0;
 
 const capitalised = (text: string): string =>
   `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
@@ -108,7 +139,7 @@ function profilePage(
 /**
  * The page of an entry, a record, a judgment or a patient profile: its name under its kind, the IRI, then one section for
  * each question of its kind with only the rows about it, and, folded shut, every other question of its kind and the files
- * that state it. A section with no row says so, inside its fold where it is one of those.
+ * that state it. A question with no row is left out.
  */
 export function thingPage(site: Site, kind: string, thing: Term): Html {
   const records =
@@ -134,6 +165,7 @@ export function thingPage(site: Site, kind: string, thing: Term): Html {
         (named === undefined || !answer.query.path.endsWith(`${COUNTS}.rq`)),
     );
   const name = site.name(thing);
+  const classes = CLASSES[kind] ?? [];
   return layout(
     site,
     name,
@@ -141,7 +173,7 @@ export function thingPage(site: Site, kind: string, thing: Term): Html {
 <p class="kind">${named ?? capitalised(kind)}</p>
 <h1>${name}</h1>
 <p class="iri"><code>${thing.value}</code></p>
-</header>
-${sections.map((answer) => question(site, answer))}${rest.map((answer) => question(site, answer, false, true))}`,
+${classes.length > 0 && markup`<p class="links">${classLinks(site, classes)}</p>\n`}</header>
+${sections.filter(hasRows).map((answer) => question(site, answer, false, false, [], shapeOf(answer)))}${rest.filter(hasRows).map((answer) => question(site, answer, false, true))}`,
   );
 }

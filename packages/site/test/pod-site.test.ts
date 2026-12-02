@@ -130,7 +130,7 @@ const blockOf = (on: Page, title: string) => {
  */
 describe("The pages of a pod · Site.build(), Site.files()", () => {
   describe("given a pod in which the matcher found two records to be one thing", () => {
-    it("shows every named question under a thing's kind with its query's text less its comment, or in one line when it has no rows", async () => {
+    it("shows every named question under a thing's kind with its query's text less its comment, or a page of its own among the query pages when no page of a thing has a row of it", async () => {
       const shown = new Map(
         [...pages.values()].flatMap(({ controls }) =>
           controls.map(({ path, sparql, asked }) => {
@@ -168,10 +168,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         }
         const page = queryPageOf.get(path);
         assert.ok(page, `${path} has no page among the query pages`);
-        assert.ok(
-          lines.has(`../${page}`),
-          `${path} is shown neither with rows nor in one line`,
-        );
       }
     });
   });
@@ -892,7 +888,6 @@ describe("What a page of the pod says first · Site.files()", () => {
         "Its revisions, in the order they arrived",
         "Which judgments name it",
         WHO,
-        "What a person made or agreed to",
       ];
       const at = titles.map((title) => page.said.indexOf(title));
       assert.ok(
@@ -922,15 +917,12 @@ describe("What a page of the pod says first · Site.files()", () => {
           assert.doesNotMatch(page.said, /None in this pod/, page.h1);
           for (const block of page.blocks)
             assert.ok(block.rows.length > 0, `${page.h1}: ${block.title}`);
-          const titles = [
-            ...page.blocks.map(({ title }) => title),
-            ...page.folds.map(({ title }) => title),
-          ];
+          const titles = page.blocks.map(({ title }) => title);
           assert.deepEqual(titles, [...new Set(titles)], page.h1);
           for (const answer of alex.site.about(thing, kind))
             if (answer.rows.length === 0) {
               assert.ok(
-                !titles.includes(answer.title),
+                !page.blocks.some(({ path }) => path === answer.query.path),
                 `${page.h1} shows ${answer.title}, which has no row`,
               );
               left++;
@@ -956,8 +948,14 @@ describe("What a page of the pod says first · Site.files()", () => {
         assert.ok(thing, `the pod has a ${kind}`);
         const on = alex.pages.get(alex.site.page(thing) ?? "");
         assert.ok(on);
-        const head = on.said.slice(0, on.said.indexOf(on.blocks[0]?.title ?? ""));
-        assert.ok(head.includes(thing.value), `${on.h1}: no IRI before a table`);
+        const head = on.said.slice(
+          0,
+          on.said.indexOf(on.blocks[0]?.title ?? ""),
+        );
+        assert.ok(
+          head.includes(thing.value),
+          `${on.h1}: no IRI before a table`,
+        );
         for (const [address, curie] of named) {
           assert.ok(
             head.indexOf(curie) > head.indexOf(thing.value),

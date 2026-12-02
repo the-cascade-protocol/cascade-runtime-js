@@ -242,7 +242,9 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         await opened(`${STORY}/story.html`);
         const laid = await tab.evaluate(() => {
           const answer = document.querySelector(".answer");
-          const cell = document.querySelector("td[data-label='Left in the pod']");
+          const cell = document.querySelector(
+            "td[data-label='Left in the pod']",
+          );
           return {
             scrolls: (answer?.scrollWidth ?? 0) - (answer?.clientWidth ?? 0),
             cellRight: cell?.getBoundingClientRect().right ?? null,
@@ -250,8 +252,14 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
           };
         });
         assert.ok(laid.cellRight !== null && laid.answerRight !== null);
-        assert.ok(laid.scrolls <= 0, `the table is ${laid.scrolls} px too wide`);
-        assert.ok(laid.cellRight <= laid.answerRight, "Left in the pod is clipped");
+        assert.ok(
+          laid.scrolls <= 0,
+          `the table is ${laid.scrolls} px too wide`,
+        );
+        assert.ok(
+          laid.cellRight <= laid.answerRight,
+          "Left in the pod is clipped",
+        );
         assert.deepEqual(errors, []);
       } finally {
         await tab.setViewportSize(WINDOW);

@@ -400,6 +400,22 @@ export function navOf(site: Site): Html {
 `;
 }
 
+/** Each class as its CURIE, its term page and its Turtle on GitHub at the line that defines it; a link is left out where the site was given nowhere to link it. */
+export function classLinks(site: Site, classes: readonly string[]): Html[] {
+  const { blob, terms } = site.options;
+  return classes.map((iri) => {
+    const turtle = site.definitions.get(iri);
+    return markup`<span class="curie"><code>${prefixed(iri) ?? iri}</code></span>${
+      terms !== undefined &&
+      markup`<a href="${termHref(iri, terms, site.properties.has(iri))}">Definition</a>`
+    }${
+      blob !== undefined &&
+      turtle !== undefined &&
+      markup`<a href="${fileHref(turtle, blob)}">Turtle on GitHub</a>`
+    }`;
+  });
+}
+
 /**
  * The head every page of one kind of thing opens with: the pod's title as the kicker, the title, one sentence, then for each
  * class its CURIE with its term page and its Turtle on GitHub at the line that defines it, and the folder of questions on
@@ -414,18 +430,8 @@ export function pageHead(
     readonly questions: readonly string[];
   },
 ): Html {
-  const { blob, terms } = site.options;
-  const classes = head.classes.map((iri) => {
-    const turtle = site.definitions.get(iri);
-    return markup`<span class="curie"><code>${prefixed(iri) ?? iri}</code></span>${
-      terms !== undefined &&
-      markup`<a href="${termHref(iri, terms, site.properties.has(iri))}">Definition</a>`
-    }${
-      blob !== undefined &&
-      turtle !== undefined &&
-      markup`<a href="${fileHref(turtle, blob)}">Turtle on GitHub</a>`
-    }`;
-  });
+  const { blob } = site.options;
+  const classes = classLinks(site, head.classes);
   const questions =
     blob === undefined
       ? []
