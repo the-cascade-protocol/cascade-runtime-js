@@ -31,10 +31,16 @@ export const ARMS: readonly Arm[] = ["pod", "records"];
 export const ARM_NAME: Readonly<Record<Arm, string>> = {
   pod: "With Cascade",
   records: "Grab bag",
+  "pod-everything": "Whole pod in the prompt",
+  "pod-slice": "Pod slice in the prompt",
 };
 export const ARM_HOW: Readonly<Record<Arm, string>> = {
   pod: "the downloads joined into one pod, read through tools",
   records: "the same downloads read whole, as if pasted into the chat",
+  "pod-everything":
+    "the whole pod's compact read, pasted into the prompt, no tools",
+  "pod-slice":
+    "a fixed slice of the pod's compact read, pasted into the prompt, no tools",
 };
 export const modelName = (id: string) => id.replace(/^claude-/, "");
 

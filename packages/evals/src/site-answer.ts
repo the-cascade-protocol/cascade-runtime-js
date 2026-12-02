@@ -3,7 +3,7 @@
 // the program's checks, and the lookups the harness recorded. Nothing is inferred here.
 import { type FilledFact, pointsAtEntry, type Reply } from "cascade-runtime";
 import { instanceOf } from "./instances.js";
-import type { Arm } from "./prompts.js";
+import { podLike, type Arm } from "./prompts.js";
 import type {
   CitationCheck,
   Evidence,
@@ -62,6 +62,8 @@ export function sittingOf(results: Results, instance: Instance): Sitting {
     jobs: {
       pod: subjects.filter((it) => it.arm === "pod"),
       records: subjects.filter((it) => it.arm === "records"),
+      "pod-everything": subjects.filter((it) => it.arm === "pod-everything"),
+      "pod-slice": subjects.filter((it) => it.arm === "pod-slice"),
     },
     evidence,
   };
@@ -584,8 +586,13 @@ function recordsGraph(t: Turn, item: Item): Graph {
   return { nodes, edges };
 }
 
+const POD_NOTE =
+  "Left to right: what the answer raises, then the facts, absences and knowledge the agent itself wrote, then the pod entry it cited, the member records the pod merged into that entry, and the source documents with their authors and arrival dates. Only the first two columns are the agent's; the rest is the pod's own provenance, looked up, not reasoned. Dashed: the model's own knowledge, not from the records.";
+
 const NOTES: Readonly<Record<Arm, string>> = {
-  pod: "Left to right: what the answer raises, then the facts, absences and knowledge the agent itself wrote, then the pod entry it cited, the member records the pod merged into that entry, and the source documents with their authors and arrival dates. Only the first two columns are the agent's; the rest is the pod's own provenance, looked up, not reasoned. Dashed: the model's own knowledge, not from the records.",
+  pod: POD_NOTE,
+  "pod-everything": POD_NOTE,
+  "pod-slice": POD_NOTE,
   records:
     "Left to right: what the answer raises, then the facts, absences and knowledge the agent itself wrote, then the file and resource it cited, then that passage of the file with its download's date. The graph stops where the agent's citations stop: no link between files exists unless the agent wrote one. Dashed: the model's own knowledge.",
 };
@@ -597,7 +604,7 @@ export function reasoningHtml(t: Turn): string {
   const items = a.items
     .map(
       (item, at) =>
-        `<details class="item" id="${t.arm}-${esc(t.question)}-${item.n}"${at === 0 ? " open" : ""}><summary>${item.n}. <span data-recorded>${esc(item.says)}</span></summary><div class="dbody">${chainHtml(t, item)}<h4>The evidence, as a graph <span class="muted">· built only from what this agent cited, plus lookups</span></h4>${graphBlock(t.arm === "pod" ? podGraph(t, item) : recordsGraph(t, item), `${t.arm}-${t.question}-${item.n}`, NOTES[t.arm])}</div></details>`,
+        `<details class="item" id="${t.arm}-${esc(t.question)}-${item.n}"${at === 0 ? " open" : ""}><summary>${item.n}. <span data-recorded>${esc(item.says)}</span></summary><div class="dbody">${chainHtml(t, item)}<h4>The evidence, as a graph <span class="muted">· built only from what this agent cited, plus lookups</span></h4>${graphBlock(podLike(t.arm) ? podGraph(t, item) : recordsGraph(t, item), `${t.arm}-${t.question}-${item.n}`, NOTES[t.arm])}</div></details>`,
     )
     .join("");
   const across = (a.links ?? [])
@@ -620,7 +627,7 @@ function sourceOf(t: Turn, item: number, fact: number, f: Fact): string {
     return [
       ...new Set(filled.sources.map((it) => it.replace(/^S[0-9]+ /, ""))),
     ].join(", ");
-  if (t.arm === "pod") {
+  if (podLike(t.arm)) {
     const documents = (ev?.entry?.members ?? [])
       .flatMap((m) => m.revisions.map((r) => r.document))
       .filter((d) => d !== undefined)
@@ -644,7 +651,7 @@ export function doctorCardHtml(
 ): string {
   const a = t.answer;
   if (a === undefined) return notAnswered;
-  const how = t.arm === "pod" ? "with Cascade" : "from the grab bag";
+  const how = podLike(t.arm) ? "with Cascade" : "from the grab bag";
   return `<article class="card"><header><span><b>The question</b> <q data-recorded>${esc(asks)}</q></span><span class="muted small">Prepared ${how} · ${esc(modelName(t.job.model))} · ${esc(prepared)}</span></header>
 <p><b>In short:</b> <span data-recorded>${esc(a.short)}</span></p>
 <ol>${a.items

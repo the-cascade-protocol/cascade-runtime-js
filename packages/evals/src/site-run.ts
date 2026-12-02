@@ -1,7 +1,7 @@
 // One run instance of one model, as pages: the run page (the person's questions, both answers, the key as a reference, the
 // run's own folds); for each arm and question, a page of its reasoning and evidence and a page of its doctor's card; and,
 // for each arm, a print view of every doctor card.
-import type { Arm } from "./prompts.js";
+import { podLike, type Arm } from "./prompts.js";
 import type {
   BeyondVerdict,
   Grade,
@@ -57,6 +57,8 @@ export const whereIs = (base: string, id: string): Where => ({
   print: {
     pod: `${base}${id}.print-pod.html`,
     records: `${base}${id}.print-records.html`,
+    "pod-everything": `${base}${id}.print-pod-everything.html`,
+    "pod-slice": `${base}${id}.print-pod-slice.html`,
   },
   reasoning: (arm, question) =>
     `${base}${id}.reasoning-${arm}-${question}.html`,
@@ -447,7 +449,7 @@ ${foldsHtml(s, where.run)}`;
         ],
         print: true,
         body: `<p class="noprint small"><a href="${hrefTo(path, where.run)}">Back to the run</a> · showing the ${ARM_NAME[arm]}'s cards · <a href="${hrefTo(path, where.print[other])}">show the ${ARM_NAME[other]}'s instead</a> · <a href="#" onclick="window.print();return false">Print this page</a></p>
-<h1>The doctor's cards, printed</h1><p class="muted">${esc(person)} · prepared ${arm === "pod" ? "with Cascade" : "from the grab bag"} · ${esc(instance.model)} · ${esc(day(found.today))}</p>
+<h1>The doctor's cards, printed</h1><p class="muted">${esc(person)} · prepared ${podLike(arm) ? "with Cascade" : "from the grab bag"} · ${esc(instance.model)} · ${esc(day(found.today))}</p>
 ${cards}`,
       }),
     );
