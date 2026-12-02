@@ -1,7 +1,14 @@
-import { QUESTIONS, type Term, written } from "@cascade-runtime/runtime";
+import {
+  iri,
+  literal,
+  QUESTIONS,
+  type Term,
+  written,
+} from "@cascade-runtime/runtime";
 import { type Answer, withoutSqlComment } from "./answer.js";
 import { thingPage } from "./entry-page.js";
 import { importPage } from "./import-page.js";
+import { entriesPage, judgmentsPage, recordsPage } from "./index-pages.js";
 import { chipScript, tabScript } from "./fold-script.js";
 import { type Content, Html, markup, shell } from "./html.js";
 import { namedInQuery } from "./term-reference.js";
@@ -12,7 +19,13 @@ import { code, codePage, COPY, prefixed, shown } from "./terms.js";
 const VIEWS = "pod/Which view lists each kind";
 const SHOWS = "entry/What it shows";
 
-function term(site: Site, value: Term, label?: Term, linked = true): Html {
+/** A term as a cell shows it: its label or its value, linked to its page, in a `data` element holding the term. */
+export function term(
+  site: Site,
+  value: Term,
+  label?: Term,
+  linked = true,
+): Html {
   const data = (inner: Content): Html =>
     markup`<data value="${written(value)}">${inner}</data>`;
   if (value.termType === "Literal") return data(shown(value));
@@ -196,8 +209,10 @@ function block(
   inner: Content,
   id?: string,
   fold = false,
+  shape: Shape = {},
 ): Html {
-  const count = answer.rows.length;
+  const count = rowsOf(answer, shape.group).length;
+  const title = shape.title ?? answer.title;
   const control = queryControl(site, answer);
   const body = markup`${answer.question === undefined && markup`<p class="prose">${answer.prose}</p>\n`}${inner}`;
   return markup`
@@ -205,45 +220,144 @@ function block(
 ${
   fold
     ? markup`<details class="fold">
-<summary><h2>${answer.title}</h2> <span class="about">${count} ${count === 1 ? "row" : "rows"}</span></summary>
+<summary><h2>${title}</h2> <span class="about">${count} ${count === 1 ? "row" : "rows"}</span></summary>
 ${control}
 ${body}
 </details>`
-    : markup`<div class="head"><h2>${answer.title}</h2>
+    : markup`<div class="head"><h2>${title}</h2>
 ${control}</div>
 ${body}`
 }
 </section>`;
 }
 
-function rowsTable(site: Site, answer: Answer): Html {
-  const linked = answer.lens === site.options.lens;
-  const columns = answer.withoutEmpty(...answer.shown).shown;
-  const count = answer.rows.length;
-  const cell = (row: Answer["rows"][number], column: string): Html => {
+/** How a question's rows are laid out as a table. */
+export interface Shape {
+  /** The column whose value says which row a row belongs to: those of one value are one row, each cell stacking its distinct values. */
+  readonly group?: string;
+  /** Columns the table leaves out: those every row gives the same value, or that the heading above it says. */
+  readonly without?: readonly string[];
+  /** A column whose values link to the page of the thing another column of their row holds: `arrived` to its `import`. */
+  readonly links?: Readonly<Record<string, string>>;
+  /** The section's heading, where the question's own title is not it. */
+  readonly title?: Content;
+}
+
+const LIST = "\u001f";
+const ADDRESS = /^(?:https?:\/\/|urn:)\S+$/;
+
+/** A column's value as one term for each value it holds: a list the question holds separated by U+001F is its values. */
+function split(value: Term | undefined): Term[] {
+  if (value === undefined) return [];
+  return value.termType === "Literal" && value.value.includes(LIST)
+    ? value.value
+        .split(LIST)
+        .filter((one) => one !== "")
+        .map((one) => literal(one))
+    : [value];
+}
+
+/** The rows of a question as the table shows them: one row, or, where `group` is given, all of one value of that column. */
+function rowsOf(answer: Answer, group?: string): Answer["rows"][number][][] {
+  const grouped = new Map<string, Answer["rows"][number][]>();
+  answer.rows.forEach((row, at) => {
+    const own = group === undefined ? undefined : row.get(group);
+    const key = own === undefined ? `#${at}` : written(own);
+    grouped.set(key, [...(grouped.get(key) ?? []), row]);
+  });
+  return [...grouped.values()];
+}
+
+/** A column's values in the rows of one table row, each once, each with the label its own row gives it. */
+function itemsOf(
+  site: Site,
+  rows: readonly Answer["rows"][number][],
+  column: string,
+): [Term, Term | undefined][] {
+  const found = new Map<string, [Term, Term | undefined]>();
+  for (const row of rows) {
+    const label = row.get(`${column}Label`);
+    for (const value of split(row.get(column))) {
+      const named =
+        value.termType === "Literal" && ADDRESS.test(value.value)
+          ? iri(value.value)
+          : value;
+      const text = site.name(named);
+      found.set(written(named), [
+        named,
+        label ??
+          (named !== value && text !== named.value ? literal(text) : undefined),
+      ]);
+    }
+  }
+  return [...found.values()];
+}
+
+/** A column's values in the rows of one table row, each linked to the page of the thing its own row holds in the column `to`. */
+function linkedItems(
+  site: Site,
+  rows: readonly Answer["rows"][number][],
+  column: string,
+  to: string,
+): Html[] {
+  const found = new Map<string, Html>();
+  for (const row of rows) {
     const value = row.get(column);
-    return markup`<td data-label="${heading(column)}">${value !== undefined && term(site, value, row.get(`${column}Label`), linked)}</td>`;
+    if (value === undefined) continue;
+    const target = row.get(to);
+    const href = target === undefined ? undefined : site.page(target);
+    const inner = term(site, value, undefined, false);
+    found.set(
+      `${written(value)} ${href}`,
+      href === undefined ? inner : markup`<a href="${href}">${inner}</a>`,
+    );
+  }
+  return [...found.values()];
+}
+
+export function rowsTable(site: Site, answer: Answer, shape: Shape = {}): Html {
+  const linked = answer.lens === site.options.lens;
+  const left = new Set(shape.without);
+  const columns = answer
+    .withoutEmpty(...answer.shown)
+    .shown.filter((column) => !left.has(column));
+  const grouped = rowsOf(answer, shape.group);
+  const count = grouped.length;
+  const cell = (rows: Answer["rows"][number][], column: string): Html => {
+    const to = shape.links?.[column];
+    const items =
+      to === undefined
+        ? itemsOf(site, rows, column).map(([value, label]) =>
+            term(site, value, label, linked),
+          )
+        : linkedItems(site, rows, column, to);
+    return markup`<td data-label="${heading(column)}">${items.length > 1 ? items.map((one) => markup`<div>${one}</div>`) : items}</td>`;
   };
   return markup`<div class="answer">
-<table>
+<table${shape.group !== undefined && markup` data-group="${shape.group}"`}>
 <thead><tr>${columns.map((column) => markup`<th data-column="${column}">${heading(column)}</th>`)}</tr></thead>
 <tbody>
-${answer.rows.map((row) => markup`<tr>${columns.map((column) => cell(row, column))}</tr>\n`)}</tbody>
+${grouped.map((rows) => markup`<tr>${columns.map((column) => cell(rows, column))}</tr>\n`)}</tbody>
 </table>
 </div>
 <p class="count">${count} ${count === 1 ? "row" : "rows"}</p>`;
 }
 
 /** A question that returned no row, in one line: its title, none, and the question's own page when the site knows where the queries are. */
-export function none(site: Site, answer: Answer, lensed: boolean): Html {
+export function none(
+  site: Site,
+  answer: Answer,
+  lensed: boolean,
+  title: Content = answer.title,
+): Html {
   const href = questionPage(site, answer);
-  return markup`<p class="none"><strong>${answer.title}</strong>: none${lensed && ` under the ${answer.lens} lens`}.${href !== undefined && markup` <a href="${href}">The question</a>`}</p>
+  return markup`<p class="none"><strong>${title}</strong>: None in this pod${lensed && ` under the ${answer.lens} lens`}.${href !== undefined && markup` <a href="${href}">The question</a>`}</p>
 `;
 }
 
 /**
- * A question's table with its Query control, or, with no rows, its one line. Each of `chips` ({@link countChips}) is put
- * inside its section above the table, where {@link chipScript} finds it.
+ * A question's table with its Query control, or, with no rows, its one line (inside its fold, where it is one). Each of
+ * `chips` ({@link countChips}) is put inside its section above the table, where {@link chipScript} finds it.
  */
 export function question(
   site: Site,
@@ -251,30 +365,39 @@ export function question(
   lensed = false,
   fold = false,
   chips: readonly Html[] = [],
+  shape: Shape = {},
 ): Html {
-  if (answer.rows.length === 0) return none(site, answer, lensed);
+  if (answer.rows.length === 0) {
+    const line = none(site, answer, lensed, shape.title);
+    return fold
+      ? markup`<details class="fold">
+<summary><h2>${shape.title ?? answer.title}</h2> <span class="about">0 rows</span></summary>
+${line}</details>
+`
+      : line;
+  }
   return block(
     site,
     answer,
     [
       lensed && markup`<p class="lens">Under the ${answer.lens} lens.</p>\n`,
       chips,
-      rowsTable(site, answer),
+      rowsTable(site, answer, shape),
     ],
     undefined,
     fold,
+    shape,
   );
 }
 
 /** The links at the head of every page of the site. */
 export function navOf(site: Site): Html {
   return markup`<a href="index.html">${site.pod.title}</a>
+<a href="records.html">Records</a>
+<a href="judgments.html">Judgments</a>
+<a href="entries.html">Entries</a>
 <a href="files.html">Files</a>
-${
-  site.storyWritten &&
-  markup`<a href="story.html">The story</a>
-`
-}`;
+`;
 }
 
 /**
@@ -324,35 +447,45 @@ export function pageHead(
  * the most first. A value no row holds has none. Pressed, a chip shows only the rows of the table after it that hold its
  * value, where the page has {@link chipScript}. A chip reads as the row's `labelColumn` (`<column>Label` unless named), else
  * as the CURIE of an IRI, else as `Unnamed`: never a raw IRI. Chips of several groups above one table all apply at once.
+ * Over a table grouped by `group` ({@link Shape}) a value counts once for each row of the table that holds it, and a list
+ * column counts each of its values. `names` gives an IRI the label it is shown by where its row has none.
  */
 export function countChips(
   answer: Answer,
   column: string,
   label: string,
   labelColumn = `${column}Label`,
+  more: {
+    readonly group?: string;
+    readonly names?: ReadonlyMap<string, string>;
+  } = {},
 ): Html {
-  const counted = new Map<string, { text: string; count: number }>();
-  for (const row of answer.rows) {
-    const value = row.get(column);
-    if (value === undefined) continue;
-    const key = written(value);
-    const found = counted.get(key);
-    counted.set(key, {
-      text:
-        found?.text ??
-        row.get(labelColumn)?.value ??
-        (value.termType === "Literal"
-          ? shown(value)
-          : (prefixed(value.value) ?? "Unnamed")),
-      count: (found?.count ?? 0) + 1,
-    });
-  }
+  const counted = new Map<string, { text: string; rows: Set<string> }>();
+  answer.rows.forEach((row, at) => {
+    const own = more.group === undefined ? undefined : row.get(more.group);
+    const placed = own === undefined ? `#${at}` : written(own);
+    for (const value of split(row.get(column))) {
+      const key = written(value);
+      const found = counted.get(key);
+      counted.set(key, {
+        text:
+          found?.text ??
+          row.get(labelColumn)?.value ??
+          (value.termType === "Literal"
+            ? shown(value)
+            : (more.names?.get(value.value) ??
+              prefixed(value.value) ??
+              "Unnamed")),
+        rows: (found?.rows ?? new Set<string>()).add(placed),
+      });
+    }
+  });
   if (counted.size === 0) return new Html("");
   const chips = [...counted]
-    .sort(([, a], [, b]) => b.count - a.count)
+    .sort(([, a], [, b]) => b.rows.size - a.rows.size)
     .map(
-      ([key, { text, count }]) =>
-        markup`<button type="button" class="chip" data-value="${key}" aria-pressed="false">${text} ${count}</button>\n`,
+      ([key, { text, rows }]) =>
+        markup`<button type="button" class="chip" data-value="${key}" aria-pressed="false">${text} ${rows.size}</button>\n`,
     );
   return markup`<p class="chips" role="group" aria-label="${label}" data-label="${heading(column)}" hidden>${label}: ${chips}</p>
 `;
@@ -421,7 +554,11 @@ ${things.map(
 
 /** Every page of the site, by its path. */
 export function pages(site: Site): Map<string, Html> {
-  const found = new Map<string, Html>();
+  const found = new Map<string, Html>([
+    ["records.html", recordsPage(site)],
+    ["judgments.html", judgmentsPage(site)],
+    ["entries.html", entriesPage(site)],
+  ]);
   for (const view of site.views) {
     const page = site.page(view);
     if (page !== undefined) found.set(page, viewPage(site, view));

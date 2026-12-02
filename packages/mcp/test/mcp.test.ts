@@ -212,8 +212,8 @@ describe("Serving a folder of pods to an MCP client · cascade-mcp --pods, --che
         const { rows } = JSON.parse(first!.text) as {
           rows: Record<string, string>[];
         };
-        assert.equal(rows[0]?.asserter, RUNNER);
-        assert.equal(rows[0]?.recorder, RUNNER);
+        assert.equal(rows[0]?.saidBy, RUNNER);
+        assert.equal(rows[0]?.writtenDownBy, RUNNER);
       } finally {
         await runs.close();
         await rm(own, { recursive: true, force: true, maxRetries: 5 });

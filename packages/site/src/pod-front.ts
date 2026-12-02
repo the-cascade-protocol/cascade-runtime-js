@@ -382,7 +382,11 @@ ${
   markup`<section id="story">
 <p class="source story-label">From the story</p>
 <p class="story">${site.story}</p>
-</section>
+${
+  site.storyWritten &&
+  markup`<p class="story-link"><a href="story.html">The story, step by step</a></p>
+`
+}</section>
 `
 }${people(site)}${history(site)}`,
     after: markup`<script>${new Html(tabScript())}</script>

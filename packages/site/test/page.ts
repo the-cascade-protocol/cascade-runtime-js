@@ -1,12 +1,16 @@
 /** A cell of an answer: its term in N-Triples, and the links in it. */
 interface Cell {
   readonly value: string;
+  /** Every term the cell holds, in N-Triples, where it stacks several. */
+  readonly values: readonly string[];
   readonly hrefs: readonly string[];
 }
 
 /** A block of a page: one query, with its rows by shown column. */
 export interface Block {
   readonly id?: string;
+  /** The column whose value says which row a row belongs to, where the table stacks the rows of one value into one. */
+  readonly group?: string;
   readonly title: string;
   readonly path: string;
   /** The SPARQL its Query control shows. */
@@ -99,7 +103,12 @@ function first(pattern: RegExp, text: string): string {
 function block(markup: string, page: string | undefined): Block {
   const id = /^ id="([^"]*)"/.exec(markup)?.[1];
   const table =
-    /<div class="answer">\s*<table>([\s\S]*?)<\/table>/.exec(markup)?.[1] ?? "";
+    /<div class="answer">\s*<table[^>]*>([\s\S]*?)<\/table>/.exec(
+      markup,
+    )?.[1] ?? "";
+  const group = /<div class="answer">\s*<table data-group="([^"]*)"/.exec(
+    markup,
+  )?.[1];
   const head = /<thead>([\s\S]*?)<\/thead>/.exec(table)?.[1] ?? "";
   const body = /<tbody>([\s\S]*?)<\/tbody>/.exec(table)?.[1] ?? "";
   const columns = all(/<th data-column="([^"]*)"/g, head);
@@ -108,6 +117,7 @@ function block(markup: string, page: string | undefined): Block {
   const bound = /<tbody>([\s\S]*?)<\/tbody>/.exec(bind)?.[1] ?? "";
   return {
     ...(id === undefined ? {} : { id }),
+    ...(group === undefined ? {} : { group }),
     title: first(/<h2>([\s\S]*?)<\/h2>/, markup),
     path: first(/<code class="query-path">([\s\S]*?)<\/code>/, markup),
     sparql: first(
@@ -145,6 +155,7 @@ function block(markup: string, page: string | undefined): Block {
                       columns[at] ?? "",
                       {
                         value: first(/<data value="([^"]*)"/, cell),
+                        values: all(/<data value="([^"]*)"/g, cell),
                         hrefs: links(cell, page),
                       },
                     ] as const,

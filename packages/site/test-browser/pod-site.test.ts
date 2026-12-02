@@ -94,6 +94,35 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         ]),
       ).text,
     );
+    const items = ["one", "one", "two", "three"];
+    const tags = ["a", "b", "b", "c"];
+    const stacked = new Answer(
+      history.query,
+      history.lens,
+      ["item", "tag"],
+      items.map(
+        (item, at) =>
+          new Map<string, Term>([
+            ["item", literal(item, `${XSD}string`)],
+            ["tag", literal(tags[at] ?? "", `${XSD}string`)],
+          ]),
+      ),
+    );
+    writeFileSync(
+      join(folder, "stacked.html"),
+      layout(
+        site,
+        "Stacked",
+        question(
+          site,
+          stacked,
+          false,
+          false,
+          [countChips(stacked, "tag", "Tag", undefined, { group: "item" })],
+          { group: "item" },
+        ),
+      ).text,
+    );
     served = await servePages(folder);
     browser = await chromium.launch();
     tab = await browser.newPage({ viewport: WINDOW });
@@ -155,6 +184,17 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       assert.equal(await visible(), 3);
       await press("Kind", "a ");
       assert.equal(await visible(), 6);
+      assert.deepEqual(errors, []);
+    });
+
+    it("shows the rows whose cell holds the value among several, each row once", async () => {
+      await opened("stacked.html");
+      assert.equal(await visible(), 3);
+      await press("Tag", "b ");
+      assert.equal(await visible(), 2);
+      await press("Tag", "b ");
+      await press("Tag", "c ");
+      assert.equal(await visible(), 1);
       assert.deepEqual(errors, []);
     });
 

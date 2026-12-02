@@ -2078,13 +2078,13 @@ describe("Reading who said an entry and who recorded it · pod.enter()", () => {
     rows.find((row) => row.recordLabel?.includes(name));
 
   it("records an entry by the subject when the app names no one else", () => {
-    assert.equal(read("Asthma")?.asserter, owned.subject);
-    assert.equal(read("Asthma")?.recorder, owned.subject);
+    assert.equal(read("Asthma")?.saidBy, owned.subject);
+    assert.equal(read("Asthma")?.writtenDownBy, owned.subject);
   });
 
   it("records an entry by the person the app says is running the pod", () => {
-    assert.equal(read("Eczema")?.asserter, owned.subject);
-    assert.equal(read("Eczema")?.recorder, SALLY);
+    assert.equal(read("Eczema")?.saidBy, owned.subject);
+    assert.equal(read("Eczema")?.writtenDownBy, SALLY);
   });
 
   it("reads how the asserter knows it from the session's association, and none the entry gave none", () => {
@@ -2146,7 +2146,7 @@ describe("Reading who said an entry and who recorded it · pod.enter()", () => {
       );
       assert.equal(filed.refused, undefined);
       const [fever] = (await pod.ask("entry/Where it came from")).map(textRow);
-      assert.equal(fever?.recorder, MODEL.iri);
+      assert.equal(fever?.writtenDownBy, MODEL.iri);
       const types = await select(
         pod,
         `SELECT ?type WHERE { <${MODEL.iri}> a ?type }`,
@@ -2162,9 +2162,9 @@ describe("Reading who said an entry and who recorded it · pod.enter()", () => {
 
   it("reads a claim a model made as the model's, with its version, and not as a person's", () => {
     const fever = read("Fever");
-    assert.equal(fever?.asserter, MODEL.iri);
+    assert.equal(fever?.saidBy, MODEL.iri);
     assert.equal(fever?.asserterVersion, MODEL.version);
-    assert.equal(fever?.recorder, MODEL.iri);
+    assert.equal(fever?.writtenDownBy, MODEL.iri);
   });
 });
 

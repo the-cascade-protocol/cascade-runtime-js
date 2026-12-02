@@ -145,7 +145,8 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
       const page = pageOf(notes, "Note · ");
       assert.match(page, /<p class="kind">Commenting<\/p>/);
       assert.match(page, /<td data-label="Made">[^]*?2026-03-15/);
-      assert.match(page, /<td data-label="Recorder name">[^]*?Alex Rivera/);
+      assert.match(page, /<td data-label="Recorder">[^]*?Alex Rivera/);
+      assert.doesNotMatch(page, /data-label="Recorder name"/);
       assert.match(page, /<td data-label="About">[^]*?<a href="[^"]+">/);
       assert.match(
         page,
