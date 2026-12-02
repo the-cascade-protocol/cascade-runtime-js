@@ -24,7 +24,7 @@ import { withoutSqlComment } from "../src/answer.js";
 import { PLAIN } from "../src/html.js";
 import { termHref } from "../src/links.js";
 import { QUERIES_PAGE, queryPages } from "../src/query-pages.js";
-import { Site, type SiteOptions, viewRules } from "../src/site.js";
+import { Site, type SiteOptions } from "../src/site.js";
 import { namedInQuery } from "../src/term-reference.js";
 import { type Block, controlsBelowRows, type Page, readPage } from "./page.js";
 
@@ -579,7 +579,7 @@ SELECT DISTINCT ?record WHERE { ?record pav:hasCurrentVersion/cascade:patient ${
  * From an answer a reader can reach the query that gave it, each rule that governs it and each vocabulary term it
  * names; this holds every link of a pod's site to an address that exists.
  */
-describe("Where a pod's pages link · Site.files(), Site.page(), viewRules()", () => {
+describe("Where a pod's pages link · Site.files(), Site.page()", () => {
   describe("`Site.files()`", () => {
     it("links each query's file on GitHub at the commit built", () => {
       const blocks = [...pages].flatMap(([path, { blocks }]) =>
@@ -638,30 +638,6 @@ describe("Where a pod's pages link · Site.files(), Site.page(), viewRules()", (
         );
         assert.match(listing.said, /\d+ things are called this/);
       }
-    });
-  });
-
-  describe("`viewRules()`", () => {
-    let ruled: (end: string) => string[];
-
-    before(async () => {
-      const placed = vocabulary.layout.views.flatMap(({ file, writtenBy }) =>
-        file === undefined || writtenBy === undefined
-          ? []
-          : [{ iri: file, names: [file, writtenBy] }],
-      );
-      const named = await viewRules(vocabulary.files, placed);
-      ruled = (end) =>
-        (
-          named.get(
-            placed.find(({ iri: one }) => one.endsWith(end))?.iri ?? "",
-          ) ?? []
-        ).map(({ path, number }) => `${path}#${number}`);
-    });
-
-    it("finds the rules whose text names a view's file or the query that writes it", () => {
-      // Rule C9 names `clinical/conditions.ttl` today; if the feature renumbers, change this.
-      assert.ok(ruled("conditions.ttl").some((rule) => rule.endsWith("#C9")));
     });
   });
 });

@@ -1242,6 +1242,8 @@ export async function queryFacts(vocabulary: Files): Promise<{
   readonly naming: ReadonlyMap<string, QueryNaming>;
   /** The label of each class a matcher rule applies to, by the rule's query path, from the vocabulary's rule lists. */
   readonly appliesTo: ReadonlyMap<string, readonly string[]>;
+  /** A term's label, as the ontology gives it. */
+  readonly label: (iri: string) => string;
 }> {
   const [ontology] = await parse(vocabulary, ONTOLOGY);
   const entries = entriesOf(ontology, CASCADE);
@@ -1255,18 +1257,14 @@ export async function queryFacts(vocabulary: Files): Promise<{
     ),
     naming: (await usedByOnce(vocabulary, terms)).naming,
     appliesTo: await appliesToOf(vocabulary, ontology),
+    label: labelIn(ontology),
   };
 }
 
-/**
- * The label of each class each matcher rule applies to, by the rule's query path, over every version of the rule list: a
- * rule of the current version is in the rows of an older one too, and a version may add a class to it.
- */
-async function appliesToOf(
-  vocabulary: Files,
-  ontology: Graph,
-): Promise<Map<string, string[]>> {
-  const label = (iri: string): string => {
+/** A term's English label in the ontology, else its first label, else its prefixed name. */
+const labelIn =
+  (ontology: Graph) =>
+  (iri: string): string => {
     const subject = { termType: "NamedNode", value: iri } as const;
     const found = LABEL.flatMap((predicate) =>
       ontology
@@ -1276,6 +1274,16 @@ async function appliesToOf(
     const named = found.find((term) => term.language === "en") ?? found[0];
     return named?.value ?? prefixed(iri) ?? iri;
   };
+
+/**
+ * The label of each class each matcher rule applies to, by the rule's query path, over every version of the rule list: a
+ * rule of the current version is in the rows of an older one too, and a version may add a class to it.
+ */
+async function appliesToOf(
+  vocabulary: Files,
+  ontology: Graph,
+): Promise<Map<string, string[]>> {
+  const label = labelIn(ontology);
   const classes = new Map<string, Set<string>>();
   for (const path of (await vocabulary.list(RULE_LIST))
     .filter((file) => file.endsWith(".ttl"))
