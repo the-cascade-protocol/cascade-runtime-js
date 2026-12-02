@@ -1,55 +1,21 @@
-import {
-  LENSES,
-  type Term,
-  type Triple,
-  written,
-} from "@cascade-runtime/runtime";
+import { type Term, written } from "@cascade-runtime/runtime";
 import { type Answer, withoutSqlComment } from "./answer.js";
 import { thingPage } from "./entry-page.js";
 import { importPage } from "./import-page.js";
-import { foldScript, tabScript } from "./fold-script.js";
+import { tabScript } from "./fold-script.js";
 import { type Content, Html, markup, shell } from "./html.js";
 import { namedInQuery } from "./term-reference.js";
 import {
   fileHref,
   QUERIES_FOLDER,
-  ruleHref,
   sharedPageOf,
   termHref,
 } from "./links.js";
 import type { Site } from "./site.js";
-import {
-  CALLED,
-  code,
-  codePage,
-  COPY,
-  FILED,
-  HISTORY,
-  IMPORTED,
-  PEOPLE,
-  prefixed,
-  shown,
-  STATED,
-  terms,
-} from "./terms.js";
+import { code, codePage, COPY, prefixed, shown } from "./terms.js";
 
-const FOLDERS = "pod/What each folder holds";
 const VIEWS = "pod/Which view lists each kind";
-const COUNTED = "pod/How many judgments count";
-const HIDDEN = "record/Why it is in no view";
 const SHOWS = "entry/What it shows";
-const ELSEWHERE = [
-  FOLDERS,
-  VIEWS,
-  CALLED,
-  COUNTED,
-  STATED,
-  HISTORY,
-  PEOPLE,
-  IMPORTED,
-  FILED,
-];
-const COMPARED = [COUNTED, "pod/My immunizations"];
 
 function term(site: Site, value: Term, label?: Term, linked = true): Html {
   const data = (inner: Content): Html =>
@@ -296,16 +262,13 @@ export function question(
 
 /** The links at the head of every page of the site. */
 export function navOf(site: Site): Html {
-  return markup`<a href="index.html">The pod</a>
-<a href="files.html">The explorer</a>
+  return markup`<a href="index.html">${site.pod.title}</a>
+<a href="files.html">Files</a>
 ${
   site.storyWritten &&
   markup`<a href="story.html">The story</a>
 `
-}<a href="layout.html">How the pod is laid out</a>
-<a href="pipeline.html">How a view is built</a>
-<a href="not-shown.html">Not shown</a>
-`;
+}`;
 }
 
 export function layout(
@@ -324,200 +287,6 @@ export function layout(
   });
 }
 
-function home(site: Site): Html {
-  const whole = [...site.questions]
-    .filter(([name]) => name.startsWith("pod/") && !ELSEWHERE.includes(name))
-    .map(([, answer]) => question(site, answer, false, true));
-  return layout(
-    site,
-    "How the pod is laid out",
-    markup`<p class="kind">${site.pod.title}</p>
-<h1>How this pod is laid out</h1>
-<p>A pod is a person's own store of data on a Solid server, at an address of its own: this one is at
-<code>${site.pod.address}</code>. It is a tree of files, and every file but the stored documents is Turtle, statements of
-the form <em>subject property value</em>. Everything on this site was asked of those files with SPARQL, and every section
-shows the question it asked: open <em>Query</em> above any table to read it in SPARQL or SQL, and run it yourself.</p>
-<dl class="layout">
-<dt><code>records/</code></dt>
-<dd>What each source told the pod, one folder per type. A record's own file says only what it is; each time its source sends
-it, a revision arrives in a file of its own, carrying a version, the content, in another.</dd>
-<dt><code>provenance/</code></dt>
-<dd>Where records came from: each source document, each import that brought documents in, and each time the person entered
-something themselves.</dd>
-<dt><code>attachments/</code></dt>
-<dd>The source documents' own bytes, such as a hospital's FHIR file, each named by the hash of its bytes.</dd>
-<dt><code>judgments/</code></dt>
-<dd>Decisions about records: that two are the same thing, that they differ, that one is wrong, or whose a patient profile
-is.</dd>
-<dt><code>references/</code></dt>
-<dd>The code tables the matcher compares codes with, one file per table and per version.</dd>
-<dt><code>subject/</code></dt>
-<dd>The person the pod is about.</dd>
-<dt><code>clinical/</code></dt>
-<dd>The views: one file per type, listing entries an app can show. The build writes them and can always write them again.</dd>
-<dt><code>profile/</code>, <code>settings/</code>, <code>manifest.ttl</code></dt>
-<dd>Solid's own files: the owner's profile, which names the pod's root and the preferences file; the preferences file,
-which names the type index; and the type index, which says which view lists each type. The build writes the type index
-from the pod's layout, beside the manifest, which says what built the pod.</dd>
-</dl>
-<p>Some folders have two-character folders inside them. Those only spread the files out, so no folder holds too many.</p>
-${question(site, site.question(FOLDERS), false, true)}
-
-<h2 class="part">The views</h2>
-<p>An app does not read records. It reads a view: one file per type, whose entries each join the records judged to be the
-same thing. <a href="pipeline.html">How a view is built</a> shows each step from records to views, and
-<a href="not-shown.html">Not shown</a> lists the records no view shows, and why.</p>
-${question(site, site.question(VIEWS), false, true)}
-
-<h2 class="part">Questions about the whole pod</h2>
-<p>Each record, entry, judgment and patient profile has a page of its own with the questions about it. These are the
-questions about the pod as a whole.</p>
-${whole}`,
-  );
-}
-
-function addedTable(site: Site, added: readonly Triple[]): Html {
-  if (added.length === 0)
-    return markup`<p class="count">It added nothing to this pod.</p>`;
-  return markup`<div class="answer">
-<table>
-<thead><tr><th>Term</th><th>Statements added</th></tr></thead>
-<tbody>
-${terms(added).map(([value, count]) => markup`<tr><td data-label="Term">${term(site, value)}</td><td data-label="Statements added">${count}</td></tr>\n`)}</tbody>
-</table>
-</div>`;
-}
-
-function pipeline(site: Site): Html {
-  const { lens } = site.options;
-  const isLens = (answer: Answer): boolean =>
-    answer.query.path.startsWith(LENSES);
-  const otherLenses = [...site.pipeline]
-    .filter(([other]) => other !== lens)
-    .flatMap(([, steps]) => steps.filter(({ answer }) => isLens(answer)))
-    .map(({ answer, added }) =>
-      block(
-        site,
-        answer,
-        [
-          markup`<p class="lens">The other lens. Had the pod been built with it, it would have added this instead.</p>\n`,
-          addedTable(site, added),
-        ],
-        answer.title,
-      ),
-    );
-  const ran = site.pipeline.get(lens) ?? [];
-  const phases: { title: string; steps: Content[] }[] = [];
-  for (const { answer, added } of ran) {
-    const title = site.sections.find(({ steps }) =>
-      steps.includes(answer.query.path),
-    )?.name;
-    if (title === undefined)
-      throw new Error(
-        `${answer.query.path} sits in no section of the vocabulary's ro-crate-metadata.json, which the pipeline page folds its steps under`,
-      );
-    if (phases.at(-1)?.title !== title) phases.push({ title, steps: [] });
-    phases
-      .at(-1)
-      ?.steps.push([
-        block(
-          site,
-          answer,
-          [
-            isLens(answer) &&
-              markup`<p class="lens">This step is the lens.</p>\n`,
-            addedTable(site, added),
-          ],
-          answer.title,
-        ),
-        isLens(answer) && otherLenses,
-      ]);
-  }
-  const steps = phases.map(
-    ({ title, steps: held }) => markup`
-<details class="group">
-<summary>${title} <span class="about">${held.length}</span></summary>
-${held}</details>`,
-  );
-  const compared = COMPARED.map(
-    (name) => markup`
-<div class="lenses">
-${[...site.answers.values()].map((answers) => {
-  const answer = answers.get(name);
-  return (
-    answer !== undefined && markup`<div>${question(site, answer, true)}</div>\n`
-  );
-})}</div>`,
-  );
-  const called = site.question(CALLED);
-  const built = [...site.built].map(([file, { answer, statements }]) => {
-    const path = file.slice(site.pod.address.length);
-    const view = site.views.find(({ value }) => value === file);
-    const page = view === undefined ? undefined : site.page(view);
-    return block(
-      site,
-      answer,
-      markup`<p class="answer">It wrote <a href="${COPY}${path}"><code>${path}</code></a>, ${statements} statements.
-${page !== undefined && markup`<a href="${page}">The view's page</a> shows its entries.`}</p>`,
-      answer.title,
-    );
-  });
-  return layout(
-    site,
-    "How a view is built",
-    markup`<h1>How a view is built</h1>
-<p>The pod's own files hold only what arrived and what was decided: records, their revisions and versions, the documents
-they came from, and judgments. Everything an app shows is worked out from those by queries that run in a fixed order. Each
-is a CONSTRUCT: it reads the store and adds statements to it, and the next one can read them.</p>
-<p>Together the statements they add are the derived state. It is never written into the pod. A store that loads the pod
-runs the queries again and keeps their statements as a graph of its own, <code>${site.derivedGraph}</code>; the GraphDB
-loader loads it the same way, so every question can read it.</p>
-<p>One step, the lens, decides which judgments count. It is the only step that can be swapped; this site is built with the
-${lens} lens, and the other lens is shown beside it. Under each step is what it added to this pod: each term, and how
-many statements.</p>
-${steps}
-
-<h2 class="part" id="what-the-lens-changes">What the lens changes</h2>
-<p>The same questions, asked of the pod built under each lens, side by side. A judgment that counts under one lens and not
-the other can join records into one entry or leave them apart, so a view can change with the lens. Compare the two
-counts of judgments row by row: a row one lens has and the other lacks is a kind of judgment only one counts, and the view
-below them shows what that does to the entries.</p>
-${compared}
-
-<h2 class="part">The files it writes</h2>
-<p>Last, a query for each view reads the pod and the derived state and writes one file, and one more writes a name for
-everything. These are the pod's only files the build writes, and each says it is a view.</p>
-<details class="group">
-<summary>Each of the ${built.length} files</summary>
-${built}</details>
-<p>Every page of this site names a thing by the label the labels file gives it.
-<a href="labels.html">${called.title}</a> lists them: ${called.rows.length} labels.</p>`,
-    markup`<script>${new Html(foldScript())}</script>\n`,
-  );
-}
-
-function labels(site: Site): Html {
-  const called = site.question(CALLED);
-  return layout(
-    site,
-    called.title,
-    markup`<h1>${called.title}</h1>
-<p>Every page of this site names a thing by the label the labels file gives it. The labels file is written with this question.</p>
-${question(site, called)}`,
-  );
-}
-
-function notShown(site: Site): Html {
-  return layout(
-    site,
-    "Not shown",
-    markup`<h1>Not shown</h1>
-<p>Not every record a source sends ends up in a view. Nothing is deleted to hide it: the record stays in the pod, exactly as
-it arrived, and the derivations leave it out of every entry. When the reason no longer holds, the next build shows it again.</p>
-${question(site, site.question(HIDDEN))}`,
-  );
-}
-
 function viewPage(site: Site, view: Term): Html {
   const path = view.value.slice(site.pod.address.length);
   const built = site.built.get(view.value);
@@ -526,28 +295,15 @@ function viewPage(site: Site, view: Term): Html {
     block(
       site,
       built.answer,
-      markup`<p class="answer">It wrote <a href="${COPY}${path}"><code>${path}</code></a>, ${built.statements} statements, after the
-derivations of the <a href="pipeline.html#${site.options.lens}">${site.options.lens} lens</a> had run.</p>`,
+      markup`<p class="answer">It wrote <a href="${COPY}${path}"><code>${path}</code></a>, ${built.statements} statements.</p>`,
     );
-  const { spec } = site.options;
-  const rules = spec === undefined ? [] : (site.rules.get(view.value) ?? []);
-  const ruled =
-    spec !== undefined &&
-    rules.length > 0 &&
-    markup`<p>The rules of the spec that name this view: ${rules.map(
-      ({ path: feature, number, name }, index) =>
-        markup`${index === 0 ? "" : "; "}<a href="${ruleHref(feature, number, spec)}">${name}</a>`,
-    )}.</p>\n`;
   return layout(
     site,
     path,
     markup`<p class="kind">View</p>
 <h1>${path}</h1>
 <p class="iri"><code>${view.value}</code></p>
-<p>A view is a file the build writes. An app reads it to show a list, and never needs to know about records, revisions or
-judgments. Nobody edits a view: delete it and the build writes the same file again from the pod's records and judgments.
-Below are the files that state it, the query that wrote it, and every entry it lists.</p>
-${ruled}${site.about(view).map((answer) => question(site, answer))}
+${site.about(view).map((answer) => question(site, answer))}
 ${wrote}
 ${question(site, site.question(VIEWS).of("view", view))}
 ${question(site, site.question(SHOWS).of("view", view))}`,
@@ -575,12 +331,7 @@ ${things.map(
 
 /** Every page of the site, by its path. */
 export function pages(site: Site): Map<string, Html> {
-  const found = new Map<string, Html>([
-    ["layout.html", home(site)],
-    ["pipeline.html", pipeline(site)],
-    ["labels.html", labels(site)],
-    ["not-shown.html", notShown(site)],
-  ]);
+  const found = new Map<string, Html>();
   for (const view of site.views) {
     const page = site.page(view);
     if (page !== undefined) found.set(page, viewPage(site, view));

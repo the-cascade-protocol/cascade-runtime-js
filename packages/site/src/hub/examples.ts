@@ -68,14 +68,6 @@ export const examplesSection: Section<PagesContext> = {
             "every file, query, act and view of the pod in one JSON object; the explorer page is a script that reads it.",
           audience: "agents" as const,
         },
-        {
-          href: `${folder}/layout.html`,
-          label: `How ${title}'s pod is laid out`,
-          want: "pods" as const,
-          about:
-            "the pod's folders and what each holds, on a page that reads without script.",
-          audience: "agents" as const,
-        },
       ]),
       {
         href: EXAMPLES_PAGE,
