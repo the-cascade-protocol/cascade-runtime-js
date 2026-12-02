@@ -264,7 +264,7 @@ _:shapeViolation a oa:Annotation ;
       );
       assert.equal(lines.length, found.converted);
       for (const line of lines) {
-        assert.match(line, /^conformance\/[a-z-]+ E\d+ \S+ \(/);
+        assert.match(line, /^conformance\/[a-z-]+ [A-Z]\d+ \S+ \(/);
         assert.ok(line.includes("allergyCriticality"), line);
         assert.ok(line.includes("less than 1 values"), line);
       }
