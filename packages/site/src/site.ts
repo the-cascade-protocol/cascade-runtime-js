@@ -41,7 +41,14 @@ import { podFront } from "./pod-front.js";
 import { numberOf } from "./spec.js";
 import { STYLESHEET } from "./stylesheet.js";
 import { storyPage } from "./story-page.js";
-import { CALLED, COPY, IMPORTED, PROPERTY_TYPES, STATED } from "./terms.js";
+import {
+  CALLED,
+  COPY,
+  expanded,
+  IMPORTED,
+  PROPERTY_TYPES,
+  STATED,
+} from "./terms.js";
 
 export const STYLESHEET_FILE = "site.css";
 const CRATE = "ro-crate-metadata.json";
@@ -166,6 +173,8 @@ export class Site {
     readonly comments: ReadonlyMap<string, string>,
     /** The terms of the vocabulary's own that are properties, whose pages are in `properties/`. */
     readonly properties: ReadonlySet<string>,
+    /** Where each term of the vocabulary's own is defined in its ontology: the file and the line, as `ontologies/cascade.ttl#L893`. */
+    readonly definitions: ReadonlyMap<string, string>,
     /** The code systems the vocabulary registers, which label a code. */
     readonly codeSystems: readonly CodeSystem[],
     things: ReadonlyMap<string, readonly Term[]>,
@@ -321,11 +330,8 @@ export class Site {
         ).size,
       });
     }
-    const { labels, comments, properties } = await vocabularyLabels(
-      vocabulary,
-      options.newStore,
-      asked.get(CALLED),
-    );
+    const { labels, comments, properties, definitions } =
+      await vocabularyLabels(vocabulary, options.newStore, asked.get(CALLED));
     return new Site(
       options,
       pod,
@@ -334,6 +340,7 @@ export class Site {
       labels,
       comments,
       properties,
+      definitions,
       (await tableTerms(vocabulary, options.newStore)).codeSystems,
       things,
       pages,
@@ -565,6 +572,7 @@ async function vocabularyLabels(
   labels: Map<string, string>;
   comments: Map<string, string>;
   properties: Set<string>;
+  definitions: Map<string, string>;
 }> {
   if (called === undefined)
     throw new Error(`the vocabulary has no question ${CALLED}`);
@@ -572,6 +580,7 @@ async function vocabularyLabels(
     await readText(vocabulary, CRATE),
   );
   const ontologies = new Union(newStore());
+  const definitions = new Map<string, string>();
   for (const { "@id": path, about } of graph) {
     if (
       path === undefined ||
@@ -580,7 +589,18 @@ async function vocabularyLabels(
       about?.["@id"] === undefined
     )
       continue;
-    await ontologies.loadTurtle(await readText(vocabulary, path), about["@id"]);
+    const turtle = await readText(vocabulary, path);
+    await ontologies.loadTurtle(turtle, about["@id"]);
+    turtle.split("\n").forEach((line, at) => {
+      const [, prefix, local] =
+        /^([A-Za-z][\w-]*):([\w.-]+)\s/.exec(line) ?? [];
+      const term =
+        prefix === undefined || local === undefined
+          ? undefined
+          : expanded(prefix, local);
+      if (term !== undefined && !definitions.has(term))
+        definitions.set(term, `${path}#L${at + 1}`);
+    });
   }
   const { rows } = await ontologies.select(called.text);
   const { rows: described } = await ontologies.select(
@@ -625,5 +645,5 @@ async function vocabularyLabels(
     )
       properties.add(thing.value);
   }
-  return { labels, comments, properties };
+  return { labels, comments, properties, definitions };
 }

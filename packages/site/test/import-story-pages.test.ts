@@ -21,7 +21,7 @@ import {
 import { explorerData, rowAt } from "../src/explorer.js";
 import { aboutOf, answered } from "../src/import-page.js";
 import { navOf } from "../src/pages.js";
-import { said } from "../src/pod-front.js";
+import { when as said } from "../src/terms.js";
 import { escape, PLAIN } from "../src/html.js";
 import { Site } from "../src/site.js";
 import { controlsBelowRows } from "./page.js";

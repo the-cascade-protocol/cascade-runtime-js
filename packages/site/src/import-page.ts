@@ -9,10 +9,9 @@ import {
   judged,
   named,
   plural,
-  said,
 } from "./pod-front.js";
 import type { Site } from "./site.js";
-import { FILED, HISTORY, IMPORTED, PULLED } from "./terms.js";
+import { FILED, HISTORY, IMPORTED, PULLED, when } from "./terms.js";
 
 const REVISIONS = "record/Its revisions, in the order they arrived";
 const NAMING = "profile/Which records name it";
@@ -59,7 +58,7 @@ export function answered(site: Site, rows: readonly Row[]): Html {
 ${rows.map(
   (
     row,
-  ) => markup`<tr><td data-label="Asked for">${named(site, row.get("recordClass"))}</td><td data-label="Answer">${val(row, "answer")}</td><td data-label="Source">${val(row, "hospital")}</td><td data-label="Retrieved">${said(val(row, "retrieved"))}</td></tr>
+  ) => markup`<tr><td data-label="Asked for">${named(site, row.get("recordClass"))}</td><td data-label="Answer">${val(row, "answer")}</td><td data-label="Source">${val(row, "hospital")}</td><td data-label="Retrieved">${when(val(row, "retrieved"))}</td></tr>
 `,
 )}</tbody>
 </table>
@@ -113,7 +112,7 @@ function download(site: Site, answer: Answer, act: ActRow | undefined): Html {
   const retrieved = words("retrieved");
   const by = act?.writtenDownBy ?? [];
   return markup`${queryControl(site, answer)}<dl class="layout">
-${sources.length > 0 && markup`<dt>Source</dt><dd>${sources.join(", ")}</dd>\n`}${retrieved.length > 0 && markup`<dt>Retrieved</dt><dd>${retrieved.map((time, at) => markup`${at === 0 ? "" : "; "}<time datetime="${time}">${said(time)}</time>`)}</dd>\n`}${by.length > 0 && markup`<dt>Written down by</dt><dd>${by.join(", ")}</dd>\n`}<dt>Its bytes</dt><dd>${
+${sources.length > 0 && markup`<dt>Source</dt><dd>${sources.join(", ")}</dd>\n`}${retrieved.length > 0 && markup`<dt>Retrieved</dt><dd>${retrieved.map((time, at) => markup`${at === 0 ? "" : "; "}<time datetime="${time}">${when(time)}</time>`)}</dd>\n`}${by.length > 0 && markup`<dt>Written down by</dt><dd>${by.join(", ")}</dd>\n`}<dt>Its bytes</dt><dd>${
     documents.length === 0
       ? "No download: nothing was kept from a file."
       : markup`<details class="expand"><summary>Kept in the pod: ${plural(documents.length, "document")}</summary><ul>${documents.map(
@@ -200,12 +199,11 @@ export function aboutOf(
         .map((one) => {
           const back = acts.get(val(one, "judgment") ?? "");
           const by = back?.saidBy ?? [];
-          const when =
-            back === undefined ? undefined : val(back.row, "started");
-          return markup`withdrawn by ${by.length > 0 ? by.join(", ") : "someone"}${when !== undefined && markup` on <time datetime="${when}">${said(when)}</time>`}`;
+          const at = back === undefined ? undefined : val(back.row, "started");
+          return markup`withdrawn by ${by.length > 0 ? by.join(", ") : "someone"}${at !== undefined && markup` on <time datetime="${at}">${when(at)}</time>`}`;
         });
       const counts = val(row, "counts") === "true";
-      const html = markup`<div class="next"><p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}${channel !== undefined && markup`<span class="ch ${channelClass(channel)}">${channel}</span> `}${act !== undefined && act.saidBy.length > 0 ? `${act.saidBy.join(", ")} said` : "Someone said"} whose ${named(site, profile, label)} is: ${named(site, row.get("about"), val(row, "aboutLabel"))} (an About${counts ? "" : ", which does not count"}${withdrawn.length > 0 && markup`: ${withdrawn.map((one, at) => markup`${at === 0 ? "" : "; "}${one}`)}`}).</p></div>
+      const html = markup`<div class="next"><p>${started !== undefined && markup`<time datetime="${started}">${when(started)}</time> · `}${channel !== undefined && markup`<span class="ch ${channelClass(channel)}">${channel}</span> `}${act !== undefined && act.saidBy.length > 0 ? `${act.saidBy.join(", ")} said` : "Someone said"} whose ${named(site, profile, label)} is: ${named(site, row.get("about"), val(row, "aboutLabel"))} (an About${counts ? "" : ", which does not count"}${withdrawn.length > 0 && markup`: ${withdrawn.map((one, at) => markup`${at === 0 ? "" : "; "}${one}`)}`}).</p></div>
 `;
       const at = instant(started);
       (at < since ? already : next).push({ at, html });
@@ -233,7 +231,7 @@ function runsOf(site: Site, act: Term, count: number): Item[] {
     return {
       at: instant(started),
       html: markup`<div class="next" data-act="${run.act.value}">
-<p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}<span class="ch match">Matcher</span> A matcher run, informed by this import, took its ${plural(count, "record")}${judgments.length === 0 ? " and filed no judgment" : ""}.</p>
+<p>${started !== undefined && markup`<time datetime="${started}">${when(started)}</time> · `}<span class="ch match">Matcher</span> A matcher run, informed by this import, took its ${plural(count, "record")}${judgments.length === 0 ? " and filed no judgment" : ""}.</p>
 ${judgments.length > 0 && judged(site, filed, run.act, judgments).opens}</div>
 `,
     };
@@ -270,7 +268,7 @@ export function importPage(site: Site, act: Term): Html {
     (history === undefined ? undefined : val(history.row, "actLabel"));
   const byHand = channel === undefined || !/import$/.test(channel);
   const who = byHand ? [] : (history?.saidBy ?? []);
-  const title = `${who.length > 0 ? who.join(" and ") : (label ?? channel ?? "An import")}, ${said(started)}`;
+  const title = `${who.length > 0 ? who.join(" and ") : (label ?? channel ?? "An import")}, ${when(started)}`;
   const arrivals = (how: string): number =>
     new Set(
       own.flatMap((row) =>
@@ -299,7 +297,7 @@ ${
   channel !== undefined &&
   markup`<p><span class="ch ${channelClass(channel)}">${channel}</span></p>
 `
-}<p class="lede">${byHand ? "This session" : "This import"} started on ${said(started)}${history !== undefined && history.saidBy.length > 0 && ` and was said by ${history.saidBy.join(", ")}`}. It brought ${plural(records.length, "record")}: ${arrived}, shown in ${entries.length === 1 ? "1 entry" : `${entries.length} entries`}.</p>
+}<p class="lede">${byHand ? "This session" : "This import"} started on ${when(started)}${history !== undefined && history.saidBy.length > 0 && ` and was said by ${history.saidBy.join(", ")}`}. It brought ${plural(records.length, "record")}: ${arrived}, shown in ${entries.length === 1 ? "1 entry" : `${entries.length} entries`}.</p>
 <p class="iri"><code>${act.value}</code></p>
 <p class="about"><a href="index.html#history">The pod's History</a></p>
 ${byHand ? "" : part("download", "The download", plural(documents.length, "document"), download(site, revisions, history))}${part("brought", "What it brought", `${plural(records.length, "record")} · ${arrived}`, [queryControl(site, brought), broughtTable(site, own)])}${byHand ? "" : part("answered", "What the source answered", plural(searches.size, "search", "searches"), pulled.rows.length === 0 ? none(site, pulled, false) : [queryControl(site, pulled), answered(site, pulled.rows)])}${part(

@@ -345,7 +345,7 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
           `${path}: a cell links a term's page, Turtle or term besides its label`,
         );
         for (const [, cell] of html.matchAll(
-          /<td data-label="[^"]*"><data value="[^"]*">([^]*?)<\/data><\/td>/g,
+          /<data value="[^"]*">((?:(?!<\/data>)[^])*)<\/data>/g,
         )) {
           const links = [...(cell ?? "").matchAll(/<a /g)].length;
           assert.ok(links <= 1, `${path}: ${cell}`);

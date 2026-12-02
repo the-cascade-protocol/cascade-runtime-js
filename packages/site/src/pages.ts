@@ -1,8 +1,8 @@
-import { type Term, written } from "@cascade-runtime/runtime";
+import { QUESTIONS, type Term, written } from "@cascade-runtime/runtime";
 import { type Answer, withoutSqlComment } from "./answer.js";
 import { thingPage } from "./entry-page.js";
 import { importPage } from "./import-page.js";
-import { tabScript } from "./fold-script.js";
+import { chipScript, tabScript } from "./fold-script.js";
 import { type Content, Html, markup, shell } from "./html.js";
 import { namedInQuery } from "./term-reference.js";
 import { fileHref, QUERIES_FOLDER, sharedPageOf, termHref } from "./links.js";
@@ -42,26 +42,20 @@ function term(site: Site, value: Term, label?: Term, linked = true): Html {
     label !== undefined
       ? label.value
       : known !== undefined
-        ? markup`${known} <code>${prefixed(value.value) ?? value.value}</code>`
+        ? known
         : value.termType === "NamedNode" && value.value.startsWith(address)
           ? markup`<code>${value.value.slice(address.length)}</code>`
           : markup`<code>${plain}</code>`;
-  const [href, page, turtle] = linked
-    ? [site.href(value), site.page(value), site.turtle(value)]
-    : [];
-  const main = href ?? reference;
-  return data([
+  const isFile =
+    value.value.startsWith(address) &&
+    site.pod.files.includes(value.value.slice(address.length));
+  const [first, second] = isFile
+    ? [site.href(value), site.page(value)]
+    : [site.page(value), site.href(value)];
+  const main = (linked ? (first ?? second) : undefined) ?? reference;
+  return data(
     main === undefined ? said : markup`<a href="${main}">${said}</a>`,
-    page !== undefined &&
-      page !== main &&
-      markup` <a class="also" href="${page}">page</a>`,
-    turtle !== undefined &&
-      turtle !== main &&
-      markup` <a class="also" href="${turtle}">Turtle</a>`,
-    reference !== undefined &&
-      reference !== main &&
-      markup` <a class="also" href="${reference}">term</a>`,
-  ]);
+  );
 }
 
 /** A column's heading in words, where splitting its variable's name at each capital letter reads wrong. */
@@ -89,8 +83,19 @@ function questionPage(site: Site, answer: Answer): string | undefined {
 /**
  * The Query control above a table, folded: the query's SPARQL bound to what the table is about, so it gives the table's
  * rows, and its SQL with the `asked` table and the named parameters it takes, each in a tab, and what each is asked with.
+ * A table that reads other questions besides shows a control for each, named by its question.
  */
-export function queryControl(site: Site, answer: Answer): Html {
+export function queryControl(
+  site: Site,
+  answer: Answer,
+  ...joined: readonly Answer[]
+): Html {
+  return joined.length === 0
+    ? controlOf(site, answer, false)
+    : markup`${[answer, ...joined].map((each) => controlOf(site, each, true))}`;
+}
+
+function controlOf(site: Site, answer: Answer, named: boolean): Html {
   const { defaultLens, name, blob, terms } = site.options;
   const { question, about, things, records } = answer;
   const { sql } = answer.query;
@@ -165,7 +170,7 @@ ${rows}</tbody>
     uses.length > 0 &&
     markup`<p>The terms it uses: ${uses.map((iri, at) => markup`${at === 0 ? "" : ", "}<a href="${termHref(iri, terms ?? "", site.properties.has(iri))}"><code>${prefixed(iri) ?? iri}</code></a>`)}.</p>\n`;
   return markup`<details class="query-control">
-<summary>Query · SPARQL${sql !== undefined && " / SQL"}</summary>
+<summary>Query${named && markup` · ${answer.title}`} · SPARQL${sql !== undefined && " / SQL"}</summary>
 <div class="tabs"><code class="query-path">${answer.query.path}</code>
 <button type="button" class="tab" data-tab="sparql" aria-pressed="true">SPARQL</button>${
     sql !== undefined &&
@@ -212,7 +217,7 @@ ${body}`
 
 function rowsTable(site: Site, answer: Answer): Html {
   const linked = answer.lens === site.options.lens;
-  const columns = answer.shown;
+  const columns = answer.withoutEmpty(...answer.shown).shown;
   const count = answer.rows.length;
   const cell = (row: Answer["rows"][number], column: string): Html => {
     const value = row.get(column);
@@ -266,6 +271,80 @@ ${
 }`;
 }
 
+/**
+ * The head every page of one kind of thing opens with: the pod's title as the kicker, the title, one sentence, then for each
+ * class its CURIE with its term page and its Turtle on GitHub at the line that defines it, and the folder of questions on
+ * GitHub that the page's tables are asked with. Each link is left out where the site was given nowhere to link it.
+ */
+export function pageHead(
+  site: Site,
+  head: {
+    readonly title: string;
+    readonly sentence: string;
+    readonly classes: readonly string[];
+    readonly questions: readonly string[];
+  },
+): Html {
+  const { blob, terms } = site.options;
+  const classes = head.classes.map((iri) => {
+    const turtle = site.definitions.get(iri);
+    return markup`<span class="curie"><code>${prefixed(iri) ?? iri}</code></span>${
+      terms !== undefined &&
+      markup`<a href="${termHref(iri, terms, site.properties.has(iri))}">Definition</a>`
+    }${
+      blob !== undefined &&
+      turtle !== undefined &&
+      markup`<a href="${fileHref(turtle, blob)}">Turtle on GitHub</a>`
+    }`;
+  });
+  const questions =
+    blob === undefined
+      ? []
+      : head.questions.map(
+          (folder) =>
+            markup`<a href="${fileHref(`${QUESTIONS}${folder}`, blob.replace("/blob/", "/tree/"))}">Questions: ${folder}</a>`,
+        );
+  return markup`<header class="page-head">
+<p class="kind">${site.pod.title}</p>
+<h1>${head.title}</h1>
+<p class="lede">${head.sentence}</p>
+<p class="links">${[...classes, ...questions]}</p>
+</header>
+`;
+}
+
+/**
+ * The count chips above a table: one for each value its column holds in the answer's rows, with how many rows hold it,
+ * the most first. A value no row holds has none. Pressed, a chip shows only the rows of the table after it that hold its
+ * value, where the page has {@link chipScript}.
+ */
+export function countChips(
+  answer: Answer,
+  column: string,
+  label: string,
+): Html {
+  const counted = new Map<string, { text: string; count: number }>();
+  for (const row of answer.rows) {
+    const value = row.get(column);
+    if (value === undefined) continue;
+    const key = written(value);
+    const found = counted.get(key);
+    counted.set(key, {
+      text: found?.text ?? row.get(`${column}Label`)?.value ?? value.value,
+      count: (found?.count ?? 0) + 1,
+    });
+  }
+  if (counted.size === 0) return new Html("");
+  const chips = [...counted]
+    .sort(([, a], [, b]) => b.count - a.count)
+    .map(
+      ([key, { text, count }]) =>
+        markup`<button type="button" class="chip" data-value="${key}" aria-pressed="false">${text} ${count}</button>\n`,
+    );
+  return markup`<p class="chips" role="group" aria-label="${label}" data-label="${heading(column)}" hidden>${label}: ${chips}</p>
+`;
+}
+
 export function layout(
   site: Site,
   title: string,
@@ -278,7 +357,10 @@ export function layout(
     stylesheet: "site.css",
     nav: navOf(site),
     main: markup`${main}\n`,
-    after: [after, markup`<script>${new Html(tabScript())}</script>\n`],
+    after: [
+      after,
+      markup`<script>${new Html(tabScript())}</script>\n<script>${new Html(chipScript())}</script>\n`,
+    ],
   });
 }
 

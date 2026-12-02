@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import { dirname } from "node:path";
 import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import {
-  MemoryFiles,
-  OxigraphStore,
-  readText,
-} from "@cascade-runtime/runtime";
+import { MemoryFiles, OxigraphStore, readText } from "@cascade-runtime/runtime";
 import {
   featurePod,
   findRoot,
@@ -58,7 +54,9 @@ describe("A page's head and count chips · pageHead(), countChips()", () => {
       const lines = (
         await readText(vocabulary.files, "ontologies/cascade.ttl")
       ).split("\n");
-      const line = lines.findIndex((one) => one.startsWith("cascade:Record a "));
+      const line = lines.findIndex((one) =>
+        one.startsWith("cascade:Record a "),
+      );
       assert.ok(line >= 0, "the ontology defines cascade:Record");
       const head = pageHead(site, {
         title: "Records",
@@ -72,7 +70,9 @@ describe("A page's head and count chips · pageHead(), countChips()", () => {
       );
       assert.ok(head.includes("cascade:Record"));
       assert.ok(
-        head.includes(`href="${BLOB.replace("/blob/", "/tree/")}queries/questions/record"`),
+        head.includes(
+          `href="${BLOB.replace("/blob/", "/tree/")}queries/questions/record"`,
+        ),
         head,
       );
       assert.ok(head.includes("<h1>Records</h1>"));
@@ -86,14 +86,19 @@ describe("A page's head and count chips · pageHead(), countChips()", () => {
       const counts = new Map<string, number>();
       for (const row of answer.rows) {
         const value = row.get("channel")?.value;
-        if (value !== undefined) counts.set(value, (counts.get(value) ?? 0) + 1);
+        if (value !== undefined)
+          counts.set(value, (counts.get(value) ?? 0) + 1);
       }
       assert.ok(counts.size > 1);
       const chips = countChips(answer, "channel", "Channel").text;
       assert.equal([...chips.matchAll(/<button /g)].length, counts.size);
       for (const [value, count] of counts)
         assert.ok(chips.includes(`${value} ${count}`), value);
-      const none = countChips(answer.ofAny("channel", []), "channel", "Channel");
+      const none = countChips(
+        answer.ofAny("channel", []),
+        "channel",
+        "Channel",
+      );
       assert.equal(none.text, "");
     });
   });

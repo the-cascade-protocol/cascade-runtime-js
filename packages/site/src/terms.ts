@@ -94,18 +94,56 @@ export function codePage(
   );
 }
 
-/** A literal as the site shows it: a time in UTC to the minute, anything else as written. */
-export function shown(literal: Literal): string {
-  if (literal.datatype.value !== `${XSD}dateTime`) return literal.value;
-  const zoned = /(Z|[+-]\d\d:\d\d)$/.test(literal.value)
-    ? literal.value
-    : `${literal.value}Z`;
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+/** The day of an ISO date as `2 Nov 2022`, or undefined where the date does not exist. */
+function dayOf(date: string): string | undefined {
+  const [year, month, day] = date.split("-").map(Number);
+  const at = new Date(Date.UTC(year ?? 0, (month ?? 0) - 1, day ?? 0));
+  return at.getUTCFullYear() === year &&
+    at.getUTCMonth() === (month ?? 0) - 1 &&
+    at.getUTCDate() === day
+    ? `${day} ${MONTHS[(month ?? 0) - 1]} ${year}`
+    : undefined;
+}
+
+/**
+ * The one way every page writes a time: `2 Mar 2026 19:00` in UTC, a time with no zone read as UTC, a date alone as
+ * `2 Nov 2022`. Anything else is as it was written.
+ */
+export function when(value: string | undefined): string {
+  if (value === undefined) return "";
+  if (/^\d{4}-\d\d-\d\d$/.test(value)) return dayOf(value) ?? value;
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value)) return value;
+  const zoned = /(Z|[+-]\d\d(?::?\d\d)?)$/i.test(value) ? value : `${value}Z`;
   try {
     const utc = inUtc(zoned);
-    return `${utc.slice(0, 10)} ${utc.slice(11, 16)} UTC`;
+    const day = dayOf(utc.slice(0, 10));
+    return day === undefined ? value : `${day} ${utc.slice(11, 16)}`;
   } catch {
-    return literal.value;
+    return value;
   }
+}
+
+/** A literal as the site shows it: a time or a date as {@link when} writes it, anything else as written. */
+export function shown(literal: Literal): string {
+  return literal.datatype.value === `${XSD}dateTime` ||
+    literal.datatype.value === `${XSD}date`
+    ? when(literal.value)
+    : literal.value;
 }
 
 /** Each term the statements write, a type's class or else the predicate, with how many write it. */
