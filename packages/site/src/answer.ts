@@ -30,6 +30,8 @@ export class Answer {
     readonly things: readonly Term[] = [],
     /** The records its `.sql` is asked of in `asked`, where it reads `asked`: none asks it of the whole pod. */
     readonly records: readonly Term[] = [],
+    /** What its `.sql` gives those records' rows from every one of, where it is not only the thing's: an import, for the records an import brought. */
+    readonly across?: string,
   ) {
     this.prose = prose(query.text);
     this.title =
@@ -78,8 +80,13 @@ export class Answer {
   }
 
   /** Its rows whose column is the thing, the records its `.sql` would be asked of beside them. */
-  of(column: string, thing: Term, records: readonly Term[] = []): Answer {
-    return this.ofAny(column, [thing], records);
+  of(
+    column: string,
+    thing: Term,
+    records: readonly Term[] = [],
+    across?: string,
+  ): Answer {
+    return this.ofAny(column, [thing], records, across);
   }
 
   /** Its rows whose column is one of the things, the records its `.sql` would be asked of beside them. */
@@ -87,6 +94,7 @@ export class Answer {
     column: string,
     things: readonly Term[],
     records: readonly Term[] = [],
+    across?: string,
   ): Answer {
     const wanted = new Set(things.map(written));
     return new Answer(
@@ -100,6 +108,7 @@ export class Answer {
       column,
       things,
       records,
+      across,
     );
   }
 }

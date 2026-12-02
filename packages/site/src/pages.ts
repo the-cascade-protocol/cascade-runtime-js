@@ -22,6 +22,10 @@ import {
   code,
   codePage,
   COPY,
+  FILED,
+  HISTORY,
+  IMPORTED,
+  PEOPLE,
   prefixed,
   shown,
   STATED,
@@ -33,7 +37,17 @@ const VIEWS = "pod/Which view lists each kind";
 const COUNTED = "pod/How many judgments count";
 const HIDDEN = "record/Why it is in no view";
 const SHOWS = "entry/What it shows";
-const ELSEWHERE = [FOLDERS, VIEWS, CALLED, COUNTED, STATED];
+const ELSEWHERE = [
+  FOLDERS,
+  VIEWS,
+  CALLED,
+  COUNTED,
+  STATED,
+  HISTORY,
+  PEOPLE,
+  IMPORTED,
+  FILED,
+];
 const COMPARED = [COUNTED, "pod/My immunizations"];
 
 function term(site: Site, value: Term, label?: Term, linked = true): Html {
@@ -114,7 +128,7 @@ function questionPage(site: Site, answer: Answer): string | undefined {
  * The Query control under a table, folded: the query's SPARQL bound to what the table is about, so it gives the table's
  * rows, and its SQL with the `asked` table and the named parameters it takes, each in a tab, and what each is asked with.
  */
-function queryControl(site: Site, answer: Answer): Html {
+export function queryControl(site: Site, answer: Answer): Html {
   const { defaultLens, name, blob, terms } = site.options;
   const { question, about, things, records } = answer;
   const { sql } = answer.query;
@@ -144,7 +158,13 @@ function queryControl(site: Site, answer: Answer): Html {
         )
       : about === undefined
         ? parameter("asked", "SQL, a table of records", "empty: the whole pod")
-        : parameter("asked", "SQL, a table of records", listed(records)));
+        : parameter(
+            "asked",
+            "SQL, a table of records",
+            answer.across === undefined
+              ? listed(records)
+              : markup`${listed(records)}. The SQL gives the rows of these records from every ${answer.across} that brought them`,
+          ));
   const rows = [
     about !== undefined &&
       things.length > 0 &&
@@ -245,7 +265,7 @@ ${answer.rows.map((row) => markup`<tr>${columns.map((column) => cell(row, column
 }
 
 /** A question that returned no row, in one line: its title, none, and the question's own page when the site knows where the queries are. */
-function none(site: Site, answer: Answer, lensed: boolean): Html {
+export function none(site: Site, answer: Answer, lensed: boolean): Html {
   const href = questionPage(site, answer);
   return markup`<p class="none"><strong>${answer.title}</strong>: none${lensed && ` under the ${answer.lens} lens`}.${href !== undefined && markup` <a href="${href}">The question</a>`}</p>
 `;
@@ -277,7 +297,8 @@ export function navOf(site: Site): Html {
     site.options.front !== undefined &&
     markup`<a href="${site.options.front}">Cascade Protocol reference</a>
 `
-  }<a href="index.html">The explorer</a>
+  }<a href="index.html">The pod</a>
+<a href="files.html">The explorer</a>
 <a href="layout.html">How the pod is laid out</a>
 <a href="pipeline.html">How a view is built</a>
 <a href="not-shown.html">Not shown</a>
