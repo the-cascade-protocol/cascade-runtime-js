@@ -43,11 +43,11 @@ export function historyOf(
         writtenDownBy: [],
         children: [],
       });
-    for (const [names, column] of [
-      [found.saidBy, "saidByName"],
-      [found.writtenDownBy, "writtenDownByName"],
+    for (const [names, who, column] of [
+      [found.saidBy, "saidBy", "saidByName"],
+      [found.writtenDownBy, "writtenDownBy", "writtenDownByName"],
     ] as const) {
-      const name = val(row, column);
+      const name = val(row, column) ?? (row.has(who) ? "(no name)" : undefined);
       if (name !== undefined && !names.includes(name)) names.push(name);
     }
   }
@@ -91,7 +91,11 @@ const MONTHS = [
 /** A time as the page says it, in UTC to the minute; a value that is no time as it was written. */
 export function said(started: string | undefined): string {
   const at = new Date(started ?? "");
-  if (Number.isNaN(at.getTime())) return started ?? "";
+  if (
+    Number.isNaN(at.getTime()) ||
+    !/T\d\d:\d\d.*(?:Z|[+-]\d\d(?::?\d\d)?)$/i.test(started ?? "")
+  )
+    return started ?? "";
   const two = (number: number): string => String(number).padStart(2, "0");
   return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`;
 }
@@ -138,8 +142,10 @@ export function whatTheyAre(site: Site, row: Row): Content {
     "https://ns.cascadeprotocol.org/cascade#Organization": "An organisation",
     "http://www.w3.org/ns/prov#SoftwareAgent": "Software",
   };
-  const said = base[kind];
-  if (said === undefined) return "Named in a document";
+  if (row.get("maker") === undefined) return "Named in a document";
+  const said =
+    base[kind] ??
+    (kind === "" ? "An agent" : markup`A ${named(site, row.get("kind"))}`);
   return [
     said,
     relationship !== undefined && markup` · ${named(site, relationship)}`,
@@ -214,7 +220,7 @@ ${rows.map(
 `,
 )}</tbody>
 </table>
-${queryControl(site, answer.of("import", act, records))}</details>`;
+${queryControl(site, answer.of("import", act, records, "import"))}</details>`;
 }
 
 /** A matcher run's judgments: the records each joins, the justification it gives and the rule list version it is under. */

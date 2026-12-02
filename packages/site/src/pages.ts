@@ -157,7 +157,13 @@ export function queryControl(site: Site, answer: Answer): Html {
         )
       : about === undefined
         ? parameter("asked", "SQL, a table of records", "empty: the whole pod")
-        : parameter("asked", "SQL, a table of records", listed(records)));
+        : parameter(
+            "asked",
+            "SQL, a table of records",
+            answer.across === undefined
+              ? listed(records)
+              : markup`${listed(records)}. The SQL gives the rows of these records from every ${answer.across} that brought them`,
+          ));
   const rows = [
     about !== undefined &&
       thing !== undefined &&

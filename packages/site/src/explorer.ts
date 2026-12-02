@@ -197,8 +197,6 @@ export interface ExplorerAct {
 export interface ExplorerKit {
   readonly name: string;
   readonly feature: string;
-  /** The first paragraph of the kit's feature, whole; absent when the feature has no paragraph after it. */
-  readonly introduction?: string;
   readonly steps: readonly {
     readonly name: string;
     readonly when: string;
@@ -923,9 +921,6 @@ export async function explorerData(site: Site): Promise<ExplorerData> {
     kit = {
       name: options.kit,
       feature,
-      ...(story.introduction === ""
-        ? {}
-        : { introduction: story.introduction }),
       steps: placed.map(({ step, row, performed, wrote }) => ({
         name: step.name,
         when: step.when,

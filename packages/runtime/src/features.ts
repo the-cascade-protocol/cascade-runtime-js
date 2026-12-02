@@ -26,17 +26,17 @@ export interface Feature {
   readonly folder: string;
   readonly examples: readonly Example[];
   readonly background: readonly StatedStep[];
-  /** The first paragraph of the Feature's description as one line, when a paragraph follows it, else empty. */
+  /** The first paragraph of the Feature's description as one line, else empty. */
   readonly introduction: string;
 }
 
-/** The first paragraph of a feature's description as one line, or empty when the description is only that paragraph. */
+/** The first paragraph of a feature's description as one line, or empty when it has no description. */
 export function introductionOf(description: string | undefined): string {
   const paragraphs = (description ?? "")
     .split(/\r?\n\s*\r?\n/)
     .map((paragraph) => paragraph.trim().replace(/\s*\r?\n\s*/g, " "))
     .filter((paragraph) => paragraph !== "");
-  return paragraphs.length > 1 ? (paragraphs[0] ?? "") : "";
+  return paragraphs[0] ?? "";
 }
 
 function slug(name: string): string {

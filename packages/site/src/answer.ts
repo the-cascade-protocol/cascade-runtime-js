@@ -30,6 +30,8 @@ export class Answer {
     readonly thing?: Term,
     /** The records its `.sql` is asked of in `asked`, where it reads `asked`: none asks it of the whole pod. */
     readonly records: readonly Term[] = [],
+    /** What its `.sql` gives those records' rows from every one of, where it is not only the thing's: an import, for the records an import brought. */
+    readonly across?: string,
   ) {
     this.prose = prose(query.text);
     this.title =
@@ -78,7 +80,12 @@ export class Answer {
   }
 
   /** Its rows whose column is the thing, the records its `.sql` would be asked of beside them. */
-  of(column: string, thing: Term, records: readonly Term[] = []): Answer {
+  of(
+    column: string,
+    thing: Term,
+    records: readonly Term[] = [],
+    across?: string,
+  ): Answer {
     return new Answer(
       this.query,
       this.lens,
@@ -90,6 +97,7 @@ export class Answer {
       column,
       thing,
       records,
+      across,
     );
   }
 }

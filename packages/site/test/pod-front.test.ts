@@ -189,12 +189,12 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
       }
     });
 
-    it("says, under an import's records, that the SQL gives their rows from every import that brought them", () => {
+    it("says, under an import's records, that the SQL gives the rows of these records from every import that brought them", () => {
       const act = valueOf(rowsOf(IMPORTED)[0] as Row, "import");
       const row = actRows().find((one) => one.act === act);
       assert.match(
         row?.markup ?? "",
-        /their rows from every import that brought them/,
+        /rows of these records from every import that brought them/,
       );
     });
 
@@ -350,8 +350,7 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
   describe("`whatTheyAre()`", () => {
     const NS = "https://ns.cascadeprotocol.org/cascade#";
     const someone = iri("https://pod.example/someone");
-    const shown = (row: Row): string =>
-      markup`${whatTheyAre(site, row)}`.text;
+    const shown = (row: Row): string => markup`${whatTheyAre(site, row)}`.text;
 
     it("says a maker with no IRI is named in a document", () => {
       assert.equal(shown(new Map()), "Named in a document");
@@ -366,7 +365,7 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
         ]),
       );
       assert.ok(!own.includes("Named in a document"), own);
-      assert.ok(own.includes(escape(site.name(kind))), own);
+      assert.ok(own.includes("Judgment"), own);
     });
 
     it("never says a maker with an IRI and no kind is named in a document", () => {
