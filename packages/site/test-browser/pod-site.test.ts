@@ -25,6 +25,7 @@ import { Site } from "../src/site.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const WINDOW = { width: 1280, height: 600 };
+const STORY = "alex-rivera";
 
 /** A pod's pages run in Chromium over a built pod: a table's Query control opens and swaps its tabs, and an entry's page lays out in a narrow window. */
 describe("The pages of a pod · Site.build(), Site.files()", () => {
@@ -67,6 +68,31 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     for (const [path, bytes] of await site.files()) {
       mkdirSync(dirname(join(folder, path)), { recursive: true });
       writeFileSync(join(folder, path), bytes);
+    }
+    const storied = new MemoryFiles("https://pod.example/");
+    await featurePod(
+      vocabulary,
+      `conformance/${STORY}/${STORY}.feature`,
+      storied,
+      {},
+    );
+    const story = await Site.build({
+      vocabulary: vocabulary.files,
+      layout: vocabulary.layout,
+      build: vocabulary.build,
+      pod: storied,
+      lens: vocabulary.config.lens,
+      defaultLens: vocabulary.config.lens,
+      newStore: () => new OxigraphStore(),
+      name: STORY,
+      at: "2026-03-03T08:00:00Z",
+      ask: `npm run ask -- ${STORY}`,
+      chrome: PLAIN,
+      kit: STORY,
+    });
+    for (const [path, bytes] of await story.files()) {
+      mkdirSync(dirname(join(folder, STORY, path)), { recursive: true });
+      writeFileSync(join(folder, STORY, path), bytes);
     }
     const kinds = ["a", "a", "a", "b", "b", "b"];
     const flags = ["x", "y", "x", "x", "y", "y"];
@@ -206,6 +232,30 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
       await press("Kind", "b ");
       assert.equal(await visible(), 3);
       assert.deepEqual(errors, []);
+    });
+  });
+
+  describe("when the story page is opened at 700 px", () => {
+    it("shows every cell of its table without scrolling the table sideways", async () => {
+      await tab.setViewportSize({ width: 700, height: 900 });
+      try {
+        await opened(`${STORY}/story.html`);
+        const laid = await tab.evaluate(() => {
+          const answer = document.querySelector(".answer");
+          const cell = document.querySelector("td[data-label='Left in the pod']");
+          return {
+            scrolls: (answer?.scrollWidth ?? 0) - (answer?.clientWidth ?? 0),
+            cellRight: cell?.getBoundingClientRect().right ?? null,
+            answerRight: answer?.getBoundingClientRect().right ?? null,
+          };
+        });
+        assert.ok(laid.cellRight !== null && laid.answerRight !== null);
+        assert.ok(laid.scrolls <= 0, `the table is ${laid.scrolls} px too wide`);
+        assert.ok(laid.cellRight <= laid.answerRight, "Left in the pod is clipped");
+        assert.deepEqual(errors, []);
+      } finally {
+        await tab.setViewportSize(WINDOW);
+      }
     });
   });
 

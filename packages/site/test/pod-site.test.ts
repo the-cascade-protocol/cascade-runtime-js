@@ -771,7 +771,7 @@ function sentencesOf(feature: string): string[] {
 
 /**
  * The page of an entry, a record, a judgment or a patient profile is its name under its kind, the IRI, and then one section
- * for each question of its kind with only the rows about it: no sentence, and a section with no row says None in this pod.
+ * for each question of its kind with only the rows about it: no sentence, and a question with no row is left out.
  * Alex Rivera's pod has a hospital's records, joined, and her own entry; a pod of one of the vocabulary's fixtures has a
  * parent's entry, a model's claim that people agreed to or declined, and a withdrawn claim.
  */
@@ -908,60 +908,110 @@ describe("What a page of the pod says first · Site.files()", () => {
       assert.ok(page.folds.every(({ open }) => !open));
     });
 
-    it("puts the line of an empty question the page does not place inside its closed fold, after every placed section", () => {
-      const placed = new Set([
-        "What it shows",
-        "Where it came from",
-        "Its revisions, in the order they arrived",
-        "Which judgments name it",
-        WHO,
-        "What a person made or agreed to",
-      ]);
-      let folded = 0;
-      for (const entry of alex.site.things.get("entry") ?? []) {
-        const page = alex.pages.get(alex.site.page(entry) ?? "");
-        assert.ok(page);
-        const lastPlaced = Math.max(
-          ...[...placed].map((title) => page.said.indexOf(title)),
-        );
-        for (const { title } of page.nones.filter(
-          ({ title }) => !placed.has(title),
-        )) {
-          const fold = page.folds.find((one) => one.title === title);
-          assert.ok(fold, `${page.h1}: ${title} is between the folds`);
-          assert.ok(!fold.open);
+    it("leaves out a question with no row on the page of an entry, record, judgment or profile: no None line, no fold of 0 rows, no section twice", () => {
+      let left = 0;
+      for (const kind of ["entry", "record", "judgment", "profile"])
+        for (const thing of alex.site.things.get(kind) ?? []) {
+          const page = alex.pages.get(alex.site.page(thing) ?? "");
+          assert.ok(page);
+          assert.deepEqual(page.nones, [], `${page.h1} has a None line`);
           assert.ok(
-            page.said.indexOf(`${title} 0 rows`) > lastPlaced,
-            `${page.h1}: ${title} is above a placed section`,
+            page.folds.every(({ said }) => !/\b0 rows\b/.test(said)),
+            `${page.h1} has a fold of 0 rows`,
           );
-          folded++;
+          assert.doesNotMatch(page.said, /None in this pod/, page.h1);
+          for (const block of page.blocks)
+            assert.ok(block.rows.length > 0, `${page.h1}: ${block.title}`);
+          const titles = [
+            ...page.blocks.map(({ title }) => title),
+            ...page.folds.map(({ title }) => title),
+          ];
+          assert.deepEqual(titles, [...new Set(titles)], page.h1);
+          for (const answer of alex.site.about(thing, kind))
+            if (answer.rows.length === 0) {
+              assert.ok(
+                !titles.includes(answer.title),
+                `${page.h1} shows ${answer.title}, which has no row`,
+              );
+              left++;
+            }
         }
-      }
-      assert.ok(folded > 0, "an entry has an empty unplaced question");
+      assert.ok(left > 0, "a page has a question with no row");
     });
 
-    it("says None in this pod, under its title, for a section with no row, and shows no section twice", () => {
-      let none = 0;
-      for (const entry of alex.site.things.get("entry") ?? []) {
-        const page = alex.pages.get(alex.site.page(entry) ?? "");
-        assert.ok(page);
-        for (const { line, title } of page.nones) {
-          assert.match(line, /<strong>[^<]*<\/strong>: None in this pod\./);
+    it("names the class of an entry, record, judgment or profile after its IRI, with its Definition and its Turtle on GitHub, above the first table", () => {
+      const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+      const OA = "http://www.w3.org/ns/oa#";
+      const classes: Record<string, [string, string][]> = {
+        entry: [[`${CASCADE}View`, "cascade:View"]],
+        record: [[`${CASCADE}Record`, "cascade:Record"]],
+        judgment: [
+          [`${CASCADE}Judgment`, "cascade:Judgment"],
+          [`${OA}Annotation`, "oa:Annotation"],
+        ],
+        profile: [[`${CASCADE}PatientProfile`, "cascade:PatientProfile"]],
+      };
+      for (const [kind, named] of Object.entries(classes)) {
+        const [thing] = alex.site.things.get(kind) ?? [];
+        assert.ok(thing, `the pod has a ${kind}`);
+        const on = alex.pages.get(alex.site.page(thing) ?? "");
+        assert.ok(on);
+        const head = on.said.slice(0, on.said.indexOf(on.blocks[0]?.title ?? ""));
+        assert.ok(head.includes(thing.value), `${on.h1}: no IRI before a table`);
+        for (const [address, curie] of named) {
           assert.ok(
-            !page.blocks.some((block) => block.title === title),
-            `${page.h1}: ${title} is a table and an empty line`,
+            head.indexOf(curie) > head.indexOf(thing.value),
+            `${on.h1} names no ${curie} after its IRI`,
           );
-          none++;
+          assert.ok(
+            on.hrefs.includes(termHref(address, "../terms/")),
+            `${on.h1} links no Definition of ${curie}`,
+          );
+          const turtle = alex.site.definitions.get(address);
+          assert.ok(turtle !== undefined, `the vocabulary defines ${curie}`);
+          assert.ok(
+            on.hrefs.includes(`${BLOB}${turtle}`),
+            `${on.h1} links no Turtle of ${curie}`,
+          );
         }
-        for (const block of page.blocks)
-          assert.ok(block.rows.length > 0, `${page.h1}: ${block.title}`);
-        const titles = [
-          ...page.blocks.map(({ title }) => title),
-          ...page.nones.map(({ title }) => title),
-        ];
-        assert.deepEqual(titles, [...new Set(titles)], page.h1);
+        assert.equal(on.opens, "", `${on.h1} opens with a sentence`);
       }
-      assert.ok(none > 0, "an entry has an empty section");
+    });
+
+    it("leaves out of Its revisions the columns that Where it came from shows above it, on an entry's page and a record's", () => {
+      const repeated = [
+        "import",
+        "document",
+        "retrieved",
+        "hospital",
+        "saidBy",
+        "writtenDownBy",
+      ];
+      let seen = 0;
+      for (const kind of ["entry", "record"])
+        for (const thing of alex.site.things.get(kind) ?? []) {
+          const on = alex.pages.get(alex.site.page(thing) ?? "");
+          assert.ok(on);
+          const revisions = on.blocks.find(
+            ({ title }) => title === "Its revisions, in the order they arrived",
+          );
+          if (revisions === undefined) continue;
+          for (const column of repeated)
+            assert.ok(
+              !revisions.columns.includes(column),
+              `${on.h1}: Its revisions repeats ${column}`,
+            );
+          assert.ok(revisions.columns.includes("arrived"), on.h1);
+          seen++;
+        }
+      assert.ok(seen > 10, "pages have revisions");
+      assert.ok(
+        blockOf(
+          pageNamed(alex, "entry", "Allergy entry · Penicillin"),
+          "Where it came from",
+        ).columns.includes("hospital"),
+        "Where it came from keeps its columns",
+      );
     });
 
     it("shows every version of a record as a row, saying which is current and when it arrived", () => {
@@ -1111,7 +1161,7 @@ describe("What a page of the pod says first · Site.files()", () => {
       ]);
     });
 
-    it("shows a patient profile's hospital and who it is counted as in the rows of Whose it is counted as, and None in this pod where no judgment counts", () => {
+    it("shows a patient profile's hospital and who it is counted as in the rows of Whose it is counted as, and no section where no judgment counts", () => {
       const { site, pages } = fixture(
         "a-profiles-hospital-is-its-organizations-current-name",
       );
@@ -1132,11 +1182,15 @@ describe("What a page of the pod says first · Site.files()", () => {
       assert.equal(cellOf(row, "hospital"), '"Fernhill Family Clinic"');
       assert.ok(cellOf(row, "counts").startsWith('"true"'));
       assert.equal(cellOf(row, "subject"), "<urn:x:subject>");
-      const unjudged = (site.things.get("profile") ?? []).flatMap((one) => {
+      const unjudged = (site.things.get("profile") ?? []).filter((one) => {
         const page = pages.get(site.page(one) ?? "");
-        return page?.nones.map(({ title }) => title) ?? [];
+        assert.ok(page);
+        assert.deepEqual(page.nones, [], page.h1);
+        return !page.blocks.some(
+          ({ title }) => title === "Whose it is counted as",
+        );
       });
-      assert.ok(unjudged.includes("Whose it is counted as"));
+      assert.ok(unjudged.length > 0, "a profile no judgment counts");
     });
 
     it("shows a parent who entered a medicine as the one who said it and the one who wrote it down", () => {
