@@ -6,8 +6,6 @@ import { dirname, join } from "node:path";
 import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  type Files,
-  literal,
   MemoryFiles,
   OxigraphStore,
   questions,
@@ -51,35 +49,6 @@ function readPages(built: ReadonlyMap<string, Uint8Array>): Map<string, Page> {
         readPage(new TextDecoder().decode(bytes), path),
       ]),
   );
-}
-
-const CRATE = "ro-crate-metadata.json";
-
-interface CrateSection {
-  readonly "@id": string;
-  readonly name: string;
-  readonly itemListElement: readonly { readonly "@id": string }[];
-}
-
-/** The pipeline's sections as the vocabulary's crate gives them: the root's mentions that are a HowToSection, by position. */
-async function crateSections(files: Files): Promise<CrateSection[]> {
-  const { "@graph": graph } = JSON.parse(
-    new TextDecoder().decode(await files.read(CRATE)),
-  ) as {
-    "@graph": (CrateSection & {
-      "@type"?: string;
-      position?: number;
-      mentions?: { "@id": string }[];
-    })[];
-  };
-  const mentioned = new Set(
-    graph.find(({ "@id": id }) => id === "./")?.mentions?.map((m) => m["@id"]),
-  );
-  return graph
-    .filter(
-      (one) => one["@type"] === "HowToSection" && mentioned.has(one["@id"]),
-    )
-    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 }
 
 let vocabulary: LocalVocabulary;
@@ -152,13 +121,13 @@ const blockOf = (on: Page, title: string) => {
 };
 
 /**
- * A pod's site shows what one pod holds, for a person learning the format: a home page, a page for each view, view entry
- * and record, and every named question of the vocabulary with its query and its answer. It is built from the pod alone,
+ * A pod's site shows what one pod holds, for a person learning the format: a page for each view, view entry
+ * and record, and every named question about a thing with its query and its answer. It is built from the pod alone,
  * so each page is what the runtime reads, not a drawing of it.
  */
 describe("The pages of a pod · Site.build(), Site.files()", () => {
   describe("given a pod in which the matcher found two records to be one thing", () => {
-    it("shows every named question of the vocabulary with its query's text less its comment, or in one line when it has no rows", async () => {
+    it("shows every named question under a thing's kind with its query's text less its comment, or in one line when it has no rows", async () => {
       const shown = new Map(
         [...pages.values()].flatMap(({ controls }) =>
           controls.map(({ path, sparql, asked }) => {
@@ -186,9 +155,9 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         shown.size > 0 && lines.size > 0,
         "rows and no rows both occur",
       );
-      for (const { path, text } of (
-        await questions(vocabulary.files)
-      ).values()) {
+      const kinds = ["record/", "entry/", "judgment/", "profile/"];
+      for (const [name, { path, text }] of await questions(vocabulary.files)) {
+        if (!kinds.some((kind) => name.startsWith(kind))) continue;
         const given = shown.get(path);
         if (given !== undefined) {
           assert.equal(given, text.replace(/^(?:#[^\n]*\n)+\s*/, ""), path);
@@ -204,18 +173,25 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     });
   });
 
-  describe("with `layout.html`", () => {
-    it("shows each folder of the pod that holds a record", () => {
-      const folders = blockOf(
-        page("layout.html"),
-        "What each folder holds",
-      ).rows.map((row) => row.get("folder")?.value);
-      const filed = vocabulary.layout.recordPlacements.filter(({ folder }) =>
-        site.pod.files.some((path) => path.startsWith(folder ?? "")),
-      );
-      assert.ok(filed.length > 0);
-      for (const { folder } of filed)
-        assert.ok(folders.includes(written(literal(`/${folder}`))), folder);
+  describe("with the pages that explained the pod", () => {
+    it("builds no page at layout.html, pipeline.html, labels.html or not-shown.html, and no page links one", () => {
+      const gone = [
+        "layout.html",
+        "pipeline.html",
+        "labels.html",
+        "not-shown.html",
+      ];
+      for (const path of gone) assert.ok(!files.has(path), path);
+      const text = (path: string) =>
+        new TextDecoder().decode(files.get(path) ?? new Uint8Array());
+      for (const [path, { hrefs }] of pages)
+        for (const href of hrefs)
+          assert.ok(
+            !gone.some((one) => href.split("#")[0]?.endsWith(one)),
+            `${path} links ${href}`,
+          );
+      for (const one of gone)
+        assert.ok(!text("explorer.js").includes(one), one);
     });
   });
 
@@ -288,13 +264,11 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
   });
 
   describe("with every table's Query control", () => {
-    /** The tables of the home page, the page of what is not shown, each view's page and one page of each kind, then one more for each question none of those shows with rows. */
+    /** The tables of each view's page and one page of each kind, then one more for each question none of those shows with rows. */
     let tables: { readonly path: string; readonly block: Block }[];
 
     before(() => {
       const chosen = [
-        "layout.html",
-        "not-shown.html",
         ...site.views.map((view) => site.page(view) ?? ""),
         ...[...site.things.values()].flatMap(([thing]) =>
           thing === undefined ? [] : [site.page(thing) ?? ""],
@@ -403,14 +377,6 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
         [...(came.asked.get("asked")?.values ?? [])].sort(),
         [...records].sort(),
       );
-
-      const list = page("layout.html").blocks.find(({ asked }) =>
-        asked.has(":page_size"),
-      );
-      assert.ok(list, "no question on the home page takes :page_size");
-      assert.match(list.asked.get(":page_size")?.said ?? "", /every row/);
-      assert.match(list.asked.get(":after")?.said ?? "", /every row/);
-      assert.match(list.asked.get("asked")?.said ?? "", /the whole pod/);
 
       const judgment = site.things.get("judgment")?.[0];
       assert.ok(judgment);
@@ -532,72 +498,6 @@ SELECT DISTINCT ?record WHERE { ?record pav:hasCurrentVersion/cascade:patient ${
     });
   });
 
-  describe("with `pipeline.html`", () => {
-    let pipeline: Page;
-    const cellsOf = (blocks: Page["blocks"]) =>
-      blocks.flatMap(({ rows }) => rows.flatMap((row) => [...row.values()]));
-
-    before(() => {
-      pipeline = page("pipeline.html");
-    });
-
-    it("is not built when a step it shows sits in no section of the crate", async () => {
-      const [first] = await crateSections(vocabulary.files);
-      assert.ok(first);
-      const step = first.itemListElement[0]?.["@id"];
-      assert.ok(step);
-      const crate = JSON.parse(
-        new TextDecoder().decode(await vocabulary.files.read(CRATE)),
-      ) as { "@graph": { "@id": string; itemListElement?: unknown[] }[] };
-      const held = crate["@graph"].find(({ "@id": id }) => id === first["@id"]);
-      assert.ok(held?.itemListElement);
-      held.itemListElement = held.itemListElement.filter(
-        (one) => (one as { "@id": string })["@id"] !== step,
-      );
-      const bytes = new TextEncoder().encode(JSON.stringify(crate));
-      const trimmed: Files = {
-        iri: vocabulary.files.iri,
-        read: async (path) =>
-          path === CRATE ? bytes : vocabulary.files.read(path),
-        write: (path, written) => vocabulary.files.write(path, written),
-        list: (folder) => vocabulary.files.list(folder),
-      };
-      await assert.rejects(
-        Site.build({ ...options, vocabulary: trimmed }).then((built) =>
-          built.files(),
-        ),
-        new RegExp(`${step} sits in no section`),
-      );
-    });
-
-    it("links no page from an answer under another lens", () => {
-      const otherLens = pipeline.blocks.filter(({ said }) =>
-        said.includes("--lens"),
-      );
-      assert.ok(otherLens.length > 0);
-      assert.ok(
-        !cellsOf(otherLens).some(({ hrefs }) =>
-          hrefs.some(
-            (href) => href.endsWith(".html") && !href.startsWith("../terms/"),
-          ),
-        ),
-      );
-    });
-  });
-
-  describe("with `not-shown.html`", () => {
-    let hidden: ReturnType<typeof blockOf>;
-
-    before(() => {
-      hidden = blockOf(page("not-shown.html"), "Why it is in no view");
-      assert.ok(hidden.rows.length > 0);
-    });
-
-    it("lists each record no view shows, with why", () => {
-      for (const row of hidden.rows) assert.ok(row.get("why")?.value);
-    });
-  });
-
   describe("with a lens other than the default", () => {
     let run: Page["blocks"];
     let other: string;
@@ -612,7 +512,7 @@ SELECT DISTINCT ?record WHERE { ?record pav:hasCurrentVersion/cascade:patient ${
         await Site.build({ ...options, lens: other, defaultLens: fallback })
       ).files();
       run = readPage(
-        new TextDecoder().decode(built.get("layout.html")),
+        new TextDecoder().decode(built.get("views/allergies.html")),
       ).blocks.filter(({ said }) => said.includes("Run it yourself"));
       assert.ok(run.length > 0);
     });
@@ -659,21 +559,12 @@ describe("Where a pod's pages link · Site.files(), Site.page(), viewRules()", (
       );
       assert.ok(first);
       assert.ok(
-        page("layout.html").blocks.some(
+        page("views/allergies.html").blocks.some(
           ({ path, hrefs }) =>
             path === block.query.path &&
             hrefs.includes(
               termHref(first, "../terms/", site.properties.has(first)),
             ),
-        ),
-      );
-    });
-
-    it("links, from a view's page, a rule that names the view", () => {
-      // Rule A15 of `runtime/arrivals.feature` names `clinical/allergies.ttl` today; if the feature renumbers, change this.
-      assert.ok(
-        page("views/allergies.html").hrefs.includes(
-          "../spec/arrivals.html#a15",
         ),
       );
     });

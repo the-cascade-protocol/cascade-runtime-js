@@ -26,12 +26,11 @@ import { readPage } from "./page.js";
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
-/** A kit's site as the Pages pages read it: its home page, the explorer's data, the layout page and the pod's files, which they list and pack. */
+/** A kit's site as the Pages pages read it: its home page, the explorer's data and the pod's files, which they list and pack. */
 const standIn = new Map(
   [
     "index.html",
     "explorer.json",
-    "layout.html",
     "pod/manifest.ttl",
     "pod/a.ttl",
     "pod/b/c.ttl",

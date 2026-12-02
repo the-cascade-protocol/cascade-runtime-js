@@ -20,8 +20,7 @@ export function explorerPage(site: Site, nav: Html): Html {
     bodyClass: "explorer",
     nav,
     main: markup`<div id="explorer" data-data="${EXPLORER_FILE}"><p class="loading">Loading ${site.pod.title}.</p></div>
-<noscript><p>The explorer needs script. The pod's files are listed in <a href="${EXPLORER_FILE}">${EXPLORER_FILE}</a>,
-and <a href="layout.html">how the pod is laid out</a> reads without it.</p></noscript>
+<noscript><p>The explorer needs script. The pod's files are listed in <a href="${EXPLORER_FILE}">${EXPLORER_FILE}</a>.</p></noscript>
 `,
     after: markup`<script src="${EXPLORER_SCRIPT_FILE}"></script>
 `,
@@ -318,8 +317,7 @@ function pageLinks() {
   var l = D.pod.links, out = [];
   if (l.terms) out.push('<a href="' + esc(l.terms) + '">the vocabulary’s terms</a>');
   if (l.spec) out.push('<a href="' + esc(l.spec) + '">the runtime’s rules</a>');
-  out.push('<a href="pipeline.html">how a view is built</a>', '<a href="layout.html">how the pod is laid out</a>');
-  return '<p class="gen">' + out.join(' · ') + '</p>';
+  return out.length ? '<p class="gen">' + out.join(' · ') + '</p>' : '';
 }
 function dirPanel(id) {
   var d = dirs.get(id);

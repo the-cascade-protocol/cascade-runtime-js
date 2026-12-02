@@ -41,14 +41,7 @@ import { podFront } from "./pod-front.js";
 import { numberOf } from "./spec.js";
 import { STYLESHEET } from "./stylesheet.js";
 import { storyPage } from "./story-page.js";
-import {
-  CALLED,
-  COPY,
-  IMPORTED,
-  PROPERTY_TYPES,
-  STATED,
-  terms,
-} from "./terms.js";
+import { CALLED, COPY, IMPORTED, PROPERTY_TYPES, STATED } from "./terms.js";
 
 export const STYLESHEET_FILE = "site.css";
 const CRATE = "ro-crate-metadata.json";
@@ -197,13 +190,6 @@ export class Site {
     const copies = new Map(
       pod.files.map((path) => [pod.address + path, COPY + path]),
     );
-    const steps = new Map<string, string>();
-    for (const { answer, added } of pipeline.get(options.lens) ?? []) {
-      for (const [term] of terms(added)) {
-        if (!steps.has(term.value))
-          steps.set(term.value, `pipeline.html#${answer.title}`);
-      }
-    }
     const turtles = new Map<string, string>();
     for (const row of this.question(STATED).rows) {
       const [thing, file] = [row.get("thing"), row.get("file")];
@@ -220,7 +206,7 @@ export class Site {
     }
     this.#turtles = turtles;
     this.#names = namesOf(this.question(CALLED));
-    this.#links = [copies, pages, steps, storedBytes, turtles];
+    this.#links = [copies, pages, storedBytes, turtles];
   }
 
   static async build(options: SiteOptions): Promise<Site> {
