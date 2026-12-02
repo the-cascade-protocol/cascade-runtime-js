@@ -1,4 +1,9 @@
-import { type Files, prose, readText } from "@cascade-runtime/runtime";
+import {
+  type Files,
+  parseCrate,
+  prose,
+  readText,
+} from "@cascade-runtime/runtime";
 import {
   type Chrome,
   type Content,
@@ -454,6 +459,97 @@ ${
 
 const fold = (text: string): string => text.toLowerCase();
 
+const CRATE = "ro-crate-metadata.json";
+
+interface CrateEntity {
+  readonly "@id"?: string;
+  readonly "@type"?: string;
+  readonly name?: string;
+  readonly position?: number;
+  readonly mentions?: readonly { readonly "@id"?: string }[];
+  readonly itemListElement?: readonly { readonly "@id"?: string }[];
+}
+
+/** One section of the build: its name and the paths of its queries, in the order the vocabulary lists them. */
+export interface PipelineSection {
+  readonly name: string;
+  readonly steps: readonly string[];
+}
+
+/** The build's sections: the HowToSection entities the crate's root mentions, by position; none where the vocabulary has no crate. */
+export async function pipelineSections(
+  vocabulary: Files,
+): Promise<PipelineSection[]> {
+  let text: string;
+  try {
+    text = await readText(vocabulary, CRATE);
+  } catch {
+    return [];
+  }
+  const { "@graph": graph } = parseCrate<{ "@graph": readonly CrateEntity[] }>(
+    text,
+  );
+  const mentioned = new Set(
+    graph
+      .find((one) => one["@id"] === "./")
+      ?.mentions?.map((one) => one["@id"]),
+  );
+  return graph
+    .filter(
+      (one) => one["@type"] === "HowToSection" && mentioned.has(one["@id"]),
+    )
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    .map((one) => ({
+      name: one.name ?? "",
+      steps: (one.itemListElement ?? []).flatMap((step) => step["@id"] ?? []),
+    }));
+}
+
+/** The groups whose queries are steps of the build, which the index lists in one table in the order the build runs them. */
+const BUILD_STEPS = new Set(["derivations", "lenses"]);
+
+/** The text between the braces of a query's CONSTRUCT template, with the query's prefixes before it; empty for a query with no template. */
+function templateOf(text: string): string {
+  const code = withoutComment(text);
+  const open = /CONSTRUCT\s*\{/i.exec(code);
+  if (open === null) return "";
+  let depth = 1;
+  let at = open.index + open[0].length;
+  const start = at;
+  for (; at < code.length && depth > 0; at++)
+    depth += code[at] === "{" ? 1 : code[at] === "}" ? -1 : 0;
+  const prefixes = code.match(/^\s*PREFIX\s.*$/gim) ?? [];
+  return `${prefixes.join("\n")}\n${code.slice(start, at - 1)}`;
+}
+
+/** The rows of the build's table: each step in the order the build runs it, its section, the terms its template writes by label, and its page. */
+function buildRows(
+  queries: readonly Query[],
+  sections: readonly PipelineSection[],
+  facts: { terms: ReadonlySet<string>; label: (iri: string) => string },
+): Content[][] {
+  const steps = queries.filter(({ group }) => BUILD_STEPS.has(group));
+  const byPath = new Map(steps.map((query) => [query.path, query]));
+  const ordered: [string, Query][] = sections.flatMap(
+    ({ name, steps: paths }) =>
+      paths.flatMap((path) => {
+        const query = byPath.get(path);
+        byPath.delete(path);
+        return query === undefined ? [] : [[name, query] as [string, Query]];
+      }),
+  );
+  for (const query of byPath.values()) ordered.push(["", query]);
+  return ordered.map(([section, query], at) => [
+    String(at + 1),
+    section,
+    [...namedInQuery(templateOf(query.text))]
+      .filter((iri) => facts.terms.has(iri))
+      .map(facts.label)
+      .join("; "),
+    markup`<a href="${query.page.slice(QUERIES_FOLDER.length)}">${query.name}</a>`,
+  ]);
+}
+
 /** What the matcher rules that apply to no class are listed under. */
 const OTHER = "Other";
 
@@ -484,7 +580,24 @@ function indexPage(
   tree: string,
   chrome: Chrome,
   appliesTo: ReadonlyMap<string, readonly string[]>,
+  build: readonly (readonly Content[])[],
 ): string {
+  const first = groups.find(({ id }) => BUILD_STEPS.has(id))?.id;
+  const shown = groups.flatMap((group) =>
+    !BUILD_STEPS.has(group.id)
+      ? [group]
+      : group.id === first
+        ? [
+            {
+              ...group,
+              id: "derivations",
+              title: "Build steps",
+              about:
+                "The queries the build runs over a pod, in the order it runs them.",
+            },
+          ]
+        : [],
+  );
   const by = (group: string): Query[] =>
     queries
       .filter((query) => query.group === group)
@@ -509,8 +622,12 @@ ${rules.map(line)}</ul>
 <p class="prose">Every query cascade-vocabulary publishes, by kind: what it is for, as its file says, its text, the terms
 it reads, and, for a named question or a view, its rows on ${ROWS_OF.name}'s example pod. The queries are read from
 <a href="${tree}${QUERIES_FOLDER}">${QUERIES_FOLDER}</a>.</p>
-<p class="terms">${groups.map(({ id, title }, at) => markup`${at === 0 ? "" : " · "}<a href="#${id}">${title}</a>`)}</p>
-${groups.map(({ id, title, about }) => {
+<p class="terms">${shown.map(({ id, title }, at) => markup`${at === 0 ? "" : " · "}<a href="#${id}">${title}</a>`)}</p>
+${shown.map(({ id, title, about }) => {
+  if (id === "derivations")
+    return markup`<h2 class="part" id="${id}"><span id="lenses"></span>${title}</h2>
+<p class="prose">${about}</p>
+${table(["Step", "Section", "Adds", "Query"], build)}`;
   if (id !== "questions")
     return markup`<h2 class="part" id="${id}">${title}</h2>
 <p class="prose">${about}</p>
@@ -579,7 +696,12 @@ export async function queryPages({
   ];
   const addresses = await queryAddresses(paths);
   for (const query of queries) query.page = addresses.get(query.path) ?? "";
-  const { terms, properties, naming, appliesTo } = await queryFacts(vocabulary);
+  const { terms, properties, naming, appliesTo, label } =
+    await queryFacts(vocabulary);
+  const build = buildRows(queries, await pipelineSections(vocabulary), {
+    terms,
+    label,
+  });
   const rows = rowsOf(example);
   const tree = vocabulary.iri;
   const blob = tree.includes("/tree/")
@@ -588,7 +710,9 @@ export async function queryPages({
   const files = new Map<string, Uint8Array>([
     [
       QUERIES_PAGE,
-      encoder.encode(indexPage(queries, groups, tree, chrome, appliesTo)),
+      encoder.encode(
+        indexPage(queries, groups, tree, chrome, appliesTo, build),
+      ),
     ],
   ]);
   for (const query of queries)

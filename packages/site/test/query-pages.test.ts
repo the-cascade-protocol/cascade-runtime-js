@@ -204,9 +204,9 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
         ["1", "Reading", "Vaccination; vaccine code", "vaccines-coded"],
         ["2", "Which count", "vaccine code", "everyday"],
       ]);
-      const page = readPage(html, "queries/index.html");
-      assert.ok(page.hrefs.includes("derivations/vaccines-coded.html"));
-      assert.ok(page.hrefs.includes("lenses/everyday.html"));
+      const { hrefs } = readPage(html, "queries/index.html");
+      assert.ok(hrefs.includes("queries/derivations/vaccines-coded.html"));
+      assert.ok(hrefs.includes("queries/lenses/everyday.html"));
       assert.doesNotMatch(html, /Which vaccinations count/);
     });
 

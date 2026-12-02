@@ -1,9 +1,7 @@
 import {
   builtFileBytes,
   type CodeSystem,
-  DERIVED,
   documentName,
-  featuresOf,
   type Files,
   iri,
   type Layout,
@@ -15,7 +13,6 @@ import {
   questions,
   readFeature,
   readText,
-  readWrittenFeature,
   type StoreFactory,
   tableTerms,
   type Term,
@@ -38,7 +35,6 @@ import type { Chrome } from "./html.js";
 import { addressesOf, queryAddresses } from "./links.js";
 import { navOf, pages } from "./pages.js";
 import { podFront } from "./pod-front.js";
-import { numberOf } from "./spec.js";
 import { STYLESHEET } from "./stylesheet.js";
 import { storyPage } from "./story-page.js";
 import { CALLED, COPY, IMPORTED, PROPERTY_TYPES, STATED } from "./terms.js";
@@ -90,13 +86,6 @@ export interface BuiltFile {
   readonly statements: number;
 }
 
-/** A rule of the spec, by its feature file and its number. */
-export interface SpecRule {
-  readonly path: string;
-  readonly number: string;
-  readonly name: string;
-}
-
 /** The folder a kind's pages are in, where it is not the kind with an s. */
 const FOLDERS: Readonly<Record<string, string>> = { entry: "entries" };
 const VIEWS_FOLDER = "views";
@@ -111,35 +100,6 @@ function namesOf(called: Answer | undefined): Map<string, string> {
       names.set(thing.value, label.value);
   }
   return names;
-}
-
-/** Each view's rules: those of the runtime's features whose text names the view's file or the query that writes it. */
-export async function viewRules(
-  vocabulary: Files,
-  views: readonly { readonly iri: string; readonly names: readonly string[] }[],
-): Promise<Map<string, SpecRule[]>> {
-  const found = new Map<string, SpecRule[]>();
-  const paths = (await featuresOf(vocabulary))
-    .filter((path) => path.startsWith("runtime/"))
-    .sort();
-  for (const path of paths) {
-    for (const rule of (await readWrittenFeature(vocabulary, path)).rules) {
-      const number = numberOf(rule);
-      if (number === undefined) continue;
-      const text = [
-        rule.name,
-        rule.description,
-        ...rule.examples.map(({ text }) => text),
-      ].join("\n");
-      for (const { iri, names } of views)
-        if (names.some((name) => text.includes(name)))
-          found.set(iri, [
-            ...(found.get(iri) ?? []),
-            { path, number, name: rule.name },
-          ]);
-    }
-  }
-  return found;
 }
 
 /** What every page of the site reads: the pod built under each lens, its questions' answers, and where each thing is. */
@@ -173,12 +133,8 @@ export class Site {
     storedBytes: ReadonlyMap<string, string>,
     built: ReadonlyMap<string, BuiltFile>,
     views: readonly Term[],
-    /** The rules of the spec that name each view, by its IRI; none without the spec's folder. */
-    readonly rules: ReadonlyMap<string, readonly SpecRule[]>,
     /** Each query's page from the site's root, as the query pages are named, by its path in the vocabulary. */
     readonly queryPages: ReadonlyMap<string, string>,
-    /** The sections the pipeline page folds its steps under, in order, each with the paths of the queries it holds. */
-    readonly sections: readonly PipelineSection[],
     /** The first paragraph of the kit's feature, whole, as the story's own words; empty for a pod built from no kit. */
     readonly story: string,
   ) {
@@ -287,16 +243,6 @@ export class Site {
         })),
       ),
     ]);
-    const rules =
-      options.spec === undefined
-        ? new Map<string, SpecRule[]>()
-        : await viewRules(
-            vocabulary,
-            placed.map(({ file = "", writtenBy = "" }) => ({
-              iri: pod.address + file,
-              names: [file, writtenBy].filter((name) => name !== ""),
-            })),
-          );
     const storedFolder = options.layout.storedBytes.folder ?? "";
     const storedBytes = new Map<string, string>();
     for (const path of pod.files.filter((path) =>
@@ -340,11 +286,9 @@ export class Site {
       storedBytes,
       built,
       views,
-      rules,
       await queryAddresses(
         (await vocabulary.list(QUERIES)).filter((path) => path.endsWith(".rq")),
       ),
-      await pipelineSections(vocabulary),
       options.kit === undefined
         ? ""
         : (
@@ -435,10 +379,6 @@ export class Site {
   /** Whether the site has a story page, known once `files()` has read the kit's steps; the nav links the page only then. */
   storyWritten = false;
 
-  get derivedGraph(): string {
-    return DERIVED + this.options.lens;
-  }
-
   /** Every file of the site, by its path: the pages, the stylesheet and a copy of each file of the pod. */
   async files(): Promise<Map<string, Uint8Array>> {
     const encoder = new TextEncoder();
@@ -527,33 +467,6 @@ interface CrateEntity {
   readonly position?: number;
   readonly mentions?: readonly { readonly "@id"?: string }[];
   readonly itemListElement?: readonly { readonly "@id"?: string }[];
-}
-
-/** One section of the pipeline: its name and the paths of its queries, in the order the vocabulary lists them. */
-export interface PipelineSection {
-  readonly name: string;
-  readonly steps: readonly string[];
-}
-
-/** The pipeline's sections: the HowToSection entities the crate's root mentions, by position. */
-async function pipelineSections(vocabulary: Files): Promise<PipelineSection[]> {
-  const { "@graph": graph } = parseCrate<{ "@graph": readonly CrateEntity[] }>(
-    await readText(vocabulary, CRATE),
-  );
-  const mentioned = new Set(
-    graph
-      .find((one) => one["@id"] === "./")
-      ?.mentions?.map((one) => one["@id"]),
-  );
-  return graph
-    .filter(
-      (one) => one["@type"] === "HowToSection" && mentioned.has(one["@id"]),
-    )
-    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-    .map((one) => ({
-      name: one.name ?? "",
-      steps: (one.itemListElement ?? []).flatMap((step) => step["@id"] ?? []),
-    }));
 }
 
 /** The labels the vocabulary's own ontologies give their terms, read with the question that names everything, and their comments. */
