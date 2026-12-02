@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { dirname } from "node:path";
 import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { MemoryFiles, OxigraphStore, readText } from "@cascade-runtime/runtime";
+import {
+  iri,
+  MemoryFiles,
+  OxigraphStore,
+  readText,
+  type Term,
+} from "@cascade-runtime/runtime";
 import {
   featurePod,
   findRoot,
@@ -10,7 +16,8 @@ import {
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
 import { PLAIN } from "../src/html.js";
-import { countChips, pageHead } from "../src/pages.js";
+import { Answer } from "../src/answer.js";
+import { countChips, pageHead, question } from "../src/pages.js";
 import { Site } from "../src/site.js";
 
 const KIT = "alex-rivera";
@@ -80,6 +87,40 @@ describe("A page's head and count chips · pageHead(), countChips()", () => {
     });
   });
 
+  describe("`question()`", () => {
+    const made = (columns: string[], rows: Map<string, Term>[]): Answer => {
+      const history = site.question(HISTORY);
+      return new Answer(history.query, history.lens, columns, rows);
+    };
+
+    it("leaves out a column that no row fills", () => {
+      const filled = iri(`${CASCADE}Record`);
+      const page = question(
+        site,
+        made(
+          ["thing", "nothingFillsThis"],
+          [new Map([["thing", filled]]), new Map([["thing", filled]])],
+        ),
+      ).text;
+      assert.ok(page.includes(`<th data-column="thing">`), page);
+      assert.ok(!page.includes("nothingFillsThis"), page);
+    });
+
+    it("links a vocabulary term that has no label to its term page by its CURIE", () => {
+      const page = question(
+        site,
+        made(
+          ["status"],
+          [new Map([["status", iri(`${CASCADE}MedicationActive`)]])],
+        ),
+      ).text;
+      assert.match(
+        page,
+        /<a href="[^"]+"><code>cascade:MedicationActive<\/code><\/a>/,
+      );
+    });
+  });
+
   describe("`countChips()`", () => {
     it("has one chip for each value the column holds, with how many rows hold it, and none for a value no row holds", () => {
       const answer = site.question(HISTORY);
@@ -100,6 +141,20 @@ describe("A page's head and count chips · pageHead(), countChips()", () => {
         "Channel",
       );
       assert.equal(none.text, "");
+    });
+
+    it("reads a chip as the column the caller names, and never shows an IRI", () => {
+      const answer = site.question(HISTORY);
+      const named = countChips(answer, "saidBy", "Said by", "saidByName").text;
+      const first = answer.rows.find(
+        (row) =>
+          row.get("saidBy") !== undefined &&
+          row.get("saidByName") !== undefined,
+      );
+      assert.ok(first !== undefined, "a row says who said it");
+      assert.ok(named.includes(`${first.get("saidByName")?.value} `), named);
+      for (const text of [named, countChips(answer, "saidBy", "Said by").text])
+        assert.ok(!/urn:uuid|https?:/.test(text.replace(/<[^>]*>/g, "")), text);
     });
   });
 });

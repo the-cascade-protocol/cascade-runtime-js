@@ -126,9 +126,12 @@ function dayOf(date: string): string | undefined {
  */
 export function when(value: string | undefined): string {
   if (value === undefined) return "";
-  if (/^\d{4}-\d\d-\d\d$/.test(value)) return dayOf(value) ?? value;
-  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value)) return value;
-  const zoned = /(Z|[+-]\d\d(?::?\d\d)?)$/i.test(value) ? value : `${value}Z`;
+  if (/^\d{4}-\d\d-\d\d(?:Z|[+-]\d\d:\d\d)?$/.test(value))
+    return dayOf(value.slice(0, 10)) ?? value;
+  const form = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(Z|[+-]\d\d:\d\d)?$/;
+  const zone = form.exec(value);
+  if (zone === null) return value;
+  const zoned = zone[1] === undefined ? `${value}Z` : value;
   try {
     const utc = inUtc(zoned);
     const day = dayOf(utc.slice(0, 10));

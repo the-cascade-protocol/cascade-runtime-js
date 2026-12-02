@@ -69,6 +69,20 @@ describe("Text, times and codes as a page shows them · markup, shown(), code(),
       assert.equal(when("2022-11-02"), "2 Nov 2022");
     });
 
+    it("writes a date with a zone as its day", () => {
+      assert.equal(when("2022-11-02Z"), "2 Nov 2022");
+      assert.equal(when("2022-11-02+05:00"), "2 Nov 2022");
+    });
+
+    it("writes a zone `inUtc` does not read as it was written: +0200, +02, a lowercase z", () => {
+      for (const value of [
+        "2026-03-01T10:00:00+0200",
+        "2026-03-01T10:00:00+02",
+        "2026-03-01T10:00:00z",
+      ])
+        assert.equal(when(value), value);
+    });
+
     it("writes a value that is no time, a day that does not exist, or nothing as it was written", () => {
       assert.equal(when("last spring"), "last spring");
       assert.equal(when("2022-02-31"), "2022-02-31");

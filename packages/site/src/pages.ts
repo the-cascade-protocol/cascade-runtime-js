@@ -27,7 +27,8 @@ function term(site: Site, value: Term, label?: Term, linked = true): Html {
   const address = site.pod.address;
   const known = site.labels.get(value.value);
   const reference =
-    known !== undefined && site.options.terms !== undefined
+    (known !== undefined || site.definitions.has(value.value)) &&
+    site.options.terms !== undefined
       ? termHref(
           value.value,
           site.options.terms,
@@ -240,12 +241,16 @@ export function none(site: Site, answer: Answer, lensed: boolean): Html {
 `;
 }
 
-/** A question's table with its Query control, or, with no rows, its one line. */
+/**
+ * A question's table with its Query control, or, with no rows, its one line. Each of `chips` ({@link countChips}) is put
+ * inside its section above the table, where {@link chipScript} finds it.
+ */
 export function question(
   site: Site,
   answer: Answer,
   lensed = false,
   fold = false,
+  chips: readonly Html[] = [],
 ): Html {
   if (answer.rows.length === 0) return none(site, answer, lensed);
   return block(
@@ -253,6 +258,7 @@ export function question(
     answer,
     [
       lensed && markup`<p class="lens">Under the ${answer.lens} lens.</p>\n`,
+      chips,
       rowsTable(site, answer),
     ],
     undefined,
@@ -316,12 +322,14 @@ export function pageHead(
 /**
  * The count chips above a table: one for each value its column holds in the answer's rows, with how many rows hold it,
  * the most first. A value no row holds has none. Pressed, a chip shows only the rows of the table after it that hold its
- * value, where the page has {@link chipScript}.
+ * value, where the page has {@link chipScript}. A chip reads as the row's `labelColumn` (`<column>Label` unless named), else
+ * as the CURIE of an IRI, else as `Unnamed`: never a raw IRI. Chips of several groups above one table all apply at once.
  */
 export function countChips(
   answer: Answer,
   column: string,
   label: string,
+  labelColumn = `${column}Label`,
 ): Html {
   const counted = new Map<string, { text: string; count: number }>();
   for (const row of answer.rows) {
@@ -330,7 +338,12 @@ export function countChips(
     const key = written(value);
     const found = counted.get(key);
     counted.set(key, {
-      text: found?.text ?? row.get(`${column}Label`)?.value ?? value.value,
+      text:
+        found?.text ??
+        row.get(labelColumn)?.value ??
+        (value.termType === "Literal"
+          ? shown(value)
+          : (prefixed(value.value) ?? "Unnamed")),
       count: (found?.count ?? 0) + 1,
     });
   }

@@ -54,16 +54,30 @@ export function foldScript(before = "", missing = ""): string {
 
 /**
  * A page's script for count chips: a chip pressed shows only the rows of the table after it whose cell under the chip's
- * column holds its value, several pressed show the rows of any, none pressed show every row. Chips are hidden without the
+ * column holds its value, several pressed in one group show the rows of any of them, none pressed show every row. A table
+ * with several groups above it shows the rows every group with a chip pressed lets through. Chips are hidden without the
  * script, for they would do nothing.
  */
 export function chipScript(): string {
   return [
     "(function () {",
-    "function rowsOf(chips) {",
+    "function tableOf(chips) {",
     "  var table = chips.nextElementSibling;",
     "  while (table !== null && !table.matches('div.answer')) table = table.nextElementSibling;",
-    "  return table === null ? [] : table.querySelectorAll('tbody > tr');",
+    "  return table;",
+    "}",
+    "function groupsOf(table) {",
+    "  var groups = [];",
+    "  for (var up = table.previousElementSibling; up !== null && !up.matches('div.answer'); up = up.previousElementSibling)",
+    "    if (up.matches('.chips')) groups.push(up);",
+    "  return groups;",
+    "}",
+    "function wantedOf(chips) {",
+    "  var buttons = chips.querySelectorAll('button.chip');",
+    "  var wanted = [];",
+    "  for (var i = 0; i < buttons.length; i++)",
+    "    if (buttons[i].getAttribute('aria-pressed') === 'true') wanted.push(buttons[i].getAttribute('data-value'));",
+    "  return wanted;",
     "}",
     "function valueOf(row, label) {",
     "  for (var i = 0; i < row.children.length; i++) {",
@@ -74,14 +88,18 @@ export function chipScript(): string {
     "  return null;",
     "}",
     "function apply(chips) {",
-    "  var buttons = chips.querySelectorAll('button.chip');",
-    "  var wanted = [];",
-    "  for (var i = 0; i < buttons.length; i++)",
-    "    if (buttons[i].getAttribute('aria-pressed') === 'true') wanted.push(buttons[i].getAttribute('data-value'));",
-    "  var label = chips.getAttribute('data-label');",
-    "  var rows = rowsOf(chips);",
-    "  for (var j = 0; j < rows.length; j++)",
-    "    rows[j].hidden = wanted.length > 0 && wanted.indexOf(valueOf(rows[j], label)) < 0;",
+    "  var table = tableOf(chips);",
+    "  if (table === null) return;",
+    "  var groups = groupsOf(table);",
+    "  var rows = table.querySelectorAll('tbody > tr');",
+    "  for (var j = 0; j < rows.length; j++) {",
+    "    var hide = false;",
+    "    for (var g = 0; g < groups.length; g++) {",
+    "      var wanted = wantedOf(groups[g]);",
+    "      if (wanted.length > 0 && wanted.indexOf(valueOf(rows[j], groups[g].getAttribute('data-label'))) < 0) hide = true;",
+    "    }",
+    "    rows[j].hidden = hide;",
+    "  }",
     "}",
     "var all = document.querySelectorAll('.chips');",
     "for (var k = 0; k < all.length; k++) all[k].hidden = false;",
