@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { MemoryFiles, OxigraphStore } from "@cascade-runtime/runtime";
@@ -48,7 +48,6 @@ async function built(chrome: Chrome): Promise<Pages> {
     blob: "https://github.com/the-cascade-protocol/cascade-vocabulary/blob/0123abc/",
     terms: "../terms/",
     spec: "../spec/",
-    front: "../index.html",
     chrome,
   });
   const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -92,6 +91,18 @@ describe("Every hub page carries the website's header, footer and tokens", () =>
               href === `${HUB}/` ||
               href === GITHUB,
             `${path}: ${href} is neither under the website address nor the hub's address nor the organization's`,
+          );
+      }
+    });
+
+    it("has no link to the hub's front page in a page's nav, which stays inside the pod", () => {
+      for (const [path, html] of pages) {
+        const nav = html.split('<nav class="hub-nav"')[1]?.split("</nav>")[0];
+        assert.ok(nav !== undefined, `${path} has a pod nav`);
+        for (const href of hrefs(nav))
+          assert.ok(
+            !posix.join(posix.dirname(path), href).startsWith(".."),
+            `${path} links ${href} out of the pod from its nav`,
           );
       }
     });

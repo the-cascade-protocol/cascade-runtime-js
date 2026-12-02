@@ -126,7 +126,7 @@ function questionPage(site: Site, answer: Answer): string | undefined {
 }
 
 /**
- * The Query control under a table, folded: the query's SPARQL bound to what the table is about, so it gives the table's
+ * The Query control above a table, folded: the query's SPARQL bound to what the table is about, so it gives the table's
  * rows, and its SQL with the `asked` table and the named parameters it takes, each in a tab, and what each is asked with.
  */
 export function queryControl(site: Site, answer: Answer): Html {
@@ -231,17 +231,19 @@ function block(
   fold = false,
 ): Html {
   const count = answer.rows.length;
-  const body = markup`${answer.question === undefined && markup`<p class="prose">${answer.prose}</p>\n`}${inner}
-${queryControl(site, answer)}`;
+  const control = queryControl(site, answer);
+  const body = markup`${answer.question === undefined && markup`<p class="prose">${answer.prose}</p>\n`}${inner}`;
   return markup`
 <section class="query"${id !== undefined && markup` id="${id}"`}>
 ${
   fold
     ? markup`<details class="fold">
 <summary><h2>${answer.title}</h2> <span class="about">${count} ${count === 1 ? "row" : "rows"}</span></summary>
+${control}
 ${body}
 </details>`
-    : markup`<h2>${answer.title}</h2>
+    : markup`<div class="head"><h2>${answer.title}</h2>
+${control}</div>
 ${body}`
 }
 </section>`;
@@ -294,11 +296,7 @@ export function question(
 
 /** The links at the head of every page of the site. */
 export function navOf(site: Site): Html {
-  return markup`${
-    site.options.front !== undefined &&
-    markup`<a href="${site.options.front}">Cascade Protocol reference</a>
-`
-  }<a href="index.html">The pod</a>
+  return markup`<a href="index.html">The pod</a>
 <a href="files.html">The explorer</a>
 ${
   site.storyWritten &&
@@ -338,7 +336,7 @@ function home(site: Site): Html {
 <p>A pod is a person's own store of data on a Solid server, at an address of its own: this one is at
 <code>${site.pod.address}</code>. It is a tree of files, and every file but the stored documents is Turtle, statements of
 the form <em>subject property value</em>. Everything on this site was asked of those files with SPARQL, and every section
-shows the question it asked: open <em>Query</em> under any table to read it in SPARQL or SQL, and run it yourself.</p>
+shows the question it asked: open <em>Query</em> above any table to read it in SPARQL or SQL, and run it yourself.</p>
 <dl class="layout">
 <dt><code>records/</code></dt>
 <dd>What each source told the pod, one folder per type. A record's own file says only what it is; each time its source sends

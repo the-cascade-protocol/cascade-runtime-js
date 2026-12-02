@@ -221,3 +221,23 @@ export function readPage(whole: string, page?: string): Page {
       .map((part) => block(part.split("</section>")[0] ?? "", page)),
   };
 }
+
+/**
+ * Where a section's or an expansion's Query control sits in `html`: the headings (or summaries) of those whose first
+ * table comes before their first control. The control's own `bind` table is not a table of rows.
+ */
+export function controlsBelowRows(html: string): string[] {
+  const below: string[] = [];
+  const chunks = [
+    ...html.split(/<section[ >]/).slice(1),
+    ...html.split('<details class="expand">').slice(1),
+  ];
+  for (const chunk of chunks) {
+    const own = chunk.split(/<\/section>|<\/details>\s*(?=<\/td>)/)[0] ?? "";
+    const control = own.indexOf('<details class="query-control">');
+    const table = own.search(/<table(?! class="bind")/);
+    if (control >= 0 && table >= 0 && table < control)
+      below.push(/<(?:h2|summary)>([^<]*)</.exec(own)?.[1] ?? own.slice(0, 60));
+  }
+  return below;
+}
