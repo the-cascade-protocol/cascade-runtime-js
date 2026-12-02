@@ -106,8 +106,8 @@ section.query, section.term { margin: 1.5rem 0; padding: 1rem 0 0; border-top: 1
   .fact .join { height: 1.5rem; margin: 0; }
   .fact .join::before { display: none; }
 }
-.answer { overflow-x: auto; background: linear-gradient(to right, #fff 30%, rgba(255, 255, 255, 0)) 0 0 / 2rem 100% no-repeat local,
-            linear-gradient(to left, #fff 30%, rgba(255, 255, 255, 0)) 100% 0 / 2rem 100% no-repeat local,
+.answer { overflow-x: auto; background: linear-gradient(to right, #fff 60%, rgba(255, 255, 255, 0)) 0 0 / 2rem 100% no-repeat local,
+            linear-gradient(to left, #fff 60%, rgba(255, 255, 255, 0)) 100% 0 / 2rem 100% no-repeat local,
             radial-gradient(farthest-side at 0 50%, rgba(20, 32, 42, .45), rgba(20, 32, 42, 0)) 0 0 / 1.1rem 100% no-repeat scroll,
             radial-gradient(farthest-side at 100% 50%, rgba(20, 32, 42, .45), rgba(20, 32, 42, 0)) 100% 0 / 1.1rem 100% no-repeat scroll; }
 .lenses { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 0 2rem; }
@@ -188,6 +188,7 @@ details.expand > summary { font-size: .9rem; }
 details.expand table { font-size: .9rem; margin: .5rem 0; }
 table.history tr.expansion td { padding-top: 0; }
 table.history tr.expansion details.expand { position: sticky; left: 0; box-sizing: border-box; width: min(calc(100vw - 3rem), 66rem); }
+table.history tr.expansion details.expand[open] { background: #fff; }
 @media (max-width: 40rem) {
   table.history tr.expansion details.expand { position: static; width: auto; }
   .layout { grid-template-columns: minmax(0, 1fr); }
