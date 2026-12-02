@@ -5,6 +5,7 @@ import { layout, question } from "./pages.js";
 import type { Site } from "./site.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const OA = "http://www.w3.org/ns/oa#";
 const CAME = "entry/Where it came from";
 const MADE = "entry/What a person made or agreed to";
 const SHOWS = "entry/What it shows";
@@ -139,7 +140,14 @@ interface Judged {
   readonly retracts: readonly string[];
   readonly retractsLabels: readonly string[];
   readonly members: readonly string[];
+  /** Of a note or a question: its motivation, and what it is about as the pod's label for it names it. */
+  readonly motivation?: string;
+  readonly about?: string;
 }
+
+/** What a note's label, "Note · Alex · 2026-03-12 · Left knee pain", says the note is about. */
+const aboutOfLabel = (label: string | undefined): string | undefined =>
+  label?.split(" · ").slice(3).join(" · ") || undefined;
 
 function added(held: readonly string[], more: string | undefined): string[] {
   return more === undefined || held.includes(more)
@@ -171,8 +179,14 @@ function judgedOf(rows: readonly Row[]): Judged[] {
     }
     const [made, verdict] = [cell(row, "made"), cell(row, "verdict")];
     const [author, recorder] = [row.get("author"), row.get("recorder")];
+    const [motivation, about] = [
+      cell(row, "motivation"),
+      aboutOfLabel(cell(row, "judgmentLabel")),
+    ];
     found.set(key, {
       judgment: key,
+      ...(motivation === undefined ? {} : { motivation }),
+      ...(about === undefined ? {} : { about }),
       ...(made === undefined ? {} : { made }),
       ...(verdict === undefined ? {} : { verdict }),
       ...(author === undefined ? {} : { author }),
@@ -439,7 +453,7 @@ function recordsPage(
 function judgmentPage(
   site: Site,
   thing: Term,
-): { sentence: string; parts: Parts } {
+): { sentence: string; parts: Parts; kind?: string } {
   const said = site.question(JUDGED).of("judgment", thing);
   const counts = site.question(COUNTS).of("judgment", thing);
   const responses = site
@@ -471,7 +485,9 @@ function judgmentPage(
         ? verdictSays(site, one.verdict, object)
         : one.retracts.length > 0
           ? `withdrew ${one.retractsLabels.length === 0 ? "something said before" : listed(one.retractsLabels)}`
-          : "wrote a note";
+          : one.motivation === `${OA}questioning`
+            ? `asked a question${one.about === undefined ? "" : ` about ${one.about}`}`
+            : `wrote a note${one.about === undefined ? "" : ` about ${one.about}`}`;
     sentences.push(
       `${by} ${what}${one.made === undefined ? "" : ` on ${day(one.made)}`}${writtenDown(names, one.author, one.recorder)}.`,
     );
@@ -492,10 +508,16 @@ function judgmentPage(
         ? `It counts under the ${site.options.lens} lens.`
         : `It does not count under the ${site.options.lens} lens.`,
     );
+  const note = one?.motivation !== undefined;
   return {
     sentence: sentences.join(" "),
+    ...(note
+      ? {
+          kind: one.motivation === `${OA}questioning` ? "Question" : "Note",
+        }
+      : {}),
     parts: {
-      says: [said],
+      says: [note ? said.withoutEmpty("verdict", "member") : said],
       who: [],
       versions: [],
       said: [counts, ...answered],
@@ -561,17 +583,21 @@ export function thingPage(site: Site, kind: string, thing: Term): Html {
       : kind === "entry" || kind === "profile"
         ? site.recordsOf(thing, kind)
         : [];
-  const { sentence, parts } =
-    kind === "entry" || kind === "record"
-      ? recordsPage(site, records, kind, thing)
-      : kind === "judgment"
-        ? judgmentPage(site, thing)
-        : kind === "profile"
-          ? profilePage(site, records, thing)
-          : {
-              sentence: "",
-              parts: { says: [], who: [], versions: [], said: [] },
-            };
+  const {
+    sentence,
+    parts,
+    kind: named,
+  }: { sentence: string; parts: Parts; kind?: string } = kind === "entry" ||
+  kind === "record"
+    ? recordsPage(site, records, kind, thing)
+    : kind === "judgment"
+      ? judgmentPage(site, thing)
+      : kind === "profile"
+        ? profilePage(site, records, thing)
+        : {
+            sentence: "",
+            parts: { says: [], who: [], versions: [], said: [] },
+          };
   const placed = new Set(
     [...parts.says, ...parts.who, ...parts.versions, ...parts.said].map(
       (answer) => answer.query.path,
@@ -588,11 +614,11 @@ export function thingPage(site: Site, kind: string, thing: Term): Html {
     linked.length > 0
       ? markup`<p>${kind === "profile" ? "The records that name it" : "Its members"}: ${linked.map((link, at) => markup`${at === 0 ? "" : "; "}${link}`)}.</p>\n`
       : undefined;
-  const prose = KIND_PROSE[kind];
+  const prose = named === undefined ? KIND_PROSE[kind] : undefined;
   return layout(
     site,
     name,
-    markup`<p class="kind">${capitalised(kind)}</p>
+    markup`<p class="kind">${named ?? capitalised(kind)}</p>
 <h1>${name}</h1>
 ${sentence !== "" && markup`<p class="lede">${sentence}</p>\n`}<p class="iri"><code>${thing.value}</code></p>
 ${prose !== undefined && markup`<p class="prose">${prose} Each table below is one question of the vocabulary with only the rows about this ${kind}: open <em>Query</em> under it to read and run it.</p>\n`}${[

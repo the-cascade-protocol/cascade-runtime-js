@@ -79,6 +79,28 @@ export class Answer {
     ];
   }
 
+  /** Itself less each named column, and the label that names it, that every row leaves empty. */
+  withoutEmpty(...named: readonly string[]): Answer {
+    const empty = new Set(
+      named.filter((column) =>
+        this.rows.every((row) => row.get(column) === undefined),
+      ),
+    );
+    return new Answer(
+      this.query,
+      this.lens,
+      this.columns.filter(
+        (column) =>
+          !empty.has(column) && !empty.has(column.replace(/Label$/, "")),
+      ),
+      this.rows,
+      this.about,
+      this.things,
+      this.records,
+      this.across,
+    );
+  }
+
   /** Its rows whose column is the thing, the records its `.sql` would be asked of beside them. */
   of(
     column: string,

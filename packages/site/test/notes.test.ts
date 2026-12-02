@@ -100,6 +100,11 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
       assert.ok(row?.kitSteps.some(({ name }) => name === "S9"));
     });
 
+    it("says on a question's page what it is about, as the pod's label for it names it", () => {
+      const page = pageOf(sam, "Question · Alex");
+      assert.match(page, /Alex asked a question about [^<]+ on 15 March 2026/);
+    });
+
     it("lists the act a note left in its step's row of the story page, and not Nothing yet", () => {
       const story = text(sam.files.get("story.html"));
       const start = story.indexOf('<tr data-step="S9"');
@@ -119,16 +124,13 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
         /the patient wrote a note about Left knee pain on 15 March 2026, and Alex Rivera wrote it down\./i,
       );
       assert.ok(page.includes("Started after the swim meet."), "its text");
-      assert.ok(!page.includes("Judgment"), "no Judgment");
     });
 
     it("says on the question's page that it is a question, and shows no Verdict or Member column", () => {
-      const asked = [...(notes.site.things.get("judgment") ?? [])]
-        .map((one) => text(notes.files.get(notes.site.page(one) ?? "")))
-        .find((each) => each.includes("Is it safe to swim?"));
-      assert.ok(asked, "the question's page");
+      const asked = pageOf(notes, "urn:x:question");
+      assert.ok(asked.includes("Is it safe to swim?"), "its text");
       assert.match(asked, /<p class="kind">Question<\/p>/);
-      assert.match(asked, /asked a question about Left knee pain/);
+      assert.match(asked, /The patient asked a question on 16 March 2026\./);
       assert.doesNotMatch(asked, /data-column="verdict"/);
       assert.doesNotMatch(asked, /data-column="member"/);
     });

@@ -32,6 +32,7 @@ export const EXPLORER_BUDGET = 400 * 1024;
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
+const OA = "http://www.w3.org/ns/oa#";
 const DCT = "http://purl.org/dc/terms/";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const PIM = "http://www.w3.org/ns/pim/space#";
@@ -743,7 +744,8 @@ export async function explorerBuild(
     if (types.has(`${CASCADE}Revision`)) return "revision";
     if (graph.match(iri(thing), `${PROV}specializationOf`).length > 0)
       return "version";
-    if (types.has(`${CASCADE}Judgment`)) return "judgment";
+    if (types.has(`${CASCADE}Judgment`) || types.has(`${OA}Annotation`))
+      return "judgment";
     if (types.has(`${CASCADE}MatcherJudgmentAssertion`)) return "assertion";
     if (graph.match(iri(thing), `${PROV}invalidated`).length > 0)
       return "retraction";
