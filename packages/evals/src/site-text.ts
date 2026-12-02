@@ -27,12 +27,17 @@ export const day = (iso: string | undefined) => (iso ?? "").slice(0, 10);
 export const cut = (text: string, length: number) =>
   text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
-export const ARMS: readonly Arm[] = ["pod", "records"];
+/** The arms a run has, in the order its config lists them; across runs, in the order each first appears. */
+export const armsOf = (...runs: readonly Results[]): Arm[] => [
+  ...new Set(
+    runs.flatMap((r) => (r.run.config as { arms: readonly Arm[] }).arms),
+  ),
+];
 export const ARM_NAME: Readonly<Record<Arm, string>> = {
-  pod: "With Cascade",
+  pod: "Pod, through tools",
   records: "Grab bag",
-  "pod-everything": "Whole pod in the prompt",
-  "pod-slice": "Pod slice in the prompt",
+  "pod-everything": "Pod, whole in the prompt",
+  "pod-slice": "Pod, a fixed slice",
 };
 export const ARM_HOW: Readonly<Record<Arm, string>> = {
   pod: "the downloads joined into one pod, read through tools",

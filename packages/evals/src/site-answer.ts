@@ -14,6 +14,7 @@ import type {
 } from "./results.js";
 import { type GNode, type Graph, graphBlock, kv } from "./site-graph.js";
 import {
+  armsOf,
   compact,
   day,
   dollars,
@@ -29,6 +30,7 @@ type Fact = NonNullable<Item["facts"]>[number];
 /** One instance of the run, with the jobs that answered it and the evidence recorded for them. */
 export interface Sitting {
   readonly results: Results;
+  readonly arms: readonly Arm[];
   readonly instance: Instance;
   readonly jobs: Readonly<Record<Arm, readonly Job[]>>;
   readonly evidence: ReadonlyMap<string, Evidence>;
@@ -58,6 +60,7 @@ export function sittingOf(results: Results, instance: Instance): Sitting {
     );
   return {
     results,
+    arms: armsOf(results),
     instance,
     jobs: {
       pod: subjects.filter((it) => it.arm === "pod"),

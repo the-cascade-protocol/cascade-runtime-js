@@ -510,7 +510,7 @@ describe("Reading one run's page · renderSite()", () => {
       assert.equal(/prompts\/tamsin-vale/.test(opening), false);
     });
 
-    // The report names the arms "With Cascade" and "Grab bag": quoted as it prints them.
+    // The report names the arms "Pod, through tools" and "Grab bag": quoted as it prints them.
     it("says what could have told a judge the arms apart, by the tell and the arm", () => {
       const tells = text(
         element(section("medications"), /<p class="tiny muted tells"/),

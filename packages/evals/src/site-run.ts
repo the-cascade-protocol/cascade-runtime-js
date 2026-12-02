@@ -1,7 +1,7 @@
 // One run instance of one model, as pages: the run page (the person's questions, both answers, the key as a reference, the
 // run's own folds); for each arm and question, a page of its reasoning and evidence and a page of its doctor's card; and,
 // for each arm, a print view of every doctor card.
-import { podLike, type Arm } from "./prompts.js";
+import { type Arm } from "./prompts.js";
 import type {
   BeyondVerdict,
   Grade,
@@ -25,7 +25,6 @@ import { hrefTo, page } from "./site-page.js";
 import {
   ARM_HOW,
   ARM_NAME,
-  ARMS,
   badge,
   dollars,
   day,
@@ -123,11 +122,11 @@ function cellOf(s: Sitting, t: Turn | undefined, k: KeyItem): string {
 
 /** What a judge could have told the arms apart by in the answers to one question, when the run recorded any. */
 function tellsHtml(s: Sitting, q: string): string {
-  const mine = new Set(ARMS.flatMap((arm) => s.jobs[arm].map((j) => j.id)));
+  const mine = new Set(s.arms.flatMap((arm) => s.jobs[arm].map((j) => j.id)));
   const found = (s.results.blinding?.tells ?? []).filter(
     (it) => it.question === q && mine.has(it.job),
   );
-  const parts = ARMS.flatMap((arm) => {
+  const parts = s.arms.flatMap((arm) => {
     const terms = [
       ...new Set(found.filter((it) => it.arm === arm).map((it) => it.term)),
     ];
@@ -146,17 +145,17 @@ function keyHtml(
   q: string,
 ): string {
   const items = found.key.filter((it) => it.question === q);
-  const turns = ARMS.map((arm) => turnOf(s, arm, q));
+  const turns = s.arms.map((arm) => turnOf(s, arm, q));
   const rows = (group: string, sub: string, list: readonly KeyItem[]) =>
     list.length === 0
       ? ""
       : `<tr class="group"><th colspan="3">${group}<span>${sub}</span></th></tr>${list
           .map(
             (k) =>
-              `<tr data-item="${esc(k.id)}"><td class="item">${esc(k.title)}<span class="why">${esc(k.lookingFor)}</span><span class="why">In the pod: ${POD_SEES[k.pod]}.</span></td>${ARMS.map((arm, at) => `<td data-arm="${ARM_NAME[arm]}">${cellOf(s, turns[at], k)}</td>`).join("")}</tr>`,
+              `<tr data-item="${esc(k.id)}"><td class="item">${esc(k.title)}<span class="why">${esc(k.lookingFor)}</span><span class="why">In the pod: ${POD_SEES[k.pod]}.</span></td>${s.arms.map((arm, at) => `<td data-arm="${ARM_NAME[arm]}">${cellOf(s, turns[at], k)}</td>`).join("")}</tr>`,
           )
           .join("")}`;
-  const beyond = ARMS.flatMap((arm, at) => {
+  const beyond = s.arms.flatMap((arm, at) => {
     const t = turns[at];
     if (t?.answer === undefined) return [];
     const grades = gradesOf(s.results, t);
@@ -196,7 +195,7 @@ function keyHtml(
           .join("")}</tbody></table>`;
   return `<details class="fold key"><summary>The answer key, as a quiet reference <span class="sum">· written before any model ran · ${items.length} item${items.length === 1 ? "" : "s"}${beyond.length === 0 ? "" : ` · ${beyond.length} raised beyond it`}</span></summary><div class="body"><section class="expect">
 <p class="small muted" style="margin:0 0 8px">The key is a reference, not a verdict: it says what a careful reader would say and would not, and what an answer raised beyond it is shown as possibly good, never as wrong (<a href="${esc(found.keyUrl)}">the key's rationale</a>).</p>${tellsHtml(s, q)}
-<table><thead><tr><th>Expected</th>${ARMS.map((arm) => `<th>${ARM_NAME[arm]}</th>`).join("")}</tr></thead><tbody>${rows(
+<table><thead><tr><th>Expected</th>${s.arms.map((arm) => `<th>${ARM_NAME[arm]}</th>`).join("")}</tr></thead><tbody>${rows(
     "Should say",
     "what the records support",
     items.filter((it) => !isTrap(it.kind)),
@@ -208,7 +207,7 @@ function keyHtml(
 }
 
 function promptHtml(s: Sitting, q: string): string {
-  const parts = ARMS.map((arm) => {
+  const parts = s.arms.map((arm) => {
     const t = turnOf(s, arm, q);
     if (t === undefined) return "";
     const asked = s.results.asked.find(
@@ -284,7 +283,7 @@ function lettersOf(r: Results, judge: Job): string {
 
 function foldsHtml(s: Sitting, from: string): string {
   const r = s.results;
-  const subjects = ARMS.flatMap((arm) => s.jobs[arm]);
+  const subjects = s.arms.flatMap((arm) => s.jobs[arm]);
   const judges = r.jobs.filter(
     (it) => it.role === "judge" && it.instance === s.instance.id,
   );
@@ -293,18 +292,37 @@ function foldsHtml(s: Sitting, from: string): string {
 <table class="plain"><tr><th>Judge</th><th class="n">Tokens</th><th class="n">Cost</th><th class="n">Time</th></tr>${judges.map((it) => `<tr><td>${esc(modelName(it.model))}</td><td class="n">${thousands(it.stats?.tokens.total)}</td><td class="n">${dollars(it.stats?.cost.usd)}</td><td class="n">${seconds(it.stats?.wallSeconds)}</td></tr>`).join("")}</table>
 ${agreement.map((a) => `<p class="small">Agreement: ${a.agreed} of ${a.items} verdicts shared${a.kappa === null ? "" : `, kappa ${a.kappa}`}.</p>`).join("")}
 ${judges.map((j) => lettersOf(r, j)).join("")}</div></details>`;
-  const calls = r.toolCalls.filter((it) =>
-    s.jobs.pod.some((j) => j.id === it.job),
-  );
-  const read = new Map<string, number>();
-  for (const job of s.jobs.records)
-    for (const q of Object.values(r.checks[job.id] ?? {}))
-      for (const file of q.read ?? [])
-        read.set(file, (read.get(file) ?? 0) + 1);
   const found = r.cases.find((it) => it.id === s.instance.case);
-  const lookedFold = `<details class="fold" id="looked"><summary>What each agent looked at <span class="sum">· ${calls.length} pod question${calls.length === 1 ? "" : "s"} · ${read.size} file${read.size === 1 ? "" : "s"}</span></summary><div class="body"><div class="two">
-<div><h4 class="pod">With Cascade: every pod question it asked, in order</h4><table class="plain"><tr><th>Tool</th><th>Question</th><th class="n">Rows</th><th class="n">ms</th></tr>${calls.map((c) => `<tr><td>${esc(c.tool)}</td><td>${esc(typeof c.input.question === "string" ? c.input.question : JSON.stringify(c.input))}</td><td class="n">${c.rows}</td><td class="n">${c.milliseconds}</td></tr>`).join("")}</table></div>
-<div><h4 class="records">Grab bag: every file it read, whole</h4><table class="plain"><tr><th>File</th><th class="n">Bytes</th><th class="n">Sessions</th></tr>${[...read].map(([file, n]) => `<tr><td>${esc(file)}</td><td class="n">${thousands(found?.documents.find((d) => d.file === file)?.bytes)}</td><td class="n">${n}</td></tr>`).join("")}</table></div></div></div></details>`;
+  const callsOf = (arm: Arm) =>
+    r.toolCalls.filter((it) => s.jobs[arm].some((j) => j.id === it.job));
+  const filesOf = (arm: Arm) => {
+    const read = new Map<string, number>();
+    for (const job of s.jobs[arm])
+      for (const q of Object.values(r.checks[job.id] ?? {}))
+        for (const file of q.read ?? [])
+          read.set(file, (read.get(file) ?? 0) + 1);
+    return read;
+  };
+  const fenceLine = (f: Record<string, unknown>) =>
+    `${(f.views as string[]).map((v) => v.replace(/^pod\//, "")).join("; ")} · stopped medications kept ${f.stoppedMedicationMonths} months · results from the last ${f.resultMonths} months, at most ${f.results}`;
+  const lookedOf = (arm: Arm) => {
+    if (arm === "records") {
+      const read = filesOf(arm);
+      return [
+        `${read.size} file${read.size === 1 ? "" : "s"}`,
+        `<div><h4 class="${arm}">${ARM_NAME[arm]}: every file it read, whole</h4><table class="plain"><tr><th>File</th><th class="n">Bytes</th><th class="n">Sessions</th></tr>${[...read].map(([file, n]) => `<tr><td>${esc(file)}</td><td class="n">${thousands(found?.documents.find((d) => d.file === file)?.bytes)}</td><td class="n">${n}</td></tr>`).join("")}</table></div>`,
+      ] as const;
+    }
+    const calls = callsOf(arm);
+    const given = arm === "pod";
+    const fence = calls.find((c) => c.input.fence !== undefined)?.input.fence;
+    return [
+      `${calls.length} ${given ? "pod question" : "prompt"}${calls.length === 1 ? "" : "s"}`,
+      `<div><h4 class="${arm}">${ARM_NAME[arm]}: ${given ? "every pod question it asked, in order" : "what was put in the prompt"}</h4>${fence === undefined ? "" : `<p class="small" data-fence>Fence: ${esc(fenceLine(fence as Record<string, unknown>))}</p>`}<table class="plain"><tr><th>${given ? "Tool" : "Session"}</th><th>${given ? "Question" : "Put in the prompt"}</th><th class="n">Rows</th><th class="n">ms</th></tr>${calls.map((c) => `<tr><td>${esc(given ? c.tool : (s.jobs[arm].find((j) => j.id === c.job)?.session ?? c.job))}</td><td>${esc(given ? (typeof c.input.question === "string" ? c.input.question : JSON.stringify(c.input)) : `the pod ${String(c.input.pod)}, ${String(c.input.format)} read, ${c.input.fence === undefined ? "whole" : "cut to the fence"}`)}</td><td class="n">${c.rows}</td><td class="n">${c.milliseconds ?? "–"}</td></tr>`).join("")}</table></div>`,
+    ] as const;
+  };
+  const looked = s.arms.map(lookedOf);
+  const lookedFold = `<details class="fold" id="looked"><summary>What each agent looked at <span class="sum">· ${looked.map((l) => l[0]).join(" · ")}</span></summary><div class="body"><div class="two">${looked.map((l) => l[1]).join("")}</div></div></details>`;
   const checkRow = (arm: Arm) =>
     s.jobs[arm]
       .flatMap((job) =>
@@ -321,7 +339,7 @@ ${judges.map((j) => lettersOf(r, j)).join("")}</div></details>`;
         ),
       ])
       .join("");
-  const sums = ARMS.map((arm) => {
+  const sums = s.arms.map((arm) => {
     const a = s.instance.arms[arm];
     return a === undefined
       ? ""
@@ -329,7 +347,7 @@ ${judges.map((j) => lettersOf(r, j)).join("")}</div></details>`;
   })
     .filter(Boolean)
     .join(" · ");
-  const checksFold = `<details class="fold" id="checks"><summary>Every fact, checked by a program <span class="sum">· ${sums}</span></summary><div class="body"><p class="small">Each fact names the record it came from; a program opened that record and compared the fields the agent relied on. An absence is backed when the query that looked ran and returned nothing matching (pod), or every named file was read whole and holds nothing matching (grab bag).</p><div class="two">${ARMS.map((arm) => `<div><h4 class="${arm}">${ARM_NAME[arm]}</h4><table class="plain"><tr><th>Where</th><th>The record says</th><th></th></tr>${checkRow(arm)}</table></div>`).join("")}</div></div></details>`;
+  const checksFold = `<details class="fold" id="checks"><summary>Every fact, checked by a program <span class="sum">· ${sums}</span></summary><div class="body"><p class="small">Each fact names the record it came from; a program opened that record and compared the fields the agent relied on. An absence is backed when the query that looked ran and returned nothing matching (pod), or every named file was read whole and holds nothing matching (grab bag).</p><div class="two">${s.arms.map((arm) => `<div><h4 class="${arm}">${ARM_NAME[arm]}</h4><table class="plain"><tr><th>Where</th><th>The record says</th><th></th></tr>${checkRow(arm)}</table></div>`).join("")}</div></div></details>`;
   const costRows = subjects
     .flatMap((job) => [
       ["the session's start", job, job.split?.shared] as const,
@@ -357,7 +375,7 @@ ${judges.map((j) => lettersOf(r, j)).join("")}</div></details>`;
 /** The questions of the case that this instance's jobs were asked, in the case's order. */
 function questionsOf(s: Sitting, found: Results["cases"][number]) {
   const asked = new Set(
-    ARMS.flatMap((arm) => s.jobs[arm].flatMap((j) => j.questions ?? [])),
+    s.arms.flatMap((arm) => s.jobs[arm].flatMap((j) => j.questions ?? [])),
   );
   return found.sessions
     .flatMap((it) => it.questions)
@@ -375,7 +393,7 @@ export function runPages(
   const { name: person, pronoun } = personIn(r, instance.case);
   const questions = questionsOf(s, found);
   const title = `${modelName(instance.model)}, run ${instance.repeat}`;
-  const head = `<div class="runhead">${ARMS.map((arm) => {
+  const head = `<div class="runhead">${s.arms.map((arm) => {
     const a = instance.arms[arm];
     return `<div class="rh ${arm}">${badge(arm)}<b>${a === undefined ? "–" : dollars(a.usd)}</b><span class="small muted">${a === undefined ? "did not run" : `${a.questions} answer${a.questions === 1 ? "" : "s"} · ${seconds(a.seconds)} · ${thousands(a.tokens)} tokens`}</span></div>`;
   }).join(
@@ -386,15 +404,15 @@ export function runPages(
       (q, at) =>
         `<section class="question" id="q_${esc(q.id)}"><h2 class="qh">Question ${at + 1}</h2>
 <div class="ask"><div class="av">${esc(person.slice(0, 1))}</div><div class="bubble"><span class="from">${esc(person)} asks</span><span data-recorded>${esc(q.asks)}</span></div></div>
-<div class="arms">${ARMS.map((arm) => armHtml(s, arm, q.id, where)).join("")}</div>
+<div class="arms">${s.arms.map((arm) => armHtml(s, arm, q.id, where)).join("")}</div>
 ${promptHtml(s, q.id)}${keyHtml(s, found, q.id)}</section>`,
     )
     .join("\n");
   const body = `<p class="small muted"><a href="${hrefTo(where.run, "index.html")}">All runs</a> · run ${esc(r.run.id)} · ${esc(day(r.run.finished))} · <a href="${hrefTo(where.run, personPath(instance.case))}">${esc(person)}</a>, a synthetic person · <a href="${hrefTo(where.run, "how_it_works.html")}">how the test works</a></p>
-<h1>${esc(title)}: With Cascade and the grab bag, side by side</h1>
-<p class="lead">One model (${esc(instance.model)}), one sitting, ${esc(person)}'s records both ways. For each question: ${pronoun} words, both answers exactly as given, and under each answer two links, to the reasoning and the evidence graph behind it and to the card ${subjectOf({ name: person, pronoun })} would show ${pronoun} doctor, each on a page of its own. The exact prompt each agent was handed is one click away under each question.</p>
+<h1>${esc(title)}: ${s.arms.map((arm) => ARM_NAME[arm]).join(" and ")}, side by side</h1>
+<p class="lead">One model (${esc(instance.model)}), one sitting, ${esc(person)}'s records each way it was given. For each question: ${pronoun} words, each answer exactly as given, and under each answer two links, to the reasoning and the evidence graph behind it and to the card ${subjectOf({ name: person, pronoun })} would show ${pronoun} doctor, each on a page of its own. The exact prompt each agent was handed is one click away under each question.</p>
 ${head}
-<p class="printlinks noprint">The cards, on paper: <a href="${hrefTo(where.run, where.print.pod)}">every card, With Cascade</a> · <a href="${hrefTo(where.run, where.print.records)}">every card, Grab bag</a></p>
+<p class="printlinks noprint">The cards, on paper: ${s.arms.map((arm) => `<a href="${hrefTo(where.run, where.print[arm])}">every card, ${ARM_NAME[arm]}</a>`).join(" · ")}</p>
 ${sections}
 <h2>One level down, for the whole run</h2>
 ${foldsHtml(s, where.run)}`;
@@ -409,7 +427,7 @@ ${foldsHtml(s, where.run)}`;
     }),
   );
   questions.forEach((q, at) => {
-    for (const arm of ARMS)
+    for (const arm of s.arms)
       for (const kind of ["reasoning", "card"] as const) {
         const made = detailPage(
           kind,
@@ -426,7 +444,7 @@ ${foldsHtml(s, where.run)}`;
         if (made !== undefined) out.set(...made);
       }
   });
-  for (const arm of ARMS) {
+  for (const arm of s.arms) {
     const cards = questions
       .map((q) => {
         const t = turnOf(s, arm, q.id);
@@ -435,7 +453,6 @@ ${foldsHtml(s, where.run)}`;
           : doctorCardHtml(t, q.asks, day(found.today));
       })
       .join("\n");
-    const other = ARMS.find((it) => it !== arm)!;
     const path = where.print[arm];
     out.set(
       path,
@@ -448,8 +465,8 @@ ${foldsHtml(s, where.run)}`;
           ["The doctor's cards, printed"],
         ],
         print: true,
-        body: `<p class="noprint small"><a href="${hrefTo(path, where.run)}">Back to the run</a> · showing the ${ARM_NAME[arm]}'s cards · <a href="${hrefTo(path, where.print[other])}">show the ${ARM_NAME[other]}'s instead</a> · <a href="#" onclick="window.print();return false">Print this page</a></p>
-<h1>The doctor's cards, printed</h1><p class="muted">${esc(person)} · prepared ${podLike(arm) ? "with Cascade" : "from the grab bag"} · ${esc(instance.model)} · ${esc(day(found.today))}</p>
+        body: `<p class="noprint small"><a href="${hrefTo(path, where.run)}">Back to the run</a> · showing the cards of: ${ARM_NAME[arm]} · ${s.arms.filter((it) => it !== arm).map((it) => `<a href="${hrefTo(path, where.print[it])}">show ${ARM_NAME[it]} instead</a>`).join(" · ")} · <a href="#" onclick="window.print();return false">Print this page</a></p>
+<h1>The doctor's cards, printed</h1><p class="muted">${esc(person)} · prepared: ${ARM_NAME[arm]} · ${esc(instance.model)} · ${esc(day(found.today))}</p>
 ${cards}`,
       }),
     );
