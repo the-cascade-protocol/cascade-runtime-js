@@ -89,7 +89,7 @@ const MONTHS = [
 ];
 
 /** A time as the page says it, in UTC to the minute; a value that is no time as it was written. */
-function said(started: string | undefined): string {
+export function said(started: string | undefined): string {
   const at = new Date(started ?? "");
   if (Number.isNaN(at.getTime())) return started ?? "";
   const two = (number: number): string => String(number).padStart(2, "0");
@@ -126,7 +126,7 @@ function channelClass(channel: string): string {
 }
 
 /** What an agent is, from the people question's row. */
-function whatTheyAre(site: Site, row: Row): Content {
+export function whatTheyAre(site: Site, row: Row): Content {
   const kind = val(row, "kind") ?? "";
   const [version, relationship] = [
     val(row, "version"),

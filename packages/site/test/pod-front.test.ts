@@ -10,6 +10,7 @@ import {
   readFeature,
   type Row,
   type Term,
+  written,
 } from "@cascade-runtime/runtime";
 import {
   featurePod,
@@ -17,8 +18,8 @@ import {
   type LocalVocabulary,
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
-import { escape, PLAIN } from "../src/html.js";
-import { historyOf } from "../src/pod-front.js";
+import { escape, markup, PLAIN } from "../src/html.js";
+import { historyOf, said, whatTheyAre } from "../src/pod-front.js";
 import { Site } from "../src/site.js";
 
 const KIT = "alex-rivera";
@@ -188,6 +189,15 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
       }
     });
 
+    it("says, under an import's records, that the SQL gives their rows from every import that brought them", () => {
+      const act = valueOf(rowsOf(IMPORTED)[0] as Row, "import");
+      const row = actRows().find((one) => one.act === act);
+      assert.match(
+        row?.markup ?? "",
+        /their rows from every import that brought them/,
+      );
+    });
+
     it("opens a matcher run to the pairs it judged and the label of its rule list version", () => {
       const filed = rowsOf(FILED);
       const run = valueOf(filed[0] as Row, "run");
@@ -229,6 +239,153 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
           ),
           name,
         );
+    });
+  });
+
+  describe("given the explorer beside it", () => {
+    it("carries no story text in `files.html`, its data or its script", async () => {
+      const { introduction } = await readFeature(
+        vocabulary.files,
+        `conformance/${KIT}/${KIT}.feature`,
+      );
+      assert.ok(introduction.length > 300);
+      const words = introduction.slice(0, 60);
+      for (const path of ["files.html", "explorer.json", "explorer.js"]) {
+        const own = text(files.get(path));
+        assert.ok(own.length > 0, path);
+        assert.ok(!own.includes(words), `${path} holds the story`);
+        assert.ok(!own.includes(escape(words)), `${path} holds the story`);
+        assert.ok(!/introduction|class="intro"/.test(own), path);
+      }
+    });
+  });
+
+  describe("given each control on the front page", () => {
+    /** The SPARQL each Query control in `markup` shows, with the path of the question it belongs to. */
+    const controls = (html: string): { path: string; sparql: string }[] =>
+      [
+        ...html.matchAll(
+          /<code class="query-path">([^<]*)<\/code>[\s\S]*?<div class="tab-panel" data-tab="sparql">\s*<pre><code>([\s\S]*?)<\/code><\/pre>/g,
+        ),
+      ].map(([, path, sparql]) => ({
+        path: path ?? "",
+        sparql: (sparql ?? "")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&#34;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/&amp;/g, "&"),
+      }));
+    const cells = (row: Row, columns: readonly string[]): string =>
+      columns
+        .map((column) => {
+          const value = row.get(column);
+          return `${column}=${value === undefined ? "" : written(value)}`;
+        })
+        .join(" ");
+    const asked = async (
+      name: string,
+      sparql: string,
+    ): Promise<{ found: string[]; columns: readonly string[] }> => {
+      const { columns } = site.question(name);
+      const { rows } = await site.pod.store.select(sparql);
+      return { found: rows.map((row) => cells(row, columns)).sort(), columns };
+    };
+
+    it("gives the rows the table shows, for History, People and each import and matcher run opened under History", async () => {
+      for (const name of [HISTORY, PEOPLE]) {
+        const own = controls(front).filter(({ path }) => path.includes(name));
+        assert.equal(own.length, 1, name);
+        const { found, columns } = await asked(name, own[0]?.sparql ?? "");
+        assert.deepEqual(
+          found,
+          rowsOf(name)
+            .map((row) => cells(row, columns))
+            .sort(),
+          name,
+        );
+      }
+      let opened = 0;
+      for (const [name, column] of [
+        [IMPORTED, "import"],
+        [FILED, "run"],
+      ] as const) {
+        for (const one of actRows()) {
+          const own = controls(one.markup).filter(({ path }) =>
+            path.includes(name),
+          );
+          if (own.length === 0) continue;
+          opened += 1;
+          assert.equal(own.length, 1);
+          const { found, columns } = await asked(name, own[0]?.sparql ?? "");
+          const shown = rowsOf(name)
+            .filter((row) => valueOf(row, column) === one.act)
+            .map((row) => cells(row, columns))
+            .sort();
+          assert.ok(shown.length > 0, one.act);
+          assert.deepEqual(found, shown, one.act);
+        }
+      }
+      assert.ok(opened > 1, "an import and a run are opened");
+    });
+  });
+
+  describe("`said()`", () => {
+    it("prints a time with a zone in UTC to the minute", () => {
+      assert.equal(said("2026-03-01T10:00:00+02:00"), "1 Mar 2026 08:00");
+      assert.equal(said("2026-03-01T10:00:00Z"), "1 Mar 2026 10:00");
+    });
+
+    it("prints a time with no zone as it was written, shifted by none", () => {
+      assert.equal(said("2026-03-01T10:00:00"), "2026-03-01T10:00:00");
+      assert.equal(said("2026-03-01"), "2026-03-01");
+    });
+
+    it("prints a value that is no time as it was written", () => {
+      assert.equal(said("last spring"), "last spring");
+      assert.equal(said(undefined), "");
+    });
+  });
+
+  describe("`whatTheyAre()`", () => {
+    const NS = "https://ns.cascadeprotocol.org/cascade#";
+    const someone = iri("https://pod.example/someone");
+    const shown = (row: Row): string =>
+      markup`${whatTheyAre(site, row)}`.text;
+
+    it("says a maker with no IRI is named in a document", () => {
+      assert.equal(shown(new Map()), "Named in a document");
+    });
+
+    it("names a maker with an IRI by its kind's own label when the kind is none of the four", () => {
+      const kind = iri(`${NS}Judgment`);
+      const own = shown(
+        new Map<string, Term>([
+          ["maker", someone],
+          ["kind", kind],
+        ]),
+      );
+      assert.ok(!own.includes("Named in a document"), own);
+      assert.ok(own.includes(escape(site.name(kind))), own);
+    });
+
+    it("never says a maker with an IRI and no kind is named in a document", () => {
+      assert.ok(
+        !shown(new Map<string, Term>([["maker", someone]])).includes(
+          "Named in a document",
+        ),
+      );
+    });
+
+    it("still names the four kinds", () => {
+      assert.ok(
+        shown(
+          new Map<string, Term>([
+            ["maker", someone],
+            ["kind", iri(`${NS}Subject`)],
+          ]),
+        ).includes("The patient"),
+      );
     });
   });
 
@@ -283,6 +440,45 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
         folded.map(({ act: one }) => one.value),
         ["urn:m1", "urn:m2"],
       );
+    });
+
+    it("puts a matcher run whose cause is itself a matcher run at the top, not under it", () => {
+      const rows = [
+        act("urn:a", "2026-03-01T10:00:00Z", "FHIR import"),
+        act("urn:m1", "2026-03-01T11:00:00Z", "Matcher", "urn:a"),
+        act("urn:m2", "2026-03-01T12:00:00Z", "Matcher", "urn:m1"),
+      ];
+      const { shown } = historyOf(rows, new Set(["urn:m1", "urn:m2"]));
+      assert.deepEqual(
+        shown.map(({ act: one }) => one.value),
+        ["urn:a", "urn:m2"],
+      );
+      assert.deepEqual(
+        shown[0]?.children.map(({ act: one }) => one.value),
+        ["urn:m1"],
+        "m1 sits under a, and m2 is not under m1",
+      );
+      assert.deepEqual(shown[1]?.children, []);
+    });
+
+    it("keeps a sayer or a recorder that has no name, as `(no name)`", () => {
+      const rows = [
+        new Map<string, Term>([
+          ["act", iri("urn:a")],
+          ["channel", literal("Entered in an app")],
+          ["saidBy", iri("urn:nameless")],
+          ["writtenDownBy", iri("urn:also-nameless")],
+        ]),
+        new Map<string, Term>([
+          ["act", iri("urn:a")],
+          ["channel", literal("Entered in an app")],
+          ["saidBy", iri("urn:named")],
+          ["saidByName", literal("Sam")],
+        ]),
+      ];
+      const [one] = historyOf(rows, new Set()).shown;
+      assert.deepEqual(one?.saidBy, ["(no name)", "Sam"]);
+      assert.deepEqual(one?.writtenDownBy, ["(no name)"]);
     });
 
     it("joins the names of an act that more than one row names", () => {
