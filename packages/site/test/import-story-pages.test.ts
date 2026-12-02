@@ -20,6 +20,8 @@ import {
 } from "@cascade-runtime/runtime/node";
 import { explorerData, rowAt } from "../src/explorer.js";
 import { answered } from "../src/import-page.js";
+import { navOf } from "../src/pages.js";
+import { said } from "../src/pod-front.js";
 import { escape, PLAIN } from "../src/html.js";
 import { Site } from "../src/site.js";
 
@@ -246,6 +248,144 @@ describe("An import page and the story page · Site.files()", () => {
     });
   });
 
+  describe("given every import page", () => {
+    const imports = (): string[] => [
+      ...new Set(rowsOf(IMPORTED).map((row) => valueOf(row, "import") ?? "")),
+    ];
+    const startOf = (act: string): number =>
+      Date.parse(
+        valueOf(
+          rowsOf(HISTORY).find((row) => valueOf(row, "act") === act) as Row,
+          "started",
+        ) ?? "",
+      );
+    const aboutsOf = (act: string): Row[] => {
+      const mine = new Set(
+        rowsOf(IMPORTED)
+          .filter((row) => valueOf(row, "import") === act)
+          .map((row) => valueOf(row, "record")),
+      );
+      const profiles = new Set(
+        rowsOf(NAMING)
+          .filter((row) => mine.has(valueOf(row, "record")))
+          .map((row) => valueOf(row, "profile")),
+      );
+      return rowsOf(WHOSE).filter((row) =>
+        profiles.has(valueOf(row, "profile")),
+      );
+    };
+    const aboutStarted = (about: Row): number =>
+      Date.parse(
+        valueOf(
+          rowsOf(HISTORY).find(
+            (row) => valueOf(row, "act") === valueOf(about, "about"),
+          ) as Row,
+          "started",
+        ) ?? "",
+      );
+    const entrySession = (): string =>
+      imports().find((act) => {
+        const channel = valueOf(
+          rowsOf(HISTORY).find((row) => valueOf(row, "act") === act) as Row,
+          "channel",
+        );
+        return !/import$/.test(channel ?? "");
+      }) ?? "";
+
+    it("lists as what happened next only the Abouts started at or after the import, the earlier ones under Already said", () => {
+      let later = 0;
+      let earlier = 0;
+      for (const act of imports()) {
+        const page = at(pageOf(act));
+        const next = section(page, "next");
+        for (const about of aboutsOf(act)) {
+          const label = escape(valueOf(about, "aboutLabel") ?? "?");
+          if (aboutStarted(about) >= startOf(act)) {
+            later += 1;
+            assert.ok(next.includes(label), `${act} lists ${label} as next`);
+          } else {
+            earlier += 1;
+            assert.ok(!next.includes(label), `${act} lists ${label} as next`);
+            assert.ok(
+              section(page, "already").includes(label),
+              `${act} says ${label} was already said`,
+            );
+          }
+        }
+      }
+      assert.ok(later > 0 && earlier > 0, `${later} later, ${earlier} earlier`);
+    });
+
+    it("says no About is needed for the pod's own person: the entry session page prints no `No About` line", () => {
+      const page = at(pageOf(entrySession()));
+      assert.ok(entrySession() !== "", "an entry session");
+      assert.ok(!/No About says/.test(section(page, "next")));
+      for (const act of imports())
+        assert.ok(!/whose The /.test(at(pageOf(act))), act);
+    });
+
+    it("drops the empty download and source-answered parts on an entry session page, and keeps them on an import's", () => {
+      const page = at(pageOf(entrySession()));
+      assert.ok(!page.includes('id="download"'));
+      assert.ok(!page.includes('id="answered"'));
+      assert.ok(at(pageOf(imports()[0])).includes('id="download"'));
+    });
+
+    it("counts only the acts it lists, in the order of their times", () => {
+      for (const act of imports()) {
+        const next = section(at(pageOf(act)), "next");
+        const listed = [...next.matchAll(/<div class="next"/g)].length;
+        const said = /<span class="about">(\d+) acts?<\/span>/.exec(next)?.[1];
+        assert.equal(Number(said), listed, act);
+        const times = [
+          ...next.matchAll(
+            /<div class="next"[^>]*>\s*<p><time datetime="([^"]*)"/g,
+          ),
+        ].map(([, time]) => Date.parse(time ?? ""));
+        assert.deepEqual(
+          times,
+          [...times].sort((a, b) => a - b),
+          act,
+        );
+      }
+    });
+
+    it("says `0 searches`, and does not strand a full stop after `records`", () => {
+      let none = false;
+      for (const act of imports()) {
+        const page = at(pageOf(act));
+        assert.ok(!page.includes("searchs"), act);
+        assert.ok(!/records \./.test(page), act);
+        none ||= page.includes("0 searches");
+      }
+      assert.ok(none, "an import page with no search");
+    });
+
+    it("says who withdrew an About and when", () => {
+      let seen = 0;
+      for (const act of imports()) {
+        const next = section(at(pageOf(act)), "next");
+        for (const about of aboutsOf(act)) {
+          for (const row of rowsOf("judgment/Who judged what")) {
+            if (valueOf(row, "retracts") !== valueOf(about, "about")) continue;
+            const when = rowsOf(HISTORY).find(
+              (one) => valueOf(one, "act") === valueOf(row, "judgment"),
+            );
+            if (!next.includes(escape(valueOf(about, "aboutLabel") ?? "?")))
+              continue;
+            seen += 1;
+            assert.ok(next.includes("withdrawn by"), act);
+            assert.ok(
+              next.includes(escape(said(valueOf(when as Row, "started")))),
+              act,
+            );
+          }
+        }
+      }
+      assert.ok(seen > 0, "a withdrawn About on an import page");
+    });
+  });
+
   describe("given each control on an import page", () => {
     it("gives the rows the table shows, for each question the page asks", async () => {
       let opened = 0;
@@ -269,11 +409,9 @@ describe("An import page and the story page · Site.files()", () => {
           if (name === FILED) {
             opened += 1;
             const runs = new Set(
-              await Promise.all(
-                (await site.pod.store.select(control.sparql)).rows.map((row) =>
-                  valueOf(row, "run"),
-                ),
-              ),
+              rowsOf(HISTORY)
+                .filter((row) => valueOf(row, "cause") === act)
+                .map((row) => valueOf(row, "act")),
             );
             assert.deepEqual(
               await asked(name, control.sparql),
@@ -377,6 +515,14 @@ describe("An import page and the story page · Site.files()", () => {
       );
     });
 
+    it("says a step that shares its time with an earlier one lists its acts with that step's", () => {
+      assert.match(
+        story,
+        /Its acts are listed with J\d+, which shares its time/,
+      );
+      assert.ok(!story.includes("Left together"));
+    });
+
     it("shows no blank node's identifier", () => {
       assert.ok(story.length > 0, "a page");
       assert.ok(!/_:\w/.test(story.replace(/<pre>[\s\S]*?<\/pre>/g, "")));
@@ -386,19 +532,46 @@ describe("An import page and the story page · Site.files()", () => {
   describe("given every page and file of the site", () => {
     it("holds the story's sentences on the story page and nowhere else", () => {
       assert.ok(sentences.length > 20);
-      const elsewhere = [...files].filter(
-        ([path]) => path !== "story.html" && /\.(html|json|js)$/.test(path),
-      );
-      assert.ok(elsewhere.length > 40, `a site of pages: ${elsewhere.length}`);
+      const elsewhere = [...files].filter(([path]) => path !== "story.html");
+      assert.ok(elsewhere.length > 40, `a site of files: ${elsewhere.length}`);
       for (const { name, sentence } of sentences) {
         for (const [path, bytes] of elsewhere) {
           const own = text(bytes);
+          const unescaped = own.replace(/\\(["\\/])/g, "$1");
           assert.ok(
-            !own.includes(sentence) && !own.includes(escape(sentence)),
+            ![own, unescaped].some(
+              (held) =>
+                held.includes(sentence) || held.includes(escape(sentence)),
+            ),
             `${path} holds the story's ${name}`,
           );
         }
       }
+    });
+  });
+
+  describe("given a site built from a kit, before its story page is written", () => {
+    it("links the story page from no page's nav until the page is a file of the site", async () => {
+      const pod = new MemoryFiles("https://pod.example/");
+      await featurePod(vocabulary, FEATURE, pod, {});
+      const own = await Site.build({
+        vocabulary: vocabulary.files,
+        layout: vocabulary.layout,
+        build: vocabulary.build,
+        pod,
+        lens: vocabulary.config.lens,
+        defaultLens: vocabulary.config.lens,
+        newStore: () => new OxigraphStore(),
+        name: KIT,
+        at: "2026-03-03T08:00:00Z",
+        ask: `npm run ask -- ${KIT}`,
+        chrome: PLAIN,
+        kit: KIT,
+      });
+      assert.ok(!navOf(own).text.includes('href="story.html"'), "no page yet");
+      const made = await own.files();
+      assert.ok(made.has("story.html"), "the story page");
+      assert.ok(navOf(own).text.includes('href="story.html"'), "the page");
     });
   });
 
