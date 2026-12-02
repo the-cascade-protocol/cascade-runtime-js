@@ -179,6 +179,7 @@ ul.left { margin: 0; padding-left: 1rem; }
 ul.left li { margin: .15rem 0; }
 .next { margin: .5rem 0; }
 .next p { margin: 0; }
+table.brought td:nth-child(2) { white-space: nowrap; }
 table.brought, table.answered { font-size: .95rem; }
 details.expand > summary { font-size: .9rem; }
 details.expand table { font-size: .9rem; margin: .5rem 0; }

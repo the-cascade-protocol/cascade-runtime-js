@@ -114,13 +114,13 @@ function download(site: Site, answer: Answer, act: ActRow | undefined): Html {
 ${sources.length > 0 && markup`<dt>Source</dt><dd>${sources.join(", ")}</dd>\n`}${retrieved.length > 0 && markup`<dt>Retrieved</dt><dd>${retrieved.map((time, at) => markup`${at === 0 ? "" : "; "}<time datetime="${time}">${said(time)}</time>`)}</dd>\n`}${by.length > 0 && markup`<dt>Written down by</dt><dd>${by.join(", ")}</dd>\n`}<dt>Its bytes</dt><dd>${
     documents.length === 0
       ? "No download: nothing was kept from a file."
-      : markup`Kept in the pod, ${plural(documents.length, "document")}: ${documents.map(
-          (document, at) => {
+      : markup`<details class="expand"><summary>Kept in the pod: ${plural(documents.length, "document")}</summary><ul>${documents.map(
+          (document) => {
             const href = site.href(document);
             const label = labels.get(document.value) ?? "the document";
-            return markup`${at === 0 ? "" : "; "}${href === undefined ? label : markup`<a href="${href}">${label}</a>`}`;
+            return markup`<li>${href === undefined ? label : markup`<a href="${href}">${label}</a>`}</li>`;
           },
-        )}`
+        )}</ul></details>`
   }</dd>
 </dl>
 ${queryControl(site, answer)}`;
@@ -162,7 +162,7 @@ function aboutOf(
             act === undefined ? undefined : val(act.row, "started");
           const channel =
             act === undefined ? undefined : val(act.row, "channel");
-          return markup`<div class="next"><p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}${channel !== undefined && markup`<span class="ch ${channelClass(channel)}">${channel}</span> `}${act !== undefined && act.saidBy.length > 0 && `${act.saidBy.join(", ")} said whose `}${act === undefined || act.saidBy.length === 0 ? "Whose " : ""}${named(site, profile, label)} is${act !== undefined && act.saidBy.length > 0 ? "" : " said"}: ${named(site, row.get("about"), val(row, "aboutLabel"))} (an About${val(row, "counts") === "true" ? "" : ", which does not count"}).</p></div>\n`;
+          return markup`<div class="next"><p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}${channel !== undefined && markup`<span class="ch ${channelClass(channel)}">${channel}</span> `}${act !== undefined && act.saidBy.length > 0 ? `${act.saidBy.join(", ")} said` : "Someone said"} whose ${named(site, profile, label)} is: ${named(site, row.get("about"), val(row, "aboutLabel"))} (an About${val(row, "counts") === "true" ? "" : ", which does not count"}).</p></div>\n`;
         });
   });
   return {
@@ -188,7 +188,7 @@ function runsOf(
     );
     const started = val(run.row, "started");
     return markup`<div class="next" data-act="${run.act.value}">
-<p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}<span class="ch match">Matcher</span> A matcher run, informed by this import, took its ${plural(count, "record")} and filed ${judgments.length === 0 ? "no judgment" : ""}</p>
+<p>${started !== undefined && markup`<time datetime="${started}">${said(started)}</time> · `}<span class="ch match">Matcher</span> A matcher run, informed by this import, took its ${plural(count, "record")} ${judgments.length === 0 ? "and filed no judgment" : ""}.</p>
 ${judgments.length > 0 && judged(site, filed, run.act, judgments)}</div>
 `;
   })}`;

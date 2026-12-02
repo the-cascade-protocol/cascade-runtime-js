@@ -6,6 +6,8 @@ import {
   MemoryFiles,
   OxigraphStore,
   readFeature,
+  iri,
+  literal,
   type Row,
   type Term,
   written,
@@ -16,7 +18,8 @@ import {
   type LocalVocabulary,
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
-import { explorerData } from "../src/explorer.js";
+import { explorerData, rowAt } from "../src/explorer.js";
+import { answered } from "../src/import-page.js";
 import { escape, PLAIN } from "../src/html.js";
 import { Site } from "../src/site.js";
 
@@ -396,6 +399,57 @@ describe("An import page and the story page · Site.files()", () => {
           );
         }
       }
+    });
+  });
+
+  describe("`rowAt()`", () => {
+    const times = [
+      undefined,
+      Date.parse("2026-01-02T00:00:00Z"),
+      Date.parse("2026-01-05T00:00:00Z"),
+    ];
+
+    it("places a step on the row of exactly its time, as performed", () => {
+      assert.deepEqual(rowAt(times, "2026-01-05T00:00:00Z"), {
+        row: 2,
+        performed: true,
+      });
+    });
+
+    it("places a step before every row on row 0, and one between rows on the last row before it, not performed", () => {
+      assert.deepEqual(rowAt(times, "2025-12-01T00:00:00Z"), {
+        row: 0,
+        performed: true,
+      });
+      assert.deepEqual(rowAt(times, "2026-01-03T00:00:00Z"), {
+        row: 1,
+        performed: false,
+      });
+    });
+  });
+
+  describe("`answered()`", () => {
+    const row = (recordClass: string, answer: string, hospital?: string): Row =>
+      new Map<string, Term>([
+        [
+          "recordClass",
+          iri(`https://ns.cascadeprotocol.org/cascade#${recordClass}`),
+        ],
+        ["answer", literal(answer)],
+        ...(hospital === undefined
+          ? []
+          : [["hospital", literal(hospital)] as const]),
+      ]);
+
+    it("shows a row for each class a pull searched, answered or refused, and none for a pull that says nothing", () => {
+      const own = answered(site, [
+        row("ProblemOrDiagnosis", "answered", "Larkspur"),
+        row("AllergyOrIntolerance", "refused"),
+      ]).text;
+      assert.equal((own.match(/<tr><td/g) ?? []).length, 2);
+      assert.match(own, /answered/);
+      assert.match(own, /refused/);
+      assert.equal((answered(site, []).text.match(/<tr><td/g) ?? []).length, 0);
     });
   });
 });
