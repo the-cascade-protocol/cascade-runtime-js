@@ -323,6 +323,7 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
 
   describe("given each control on the front page", () => {
     it("puts each section's and each expansion's Query control above its table", () => {
+      assert.ok(front.includes('<details class="query-control">'));
       assert.deepEqual(controlsBelowRows(front), []);
     });
 

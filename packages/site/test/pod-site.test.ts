@@ -249,6 +249,20 @@ describe("The pages of a pod · Site.build(), Site.files()", () => {
     });
   });
 
+  describe("with the explorer's page links", () => {
+    it("lists the terms and the rules the site was given, and no page of the hub besides", () => {
+      const { links } = JSON.parse(
+        new TextDecoder().decode(files.get("explorer.json")),
+      ).pod as { links: Record<string, string> };
+      assert.deepEqual(links, { terms: "../terms/", spec: "../spec/" });
+      assert.ok(
+        !new TextDecoder()
+          .decode(files.get("explorer.js"))
+          .includes("Cascade Protocol reference"),
+      );
+    });
+  });
+
   describe("with a view entry's page", () => {
     it("puts each section's Query control above its table", () => {
       const entry = [...site.pod.built.values()]

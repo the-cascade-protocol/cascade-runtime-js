@@ -24,6 +24,7 @@ import { navOf } from "../src/pages.js";
 import { said } from "../src/pod-front.js";
 import { escape, PLAIN } from "../src/html.js";
 import { Site } from "../src/site.js";
+import { controlsBelowRows } from "./page.js";
 
 const KIT = "alex-rivera";
 const FEATURE = `conformance/${KIT}/${KIT}.feature`;
@@ -153,6 +154,11 @@ describe("An import page and the story page · Site.files()", () => {
         `<tr class="act" data-act="${act?.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}">[\\s\\S]*?</tr>`,
       ).exec(text(files.get("index.html")))?.[0];
       assert.ok(row?.includes(`href="${path}"`), "History links the page");
+    });
+
+    it("puts each part's Query control above its table", () => {
+      assert.ok(page.includes('<details class="query-control">'));
+      assert.deepEqual(controlsBelowRows(page), []);
     });
 
     it("lists each record it brought, how it arrived and the entry it landed in, or says no entry shows it", () => {
@@ -518,6 +524,12 @@ describe("An import page and the story page · Site.files()", () => {
           'href="../story.html"',
         ),
       );
+    });
+
+    it("puts its Query control above its table", () => {
+      const control = story.indexOf('<details class="query-control">');
+      assert.ok(control >= 0, "a Query control");
+      assert.ok(control < story.indexOf('<table class="story">'));
     });
 
     it("shows each step's sentence from the feature beside what it left", () => {

@@ -336,7 +336,6 @@ export interface ExplorerData {
     readonly vocabularyBlob?: string;
     /** The site's pages the explorer links, as the site has them. */
     readonly links: {
-      readonly front?: string;
       readonly terms?: string;
       readonly spec?: string;
     };
@@ -1621,7 +1620,6 @@ export async function explorerBuild(
       typeIndex,
       ...(options.blob === undefined ? {} : { vocabularyBlob: options.blob }),
       links: {
-        ...(options.front === undefined ? {} : { front: options.front }),
         ...(options.terms === undefined ? {} : { terms: options.terms }),
         ...(options.spec === undefined ? {} : { spec: options.spec }),
       },
