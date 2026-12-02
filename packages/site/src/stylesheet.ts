@@ -189,7 +189,7 @@ table.history td:nth-child(3) { min-width: 14rem; }
 table.history tr.sub td { background: #fcfcfd; }
 table.history tr.sub td:first-child { padding-left: 1.5rem; }
 table.history time, table.happened time { white-space: nowrap; }
-table.story { min-width: 46rem; }
+table.story td:last-child { min-width: 14rem; }
 table.story td:first-child { white-space: nowrap; }
 th.story-label { color: var(--link); text-transform: uppercase; letter-spacing: .04em; font-size: .8rem; }
 .sid { font: .8rem var(--mono); color: var(--muted); }
