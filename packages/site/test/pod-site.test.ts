@@ -35,6 +35,7 @@ const EXAMPLE =
   "the matcher joins the pair a person called different, and not the pair a person called the same";
 const THROUGH = "entry";
 const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
+const JUDGED_PATH = "queries/questions/judgment/Who judged what.rq";
 const BLOB =
   "https://github.com/the-cascade-protocol/cascade-vocabulary/blob/0123abc/";
 
@@ -902,15 +903,15 @@ describe("What a page of the pod says first · Site.files()", () => {
           "record",
           "Procedure · Colonoscopy · Kestrel Harbor Hospital · received 2026-02-01",
         ),
-        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The person this pod is about withdrew it on 1 March 2026. Someone the pod does not name withdrew it on 3 March 2026.",
+        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The patient withdrew it on 1 March 2026. Someone the pod does not name withdrew it on 3 March 2026.",
       );
       assert.equal(
         opens("entry", "Condition entry · Asthma"),
-        "Bay Area Health Exchange and Fernhill Clinic said it, in a document that arrived on 1 January 2026. The person this pod is about withdrew it on 1 March 2026. The person this pod is about withdrew it on 2 March 2026.",
+        "Bay Area Health Exchange and Fernhill Clinic said it, in a document that arrived on 1 January 2026. The patient withdrew it on 1 March 2026. The patient withdrew it on 2 March 2026.",
       );
       assert.equal(
         opens("entry", "Procedure entry · Biopsy"),
-        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The person this pod is about withdrew it.",
+        "Kestrel Harbor Hospital said it, in a document that arrived on 1 February 2026. The patient withdrew it.",
       );
       assert.equal(
         opens("entry", "Procedure entry · Appendectomy"),
@@ -921,11 +922,11 @@ describe("What a page of the pod says first · Site.files()", () => {
           "record",
           "Allergy · Peanut · Fernhill Clinic · received 2026-01-01",
         ),
-        /The person this pod is about withdrew it on 1 March 2026\. Avery Lind withdrew it on 4 March 2026\.$/,
+        /The patient withdrew it on 1 March 2026\. Avery Lind withdrew it on 4 March 2026\.$/,
       );
       assert.match(
         opens("entry", "Lab result entry · Glucose"),
-        /The person this pod is about withdrew one on 1 March 2026\.$/,
+        /The patient withdrew one on 1 March 2026\.$/,
       );
     });
 
@@ -953,7 +954,7 @@ describe("What a page of the pod says first · Site.files()", () => {
       for (const [kind, name] of pages)
         assert.match(
           pageNamed(built, kind, name).opens,
-          /The person this pod is about withdrew it on 10 March 2026\./,
+          /The patient withdrew it on 10 March 2026\./,
           name,
         );
     });
@@ -994,7 +995,7 @@ describe("What a page of the pod says first · Site.files()", () => {
         .map((one) => pages.get(site.page(one) ?? "")?.opens)
         .sort();
       assert.deepEqual(opens, [
-        "One record names it as their patient, from Fernhill Family Clinic. Someone the pod does not name said who it is about on 1 February 2026. It is counted as The person this pod is about's.",
+        "One record names it as their patient, from Fernhill Family Clinic. Someone the pod does not name said who it is about on 1 February 2026. It is counted as the patient's.",
         "One record names it as their patient. No About judgment that counts says whose it is.",
       ]);
     });
@@ -1026,6 +1027,37 @@ describe("What a page of the pod says first · Site.files()", () => {
         pageNamed(pod, "entry", "Condition entry · Anemia").opens,
         /Sally declined it on 5 January 2026\./,
       );
+    });
+
+    it("lists a note and a question about a record under what was said about its page and its entry's, each page's table the rows its Query control would give", () => {
+      const pod = fixture(
+        "a-withdrawn-statement-reads-back-with-who-withdrew-it",
+      );
+      const asked = (kind: string, name: string) => {
+        const block = pageNamed(pod, kind, name).blocks.find(
+          ({ path }) => path === JUDGED_PATH,
+        );
+        assert.ok(block, `${name} shows no Who judged what`);
+        return block;
+      };
+      const cough = pod.site.things
+        .get("record")
+        ?.find(({ value }) => value === "urn:x:cough");
+      assert.ok(cough);
+      for (const [kind, name] of [
+        ["entry", "Condition entry · Cough"],
+        ["record", pod.site.name(cough)],
+      ] as const) {
+        const block = asked(kind, name);
+        assert.ok(
+          block.rows.some(
+            (row) => row.get("judgment")?.value === "<urn:x:question>",
+          ),
+          `${name} lists no question`,
+        );
+        assert.match(block.sparql, /VALUES \?about \{/);
+        assert.ok(block.asked.has("?about"), name);
+      }
     });
 
     it("names who withdrew a claim and when", () => {

@@ -169,6 +169,29 @@ describe("A pod's front page · Site.files(), historyOf()", () => {
       );
     });
 
+    it("says each matcher run by the Cascade matcher", () => {
+      const runs = rowsOf(HISTORY).filter(
+        (row) => valueOf(row, "channel") === "Matcher",
+      );
+      assert.ok(runs.length > 0, "the pod has matcher runs");
+      for (const run of runs) {
+        const act = valueOf(run, "act");
+        assert.equal(
+          valueOf(run, "saidBy"),
+          "https://ns.cascadeprotocol.org/cascade#CascadeMatcher",
+          act,
+        );
+        assert.equal(valueOf(run, "saidByName"), "Cascade matcher", act);
+        const shown = actRows().find((one) => one.act === act);
+        assert.ok(
+          shown?.markup.includes(
+            '<td data-label="Said by">Cascade matcher</td>',
+          ),
+          act,
+        );
+      }
+    });
+
     it("opens an import to each record it brought, how it arrived and the entry it landed in", () => {
       const brought = rowsOf(IMPORTED);
       const act = valueOf(brought[0] as Row, "import");
