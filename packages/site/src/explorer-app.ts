@@ -318,7 +318,6 @@ function pageLinks() {
   var l = D.pod.links, out = [];
   if (l.terms) out.push('<a href="' + esc(l.terms) + '">the vocabulary’s terms</a>');
   if (l.spec) out.push('<a href="' + esc(l.spec) + '">the runtime’s rules</a>');
-  if (l.front) out.push('<a href="' + esc(l.front) + '">Cascade Protocol reference</a>');
   out.push('<a href="pipeline.html">how a view is built</a>', '<a href="layout.html">how the pod is laid out</a>');
   return '<p class="gen">' + out.join(' · ') + '</p>';
 }

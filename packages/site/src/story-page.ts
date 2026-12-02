@@ -112,13 +112,12 @@ export function storyPage(site: Site, steps: readonly StoryStep[]): Html {
     markup`<p class="kind">${site.pod.title}</p>
 <h1>The story, step by step</h1>
 <p class="lede">Each step is what happens in the kit's scenario, in its words. Beside it is what the step left in the pod, read from the pod itself. A step can leave nothing: a step the pod holds no act of, or one that ran and wrote nothing.</p>
-<div class="answer">
+${history.rows.length > 0 && queryControl(site, history)}<div class="answer">
 <table class="story">
 <thead><tr><th>Date</th><th class="story-label">From the story</th><th>Left in the pod</th></tr></thead>
 <tbody>
 ${rows}</tbody>
 </table>
-</div>
-${history.rows.length > 0 && queryControl(site, history)}`,
+</div>`,
   );
 }

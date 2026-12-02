@@ -609,7 +609,7 @@ export function thingPage(site: Site, kind: string, thing: Term): Html {
     markup`<p class="kind">${named ?? capitalised(kind)}</p>
 <h1>${name}</h1>
 ${sentence !== "" && markup`<p class="lede">${sentence}</p>\n`}<p class="iri"><code>${thing.value}</code></p>
-${prose !== undefined && markup`<p class="prose">${prose} Each table below is one question of the vocabulary with only the rows about this ${kind}: open <em>Query</em> under it to read and run it.</p>\n`}${[
+${prose !== undefined && markup`<p class="prose">${prose} Each table below is one question of the vocabulary with only the rows about this ${kind}: open <em>Query</em> above it to read and run it.</p>\n`}${[
       part(site, "What it says", parts.says, true),
       part(site, "Who said it", parts.who, true),
       part(site, "Versions", parts.versions, true),

@@ -41,7 +41,6 @@ import type * as Published from "cascade-runtime/published";
 import { explorerArguments } from "../hub/explorer-arguments.js";
 import {
   type Example,
-  FRONT_PAGE,
   hubFiles,
   type Ingredient,
   podOf,
@@ -139,11 +138,10 @@ function chromeOf(values: {
 }
 
 /** Where a kit's site, in a folder of the hub, finds the hub's pages it links: those a section of the hub writes. */
-function inHub(): Pick<SiteOptions, "front" | "terms" | "spec" | "queries"> {
+function inHub(): Pick<SiteOptions, "terms" | "spec" | "queries"> {
   const written = (path: string) =>
     SECTIONS.some((section) => section.path === path);
   return {
-    front: `../${FRONT_PAGE}`,
     ...(written(`${TERMS}index.html`) && { terms: `../${TERMS}` }),
     ...(written(`${SPEC_FOLDER}index.html`) && { spec: `../${SPEC_FOLDER}` }),
     ...(written(`${QUERIES}index.html`) && { queries: `../${QUERIES}` }),
@@ -156,9 +154,7 @@ function inHub(): Pick<SiteOptions, "front" | "terms" | "spec" | "queries"> {
  */
 async function buildExampleSite(
   args: string[],
-  hub: Partial<
-    Pick<SiteOptions, "front" | "terms" | "spec" | "queries" | "chrome">
-  > = {},
+  hub: Partial<Pick<SiteOptions, "terms" | "spec" | "queries" | "chrome">> = {},
 ): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
@@ -183,7 +179,7 @@ async function writeSite(
   { name, pod, named, own }: Target,
   outFolder: string | undefined,
   lens: string | undefined,
-  hub: Pick<SiteOptions, "front" | "terms" | "spec" | "queries" | "chrome">,
+  hub: Pick<SiteOptions, "terms" | "spec" | "queries" | "chrome">,
 ): Promise<number> {
   const { iri } = vocabulary.resolved;
   const kit = `conformance/${name}`;
