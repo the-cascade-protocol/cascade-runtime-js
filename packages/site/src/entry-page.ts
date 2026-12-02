@@ -358,28 +358,34 @@ function versionSentence(revisions: Answer, records: number): string[] {
   ];
 }
 
-/** The judgments that name the things, and each withdrawal of one of them or of a thing. */
-function judgmentsAbout(
-  site: Site,
-  named: Answer,
-  things: readonly Term[],
-): Term[] {
-  const about = new Set(things.map(written));
-  const found = new Map<string, Term>();
-  for (const row of named.rows) {
-    const judgment = row.get("judgment");
-    if (judgment !== undefined) found.set(written(judgment), judgment);
-  }
-  for (const row of site.question(JUDGED).rows) {
-    const [judgment, retracts] = [row.get("judgment"), row.get("retracts")];
-    if (
-      judgment !== undefined &&
-      retracts !== undefined &&
-      (found.has(written(retracts)) || about.has(written(retracts)))
-    )
-      found.set(written(judgment), judgment);
+/**
+ * What `judgment/Who judged what` is bound to, by `about`, to give what was said of the things: the things, each
+ * judgment, note, question or withdrawal about one of them, and each withdrawal of one of those.
+ */
+function saidAbout(site: Site, things: readonly Term[]): Term[] {
+  const rows = site.question(JUDGED).rows;
+  const found = new Map(things.map((thing) => [written(thing), thing]));
+  for (let pass = 0; pass < 2; pass++) {
+    const wanted = new Set(found.keys());
+    for (const row of rows) {
+      const [judgment, about] = [row.get("judgment"), row.get("about")];
+      if (
+        judgment !== undefined &&
+        about !== undefined &&
+        wanted.has(written(about))
+      )
+        found.set(written(judgment), judgment);
+    }
   }
   return [...found.values()];
+}
+
+/** The rows of the judgments the rows say something of, whole: a judgment names each of its members, not only the one asked of. */
+function whole(site: Site, said: Answer): Answer {
+  return site.question(JUDGED).ofAny(
+    "judgment",
+    said.rows.flatMap((row) => row.get("judgment") ?? []),
+  );
 }
 
 /** The opening sentence of the page of an entry or a record, and its tables by part. */
@@ -394,13 +400,11 @@ function recordsPage(
   const made = site.question(MADE).of(about, thing, records);
   const revisions = site.question(REVISIONS).ofAny("record", records, records);
   const named = site.question(NAMED).ofAny("record", records, records);
-  const judged = site
-    .question(JUDGED)
-    .ofAny("judgment", judgmentsAbout(site, named, records));
+  const judged = site.question(JUDGED).ofAny("about", saidAbout(site, records));
   const names = namesOf([came, made, judged]);
   const alone = records.length === 1;
   const claims = claimsOf(site, names, records, came, revisions);
-  const judgments = judgedOf(judged.rows);
+  const judgments = judgedOf(whole(site, judged).rows);
   const sentences = [
     ...(claims.length === 0
       ? records.length === 0 || kind === "record"
@@ -506,9 +510,7 @@ function profilePage(
   thing: Term,
 ): { sentence: string; parts: Parts } {
   const named = site.question(PROFILE_NAMED).of("profile", thing, records);
-  const judged = site
-    .question(JUDGED)
-    .ofAny("judgment", judgmentsAbout(site, named, [thing]));
+  const judged = site.question(JUDGED).ofAny("about", saidAbout(site, [thing]));
   const whose = site.question(WHOSE).of("profile", thing, records);
   const names = namesOf([judged, whose]);
   const hospitals = distinct(whose.rows.map((row) => cell(row, "hospital")));
@@ -519,7 +521,7 @@ function profilePage(
   );
   const sentences = [
     `${records.length === 1 ? "One record names" : `${records.length} records name`} it as their patient${hospitals.length === 0 ? "" : `, from ${listed(hospitals)}`}.`,
-    ...judgedSentences(site, names, judgedOf(judged.rows)),
+    ...judgedSentences(site, names, judgedOf(whole(site, judged).rows)),
     counted.length === 0
       ? "No About judgment that counts says whose it is."
       : `It is counted as ${listed(counted)}'s.`,
