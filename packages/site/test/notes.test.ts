@@ -123,7 +123,7 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
         page,
         /the patient wrote a note about Left knee pain on 15 March 2026, and Alex Rivera wrote it down\./i,
       );
-      assert.ok(page.includes("Started after the swim meet."), "its text");
+      assert.match(page, /It says “Started after the swim meet\.”/);
     });
 
     it("says on the question's page that it is a question, and shows no Verdict or Member column", () => {

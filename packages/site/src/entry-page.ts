@@ -143,6 +143,7 @@ interface Judged {
   /** Of a note or a question: its motivation, and what it is about as the pod's label for it names it. */
   readonly motivation?: string;
   readonly about?: string;
+  readonly text?: string;
 }
 
 /** What a note's label, "Note · Alex · 2026-03-12 · Left knee pain", says the note is about. */
@@ -179,12 +180,14 @@ function judgedOf(rows: readonly Row[]): Judged[] {
     }
     const [made, verdict] = [cell(row, "made"), cell(row, "verdict")];
     const [author, recorder] = [row.get("author"), row.get("recorder")];
-    const [motivation, about] = [
+    const [motivation, about, text] = [
       cell(row, "motivation"),
       aboutOfLabel(cell(row, "judgmentLabel")),
+      cell(row, "text"),
     ];
     found.set(key, {
       judgment: key,
+      ...(text === undefined ? {} : { text }),
       ...(motivation === undefined ? {} : { motivation }),
       ...(about === undefined ? {} : { about }),
       ...(made === undefined ? {} : { made }),
@@ -491,6 +494,8 @@ function judgmentPage(
     sentences.push(
       `${by} ${what}${one.made === undefined ? "" : ` on ${day(one.made)}`}${writtenDown(names, one.author, one.recorder)}.`,
     );
+    if (one.motivation !== undefined && one.text !== undefined)
+      sentences.push(`It says “${one.text}”`);
   }
   for (const response of judgedOf(answered.flatMap(({ rows }) => rows))) {
     const by = capitalised(calledIn(names, response.author));
