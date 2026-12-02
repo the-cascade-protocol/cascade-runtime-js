@@ -100,9 +100,16 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
       assert.ok(row?.kitSteps.some(({ name }) => name === "S9"));
     });
 
-    it("says on a question's page what it is about, as the pod's label for it names it", () => {
+    it("shows a question's page as a question with the pod's rows: who made it, what it is about, its text", () => {
       const page = pageOf(sam, "Question · Alex");
-      assert.match(page, /Alex asked a question about [^<]+ on 15 March 2026/);
+      assert.match(page, /<p class="kind">Question<\/p>/);
+      assert.match(page, /<td data-label="Author">[^]*?>Alex<\/a>/);
+      assert.match(
+        page,
+        /<td data-label="About">[^]*?<a href="\.\.\/records\/condition-left-knee-pain-own-entry\.html">/,
+      );
+      assert.match(page, /<td data-label="Text">[^]*?Why does his knee hurt/);
+      assert.doesNotMatch(page, /asked a question|It says/);
     });
 
     it("lists the act a note left in its step's row of the story page, and not Nothing yet", () => {
@@ -116,21 +123,25 @@ describe("A note in the explorer · Site.files(), explorerData()", () => {
   });
 
   describe("given a pod of one note and one question about a thing", () => {
-    it("says on the note's page that it is a note, what it is about and what it says", () => {
+    it("shows the note's page as a note with the pod's rows: who made it, who wrote it down, its date, what it is about, its text", () => {
       const page = pageOf(notes, "Note · ");
       assert.match(page, /<p class="kind">Note<\/p>/);
+      assert.match(page, /<td data-label="Made">[^]*?2026-03-15/);
+      assert.match(page, /<td data-label="Recorder name">[^]*?Alex Rivera/);
+      assert.match(page, /<td data-label="About">[^]*?<a href="[^"]+">/);
       assert.match(
         page,
-        /the patient wrote a note about Left knee pain on 15 March 2026, and Alex Rivera wrote it down\./i,
+        /<td data-label="Text">[^]*?Started after the swim meet\./,
       );
-      assert.match(page, /It says “Started after the swim meet\.”/);
+      assert.doesNotMatch(page, /wrote a note|It says/);
     });
 
-    it("says on the question's page that it is a question, and shows no Verdict or Member column", () => {
+    it("shows the question's page as a question with its text, and no Verdict or Member column", () => {
       const asked = pageOf(notes, "urn:x:question");
       assert.ok(asked.includes("Is it safe to swim?"), "its text");
       assert.match(asked, /<p class="kind">Question<\/p>/);
-      assert.match(asked, /The patient asked a question on 16 March 2026\./);
+      assert.match(asked, /<td data-label="Made">[^]*?2026-03-16/);
+      assert.doesNotMatch(asked, /asked a question/);
       assert.doesNotMatch(asked, /data-column="verdict"/);
       assert.doesNotMatch(asked, /data-column="member"/);
     });

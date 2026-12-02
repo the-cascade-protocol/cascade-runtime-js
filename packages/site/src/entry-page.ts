@@ -140,15 +140,9 @@ interface Judged {
   readonly retracts: readonly string[];
   readonly retractsLabels: readonly string[];
   readonly members: readonly string[];
-  /** Of a note or a question: its motivation, and what it is about as the pod's label for it names it. */
+  /** Of a note or a question: its motivation. */
   readonly motivation?: string;
-  readonly about?: string;
-  readonly text?: string;
 }
-
-/** What a note's label, "Note · Alex · 2026-03-12 · Left knee pain", says the note is about. */
-const aboutOfLabel = (label: string | undefined): string | undefined =>
-  label?.split(" · ").slice(3).join(" · ") || undefined;
 
 function added(held: readonly string[], more: string | undefined): string[] {
   return more === undefined || held.includes(more)
@@ -180,16 +174,10 @@ function judgedOf(rows: readonly Row[]): Judged[] {
     }
     const [made, verdict] = [cell(row, "made"), cell(row, "verdict")];
     const [author, recorder] = [row.get("author"), row.get("recorder")];
-    const [motivation, about, text] = [
-      cell(row, "motivation"),
-      aboutOfLabel(cell(row, "judgmentLabel")),
-      cell(row, "text"),
-    ];
+    const motivation = cell(row, "motivation");
     found.set(key, {
       judgment: key,
-      ...(text === undefined ? {} : { text }),
       ...(motivation === undefined ? {} : { motivation }),
-      ...(about === undefined ? {} : { about }),
       ...(made === undefined ? {} : { made }),
       ...(verdict === undefined ? {} : { verdict }),
       ...(author === undefined ? {} : { author }),
@@ -475,7 +463,7 @@ function judgmentPage(
   const names = namesOf([said, ...answered]);
   const [one] = judgedOf(said.rows);
   const sentences: string[] = [];
-  if (one !== undefined) {
+  if (one !== undefined && one.motivation === undefined) {
     const by = capitalised(calledIn(names, one.author));
     const object =
       one.members.length === 0
@@ -488,14 +476,10 @@ function judgmentPage(
         ? verdictSays(site, one.verdict, object)
         : one.retracts.length > 0
           ? `withdrew ${one.retractsLabels.length === 0 ? "something said before" : listed(one.retractsLabels)}`
-          : one.motivation === `${OA}questioning`
-            ? `asked a question${one.about === undefined ? "" : ` about ${one.about}`}`
-            : `wrote a note${one.about === undefined ? "" : ` about ${one.about}`}`;
+          : "wrote a note";
     sentences.push(
       `${by} ${what}${one.made === undefined ? "" : ` on ${day(one.made)}`}${writtenDown(names, one.author, one.recorder)}.`,
     );
-    if (one.motivation !== undefined && one.text !== undefined)
-      sentences.push(`It says “${one.text}”`);
   }
   for (const response of judgedOf(answered.flatMap(({ rows }) => rows))) {
     const by = capitalised(calledIn(names, response.author));
