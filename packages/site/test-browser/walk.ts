@@ -19,7 +19,7 @@ export interface Target {
 }
 
 const kit = (folder: string, name: string): Target[] => [
-  { href: `${folder}/index.html`, title: `Explorer · ${name}` },
+  { href: `${folder}/index.html`, title: `The pod · ${name}` },
   {
     href: `${folder}/pod/manifest.ttl`,
     text: `<https://pod.${folder}.example/manifest.ttl`,

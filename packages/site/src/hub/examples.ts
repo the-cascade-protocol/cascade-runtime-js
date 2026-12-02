@@ -53,7 +53,7 @@ export const examplesSection: Section<PagesContext> = {
           label: `Browse ${title}'s pod`,
           want: "pods" as const,
           about:
-            "its records, its views, and every question with its SPARQL query.",
+            "the story, who said what, and how things got in, with the explorer one click on.",
           also: {
             href: `${folder}/${COPY}${POD_ENTRY}`,
             label: "The pod's files",

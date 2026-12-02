@@ -359,7 +359,7 @@ function rowsSection(
   if (rows === undefined)
     return markup`${heading}<p class="prose">${who}'s pod is not built here, so its rows are not shown.</p>\n`;
   const pod = `${up}${rows.folder}/`;
-  const explorer = markup`<a href="${pod}index.html">${who}'s explorer</a>`;
+  const explorer = markup`<a href="${pod}files.html">${who}'s explorer</a>`;
   const key = query.path.slice("queries/questions/".length, -".rq".length);
   const asked = isQuestion ? (rows.answers[key]?.rows ?? []) : undefined;
   const entries = isQuestion ? undefined : (rows.views.get(query.path) ?? []);

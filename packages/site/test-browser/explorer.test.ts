@@ -114,7 +114,7 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
 
   async function opened(width = 1400): Promise<void> {
     await tab.setViewportSize({ width, height: width < 600 ? 800 : 900 });
-    await tab.goto(`${served.url}index.html`);
+    await tab.goto(`${served.url}files.html`);
     await tab.waitForSelector(".row", { state: "attached" });
   }
 
@@ -361,7 +361,7 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
           control,
         );
       }
-      await tab.goto(`${served.url}index.html#%7Elog&step=0`);
+      await tab.goto(`${served.url}files.html#%7Elog&step=0`);
       await tab.reload();
       await tab.waitForSelector(".row", { state: "attached" });
       assert.match((await tab.locator("#ins h1").textContent()) ?? "", /Act 0/);
@@ -463,14 +463,14 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
   /** The joined kit's pod, opened. */
   async function openedJoined(width = 1400): Promise<void> {
     await tab.setViewportSize({ width, height: width < 600 ? 800 : 900 });
-    await tab.goto(`${servedJoined.url}index.html`);
+    await tab.goto(`${servedJoined.url}files.html`);
     await tab.waitForSelector(".row", { state: "attached" });
   }
 
   /** A node of the joined pod, opened from its address. */
   async function joinedAt(id: string, ready: string): Promise<void> {
     await openedJoined();
-    await tab.goto(`${servedJoined.url}index.html#${encodeURIComponent(id)}`);
+    await tab.goto(`${servedJoined.url}files.html#${encodeURIComponent(id)}`);
     await tab.waitForSelector(ready);
   }
 
@@ -656,7 +656,7 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
       await opened();
       for (const [index, hop] of data.chain.entries()) {
         await tab.goto(
-          `${served.url}index.html#${encodeURIComponent(`p:${pathOf(hop.file)}`)}`,
+          `${served.url}files.html#${encodeURIComponent(`p:${pathOf(hop.file)}`)}`,
         );
         const marked = tab.locator("#ins .hops .hop.hl");
         await marked.waitFor();
@@ -751,7 +751,7 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
       name: string,
     ): Promise<void> => {
       await tab.setViewportSize({ width: 1440, height: 900 });
-      await tab.goto(`${demo.url()}index.html`);
+      await tab.goto(`${demo.url()}files.html`);
       await tab.waitForSelector(".row", { state: "attached" });
       await tab
         .locator(".stop")

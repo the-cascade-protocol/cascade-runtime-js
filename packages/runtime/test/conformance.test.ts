@@ -591,8 +591,11 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
       }
     });
 
-    it("returns none when the description is one paragraph, or there is no description", async () => {
-      assert.equal(await read("  Only the old description."), "");
+    it("returns the paragraph when the description is only that one, and none when there is no description", async () => {
+      assert.equal(
+        await read("  Only the old description."),
+        "Only the old description.",
+      );
       assert.equal(await read(""), "");
     });
 

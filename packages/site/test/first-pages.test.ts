@@ -86,6 +86,7 @@ async function pagesOf(vocabulary: LocalVocabulary) {
   return {
     examples,
     vocabularyAt,
+    exampleRows: () => examplesSection.rows(ctx),
     tree: (await buildTree({ sections, ctx, front })).tree,
     refused: () =>
       buildTree({
@@ -149,6 +150,19 @@ describe("A newcomer's first pages · startSection, examplesSection, trySection"
           text.includes(`<a href="${folder}/index.html">${escape(title)}</a>`),
           title,
         );
+    });
+
+    it("sends each pod's browse row to its front page, and says what the front page holds", async () => {
+      const rows = await built.exampleRows();
+      for (const { folder, title } of built.examples) {
+        const row = rows.find(({ label }) => label === `Browse ${title}'s pod`);
+        assert.equal(row?.href, `${folder}/index.html`, title);
+        assert.match(row?.about ?? "", /story/);
+        assert.match(row?.about ?? "", /who said what/);
+        assert.match(row?.about ?? "", /how things got in/);
+        assert.match(row?.about ?? "", /explorer/);
+        assert.doesNotMatch(row?.about ?? "", /every question|its views/);
+      }
     });
 
     it("links no file the site lacks", () => {

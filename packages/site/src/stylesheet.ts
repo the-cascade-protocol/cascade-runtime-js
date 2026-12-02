@@ -150,6 +150,29 @@ button.tab { font: inherit; border: 1px solid var(--rule); border-radius: 4px; p
 button.tab[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
 table.bind { font-size: .85rem; margin: .5rem 0; }
 table.bind caption { text-align: left; font-weight: 600; white-space: nowrap; }
+.source { margin: 1.5rem 0 .25rem; color: var(--muted); font-size: .8rem; font-weight: 600; letter-spacing: .06em;
+          text-transform: uppercase; }
+.source.story-label { color: var(--link); margin-top: 1rem; }
+.source.pod { margin: .1rem 0 .5rem; font-weight: 500; }
+#story { border-left: 3px solid var(--link); padding: .1rem 0 .1rem 1rem; max-width: 46rem; margin: 1rem 0 2rem; }
+p.story { font-size: 1.15rem; line-height: 1.6; margin: .25rem 0 0; }
+#people, #history { margin: 2rem 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ch { display: inline-block; border-radius: 4px; padding: 0 .5rem; font-size: .8rem; font-weight: 600; white-space: nowrap;
+      background: var(--paper); }
+.ch.fhir { background: #e8f0f8; color: #0b5578; }
+.ch.app { background: #e6f3ec; color: #1f7a4d; }
+.ch.model { background: #f0ecf7; color: #6b4fa0; }
+.ch.match { background: #fbf3e2; color: #8a5a0d; }
+table.people { min-width: 46rem; }
+table.history { min-width: 62rem; }
+table.people td:first-child, table.history td:nth-child(2), table.history td:nth-child(4), table.history td:nth-child(5) { min-width: 9rem; }
+table.history td:nth-child(3) { min-width: 14rem; }
+table.history tr.sub td { background: #fcfcfd; }
+table.history tr.sub td:first-child { padding-left: 1.5rem; }
+table.history time { white-space: nowrap; }
+details.expand > summary { font-size: .9rem; }
+details.expand table { font-size: .9rem; margin: .5rem 0; }
 @media (max-width: 40rem) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .layout dd { margin-bottom: .5rem; }
@@ -161,6 +184,12 @@ table.bind caption { text-align: left; font-weight: 600; white-space: nowrap; }
   td { border: 0; padding: .1rem 0; }
   #find-your-way th[scope="row"], #repository-list th[scope="row"], #v1-repository-list th[scope="row"] { display: block; width: auto; background: none; padding-left: 0; border: 0; }
   td:empty { display: none; }
+  table.people, table.history { min-width: 0; }
+  table.people td, table.history td { min-width: 0 !important; }
+  table.people tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; }
+  table.people td:nth-child(-n+2) { grid-column: 1 / -1; }
+  td.num { text-align: left; }
+  table.history td:first-child { white-space: nowrap; }
   td::before { content: attr(data-label); display: block; color: var(--muted); font: .75rem var(--mono); }
 }
 `;
