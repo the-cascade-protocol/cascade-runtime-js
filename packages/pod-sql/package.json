@@ -1,0 +1,14 @@
+{
+  "name": "@cascade-runtime/pod-sql",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A spike: a pod's statements in one SQLite table, and the vocabulary's rules as SQL views read when a question is asked.",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./dist/src/index.js"
+  },
+  "dependencies": {
+    "@cascade-runtime/runtime": "0.0.0"
+  }
+}

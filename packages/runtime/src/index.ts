@@ -48,6 +48,7 @@ export * from "./shown.js";
 export {
   askedWhole,
   graphsOfDump,
+  instantKey,
   loadStatements,
   sqlDatabaseFunctions,
   sqlParts,
