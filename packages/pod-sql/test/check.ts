@@ -45,7 +45,7 @@ for (const name of names) {
   const files = await fixtureFiles(vocabulary.files, name);
   const store = newPodSql();
   for (const [path, triples] of files) store.add(path, triples);
-  store.refreshCurrent();
+  store.refresh();
   // The ladder's views answer for the records asked for: all of them, to compare each step.
   store.db.exec(
     "INSERT INTO asked SELECT DISTINCT record FROM revision_of",

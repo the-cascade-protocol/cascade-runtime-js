@@ -50,9 +50,9 @@ store.db.transaction(() => {
 });
 store.db.exec("ANALYZE");
 const refreshing = performance.now();
-store.refreshCurrent();
+store.refresh();
 console.log(
-  `worked out every current revision in ${Math.round(performance.now() - refreshing)} ms`,
+  `worked out every step in ${Math.round(performance.now() - refreshing)} ms`,
 );
 const [count] = store.rows("SELECT count(*) AS n FROM statement");
 console.log(

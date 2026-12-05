@@ -1,5 +1,5 @@
 -- Which revision of a record is current: the ladder of runtime/currency.feature, for the records in `asked`.
--- `current` keeps the answer. These views are read only to fill it.
+-- `current` keeps the answer.
 
 -- A person's verdict that stands: nothing retracts it and no judgment that stands replaces it. The ladder reads
 -- these before any lens, since every lens counts a person's judgment.
@@ -27,12 +27,12 @@ JOIN revision_of b ON b.revision = placed.later AND b.record = a.record;
 
 -- Every revision a revision is placed before, directly or through the record's other revisions.
 CREATE VIEW judged_before_in_record_through AS
-WITH RECURSIVE reach (earlier, later) AS (
+WITH RECURSIVE before_reach (earlier, later) AS (
   SELECT earlier, later FROM judged_before_in_record
   UNION
-  SELECT reach.earlier, next.later FROM reach JOIN judged_before_in_record next ON next.earlier = reach.later
+  SELECT before_reach.earlier, next.later FROM before_reach JOIN judged_before_in_record next ON next.earlier = before_reach.later
 )
-SELECT earlier, later FROM reach;
+SELECT earlier, later FROM before_reach;
 
 -- An Erroneous over a revision removes it.
 CREATE VIEW revision_judged_erroneous AS
@@ -95,31 +95,31 @@ WHERE EXISTS (SELECT 1 FROM statement WHERE s = document.o AND p = 'pav:retrieve
 -- other's is the later, whatever their clocks say. Ancestry is walked only from the acts of such pairs.
 CREATE VIEW later_in_ancestry AS
 WITH RECURSIVE
-  live AS MATERIALIZED (SELECT record, revision, act, transmitter FROM candidate_from_live_pull),
-  pair AS MATERIALIZED (
+  live_candidate AS MATERIALIZED (SELECT record, revision, act, transmitter FROM candidate_from_live_pull),
+  candidate_pair AS MATERIALIZED (
     SELECT later.revision AS later, earlier.revision AS earlier, later.act AS later_act, earlier.act AS earlier_act
-    FROM live later
-    JOIN live earlier ON earlier.record = later.record AND earlier.act <> later.act
+    FROM live_candidate later
+    JOIN live_candidate earlier ON earlier.record = later.record AND earlier.act <> later.act
     WHERE later.transmitter IS earlier.transmitter),
-  snapshot AS (
+  act_snapshot AS (
     SELECT made.o AS act, made.s AS snapshot
     FROM statement made
     JOIN statement type ON type.s = made.s AND type.p = 'rdf:type' AND type.o = 'cascade:Snapshot'
     WHERE made.p = 'prov:wasGeneratedBy'),
-  ancestor (start, snapshot) AS (
-    SELECT DISTINCT snapshot.snapshot, parent.o
-    FROM pair JOIN snapshot ON snapshot.act = pair.later_act
-    JOIN statement parent ON parent.s = snapshot.snapshot
+  snapshot_ancestor (start, snapshot) AS (
+    SELECT DISTINCT act_snapshot.snapshot, parent.o
+    FROM candidate_pair JOIN act_snapshot ON act_snapshot.act = candidate_pair.later_act
+    JOIN statement parent ON parent.s = act_snapshot.snapshot
       AND parent.p IN ('cascade:firstParentSnapshot', 'cascade:mergedParentSnapshot')
     UNION
-    SELECT ancestor.start, parent.o
-    FROM ancestor JOIN statement parent ON parent.s = ancestor.snapshot
+    SELECT snapshot_ancestor.start, parent.o
+    FROM snapshot_ancestor JOIN statement parent ON parent.s = snapshot_ancestor.snapshot
       AND parent.p IN ('cascade:firstParentSnapshot', 'cascade:mergedParentSnapshot'))
-SELECT DISTINCT pair.later, pair.earlier
-FROM pair
-JOIN snapshot later ON later.act = pair.later_act
-JOIN snapshot earlier ON earlier.act = pair.earlier_act
-JOIN ancestor ON ancestor.start = later.snapshot AND ancestor.snapshot = earlier.snapshot;
+SELECT DISTINCT candidate_pair.later, candidate_pair.earlier
+FROM candidate_pair
+JOIN act_snapshot later ON later.act = candidate_pair.later_act
+JOIN act_snapshot earlier ON earlier.act = candidate_pair.earlier_act
+JOIN snapshot_ancestor ON snapshot_ancestor.start = later.snapshot AND snapshot_ancestor.snapshot = earlier.snapshot;
 
 -- Step 5. A candidate a later one in ancestry follows is out; of the rest, the latest observed stay, beside every
 -- one whose clock is discounted; then the least IRI, only so that two writers agree.
@@ -139,7 +139,7 @@ WHERE discounted OR latest
 GROUP BY record;
 
 -- A record's current version is its current revision's.
-CREATE VIEW current_version AS
+CREATE VIEW current_worked_out AS
 SELECT now.record, now.revision, version.o AS version
 FROM current_revision now
 JOIN statement version ON version.s = now.revision AND version.p = 'cascade:version';

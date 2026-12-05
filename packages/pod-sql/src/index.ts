@@ -7,9 +7,8 @@ export * from "./terms.js";
 export type SqlRow = Readonly<Record<string, string | number | null>>;
 
 /**
- * A pod's statements in one table, and the rules as views over it. A write adds rows and then works out again the
- * current revision of the records it touched; every other answer is worked out from the statements when it is asked
- * for, so there is nothing else to rebuild.
+ * A pod's statements in one table, and what the rules work out from them in a table for each step. A write adds
+ * rows and then refreshes the steps it feeds; a question reads the tables.
  */
 export class PodSql {
   readonly #insert: Statement;
@@ -84,9 +83,29 @@ export class PodSql {
   }
 
   /**
-   * Works out the current revision of the records given, or of every record, and keeps it: the one answer a write
-   * leaves worked out.
+   * Works out again what the tables keep, in the order of the rules' steps: the current revision of the records
+   * given, or of every record, then each later step whole.
    */
+  refresh(records?: Iterable<string>): void {
+    this.db.transaction(() => {
+      this.refreshCurrent(records);
+      for (const table of this.#steps()) {
+        this.db.exec(`DELETE FROM ${table}`);
+        this.db.exec(`INSERT INTO ${table} SELECT * FROM ${table}_worked_out`);
+      }
+    });
+  }
+
+  /** The tables a refresh fills after `current`, in the order their views were made. */
+  #steps(): string[] {
+    return this.rows(
+      "SELECT name FROM sqlite_schema WHERE type = 'view' AND substr(name, -11) = '_worked_out' ORDER BY rowid",
+    )
+      .map(({ name }) => String(name).slice(0, -"_worked_out".length))
+      .filter((table) => table !== "current");
+  }
+
+  /** Works out the current revision of the records given, or of every record, and keeps it. */
   refreshCurrent(records?: Iterable<string>): void {
     this.db.transaction(() => {
       this.db.exec("DELETE FROM asked");
@@ -104,7 +123,7 @@ export class PodSql {
         "DELETE FROM current WHERE record IN (SELECT record FROM asked)",
       );
       this.db.exec(
-        "INSERT INTO current (record, revision, version) SELECT record, revision, version FROM current_version",
+        "INSERT INTO current (record, revision, version) SELECT record, revision, version FROM current_worked_out",
       );
       this.db.exec("DELETE FROM asked");
     });

@@ -20,7 +20,6 @@ CREATE TABLE statement (
   PRIMARY KEY (s, p, o, o_type, o_lang)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX statement_pos ON statement (p, o, s);
-CREATE INDEX statement_file ON statement (file);
 
 -- A statement a second file also makes: the pod says it once, and the export still writes it in each file.
 CREATE TABLE restated (
@@ -33,9 +32,12 @@ CREATE TABLE restated (
   PRIMARY KEY (file, s, p, o, o_type, o_lang)
 ) STRICT, WITHOUT ROWID;
 
--- The one thing worked out when a write is made and kept: each record's current revision and version
--- (20-current-revision.sql). Everything else is worked out when it is asked for. `asked` holds the records a
--- refresh is working out, and is empty between refreshes.
+-- What is worked out from the statements is kept in tables, one for each step of the rules, each beside a view named
+-- `<table>_worked_out` that gives its rows from the statements and the steps before it. A refresh fills them in the
+-- order the views are made. A question reads the tables and never the views, so no question nests the rules.
+--
+-- The first step is each record's current revision and version (20-current-revision.sql). `asked` holds the records
+-- a refresh is working that step out for, and is empty between refreshes.
 CREATE TABLE current (
   record TEXT PRIMARY KEY,
   revision TEXT NOT NULL,
