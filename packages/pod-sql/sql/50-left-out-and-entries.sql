@@ -22,6 +22,26 @@ INSERT INTO left_out_status VALUES
 
 -- A record is about the subject when its current version names a patient profile a counting About ties to them and
 -- no counting NotAbout over it for them outranks, or names the subject directly.
+-- A patient profile and each subject a counting About ties it to that no counting NotAbout for them outranks.
+CREATE TABLE profile_subject (
+  profile TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  PRIMARY KEY (profile, subject)
+) STRICT, WITHOUT ROWID;
+
+CREATE VIEW profile_subject_worked_out AS
+SELECT DISTINCT member_of.member AS profile, subject.o AS subject
+FROM counting_verdict about
+JOIN member_of ON member_of.judgment = about.judgment
+JOIN statement subject ON subject.s = about.judgment AND subject.p = 'cascade:subject'
+WHERE about.verdict = 'cascade:About'
+  AND NOT EXISTS (
+    SELECT 1
+    FROM member_of denied
+    JOIN counting_verdict denial ON denial.judgment = denied.judgment AND denial.verdict = 'cascade:NotAbout'
+    JOIN statement whom ON whom.s = denial.judgment AND whom.p = 'cascade:subject' AND whom.o = subject.o
+    WHERE denied.member = member_of.member);
+
 CREATE TABLE record_subject (
   record TEXT NOT NULL,
   subject TEXT NOT NULL,
@@ -29,18 +49,10 @@ CREATE TABLE record_subject (
 ) STRICT, WITHOUT ROWID;
 
 CREATE VIEW record_subject_worked_out AS
-SELECT now.record, subject.o AS subject
+SELECT now.record, profile_subject.subject
 FROM current now
 JOIN statement patient ON patient.s = now.version AND patient.p = 'cascade:patient'
-JOIN member_of ON member_of.member = patient.o
-JOIN counting_verdict about ON about.judgment = member_of.judgment AND about.verdict = 'cascade:About'
-JOIN statement subject ON subject.s = about.judgment AND subject.p = 'cascade:subject'
-WHERE NOT EXISTS (
-  SELECT 1
-  FROM member_of denied
-  JOIN counting_verdict denial ON denial.judgment = denied.judgment AND denial.verdict = 'cascade:NotAbout'
-  JOIN statement whom ON whom.s = denial.judgment AND whom.p = 'cascade:subject' AND whom.o = subject.o
-  WHERE denied.member = patient.o)
+JOIN profile_subject ON profile_subject.profile = patient.o
 UNION
 SELECT now.record, patient.o
 FROM current now
@@ -133,9 +145,13 @@ LEFT JOIN statement patient ON patient.s = now.version AND patient.p = 'cascade:
 WHERE record.record NOT IN (SELECT record FROM record_subject)
   AND (patient.o IS NULL OR patient.o NOT IN (SELECT profile FROM profile_denied));
 
--- A record no reason leaves out.
-CREATE VIEW record_not_left_out AS
-SELECT record, kind FROM record WHERE record NOT IN (SELECT record FROM left_out);
+-- Everything a chain of currently-same pairs joins, each thing with the least of them. It is the one step worked
+-- out in code (src/index.ts), as today's runtime works its entries out in code: following every chain in SQL holds
+-- every pair of a group at once, 295,000 rows for one group of 543 lab results.
+CREATE TABLE same_group (
+  thing TEXT PRIMARY KEY,
+  least TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
 
 -- Records of one kind, not left out, that are currently the same, directly or through each other, make one entry.
 -- An entry is named here by its least member.
@@ -147,12 +163,8 @@ CREATE TABLE in_entry (
 CREATE INDEX in_entry_entry ON in_entry (entry);
 
 CREATE VIEW in_entry_worked_out AS
-WITH RECURSIVE entry_reach (record, other) AS (
-  SELECT record, record FROM record_not_left_out
-  UNION
-  SELECT entry_reach.record, same.b FROM entry_reach JOIN currently_same same ON same.a = entry_reach.other)
-SELECT member.record, MIN(other.record) AS entry
-FROM record_not_left_out member
-JOIN entry_reach ON entry_reach.record = member.record
-JOIN record_not_left_out other ON other.record = entry_reach.other AND other.kind = member.kind
-GROUP BY member.record, member.kind;
+SELECT record.record,
+       MIN(record.record) OVER (PARTITION BY COALESCE(same_group.least, record.record), record.kind) AS entry
+FROM record
+LEFT JOIN same_group ON same_group.thing = record.record
+WHERE NOT EXISTS (SELECT 1 FROM left_out WHERE left_out.record = record.record);

@@ -1,7 +1,25 @@
 import type { Database, Statement, Triple } from "@cascade-runtime/runtime";
-import { kept, writtenTerm } from "./terms.js";
+import { kept, short, writtenTerm } from "./terms.js";
 
+export * from "./filing.js";
 export * from "./terms.js";
+
+/** What a file added: the records it states a revision of, and each subject it said something new of. */
+export interface Added {
+  readonly records: string[];
+  readonly fresh: ReadonlySet<string>;
+}
+
+/** The verdicts a step after the lens reads: a judgment with one of these refreshes every step. */
+const STEP_VERDICTS: ReadonlySet<string> = new Set([
+  "cascade:Same",
+  "cascade:Different",
+  "cascade:Erroneous",
+  "cascade:About",
+  "cascade:NotAbout",
+  "cascade:Before",
+  "cascade:ClockDiscounted",
+]);
 
 /** One row of an answer: each column's text, or null. */
 export type SqlRow = Readonly<Record<string, string | number | null>>;
@@ -45,15 +63,15 @@ export class PodSql {
   }
 
   /**
-   * Adds what one file states, and gives the records it states a revision of. A statement another file already made
-   * is noted as made again, and adds nothing.
+   * Adds what one file states, and gives the records it states a revision of and the subjects it said something new
+   * of. A statement another file already made is noted as made again, and adds nothing.
    */
-  add(path: string, triples: Iterable<Triple>): string[] {
+  add(path: string, triples: Iterable<Triple>): Added {
     const file = this.#file(path);
     const records: string[] = [];
+    const fresh = new Set<string>();
     for (const triple of triples) {
       const row = kept(triple, `f${file}.`);
-      if (row.p === "cascade:revisionOf") records.push(row.o);
       const made = this.#insert.run(
         row.s,
         row.p,
@@ -78,8 +96,70 @@ export class PodSql {
           row.o_lang,
           file,
         );
+      else {
+        fresh.add(row.s);
+        if (row.p === "cascade:revisionOf") records.push(row.o);
+      }
     }
-    return records;
+    return { records, fresh };
+  }
+
+  /**
+   * Adds what one file states and refreshes the steps it feeds, in one transaction. A note feeds none. A judgment
+   * whose verdict no step but the lens reads, as Taking is, feeds the lens alone. Anything else refreshes every step:
+   * for the records it states a revision of when it states nothing else the steps read, else for every record. The
+   * rule errs towards refreshing: a file it does not know to be a note or such a judgment refreshes everything.
+   */
+  written(path: string, triples: readonly Triple[]): void {
+    this.db.transaction(() => {
+      const { records, fresh } = this.add(path, triples);
+      const types = new Map<string, Set<string>>();
+      const verdicts = new Map<string, string>();
+      const undoes = new Set<string>();
+      for (const [s, p, o] of triples) {
+        if (s.termType === "BlankNode") continue;
+        const subject = short(s.value);
+        const predicate = short(p.value);
+        if (predicate === "rdf:type") {
+          const held = types.get(subject) ?? new Set();
+          types.set(subject, held.add(short(o.value)));
+        } else if (predicate === "cascade:verdict")
+          verdicts.set(subject, short(o.value));
+        else if (
+          predicate === "prov:invalidated" ||
+          predicate === "dct:replaces"
+        )
+          undoes.add(subject);
+      }
+      let lens = false;
+      let every = false;
+      // Whether what is new can change a record's current revision other than by being a revision of it.
+      let ladder = false;
+      for (const subject of fresh) {
+        if (subject.startsWith("_:")) continue;
+        const verdict = verdicts.get(subject);
+        const typed = types.get(subject);
+        if (typed?.has("oa:Annotation") && verdict === undefined) continue;
+        if (
+          typed?.has("cascade:Judgment") &&
+          verdict !== undefined &&
+          !STEP_VERDICTS.has(verdict) &&
+          !undoes.has(subject)
+        ) {
+          lens = true;
+          continue;
+        }
+        every = true;
+        if (
+          verdict !== undefined ||
+          undoes.has(subject) ||
+          typed?.has("prov:Person")
+        )
+          ladder = true;
+      }
+      if (every) this.refresh(ladder ? undefined : records);
+      else if (lens) this.#fill("counts");
+    });
   }
 
   /**
@@ -90,10 +170,48 @@ export class PodSql {
     this.db.transaction(() => {
       this.refreshCurrent(records);
       for (const table of this.#steps()) {
-        this.db.exec(`DELETE FROM ${table}`);
-        this.db.exec(`INSERT INTO ${table} SELECT * FROM ${table}_worked_out`);
+        if (table === "in_entry") this.#groupTheSame();
+        this.#fill(table);
       }
     });
+  }
+
+  #fill(table: string): void {
+    this.db.exec(`DELETE FROM ${table}`);
+    this.db.exec(`INSERT INTO ${table} SELECT * FROM ${table}_worked_out`);
+  }
+
+  /** Fills `same_group`: each thing a currently-same pair names, with the least thing a chain of such pairs joins it to. */
+  #groupTheSame(): void {
+    const least = new Map<string, string>();
+    const found = (thing: string): string => {
+      let root = thing;
+      for (
+        let next = least.get(root);
+        next !== undefined && next !== root;
+        next = least.get(root)
+      )
+        root = next;
+      for (let each = thing; each !== root;) {
+        const next = least.get(each) ?? root;
+        least.set(each, root);
+        each = next;
+      }
+      return root;
+    };
+    for (const { a, b } of this.rows("SELECT a, b FROM currently_same")) {
+      const one = found(String(a));
+      const other = found(String(b));
+      least.set(one, one);
+      least.set(other, other);
+      if (one < other) least.set(other, one);
+      else if (other < one) least.set(one, other);
+    }
+    this.db.exec("DELETE FROM same_group");
+    const insert = this.#statement(
+      "INSERT INTO same_group (thing, least) VALUES (?, ?)",
+    );
+    for (const thing of least.keys()) insert.run(thing, found(thing));
   }
 
   /** The tables a refresh fills after `current`, in the order their views were made. */

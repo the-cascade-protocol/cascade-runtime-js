@@ -21,7 +21,5 @@ for (let run = 0; run < 3; run++) {
   rows = store.rows(sql, ...given).length;
   times.push(performance.now() - started);
 }
-console.log(
-  `${rows} rows; ms: ${times.map((ms) => ms.toFixed(1)).join(", ")}`,
-);
+console.log(`${rows} rows; ms: ${times.map((ms) => ms.toFixed(1)).join(", ")}`);
 store.db.close();

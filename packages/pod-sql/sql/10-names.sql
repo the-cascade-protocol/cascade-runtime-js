@@ -51,7 +51,14 @@ INSERT INTO record_kind VALUES
   ('cascade:MedicationDispense', 'Medication dispense', 0, 'cascade:drugName', 'cascade:dispenseHandedOverTime', 'cascade:dispensePreparedTime');
 
 -- A record: a thing of one of those types that the pod holds a revision or a version of.
-CREATE VIEW record AS
+CREATE TABLE record (
+  record TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  status_only_from_documents INTEGER NOT NULL,
+  PRIMARY KEY (record, kind)
+) STRICT, WITHOUT ROWID;
+
+CREATE VIEW record_worked_out AS
 SELECT type.s AS record, record_kind.kind, record_kind.status_only_from_documents
 FROM record_kind
 JOIN statement type ON type.p = 'rdf:type' AND type.o = record_kind.type

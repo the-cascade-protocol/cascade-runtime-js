@@ -80,7 +80,9 @@ export interface Compared {
   readonly actual: string;
 }
 
-const COMPARED = fileURLToPath(new URL("../../test/compared/", import.meta.url));
+const COMPARED = fileURLToPath(
+  new URL("../../test/compared/", import.meta.url),
+);
 
 /**
  * The facts compared, read from each file of test/compared: a block is `-- name: …`, `-- expected` and its

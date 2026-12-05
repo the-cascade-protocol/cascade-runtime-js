@@ -78,7 +78,11 @@ export function kept([s, p, o]: Triple, file: string): Kept {
 }
 
 /** A row's term as N-Triples writes it, a blank node under a label of letters and digits. */
-export function writtenTerm(value: string, type?: string, lang?: string): string {
+export function writtenTerm(
+  value: string,
+  type?: string,
+  lang?: string,
+): string {
   if (type === undefined || type === "") {
     if (!value.startsWith("_:")) return `<${long(value)}>`;
     let label = "";
