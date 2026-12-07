@@ -12,6 +12,8 @@
 -- Beside a column, the comment says what it holds:
 --   `<property>`                  the thing the subject names by it, an IRI or a blank node;
 --   `<property>, <datatype>`      the literal of that datatype, as written;
+--   `<property> (a <table>)`      the same as the first, and that the thing it names has its row in that table,
+--                                 which the diagram draws and nothing enforces: a file may name what no file states;
 --   `the instant of <column>`     that column's time in UTC, written so that text order is time order;
 --   `the class it is a row for`   which of the table's classes the subject is.
 -- The last two are worked out when a row is written and are not written back out.
@@ -65,27 +67,27 @@ CREATE TABLE record (
 -- rows: a cascade:Revision
 CREATE TABLE revision (
   iri                TEXT PRIMARY KEY,
-  record             TEXT,            -- cascade:revisionOf
-  version            TEXT,            -- cascade:version
+  record             TEXT,            -- cascade:revisionOf (a record)
+  version            TEXT,            -- cascade:version (a version)
   observed_as_of     TEXT,            -- cascade:observedAsOf, xsd:dateTime
   observed_utc       TEXT,            -- the instant of observed_as_of
   generated_at       TEXT,            -- prov:generatedAtTime, xsd:dateTime
   source_changed     TEXT,            -- pav:lastUpdateOn, xsd:dateTime
   source_changed_utc TEXT,            -- the instant of source_changed
   source             TEXT,            -- oa:hasSource
-  selector           TEXT,            -- oa:hasSelector
+  selector           TEXT,            -- oa:hasSelector (a selector)
   file               INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX revision_record ON revision (record);
 
--- rows: each prov:wasDerivedFrom of a revision
+-- rows: each prov:wasDerivedFrom of a revision (a document)
 CREATE TABLE revision_document (
   revision TEXT NOT NULL REFERENCES revision,
   document TEXT NOT NULL,
   PRIMARY KEY (revision, document)
 ) STRICT, WITHOUT ROWID;
 
--- rows: each prov:wasGeneratedBy of a revision
+-- rows: each prov:wasGeneratedBy of a revision (an activity)
 CREATE TABLE revision_activity (
   revision TEXT NOT NULL REFERENCES revision,
   activity TEXT NOT NULL,
@@ -94,7 +96,7 @@ CREATE TABLE revision_activity (
 CREATE INDEX revision_activity_activity ON revision_activity (activity);
 
 -- The heads of its record a revision saw when it was written.
--- rows: each prov:wasRevisionOf of a revision
+-- rows: each prov:wasRevisionOf of a revision (a revision)
 CREATE TABLE revision_follows (
   revision TEXT NOT NULL REFERENCES revision,
   earlier  TEXT NOT NULL,
@@ -115,11 +117,11 @@ CREATE TABLE selector (
 CREATE TABLE judgment (
   iri                     TEXT PRIMARY KEY,
   verdict                 TEXT,       -- cascade:verdict
-  attributed_to           TEXT,       -- prov:wasAttributedTo
+  attributed_to           TEXT,       -- prov:wasAttributedTo (an agent)
   generated_at            TEXT,       -- prov:generatedAtTime, xsd:dateTime
   generated_utc           TEXT,       -- the instant of generated_at
-  activity                TEXT,       -- prov:wasGeneratedBy
-  replaces                TEXT,       -- dct:replaces
+  activity                TEXT,       -- prov:wasGeneratedBy (an activity)
+  replaces                TEXT,       -- dct:replaces (a judgment)
   earlier_member          TEXT,       -- cascade:earlierMember
   from_member             TEXT,       -- cascade:fromMember
   subject                 TEXT,       -- cascade:subject
@@ -140,7 +142,7 @@ CREATE TABLE judgment_member (
 CREATE INDEX judgment_member_member ON judgment_member (member);
 
 -- The documents a judgment's maker was shown its members from.
--- rows: each prov:wasDerivedFrom of a judgment
+-- rows: each prov:wasDerivedFrom of a judgment (a document)
 CREATE TABLE judgment_document (
   judgment TEXT NOT NULL REFERENCES judgment,
   document TEXT NOT NULL,
@@ -151,7 +153,7 @@ CREATE TABLE judgment_document (
 -- rows: a cascade:MatcherJudgmentAssertion
 CREATE TABLE assertion (
   iri               TEXT PRIMARY KEY,
-  judgment          TEXT,             -- cascade:assertedJudgment
+  judgment          TEXT,             -- cascade:assertedJudgment (a judgment)
   rule_list_version TEXT,             -- cascade:assertedUnderRuleListVersion
   file              INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
@@ -162,9 +164,9 @@ CREATE INDEX assertion_judgment ON assertion (judgment);
 CREATE TABLE snapshot (
   iri           TEXT PRIMARY KEY,
   set_hash      TEXT,                 -- cascade:setHash, xsd:string
-  activity      TEXT,                 -- prov:wasGeneratedBy
-  first_parent  TEXT,                 -- cascade:firstParentSnapshot
-  merged_parent TEXT,                 -- cascade:mergedParentSnapshot
+  activity      TEXT,                 -- prov:wasGeneratedBy (an activity)
+  first_parent  TEXT,                 -- cascade:firstParentSnapshot (a snapshot)
+  merged_parent TEXT,                 -- cascade:mergedParentSnapshot (a snapshot)
   file          INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX snapshot_activity ON snapshot (activity);
@@ -186,14 +188,14 @@ CREATE TABLE activity (
   file        INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 
--- rows: each prov:qualifiedAssociation of an activity
+-- rows: each prov:qualifiedAssociation of an activity (an association)
 CREATE TABLE activity_association (
   activity    TEXT NOT NULL REFERENCES activity,
   association TEXT NOT NULL,
   PRIMARY KEY (activity, association)
 ) STRICT, WITHOUT ROWID;
 
--- rows: each prov:wasAssociatedWith of an activity
+-- rows: each prov:wasAssociatedWith of an activity (an agent)
 CREATE TABLE activity_agent (
   activity TEXT NOT NULL REFERENCES activity,
   agent    TEXT NOT NULL,
@@ -207,7 +209,7 @@ CREATE TABLE activity_used (
   PRIMARY KEY (activity, used)
 ) STRICT, WITHOUT ROWID;
 
--- rows: each prov:wasInformedBy of an activity
+-- rows: each prov:wasInformedBy of an activity (an activity)
 CREATE TABLE activity_informed_by (
   activity TEXT NOT NULL REFERENCES activity,
   earlier  TEXT NOT NULL,
@@ -226,7 +228,7 @@ CREATE TABLE invalidation (
 -- rows: with prov:agent, prov:hadPlan
 CREATE TABLE association (
   iri   TEXT PRIMARY KEY,
-  agent TEXT,                         -- prov:agent
+  agent TEXT,                         -- prov:agent (an agent)
   plan  TEXT,                         -- prov:hadPlan
   basis TEXT,                         -- cascade:basis
   file  INTEGER NOT NULL REFERENCES file
@@ -256,11 +258,11 @@ CREATE TABLE document (
   retrieved_utc   TEXT,               -- the instant of retrieved_on
   retrieved_from  TEXT,               -- pav:retrievedFrom
   answered_as_of  TEXT,               -- cascade:answeredAsOf, xsd:dateTime
-  activity        TEXT,               -- prov:wasGeneratedBy
+  activity        TEXT,               -- prov:wasGeneratedBy (an activity)
   file            INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 
--- rows: each prov:wasAttributedTo of a document
+-- rows: each prov:wasAttributedTo of a document (an agent)
 CREATE TABLE document_attributed_to (
   document TEXT NOT NULL REFERENCES document,
   agent    TEXT NOT NULL,
@@ -272,7 +274,7 @@ CREATE TABLE document_attributed_to (
 -- rows: with prov:specializationOf
 CREATE TABLE version (
   iri    TEXT PRIMARY KEY,
-  record TEXT,                        -- prov:specializationOf
+  record TEXT,                        -- prov:specializationOf (a record)
   file   INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX version_record ON version (record);

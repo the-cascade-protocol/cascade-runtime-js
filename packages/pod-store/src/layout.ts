@@ -7,6 +7,8 @@ export type Column =
       /** The datatype of the literal it holds; none when it holds an IRI or a blank node. */
       readonly datatype?: string;
       readonly integer: boolean;
+      /** The table whose rows it names, where the layout says. */
+      readonly names?: string;
     }
   | { readonly name: string; readonly holds: "instant"; readonly of: string }
   | { readonly name: string; readonly holds: "class" };
@@ -19,6 +21,8 @@ export interface Repeating {
   readonly integer: boolean;
   readonly subject: string;
   readonly object: string;
+  /** The table whose rows its values name, where the layout says. */
+  readonly names?: string;
 }
 
 /** A table with a row for each subject of some classes, or that states some properties. */
@@ -82,10 +86,10 @@ export function layoutOf(sql: string): Table[] {
       .map(([, column = "", type = "", says]) => ({ column, type, says }));
 
     const each = new RegExp(
-      `^each (${TERM}) of an? (\\w+)(?:, (${TERM}))?$`,
+      `^each (${TERM}) of an? (\\w+)(?:, (${TERM}))?(?: \\(an? (\\w+)\\))?$`,
     ).exec(rows);
     if (each !== null) {
-      const [, property = "", parent = "", datatype] = each;
+      const [, property = "", parent = "", datatype, names] = each;
       const owner = tables.get(parent);
       if (owner === undefined)
         throw refused(name, `${parent} is no table above it`);
@@ -96,6 +100,7 @@ export function layoutOf(sql: string): Table[] {
         name,
         property,
         ...(datatype === undefined ? {} : { datatype }),
+        ...(names === undefined ? {} : { names }),
         integer: object.type === "INTEGER",
         subject: subject.column,
         object: object.column,
@@ -121,7 +126,9 @@ export function layoutOf(sql: string): Table[] {
       if (column === "iri" || column === "file") continue;
       if (says === undefined) throw refused(name, `${column} says nothing`);
       const instant = /^the instant of (\w+)$/.exec(says);
-      const value = new RegExp(`^(${TERM})(?:, (${TERM}))?$`).exec(says);
+      const value = new RegExp(
+        `^(${TERM})(?:, (${TERM}))?(?: \\(an? (\\w+)\\))?$`,
+      ).exec(says);
       if (says === "the class it is a row for")
         table.columns.push({ name: column, holds: "class" });
       else if (instant !== null)
@@ -136,6 +143,7 @@ export function layoutOf(sql: string): Table[] {
           holds: "value",
           property: value[1] ?? "",
           ...(value[2] === undefined ? {} : { datatype: value[2] }),
+          ...(value[3] === undefined ? {} : { names: value[3] }),
           integer: type === "INTEGER",
         });
       else throw refused(name, `${column}: "${says}"`);
@@ -150,5 +158,13 @@ export function layoutOf(sql: string): Table[] {
         throw refused(name, `${column.name} is the instant of no column`);
     tables.set(name, table);
   }
+  for (const { name, columns, repeating } of tables.values())
+    for (const each of [...columns, ...repeating])
+      if (
+        "names" in each &&
+        each.names !== undefined &&
+        !tables.has(each.names)
+      )
+        throw refused(name, `${each.name} names ${each.names}, no table`);
   return [...tables.values()];
 }
