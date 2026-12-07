@@ -4,19 +4,38 @@ import { newPodStore } from "../src/node.js";
 import { differences } from "./came-back.js";
 import { fixtureFiles, fixtureNames, parsed, vocabulary } from "./fixtures.js";
 
-test("every fixture of the vocabulary comes back out as the statements its files made", async () => {
+/** Every fixture loaded once: how what came back out differs from its files, and what its files should not say. */
+async function fixturesLoaded(): Promise<{
+  count: number;
+  differing: string[];
+  mismatched: string[];
+}> {
   const names = await fixtureNames(vocabulary.files);
-  assert.ok(names.length > 200, `only ${names.length} fixtures were found`);
-  const found: string[] = [];
+  const differing: string[] = [];
+  const mismatched: string[] = [];
   for (const name of names) {
     const files = await fixtureFiles(vocabulary.files, name);
     const store = newPodStore();
     for (const [path, triples] of files) store.load(path, triples);
     for (const each of await differences(store, files))
-      found.push(`${name}/${each}`);
+      differing.push(`${name}/${each}`);
+    for (const row of store.db
+      .prepare("SELECT revision FROM revision_of_another_record")
+      .all())
+      mismatched.push(`${name}: ${String(row["revision"])}`);
     store.db.close();
   }
-  assert.deepEqual(found, []);
+  return { count: names.length, differing, mismatched };
+}
+const loaded = await fixturesLoaded();
+
+test("every fixture of the vocabulary comes back out as the statements its files made", () => {
+  assert.ok(loaded.count > 200, `only ${loaded.count} fixtures were found`);
+  assert.deepEqual(loaded.differing, []);
+});
+
+test("no fixture of the vocabulary holds a revision of another record than its version's", () => {
+  assert.deepEqual(loaded.mismatched, []);
 });
 
 test("what no fixture holds comes back out: a literal with a language, literals that differ only by datatype, a statement two files make, and a blank node two files label alike", async () => {

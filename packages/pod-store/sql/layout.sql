@@ -297,3 +297,13 @@ CREATE TABLE version (
   file   INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX version_record ON version (record);
+
+-- What the files should never say, as views that list where they do. The database refuses none of it: a file in the
+-- pod is loaded whatever it says, since files arrive in any order and the folder is the record. A view here is how
+-- what should not be there is found.
+
+-- A revision whose record is not the record its version is a version of.
+CREATE VIEW revision_of_another_record AS
+SELECT revision.iri AS revision, revision.record, version.record AS version_record
+FROM revision JOIN version ON version.iri = revision.version
+WHERE revision.record <> version.record;

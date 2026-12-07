@@ -16,6 +16,9 @@ subject's row came from, with a value of the form the column holds. Anything els
 tables can be wrong about where a statement belongs and still lose nothing, and what is left in `other` is the list of
 what the layout does not yet cover.
 
+The database refuses nothing a file says, since files arrive in any order and the folder is the record. What the
+files should never say is found by a view that lists it: `revision_of_another_record` is the first.
+
 ## What is here and what is not
 
 Here: the tables every pod has (records, revisions, versions, judgments, assertions, snapshots, activities,

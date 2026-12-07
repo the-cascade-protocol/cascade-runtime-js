@@ -92,6 +92,17 @@ const CASES: readonly {
       { iri: "urn:x:v", kind: "cascade:Vaccination", word: "Immunization" },
     ],
   },
+  {
+    name: "a revision of another record than its version's is loaded as it is, and listed",
+    files: {
+      "a.ttl": `:r a cascade:Revision ; cascade:revisionOf :one ; cascade:version :v . :v prov:specializationOf :two .
+                :fine a cascade:Revision ; cascade:revisionOf :two ; cascade:version :v .`,
+    },
+    sql: "SELECT revision, record, version_record FROM revision_of_another_record",
+    rows: [
+      { revision: "urn:x:r", record: "urn:x:one", version_record: "urn:x:two" },
+    ],
+  },
 ];
 
 test("where a statement is kept", async (t) => {
