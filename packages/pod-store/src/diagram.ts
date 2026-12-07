@@ -3,13 +3,21 @@ import type { Table } from "./layout.js";
 /**
  * The layout as a Mermaid entity-relationship diagram: each table with its columns and the property each holds, a
  * line from a table to each table of a property of its that repeats, and a line from a column to the table whose
- * rows it names. Every table's `iri` and `file` are left out, as are `file`, `is_a` and `other`, which every table
- * would have a line to.
+ * rows it names, and from a table to the table that lists its classes. Every table's `file` is left out, as are
+ * `file`, `is_a` and `other`, which every table would have a line to.
  */
 export function diagramOf(layout: readonly Table[]): string {
   const lines = ["erDiagram"];
   const said = (words: string): string => `"${words.replaceAll('"', "'")}"`;
-  for (const { name, columns, repeating } of layout) {
+  for (const { name, classesIn, columns, repeating } of layout) {
+    if (classesIn !== undefined)
+      lines.push(
+        `  ${classesIn.name} {`,
+        ...classesIn.columns.map(
+          (column, at) => `    TEXT ${column}${at === 0 ? " PK" : ""}`,
+        ),
+        "  }",
+      );
     lines.push(`  ${name} {`, "    TEXT iri PK");
     for (const column of columns)
       lines.push(
@@ -26,7 +34,10 @@ export function diagramOf(layout: readonly Table[]): string {
         "  }",
       );
   }
-  for (const { name, columns, repeating } of layout) {
+  for (const { name, classesIn, columns, repeating } of layout) {
+    const kind = columns.find((column) => column.holds === "class");
+    if (classesIn !== undefined && kind !== undefined)
+      lines.push(`  ${name} }o--|| ${classesIn.name} : ${kind.name}`);
     for (const each of repeating) {
       lines.push(`  ${name} ||--o{ ${each.name} : ${said(each.property)}`);
       if (each.names !== undefined)

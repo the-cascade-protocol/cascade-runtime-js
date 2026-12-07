@@ -97,7 +97,20 @@ export class PodStore {
   /** A new store: the layout's SQL run in an empty database. */
   static made(db: Database, layoutSql: string): PodStore {
     db.exec(layoutSql);
-    return new PodStore(db, layoutOf(layoutSql));
+    return new PodStore(
+      db,
+      layoutOf(layoutSql).map((table) =>
+        table.classesIn === undefined
+          ? table
+          : {
+              ...table,
+              classes: db
+                .prepare(`SELECT class FROM ${table.classesIn.name}`)
+                .all()
+                .map((row) => String(row["class"])),
+            },
+      ),
+    );
   }
 
   /** Puts the statements of the file at `path` in. A path is loaded once: a second file at it is refused. */

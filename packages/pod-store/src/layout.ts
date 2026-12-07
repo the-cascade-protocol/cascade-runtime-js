@@ -29,6 +29,11 @@ export interface Repeating {
 export interface Table {
   readonly name: string;
   readonly classes: readonly string[];
+  /** The table that lists its classes, and that table's columns, where the layout names one in place of a list. */
+  readonly classesIn?: {
+    readonly name: string;
+    readonly columns: readonly string[];
+  };
   readonly stating: readonly string[];
   readonly columns: readonly Column[];
   readonly repeating: readonly Repeating[];
@@ -75,6 +80,7 @@ export function layoutOf(sql: string): Table[] {
     string,
     { -readonly [K in keyof Table]: Table[K] } & { repeating: Repeating[] }
   >();
+  const own = new Map<string, string[]>();
   for (const [, comment = "", name = "", body = ""] of sql.matchAll(TABLE)) {
     if (FIXED.has(name)) continue;
     const rows = rowsOf(comment);
@@ -84,6 +90,14 @@ export function layoutOf(sql: string): Table[] {
       .map((line) => COLUMN.exec(line))
       .filter((found) => found !== null)
       .map(([, column = "", type = "", says]) => ({ column, type, says }));
+
+    if (rows === "the layout's own") {
+      own.set(
+        name,
+        columns.map(({ column }) => column),
+      );
+      continue;
+    }
 
     const each = new RegExp(
       `^each (${TERM}) of an? (\\w+)(?:, (${TERM}))?(?: \\(an? (\\w+)\\))?$`,
@@ -108,14 +122,29 @@ export function layoutOf(sql: string): Table[] {
       continue;
     }
 
-    const table = {
+    const table: {
+      -readonly [K in keyof Table]: Table[K];
+    } & {
+      classes: string[];
+      stating: string[];
+      columns: Column[];
+      repeating: Repeating[];
+    } = {
       name,
-      classes: [] as string[],
-      stating: [] as string[],
-      columns: [] as Column[],
-      repeating: [] as Repeating[],
+      classes: [],
+      stating: [],
+      columns: [],
+      repeating: [],
     };
     for (const part of rows.split(";").map((each) => each.trim())) {
+      const [, listed] = /^a class of (\w+)$/.exec(part) ?? [];
+      if (listed !== undefined) {
+        const columns = own.get(listed);
+        if (columns === undefined || columns[0] !== "class")
+          throw refused(name, `${listed} lists no classes above it`);
+        table.classesIn = { name: listed, columns };
+        continue;
+      }
       const [, kind, list = ""] = /^(an?|with) (.*)$/.exec(part) ?? [];
       if (kind === undefined) throw refused(name, `rows: "${part}"`);
       (kind === "with" ? table.stating : table.classes).push(

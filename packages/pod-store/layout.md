@@ -10,6 +10,10 @@ file its row came from. Three tables are left out because every table would have
 
 ```mermaid
 erDiagram
+  record_kind {
+    TEXT class PK
+    TEXT word
+  }
   record {
     TEXT iri PK
     TEXT kind "the class it is a row for"
@@ -142,6 +146,7 @@ erDiagram
     TEXT iri PK
     TEXT record "prov:specializationOf"
   }
+  record }o--|| record_kind : kind
   revision ||--o{ revision_document : "prov:wasDerivedFrom"
   revision_document }o--o| document : document
   revision ||--o{ revision_activity : "prov:wasGeneratedBy"

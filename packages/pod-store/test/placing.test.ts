@@ -87,8 +87,10 @@ const CASES: readonly {
     files: {
       "a.ttl": `:record a cascade:Vaccination . :v prov:specializationOf :record .`,
     },
-    sql: "SELECT version.iri, record.kind FROM version JOIN record ON record.iri = version.record",
-    rows: [{ iri: "urn:x:v", kind: "cascade:Vaccination" }],
+    sql: "SELECT version.iri, record.kind, word FROM version JOIN record ON record.iri = version.record JOIN record_kind ON class = kind",
+    rows: [
+      { iri: "urn:x:v", kind: "cascade:Vaccination", word: "Immunization" },
+    ],
   },
 ];
 

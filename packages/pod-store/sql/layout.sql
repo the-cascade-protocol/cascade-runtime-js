@@ -5,6 +5,8 @@
 --
 -- Above a table, `rows:` says which subjects get a row in it:
 --   `a <class>, …`                a subject of one of these classes;
+--   `a class of <table>`          a subject of one of the classes that table lists;
+--   `the layout's own`            no subject: the table's rows are written in this file;
 --   `with <property>, …`          a subject that states one of these properties;
 --   `each <property> of a <table>` one row for each value a row of that table states (a property that repeats).
 -- A subject gets its row in the first table, in the order of this file, whose `rows:` it meets.
@@ -50,14 +52,31 @@ CREATE TABLE other (
   PRIMARY KEY (file, subject, predicate, object, datatype, lang)
 ) STRICT, WITHOUT ROWID;
 
+-- The kinds of record, and the word a list shows for each.
+-- rows: the layout's own
+CREATE TABLE record_kind (
+  class TEXT PRIMARY KEY,
+  word  TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+INSERT INTO record_kind (class, word) VALUES
+  ('cascade:AllergyOrIntolerance',           'Allergy'),
+  ('cascade:ProblemOrDiagnosis',             'Condition'),
+  ('cascade:Vaccination',                    'Immunization'),
+  ('cascade:MedicalProcedure',               'Procedure'),
+  ('cascade:PrescribedOrReportedMedication', 'Medication'),
+  ('cascade:LaboratoryTestResult',           'Lab result'),
+  ('cascade:Observation',                    'Observation'),
+  ('cascade:GeneticVariantFinding',          'Variant'),
+  ('cascade:VariantInterpretation',          'Variant interpretation'),
+  ('cascade:DiagnosticReport',               'Report'),
+  ('cascade:ClinicalNoteOrDocument',         'Note or document'),
+  ('cascade:MedicationDispense',             'Medication dispense');
+
 -- One thing one source said, under the name it keeps across everything that source says of it.
--- rows: a cascade:AllergyOrIntolerance, cascade:ProblemOrDiagnosis, cascade:Vaccination, cascade:MedicalProcedure,
---       cascade:PrescribedOrReportedMedication, cascade:LaboratoryTestResult, cascade:Observation,
---       cascade:GeneticVariantFinding, cascade:VariantInterpretation, cascade:DiagnosticReport,
---       cascade:ClinicalNoteOrDocument, cascade:MedicationDispense
+-- rows: a class of record_kind
 CREATE TABLE record (
   iri              TEXT PRIMARY KEY,
-  kind             TEXT NOT NULL,     -- the class it is a row for
+  kind             TEXT NOT NULL REFERENCES record_kind,  -- the class it is a row for
   source_record_id TEXT,              -- cascade:sourceRecordId, xsd:string
   source_url       TEXT,              -- cascade:sourceUrl
   file             INTEGER NOT NULL REFERENCES file
