@@ -1,0 +1,15 @@
+{
+  "name": "@cascade-runtime/pod-store",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A pod's files as rows of tables that follow the ontology, and the same statements written back out.",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./dist/src/index.js",
+    "./node": "./dist/src/node.js"
+  },
+  "dependencies": {
+    "@cascade-runtime/runtime": "0.0.0"
+  }
+}

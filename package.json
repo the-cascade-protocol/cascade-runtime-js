@@ -16,7 +16,8 @@
     "packages/graphdb",
     "packages/cascade-runtime",
     "packages/mcp",
-    "packages/evals"
+    "packages/evals",
+    "packages/pod-store"
   ],
   "scripts": {
     "build": "tsc -b",
