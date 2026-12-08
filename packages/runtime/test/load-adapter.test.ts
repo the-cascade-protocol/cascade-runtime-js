@@ -32,7 +32,7 @@ const GLUE = `
       const given = new TextDecoder().decode(document);
       if (given === "trap") throw new WebAssembly.RuntimeError("unreachable");
       if (given === "no")
-        throw Object.assign(new Error("not read"), { name: "BridgeError", kind: "document" });
+        throw Object.assign(new Error("not read"), { name: "AdapterError", kind: "document" });
       return {
         graph: new TextEncoder().encode([this.files, given, facts, factsIri].join("|")),
         findings: sourceSchema ? [{ gap: "urn:gap", record: "/a", at: "/b", value: '"broken"' }] : [],
@@ -153,7 +153,7 @@ describe("Loading an adapter · loadAdapter()", () => {
     await files.write("tables/all.yaml", bytes("rows: []"));
     await assert.rejects(
       loadAdapter({ iri: files.iri, files }),
-      /holds no built adapter.*crates\/wasm\/build\.sh/,
+      /holds no built adapter.*sh adapter\.sh build/,
     );
   });
 });

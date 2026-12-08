@@ -19,6 +19,8 @@ import { counted } from "./probe.js";
 export const MODULE_GLUE = "dist/adapter.js";
 /** The WebAssembly module, in the adapter's files. */
 export const MODULE_WASM = "dist/adapter_bg.wasm";
+/** The commit a module was built from, as the adapter's build writes it beside the module. */
+export const MODULE_BUILT_FROM = "dist/built-from";
 
 /** An adapter's files and the IRI it is named by (runtime/rules.md, N8). */
 export interface AdapterSource {
@@ -130,7 +132,7 @@ class Running {
     ]);
     if (glue === undefined || wasm === undefined)
       throw new Error(
-        `${iri} holds no built adapter: ${MODULE_GLUE} and ${MODULE_WASM} are made by its crates/wasm/build.sh, and come with its build-<commit> release`,
+        `${iri} holds no built adapter: ${MODULE_GLUE} and ${MODULE_WASM} are made by sh adapter.sh build in its checkout, and come with its build-<commit> release`,
       );
     const first = await started(glue, wasm);
     const listing = async (paths: readonly string[]): Promise<string[]> =>

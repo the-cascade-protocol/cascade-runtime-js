@@ -21,16 +21,13 @@ export class AdapterError extends Error {
   }
 }
 
-/** The name an adapter's module gives the failures it throws. */
-const MODULE_ERROR = "BridgeError";
-
 /** Whether a thrown value is an adapter's failure, whether this class made it or the adapter's module threw it. */
 export function isAdapterError(
   error: unknown,
 ): error is Error & { readonly kind: AdapterErrorKind } {
   return (
     error instanceof Error &&
-    (error.name === "AdapterError" || error.name === MODULE_ERROR) &&
+    error.name === "AdapterError" &&
     typeof (error as { kind?: unknown }).kind === "string"
   );
 }

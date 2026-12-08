@@ -18,9 +18,10 @@ The runtime reads the vocabulary and the adapters from the repositories [`cascad
 
 An adapter is used as its built module, `dist/` in its repository, and the runtime never builds one:
 
-- A checkout of the adapter beside this repository that holds a built `dist/` is used as it is. After you change the
-  adapter, build it again there with `sh crates/wasm/build.sh --fast`: a `dist/` built before the change is still used,
-  and the run's log says when it was built.
+- A checkout of the adapter beside this repository that holds a built `dist/` is used as it is, where it was built
+  from the commit the checkout is at. One built from another commit is refused: build it again there with
+  `sh adapter.sh build --fast`. A change you have not committed is not noticed, so build again after it too; the
+  run's log says when the module was built.
 - A checkout with no `dist/` and nothing uncommitted uses the build its repository published for the commit it is at.
 - With no checkout, the newest published build of the adapter's default branch is used, or the head of the pull
   request your pull request names on a `Depends-On:` line.

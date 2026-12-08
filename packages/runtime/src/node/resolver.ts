@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve as absolute } from "node:path";
 import { type Followed, repositoryName, treeIri } from "../config.js";
 import { counted } from "../probe.js";
-import { MODULE_WASM } from "../load-adapter.js";
+import { MODULE_BUILT_FROM, MODULE_WASM } from "../load-adapter.js";
 import { pickedBuild, releasedAdapter } from "./adapter-build.js";
 import { checkout, git } from "./git.js";
 
@@ -287,10 +287,14 @@ async function resolveNow(
 }
 
 /**
- * The folder an adapter is read from, which holds its built module: a checkout on disk where `dist/` is built in it;
+ * The folder an adapter is read from, which holds its built module: a checkout on disk where `dist/` is built in it
+ * from the commit the checkout is at, and one built from any other commit is refused;
  * for a checkout with none and nothing uncommitted, the build its repository published for the commit it is at;
  * with no checkout, the build {@link pickedBuild} picks. The run says which.
  */
+/** What builds an adapter's module in its checkout. */
+const BUILD = "sh adapter.sh build --fast";
+
 export async function resolveAdapter(
   component: Followed,
   options: ResolverOptions,
@@ -318,6 +322,15 @@ export async function resolveAdapter(
     () => undefined,
   );
   if (built !== undefined) {
+    const from = (
+      await readFile(join(local.folder, MODULE_BUILT_FROM), "utf8").catch(
+        () => "",
+      )
+    ).trim();
+    if (local.commit !== undefined && from !== local.commit)
+      throw new Error(
+        `${local.folder} holds a module built from ${from === "" ? "no commit it names" : short(from)}, and the checkout is at ${short(local.commit)}: build it again with ${BUILD}`,
+      );
     options.log?.(
       `${name}: the module built in its checkout at ${built.mtime.toISOString()}`,
     );
@@ -325,7 +338,7 @@ export async function resolveAdapter(
   }
   if (local.commit === undefined || local.uncommitted !== 0)
     throw new Error(
-      `${local.folder} holds no built adapter and is not at a clean commit: build it with sh crates/wasm/build.sh --fast`,
+      `${local.folder} holds no built adapter and is not at a clean commit: build it with ${BUILD}`,
     );
   const folder = await releasedAdapter(repository, local.commit, options.cache);
   options.log?.(

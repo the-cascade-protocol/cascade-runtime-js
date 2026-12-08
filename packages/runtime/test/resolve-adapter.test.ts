@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { create, WriteEntry } from "tar";
-import { MODULE_WASM } from "../src/load-adapter.js";
+import { MODULE_BUILT_FROM, MODULE_WASM } from "../src/load-adapter.js";
 import { untar } from "../src/node/adapter-build.js";
 import { download } from "../src/node/download.js";
 import { git } from "../src/node/git.js";
@@ -103,14 +103,40 @@ describe("The folder an adapter's built module is read from · resolveAdapter()"
     cache: join(root, "cache"),
   });
 
-  it("uses a checkout that holds a built module as it is, and downloads nothing", async () => {
-    const { folder, repository } = await adapter("built");
+  it("uses a checkout that holds a module built from the commit it is at as it is, and downloads nothing", async () => {
+    const { folder, repository, start } = await adapter("built");
     await mkdir(join(folder, "dist"));
     await writeFile(join(folder, MODULE_WASM), "built here");
+    await writeFile(join(folder, MODULE_BUILT_FROM), `${start}\n`);
     publishing(repository, {});
     const found = await resolveAdapter({ repository }, options("built"));
     assert.equal(found.folder, folder);
     assert.deepEqual(asked, []);
+  });
+
+  it("refuses a checkout whose module was built from another commit, naming the command that builds it", async () => {
+    const { folder, repository, start } = await adapter("stale");
+    await mkdir(join(folder, "dist"));
+    await writeFile(join(folder, MODULE_WASM), "built before");
+    await writeFile(join(folder, MODULE_BUILT_FROM), `${start}\n`);
+    await commit(folder, "changed since");
+    publishing(repository, {});
+    await assert.rejects(
+      resolveAdapter({ repository }, options("stale")),
+      /sh adapter\.sh build/,
+    );
+    assert.deepEqual(asked, []);
+  });
+
+  it("refuses a checkout whose module does not say what it was built from", async () => {
+    const { folder, repository } = await adapter("unstamped");
+    await mkdir(join(folder, "dist"));
+    await writeFile(join(folder, MODULE_WASM), "built by an older script");
+    publishing(repository, {});
+    await assert.rejects(
+      resolveAdapter({ repository }, options("unstamped")),
+      /sh adapter\.sh build/,
+    );
   });
 
   it("reads, for a clean checkout with no module, the build published for the commit it is at", async () => {
@@ -132,7 +158,7 @@ describe("The folder an adapter's built module is read from · resolveAdapter()"
     publishing(repository, {});
     await assert.rejects(
       resolveAdapter({ repository }, options("dirty")),
-      /sh crates\/wasm\/build\.sh/,
+      /sh adapter\.sh build/,
     );
     assert.deepEqual(asked, []);
   });
