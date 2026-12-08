@@ -8,6 +8,7 @@ import {
   type BridgeDocument,
   BridgeError,
   type Conversion,
+  type ConvertOptions,
   type Description,
   type LoadedAdapter,
 } from "./bridge.js";
@@ -25,7 +26,11 @@ interface Converter {
     document: Uint8Array,
     facts?: string,
     factsIri?: string,
-  ): { readonly graph: Uint8Array };
+    notCarried?: boolean,
+  ): {
+    readonly graph: Uint8Array;
+    readonly notCarried?: Conversion["notCarried"];
+  };
   free(): void;
 }
 
@@ -128,14 +133,22 @@ export async function loadOwnModule(
     adapter: {
       accepts: (document: BridgeDocument) =>
         running((on) => on.accepts(document.bytes)),
-      convert: (document: BridgeDocument): Promise<Conversion> =>
+      convert: (
+        document: BridgeDocument,
+        options?: ConvertOptions,
+      ): Promise<Conversion> =>
         running((on) => {
-          const { graph } = on.convert(
+          const { graph, notCarried } = on.convert(
             document.bytes,
             document.facts && text(document.facts.bytes),
             document.facts?.iri,
+            options?.notCarried,
           );
-          return { graph, detected: true };
+          return {
+            graph,
+            detected: true,
+            ...(notCarried?.length ? { notCarried } : {}),
+          };
         }),
       free: async () => {
         const last = started;
