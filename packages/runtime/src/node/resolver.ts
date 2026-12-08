@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve as absolute } from "node:path";
 import { type Followed, repositoryName, treeIri } from "../config.js";
 import { counted } from "../probe.js";
+import { MODULE_WASM } from "../load-adapter.js";
 import { pickedBuild, releasedAdapter } from "./adapter-build.js";
 import { checkout, git } from "./git.js";
 
@@ -286,54 +287,48 @@ async function resolveNow(
 
 /**
  * The folder an adapter is read from, which holds its built module: a checkout on disk where `dist/` is built in it;
- * for a checkout with none and nothing uncommitted, the build its repository published for the commit it is at, or for
- * the pull request's head where it is a merge of one;
- * otherwise the newest build of its default branch. The run says which.
+ * for a checkout with none and nothing uncommitted, the build its repository published for the commit it is at;
+ * with no checkout, the build {@link pickedBuild} picks. The run says which.
  */
 export async function resolveAdapter(
   component: Followed,
   options: ResolverOptions,
 ): Promise<Resolved> {
   const { repository } = component;
+  const name = repositoryName(component);
   if (localCheckout(component, options) === undefined) {
-    const { branch } = await headOf(repository, options.cache);
     const { commit, how } = await pickedBuild(repository, options.cache);
-    const resolved: Resolved = {
+    const folder = await releasedAdapter(repository, commit, options.cache);
+    options.log?.(
+      `${name}: the build of ${short(commit)}, ${how}, in ${folder}`,
+    );
+    return {
       component,
       source: "fetched",
-      folder: await releasedAdapter(repository, commit, options.cache),
-      branch,
+      folder,
       commit,
       uncommitted: 0,
       version: commit,
       iri: treeIri(component, commit),
     };
-    options.log?.(`${said(resolved)}: ${how}`);
-    return resolved;
   }
   const local = await resolve(component, options);
-  if (existsSync(join(local.folder, "dist", "adapter_bg.wasm"))) return local;
+  const built = await stat(join(local.folder, MODULE_WASM)).catch(
+    () => undefined,
+  );
+  if (built !== undefined) {
+    options.log?.(
+      `${name}: the module built in its checkout at ${built.mtime.toISOString()}`,
+    );
+    return local;
+  }
   if (local.commit === undefined || local.uncommitted !== 0)
     throw new Error(
       `${local.folder} holds no built adapter and is not at a clean commit: build it with sh crates/wasm/build.sh --fast`,
     );
-  // A checkout that merges a pull request into its target is at a commit nothing published: the build is the pull
-  // request's, the merge's second parent.
-  let merged: string | undefined;
-  try {
-    merged = (
-      await git(local.folder, "rev-parse", "--verify", "HEAD^2")
-    ).trim();
-  } catch {
-    // Not a merge.
-  }
-  const folder = await releasedAdapter(
-    repository,
-    merged ?? local.commit,
-    options.cache,
-  );
+  const folder = await releasedAdapter(repository, local.commit, options.cache);
   options.log?.(
-    `${repositoryName(component)}: no module is built in ${local.folder}, so the published build of ${merged === undefined ? "its commit" : `${merged}, which it merges,`} is used, in ${folder}`,
+    `${name}: no module is built in ${local.folder}, so the published build of its commit is used, in ${folder}`,
   );
   return { ...local, folder };
 }

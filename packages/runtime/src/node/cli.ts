@@ -26,10 +26,10 @@ import { importersNamed } from "../importers.js";
 import {
   type Resolved,
   type ResolverOptions,
-  resolve,
   resolveAdapter,
 } from "./resolver.js";
-import { loadConfiguredAdapters } from "./adapters.js";
+import { checkouts } from "./components.js";
+import { sourceOf } from "./adapters.js";
 import {
   findRoot,
   localVocabulary,
@@ -49,7 +49,7 @@ import {
 } from "./oxigraph-native.js";
 import { kitAssertions, kitCountsLine, kitFindings } from "../kit-findings.js";
 import { kitsOf } from "../kit.js";
-import { ofMediaType } from "../load-adapter.js";
+import { loadAdapters, ofMediaType } from "../load-adapter.js";
 import {
   fixtureNames,
   sqlCheckAssertions,
@@ -273,13 +273,11 @@ function adaptersLoader(
   config: RuntimeConfig,
   options: ResolverOptions,
 ): { adapters: () => Promise<AdaptersOf>; end: () => Promise<void> } {
-  let loading: ReturnType<typeof loadConfiguredAdapters> | undefined;
+  let loading: ReturnType<typeof loadAdapters> | undefined;
   const load = () =>
-    loadConfiguredAdapters(config.adapters, {
-      config,
-      resolve: (component) => resolve(component, options),
-      adapter: (component) => resolveAdapter(component, options),
-    });
+    loadAdapters(config.adapters, async (followed) =>
+      sourceOf(await resolveAdapter(followed, options)),
+    );
   return {
     adapters: async () => ofMediaType(await (loading ??= load())),
     end: async () => {
@@ -574,16 +572,9 @@ async function fetchOxigraph(): Promise<number> {
  */
 async function adaptersCommand(): Promise<number> {
   const root = findRoot(dirname(fileURLToPath(import.meta.url)));
-  const config = await readConfig(root);
-  const options = {
-    siblingsIn: await siblingsOf(root),
-    cache: join(root, "build", "cache"),
-    log,
-  };
-  for (const adapter of config.adapters) {
-    const { folder, version } = await resolveAdapter(adapter, options);
-    log(`${adapter.repository} at ${version}: its module is in ${folder}`);
-  }
+  const components = await checkouts(root, log);
+  for (const adapter of components.config.adapters)
+    await components.adapter(adapter);
   return 0;
 }
 
