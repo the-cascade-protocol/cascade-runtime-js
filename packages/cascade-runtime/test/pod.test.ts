@@ -19,7 +19,6 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { after, before, describe, it } from "node:test";
 import {
-  conversionBudget,
   type DeriveKey,
   EncryptedFiles,
   type Files,
@@ -27,7 +26,6 @@ import {
   type FolderPack,
   HEADER,
   iri,
-  isBridgeError,
   Layout,
   madeNewPod,
   MATCHER,
@@ -1593,64 +1591,6 @@ describe("Importing a health export · pod.import()", () => {
     });
   });
 
-  describe("with `timeBudgetSeconds` or `memoryBudgetMiB`, the limits of a conversion", () => {
-    it("rejects with the Bridge's budget error when a budget is smaller than the conversion needs, writing nothing, and then converts with the Bridge's own defaults", async () => {
-      const at = join(pods, "budget");
-      const small = await openPodWith(kept, at);
-      try {
-        const held = await filesIn(at);
-        for (const budget of [
-          { timeBudgetSeconds: 1e-9 },
-          { memoryBudgetMiB: 1 },
-        ])
-          await assert.rejects(
-            small.import(exported("x-e2"), { match: false, ...budget }),
-            (error) =>
-              isBridgeError(error) &&
-              error.kind === "bridge" &&
-              /budget/.test(error.message),
-            JSON.stringify(budget),
-          );
-        assert.deepEqual(await filesIn(at), held);
-        const after = await small.import(exported("x-e2"), {
-          match: false,
-          timeBudgetSeconds: 120,
-          memoryBudgetMiB: 1024,
-        });
-        assert.equal(after.refused, undefined, "the next import");
-        assert.ok(after.wrote.length > 0);
-      } finally {
-        await small.close();
-      }
-    });
-  });
-
-  describe("with no `timeBudgetSeconds`, the time a conversion may take by the size of its document", () => {
-    it("holds each conversion to 120 seconds or 4 seconds a megabyte of the document, the more of the two, and to the Bridge's own heap; a budget given is kept", () => {
-      const MB = 1_000_000;
-      assert.deepEqual(
-        [
-          [0, {}],
-          [30 * MB, {}],
-          [30 * MB + 1, {}],
-          [100 * MB, {}],
-          [100 * MB, { memoryBudgetMiB: 2048 }],
-          [100 * MB, { timeBudgetSeconds: 5 }],
-        ].map(([bytes, given]) =>
-          conversionBudget(given as object, bytes as number),
-        ),
-        [
-          { timeBudgetSeconds: 120 },
-          { timeBudgetSeconds: 120 },
-          { timeBudgetSeconds: 120.000004 },
-          { timeBudgetSeconds: 400 },
-          { timeBudgetSeconds: 400, memoryBudgetMiB: 2048 },
-          { timeBudgetSeconds: 5 },
-        ],
-      );
-    });
-  });
-
   describe("with `onProgress`", () => {
     it("reports four parts in order: `loading the adapter`, `converting`, `saving`, `judging`", async () => {
       const { told } = await alexPod();
@@ -1711,9 +1651,9 @@ describe("Importing a health export · pod.import()", () => {
       unloaded = await openPodWith(
         {
           ...kept,
-          loadBridge: () => {
+          loadAdapters: () => {
             loaded += 1;
-            return Promise.reject(new Error("the Bridge was loaded"));
+            return Promise.reject(new Error("the adapters were loaded"));
           },
         },
         undefined,

@@ -33,16 +33,30 @@ cascade:onsetDate a owl:DatatypeProperty .
 cascade:allergenName a owl:DatatypeProperty .
 `;
 
-const CRATE = JSON.stringify({
-  "@graph": [
-    {
-      "@id": "./",
-      "@type": ["Dataset", "bridge:Adapter"],
-      identifier: "fhir-r4",
-      name: "FHIR R4 JSON",
-    },
-  ],
-});
+const ALL = `kind: all
+rows:
+  - { path: id, rule: identifier, gap: fhir:idNotCarried }
+`;
+
+const PATIENT = `# A patient.
+kind: Patient
+from:
+  - { type: Patient, when: from-server }
+  - { type: Patient, when: named }
+becomes: cascade:PatientProfile
+
+rows:
+  - { path: birthDate, predicate: cascade:dateOfBirth, rule: date }
+  - { path: [name, alias], predicate: foaf:name, rule: text, with: { other: foaf:nick } }
+  - { path: photo, gap: fhir:photoNotCarried }
+  - { path: gender, predicate: cascade:administrativeGender, rule: gender, gaps: { code: fhir:genderNotMapped } }
+`;
+
+/** An adapter's tables: one for every kind of record, and one for a patient. */
+const TABLES: Readonly<Record<string, string>> = {
+  "tables/patient.yaml": PATIENT,
+  "tables/all.yaml": ALL,
+};
 
 const encoder = new TextEncoder();
 
@@ -98,26 +112,14 @@ const PRIYA: Readonly<Record<string, string>> = {
 };
 
 async function adapter(
-  changed: Readonly<Record<string, string>> = {},
+  tables: Readonly<Record<string, string>> = TABLES,
 ): Promise<AdapterRead> {
   const files = new MemoryFiles(FHIR_TREE);
-  await files.write(
-    "ro-crate-metadata.json",
-    encoder.encode(changed["ro-crate-metadata.json"] ?? CRATE),
-  );
+  for (const [path, text] of Object.entries(tables))
+    await files.write(path, encoder.encode(text));
+  await files.write("README.md", encoder.encode("not a table"));
   return { repository: FHIR_REPOSITORY, files, commit: COMMIT };
 }
-
-/** What the generator writes for an adapter: a page, its data and a case, which the hub does not read. */
-const EXPLORER = new Map<string, Uint8Array>([
-  [
-    "index.html",
-    encoder.encode(
-      "<!DOCTYPE html><title>fhir-r4: an adapter explorer</title><style>a { color: var(--ink, #14202a); }</style>",
-    ),
-  ],
-  ["explorer.json", encoder.encode("{}")],
-]);
 
 async function vocabulary(
   changed: Readonly<Record<string, string | undefined>> = {},
@@ -134,14 +136,12 @@ async function vocabulary(
 async function built(
   adapters: readonly AdapterRead[],
   changed: Readonly<Record<string, string | undefined>> = {},
-  explorer: PagesContext["explorer"] = async () => EXPLORER,
 ) {
   const files = await vocabulary(changed);
   const { tree } = await buildTree({
     sections: [adaptersSection],
     ctx: {
       adapters: async () => adapters,
-      explorer,
       vocabulary: async () => ({ files, builtFrom: [], at: "2026-11-04" }),
       log: () => undefined,
       chrome: PLAIN,
@@ -167,124 +167,99 @@ const plain = (markup: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** A crate whose one node has `identifier`. */
-const crate = (identifier: string) =>
-  JSON.stringify({ "@graph": [{ "@id": "./", identifier, name: "X" }] });
+/** The cells of each row of the table under the heading with `id`, as text. */
+const rowsOf = (markup: string, id: string): string[][] =>
+  [
+    ...(markup
+      .split(` id="${id}"`)[1]
+      ?.split("</table>")[0]
+      ?.split("<tbody>")[1]
+      ?.matchAll(/<tr>(.*?)<\/tr>/gs) ?? []),
+  ].map(([, row]) =>
+    [...(row ?? "").matchAll(/<td>(.*?)<\/td>/gs)].map(([, cell]) =>
+      plain(cell ?? ""),
+    ),
+  );
 
 /**
- * An adapter's explorer is generated over the adapter by cascade-bridge-spec's tooling, and the hub publishes it as it is:
- * the adapter's folder holds the explorer's files, and the hub keeps no page of its own for the adapter.
+ * An adapter is a table for each kind of record. Its explorer is one page that shows those tables as their files
+ * write them, a row of the page for each row of a table.
  */
-describe("The hub publishes each adapter's explorer as it is · adaptersSection", () => {
-  describe("with an adapter whose explorer is made", () => {
-    it("writes the explorer's files under the adapter's folder, byte for byte, and no other page there", async () => {
-      const read = await built([await adapter()]);
-      assert.equal(
-        read(FHIR_PAGE),
-        new TextDecoder().decode(EXPLORER.get("index.html")),
-      );
-      assert.ok(read.has("adapters/fhir-r4/explorer.json"));
-    });
-  });
+describe("The hub writes each adapter's explorer from its tables · adaptersSection", () => {
+  describe("with an adapter that holds tables", () => {
+    let page: string;
 
-  describe("with an explorer whose stylesheet names the site's tokens", () => {
-    const page = (style: string) =>
-      new Map([
-        ...EXPLORER,
+    before(async () => {
+      page = (await built([await adapter()]))(FHIR_PAGE);
+    });
+
+    it("names the page by the adapter's repository, without what every adapter's name begins with", () => {
+      assert.match(page, /<h1>fhir-r4<\/h1>/);
+    });
+
+    it("shows each row of a table: its path, what it is written as, its rule, the rule's settings and what is reported", () => {
+      assert.deepEqual(rowsOf(page, "patient"), [
+        ["birthDate", "cascade:dateOfBirth", "date", "", ""],
+        ["name, alias", "foaf:name", "text", "other: foaf:nick", ""],
+        ["photo", "", "", "", "fhir:photoNotCarried"],
         [
-          "index.html",
-          encoder.encode(`<!DOCTYPE html><style>${style}</style><body>`),
+          "gender",
+          "cascade:administrativeGender",
+          "gender",
+          "",
+          "code: fhir:genderNotMapped",
         ],
       ]);
+    });
 
-    it("fails the build when the explorer falls back to a value site.css does not give", async () => {
-      await assert.rejects(
-        built([await adapter()], {}, async () =>
-          page("a { color: var(--link, #0b5cad); }"),
-        ),
-        /the explorer of .*cascade-bridge-adapter-fhir-r4 does not match site\.css: --link: #0b5cad where site\.css has #0b6a8a/,
+    it("says each place a record of the kind stands in a source", () => {
+      assert.match(
+        plain(page),
+        /from type: Patient, when: from-server or type: Patient, when: named/,
       );
     });
 
-    it("fails the build when the explorer has no style naming the site's tokens", async () => {
-      await assert.rejects(
-        built(
-          [await adapter()],
-          {},
-          async () =>
-            new Map([
-              ...EXPLORER,
-              ["index.html", encoder.encode("<!DOCTYPE html><body>")],
-            ]),
-        ),
-        /does not match site\.css: the page has no <style> naming the site's tokens/,
-      );
-    });
-  });
-
-  describe("with an adapter whose explorer cannot be made", () => {
-    it("fails the build with the reason, though the adapter was read", async () => {
-      await assert.rejects(
-        built([await adapter()], {}, async () => {
-          throw new Error("the explorer could not be made: rdflib is missing");
-        }),
-        /rdflib is missing/,
-      );
+    it("puts the table every kind of record has first, and says what each kind of record becomes", () => {
+      assert.ok(page.indexOf(' id="all"') < page.indexOf(' id="patient"'));
+      assert.match(plain(page), /Patient becomes cascade:PatientProfile/);
     });
 
-    it("fails the build when what was made has no page", async () => {
-      await assert.rejects(
-        built(
-          [await adapter()],
-          {},
-          async () => new Map([["explorer.json", encoder.encode("{}")]]),
-        ),
-        /has no index\.html/,
-      );
-    });
-  });
-
-  describe("with the build told to leave the explorers out", () => {
-    it("lists each adapter that was read as not available, saying so, and writes no folder for it", async () => {
-      const read = await built([await adapter()], {}, async () => undefined);
-      const said = plain(read(INDEX));
-      assert.match(said, /Not available/);
-      assert.match(said, /explorer was left out of this build/);
-      assert.equal(read.has(FHIR_PAGE), false);
+    it("links each table's file at the commit the page was built from", () => {
+      assert.ok(page.includes(`href="${FHIR_TREE}tables/patient.yaml"`));
     });
   });
 
   describe("with an adapter that could not be read", () => {
-    it("lists it as not available and goes on, asking for no explorer of it", async () => {
-      let asked = 0;
-      const read = await built(
-        [{ repository: CCDA_REPOSITORY, unavailable: "the fetch failed" }],
-        {},
-        async () => {
-          asked++;
-          return EXPLORER;
-        },
-      );
+    it("lists it as not available and goes on", async () => {
+      const read = await built([
+        { repository: CCDA_REPOSITORY, unavailable: "the fetch failed" },
+      ]);
       assert.match(plain(read(INDEX)), /the fetch failed/);
-      assert.equal(asked, 0);
+      assert.equal(read.has("adapters/ccda/index.html"), false);
     });
   });
 
-  describe("with an adapter the site cannot name a folder for", () => {
-    it("lists an adapter whose identifier is a path as not available, and writes nothing in that path", async () => {
-      const read = await built([
-        await adapter({ "ro-crate-metadata.json": crate("../evil") }),
-      ]);
+  describe("with an adapter the site cannot write a page for", () => {
+    it("lists an adapter that holds no tables as not available, and writes no folder for it", async () => {
+      const read = await built([await adapter({})]);
       const said = plain(read(INDEX));
       assert.match(said, /Not available/);
-      assert.match(said, /no identifier a folder can take its name from/);
-      assert.equal(read.has("adapters/evil/index.html"), false);
-      assert.equal(read.has("adapters/../evil/index.html"), false);
+      assert.match(said, /it holds no tables\//);
+      assert.equal(read.has(FHIR_PAGE), false);
     });
 
-    it("lists a second adapter with the same identifier as not available", async () => {
-      const read = await built([await adapter(), await adapter()]);
-      assert.match(plain(read(INDEX)), /another adapter is already fhir-r4/);
+    it("fails the build for an adapter one of whose tables names no kind of record", async () => {
+      await assert.rejects(
+        built([await adapter({ "tables/patient.yaml": "rows: []" })]),
+        /tables\/patient\.yaml names no kind of record/,
+      );
+    });
+
+    it("fails the build for a second adapter of the same repository", async () => {
+      await assert.rejects(
+        built([await adapter(), await adapter()]),
+        /another adapter is already fhir-r4/,
+      );
     });
   });
 });

@@ -211,7 +211,7 @@ function headerOf(bytes: Uint8Array): Header | undefined {
   return header;
 }
 
-/** Whether the bytes are a well-formed CDA ClinicalDocument whose header this importer reads, as the Bridge must. */
+/** Whether the bytes are a well-formed CDA ClinicalDocument whose header this importer reads, as the adapter must. */
 export function isCdaDocument(bytes: Uint8Array): boolean {
   try {
     return headerOf(bytes) !== undefined;
@@ -261,7 +261,7 @@ function quoted(text: string): string {
     .replaceAll("\r", "\\r")}"`;
 }
 
-/** What the header says of the document and of its import, as Turtle, for the Bridge to state. */
+/** What the header says of the document and of its import, as Turtle, for the adapter to state. */
 function facts(header: Header, importStarted: string): Uint8Array {
   const thisImport = `<${BRIDGE}thisImport>`;
   const lines = [

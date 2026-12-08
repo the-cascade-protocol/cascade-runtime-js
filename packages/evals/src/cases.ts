@@ -160,7 +160,7 @@ export interface Component {
   readonly uncommitted?: number;
 }
 
-/** The commits of the vocabulary, the adapters and the Bridge the runtime resolves, and the vocabulary's folder. */
+/** The commits of the vocabulary and the adapters the runtime resolves, and the vocabulary's folder. */
 export async function components(): Promise<{
   vocabulary: string;
   resolved: Component[];
@@ -181,13 +181,6 @@ export async function components(): Promise<{
         : { uncommitted: found.uncommitted }),
     });
   }
-  const bridge = await parts.bridge();
-  resolved.push({
-    name: "cascade-bridge-rs",
-    repository: "https://github.com/the-cascade-protocol/cascade-bridge-rs",
-    commit: bridge.commit,
-    source: bridge.source,
-  });
   return { vocabulary, resolved };
 }
 

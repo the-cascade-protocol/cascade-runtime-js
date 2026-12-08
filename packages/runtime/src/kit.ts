@@ -204,7 +204,7 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
     ),
   );
 
-  // N1, N2: each record is named by the Bridge, or from an entry by EnteredRecordNamingRule.
+  // N1, N2: each record is named by its adapter, or from an entry by EnteredRecordNamingRule.
   const expectedRecords = new Set<string>();
   for (const { name, happened } of story.steps) {
     if (happened.kind === "import") {
@@ -483,7 +483,7 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
       );
   }
 
-  // A9, A11: each converted Bridge output is in the pod less its arrivals, with the import its step wrote.
+  // A9, A11: each converted output is in the pod less its arrivals, with the import its step wrote.
   const stored = new Set(
     [...by.keys()]
       .filter((path) => !layout.isRdf(path))

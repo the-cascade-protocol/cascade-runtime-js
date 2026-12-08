@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Reads the runtime's performance files (packages/cascade-runtime/test/perf-report.ts), which are rows in the Bridge spec's
+// Reads the runtime's performance files (packages/cascade-runtime/test/perf-report.ts), which are rows in cascade-bridge-spec's
 // result format, and reports on them. It states what changed and by how much; it has no threshold and never fails on a
 // slowdown.
 //
 //   perf-compare.mjs compare <before.json> <after.json> [--markdown] [--stages 15]
 //   perf-compare.mjs summary <file.json> [--markdown] [--stages 10] [--without-own-time]
 //   perf-compare.mjs against <pull.json> [--same-job <main.json>] [--latest <file.json> --latest-name <name>] [--markdown]
-//                    [--without-own-time] [--subject <what the file is called>] [--bridge-how <how its Bridge was picked>]
+//                    [--without-own-time] [--subject <what the file is called>]
 //                    [--summary-shown]
 //     What a pull request's comment says: its file against main's taken in the same job, else against the latest push to
 //     main's; a main file that is missing or unreadable is said and falls back, and the exit status stays 0. With no file of
@@ -164,32 +164,6 @@ export function machinesLine(main, pull, subject = "this pull request") {
 
 const short = (sha) => (sha ?? "").slice(0, 7);
 
-/** Whether the two files read different Bridge builds; false where either records none. */
-export function bridgesDiffer(main, pull) {
-  const one = main.commit?.bridge;
-  const other = pull.commit?.bridge;
-  return one !== undefined && other !== undefined && one !== other;
-}
-
-/**
- * Which Bridge each side read. Main's run reads the build of the Bridge that this build's own run picked, when that pick was
- * the newest build of the default branch (so a publish between the two reads cannot make them differ); when something
- * names another (the head of the pull request a `Depends-On:` line names, or a branch of the run's name), main reads the
- * newest build of the default branch, and `how` is how the build's own run says it picked.
- */
-export function bridgeLine(main, pull, subject = "this pull request", how) {
-  const one = main.commit?.bridge;
-  const other = pull.commit?.bridge;
-  if (one === undefined || other === undefined)
-    return "The Bridge build is not recorded in one of the files.";
-  if (one === other) return `Both runs read the Bridge build ${short(one)}.`;
-  const reason =
-    how === undefined || how === ""
-      ? "the file does not record why"
-      : `${subject} picked its Bridge as ${how}`;
-  return `The two runs read different Bridge builds: main's run read ${short(one)} (the newest build of its default branch, as a push to main reads it); ${subject}'s read ${short(other)} (${reason}). The change below includes the Bridge's.`;
-}
-
 /**
  * The sentence that the two pods differ, with each size's count of statements, where the pod main's run made and the pod this
  * build's made hold a different number of them (a change to what the pod holds is then a change of the work, not of its speed);
@@ -218,14 +192,14 @@ export function podsLine(main, pull, subject = "this pull request") {
     : `The pods differ (${differ.join("; ")}); times are not the same work.`;
 }
 
-/** The components other than the runtime and the Bridge that the two files read at different commits, one line each. */
+/** The components other than the runtime that the two files read at different commits, one line each. */
 export function otherComponents(main, pull, subject = "this pull request") {
   const names = new Set([
     ...Object.keys(main.commit ?? {}),
     ...Object.keys(pull.commit ?? {}),
   ]);
   return [...names]
-    .filter((name) => name !== "runtime" && name !== "bridge")
+    .filter((name) => name !== "runtime")
     .filter((name) => main.commit?.[name] !== pull.commit?.[name])
     .map(
       (name) =>
@@ -731,7 +705,6 @@ export function compare(
     stages = 15,
     sameJob = false,
     subject = "this pull request",
-    bridgeDiffers = false,
   } = {},
 ) {
   const [was$, now$] = sameJob ? ["main", subject] : ["before", "after"];
@@ -817,11 +790,6 @@ export function compare(
     `Headline: unprobed runs, median of the samples, ${was$} -> ${now$}${sameJob ? ", measured in the same job" : ""}`,
   );
   if (sameJob) {
-    if (bridgeDiffers)
-      out.push(
-        `${markdown ? "> " : ""}The two sides read different Bridge builds, so the change below includes the Bridge's.`,
-        "",
-      );
     const said = sameJobSentences(was, now, { markdown, subject });
     if (said.length > 0) out.push(...said, "");
   }
@@ -1029,7 +997,7 @@ export function summary(
  * is said, and the comparison is then with `latest`, the latest push to main's file (named `latestName`), taken on another run;
  * `undefined` is a run that does not measure main in its own job. With neither file there is only `pull`'s own report, unless
  * `summaryShown` says the caller has put it elsewhere already. `subject` is what `pull` is called (`this pull request`, or
- * `this build` in a run that has no pull request); `bridgeHow` is how the build's own run says it picked its Bridge.
+ * `this build` in a run that has no pull request).
  */
 export function comparison(
   pull,
@@ -1040,23 +1008,17 @@ export function comparison(
     markdown = false,
     own = true,
     subject = "this pull request",
-    bridgeHow,
     summaryShown = false,
   } = {},
 ) {
   const quote = (text) => (markdown ? `> ${text}` : text);
   const out = [];
   if (sameJob) {
-    out.push(
-      quote(machinesLine(sameJob, pull, subject)),
-      "",
-      quote(bridgeLine(sameJob, pull, subject, bridgeHow)),
-      "",
-    );
+    out.push(quote(machinesLine(sameJob, pull, subject)), "");
     const others = otherComponents(sameJob, pull, subject);
     out.push(
       quote(
-        `Main's run read each repository it needs (the vocabulary, the adapters, the reference tables, the starter kit, the Bridge) as a push to main does, at its default branch; ${subject}'s read the ones its own run picks, which a Depends-On line can change.${others.length > 0 ? ` They differ in: ${others.join("; ")}.` : " They are the same commits."}`,
+        `Main's run read each repository it needs (the vocabulary, the adapters, the reference tables, the starter kit) as a push to main does, at its default branch; ${subject}'s read the ones its own run picks, which a Depends-On line can change.${others.length > 0 ? ` They differ in: ${others.join("; ")}.` : " They are the same commits."}`,
       ),
       "",
     );
@@ -1069,7 +1031,6 @@ export function comparison(
         markdown,
         sameJob: true,
         subject,
-        bridgeDiffers: bridgesDiffer(sameJob, pull),
       }),
     );
     return out.join("\n");
@@ -1188,7 +1149,6 @@ function main(args) {
     "--latest",
     "--latest-name",
     "--subject",
-    "--bridge-how",
   ]);
   const positional = rest.filter(
     (arg, at) => !arg.startsWith("--") && !valued.has(rest[at - 1]),
@@ -1220,9 +1180,6 @@ function main(args) {
         ...(latest !== undefined && { latest }),
         latestName: flag("--latest-name") ?? "",
         ...(flag("--subject") !== undefined && { subject: flag("--subject") }),
-        ...(flag("--bridge-how") !== undefined && {
-          bridgeHow: flag("--bridge-how"),
-        }),
         ...(rest.includes("--summary-shown") && { summaryShown: true }),
       }),
     );

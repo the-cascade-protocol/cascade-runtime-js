@@ -54,12 +54,12 @@ export const REPOSITORIES: readonly Repository[] = [
   {
     name: "cascade-bridge-spec",
     about:
-      "The Cascade Bridge specification: the contract every adapter and bridge follows.",
+      "The Cascade Bridge specification: what an adapter is, and how the repositories are checked together.",
   },
   {
     name: "cascade-bridge-rs",
     about:
-      "Cascade Bridge in Rust: it runs adapters under the sparql-1.1 profile.",
+      "The converter, in Rust: every adapter is built on it, and it runs the adapter's tables and rules.",
   },
   {
     name: "cascade-bridge-adapter-fhir-r4",

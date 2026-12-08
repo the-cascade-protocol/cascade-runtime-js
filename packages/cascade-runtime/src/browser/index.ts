@@ -17,24 +17,21 @@ import {
   repositoryName,
   type RuntimeConfig,
   SealedIndex,
-  type Source,
+  type AdapterSource,
   type TablesSettings as ConfigSettings,
   tablesSettings,
   runtimeIri,
   treeIri,
   type VocabularyBuild,
   vocabularyBuild,
-  WasmBridge,
   withTables,
 } from "@cascade-runtime/runtime";
 import {
   absent,
   argon2id,
   argon2idAt,
-  compiledBridge,
   FetchedFiles,
   IndexedDbFiles,
-  inWebWorker,
 } from "@cascade-runtime/runtime/web";
 import { ANSWERS, Answers, DESCRIBED } from "../answers.js";
 import { LOOKUPS, type Lookups, lookupsOf, withLookups } from "../lookups.js";
@@ -44,7 +41,7 @@ import {
   acceptAskOptions,
   acceptImportOptions,
   acceptPageOptions,
-  bridgeLoaded,
+  adaptersLoaded,
   type Done,
   type Exported,
   type ExportSource,
@@ -170,8 +167,8 @@ export interface RuntimeSettings {
 }
 
 /**
- * Sets where the package's files are served from, before the first pod opens: the components, every worker, the
- * Bridge and the engine's module. Without it they are read beside this module, as the package lays them out.
+ * Sets where the package's files are served from, before the first pod opens: the components, every worker, each
+ * adapter's module and the engine's module. Without it they are read beside this module, as the package lays them out.
  */
 export function configureRuntime(settings: RuntimeSettings): void {
   acceptOptions("configureRuntime", settings, { base: true });
@@ -237,7 +234,7 @@ interface Read {
   readonly build: VocabularyBuild;
   readonly tables: Tables;
   /** A component the package carries, read by URL and named by its tree, as Node names it; one per repository. */
-  carried(followed: Followed): Source;
+  carried(followed: Followed): AdapterSource;
 }
 
 const reading = once((): Promise<Read> => {
@@ -257,8 +254,8 @@ async function read(): Promise<Read> {
     ),
     fetched("packed.json").then((r) => r.json() as Promise<Packed>),
   ]);
-  const sources = new Map<string, Source>();
-  const carried = (followed: Followed): Source => {
+  const sources = new Map<string, AdapterSource>();
+  const carried = (followed: Followed): AdapterSource => {
     const known = sources.get(followed.repository);
     if (known !== undefined) return known;
     const commit = packed.components.find(
@@ -500,30 +497,14 @@ const resolved = once(async (): Promise<Resolved> => {
     runtime: read.runtime,
     exportAt: (path) =>
       `the browser build of cascade-runtime reads no path, such as ${path}: hand look and import the files the person picked, each by its path`,
-    loadBridge: async () =>
-      bridgeLoaded(
-        new WasmBridge(
-          inWebWorker(
-            await bridgeCompiled(),
-            base === undefined ? undefined : new URL("wasm-worker.js", base),
-          ),
+    loadAdapters: async () =>
+      adaptersLoaded(
+        await loadAdapters(config.adapters, async (followed) =>
+          carried(followed),
         ),
-        (bridge) =>
-          loadAdapters(bridge, config.adapters, async (followed) =>
-            carried(followed),
-          ),
       ),
   };
 });
-
-/** The Bridge's module, beside the browser build or under the base, compiled once per page. */
-const bridgeCompiled = once((): Promise<WebAssembly.Module> =>
-  compiledBridge(
-    base === undefined
-      ? new URL("./cascade_bridge_bg.wasm", HERE)
-      : new URL("cascade_bridge_bg.wasm", base),
-  ),
-);
 
 let derivedAt: DeriveKey | undefined;
 
@@ -535,11 +516,11 @@ function derive(): DeriveKey {
 }
 
 /**
- * Loads the engine and what needs it, and compiles the Bridge, once per page, so that they are ready when a pod first
- * computes: a question whose answer is not kept, an import, an entry. A pod's kept answers are read without them.
+ * Loads the engine and what needs it, once per page, so that they are ready when a pod first computes: a question
+ * whose answer is not kept, an import, an entry. A pod's kept answers are read without them.
  */
 export async function warm(): Promise<void> {
-  await Promise.all([resolved(), bridgeCompiled()]);
+  await resolved();
 }
 
 /**

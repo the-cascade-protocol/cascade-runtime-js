@@ -11,16 +11,14 @@ import {
   type Files,
   type Head,
   type Importer,
-  type ConvertBudget,
   type ImportProgress,
   type IndexEntry,
   type Layout,
   LAYOUT_FILE,
   lenses,
-  type Loaded,
+  type LoadedAdapter,
   QUERIES,
   ofMediaType,
-  type WasmBridge,
   type AdaptersOf,
   type Exported,
   exportedNames,
@@ -84,13 +82,13 @@ function sorted(counts: Map<string, number>): Record<string, number> {
 
 export type { Exported, ImportProgress } from "@cascade-runtime/runtime";
 
-/**
- * `timeBudgetSeconds` (a positive number) and `memoryBudgetMiB` (a positive whole number, up to the Bridge's own cap)
- * hold each document's conversion to the seconds and the heap they name; a conversion that passes either rejects the import with a `BridgeError` of kind `bridge`
- * and the import files nothing. Left out, a conversion may take 120 seconds or 4 seconds a megabyte of its document, the
- * more of the two, and the Bridge's own heap, 1024 MiB.
- */
-export interface ImportOptions extends ConvertBudget {
+export interface ImportOptions {
+  /**
+   * Has each document checked against the schema its format publishes (HL7's JSON Schema for FHIR R4, the CDA schema
+   * for C-CDA): what a document breaks is listed in the result's `schemaRulesBroken`, and the import goes on. Left out,
+   * the check is not made and costs nothing.
+   */
+  readonly sourceSchema?: boolean;
   /**
    * The profiles the person confirmed are theirs: the import files an About for the owner for each one that a version
    * it wrote names, when no counting About or counting NotAbout answers it. An export the pod already holds wrote no
@@ -137,11 +135,10 @@ export function acceptImportOptions(options: ImportOptions): void {
     claimProfiles: true,
     match: true,
     onProgress: true,
-    timeBudgetSeconds: true,
-    memoryBudgetMiB: true,
+    sourceSchema: true,
   });
   if (options === undefined) return;
-  const { claimProfiles, timeBudgetSeconds, memoryBudgetMiB } = options;
+  const { claimProfiles, sourceSchema } = options;
   if (
     claimProfiles !== undefined &&
     typeof claimProfiles !== "function" &&
@@ -150,19 +147,9 @@ export function acceptImportOptions(options: ImportOptions): void {
     throw new TypeError(
       `pod.import options.claimProfiles takes the list of the profile IRIs the person confirmed, or a function of the profiles the import names that returns it, not ${shown(claimProfiles)}: an import claims no profile by itself. To claim one profile at a time, file its About with pod.judge, then call pod.match(activity).`,
     );
-  if (
-    timeBudgetSeconds !== undefined &&
-    !(Number.isFinite(timeBudgetSeconds) && timeBudgetSeconds > 0)
-  )
+  if (sourceSchema !== undefined && typeof sourceSchema !== "boolean")
     throw new TypeError(
-      `pod.import options.timeBudgetSeconds is not a finite number of seconds above zero: ${String(timeBudgetSeconds)}`,
-    );
-  if (
-    memoryBudgetMiB !== undefined &&
-    !(Number.isInteger(memoryBudgetMiB) && memoryBudgetMiB > 0)
-  )
-    throw new TypeError(
-      `pod.import options.memoryBudgetMiB is not a positive whole number of MiB: ${String(memoryBudgetMiB)}`,
+      `pod.import options.sourceSchema is true or false, not ${shown(sourceSchema)}`,
     );
 }
 
@@ -353,7 +340,7 @@ export interface Pod {
 export interface ExportSource {
   /** Where the export says the records came from: the hospital, or the document's custodian. */
   readonly name?: string;
-  /** A FHIR source's server base URL, normalised as the Bridge does. */
+  /** A FHIR source's server base URL, normalised as an adapter does. */
   readonly server?: string;
   /** How many of each kind. */
   readonly records: Readonly<Record<string, number>>;
@@ -469,7 +456,7 @@ export interface Imported extends Done {
     readonly changeTime: string;
   }[];
   /**
-   * What each document this import brought held that its adapter does not carry, as the Bridge counted it: the document
+   * What each document this import brought held that its adapter does not carry, as the adapter counted it: the document
    * and its file as the import knows it, the place in its source's schema, how many nodes stand there and the address of
    * the first. Absent where there is none: a document the pod already held is not converted again, and an adapter that
    * lists no field it carries returns none.
@@ -480,6 +467,17 @@ export interface Imported extends Done {
     readonly place: string;
     readonly count: number;
     readonly first: string;
+  }[];
+  /**
+   * What each document this import brought breaks of its format's schema, where the import asked for that check with
+   * `sourceSchema`: the document and its file, the place in it, and what the schema's checker says. Absent where there
+   * is none.
+   */
+  readonly schemaRulesBroken?: readonly {
+    readonly document: string;
+    readonly path: string;
+    readonly at: string;
+    readonly message: string;
   }[];
   readonly claimedProfiles: readonly {
     readonly profile: string;
@@ -506,29 +504,20 @@ export interface Folder {
   readonly name: string;
 }
 
-export interface LoadedBridge {
+export interface LoadedAdapters {
   /** The adapters `cascade-runtime.json` names, loaded into it, by the media type each reads. */
   readonly adapters: AdaptersOf;
   close(): Promise<void>;
 }
 
-/** The adapters `load` puts into the Bridge, each freed before the Bridge closes; the Bridge closes if `load` fails. */
-export async function bridgeLoaded(
-  bridge: WasmBridge,
-  load: (bridge: WasmBridge) => Promise<readonly Loaded[]>,
-): Promise<LoadedBridge> {
-  let loaded: readonly Loaded[];
-  try {
-    loaded = await load(bridge);
-  } catch (error) {
-    bridge.close();
-    throw error;
-  }
+/** The adapters loaded, by the media type each reads; closing frees each. */
+export function adaptersLoaded(
+  loaded: readonly LoadedAdapter[],
+): LoadedAdapters {
   return {
     adapters: ofMediaType(loaded),
     close: async () => {
       await Promise.allSettled(loaded.map(({ adapter }) => adapter.free()));
-      bridge.close();
     },
   };
 }
@@ -565,7 +554,7 @@ export interface Parts {
   readonly builtCode?: string;
   /** The export or download at the path, as the files it is in and its name there, or why no path is read. */
   exportAt(path: string): Export | string;
-  loadBridge(): Promise<LoadedBridge>;
+  loadAdapters(): Promise<LoadedAdapters>;
 }
 
 /** An export or a download as the importers are given it: the files it is in, and its name there. */
@@ -574,7 +563,7 @@ export interface Export {
   readonly name: string;
 }
 
-/** A server's base URL as a Bridge normalises it: scheme and host lower-cased, every trailing slash removed. */
+/** A server's base URL as an adapter normalises it: scheme and host lower-cased, every trailing slash removed. */
 function normalised(server: string): string {
   const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(server);
   const lowered =
@@ -846,7 +835,7 @@ class OpenPod implements Pod {
   /** The current versions of the tables the pod was opened with, which its kept answers are keyed by. */
   readonly #tables: readonly string[];
   #queue: Promise<unknown> = Promise.resolve();
-  #bridge: Promise<LoadedBridge> | undefined;
+  #adapters: Promise<LoadedAdapters> | undefined;
   #closed = false;
   /** Whether `close` was called, from the moment it is: a question asked after it is refused, as every call is. */
   #closing = false;
@@ -1298,9 +1287,9 @@ class OpenPod implements Pod {
       this.#closed = true;
       await this.#core.keepBuild().catch(() => undefined);
       this.#core.close();
-      const bridge = this.#bridge;
-      this.#bridge = undefined;
-      if (bridge !== undefined) await (await bridge).close();
+      const loaded = this.#adapters;
+      this.#adapters = undefined;
+      if (loaded !== undefined) await (await loaded).close();
     });
   }
 
@@ -1458,7 +1447,7 @@ class OpenPod implements Pod {
         disclaimedProfiles: [],
         heldBackProfiles: [],
       };
-    const { onProgress, timeBudgetSeconds, memoryBudgetMiB } = options;
+    const { onProgress, sourceSchema } = options;
     const { claimProfiles } = options;
     const confirmedBy =
       typeof claimProfiles === "function" ? claimProfiles : undefined;
@@ -1477,12 +1466,9 @@ class OpenPod implements Pod {
       const { profilesNamed, ...filed } = await this.#core.import(
         found.files,
         found.name,
-        async () => (await this.#loadedBridge()).adapters,
+        async () => (await this.#loadedAdapters()).adapters,
         onProgress,
-        {
-          ...(timeBudgetSeconds !== undefined && { timeBudgetSeconds }),
-          ...(memoryBudgetMiB !== undefined && { memoryBudgetMiB }),
-        },
+        { ...(sourceSchema === true && { sourceSchema }) },
       );
       const activity = filed.activity;
       const claimedProfiles: { profile: string; judgment: string }[] = [];
@@ -1544,15 +1530,15 @@ class OpenPod implements Pod {
     };
   }
 
-  #loadedBridge(): Promise<LoadedBridge> {
-    if (this.#bridge === undefined) {
-      const loading = this.#parts.loadBridge();
-      this.#bridge = loading;
+  #loadedAdapters(): Promise<LoadedAdapters> {
+    if (this.#adapters === undefined) {
+      const loading = this.#parts.loadAdapters();
+      this.#adapters = loading;
       loading.catch(() => {
-        if (this.#bridge === loading) this.#bridge = undefined;
+        if (this.#adapters === loading) this.#adapters = undefined;
       });
     }
-    return this.#bridge;
+    return this.#adapters;
   }
 
   /**

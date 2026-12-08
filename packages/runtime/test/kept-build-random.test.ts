@@ -5,7 +5,7 @@ import type { CorePod } from "../src/core-pod.js";
 import { MemoryFiles } from "../src/files.js";
 import { featureStory } from "../src/conformance.js";
 import { importersNamed } from "../src/importers.js";
-import { kitImports } from "../src/kit-bridge.js";
+import { kitImports } from "../src/kit-imports.js";
 import { localVocabulary, thisRuntime } from "../src/node/runtime.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { importing, type Perform, PERFORMERS, Replay } from "../src/replay.js";
@@ -180,7 +180,7 @@ async function story(seed: number) {
             new TextDecoder()
               .decode(graph)
               .replace(
-                /(cascade:(?:drugName|testName) ")(.)/g,
+                /(cascade(?::|#)(?:drugName|testName)>? ")(.)/g,
                 (_all, before: string, first: string) =>
                   before + first.toLowerCase(),
               ),
@@ -194,7 +194,12 @@ async function story(seed: number) {
     const text = new TextDecoder()
       .decode(bytes)
       .replace(/\tcascade:drugName "[^"]*" ;\n/g, "")
-      .replace(/ cascade:testName "[^"]*" ;/g, "");
+      .replace(/ cascade:testName "[^"]*" ;/g, "")
+      // The same two names where the graph is N-Triples, a statement to a line.
+      .replace(
+        /^\S+ <https:\/\/ns\.cascadeprotocol\.org\/cascade#(?:drugName|testName)> "(?:[^"\\]|\\.)*" \.\r?\n/gm,
+        "",
+      );
     await source.write(
       path.replace("/bridge/E2/", "/bridge/E2-unnamed/"),
       new TextEncoder().encode(text),

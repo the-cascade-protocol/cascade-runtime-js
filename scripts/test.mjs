@@ -40,6 +40,23 @@ try {
   process.stdout.write(`Builds under test: not read: ${error.message}\n`);
 }
 
+// The suite reaches no network, so each adapter's built module is found now: in its checkout, or downloaded into the
+// cache. One that cannot be found is said here, and the tests that read it say so again.
+try {
+  const { checkouts } = await import(
+    pathToFileURL(
+      join("packages", "runtime", "dist", "src", "node", "components.js"),
+    ).href
+  );
+  const components = await checkouts(process.cwd(), (line) =>
+    process.stdout.write(`${line}\n`),
+  );
+  for (const adapter of components.config.adapters)
+    await components.adapter(adapter);
+} catch (error) {
+  process.stdout.write(`Adapters: not found: ${error.message}\n`);
+}
+
 const run = spawnSync(
   process.execPath,
   [

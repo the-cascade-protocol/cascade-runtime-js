@@ -147,6 +147,11 @@ import names, so that one call files the export and an About for every profile n
 `bringIn` runs the matcher (call no `match`), and writes nothing of an export already in. A list, `claimProfiles: [profile]`, claims the
 profiles it names where the app has them beforehand; an app that learns them from the import uses the function.
 
+`import` with `{ sourceSchema: true }` also checks each document against the schema its format publishes (HL7's JSON
+Schema for FHIR R4, the CDA schema for C-CDA). What a document breaks is listed in the result's `schemaRulesBroken`,
+each with its document, its file, the place and what the checker says; the import goes on. Left out, the check is not
+made and costs nothing.
+
 The four lists are of the profiles of the versions this import wrote: `claimedProfiles` (the Abouts `bringIn` filed),
 `unclaimedProfiles` (no counting About or NotAbout answers them), `disclaimedProfiles` (a counting NotAbout answers them: the
 person already said they are not theirs) and `heldBackProfiles` (a person's About stands against a counting NotAbout, which
@@ -720,12 +725,11 @@ answers are kept in `cascade-answers:<name>`, `podTitle(name)` reads the title t
 it was made (undefined where none is kept), and `deletePod(name)` deletes both. Its address is a name, never the page's. A browser may clear its storage,
 and the pod with it. A pod with kept answers opens and answers its questions
 without the engine, a 4 MB module; the first call that computes loads it, and
-`warm()` loads it and compiles the Bridge ahead, so both are ready when a
-record arrives.
+`warm()` loads it ahead, so it is ready when a record arrives.
 A browser has no path, so `look` and `import` take the files the person picked,
 each by its path: `new Map([...input.files].map((file) => [file.webkitRelativePath || file.name, file]))`
 from an `<input type="file">`, with `webkitdirectory` for an export's folder.
-Node takes such a map too. The first `import` loads the Bridge, about 4.5 MB.
+Node takes such a map too. The first `import` loads the adapters' modules, a few megabytes each.
 A browser keeps its tables in one IndexedDB database for the app,
 `<name>:cascade-tables`, `name` the page's folder unless
 `configureTables({ name, fetch })` says otherwise before the first pod opens.

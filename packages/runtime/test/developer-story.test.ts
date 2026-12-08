@@ -207,7 +207,7 @@ const AMLODIPINE = {
 
 /**
  * The scripts the README and the get-started page walk a developer through, run as that developer runs them: from a
- * folder outside the repository, on a kit's downloads, with the real Bridge.
+ * folder outside the repository, on a kit's downloads, with the real adapters.
  */
 describe("The developer story's scripts, run from a fresh folder · developer-story/allergies.mjs, developer-story/medications.mjs, developer-story/first.mjs, developer-story/app.mjs, developer-story/review.mjs", () => {
   describe("when `allergies.mjs` is run on Alex's first export", () => {

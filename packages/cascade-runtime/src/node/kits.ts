@@ -13,7 +13,7 @@ import {
 } from "@cascade-runtime/runtime/node";
 import { tablesBeside } from "../index.js";
 import type { Phase } from "../phase.js";
-import type { LoadedBridge } from "../pod.js";
+import type { LoadedAdapters } from "../pod.js";
 import { shipped, Tables } from "../tables.js";
 import { installedParts, resolved, type ResolvedParts } from "./resolved.js";
 import { acceptOptions } from "../options.js";
@@ -180,7 +180,7 @@ export async function setUpTables(pods: string, phase: Phase): Promise<Tables> {
 
 /**
  * A kit's story replayed into a missing or empty folder, through the step named or to the end: the pod keeps the
- * story's address and subject. Each import step is converted with the Bridge and the adapters the package carries.
+ * story's address and subject. Each import step is converted with the adapters the package carries.
  * It is given the tables it is told, by default those of
  * the app beside the folder, which `openPod` gives it there, and is recorded as opened with them; the story's own
  * `reference` and `open` steps, which name the kit's own versions, are not performed.
@@ -198,7 +198,7 @@ export async function replayKit(
 
 /** `replayKit` from the parts given, whose vocabulary carries the kit. */
 export async function replayKitFrom(
-  parts: Pick<ResolvedParts, "local" | "loadBridge">,
+  parts: Pick<ResolvedParts, "local" | "loadAdapters">,
   kit: string,
   folder: string,
   options: { through?: string; tables?: Tables } = {},
@@ -216,11 +216,11 @@ export async function replayKitFrom(
     () => new OxigraphStore(),
     through,
   );
-  let bridge: Promise<LoadedBridge> | undefined;
+  let loading: Promise<LoadedAdapters> | undefined;
   try {
     if (told.some(({ happened }) => happened.kind === "import")) {
-      bridge = parts.loadBridge();
-      bridge.catch(() => undefined);
+      loading = parts.loadAdapters();
+      loading.catch(() => undefined);
     }
     const tables = options.tables ?? (await tablesBeside(dirname(target)));
     const references = await tables.references();
@@ -231,7 +231,8 @@ export async function replayKitFrom(
       {
         ...through,
         tables: () => Promise.resolve(references),
-        adapters: async () => (await (bridge ??= parts.loadBridge())).adapters,
+        adapters: async () =>
+          (await (loading ??= parts.loadAdapters())).adapters,
       },
     );
     await tables.recordOpen(
@@ -246,6 +247,6 @@ export async function replayKitFrom(
       ...(refused === undefined ? {} : { refused }),
     }));
   } finally {
-    await (await bridge?.catch(() => undefined))?.close();
+    await (await loading?.catch(() => undefined))?.close();
   }
 }

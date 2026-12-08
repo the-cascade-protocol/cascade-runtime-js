@@ -118,7 +118,7 @@ const file = (rows: Row[]) => ({
 });
 
 /**
- * The runtime's performance file is rows in the Bridge spec's result format: the headline times come from unprobed
+ * The runtime's performance file is rows in cascade-bridge-spec's result format: the headline times come from unprobed
  * runs and the stages and counts from one probed run, and a comparison of two files says what moved, as a change in
  * percent and a multiple.
  */
@@ -140,7 +140,12 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
             ms: 20,
           },
           { name: "question:pod/My lab results", calls: 1, ms: 12, wallMs: 12 },
-          { name: "bridge.stage:records", calls: 1, ms: 9, wallMs: 9 },
+          {
+            name: "adapter.stage:find the records",
+            calls: 1,
+            ms: 9,
+            wallMs: 9,
+          },
         ],
         counts: {
           "store.queries": 40,
@@ -483,7 +488,7 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
   });
 
   describe("given a file as the harness writes it", () => {
-    it("holds to the Bridge spec's result schema, when its checkout is beside this one", async (t) => {
+    it("holds to cascade-bridge-spec's result schema, when its checkout is beside this one", async (t) => {
       let schema: object;
       try {
         schema = JSON.parse(

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,13 +26,6 @@ describe("Importing the package in a web page · browserBuildVersion(), cascadeR
 
     before(async () => {
       stage = await mkdtemp(join(tmpdir(), "cascade-entry-"));
-      const bridge = join(stage, "bridge");
-      await mkdir(bridge);
-      await writeFile(
-        join(bridge, "cascade_bridge.js"),
-        "export function initSync() {}\n",
-      );
-      await writeFile(join(bridge, "cascade_bridge_bg.wasm"), new Uint8Array());
       version = await bundleBrowser(join(stage, "dist", "browser"), {
         commit: "0123456789abcdef0123456789abcdef01234567",
         dirty: false,
@@ -42,7 +35,6 @@ describe("Importing the package in a web page · browserBuildVersion(), cascadeR
             commit: "abc",
           },
         ],
-        bridge,
       });
       await writeFile(
         join(stage, "package.json"),

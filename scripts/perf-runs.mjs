@@ -161,7 +161,6 @@ function buildSection(run, build, { viewer, pages, glossary }) {
   };
   const steps = build.trace.top.slice(0, TABLE_STEPS);
   const runMs = build.trace.runMs;
-  const queries = build.trace.bridgeQueries ?? [];
   const merged = build.trace.merged ?? 0;
   const left = build.trace.calls - build.trace.drawn - merged;
   const drawn = [
@@ -182,17 +181,6 @@ function buildSection(run, build, { viewer, pages, glossary }) {
         : `${Math.round((100 * step.selfMs) / runMs)}%`;
     return `<tr><td>${sentence === undefined ? "" : `${esc(sentence)} `}<code>${esc(step.name)}</code></td><td class="n">${shown(step.selfMs / 1000, "s")}</td><td class="n">${share}</td></tr>`;
   });
-  const bridge =
-    queries.length === 0
-      ? ""
-      : `<details><summary>Time per Bridge query</summary><table>${queries
-          .map(
-            (query) =>
-              `<tr><td><code>${esc(query.name)}</code></td><td class="n">${shown(query.ms / 1000, "s")}</td><td class="n">${query.calls.toLocaleString("en-US")} runs</td></tr>`,
-          )
-          .join(
-            "",
-          )}</table><span class="size">The Bridge says how long each query took in all, not when, so a trace does not draw them and a Bridge step's own time includes them.</span></details>`;
   const cpu =
     build.cpu === undefined
       ? `<span class="gone">Which code took it (CPU profile): not produced for this scenario</span>`
@@ -218,7 +206,6 @@ ${rows.join("\n")}
 </tbody>
 </table>
 <p class="caption">The ${steps.length} steps that spent the longest running on their own, not counting the steps they called${runMs === undefined ? "" : `, of the ${shown(runMs / 1000, "s")} the probed run took`}.</p>
-${bridge}
 <p class="links">${link("Where the time went (flame graph)", "Where the time went", build.trace.file, build.trace.bytes, "trace")}${drawn.length === 0 ? "" : ` <span class="size">${drawn.join("; ")}</span>`}<br>${cpu}</p>
 </div>`;
 }

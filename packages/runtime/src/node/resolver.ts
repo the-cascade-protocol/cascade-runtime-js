@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve as absolute } from "node:path";
 import { type Followed, repositoryName, treeIri } from "../config.js";
 import { counted } from "../probe.js";
+import { MODULE_BUILT_FROM, MODULE_WASM } from "../load-adapter.js";
+import { pickedBuild, releasedAdapter } from "./adapter-build.js";
 import { checkout, git } from "./git.js";
 
 export type Source = "sibling" | "folder" | "fetched" | "packed";
@@ -180,7 +182,8 @@ export function optionsKey(options: ResolverOptions): string {
   ]);
 }
 
-async function stamped(path: string): Promise<string> {
+/** A file's size and time of change, which differ when it does; `-` for none. */
+export async function stamped(path: string): Promise<string> {
   const found = await stat(path).catch(() => undefined);
   return found === undefined ? "-" : `${found.size}:${found.mtimeMs}`;
 }
@@ -281,4 +284,65 @@ async function resolveNow(
         ? await onDisk(component, "folder", absolute(handedIn))
         : await fetched(component, options.cache);
   return resolved;
+}
+
+/**
+ * The folder an adapter is read from, which holds its built module: a checkout on disk where `dist/` is built in it
+ * from the commit the checkout is at, and one built from any other commit is refused;
+ * for a checkout with none and nothing uncommitted, the build its repository published for the commit it is at;
+ * with no checkout, the build {@link pickedBuild} picks. The run says which.
+ */
+/** What builds an adapter's module in its checkout. */
+const BUILD = "sh adapter.sh build --fast";
+
+export async function resolveAdapter(
+  component: Followed,
+  options: ResolverOptions,
+): Promise<Resolved> {
+  const { repository } = component;
+  const name = repositoryName(component);
+  if (localCheckout(component, options) === undefined) {
+    const { commit, how } = await pickedBuild(repository, options.cache);
+    const folder = await releasedAdapter(repository, commit, options.cache);
+    options.log?.(
+      `${name}: the build of ${short(commit)}, ${how}, in ${folder}`,
+    );
+    return {
+      component,
+      source: "fetched",
+      folder,
+      commit,
+      uncommitted: 0,
+      version: commit,
+      iri: treeIri(component, commit),
+    };
+  }
+  const local = await resolve(component, options);
+  const built = await stat(join(local.folder, MODULE_WASM)).catch(
+    () => undefined,
+  );
+  if (built !== undefined) {
+    const from = (
+      await readFile(join(local.folder, MODULE_BUILT_FROM), "utf8").catch(
+        () => "",
+      )
+    ).trim();
+    if (local.commit !== undefined && from !== local.commit)
+      throw new Error(
+        `${local.folder} holds a module built from ${from === "" ? "no commit it names" : short(from)}, and the checkout is at ${short(local.commit)}: build it again with ${BUILD}`,
+      );
+    options.log?.(
+      `${name}: the module built in its checkout at ${built.mtime.toISOString()}`,
+    );
+    return local;
+  }
+  if (local.commit === undefined || local.uncommitted !== 0)
+    throw new Error(
+      `${local.folder} holds no built adapter and is not at a clean commit: build it with ${BUILD}`,
+    );
+  const folder = await releasedAdapter(repository, local.commit, options.cache);
+  options.log?.(
+    `${name}: no module is built in ${local.folder}, so the published build of its commit is used, in ${folder}`,
+  );
+  return { ...local, folder };
 }

@@ -5,12 +5,11 @@ export interface ExportDocument {
   /** Its path within the files the export was read from. */
   readonly path: string;
   readonly bytes: Uint8Array;
-  /** What it is, offered only to the adapters whose `bridge:sourceMediaType` is the same. */
+  /** What it is, offered only to the adapters that read that media type. */
   readonly mediaType: string;
-  readonly envelope?: string;
   /**
    * What the export says of the document and of its import, as Turtle about `bridge:thisDocument` and
-   * `bridge:thisImport`, for the Bridge to state.
+   * `bridge:thisImport`, for the adapter to state.
    */
   facts(importStarted: string): Uint8Array;
 }

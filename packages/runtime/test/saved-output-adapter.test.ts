@@ -1,30 +1,29 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import {
-  type BridgeDocument,
-  isBridgeError,
-  type LoadedAdapter,
-} from "../src/bridge.js";
+  type AdapterDocument,
+  isAdapterError,
+  type Adapter,
+} from "../src/adapter.js";
 import { MemoryFiles } from "../src/files.js";
 import { documentName } from "../src/names.js";
-import { SavedOutputBridge } from "../src/saved-output-bridge.js";
+import { savedOutputAdapter } from "../src/saved-output-adapter.js";
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
-const ADAPTER = { iri: "https://adapter.example/tree/c/", files: new Map() };
 const PEANUT = "s/export/clinical-records/AllergyIntolerance-peanut.json";
 
 /** A document of the story's export, named as a runtime names it. */
-async function documentOf(text: string): Promise<BridgeDocument> {
+async function documentOf(text: string): Promise<AdapterDocument> {
   const content = bytes(text);
   return { iri: await documentName(content), bytes: content };
 }
 
 /**
- * A kit saves, beside each export, the graph the Bridge made of each document. `SavedOutputBridge` answers a conversion
- * from those files, so a story replays where no Bridge can run, and what the kit saved stays the expected output every
+ * A kit saves, beside each export, the graph its adapter made of each document. `savedOutputAdapter` answers a conversion
+ * from those files, so a story replays where no adapter can run, and what the kit saved stays the expected output every
  * runtime is held to.
  */
-describe("Converting from a kit's saved output · SavedOutputBridge.of()", () => {
+describe("Converting from a kit's saved output · savedOutputAdapter()", () => {
   const peanut = '{"resourceType": "AllergyIntolerance", "id": "peanut"}';
   const mango = '{"resourceType": "AllergyIntolerance", "id": "mango"}';
   const graph = bytes("<urn:record> a <urn:Allergy> .");
@@ -43,54 +42,39 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
   });
 
   describe("given a step whose export is a folder of documents", () => {
-    let adapter: LoadedAdapter;
+    let adapter: Adapter;
 
     before(async () => {
-      adapter = await (
-        await SavedOutputBridge.of(story, {
-          export: "s/export",
-          converted: "s/bridge",
-        })
-      ).load(ADAPTER);
-    });
-
-    it("accepts a document the step saved output for", async () => {
-      assert.equal(await adapter.accepts(await documentOf(peanut)), true);
+      adapter = await savedOutputAdapter(story, {
+        export: "s/export",
+        converted: "s/bridge",
+      });
     });
 
     it("converts it to the graph saved under its file's name", async () => {
       const converted = await adapter.convert(await documentOf(peanut));
       assert.deepEqual(converted.graph, graph);
-      assert.equal(converted.findings, undefined);
+      assert.deepEqual(converted.findings, []);
     });
 
-    it("rejects a conversion that asks for findings with a BridgeError of kind `bridge`: it saves none", async () => {
-      await assert.rejects(
-        adapter.convert(await documentOf(peanut), { findings: true }),
-        (error) => isBridgeError(error) && error.kind === "bridge",
-      );
-    });
-
-    it("accepts a document the step saved nothing for", async () => {
+    it("accepts every document, one the step saved nothing for too", async () => {
       assert.equal(await adapter.accepts(await documentOf(mango)), true);
     });
 
-    it("rejects the conversion of that document with a BridgeError of kind `bridge`", async () => {
+    it("rejects the conversion of that document with an AdapterError of kind `fault`", async () => {
       await assert.rejects(
         adapter.convert(await documentOf(mango)),
-        (error) => isBridgeError(error) && error.kind === "bridge",
+        (error) => isAdapterError(error) && error.kind === "fault",
       );
     });
   });
 
   describe("given a step whose export is one document", () => {
     it("converts the document to the graph saved under its file's name", async () => {
-      const adapter = await (
-        await SavedOutputBridge.of(story, {
-          export: PEANUT,
-          converted: "s/bridge",
-        })
-      ).load(ADAPTER);
+      const adapter = await savedOutputAdapter(story, {
+        export: PEANUT,
+        converted: "s/bridge",
+      });
       assert.deepEqual(
         (await adapter.convert(await documentOf(peanut))).graph,
         graph,

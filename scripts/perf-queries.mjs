@@ -8,10 +8,10 @@ import { storedTitle } from "./perf-stored.mjs";
 
 /**
  * The rows a page keeps of a build's file for the queries: those of the scenario, and what the first import is read against, the
- * probed run's total, the Bridge's conversion and the queries inside it, and the vocabulary's own queries the import runs.
+ * probed run's total, the adapters' conversion, and the vocabulary's own queries the import runs.
  */
 export const QUERIES_ROW =
-  /^(?:each-query-[^/]+\/(?:total|reference-load|database-load|(?:sparql|sql|page|rows|equal|timeout|not-run)\/.+|count\/(?:queries|with-sql|without-sql|not-run))|fresh-first-screen-[^/]+\/(?:probed-total|count\/records|stage\/(?:arrivals\.convert|bridge\.query-.+|derive\.step-queries-.+|build\.query-.+|matcher\.rule-.+)))$/;
+  /^(?:each-query-[^/]+\/(?:total|reference-load|database-load|(?:sparql|sql|page|rows|equal|timeout|not-run)\/.+|count\/(?:queries|with-sql|without-sql|not-run))|fresh-first-screen-[^/]+\/(?:probed-total|count\/records|stage\/(?:arrivals\.convert|derive\.step-queries-.+|build\.query-.+|matcher\.rule-.+)))$/;
 
 /** What the section is about, for the pages: what is asked, of what, and how the figures are made. */
 export const QUERIES_ABOUT =
@@ -156,10 +156,9 @@ export function queriesOf(file, key) {
     `fresh-first-screen-${key}/stage/arrivals.convert`,
   );
   if (probed !== undefined && probed > 0 && convert !== undefined) {
-    const adapters = staged("bridge.query-");
     line(
       "import",
-      `Of the first import's ${took(probed)} (measured with the probe on), the Bridge's conversion took ${took(convert)} (${pct(convert / probed)}), and the adapters' own queries inside it ${took(adapters)} (${pct(adapters / probed)}).`,
+      `Of the first import's ${took(probed)} (measured with the probe on), the adapters' conversion took ${took(convert)} (${pct(convert / probed)}).`,
     );
     const inside = staged(
       "derive.step-queries-",

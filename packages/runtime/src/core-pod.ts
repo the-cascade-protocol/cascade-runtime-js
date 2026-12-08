@@ -2,13 +2,14 @@ import { ConnectRefused, readConnect } from "@cascade-runtime/fhir-pull";
 import {
   type ChangeTimeDropped,
   type NotCarried,
+  type SchemaRuleBroken,
   entryChecked,
   fileConnect,
   fileEntry,
   fileExport,
 } from "./arrivals.js";
 import { counted, countedQuery, timed, timedAside } from "./probe.js";
-import type { AdaptersOf, ConvertBudget } from "./bridge.js";
+import type { AdaptersOf, ConvertOptions } from "./adapter.js";
 import {
   builtFileBytes,
   type Derive,
@@ -229,8 +230,10 @@ export interface Performed {
   readonly profilesNamed?: readonly string[];
   /** Each source change time an import's arrival stated and its revision does not carry, being no `xsd:dateTime` that states a time zone from -14:00 to +14:00 or whose instant in UTC is outside the years 0001 to 9999. */
   readonly changeTimesDropped?: readonly ChangeTimeDropped[];
-  /** Each place of a document an import brought that its adapter does not carry, as the Bridge counted it. */
+  /** Each place of a document an import brought that its adapter does not carry, as the adapter counted it. */
   readonly notCarried?: readonly NotCarried[];
+  /** Each thing a document an import brought breaks of its format's schema, where the import asked for that check. */
+  readonly schemaRulesBroken?: readonly SchemaRuleBroken[];
 }
 
 /** The steps whose perform reads none of what the build writes, so that within `deferring` they leave their rebuild to the next read. */
@@ -1336,19 +1339,20 @@ export class CorePod {
    * An export's or a download's arrival: its documents, as the first importer that reads the path finds them, each
    * converted by the first adapter of its media type that accepts it (A1 to A11, A14). The adapters are asked for only
    * once an importer reads the path. `onProgress` is told as loading the adapter, each conversion and saving begin;
-   * each conversion is held to `budget`.
+   * `asked.sourceSchema` has each document checked against the schema its format publishes.
    */
   async import(
     exported: Pick<Files, "read" | "list">,
     folder: string,
     adapters: () => Promise<AdaptersOf>,
     onProgress?: OnProgress,
-    budget?: ConvertBudget,
+    asked?: Pick<ConvertOptions, "sourceSchema">,
   ): Promise<Performed> {
     const { importers } = this.#options;
     let profilesNamed: readonly string[] = [];
     let changeTimesDropped: readonly ChangeTimeDropped[] = [];
     let notCarried: readonly NotCarried[] = [];
+    let schemaRulesBroken: readonly SchemaRuleBroken[] = [];
     let filesOf: ReadonlyMap<string, readonly string[]> | undefined;
     const performed = await this.#step(
       async (context) => {
@@ -1378,12 +1382,13 @@ export class CorePod {
               return timedAside("core-pod.import.adapters", adapters);
             },
             onProgress,
-            budget,
+            asked,
           ),
         );
         profilesNamed = filed.patients;
         changeTimesDropped = filed.changeTimesDropped;
         notCarried = filed.notCarried;
+        schemaRulesBroken = filed.schemaRulesBroken;
         filesOf = filed.filesOf;
         await onProgress?.({ part: "saving" });
         return filed.activity;
@@ -1398,6 +1403,7 @@ export class CorePod {
           profilesNamed,
           ...(changeTimesDropped.length === 0 ? {} : { changeTimesDropped }),
           ...(notCarried.length === 0 ? {} : { notCarried }),
+          ...(schemaRulesBroken.length === 0 ? {} : { schemaRulesBroken }),
         }
       : performed;
   }

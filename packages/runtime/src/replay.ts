@@ -1,4 +1,4 @@
-import type { AdaptersOf } from "./bridge.js";
+import type { AdaptersOf } from "./adapter.js";
 import {
   BuildFailure,
   CorePod,
@@ -10,7 +10,7 @@ import type { Files } from "./files.js";
 import type { Importer } from "./importer.js";
 import type { Layout } from "./layout.js";
 import { References } from "./references.js";
-import { SavedOutputBridge, stemsOf } from "./saved-output-bridge.js";
+import { savedOutputAdapter, stemsOf } from "./saved-output-adapter.js";
 import { CASCADE, type StepFile } from "./step.js";
 import type { StoreFactory } from "./store.js";
 import type { ProposalAnswer, Step, StepKind, Story } from "./story.js";
@@ -76,10 +76,10 @@ function inStory(folder: string, path: string): string {
 }
 
 /**
- * Whether the story saves Bridge output in `converted`, an import step's own folder under `bridge/`. A step whose
+ * Whether the story saves converted output in `converted`, an import step's own folder under `bridge/`. A step whose
  * folder holds any reads it; a step whose folder holds none has its download converted.
  */
-export async function savesBridgeOutput(
+export async function savesConvertedOutput(
   source: Pick<Files, "list">,
   converted: string,
 ): Promise<boolean> {
@@ -181,7 +181,6 @@ function recording(
       free: () => adapter.free(),
       convert: async (document, options) => {
         const conversion = await adapter.convert(document, options);
-        if (conversion.detected === false) return conversion;
         const stem = stems.get(document.iri);
         if (stem === undefined)
           throw new Error(
@@ -194,7 +193,7 @@ function recording(
 }
 
 /**
- * An import: its export's or its download's documents, of any media type, converted by the Bridge output the story saved
+ * An import: its export's or its download's documents, of any media type, converted by the output the story saved
  * in the step's folder, or, where it saved none, by the `adapters` given. Those conversions' graphs are also written to `kept`,
  * where the story would save them.
  */
@@ -209,7 +208,7 @@ export function importing(
     const converted = inStory(story.folder, happened.converted);
     if (
       adapters !== undefined &&
-      !(await savesBridgeOutput(story.source, converted))
+      !(await savesConvertedOutput(story.source, converted))
     ) {
       const stems =
         kept === undefined ? undefined : await stemsOf(story.source, folder);
@@ -221,13 +220,9 @@ export function importing(
           : recording(loaded, kept, converted, stems);
       });
     }
-    const bridge = await SavedOutputBridge.of(story.source, {
+    const adapter = await savedOutputAdapter(story.source, {
       export: folder,
       converted,
-    });
-    const adapter = await bridge.load({
-      iri: `${story.source.iri}${converted}/`,
-      files: new Map(),
     });
     try {
       begun(story, step);

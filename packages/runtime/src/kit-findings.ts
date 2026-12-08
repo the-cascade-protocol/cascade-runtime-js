@@ -1,18 +1,13 @@
-import type { AdaptersOf } from "./bridge.js";
+import type { AdaptersOf } from "./adapter.js";
 import { type Assertion, featureStory } from "./conformance.js";
 import type { Files } from "./files.js";
 import { triples } from "./graphs.js";
 import type { Importer } from "./importer.js";
-import { kitImports } from "./kit-bridge.js";
+import { kitImports } from "./kit-imports.js";
 import { kitsOf } from "./kit.js";
 import { OxigraphStore } from "./oxigraph-store.js";
-import type { Term } from "./rdf.js";
+import { Shapes } from "./shapes.js";
 
-const OA = "http://www.w3.org/ns/oa#";
-const RDF_VALUE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#value";
-const SH_RESULT_SEVERITY = "http://www.w3.org/ns/shacl#resultSeverity";
-const SH_RESULT_PATH = "http://www.w3.org/ns/shacl#resultPath";
-const SH_RESULT_MESSAGE = "http://www.w3.org/ns/shacl#resultMessage";
 const SH_VIOLATION = "http://www.w3.org/ns/shacl#Violation";
 
 /**
@@ -40,56 +35,19 @@ export function unvouchedFor(
 }
 
 /**
- * Each finding of severity Violation that a conversion draws, as a person reads it: its body (the shape's constraint, or
- * `bridge:PredicateNotDeclared`), the path it gives (else the selectors' path in the document) and its message, where it
- * has one.
+ * Each result of severity Violation the vocabulary's shapes give of a graph, as a person reads one: an adapter's
+ * module converts and validates nothing.
  */
-export function violationsOf(findings: Uint8Array | undefined): string[] {
-  if (findings === undefined || findings.length === 0) return [];
-  const { notes, of, selected } = readNotes(findings);
-  return notes
-    .filter((note) =>
-      of(note, SH_RESULT_SEVERITY).some(
-        (severity) => severity.value === SH_VIOLATION,
-      ),
-    )
-    .map((note) => {
-      const body = of(note, `${OA}hasBody`)[0]?.value ?? "a finding";
-      const path = of(note, SH_RESULT_PATH)[0]?.value ?? selected(note);
-      const message = of(note, SH_RESULT_MESSAGE)[0]?.value;
-      return `${body} is a violation of the vocabulary's shapes at ${path}${message === undefined ? "" : `: ${message}`}`;
+export async function shapeViolations(
+  graph: Uint8Array,
+  shapes: Shapes,
+): Promise<string[]> {
+  return (await shapes.results(triples(graph)))
+    .filter(({ severity }) => severity.value === SH_VIOLATION)
+    .map(({ sourceConstraintComponent, path, focusNode, message }) => {
+      const said = message.join(" ");
+      return `${sourceConstraintComponent.value} is a violation of the vocabulary's shapes at ${path?.value ?? focusNode.value}${said === "" ? "" : `: ${said}`}`;
     });
-}
-
-/** The notes of a conversion's findings, what each says of a node, and the path a note's selectors give. */
-function readNotes(findings: Uint8Array): {
-  notes: Term[];
-  of: (node: Term, predicate: string) => Term[];
-  selected: (note: Term) => string;
-} {
-  const all = triples(findings);
-  const of = (node: Term, predicate: string): Term[] =>
-    all
-      .filter(([s, p]) => s.value === node.value && p.value === predicate)
-      .map(([, , o]) => o);
-  const notes = all
-    .filter(([, p]) => p.value === `${OA}hasBody`)
-    .map(([note]) => note);
-  const selected = (note: Term): string => {
-    const chain: string[] = [];
-    for (const target of of(note, `${OA}hasTarget`))
-      for (const selector of of(target, `${OA}hasSelector`))
-        for (
-          let each: Term | undefined = selector;
-          each !== undefined;
-          each = of(each, `${OA}refinedBy`)[0]
-        ) {
-          const value = of(each, RDF_VALUE)[0]?.value;
-          if (value) chain.push(value);
-        }
-    return chain.join(" | ");
-  };
-  return { notes, of, selected };
 }
 
 /** What the kits' documents fail. */
@@ -127,8 +85,8 @@ export function kitAssertions(
 
 /**
  * What fails, by kit, step and stem, for each document its importers find in an import step's download: the first adapter
- * to accept it converts it, and fails it where the Bridge leaves the graph unvalidated or its output validation draws a
- * Violation. A document no adapter accepts is counted, not failed.
+ * to accept it converts it, and the graph is validated here against the vocabulary's shapes: a Violation fails it. A
+ * document no adapter accepts is counted, not failed.
  */
 export async function kitFindings(options: {
   readonly vocabulary: Files;
@@ -141,6 +99,7 @@ export async function kitFindings(options: {
   const seen = new Set<string>();
   let converted = 0;
   let unaccepted = 0;
+  let shapes: Promise<Shapes> | undefined;
   for (const kit of await kitsOf(files)) {
     const skippedBefore = skipped.length;
     const convertedBefore = converted;
@@ -176,12 +135,12 @@ export async function kitFindings(options: {
           continue;
         }
         converted++;
-        const made = await accepting.convert(offered, { findings: true });
-        if (made.unvalidated !== undefined)
-          differ.push(
-            `${where}: its graph was not validated (${made.unvalidated})`,
-          );
-        for (const violation of violationsOf(made.findings))
+        const made = await accepting.convert(offered);
+        const violations = await shapeViolations(
+          made.graph,
+          await (shapes ??= Shapes.read(files, () => new OxigraphStore())),
+        );
+        for (const violation of violations)
           differ.push(`${where}: ${violation}`);
       }
     }

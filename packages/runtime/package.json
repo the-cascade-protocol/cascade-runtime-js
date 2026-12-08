@@ -26,6 +26,7 @@
     "hash-wasm": "4.12.0",
     "oxigraph": "0.5.11",
     "rdf-canonize": "5.0.0",
-    "rdf-validate-shacl": "0.6.5"
+    "rdf-validate-shacl": "0.6.5",
+    "tar": "8.1.5"
   }
 }

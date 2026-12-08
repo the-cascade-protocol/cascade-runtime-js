@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve as absolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -18,12 +17,9 @@ import {
   written,
 } from "@cascade-runtime/runtime";
 import {
-  BRIDGE_REPOSITORY,
-  type BridgePackageFound,
   BUILD as RELEASE,
   checkout,
   FolderFiles,
-  findBridgePackage,
   findRoot,
   latestBuild,
   type LocalVocabulary,
@@ -38,7 +34,6 @@ import {
   archivedFiles,
 } from "@cascade-runtime/runtime/node";
 import type * as Published from "cascade-runtime/published";
-import { explorerArguments } from "../hub/explorer-arguments.js";
 import {
   type Example,
   hubFiles,
@@ -70,7 +65,6 @@ const RUNTIME_CLI = join(
 );
 const RUNTIME = "https://github.com/the-cascade-protocol/cascade-runtime-js";
 const EXAMPLE = "alex-rivera";
-const BRIDGE = "cascade-bridge-rs";
 const STAGE = join(ROOT, "build", "package");
 const STARTER = "cascade-starter-kit";
 const PAGES = join(ROOT, "build", "pages");
@@ -252,21 +246,6 @@ const resolvedIngredient = (resolved: Resolved): Ingredient =>
     resolved.uncommitted,
   );
 
-/** The Bridge's build a run uses, named by its release, or by the commit a checkout's build was made from. */
-function bridgeIngredient(found: BridgePackageFound): Ingredient {
-  return found.release === undefined
-    ? {
-        name: BRIDGE,
-        version: `${found.commit.slice(0, 12)}${found.dirty ? ", with uncommitted changes" : ""}`,
-        href: treeIri({ repository: BRIDGE_REPOSITORY }, found.commit),
-      }
-    : {
-        name: BRIDGE,
-        version: found.release,
-        href: `${BRIDGE_REPOSITORY}/releases/tag/${found.release}`,
-      };
-}
-
 /**
  * The commit of the vocabulary the package `npm run build:package` staged carries, whose published samples are the
  * examples' pods: only a packed package publishes them.
@@ -351,7 +330,6 @@ const reportFileOf = (named: string | undefined): string =>
  */
 async function readAdapters(
   followed: readonly Followed[],
-  folders: Map<string, string>,
 ): Promise<AdapterRead[]> {
   const siblingsIn = await siblingsOf(ROOT);
   const cache = join(ROOT, "build", "cache");
@@ -359,7 +337,6 @@ async function readAdapters(
     followed.map(async (adapter): Promise<AdapterRead> => {
       try {
         const resolved = await resolve(adapter, { siblingsIn, cache, log });
-        folders.set(adapter.repository, resolved.folder);
         return {
           repository: adapter.repository,
           files: new FolderFiles(resolved.folder, resolved.iri),
@@ -375,64 +352,13 @@ async function readAdapters(
   );
 }
 
-/**
- * The explorer of one adapter: cascade-bridge-spec's `scripts/adapter_explorer.py`, from the sibling checkout or the head of
- * its default branch, run over the adapter's checkout and the vocabulary's, with Python 3.10 or later and rdflib
- * (`PYTHON` names the interpreter when it is not `python3`). Its files are read back and its folder removed.
- */
-async function explorerOf(
-  adapter: string,
-  folder: string,
-  vocabularyFolder: string,
-): Promise<Map<string, Uint8Array>> {
-  const spec = await bridgeSpec();
-  const out = join(await mkdtemp(join(tmpdir(), "explorer-")), "out");
-  try {
-    await promisify(execFile)(
-      process.env.PYTHON ?? "python3",
-      explorerArguments({
-        script: join(spec.folder, "scripts", "adapter_explorer.py"),
-        adapterFolder: folder,
-        vocabularyFolder,
-        repository: adapter,
-        report: "../../conformance/",
-        out,
-      }),
-      { maxBuffer: 1 << 26 },
-    );
-    const files = new FolderFiles(out);
-    const read = new Map<string, Uint8Array>();
-    for (const path of await files.list("")) {
-      const bytes = await files.read(path);
-      if (bytes !== undefined) read.set(path, bytes);
-    }
-    return read;
-  } catch (error) {
-    const stderr =
-      error instanceof Error && "stderr" in error
-        ? String(error.stderr).trim().split(/\r?\n/).slice(-3).join(" ")
-        : "";
-    const said =
-      stderr !== ""
-        ? stderr
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    throw new Error(`the explorer of ${adapter} could not be made: ${said}`, {
-      cause: error,
-    });
-  } finally {
-    await rm(dirname(out), { recursive: true, force: true });
-  }
-}
-
 /** Runs the work on the first call, and gives the same answer to every call after. */
 function once<T>(work: () => Promise<T>): () => Promise<T> {
   let answer: Promise<T> | undefined;
   return () => (answer ??= work());
 }
 
-/** The cascade-bridge-spec checkout the explorers are made with, resolved once for every adapter. */
+/** The cascade-bridge-spec checkout the Bridge terms are read from, resolved once. */
 const bridgeSpec = once(async () =>
   resolve(BRIDGE_SPEC, {
     siblingsIn: await siblingsOf(ROOT),
@@ -449,12 +375,8 @@ function pagesContext(
   vocabulary: LocalVocabulary,
   reportFile: string,
   chrome: Chrome,
-  explorers: boolean,
 ): PagesContext {
-  const folders = new Map<string, string>();
-  const adapters = once(() =>
-    readAdapters(vocabulary.config.adapters, folders),
-  );
+  const adapters = once(() => readAdapters(vocabulary.config.adapters));
   return {
     root: ROOT,
     log,
@@ -508,7 +430,6 @@ function pagesContext(
           resolve(followed, { siblingsIn, cache, log }),
         ),
       );
-      const bridge = await findBridgePackage({ siblingsIn, cache, log });
       const runtime = await checkout(ROOT);
       if (runtime === undefined)
         throw new Error(
@@ -525,10 +446,7 @@ function pagesContext(
           ),
           resolvedIngredient(vocabulary.resolved),
         ],
-        configured: [
-          ...adapters.map(resolvedIngredient),
-          bridgeIngredient(bridge),
-        ],
+        configured: adapters.map(resolvedIngredient),
         at: clock.now(),
       };
     }),
@@ -546,13 +464,6 @@ function pagesContext(
       const { folder, iri, version } = await bridgeSpec();
       return { files: new FolderFiles(folder, iri), commit: version };
     },
-    explorer: async (repository) => {
-      if (!explorers) return undefined;
-      await adapters();
-      const folder = folders.get(repository);
-      if (folder === undefined) throw new Error("it was not read");
-      return explorerOf(repository, folder, vocabulary.resolved.folder);
-    },
     start: once(async () => {
       const starter = await latestBuild(
         STARTER_REPOSITORY,
@@ -569,8 +480,7 @@ function pagesContext(
 /**
  * Builds the whole Pages tree into build/pages: the hub's sections, the front page above them, and what reads the tree
  * once it is written. The one command that the pull request's docs site and the deploy both run. `--no-kits` leaves out
- * what is made of the kits, which is most of the time. `--no-explorers` leaves out the adapters' explorers, which need
- * Python 3.10 or later with rdflib; without it a build whose explorer cannot be made fails. `--out` names the folder to write instead of build/pages. `--report` names the conformance run's EARL report, with its
+ * what is made of the kits, which is most of the time. `--out` names the folder to write instead of build/pages. `--report` names the conformance run's EARL report, with its
  * table.md beside it; the spec and conformance pages show every result as not run when there is none.
  */
 async function buildPages(args: string[]): Promise<number> {
@@ -579,7 +489,6 @@ async function buildPages(args: string[]): Promise<number> {
     options: {
       ...CHROME_OPTIONS,
       "no-kits": { type: "boolean" },
-      "no-explorers": { type: "boolean" },
       report: { type: "string" },
       out: { type: "string" },
     },
@@ -588,12 +497,7 @@ async function buildPages(args: string[]): Promise<number> {
   const chrome: Chrome = { ...chromeOf(values), search: true };
   const { tree } = await buildTree({
     sections: SECTIONS,
-    ctx: pagesContext(
-      vocabulary,
-      reportFileOf(values.report),
-      chrome,
-      values["no-explorers"] !== true,
-    ),
+    ctx: pagesContext(vocabulary, reportFileOf(values.report), chrome),
     front: (rows) => hubFiles(viewTitles(vocabulary.layout), rows, chrome),
     finishers: FINISHERS,
     skip: ({ needsKits }) => values["no-kits"] === true && needsKits === true,

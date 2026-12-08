@@ -5,7 +5,7 @@ import { FolderFiles } from "../src/node/folder-files.js";
 import { localVocabulary } from "../src/node/runtime.js";
 import { featurePod } from "../src/node/story-pod.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
-import type { LoadedAdapter } from "../src/bridge.js";
+import { AdapterError, type Adapter } from "../src/adapter.js";
 import { importersNamed } from "../src/importers.js";
 import { checkouts } from "../src/node/components.js";
 import { iri, literal, RDF, type Triple } from "../src/rdf.js";
@@ -267,12 +267,12 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
   }
 
   /**
-   * An import step reads the Bridge output its person saves in the step's own `bridge/<step>/` folder, and converts its
+   * An import step reads the converted output its person saves in the step's own `bridge/<step>/` folder, and converts its
    * download with the adapters where that folder holds nothing. Finn saves the output of three hand-made failure inputs
-   * that no Bridge produces, and of no other step.
+   * that no adapter produces, and of no other step.
    * @rule runtime/the-kit.feature Check 3
    */
-  describe("given a person who saves the Bridge output of some import steps and not of the one replayed", () => {
+  describe("given a person who saves the converted output of some import steps and not of the one replayed", () => {
     let replayed: Replayed["steps"];
 
     before(async () => {
@@ -312,11 +312,11 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
   });
 
   /**
-   * A conversion the replay makes is kept where the kit would save it, for the kit's checks to read as the step's Bridge
+   * A conversion the replay makes is kept where the kit would save it, for the kit's checks to read as the step's converted
    * output. A document its only adapter does not accept is converted all the same, and the step refused: that conversion
    * is no output of the step, so none is kept.
    */
-  describe("given a download its only adapter converts but does not accept", () => {
+  describe("given a download its only adapter does not read", () => {
     let refused: string | undefined;
     let kept: MemoryFiles;
 
@@ -327,13 +327,10 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
       assert.ok(cda !== undefined);
       await source.write("s/downloads/not-a-ccda.xml", cda);
       kept = new MemoryFiles(source.iri);
-      const declining: LoadedAdapter = {
+      const declining: Adapter = {
         accepts: () => Promise.resolve(false),
         convert: () =>
-          Promise.resolve({
-            graph: new TextEncoder().encode("<urn:x:a> <urn:x:b> <urn:x:c> ."),
-            detected: false,
-          }),
+          Promise.reject(new AdapterError("document", "it is not read")),
         free: () => Promise.resolve(),
       };
       const replayed = await replay({

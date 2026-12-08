@@ -18,10 +18,6 @@ export const PINNABLE: Readonly<Record<string, string>> = {
     "https://github.com/the-cascade-protocol/cascade-bridge-adapter-fhir-r4",
   "cascade-bridge-adapter-ccda":
     "https://github.com/the-cascade-protocol/cascade-bridge-adapter-ccda",
-  "cascade-bridge-rs":
-    "https://github.com/the-cascade-protocol/cascade-bridge-rs",
-  "cascade-bridge-spec":
-    "https://github.com/the-cascade-protocol/cascade-bridge-spec",
   "cascade-runtime-js":
     "https://github.com/the-cascade-protocol/cascade-runtime-js",
 };
@@ -127,8 +123,8 @@ export function resolvePins(
 
 /**
  * The environment of the pins: each repository cloned at its commit into `work/pinned/<key>/<name>`, side by side, so
- * the runtime finds the others as its siblings (and downloads the Bridge release of the pinned cascade-bridge-rs
- * commit); the runtime installed and built. Made once per set of commits.
+ * the runtime finds the others as its siblings, and reads each adapter's module as its repository published it for
+ * the pinned commit; the runtime installed and built. Made once per set of commits.
  */
 export async function environment(
   pins: Readonly<Record<string, string>>,
@@ -218,10 +214,7 @@ export async function askerOf(
 
 export { runtimeRoot } from "./paths.js";
 
-/**
- * What the pinned runtime resolves, asked of it, refused where it differs from a pin; and the pins it does not read
- * (cascade-bridge-spec) beside them.
- */
+/** What the pinned runtime resolves, asked of it, refused where it differs from a pin. */
 function resolvedBy(
   runtime: string,
   commits: Readonly<Record<string, string>>,
@@ -234,21 +227,7 @@ function resolvedBy(
         `the pinned runtime resolves ${name} at ${found.commit.slice(0, 12)}, not the pinned ${commit.slice(0, 12)}`,
       );
   }
-  return [
-    ...asked,
-    ...Object.entries(commits)
-      .filter(
-        ([name]) =>
-          name !== "cascade-runtime-js" &&
-          !asked.some((it) => it.name === name),
-      )
-      .map(([name, commit]) => ({
-        name,
-        repository: PINNABLE[name]!,
-        commit,
-        source: "pinned, not read by the runtime",
-      })),
-  ];
+  return asked;
 }
 
 /** The components a build of the runtime resolves, asked of it in its own process. */

@@ -66,11 +66,7 @@ describe("A server bundled with the packed package · openPod(), CASCADE_OXIGRAP
       configFile: false,
       ssr: {
         noExternal: true,
-        external: [
-          "better-sqlite3-multiple-ciphers",
-          "cascade-bridge-rs",
-          "oxigraph",
-        ],
+        external: ["better-sqlite3-multiple-ciphers", "oxigraph"],
       },
       build: {
         ssr: join(folder, "server.js"),

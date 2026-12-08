@@ -82,7 +82,7 @@
     },
     "pins": {
       "type": "object",
-      "description": "Each repository the pod arm depends on, at a commit (or \"main\" for its head when the run is planned): the run clones them side by side, builds that runtime, and makes its pods and runs its cascade-mcp there. cascade-bridge-spec is recorded; the runtime does not read it.",
+      "description": "Each repository the pod arm depends on, at a commit (or \"main\" for its head when the run is planned): the run clones them side by side, builds that runtime, and makes its pods and runs its cascade-mcp there.",
       "required": ["cascade-runtime-js", "cascade-vocabulary"],
       "additionalProperties": false,
       "properties": {
@@ -95,14 +95,6 @@
           "pattern": "^(main|[0-9a-f]{7,40})$"
         },
         "cascade-bridge-adapter-ccda": {
-          "type": "string",
-          "pattern": "^(main|[0-9a-f]{7,40})$"
-        },
-        "cascade-bridge-rs": {
-          "type": "string",
-          "pattern": "^(main|[0-9a-f]{7,40})$"
-        },
-        "cascade-bridge-spec": {
           "type": "string",
           "pattern": "^(main|[0-9a-f]{7,40})$"
         },

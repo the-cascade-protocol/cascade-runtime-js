@@ -171,7 +171,7 @@ export async function replayed(
 
 /**
  * `performers`, but that an import whose performer is the replay's own converts each download its step's folder saves
- * no Bridge output for, with the adapters the checkouts name.
+ * no converted output for, with the adapters the checkouts name.
  */
 export function converting(
   performers: NonNullable<ReplayOptions["performers"]>,

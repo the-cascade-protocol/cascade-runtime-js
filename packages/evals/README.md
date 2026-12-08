@@ -94,11 +94,12 @@ is run (its tools, `RUNNER_VERSION` in `src/prompts.ts`) is part of a session's 
 ## Pinned runs
 
 A config's `pins` names a commit (or `main`, its head when planned) for each repository the pod arm depends on:
-cascade-vocabulary, both adapters, cascade-bridge-rs, cascade-bridge-spec (recorded; the runtime does not read it) and
+cascade-vocabulary, both adapters and
 cascade-runtime-js, which builds the pods and serves cascade-mcp. The run clones them side by side under
 `work/pinned/<key>/`, installs and builds that runtime once (several minutes), makes each case's pod and runs its
-cascade-mcp there, and records the commits in `results.json`; reuse keys on them. `configs/baseline-pre-w3.json` is
-the standard tier at the commits before wave 3, `configs/baseline.json` the same on every repository's main (#551).
+cascade-mcp there, and records the commits in `results.json`; reuse keys on them. An adapter is
+pinned to a commit its repository published a build for: a commit of its main, or a pull request's head.
+`configs/baseline.json` is the standard tier on every repository's main (#551).
 
 ## Recording a run, and the habit
 

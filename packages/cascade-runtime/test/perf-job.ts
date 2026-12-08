@@ -109,16 +109,6 @@ export interface TraceNote {
     calls: number;
     says?: string;
   }[];
-  /**
-   * The Bridge's queries by their total time, which the file does not draw: the Bridge says how long each took in all and
-   * not when, and a stage's own time includes the queries it ran.
-   */
-  readonly bridgeQueries: readonly {
-    name: string;
-    ms: number;
-    calls: number;
-    says?: string;
-  }[];
 }
 
 /** A CPU profile node wrote for one run, and those of the worker threads the run started. */
@@ -136,9 +126,6 @@ export interface Flame {
 
 /** The most own time a trace's top list names. */
 const TOP = 10;
-
-/** What the name of a span of one of the Bridge's queries begins with, as `bridgeSpans` records it. */
-const BRIDGE_QUERY = "bridge.query:";
 
 /** The pod in the folder as a packed runtime opens it: its answers, its build and its database kept beside it, its tables beside the folder. */
 export async function openedAt(folder: string, encrypted: boolean) {
@@ -249,19 +236,6 @@ async function traced(
     mergedEvents,
     ...(runMs !== undefined && { runMs }),
     top,
-    bridgeQueries: table.spans
-      .filter(({ name: span }) => span.startsWith(BRIDGE_QUERY))
-      .sort((a, b) => b.wallMs - a.wallMs)
-      .slice(0, TOP)
-      .map(({ name: span, wallMs, calls: count }) => {
-        const says = explainSpan(part(span));
-        return {
-          name: span.slice(BRIDGE_QUERY.length).replace(/^.*\//, ""),
-          ms: fixed(wallMs, 3),
-          calls: count,
-          ...(says !== undefined && { says }),
-        };
-      }),
   };
 }
 

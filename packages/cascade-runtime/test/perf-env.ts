@@ -46,7 +46,7 @@ export const KIT = "cascade-starter-kit";
 
 /**
  * The commit of the runtime and of each component the run read (the vocabulary, the fhir-r4 adapter that owns the
- * record and its mapping, the Bridge, the reference tables), and of the kit when a checkout of it is beside this one.
+ * record and its mapping, the reference tables), and of the kit when a checkout of it is beside this one.
  */
 export async function commits(): Promise<Record<string, string>> {
   const root = RUNTIME_ROOT;
@@ -67,10 +67,6 @@ export async function commits(): Promise<Record<string, string>> {
       // left out
     }
   };
-  await each("bridge", async () => {
-    const { commit } = await components.bridge();
-    return /^[0-9a-f]{40}$/.test(commit) ? commit : undefined;
-  });
   await each("adapter-fhir-r4", async () => {
     const adapter = components.config.adapters.find(({ repository }) =>
       repository.endsWith("cascade-bridge-adapter-fhir-r4"),
