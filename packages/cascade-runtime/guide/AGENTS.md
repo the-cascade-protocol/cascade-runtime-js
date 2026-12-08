@@ -147,6 +147,11 @@ import names, so that one call files the export and an About for every profile n
 `bringIn` runs the matcher (call no `match`), and writes nothing of an export already in. A list, `claimProfiles: [profile]`, claims the
 profiles it names where the app has them beforehand; an app that learns them from the import uses the function.
 
+`import` with `{ sourceSchema: true }` also checks each document against the schema its format publishes (HL7's JSON
+Schema for FHIR R4, the CDA schema for C-CDA). What a document breaks is listed in the result's `schemaRulesBroken`,
+each with its document, its file, the place and what the checker says; the import goes on. Left out, the check is not
+made and costs nothing.
+
 The four lists are of the profiles of the versions this import wrote: `claimedProfiles` (the Abouts `bringIn` filed),
 `unclaimedProfiles` (no counting About or NotAbout answers them), `disclaimedProfiles` (a counting NotAbout answers them: the
 person already said they are not theirs) and `heldBackProfiles` (a person's About stands against a counting NotAbout, which

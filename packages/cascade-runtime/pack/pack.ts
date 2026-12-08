@@ -19,6 +19,7 @@ import {
   type Followed,
   kitsOf,
   Layout,
+  loadAdapter,
   OxigraphStore,
   packFolder,
   repositoryName,
@@ -34,6 +35,7 @@ import {
   resolveAdapter,
   resolve,
   type Resolved,
+  sourceOf,
 } from "@cascade-runtime/runtime/node";
 import { withKeptRows, pruneRows, ROWS_CACHE } from "../src/node/rowCache.js";
 import { LISTED, PUBLISHED_ROWS, writeStarterCopies } from "../src/tables.js";
@@ -178,8 +180,12 @@ function builtAdapter(component: Followed): Promise<Resolved> {
   });
 }
 
-/** What of an adapter's folder a package carries: its module and the files the module reads. */
-const ADAPTER = ["dist", "tables", "vocab", "schema", "LICENSE"];
+/** What of an adapter's folder a package carries: its module, the files the module says it reads, and its licence. */
+async function adapterPaths(adapter: Resolved): Promise<string[]> {
+  const loaded = await loadAdapter(sourceOf(adapter));
+  await loaded.adapter.free();
+  return [...loaded.files, ...loaded.schemaFiles, "LICENSE"];
+}
 
 function treeOf(resolved: Resolved): string {
   return join(COMPONENTS, repositoryName(resolved.component), resolved.version);
@@ -222,7 +228,11 @@ async function packComponents(): Promise<{
     ...kits,
   ]);
   for (const adapter of adapters)
-    await copyPaths(adapter.folder, treeOf(adapter), ADAPTER);
+    await copyPaths(
+      adapter.folder,
+      treeOf(adapter),
+      await adapterPaths(adapter),
+    );
   await copyFile(join(ROOT, CONFIG_FILE), join(COMPONENTS, CONFIG_FILE));
   await packStarterTables(config.tables.feeds, treeOf(vocabulary));
   if (ROWS !== "") await pruneRows(ROWS);

@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Followed } from "../config.js";
 import {
@@ -8,18 +7,13 @@ import {
 } from "../load-adapter.js";
 import type { Components } from "./components.js";
 import { FolderFiles } from "./folder-files.js";
-import type { Resolved } from "./resolver.js";
+import { type Resolved, stamped } from "./resolver.js";
 
 /** Where a resolved adapter's files are read from. */
 export const sourceOf = (resolved: Resolved): AdapterSource => ({
   iri: resolved.iri,
   files: new FolderFiles(resolved.folder, resolved.iri),
 });
-
-async function stamp(folder: string, path: string): Promise<string> {
-  const found = await stat(join(folder, path)).catch(() => undefined);
-  return `${found?.size}:${found?.mtimeMs}`;
-}
 
 interface Shared {
   readonly loaded: LoadedAdapter;
@@ -36,7 +30,9 @@ async function stamps(
 ): Promise<Map<string, string>> {
   return new Map(
     await Promise.all(
-      files.map(async (path) => [path, await stamp(folder, path)] as const),
+      files.map(
+        async (path) => [path, await stamped(join(folder, path))] as const,
+      ),
     ),
   );
 }

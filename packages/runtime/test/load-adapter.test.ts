@@ -79,7 +79,21 @@ describe("Loading an adapter · loadAdapter()", () => {
       "tables/patient.yaml",
       "codes.ttl",
     ]);
+    assert.deepEqual(loaded.schemaFiles, ["schema/format.xsd"]);
     await loaded.adapter.free();
+  });
+
+  it("rejects a call on an adapter that lacks a file its module lists, naming the file, with an AdapterError of kind `adapter`", async () => {
+    const files = await adapterFiles();
+    await files.remove(["codes.ttl"]);
+    const { adapter } = await loadAdapter({ iri: files.iri, files });
+    await assert.rejects(
+      adapter.convert(document("{}")),
+      (error) =>
+        isAdapterError(error) &&
+        error.kind === "adapter" &&
+        /codes\.ttl/.test(error.message),
+    );
   });
 
   it("gives the module the files it lists, each document, and what was said of it", async () => {
@@ -149,6 +163,7 @@ describe("The adapters of a media type · ofMediaType(loaded)", () => {
     iri: `https://adapter.example/${mediaType}/`,
     mediaType,
     files: [],
+    schemaFiles: [],
     adapter: {
       accepts: () => Promise.resolve(true),
       convert: () => Promise.reject(new Error("unreached")),

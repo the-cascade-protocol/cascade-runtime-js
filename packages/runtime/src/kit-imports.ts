@@ -2,6 +2,7 @@ import type { AdaptersOf, AdapterDocument, Adapter } from "./adapter.js";
 import type { Files } from "./files.js";
 import type { Importer } from "./importer.js";
 import { documentName } from "./names.js";
+import { stemOf } from "./saved-output-adapter.js";
 import type { Step } from "./story.js";
 
 /** A document an import step of a kit's story hands to an adapter. */
@@ -25,12 +26,6 @@ export interface KitImport {
   readonly converted: string;
   readonly failure?: unknown;
   readonly documents: readonly KitDocument[];
-}
-
-function stemOf(path: string): string {
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(0, dot) : name;
 }
 
 /**

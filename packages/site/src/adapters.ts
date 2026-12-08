@@ -61,7 +61,7 @@ An adapter is a table for each kind of record, and the few rules its format alon
 <ol class="reasons">
 <li><strong>No new engine for a new format.</strong> The converter runs an adapter's tables, so one more format means one more adapter and no change to the converter.</li>
 <li><strong>Adapters are tested the same way.</strong> The same checks run over every adapter, so a new one is held to what the others are.</li>
-<li><strong>Every source path is meant to be accounted for.</strong> For each path of its format an adapter says what the path becomes; what it does not carry is reported with its reason.</li>
+<li><strong>Every source path is meant to be accounted for.</strong> For each path of its format an adapter says what the path becomes; what it does not carry is reported, each kind under a name of its own.</li>
 <li><strong>There will be many.</strong> Hospitals and vendors each write their own format, so the cost of one more has to stay small.</li>
 </ol>
 ${
@@ -78,7 +78,7 @@ ${listed.map((one) => {
   if ("unavailable" in one)
     return markup`<li><h3><code>${repositoryOf(one.repository)}</code></h3><p>Not available: ${one.unavailable}</p><p class="about"><a href="${one.repository}">${one.repository}</a></p></li>\n`;
   const { view } = one;
-  return markup`<li><h3><a href="${view.slug}/index.html">${view.title}</a></h3><p>An explorer of where each source path of ${view.title} goes in a Cascade pod, and what is not carried.</p><p class="about">Built from <a href="${view.repository}">${repositoryOf(view.repository)}</a> at <a href="${view.tree}"><code>${short(view.commit)}</code></a></p></li>\n`;
+  return markup`<li><h3><a href="${view.slug}/index.html">${view.title}</a></h3><p>An explorer of where each source path of ${view.title} goes in a Cascade pod, and what each path that is not carried is reported as.</p><p class="about">Built from <a href="${view.repository}">${repositoryOf(view.repository)}</a> at <a href="${view.tree}"><code>${short(view.commit)}</code></a></p></li>\n`;
 })}</ul>
 `,
     }).text,

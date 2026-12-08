@@ -182,7 +182,8 @@ export function optionsKey(options: ResolverOptions): string {
   ]);
 }
 
-async function stamped(path: string): Promise<string> {
+/** A file's size and time of change, which differ when it does; `-` for none. */
+export async function stamped(path: string): Promise<string> {
   const found = await stat(path).catch(() => undefined);
   return found === undefined ? "-" : `${found.size}:${found.mtimeMs}`;
 }

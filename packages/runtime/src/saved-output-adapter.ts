@@ -10,7 +10,8 @@ export interface SavedOutput {
   readonly converted: string;
 }
 
-function stemOf(path: string): string {
+/** A file's name, without its folders and its extension. */
+export function stemOf(path: string): string {
   const file = path.slice(path.lastIndexOf("/") + 1);
   const dot = file.lastIndexOf(".");
   return dot > 0 ? file.slice(0, dot) : file;

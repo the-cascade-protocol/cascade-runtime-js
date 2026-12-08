@@ -239,10 +239,6 @@ jobs:
       # steps after it run on that merge's lockfile; they run only once it has, which a conformance report shows.
       - id: install
         run: npm ci
-      # Each adapter's built module, downloaded where its checkout holds none, and kept for the suite, which reaches no network.
-      - run: npm run --silent adapters
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
       # Off a pull request: checks the vocabulary and the adapters out beside this repository, and runs the conformance
       # command on them once, on the WebAssembly build: compatibility.json's host is on the native build unless told
       # otherwise, so this step tells it.
@@ -294,8 +290,6 @@ jobs:
         run: |
           node scripts/transpile.mjs
           node scripts/test.mjs --test-reporter=spec --test-reporter-destination=stdout
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
 
   # The conformance command on Oxigraph's native build, the production engine: the build the oxigraph-native workflow
   # published for Linux, fetched and checked against its committed sha256, or, on a pull request that changes
@@ -343,12 +337,6 @@ jobs:
         with:
           checkout-only: "true"
       - run: npm ci
-      # Each adapter's built module, downloaded where its checkout holds none. On a pull request the start step below
-      # places the adapters, and the conformance command it runs downloads them.
-      - if: ${{ github.event_name != 'pull_request' }}
-        run: npm run --silent adapters
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
       # The published native build, whose sha256 the runtime checks; a pull request that changes native/oxigraph builds it
       # here instead.
       - uses: ./cascade-runtime-js/.github/actions/oxigraph-native
@@ -442,15 +430,11 @@ jobs:
           checkout-only: "true"
       - run: npm ci
       - uses: ./cascade-runtime-js/.github/actions/builds
-      - run: npm run --silent adapters
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-      # The published native build, whose sha256 the runtime checks. After the adapters step, whose tsc built the fetch command.
+      # The published native build, whose sha256 the runtime checks.
       - uses: ./cascade-runtime-js/.github/actions/oxigraph-native
       - name: The runtime's tests on the native build
         env:
           CASCADE_OXIGRAPH: native
-          GITHUB_TOKEN: ${{ github.token }}
         run: npm test
 
   # The docs site as Pages would serve it: `build-pages` runs the same command, and this job keeps the tree it wrote.
@@ -502,7 +486,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run build:package
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           # The counterparts the start step checked out, a pull request named on Depends-On among them.
           CASCADE_PACK_SIBLINGS: ${{ github.workspace }}
       # The whole tree, as the deploy builds it: every kit's pod and site, the front page, the quick start and the eval
@@ -510,8 +493,6 @@ jobs:
       - name: Build the Pages tree
         if: ${{ !cancelled() }}
         run: npm run build:pages -- --website "${WEBSITE_URL:?WEBSITE_URL is empty, so the hub would link no website}" --hub "${HUB_URL:?HUB_URL is empty, so the hub would link no page of itself}" --built "$(git log -1 --format=%cs)"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
       # A link of the tree or of a README to a page or file that is not there fails; addresses on other sites are not asked.
       # The site is served at the root of HUB_URL, so a root-relative link resolves against the tree.
       - name: Every link of the tree resolves
@@ -905,10 +886,6 @@ jobs:
           cache: npm
           cache-dependency-path: cascade-runtime-js/package-lock.json
       - run: npm ci
-      # Each adapter's built module, downloaded where its checkout holds none.
-      - run: npm run --silent adapters
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
       # On the WebAssembly build, which the report the pages show has always been: compatibility.json's host is on the
       # native build unless told otherwise.
       - id: start
@@ -982,14 +959,9 @@ jobs:
           checkout-only: "true"
       - run: npm ci
       - uses: ./cascade-runtime-js/.github/actions/builds
-      # Each adapter's built module, which the suite reads and cannot fetch.
-      - run: npm run --silent adapters
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-      # npm test transpiles its own sources, so it needs no build first.
+      # npm test transpiles its own sources, so it needs no build first, and finds each adapter's built module before
+      # it goes offline.
       - name: The runtime's tests
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: npm test -- --test-reporter=spec --test-reporter-destination=stdout
 
   # The vocabulary and the adapters are each read at the head of their default branch. On a push to main, and
@@ -1035,8 +1007,6 @@ jobs:
         run: echo "hash=${{ hashFiles('.rows-cache/**') }}" >> "$GITHUB_OUTPUT"
       - name: Pack the package, whose published samples the example pods are
         run: npm run build:package
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
       # Nothing to download when the conformance run kept no report, which is no failure.
       - name: The conformance run's report
         continue-on-error: true
@@ -1047,7 +1017,6 @@ jobs:
       - name: Build the Pages tree
         run: npm run build:pages -- --report build/conformance/earl.ttl --website "${WEBSITE_URL:?WEBSITE_URL is empty, so the hub would link no website}" --hub "${HUB_URL:?HUB_URL is empty, so the hub would link no page of itself}" --built "$(git log -1 --format=%cs)"
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           # llms.txt links absolutely under the address the deploy serves; the pull request's artifact leaves it unset.
           PAGES_URL: ${{ env.HUB_URL }}/
       - name: Drop half-written row files before they are saved
@@ -1285,12 +1254,9 @@ jobs:
       - if: ${{ github.event_name == 'pull_request' }}
         run: npm run build:package
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           CASCADE_PACK_SIBLINGS: ${{ github.workspace }}
       - if: ${{ github.event_name != 'pull_request' }}
         run: npm run build:package
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
       # The packed browser build opens a pod over IndexedDB in Chromium, retitles it and opens it again, and checks the
       # secrets of known-answer 1.2 pods through its Argon2id worker, which no other test starts. It runs here, on every
       # pull request, since a break of the browser build is a logic break; the browser is the one the `live` job caches on main.

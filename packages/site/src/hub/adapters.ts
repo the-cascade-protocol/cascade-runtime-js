@@ -49,33 +49,23 @@ async function viewOf(
 /**
  * The adapters under `adapters/`: a page that lists them, and for each its explorer, made from its tables at the head
  * of its default branch. An adapter that could not be got is listed as not available with no page, and the build goes
- * on.
+ * on; a table that cannot be read fails the build.
  */
 export const adaptersSection: Section<AdaptersContext> = {
   path: ADAPTERS_PAGE,
   title: "Adapters",
   want: "adapters",
   about:
-    "what each source format's paths become in a Cascade pod, and what is not carried and why.",
+    "what each source format's paths become in a Cascade pod, and what each path that is not carried is reported as.",
   source: "each adapter's tables, at the head of its default branch",
   async build(ctx) {
     const written = new Map<string, Uint8Array>();
     const listed: Listed[] = [];
     const slugs = new Set<string>();
     for (const adapter of await ctx.adapters()) {
+      let got: Awaited<ReturnType<typeof viewOf>>;
       try {
-        const { view, tables } = await viewOf(adapter);
-        if (slugs.has(view.slug))
-          throw new Error(`another adapter is already ${view.slug}`);
-        slugs.add(view.slug);
-        written.set(
-          `${ADAPTERS_FOLDER}${view.slug}/index.html`,
-          adapterExplorer(view, tablesOf(tables), ctx.chrome),
-        );
-        listed.push({ view });
-        ctx.log(
-          `adapters: ${view.slug} at ${view.commit.slice(0, 7)}, ${tables.size} tables`,
-        );
+        got = await viewOf(adapter);
       } catch (error) {
         const unavailable =
           error instanceof Error ? error.message : String(error);
@@ -83,7 +73,20 @@ export const adaptersSection: Section<AdaptersContext> = {
           `adapters: ${adapter.repository} is not available: ${unavailable}`,
         );
         listed.push({ repository: adapter.repository, unavailable });
+        continue;
       }
+      const { view, tables } = got;
+      if (slugs.has(view.slug))
+        throw new Error(`another adapter is already ${view.slug}`);
+      slugs.add(view.slug);
+      written.set(
+        `${ADAPTERS_FOLDER}${view.slug}/index.html`,
+        adapterExplorer(view, tablesOf(tables), ctx.chrome),
+      );
+      listed.push({ view });
+      ctx.log(
+        `adapters: ${view.slug} at ${view.commit.slice(0, 7)}, ${tables.size} tables`,
+      );
     }
     const { files } = await ctx.vocabulary();
     const fact = oneFactView(files, await readOneFact(files));

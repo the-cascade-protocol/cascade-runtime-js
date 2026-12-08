@@ -32,6 +32,8 @@ export interface LoadedAdapter {
   readonly mediaType: string;
   /** The adapter's files a conversion is made from: a change to any of them is a change to what it converts to. */
   readonly files: readonly string[];
+  /** The files of the source format's schema, which only its check reads. */
+  readonly schemaFiles: readonly string[];
   readonly adapter: Adapter;
 }
 
@@ -101,7 +103,7 @@ class Running {
   readonly mediaType: string;
   /** The files every converter is given, and those only the schema's check reads. */
   readonly listed: readonly string[];
-  readonly #schema: readonly string[];
+  readonly schema: readonly string[];
 
   private constructor(
     source: AdapterSource,
@@ -117,7 +119,7 @@ class Running {
     this.#first = first;
     this.mediaType = first.Adapter.mediaType();
     this.listed = listed;
-    this.#schema = schema;
+    this.schema = schema;
   }
 
   static async of(source: AdapterSource): Promise<Running> {
@@ -152,7 +154,7 @@ class Running {
     this.#first = undefined;
     const given = new Map<string, string>();
     for (const path of withSchema
-      ? [...this.listed, ...this.#schema]
+      ? [...this.listed, ...this.schema]
       : this.listed) {
       counted("adapter.files.read");
       const bytes = await this.#source.files.read(path);
@@ -210,6 +212,7 @@ export async function loadAdapter(
     iri: source.iri,
     mediaType: running.mediaType,
     files: [MODULE_GLUE, MODULE_WASM, ...running.listed],
+    schemaFiles: running.schema,
     adapter: {
       accepts: (document) =>
         running.call(false, (on) => on.accepts(document.bytes)),

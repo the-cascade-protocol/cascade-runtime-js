@@ -231,19 +231,18 @@ describe("The hub writes each adapter's explorer from its tables · adaptersSect
       assert.equal(read.has(FHIR_PAGE), false);
     });
 
-    it("lists an adapter one of whose tables names no kind of record as not available", async () => {
-      const read = await built([
-        await adapter({ "tables/patient.yaml": "rows: []" }),
-      ]);
-      assert.match(
-        plain(read(INDEX)),
+    it("fails the build for an adapter one of whose tables names no kind of record", async () => {
+      await assert.rejects(
+        built([await adapter({ "tables/patient.yaml": "rows: []" })]),
         /tables\/patient\.yaml names no kind of record/,
       );
     });
 
-    it("lists a second adapter of the same repository as not available", async () => {
-      const read = await built([await adapter(), await adapter()]);
-      assert.match(plain(read(INDEX)), /another adapter is already fhir-r4/);
+    it("fails the build for a second adapter of the same repository", async () => {
+      await assert.rejects(
+        built([await adapter(), await adapter()]),
+        /another adapter is already fhir-r4/,
+      );
     });
   });
 });

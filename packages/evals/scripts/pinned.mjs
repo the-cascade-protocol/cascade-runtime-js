@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 const [, , index, command, pod, ...rest] = argv;
 
 if (command === "components") {
-  // What this build of the runtime resolves: each component's folder and commit, and the Bridge's.
+  // What this build of the runtime resolves: each component's folder and commit.
   const packageFolder = join(dirname(index), "..", "..");
   const { componentsOf } = await import(
     pathToFileURL(
@@ -30,16 +30,6 @@ if (command === "components") {
       ...(found.uncommitted === undefined
         ? {}
         : { uncommitted: found.uncommitted }),
-    });
-  }
-  // A pinned runtime from before the adapters held their own converter ran them on a Bridge of its own.
-  if (typeof parts.bridge === "function") {
-    const bridge = await parts.bridge();
-    resolved.push({
-      name: "cascade-bridge-rs",
-      repository: "https://github.com/the-cascade-protocol/cascade-bridge-rs",
-      commit: bridge.commit,
-      source: bridge.source,
     });
   }
   stdout.write(JSON.stringify(resolved));
