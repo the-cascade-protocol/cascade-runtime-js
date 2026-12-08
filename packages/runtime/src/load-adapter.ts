@@ -1,3 +1,4 @@
+import { loadOwnModule } from "./adapter-module.js";
 import {
   type AdaptersOf,
   type Bridge,
@@ -54,13 +55,16 @@ async function read(
 /**
  * Loads an adapter as library.md has a host do it, when a call first needs it: describe it from its metadata alone,
  * give it the files the description lists and the vocabulary files it lists, and,
- * whenever a call fails for a file missing from a map, fetch that file and load it again.
+ * whenever a call fails for a file missing from a map, fetch that file and load it again. An adapter whose files hold
+ * its own module is loaded by that module instead, and the Bridge is not asked.
  */
 export async function loadAdapter(
   bridge: Bridge,
   source: Source,
   vocabularyAt: VocabularyAt,
 ): Promise<Loaded> {
+  const own = await loadOwnModule(source.files, source.iri);
+  if (own !== undefined) return own;
   const metadata = await source.files.read(METADATA);
   if (metadata === undefined)
     throw new Error(`${source.iri} has no ${METADATA}`);
