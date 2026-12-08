@@ -12,6 +12,8 @@ interface Row {
   readonly predicate?: string;
   readonly rule?: string;
   readonly gap?: string;
+  /** The gap of each name the row's rule reports under, where it reports more than one thing. */
+  readonly gaps?: Record<string, unknown>;
   readonly on?: string;
   readonly when?: unknown;
   readonly with?: Record<string, unknown>;
@@ -21,7 +23,8 @@ interface Row {
 export interface AdapterTable {
   readonly file: string;
   readonly kind: string;
-  readonly from?: Record<string, unknown>;
+  /** Where a record of the kind stands in a source: one place, or several. */
+  readonly from?: Record<string, unknown> | readonly Record<string, unknown>[];
   readonly becomes?: string;
   readonly rows: readonly Row[];
 }
@@ -55,6 +58,13 @@ const settings = (given: Record<string, unknown> | undefined): string =>
     .map(([name, value]) => `${name}: ${written(value)}`)
     .join(", ");
 
+const sources = (from: AdapterTable["from"]): string =>
+  [from ?? []]
+    .flat()
+    .map((source) => settings(source))
+    .filter((source) => source !== "")
+    .join(" or ");
+
 const paths = (path: Row["path"]): string =>
   path === undefined ? "" : typeof path === "string" ? path : path.join(", ");
 
@@ -62,7 +72,7 @@ function rowsOf(table: AdapterTable): Html {
   return markup`<div class="tw-x"><table class="rows"><thead><tr><th>path in the source</th><th>written as</th><th>rule</th><th>the rule's settings</th><th>reported as</th></tr></thead><tbody>
 ${table.rows.map(
   (row) =>
-    markup`<tr><td><code>${paths(row.path)}</code></td><td><code>${row.predicate ?? ""}</code></td><td><code>${row.rule ?? ""}</code></td><td>${[settings(row.with), row.on === undefined ? "" : `on: ${row.on}`, row.when === undefined ? "" : `when: ${written(row.when)}`].filter((part) => part !== "").join("; ")}</td><td><code>${row.gap ?? ""}</code></td></tr>\n`,
+    markup`<tr><td><code>${paths(row.path)}</code></td><td><code>${row.predicate ?? ""}</code></td><td><code>${row.rule ?? ""}</code></td><td>${[settings(row.with), row.on === undefined ? "" : `on: ${row.on}`, row.when === undefined ? "" : `when: ${written(row.when)}`].filter((part) => part !== "").join("; ")}</td><td><code>${[row.gap ?? "", settings(row.gaps)].filter((part) => part !== "").join(", ")}</code></td></tr>\n`,
 )}</tbody></table></div>`;
 }
 
@@ -92,7 +102,7 @@ ${tables.map((table) => markup`<li><a href="#${table.file.slice(TABLES_FOLDER.le
 ${tables.map(
   (table) =>
     markup`<h2 class="part" id="${table.file.slice(TABLES_FOLDER.length, -".yaml".length)}">${table.kind}</h2>
-<p class="about"><a href="${view.tree}${table.file}"><code>${table.file}</code></a>${table.from === undefined || settings(table.from) === "" ? "" : markup` · from <code>${settings(table.from)}</code>`}${table.becomes === undefined ? "" : markup` · becomes <code>${table.becomes}</code>`}</p>
+<p class="about"><a href="${view.tree}${table.file}"><code>${table.file}</code></a>${sources(table.from) === "" ? "" : markup` · from <code>${sources(table.from)}</code>`}${table.becomes === undefined ? "" : markup` · becomes <code>${table.becomes}</code>`}</p>
 ${rowsOf(table)}
 `,
 )}`,

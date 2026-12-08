@@ -40,13 +40,16 @@ rows:
 
 const PATIENT = `# A patient.
 kind: Patient
-from: { resourceType: Patient }
+from:
+  - { type: Patient, when: from-server }
+  - { type: Patient, when: named }
 becomes: cascade:PatientProfile
 
 rows:
   - { path: birthDate, predicate: cascade:dateOfBirth, rule: date }
   - { path: [name, alias], predicate: foaf:name, rule: text, with: { other: foaf:nick } }
   - { path: photo, gap: fhir:photoNotCarried }
+  - { path: gender, predicate: cascade:administrativeGender, rule: gender, gaps: { code: fhir:genderNotMapped } }
 `;
 
 /** An adapter's tables: one for every kind of record, and one for a patient. */
@@ -199,7 +202,21 @@ describe("The hub writes each adapter's explorer from its tables · adaptersSect
         ["birthDate", "cascade:dateOfBirth", "date", "", ""],
         ["name, alias", "foaf:name", "text", "other: foaf:nick", ""],
         ["photo", "", "", "", "fhir:photoNotCarried"],
+        [
+          "gender",
+          "cascade:administrativeGender",
+          "gender",
+          "",
+          "code: fhir:genderNotMapped",
+        ],
       ]);
+    });
+
+    it("says each place a record of the kind stands in a source", () => {
+      assert.match(
+        plain(page),
+        /from type: Patient, when: from-server or type: Patient, when: named/,
+      );
     });
 
     it("puts the table every kind of record has first, and says what each kind of record becomes", () => {
