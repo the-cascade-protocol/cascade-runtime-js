@@ -343,11 +343,14 @@ jobs:
         with:
           checkout-only: "true"
       - run: npm ci
-      - run: npm run --silent adapters
+      # Each adapter's built module, downloaded where its checkout holds none. On a pull request the start step below
+      # places the adapters, and the conformance command it runs downloads them.
+      - if: ${{ github.event_name != 'pull_request' }}
+        run: npm run --silent adapters
         env:
           GITHUB_TOKEN: ${{ github.token }}
       # The published native build, whose sha256 the runtime checks; a pull request that changes native/oxigraph builds it
-      # here instead. After the adapters step, whose tsc built the fetch command.
+      # here instead.
       - uses: ./cascade-runtime-js/.github/actions/oxigraph-native
       # A pull request's one conformance run, on the native build: `native` fails where the build does not load, and
       # never falls back to the WebAssembly one.
