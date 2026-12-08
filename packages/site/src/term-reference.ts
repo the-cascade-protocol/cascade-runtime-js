@@ -1593,8 +1593,7 @@ async function bridgeSource(bridgeSpec: Files): Promise<Source> {
       {
         id: "properties",
         title: "Properties",
-        about:
-          "What an adapter, a report and a record's finding say.",
+        about: "What an adapter, a report and a record's finding say.",
         holds: ({ kind, copied }) => !copied && kind === "property",
         split: "domain",
       },
