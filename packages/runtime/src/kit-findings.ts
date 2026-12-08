@@ -7,6 +7,7 @@ import { kitImports } from "./kit-bridge.js";
 import { kitsOf } from "./kit.js";
 import { OxigraphStore } from "./oxigraph-store.js";
 import type { Term } from "./rdf.js";
+import { Shapes } from "./shapes.js";
 
 const OA = "http://www.w3.org/ns/oa#";
 const RDF_VALUE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#value";
@@ -58,6 +59,22 @@ export function violationsOf(findings: Uint8Array | undefined): string[] {
       const path = of(note, SH_RESULT_PATH)[0]?.value ?? selected(note);
       const message = of(note, SH_RESULT_MESSAGE)[0]?.value;
       return `${body} is a violation of the vocabulary's shapes at ${path}${message === undefined ? "" : `: ${message}`}`;
+    });
+}
+
+/**
+ * Each result of severity Violation the vocabulary's shapes give of a graph, as `violationsOf` writes one: for a
+ * conversion that comes with no findings, because its adapter's own module converts and validates nothing.
+ */
+export async function shapeViolations(
+  graph: Uint8Array,
+  shapes: Shapes,
+): Promise<string[]> {
+  return (await shapes.results(triples(graph)))
+    .filter(({ severity }) => severity.value === SH_VIOLATION)
+    .map(({ sourceConstraintComponent, path, focusNode, message }) => {
+      const said = message.join(" ");
+      return `${sourceConstraintComponent.value} is a violation of the vocabulary's shapes at ${path?.value ?? focusNode.value}${said === "" ? "" : `: ${said}`}`;
     });
 }
 
@@ -128,7 +145,8 @@ export function kitAssertions(
 /**
  * What fails, by kit, step and stem, for each document its importers find in an import step's download: the first adapter
  * to accept it converts it, and fails it where the Bridge leaves the graph unvalidated or its output validation draws a
- * Violation. A document no adapter accepts is counted, not failed.
+ * Violation. A conversion that comes with no findings is validated here, against the vocabulary's shapes. A document no
+ * adapter accepts is counted, not failed.
  */
 export async function kitFindings(options: {
   readonly vocabulary: Files;
@@ -141,6 +159,7 @@ export async function kitFindings(options: {
   const seen = new Set<string>();
   let converted = 0;
   let unaccepted = 0;
+  let shapes: Promise<Shapes> | undefined;
   for (const kit of await kitsOf(files)) {
     const skippedBefore = skipped.length;
     const convertedBefore = converted;
@@ -181,7 +200,17 @@ export async function kitFindings(options: {
           differ.push(
             `${where}: its graph was not validated (${made.unvalidated})`,
           );
-        for (const violation of violationsOf(made.findings))
+        const violations =
+          made.findings === undefined && made.unvalidated === undefined
+            ? await shapeViolations(
+                made.graph,
+                await (shapes ??= Shapes.read(
+                  files,
+                  () => new OxigraphStore(),
+                )),
+              )
+            : violationsOf(made.findings);
+        for (const violation of violations)
           differ.push(`${where}: ${violation}`);
       }
     }
