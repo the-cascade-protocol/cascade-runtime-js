@@ -267,12 +267,12 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
   }
 
   /**
-   * An import step reads the Bridge output its person saves in the step's own `bridge/<step>/` folder, and converts its
+   * An import step reads the converted output its person saves in the step's own `bridge/<step>/` folder, and converts its
    * download with the adapters where that folder holds nothing. Finn saves the output of three hand-made failure inputs
-   * that no Bridge produces, and of no other step.
+   * that no adapter produces, and of no other step.
    * @rule runtime/the-kit.feature Check 3
    */
-  describe("given a person who saves the Bridge output of some import steps and not of the one replayed", () => {
+  describe("given a person who saves the converted output of some import steps and not of the one replayed", () => {
     let replayed: Replayed["steps"];
 
     before(async () => {
@@ -312,7 +312,7 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
   });
 
   /**
-   * A conversion the replay makes is kept where the kit would save it, for the kit's checks to read as the step's Bridge
+   * A conversion the replay makes is kept where the kit would save it, for the kit's checks to read as the step's converted
    * output. A document its only adapter does not accept is converted all the same, and the step refused: that conversion
    * is no output of the step, so none is kept.
    */

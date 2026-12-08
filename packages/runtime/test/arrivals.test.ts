@@ -668,7 +668,7 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       );
     });
 
-    it("keeps none, and returns none, where the Bridge returned none", async () => {
+    it("keeps none, and returns none, where the adapter returned none", async () => {
       const { done, kept } = await imported([]);
       assert.equal(done.notCarried, undefined);
       assert.deepEqual(kept, []);

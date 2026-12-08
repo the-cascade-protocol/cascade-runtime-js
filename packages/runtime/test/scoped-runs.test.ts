@@ -179,7 +179,7 @@ async function storyRuns(): Promise<Runs> {
             newStore,
             runtime: RUNTIME,
             importers: importersNamed(config.importers),
-            // An import step whose folder saves no Bridge output has its download converted, as a kit's replay does.
+            // An import step whose folder saves no converted output has its download converted, as a kit's replay does.
             performers: converting(PERFORMERS),
           },
           root: { children: new Map() },

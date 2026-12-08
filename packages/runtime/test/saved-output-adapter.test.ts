@@ -19,8 +19,8 @@ async function documentOf(text: string): Promise<AdapterDocument> {
 }
 
 /**
- * A kit saves, beside each export, the graph the Bridge made of each document. `savedOutputAdapter` answers a conversion
- * from those files, so a story replays where no Bridge can run, and what the kit saved stays the expected output every
+ * A kit saves, beside each export, the graph its adapter made of each document. `savedOutputAdapter` answers a conversion
+ * from those files, so a story replays where no adapter can run, and what the kit saved stays the expected output every
  * runtime is held to.
  */
 describe("Converting from a kit's saved output · savedOutputAdapter()", () => {

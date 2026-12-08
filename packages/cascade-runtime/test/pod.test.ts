@@ -1653,7 +1653,7 @@ describe("Importing a health export · pod.import()", () => {
           ...kept,
           loadAdapters: () => {
             loaded += 1;
-            return Promise.reject(new Error("the Bridge was loaded"));
+            return Promise.reject(new Error("the adapters were loaded"));
           },
         },
         undefined,
