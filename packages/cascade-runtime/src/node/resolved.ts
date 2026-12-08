@@ -13,26 +13,23 @@ import {
   OxigraphStore,
   type TablesSettings,
   tablesSettings,
-  WasmBridge,
   withTables,
 } from "@cascade-runtime/runtime";
 import {
   archivedFiles,
   argon2id,
   CONFIG_FILE,
-  compiledBridge,
   databaseAt,
   type Components,
   componentsOf,
   findRoot,
   FolderFiles,
-  inWorker,
   loadSharedAdapters,
   type LocalVocabulary,
   thisRuntime,
   vocabularyOf,
 } from "@cascade-runtime/runtime/node";
-import { bridgeLoaded, type Parts } from "../pod.js";
+import { adaptersLoaded, type Parts } from "../pod.js";
 import { Tables } from "../tables.js";
 import { acceptOptions } from "../options.js";
 import { builderAt, localBuilds, withFiles } from "./builders.js";
@@ -329,14 +326,8 @@ export async function partsOf(
       const at = absolute(path);
       return { files: new FolderFiles(dirname(at)), name: basename(at) };
     },
-    loadBridge: async () => {
-      const found = await components.bridge();
-      return bridgeLoaded(
-        new WasmBridge(inWorker(await compiledBridge(found.folder))),
-        (bridge) =>
-          loadSharedAdapters(found.folder, bridge, config.adapters, components),
-      );
-    },
+    loadAdapters: async () =>
+      adaptersLoaded(await loadSharedAdapters(config.adapters, components)),
   };
 }
 

@@ -463,15 +463,6 @@ describe("Finding the vocabulary and adapters a run uses · resolve(), siblingsO
       await mkdir(join(carried, "cascade-vocabulary", commit), {
         recursive: true,
       });
-      const bridge = join(root, "package", "node_modules", "cascade-bridge-rs");
-      await mkdir(bridge, { recursive: true });
-      await writeFile(join(bridge, "cascade_bridge_bg.wasm"), "");
-      await writeFile(
-        join(bridge, "package.json"),
-        JSON.stringify({
-          cascadeBridge: { commit: "1", dirty: false, sources: "" },
-        }),
-      );
       await writeFile(
         join(carried, "cascade-runtime.json"),
         JSON.stringify({
@@ -489,7 +480,6 @@ describe("Finding the vocabulary and adapters a run uses · resolve(), siblingsO
         join(carried, "packed.json"),
         JSON.stringify({
           components: [{ repository: vocabulary, commit }],
-          bridge: { release: "build-0", commit: "0" },
         }),
       );
       components = await packed(carried);
@@ -512,8 +502,13 @@ describe("Finding the vocabulary and adapters a run uses · resolve(), siblingsO
       );
     });
 
-    it("rejects a bundled Bridge built from another commit than the one recorded", async () => {
-      await assert.rejects(components.bridge(), /build-0 at 0\b.*from 1$/);
+    it("rejects, naming it, an adapter the package does not carry", async () => {
+      await assert.rejects(
+        components.adapter({
+          repository: "https://example.org/cascade-adapter",
+        }),
+        /cascade-adapter/,
+      );
     });
   });
 });

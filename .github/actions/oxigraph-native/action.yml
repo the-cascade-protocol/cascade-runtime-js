@@ -3,7 +3,7 @@ description: >
   Oxigraph's native build for this Linux runner, and CASCADE_OXIGRAPH_NATIVE naming it for the steps after. It is the
   published build of the release the runtime names (OXIGRAPH_NATIVE_RELEASE), fetched with the runtime's own fetch
   command, which checks its sha256 against the one committed. It is built from native/oxigraph instead on a pull request
-  that changes a file there, which the published build cannot show. Run it after `npm ci` and `npm run bridge`: the fetch
+  that changes a file there, which the published build cannot show. Run it after `npm ci` and `npm run adapters`: the fetch
   command is the runtime's, built by the second.
 
 runs:

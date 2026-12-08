@@ -67,10 +67,6 @@ export async function commits(): Promise<Record<string, string>> {
       // left out
     }
   };
-  await each("bridge", async () => {
-    const { commit } = await components.bridge();
-    return /^[0-9a-f]{40}$/.test(commit) ? commit : undefined;
-  });
   await each("adapter-fhir-r4", async () => {
     const adapter = components.config.adapters.find(({ repository }) =>
       repository.endsWith("cascade-bridge-adapter-fhir-r4"),

@@ -6,14 +6,8 @@ import type { Importer } from "./importer.js";
 import { kitImports } from "./kit-bridge.js";
 import { kitsOf } from "./kit.js";
 import { OxigraphStore } from "./oxigraph-store.js";
-import type { Term } from "./rdf.js";
 import { Shapes } from "./shapes.js";
 
-const OA = "http://www.w3.org/ns/oa#";
-const RDF_VALUE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#value";
-const SH_RESULT_SEVERITY = "http://www.w3.org/ns/shacl#resultSeverity";
-const SH_RESULT_PATH = "http://www.w3.org/ns/shacl#resultPath";
-const SH_RESULT_MESSAGE = "http://www.w3.org/ns/shacl#resultMessage";
 const SH_VIOLATION = "http://www.w3.org/ns/shacl#Violation";
 
 /**
@@ -41,29 +35,7 @@ export function unvouchedFor(
 }
 
 /**
- * Each finding of severity Violation that a conversion draws, as a person reads it: its body (the shape's constraint, or
- * `bridge:PredicateNotDeclared`), the path it gives (else the selectors' path in the document) and its message, where it
- * has one.
- */
-export function violationsOf(findings: Uint8Array | undefined): string[] {
-  if (findings === undefined || findings.length === 0) return [];
-  const { notes, of, selected } = readNotes(findings);
-  return notes
-    .filter((note) =>
-      of(note, SH_RESULT_SEVERITY).some(
-        (severity) => severity.value === SH_VIOLATION,
-      ),
-    )
-    .map((note) => {
-      const body = of(note, `${OA}hasBody`)[0]?.value ?? "a finding";
-      const path = of(note, SH_RESULT_PATH)[0]?.value ?? selected(note);
-      const message = of(note, SH_RESULT_MESSAGE)[0]?.value;
-      return `${body} is a violation of the vocabulary's shapes at ${path}${message === undefined ? "" : `: ${message}`}`;
-    });
-}
-
-/**
- * Each result of severity Violation the vocabulary's shapes give of a graph, as `violationsOf` writes one: for a
+ * Each result of severity Violation the vocabulary's shapes give of a graph, as a person reads one: for a
  * conversion that comes with no findings, because its adapter's own module converts and validates nothing.
  */
 export async function shapeViolations(
@@ -76,37 +48,6 @@ export async function shapeViolations(
       const said = message.join(" ");
       return `${sourceConstraintComponent.value} is a violation of the vocabulary's shapes at ${path?.value ?? focusNode.value}${said === "" ? "" : `: ${said}`}`;
     });
-}
-
-/** The notes of a conversion's findings, what each says of a node, and the path a note's selectors give. */
-function readNotes(findings: Uint8Array): {
-  notes: Term[];
-  of: (node: Term, predicate: string) => Term[];
-  selected: (note: Term) => string;
-} {
-  const all = triples(findings);
-  const of = (node: Term, predicate: string): Term[] =>
-    all
-      .filter(([s, p]) => s.value === node.value && p.value === predicate)
-      .map(([, , o]) => o);
-  const notes = all
-    .filter(([, p]) => p.value === `${OA}hasBody`)
-    .map(([note]) => note);
-  const selected = (note: Term): string => {
-    const chain: string[] = [];
-    for (const target of of(note, `${OA}hasTarget`))
-      for (const selector of of(target, `${OA}hasSelector`))
-        for (
-          let each: Term | undefined = selector;
-          each !== undefined;
-          each = of(each, `${OA}refinedBy`)[0]
-        ) {
-          const value = of(each, RDF_VALUE)[0]?.value;
-          if (value) chain.push(value);
-        }
-    return chain.join(" | ");
-  };
-  return { notes, of, selected };
 }
 
 /** What the kits' documents fail. */
@@ -195,21 +136,11 @@ export async function kitFindings(options: {
           continue;
         }
         converted++;
-        const made = await accepting.convert(offered, { findings: true });
-        if (made.unvalidated !== undefined)
-          differ.push(
-            `${where}: its graph was not validated (${made.unvalidated})`,
-          );
-        const violations =
-          made.findings === undefined && made.unvalidated === undefined
-            ? await shapeViolations(
-                made.graph,
-                await (shapes ??= Shapes.read(
-                  files,
-                  () => new OxigraphStore(),
-                )),
-              )
-            : violationsOf(made.findings);
+        const made = await accepting.convert(offered);
+        const violations = await shapeViolations(
+          made.graph,
+          await (shapes ??= Shapes.read(files, () => new OxigraphStore())),
+        );
         for (const violation of violations)
           differ.push(`${where}: ${violation}`);
       }

@@ -71,7 +71,6 @@ export async function kitImports(options: {
       const offered: BridgeDocument = {
         iri,
         bytes: document.bytes,
-        envelope: document.envelope,
         facts: { iri: `${iri}#facts`, bytes: document.facts(step.when) },
       };
       let accepting: LoadedAdapter | undefined;

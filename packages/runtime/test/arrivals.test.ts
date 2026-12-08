@@ -526,7 +526,7 @@ async function importedOnce(run: () => Promise<Replayed>): Promise<Imported> {
  */
 describe("Turning an adapter's arrivals into revisions · CorePod.import(), reachedIn()", () => {
   describe("given an adapter that says what its convert was asked for", () => {
-    it("asks the Bridge for the graph and the places not carried, not the conversion findings", async () => {
+    it("asks the adapter for the graph and the places not carried, not the check against its format's schema", async () => {
       const asked: (ConvertOptions | undefined)[] = [];
       await importWith({
         accepts: () => Promise.resolve(true),
@@ -538,7 +538,57 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       });
       assert.equal(asked.length, 1);
       assert.equal(asked[0]?.notCarried, true);
-      assert.equal(asked[0]?.findings, undefined);
+      assert.equal(asked[0]?.sourceSchema, undefined);
+    });
+  });
+
+  describe("given an import that asks for the check against the format's schema", () => {
+    const SCHEMA_RULE =
+      "https://ns.cascadeprotocol.org/bridge/v1-draft#schemaRuleUnnamed";
+
+    it("asks the adapter for the check, and returns what the document breaks: its file, the place and the checker's words; another finding is not one", async () => {
+      const asked: (ConvertOptions | undefined)[] = [];
+      const document = await documentName(new TextEncoder().encode(CDA));
+      const done = await importWith(
+        {
+          accepts: () => Promise.resolve(true),
+          convert: (_document, options) => {
+            asked.push(options);
+            return Promise.resolve({
+              graph: new TextEncoder().encode(
+                `<${document}> a <${PROV}Entity> . _:import <${USED}> <${document}> .`,
+              ),
+              findings: [
+                {
+                  gap: SCHEMA_RULE,
+                  record: "/ClinicalDocument",
+                  at: "/title",
+                  value: '"title is not expected here"',
+                },
+                {
+                  gap: "urn:example:other",
+                  record: "/ClinicalDocument",
+                  at: "",
+                },
+              ],
+              timings: new Map(),
+            });
+          },
+          free: () => Promise.resolve(),
+        },
+        undefined,
+        undefined,
+        { sourceSchema: true },
+      );
+      assert.equal(asked[0]?.sourceSchema, true);
+      assert.deepEqual(done.schemaRulesBroken, [
+        {
+          document,
+          path: "summary.xml",
+          at: "/ClinicalDocument/title",
+          message: '"title is not expected here"',
+        },
+      ]);
     });
   });
 
@@ -570,6 +620,8 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
             `<${document}> a <${PROV}Entity> . _:import <${USED}> <${document}> .`,
           ),
           notCarried,
+          findings: [],
+          timings: new Map(),
         }),
         files,
       );
@@ -627,7 +679,8 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
     it("converts the document without asking the adapter whether it accepts it", async () => {
       const adapter = counting(true, {
         graph: new Uint8Array(),
-        detected: true,
+        findings: [],
+        timings: new Map(),
       });
       const { seen } = await probing(() => importWith(adapter));
       assert.equal(adapter.converted, 1);
@@ -1338,7 +1391,8 @@ async function badInputReplay(): Promise<Replayed> {
   );
   const declining: LoadedAdapter = {
     accepts: () => Promise.resolve(false),
-    convert: () => Promise.resolve({ graph: new Uint8Array() }),
+    convert: () =>
+      Promise.reject(new BridgeError("document", "it is not read")),
     free: () => Promise.resolve(),
   };
   const story: Story = {
@@ -1384,6 +1438,7 @@ async function importWith(
   adapter: LoadedAdapter | readonly LoadedAdapter[],
   files: Files = new MemoryFiles("https://pod.example/"),
   adaptersAsked: () => void = () => undefined,
+  asked?: Pick<ConvertOptions, "sourceSchema">,
 ) {
   const download = new MemoryFiles("https://download.example/");
   await download.write("summary.xml", new TextEncoder().encode(CDA));
@@ -1402,10 +1457,16 @@ async function importWith(
     importers: [ccdaDownload],
     references: () => Promise.reject(new Error("an import reads no table")),
   });
-  return pod.import(download, "summary.xml", async () => {
-    adaptersAsked();
-    return () => (Array.isArray(adapter) ? adapter : [adapter]);
-  });
+  return pod.import(
+    download,
+    "summary.xml",
+    async () => {
+      adaptersAsked();
+      return () => (Array.isArray(adapter) ? adapter : [adapter]);
+    },
+    undefined,
+    asked,
+  );
 }
 
 /**
@@ -1629,31 +1690,11 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
   describe("given a document no adapter of its media type accepts", () => {
     const REFUSED = "summary.xml: no adapter of application/cda+xml accepts it";
 
-    it("returns `refused` for the one adapter, whose conversion says it does not accept the document, and writes no file", async () => {
-      const adapter = counting(false, {
-        graph: new Uint8Array(),
-        detected: false,
-      });
-      const files = new MemoryFiles("https://pod.example/");
-      const done = await importWith(adapter, files);
-      assert.equal(done.refused, REFUSED);
-      assert.deepEqual(done.wrote, []);
-      assert.deepEqual(await files.list(""), []);
-      assert.equal(adapter.asked, 0);
-    });
-
     it("returns `refused` for the one adapter, whose conversion fails, when asking it says it does not accept the document", async () => {
       const adapter = counting(false, new BridgeError("document", "it fails"));
       const done = await importWith(adapter);
       assert.equal(done.refused, REFUSED);
       assert.deepEqual(done.wrote, []);
-    });
-
-    it("asks the one adapter whose conversion says nothing of it, and refuses when it does not accept the document", async () => {
-      const adapter = counting(false, { graph: new Uint8Array() });
-      const done = await importWith(adapter);
-      assert.equal(done.refused, REFUSED);
-      assert.equal(adapter.asked, 1);
     });
 
     it("returns `refused` for an adapter that is none, naming no adapter", async () => {
@@ -1665,7 +1706,8 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
       const declining = counting(false, new Error("unreached"));
       const accepting = counting(true, {
         graph: new Uint8Array(),
-        detected: true,
+        findings: [],
+        timings: new Map(),
       });
       const never = counting(true, new Error("unreached"));
       await importWith([declining, accepting, never]);

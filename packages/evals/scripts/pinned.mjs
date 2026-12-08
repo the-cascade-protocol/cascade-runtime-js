@@ -32,13 +32,16 @@ if (command === "components") {
         : { uncommitted: found.uncommitted }),
     });
   }
-  const bridge = await parts.bridge();
-  resolved.push({
-    name: "cascade-bridge-rs",
-    repository: "https://github.com/the-cascade-protocol/cascade-bridge-rs",
-    commit: bridge.commit,
-    source: bridge.source,
-  });
+  // A pinned runtime from before the adapters held their own converter ran them on a Bridge of its own.
+  if (typeof parts.bridge === "function") {
+    const bridge = await parts.bridge();
+    resolved.push({
+      name: "cascade-bridge-rs",
+      repository: "https://github.com/the-cascade-protocol/cascade-bridge-rs",
+      commit: bridge.commit,
+      source: bridge.source,
+    });
+  }
   stdout.write(JSON.stringify(resolved));
   process.exit(0);
 }

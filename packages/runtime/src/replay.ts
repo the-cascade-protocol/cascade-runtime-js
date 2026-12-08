@@ -10,7 +10,7 @@ import type { Files } from "./files.js";
 import type { Importer } from "./importer.js";
 import type { Layout } from "./layout.js";
 import { References } from "./references.js";
-import { SavedOutputBridge, stemsOf } from "./saved-output-bridge.js";
+import { savedOutputAdapter, stemsOf } from "./saved-output-bridge.js";
 import { CASCADE, type StepFile } from "./step.js";
 import type { StoreFactory } from "./store.js";
 import type { ProposalAnswer, Step, StepKind, Story } from "./story.js";
@@ -181,7 +181,6 @@ function recording(
       free: () => adapter.free(),
       convert: async (document, options) => {
         const conversion = await adapter.convert(document, options);
-        if (conversion.detected === false) return conversion;
         const stem = stems.get(document.iri);
         if (stem === undefined)
           throw new Error(
@@ -221,13 +220,9 @@ export function importing(
           : recording(loaded, kept, converted, stems);
       });
     }
-    const bridge = await SavedOutputBridge.of(story.source, {
+    const adapter = await savedOutputAdapter(story.source, {
       export: folder,
       converted,
-    });
-    const adapter = await bridge.load({
-      iri: `${story.source.iri}${converted}/`,
-      files: new Map(),
     });
     try {
       begun(story, step);

@@ -1,13 +1,4 @@
-import {
-  type Bridge,
-  BridgeError,
-  type BridgeDocument,
-  type Conversion,
-  type ConvertOptions,
-  type Description,
-  type LoadedAdapter,
-  type Named,
-} from "./bridge.js";
+import { BridgeError, type LoadedAdapter } from "./bridge.js";
 import type { Files } from "./files.js";
 import { documentName } from "./names.js";
 
@@ -40,64 +31,30 @@ export async function stemsOf(
 }
 
 /**
- * A Bridge that answers each conversion from the output a story saved for it. It accepts every document, and fails as
- * the Bridge itself would, stopping the step, to convert one it holds no output for.
+ * An adapter that answers each conversion from the output a story saved for it. It accepts every document, and fails
+ * as an adapter itself would, stopping the step, to convert one it holds no output for.
  */
-export class SavedOutputBridge implements Bridge {
-  private constructor(
-    readonly files: Files,
-    readonly converted: string,
-    readonly stems: ReadonlyMap<string, string>,
-  ) {}
-
-  static async of(
-    files: Files,
-    saved: SavedOutput,
-  ): Promise<SavedOutputBridge> {
-    return new SavedOutputBridge(
-      files,
-      saved.converted.replace(/\/?$/, "/"),
-      await stemsOf(files, saved.export),
-    );
-  }
-
-  describe(adapterIri: string): Promise<Description> {
-    return Promise.resolve({
-      graph: new Uint8Array(),
-      iri: adapterIri,
-      envelopes: [],
-      loadFiles: ["ro-crate-metadata.json"],
-      crateFiles: ["ro-crate-metadata.json"],
-    });
-  }
-
-  load(_adapter: Named, _vocabulary?: Named): Promise<LoadedAdapter> {
-    return Promise.resolve({
-      accepts: () => Promise.resolve(true),
-      convert: (document, options) => this.#convert(document, options),
-      free: () => Promise.resolve(),
-    });
-  }
-
-  async #convert(
-    document: BridgeDocument,
-    options?: ConvertOptions,
-  ): Promise<Conversion> {
-    if (options?.format === "ntriples")
-      throw new BridgeError("bridge", "the saved output is Turtle only");
-    const stem = this.stems.get(document.iri);
-    const graph =
-      stem === undefined
-        ? undefined
-        : await this.files.read(`${this.converted}${stem}/graph.ttl`);
-    if (stem === undefined || graph === undefined) {
-      throw new BridgeError(
-        "bridge",
-        `the story saves no Bridge output for ${document.iri}`,
-      );
-    }
-    if (options?.findings)
-      throw new BridgeError("bridge", "the saved output holds no findings");
-    return { graph };
-  }
+export async function savedOutputAdapter(
+  files: Files,
+  saved: SavedOutput,
+): Promise<LoadedAdapter> {
+  const converted = saved.converted.replace(/\/?$/, "/");
+  const stems = await stemsOf(files, saved.export);
+  return {
+    accepts: () => Promise.resolve(true),
+    free: () => Promise.resolve(),
+    convert: async (document) => {
+      const stem = stems.get(document.iri);
+      const graph =
+        stem === undefined
+          ? undefined
+          : await files.read(`${converted}${stem}/graph.ttl`);
+      if (graph === undefined)
+        throw new BridgeError(
+          "bridge",
+          `the story saves no converted output for ${document.iri}`,
+        );
+      return { graph, findings: [], timings: new Map() };
+    },
+  };
 }

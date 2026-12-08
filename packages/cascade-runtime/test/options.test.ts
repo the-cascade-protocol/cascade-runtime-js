@@ -145,7 +145,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
       ])
         assert.match(
           await refusedWith(() => pod.import("x", options as never)),
-          /^pod\.import does not take (toString|constructor|__proto__): it takes claimProfiles, match, onProgress, timeBudgetSeconds, memoryBudgetMiB\.$/,
+          /^pod\.import does not take (toString|constructor|__proto__): it takes claimProfiles, match, onProgress, sourceSchema\.$/,
         );
     });
   });
@@ -159,28 +159,15 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
     });
   });
 
-  describe("given a `timeBudgetSeconds` or `memoryBudgetMiB` that is not a number the Bridge can take", () => {
-    it("throws, naming the option, for zero, a negative, NaN, Infinity, null, a string and a fraction of a MiB", async () => {
-      for (const [option, given] of [
-        ["timeBudgetSeconds", 0],
-        ["timeBudgetSeconds", -5],
-        ["timeBudgetSeconds", Number.NaN],
-        ["timeBudgetSeconds", Number.POSITIVE_INFINITY],
-        ["timeBudgetSeconds", null],
-        ["timeBudgetSeconds", "5"],
-        ["memoryBudgetMiB", 0],
-        ["memoryBudgetMiB", -1],
-        ["memoryBudgetMiB", 1.5],
-        ["memoryBudgetMiB", Number.POSITIVE_INFINITY],
-        ["memoryBudgetMiB", null],
-        ["memoryBudgetMiB", "512"],
-      ] as const)
+  describe("given a `sourceSchema` that is neither true nor false", () => {
+    it("throws, naming the option, for a string, a number and null", async () => {
+      for (const given of ["yes", 1, null])
         assert.match(
           await refusedWith(() =>
-            pod.import("x", { [option]: given } as never),
+            pod.import("x", { sourceSchema: given } as never),
           ),
-          new RegExp(`^pod\\.import options\\.${option} is not `),
-          `${option}: ${String(given)}`,
+          /^pod\.import options\.sourceSchema is true or false, not /,
+          String(given),
         );
     });
   });
@@ -217,7 +204,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
         await refusedWith(() =>
           pod.import("x", { aboutSubject: true, bogus: 1 } as never),
         ),
-        "pod.import does not take aboutSubject: it was renamed claimProfiles in build-6979c2fc. pod.import does not take bogus: it takes claimProfiles, match, onProgress, timeBudgetSeconds, memoryBudgetMiB.",
+        "pod.import does not take aboutSubject: it was renamed claimProfiles in build-6979c2fc. pod.import does not take bogus: it takes claimProfiles, match, onProgress, sourceSchema.",
       );
     });
   });

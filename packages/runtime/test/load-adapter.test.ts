@@ -1,179 +1,180 @@
 import assert from "node:assert/strict";
-import { before, describe, it } from "node:test";
-import {
-  type Bridge,
-  BridgeError,
-  type Description,
-  type Named,
-} from "../src/bridge.js";
+import { describe, it } from "node:test";
+import { isBridgeError } from "../src/bridge.js";
 import { MemoryFiles } from "../src/files.js";
-import { type Loaded, loadAdapter, ofMediaType } from "../src/load-adapter.js";
+import {
+  type Loaded,
+  loadAdapter,
+  MODULE_GLUE,
+  MODULE_WASM,
+  ofMediaType,
+} from "../src/load-adapter.js";
 
-const REPOSITORY = "https://vocabulary.example/repository";
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
-type Given = [adapter: string[], vocabulary: string[]];
-
-const keys = (named: Named | undefined): string[] =>
-  [...(named?.files.keys() ?? [])].sort();
-
-/** A Bridge that lists two files to load and one vocabulary file, and wants one more of each only when it runs. */
-function bridge(loads: Given[]): Bridge {
-  return {
-    describe: (iri) =>
-      Promise.resolve({
-        graph: new Uint8Array(),
-        iri,
-        envelopes: [],
-        loadFiles: ["ro-crate-metadata.json", "in/detect.rq"],
-        crateFiles: [],
-        vocabulary: { repository: REPOSITORY, files: ["core.ttl"] },
-      } satisfies Description),
-    load: (adapter, vocabulary) => {
-      loads.push([keys(adapter), keys(vocabulary)]);
-      if (!adapter.files.has("schema/imported.xsd"))
-        throw new BridgeError(
-          "missing",
-          "imported.xsd",
-          "adapter",
-          "schema/imported.xsd",
-        );
-      return Promise.resolve({
-        accepts: () => Promise.resolve(true),
-        convert: () => {
-          if (!vocabulary?.files.has("records.ttl"))
-            throw new BridgeError(
-              "missing",
-              "records.ttl",
-              "vocabulary",
-              "records.ttl",
-            );
-          return Promise.resolve({
-            graph: new Uint8Array(),
-            findings: new Uint8Array(),
-          });
-        },
-        free: () => Promise.resolve(),
-      });
-    },
-  };
-}
+/**
+ * A module that answers each conversion with the files it was made from and what it was given, fails a document `no`,
+ * and faults on `trap`.
+ */
+const GLUE = `
+  export function initSync() {}
+  export class Adapter {
+    static mediaType() { return "application/x-test"; }
+    static files() { return ["tables/", "codes.ttl"]; }
+    static schemaFiles() { return ["schema/"]; }
+    constructor(files) {
+      this.files = [...files.keys()].sort().join(" ");
+      globalThis.adapterModuleStarts = (globalThis.adapterModuleStarts ?? 0) + 1;
+    }
+    accepts(document) { return new TextDecoder().decode(document) !== "no"; }
+    convert(document, facts, factsIri, notCarried, sourceSchema) {
+      const given = new TextDecoder().decode(document);
+      if (given === "trap") throw new WebAssembly.RuntimeError("unreachable");
+      if (given === "no")
+        throw Object.assign(new Error("not read"), { name: "BridgeError", kind: "document" });
+      return {
+        graph: new TextEncoder().encode([this.files, given, facts, factsIri].join("|")),
+        findings: sourceSchema ? [{ gap: "urn:gap", record: "/a", at: "/b", value: '"broken"' }] : [],
+        timings: new Map([["run the rows", 0.5]]),
+      };
+    }
+    free() {}
+  }
+`;
 
 async function adapterFiles(): Promise<MemoryFiles> {
-  const files = new MemoryFiles("https://adapter.example/tree/c/");
-  for (const path of [
-    "ro-crate-metadata.json",
-    "in/detect.rq",
-    "schema/imported.xsd",
-    "docs/format.md",
-    ".git/HEAD",
-  ])
-    await files.write(path, bytes(path));
+  const files = new MemoryFiles("https://adapter.example/tree/");
+  for (const [path, content] of [
+    [MODULE_GLUE, GLUE],
+    [MODULE_WASM, ""],
+    ["tables/all.yaml", "rows: []"],
+    ["tables/patient.yaml", "rows: []"],
+    ["codes.ttl", ""],
+    ["schema/format.xsd", ""],
+    ["README.md", "not listed"],
+  ] as const)
+    await files.write(path, bytes(content));
   return files;
 }
 
-/**
- * An adapter is a folder of files the Bridge runs to convert one kind of document. `loadAdapter()` hands the Bridge
- * only the files the adapter's description lists and fetches another when the Bridge reports it missing, so a web page
- * downloads no more of an adapter or of the vocabulary than a conversion reads.
- */
-describe("Loading an adapter into the Bridge · loadAdapter(), ofMediaType()", () => {
-  describe("loadAdapter(bridge, adapter, vocabularyOf)", () => {
-    const asked: (string | undefined)[] = [];
-    const loads: Given[] = [];
-    let loadedBeforeACall: Given[];
+const document = (content: string) => ({
+  iri: "ni:///sha-256;x",
+  bytes: bytes(content),
+  facts: { iri: "ni:///sha-256;x#facts", bytes: bytes("the facts") },
+});
 
-    before(async () => {
-      const vocabulary = new MemoryFiles("https://vocabulary.example/tree/a/");
-      for (const path of ["core.ttl", "records.ttl", "health.ttl"])
-        await vocabulary.write(path, bytes(path));
-      const { adapter } = await loadAdapter(
-        bridge(loads),
-        {
-          iri: "https://adapter.example/tree/c/",
-          files: await adapterFiles(),
-        },
-        (repository) => {
-          asked.push(repository);
-          return Promise.resolve({ iri: vocabulary.iri, files: vocabulary });
-        },
-      );
-      loadedBeforeACall = [...loads];
-      await adapter.convert({ iri: "urn:document", bytes: bytes("{}") });
-    });
+const starts = (): number =>
+  (globalThis as { adapterModuleStarts?: number }).adapterModuleStarts ?? 0;
 
-    it("loads nothing into the Bridge before a call needs the adapter", () => {
-      assert.deepEqual(loadedBeforeACall, []);
-    });
-
-    it("hands the Bridge, at the first call, the files the description lists of the adapter and of the vocabulary", () => {
-      assert.deepEqual(loads[0], [
-        ["in/detect.rq", "ro-crate-metadata.json"],
-        ["core.ttl"],
-      ]);
-    });
-
-    it("loads again with a file of the adapter that the Bridge reported missing", () => {
-      assert.deepEqual(loads[1], [
-        ["in/detect.rq", "ro-crate-metadata.json", "schema/imported.xsd"],
-        ["core.ttl"],
-      ]);
-    });
-
-    it("loads again with a file of the vocabulary that a conversion reported missing, and then no more", () => {
-      assert.deepEqual(loads.slice(2), [
-        [
-          ["in/detect.rq", "ro-crate-metadata.json", "schema/imported.xsd"],
-          ["core.ttl", "records.ttl"],
-        ],
-      ]);
-    });
-
-    it("asks for the vocabulary once, by the repository the description names", () => {
-      assert.deepEqual(asked, [REPOSITORY]);
-    });
+describe("Loading an adapter · loadAdapter()", () => {
+  it("says the media type its module reads, and the files it is made from", async () => {
+    const files = await adapterFiles();
+    const loaded = await loadAdapter({ iri: files.iri, files });
+    assert.equal(loaded.mediaType, "application/x-test");
+    assert.deepEqual(loaded.files, [
+      MODULE_GLUE,
+      MODULE_WASM,
+      "tables/all.yaml",
+      "tables/patient.yaml",
+      "codes.ttl",
+    ]);
+    await loaded.adapter.free();
   });
 
-  describe("ofMediaType(loaded)", () => {
-    const adapter = (sourceMediaType: string): Loaded => ({
-      description: {
-        graph: new Uint8Array(),
-        iri: `https://adapter.example/${sourceMediaType}/`,
-        sourceMediaType,
-        envelopes: [],
-        loadFiles: [],
-        crateFiles: [],
-      },
-      adapter: {
-        accepts: () => Promise.resolve(true),
-        convert: () => Promise.reject(new Error("unreached")),
-        free: () => Promise.resolve(),
-      },
-    });
-    const loaded = [
-      "application/fhir+json",
-      "application/cda+xml",
-      "application/xml",
-      "Application/CDA+XML",
-    ].map(adapter);
-    const of = ofMediaType(loaded);
-    const [fhir, cda, , otherCda] = loaded.map(({ adapter }) => adapter);
+  it("gives the module the files it lists, each document, and what was said of it", async () => {
+    const files = await adapterFiles();
+    const { adapter } = await loadAdapter({ iri: files.iri, files });
+    const converted = await adapter.convert(document("{}"));
+    assert.equal(
+      text(converted.graph),
+      "codes.ttl tables/all.yaml tables/patient.yaml|{}|the facts|ni:///sha-256;x#facts",
+    );
+    assert.deepEqual(converted.findings, []);
+    assert.deepEqual([...converted.timings], [["run the rows", 0.5]]);
+    await adapter.free();
+  });
 
-    it("returns the adapters whose description declares the media type, in the order `loadAdapter()` loaded them", () => {
-      assert.deepEqual(of("application/fhir+json"), [fhir]);
-      assert.deepEqual(of("application/cda+xml"), [cda, otherCda]);
+  it("gives the module the source schema's files only once a conversion asks for its check", async () => {
+    const files = await adapterFiles();
+    const { adapter } = await loadAdapter({ iri: files.iri, files });
+    await adapter.convert(document("{}"));
+    const checked = await adapter.convert(document("{}"), {
+      sourceSchema: true,
     });
+    assert.match(text(checked.graph), /^codes\.ttl schema\/format\.xsd tables/);
+    assert.deepEqual(checked.findings, [
+      { gap: "urn:gap", record: "/a", at: "/b", value: '"broken"' },
+    ]);
+    await adapter.free();
+  });
 
-    it("compares media types without their parameters and whatever their case", () => {
-      assert.deepEqual(of("application/cda+xml; charset=utf-8"), [
-        cda,
-        otherCda,
-      ]);
-      assert.deepEqual(of("APPLICATION/cda+XML"), [cda, otherCda]);
-    });
+  it("rejects a document the adapter does not read with a BridgeError of kind `document`", async () => {
+    const files = await adapterFiles();
+    const { adapter } = await loadAdapter({ iri: files.iri, files });
+    assert.equal(await adapter.accepts(document("no")), false);
+    await assert.rejects(
+      adapter.convert(document("no")),
+      (error) => isBridgeError(error) && error.kind === "document",
+    );
+    await adapter.free();
+  });
 
-    it("returns none for a media type no adapter declares", () => {
-      assert.deepEqual(of("text/plain"), []);
-    });
+  it("rejects the document its module faults on with a BridgeError of kind `bridge`, and starts the module again for the next", async () => {
+    const files = await adapterFiles();
+    const { adapter } = await loadAdapter({ iri: files.iri, files });
+    await adapter.convert(document("{}"));
+    const before = starts();
+    await assert.rejects(
+      adapter.convert(document("trap")),
+      (error) => isBridgeError(error) && error.kind === "bridge",
+    );
+    await adapter.convert(document("{}"));
+    assert.equal(starts(), before + 1);
+    await adapter.free();
+  });
+
+  it("rejects files that hold no built module, saying what makes one", async () => {
+    const files = new MemoryFiles("https://adapter.example/tree/");
+    await files.write("tables/all.yaml", bytes("rows: []"));
+    await assert.rejects(
+      loadAdapter({ iri: files.iri, files }),
+      /holds no built adapter.*crates\/wasm\/build\.sh/,
+    );
+  });
+});
+
+describe("The adapters of a media type · ofMediaType(loaded)", () => {
+  const adapter = (mediaType: string): Loaded => ({
+    iri: `https://adapter.example/${mediaType}/`,
+    mediaType,
+    files: [],
+    adapter: {
+      accepts: () => Promise.resolve(true),
+      convert: () => Promise.reject(new Error("unreached")),
+      free: () => Promise.resolve(),
+    },
+  });
+  const loaded = [
+    "application/fhir+json",
+    "application/cda+xml",
+    "application/xml",
+    "Application/CDA+XML",
+  ].map(adapter);
+  const of = ofMediaType(loaded);
+  const [fhir, cda, , otherCda] = loaded.map(({ adapter }) => adapter);
+
+  it("returns the adapters that read the media type, in the order they were loaded", () => {
+    assert.deepEqual(of("application/fhir+json"), [fhir]);
+    assert.deepEqual(of("application/cda+xml"), [cda, otherCda]);
+  });
+
+  it("compares media types without their parameters and whatever their case", () => {
+    assert.deepEqual(of("application/cda+xml; charset=utf-8"), [cda, otherCda]);
+    assert.deepEqual(of("APPLICATION/cda+XML"), [cda, otherCda]);
+  });
+
+  it("returns none for a media type no adapter reads", () => {
+    assert.deepEqual(of("text/plain"), []);
   });
 });

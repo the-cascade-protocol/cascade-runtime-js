@@ -37,7 +37,7 @@
     "test:pod-browser": "tsc -b && node --test packages/cascade-runtime/dist/test-browser/retitle.test.js packages/cascade-runtime/dist/test-browser/argon2.test.js packages/cascade-runtime/dist/test-browser/app.test.js packages/cascade-runtime/dist/test-browser/remote-page.test.js packages/cascade-runtime/dist/test-browser/one-runtime.test.js packages/cascade-runtime/dist/test-browser/bundled-server.test.js",
     "test:launcher": "tsc -b && node --test --test-reporter=spec --test-reporter-destination=stdout packages/cascade-runtime/dist/test-launcher/launcher.test.js",
     "conformance": "tsc -b packages/runtime packages/cascade-runtime && node packages/runtime/dist/src/node/cli.js conformance",
-    "bridge": "tsc -b packages/runtime && node packages/runtime/dist/src/node/cli.js bridge",
+    "adapters": "tsc -b packages/runtime && node packages/runtime/dist/src/node/cli.js adapters",
     "builds": "node scripts/builds.mjs",
     "oxigraph:fetch": "tsc -b packages/runtime && node packages/runtime/dist/src/node/cli.js fetch-oxigraph",
     "build:example-pod": "tsc -b && node packages/runtime/dist/src/node/cli.js build-example-pod",

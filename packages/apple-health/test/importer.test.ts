@@ -104,21 +104,15 @@ describe("Finding the documents of an Apple Health export · appleHealthExport.d
     it("returns each `.json` file directly under `clinical-records/`, listed in `export.xml` or not, as a document of media type `application/fhir+json`", async () => {
       const documents = (await appleHealthExport.documents(EXPORT, "e")) ?? [];
       assert.deepEqual(
-        documents.map(({ path, mediaType, envelope }) => [
-          path,
-          mediaType,
-          envelope,
-        ]),
+        documents.map(({ path, mediaType }) => [path, mediaType]),
         [
           [
             "e/clinical-records/AllergyIntolerance-peanut.json",
             "application/fhir+json",
-            "#envelope-resource",
           ],
           [
             "e/clinical-records/Condition-unlisted.json",
             "application/fhir+json",
-            "#envelope-resource",
           ],
         ],
       );

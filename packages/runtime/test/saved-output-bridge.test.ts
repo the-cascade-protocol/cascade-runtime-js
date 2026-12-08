@@ -7,10 +7,9 @@ import {
 } from "../src/bridge.js";
 import { MemoryFiles } from "../src/files.js";
 import { documentName } from "../src/names.js";
-import { SavedOutputBridge } from "../src/saved-output-bridge.js";
+import { savedOutputAdapter } from "../src/saved-output-bridge.js";
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
-const ADAPTER = { iri: "https://adapter.example/tree/c/", files: new Map() };
 const PEANUT = "s/export/clinical-records/AllergyIntolerance-peanut.json";
 
 /** A document of the story's export, named as a runtime names it. */
@@ -20,11 +19,11 @@ async function documentOf(text: string): Promise<BridgeDocument> {
 }
 
 /**
- * A kit saves, beside each export, the graph the Bridge made of each document. `SavedOutputBridge` answers a conversion
+ * A kit saves, beside each export, the graph the Bridge made of each document. `savedOutputAdapter` answers a conversion
  * from those files, so a story replays where no Bridge can run, and what the kit saved stays the expected output every
  * runtime is held to.
  */
-describe("Converting from a kit's saved output · SavedOutputBridge.of()", () => {
+describe("Converting from a kit's saved output · savedOutputAdapter()", () => {
   const peanut = '{"resourceType": "AllergyIntolerance", "id": "peanut"}';
   const mango = '{"resourceType": "AllergyIntolerance", "id": "mango"}';
   const graph = bytes("<urn:record> a <urn:Allergy> .");
@@ -46,12 +45,10 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
     let adapter: LoadedAdapter;
 
     before(async () => {
-      adapter = await (
-        await SavedOutputBridge.of(story, {
-          export: "s/export",
-          converted: "s/bridge",
-        })
-      ).load(ADAPTER);
+      adapter = await savedOutputAdapter(story, {
+        export: "s/export",
+        converted: "s/bridge",
+      });
     });
 
     it("accepts a document the step saved output for", async () => {
@@ -61,14 +58,7 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
     it("converts it to the graph saved under its file's name", async () => {
       const converted = await adapter.convert(await documentOf(peanut));
       assert.deepEqual(converted.graph, graph);
-      assert.equal(converted.findings, undefined);
-    });
-
-    it("rejects a conversion that asks for findings with a BridgeError of kind `bridge`: it saves none", async () => {
-      await assert.rejects(
-        adapter.convert(await documentOf(peanut), { findings: true }),
-        (error) => isBridgeError(error) && error.kind === "bridge",
-      );
+      assert.deepEqual(converted.findings, []);
     });
 
     it("accepts a document the step saved nothing for", async () => {
@@ -85,12 +75,10 @@ describe("Converting from a kit's saved output · SavedOutputBridge.of()", () =>
 
   describe("given a step whose export is one document", () => {
     it("converts the document to the graph saved under its file's name", async () => {
-      const adapter = await (
-        await SavedOutputBridge.of(story, {
-          export: PEANUT,
-          converted: "s/bridge",
-        })
-      ).load(ADAPTER);
+      const adapter = await savedOutputAdapter(story, {
+        export: PEANUT,
+        converted: "s/bridge",
+      });
       assert.deepEqual(
         (await adapter.convert(await documentOf(peanut))).graph,
         graph,

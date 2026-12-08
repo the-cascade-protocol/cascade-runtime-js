@@ -15,16 +15,14 @@ import {
 import { deriveWith, vocabularyBuild } from "../build.js";
 import { importersNamed } from "../importers.js";
 import type { References } from "../references.js";
-import { WasmBridge } from "../wasm-bridge.js";
 import { checkouts } from "./components.js";
 import { type LocalVocabulary, findRoot, thisRuntime } from "./runtime.js";
-import { compiledBridge, inWorker, loadSharedAdapters } from "./wasm.js";
+import { loadSharedAdapters } from "./adapters.js";
 
 let checkedOut: Promise<AdaptersOf> | undefined;
 
 /**
- * The adapters `cascade-runtime.json` names, from the checkouts this runtime runs in, loaded once for the process: the
- * Bridge's workers do not keep it alive.
+ * The adapters `cascade-runtime.json` names, from the checkouts this runtime runs in, loaded once for the process.
  */
 export function adaptersOfCheckouts(): Promise<AdaptersOf> {
   if (checkedOut !== undefined) return checkedOut;
@@ -32,15 +30,8 @@ export function adaptersOfCheckouts(): Promise<AdaptersOf> {
     const components = await checkouts(
       findRoot(dirname(fileURLToPath(import.meta.url))),
     );
-    const { folder } = await components.bridge();
-    const bridge = new WasmBridge(inWorker(await compiledBridge(folder)));
     return ofMediaType(
-      await loadSharedAdapters(
-        folder,
-        bridge,
-        components.config.adapters,
-        components,
-      ),
+      await loadSharedAdapters(components.config.adapters, components),
     );
   })();
   checkedOut = loading;

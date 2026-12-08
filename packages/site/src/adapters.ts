@@ -2,14 +2,12 @@ import { repositoryName } from "@cascade-runtime/runtime";
 import { type Chrome, type Html, markup, shell as pageShell } from "./html.js";
 import { STYLESHEET_FILE } from "./site.js";
 
-export const CRATE_FILE = "ro-crate-metadata.json";
-
 /** The hub's folder of the adapters' explorers: the adapters page, and a folder for each adapter. */
 export const ADAPTERS_FOLDER = "adapters/";
 
 /** Everything the adapters page needs of one adapter. */
 export interface AdapterView {
-  /** The adapter's folder under `adapters/`: its crate's identifier. */
+  /** The adapter's folder under `adapters/`. */
   readonly slug: string;
   readonly title: string;
   readonly repository: string;
@@ -21,29 +19,12 @@ export interface AdapterView {
 const repositoryOf = (repository: string): string =>
   repositoryName({ repository });
 
-const SLUG = /^[a-z0-9][a-z0-9-]*$/;
+const PREFIX = "cascade-bridge-adapter-";
 
-interface Crate {
-  readonly identifier: string;
-  readonly name: string;
-}
-
-/** The adapter's crate: the identifier its explorer takes its folder from, and its name. */
-export function crateOf(text: string): Crate {
-  const root = (
-    (JSON.parse(text) as { "@graph"?: Record<string, unknown>[] })["@graph"] ??
-    []
-  ).find((node) => node["@id"] === "./");
-  const identifier = root?.["identifier"];
-  const name = root?.["name"];
-  if (typeof identifier !== "string" || !SLUG.test(identifier))
-    throw new Error(
-      `${CRATE_FILE} names no identifier a folder can take its name from`,
-    );
-  return {
-    identifier,
-    name: typeof name === "string" ? name : identifier,
-  };
+/** The adapter's folder under `adapters/`, and its title: its repository's name, without what every adapter's begins with. */
+export function slugOf(repository: string): string {
+  const name = repositoryOf(repository);
+  return name.startsWith(PREFIX) ? name.slice(PREFIX.length) : name;
 }
 
 const encoder = new TextEncoder();
@@ -55,13 +36,10 @@ export type Listed =
   | { readonly view: AdapterView }
   | { readonly repository: string; readonly unavailable: string };
 
-const BRIDGE_SPECIFICATION =
-  "https://github.com/the-cascade-protocol/cascade-bridge-spec";
-
 /**
  * The page that opens the adapters: the builder's problem, why adapters are built this way, one fact followed through
- * three forms (when `fact` is given), a card for each adapter, linked to its explorer, with the commit it was built from,
- * and the Bridge specification's pages on adapters.
+ * three forms (when `fact` is given), and a card for each adapter, linked to its explorer, with the commit it was built
+ * from.
  */
 export function adaptersIndex(
   listed: readonly Listed[],
@@ -78,10 +56,10 @@ export function adaptersIndex(
       nav: markup`<a href="../index.html">Cascade Protocol reference</a>`,
       main: markup`<h1>One more source format, without one more engine</h1>
 <p class="lede">A hospital's export, a vendor's file: each source format is one adapter to write, not another engine.
-An adapter describes a source format. It is data, not code. cascade-bridge-rs is the one Bridge today.</p>
+An adapter is a table for each kind of record, and the few rules its format alone needs; one converter runs them all.</p>
 <h2 class="part" id="reasons">Why adapters are built this way</h2>
 <ol class="reasons">
-<li><strong>No new engine for a new format.</strong> The Bridge reads an adapter, so one more format means one more adapter and no change to the Bridge.</li>
+<li><strong>No new engine for a new format.</strong> The converter runs an adapter's tables, so one more format means one more adapter and no change to the converter.</li>
 <li><strong>Adapters are tested the same way.</strong> The same checks run over every adapter, so a new one is held to what the others are.</li>
 <li><strong>Every source path is meant to be accounted for.</strong> For each path of its format an adapter says what the path becomes; what it does not carry is reported with its reason.</li>
 <li><strong>There will be many.</strong> Hospitals and vendors each write their own format, so the cost of one more has to stay small.</li>
@@ -94,7 +72,7 @@ ${
 same two facts out of all three, the substance and the reaction, and they become one record.</p>
 ${fact}`
 }<h2 class="part" id="adapters">The adapters</h2>
-<p class="about">Each card links the adapter's explorer: a page for each record type, with the fields the adapter carries, what each is written as, and the adapter's own test case beside it. Each explorer is read from the adapter's default branch as it stood when these pages were built.</p>
+<p class="about">Each card links the adapter's explorer: its tables, a row for each path the adapter reads, with what the path is written as. Each explorer is read from the adapter's default branch as it stood when these pages were built.</p>
 <ul class="cards">
 ${listed.map((one) => {
   if ("unavailable" in one)
@@ -102,11 +80,6 @@ ${listed.map((one) => {
   const { view } = one;
   return markup`<li><h3><a href="${view.slug}/index.html">${view.title}</a></h3><p>An explorer of where each source path of ${view.title} goes in a Cascade pod, and what is not carried.</p><p class="about">Built from <a href="${view.repository}">${repositoryOf(view.repository)}</a> at <a href="${view.tree}"><code>${short(view.commit)}</code></a></p></li>\n`;
 })}</ul>
-<h2 class="part" id="write-one">Inside an adapter, and writing one</h2>
-<ul>
-<li><a href="${BRIDGE_SPECIFICATION}/tree/main/adapter">What is in an adapter</a>: the folder of the Bridge specification that says what an adapter holds.</li>
-<li><a href="${BRIDGE_SPECIFICATION}/blob/main/adapter/README.md">Write one</a>: the adapter folder's README, for whoever brings in a new source format.</li>
-</ul>
 `,
     }).text,
   );

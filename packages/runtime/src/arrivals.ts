@@ -2,9 +2,8 @@ import type { Reported } from "@cascade-runtime/fhir-pull";
 import {
   type AdaptersOf,
   type BridgeDocument,
-  type ConvertBudget,
   type Conversion,
-  conversionBudget,
+  type ConvertOptions,
   isBridgeError,
   type LoadedAdapter,
   type NotCarriedRow,
@@ -52,14 +51,7 @@ import {
 } from "./step.js";
 import type { Shapes } from "./shapes.js";
 import { podFiles } from "./dataset.js";
-import {
-  counted,
-  probed,
-  recorded,
-  scanned,
-  timedAside,
-  timedSync,
-} from "./probe.js";
+import { probed, recorded, scanned, timedAside, timedSync } from "./probe.js";
 import { DERIVED, derivationsOf, QUERIES } from "./derive.js";
 import { type Dataset, Union } from "./store.js";
 
@@ -175,6 +167,21 @@ export interface NotCarried extends NotCarriedRow {
   readonly document: string;
   /** The document's file as the import knows it, so an app can say which file the row is about. */
   readonly path: string;
+}
+
+/** The gap of what a document breaks of the schema its format publishes. */
+const SCHEMA_RULE_BROKEN =
+  "https://ns.cascadeprotocol.org/bridge/v1-draft#schemaRuleUnnamed";
+
+/** Something of its format's schema that a document breaks, as `Imported.schemaRulesBroken` lists it. */
+export interface SchemaRuleBroken {
+  readonly document: string;
+  /** The document's file as the import knows it. */
+  readonly path: string;
+  /** Where in the document: a JSON Pointer, or an XPath for an XML document. */
+  readonly at: string;
+  /** What the schema's checker says of it, as an N-Triples literal. */
+  readonly message: string;
 }
 
 /**
@@ -1231,23 +1238,17 @@ function read(found: ExportDocument, started: string): Uint8Array {
 }
 
 /**
- * The Bridge's own stages and queries of a profiled convert, recorded as spans that sit inside `arrivals.convert`. A trace
- * draws the stages from `began`, when the convert did, end to end on one track, which is the order the Bridge ran them
- * in. The queries are recorded with their totals only: the Bridge says how long each took in all and not when, and a
- * stage's own time includes the queries it ran, so none is drawn and none is taken out of its stage's own time.
+ * The stages of a convert, as its adapter timed them, recorded as spans that sit inside `arrivals.convert`. A trace
+ * draws them from `began`, when the convert did, end to end on one track, which is the order they ran in.
  */
 function bridgeSpans(conversion: Conversion, began: number): void {
   let stageAt = began;
-  for (const { stage, seconds } of conversion.stages ?? []) {
+  for (const [stage, seconds] of conversion.timings) {
     recorded(`bridge.stage:${stage}`, seconds * 1000, 1, {
       track: "Bridge stages",
       start: stageAt,
     });
     stageAt += seconds * 1000;
-  }
-  for (const { iri, executions, rows, seconds } of conversion.queries ?? []) {
-    recorded(`bridge.query:${iri}`, seconds * 1000, executions);
-    counted("bridge.query.rows", rows);
   }
 }
 
@@ -1301,7 +1302,6 @@ async function convertedAsking(
     if (!(await accepts())) throw unaccepted(found);
     throw error;
   }
-  if (!(converted.detected ?? (await accepts()))) throw unaccepted(found);
   return converted;
 }
 
@@ -1355,7 +1355,7 @@ async function serverRecord(
  * the import named by a new random ID (N7), and the refusals of A14. Every document whose bytes the pod does not keep
  * is kept, whether or not it wrote a revision (A10). `onProgress` is told of each conversion as its
  * adapter is found, which is as it begins where one adapter takes the document's media type: that one is not asked
- * whether it accepts the document, and refuses it, once converted, where its conversion says it does not. Each conversion is held to `budget`; one that passes it stops the step with the Bridge's error.
+ * whether it accepts the document, and refuses it, once converted, where its conversion says it does not. Where `asked.sourceSchema` is set, each document is also checked against the schema its format publishes.
  * The adapters are asked for, and the pod's revisions read, only once a document is found that the pod does not keep: an
  * export whose documents it keeps all makes no import, and gives no name. The revisions are read while the first such
  * document is converted, or first accepted by an adapter that is asked, and are waited for when its conversion is back.
@@ -1368,17 +1368,19 @@ export async function fileExport(
   documents: readonly ExportDocument[],
   adapters: () => Promise<AdaptersOf>,
   onProgress?: OnProgress,
-  budget: ConvertBudget = {},
+  asked: Pick<ConvertOptions, "sourceSchema"> = {},
 ): Promise<{
   readonly activity: string | undefined;
   readonly patients: string[];
   readonly filesOf: ReadonlyMap<string, readonly string[]>;
   readonly changeTimesDropped: readonly ChangeTimeDropped[];
   readonly notCarried: readonly NotCarried[];
+  readonly schemaRulesBroken: readonly SchemaRuleBroken[];
 }> {
   const { pod, writes, newStore, time } = context;
   const changeTimesDropped: ChangeTimeDropped[] = [];
   const notCarried: NotCarried[] = [];
+  const schemaRulesBroken: SchemaRuleBroken[] = [];
   const name = time.newId();
   const started = time.now();
   const { layout } = context;
@@ -1398,7 +1400,6 @@ export async function fileExport(
     const document: BridgeDocument = {
       iri: documentIri,
       bytes: found.bytes,
-      envelope: found.envelope,
       facts: { iri: `${documentIri}#facts`, bytes: read(found, started) },
     };
     const loaded = (adaptersOf ??= await adapters());
@@ -1424,10 +1425,8 @@ export async function fileExport(
         const began = probed() ? performance.now() : 0;
         const convert = () =>
           adapter.convert(document, {
-            ...conversionBudget(budget, found.bytes.length),
             notCarried: true,
-            // Only a probed run asks the Bridge to time its stages; any other converts as it always did.
-            ...(probed() && { profile: true }),
+            ...(asked.sourceSchema && { sourceSchema: true }),
           });
         const converted =
           only === undefined
@@ -1471,6 +1470,14 @@ export async function fileExport(
       CONTENT_WAVE,
       "storedDocument",
     );
+    for (const { gap, record, at, value } of conversion.findings)
+      if (gap === SCHEMA_RULE_BROKEN)
+        schemaRulesBroken.push({
+          document: documentIri,
+          path: found.path,
+          at: `${record}${at}`,
+          message: value ?? "",
+        });
     const rows = conversion.notCarried ?? [];
     notCarried.push(
       ...rows.map((row) => ({
@@ -1512,6 +1519,7 @@ export async function fileExport(
       filesOf: new Map(),
       changeTimesDropped,
       notCarried,
+      schemaRulesBroken,
     };
   const filing = revisions;
   await timedAside("arrivals.revisions.write", () =>
@@ -1537,7 +1545,14 @@ export async function fileExport(
       ]),
     ],
   });
-  return { activity: name, patients, filesOf, changeTimesDropped, notCarried };
+  return {
+    activity: name,
+    patients,
+    filesOf,
+    changeTimesDropped,
+    notCarried,
+    schemaRulesBroken,
+  };
 }
 
 /**

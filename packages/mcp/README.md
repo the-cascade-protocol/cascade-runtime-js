@@ -28,7 +28,7 @@ write a model proposes is theirs and they are the one asked to say yes; without 
   immunizations, procedures, genetic variants, the person, where an entry came from, what needs review, what each
   document held that its adapter does not carry), a few rows of the many; never a query of your own. An empty answer to
   the last means the pod keeps no such rows (a document imported before the count existed, an adapter with no list of
-  what it carries, or a kind of document the Bridge does not count yet), not that everything came across; a field it
+  what it carries, or a kind of document its adapter does not count yet), not that everything came across; a field it
   names is still in the kept document at the address it gives.
 - `find_changes`: what changed in a pod's lab results after a medication started or stopped, strongest first, with the
   numbers; `finding_rows` gives the lab rows behind one, `lab_series` one test's results over time and `timeline` each

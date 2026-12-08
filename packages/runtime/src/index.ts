@@ -71,6 +71,5 @@ export {
 export * from "./step.js";
 export * from "./store.js";
 export * from "./story.js";
-export * from "./wasm-bridge.js";
 export * from "./words.js";
 export * from "./sparql-results.js";

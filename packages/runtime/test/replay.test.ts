@@ -5,7 +5,7 @@ import { FolderFiles } from "../src/node/folder-files.js";
 import { localVocabulary } from "../src/node/runtime.js";
 import { featurePod } from "../src/node/story-pod.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
-import type { LoadedAdapter } from "../src/bridge.js";
+import { BridgeError, type LoadedAdapter } from "../src/bridge.js";
 import { importersNamed } from "../src/importers.js";
 import { checkouts } from "../src/node/components.js";
 import { iri, literal, RDF, type Triple } from "../src/rdf.js";
@@ -316,7 +316,7 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
    * output. A document its only adapter does not accept is converted all the same, and the step refused: that conversion
    * is no output of the step, so none is kept.
    */
-  describe("given a download its only adapter converts but does not accept", () => {
+  describe("given a download its only adapter does not read", () => {
     let refused: string | undefined;
     let kept: MemoryFiles;
 
@@ -330,10 +330,7 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
       const declining: LoadedAdapter = {
         accepts: () => Promise.resolve(false),
         convert: () =>
-          Promise.resolve({
-            graph: new TextEncoder().encode("<urn:x:a> <urn:x:b> <urn:x:c> ."),
-            detected: false,
-          }),
+          Promise.reject(new BridgeError("document", "it is not read")),
         free: () => Promise.resolve(),
       };
       const replayed = await replay({

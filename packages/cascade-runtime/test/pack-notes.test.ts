@@ -234,7 +234,6 @@ describe("A build's release notes and the builds it was tested with · releaseNo
         { file: "cascade-mcp-0.0.0-commit-1.tgz", integrity: "sha512-mcp" },
       ],
       carried: [{ name: "cascade-vocabulary", iri: "urn:v", commit: "2" }],
-      bridge: { release: "build-3", commit: "3" },
       tested,
     });
     const lines = notes.split("\n");

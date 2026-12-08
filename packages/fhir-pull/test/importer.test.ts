@@ -557,8 +557,8 @@ describe("Reading a saved pull as documents · fhirPull.documents()", () => {
 
     it("returns the Bundle first, as saved, of media type `application/fhir+json`", () => {
       assert.deepEqual(
-        [found[0]?.path, found[0]?.mediaType, found[0]?.envelope],
-        ["north/bundle.json", "application/fhir+json", "#envelope-bundle"],
+        [found[0]?.path, found[0]?.mediaType],
+        ["north/bundle.json", "application/fhir+json"],
       );
       assert.deepEqual(JSON.parse(decoder.decode(found[0]!.bytes)), BUNDLE);
     });
@@ -566,8 +566,8 @@ describe("Reading a saved pull as documents · fhirPull.documents()", () => {
     it("returns each C-CDA document after it, as read, of media type `application/cda+xml`", () => {
       assert.equal(found.length, 2);
       assert.deepEqual(
-        [found[1]?.path, found[1]?.mediaType, found[1]?.envelope],
-        ["north/document-1.xml", "application/cda+xml", undefined],
+        [found[1]?.path, found[1]?.mediaType],
+        ["north/document-1.xml", "application/cda+xml"],
       );
       assert.deepEqual(found[1]!.bytes, CCD);
     });

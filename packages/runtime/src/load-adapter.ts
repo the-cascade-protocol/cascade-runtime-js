@@ -1,208 +1,208 @@
-import { loadOwnModule } from "./adapter-module.js";
+/**
+ * An adapter, loaded: the WebAssembly module its repository builds into `dist/`, which holds the adapter's rules and
+ * the converter. The runtime gives it the adapter's files and each document, and knows nothing else of it.
+ */
+
 import {
   type AdaptersOf,
-  type Bridge,
   type BridgeDocument,
-  type Description,
-  isBridgeError,
+  BridgeError,
+  type Conversion,
+  type ConversionFinding,
+  type ConvertOptions,
   type LoadedAdapter,
-  type Named,
+  type NotCarriedRow,
 } from "./bridge.js";
-import { type Followed, repositoryName } from "./config.js";
+import type { Followed } from "./config.js";
 import type { Files } from "./files.js";
 import { counted } from "./probe.js";
 
-const METADATA = "ro-crate-metadata.json";
+/** The module's JavaScript, in the adapter's files. */
+export const MODULE_GLUE = "dist/adapter.js";
+/** The WebAssembly module, in the adapter's files. */
+export const MODULE_WASM = "dist/adapter_bg.wasm";
 
-/** An adapter's or a vocabulary's files and the IRI the Bridge is given for them (runtime/rules.md, N8). */
+/** An adapter's files and the IRI it is named by (runtime/rules.md, N8). */
 export interface Source {
   readonly iri: string;
   readonly files: Files;
 }
 
-/** The vocabulary an adapter reads, by its `bridge:cascadeVocabularyRepository`, or none to load it without. */
-export type VocabularyAt = (
-  repository: string | undefined,
-) => Promise<Source | undefined>;
-
 export interface Loaded {
-  readonly description: Description;
-  readonly vocabulary?: Source;
+  readonly iri: string;
+  /** The media type of the documents the adapter reads. */
+  readonly mediaType: string;
+  /** The adapter's files a conversion is made from: a change to any of them is a change to what it converts to. */
+  readonly files: readonly string[];
   readonly adapter: LoadedAdapter;
 }
 
-function missing(error: unknown): boolean {
-  return isBridgeError(error) && error.kind === "missing";
+interface Converter {
+  accepts(document: Uint8Array): boolean;
+  /** Throws an `Error` named `BridgeError` with a `kind`, as `isBridgeError` reads one. */
+  convert(
+    document: Uint8Array,
+    facts?: string,
+    factsIri?: string,
+    notCarried?: boolean,
+    sourceSchema?: boolean,
+  ): {
+    readonly graph: Uint8Array;
+    readonly findings: readonly ConversionFinding[];
+    readonly notCarried?: readonly NotCarriedRow[];
+    readonly timings: ReadonlyMap<string, number>;
+  };
+  free(): void;
 }
 
-async function read(
-  files: Files,
-  paths: Iterable<string>,
-): Promise<Map<string, Uint8Array>> {
-  const read = await Promise.all(
-    [...paths].map(async (path) => {
-      counted("adapter.files.read");
-      return [path, await files.read(path)] as const;
-    }),
-  );
-  return new Map(
-    read.flatMap(([path, bytes]) =>
-      bytes === undefined ? [] : [[path, bytes] as const],
-    ),
-  );
+/** What every adapter's module exports. */
+interface AdapterModule {
+  initSync(module: { module: Uint8Array }): unknown;
+  readonly Adapter: {
+    new (files: Map<string, string>): Converter;
+    mediaType(): string;
+    /** The adapter's files the module is made from: each a path, or a folder, ending `/`, for every file in it. */
+    files(): string[];
+    /** The files of the source format's schema, named as `files` names them, which only its check reads. */
+    schemaFiles(): string[];
+  };
 }
+
+let imports = 0;
+
+/** The module, imported anew from its JavaScript, so that no two loads share an instance. */
+async function imported(glue: Uint8Array): Promise<AdapterModule> {
+  const text = `${new TextDecoder().decode(glue)}\n// ${++imports}`;
+  return (await import(
+    `data:text/javascript,${encodeURIComponent(text)}`
+  )) as AdapterModule;
+}
+
+const text = (bytes: Uint8Array): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 /**
- * Loads an adapter as library.md has a host do it, when a call first needs it: describe it from its metadata alone,
- * give it the files the description lists and the vocabulary files it lists, and,
- * whenever a call fails for a file missing from a map, fetch that file and load it again. An adapter whose files hold
- * its own module is loaded by that module instead, and the Bridge is not asked.
+ * Loads the adapter of these files. Its module is started when a call first needs it, and again after it faults. The
+ * source schema's files are read only once a conversion asks for its check.
  */
-export async function loadAdapter(
-  bridge: Bridge,
-  source: Source,
-  vocabularyAt: VocabularyAt,
-): Promise<Loaded> {
-  const own = await loadOwnModule(source.files, source.iri);
-  if (own !== undefined) return own;
-  const metadata = await source.files.read(METADATA);
-  if (metadata === undefined)
-    throw new Error(`${source.iri} has no ${METADATA}`);
-  const description = await bridge.describe(source.iri, metadata);
-  const listed = description.vocabulary?.files ?? [];
-  const vocabularySource =
-    listed.length === 0
-      ? undefined
-      : await vocabularyAt(description.vocabulary?.repository);
+export async function loadAdapter(source: Source): Promise<Loaded> {
+  const { files, iri } = source;
+  const [glue, wasm] = await Promise.all([
+    files.read(MODULE_GLUE),
+    files.read(MODULE_WASM),
+  ]);
+  if (glue === undefined || wasm === undefined)
+    throw new Error(
+      `${iri} holds no built adapter: ${MODULE_GLUE} and ${MODULE_WASM} are made by its crates/wasm/build.sh, and come with its build-<commit> release`,
+    );
 
-  type Maps = { adapter: Named; vocabulary?: Named };
-  const reading = async (): Promise<Maps> => {
-    const [adapter, vocabulary] = await Promise.all([
-      read(source.files, description.loadFiles),
-      vocabularySource && read(vocabularySource.files, listed),
-    ]);
-    return {
-      adapter: { iri: source.iri, files: adapter },
-      ...(vocabularySource &&
-        vocabulary && {
-          vocabulary: { iri: vocabularySource.iri, files: vocabulary },
-        }),
-    };
+  const instance = async (): Promise<AdapterModule> => {
+    const module = await imported(glue);
+    module.initSync({ module: wasm });
+    return module;
   };
-  let maps: Promise<Maps> | undefined;
-  /** The files the first load is given, read when it needs them, and again when reading them failed. */
-  const given = (): Promise<Maps> => {
-    maps ??= reading().catch((error: unknown) => {
-      maps = undefined;
-      throw error;
-    });
-    return maps;
-  };
-  const sources = { adapter: source, vocabulary: vocabularySource };
-  /** Adds the file a failure says is missing; false when it cannot. */
-  const fetched = async (error: unknown): Promise<boolean> => {
-    if (!missing(error)) return false;
-    const { map, path } = error as {
-      map?: "adapter" | "vocabulary";
-      path?: string;
-    };
-    const named = map && (await given())[map];
-    const from = map && sources[map];
-    if (named === undefined || from === undefined || path === undefined)
-      return false;
-    if (named.files.has(path)) return false;
-    const bytes = await from.files.read(path);
-    if (bytes === undefined) return false;
-    (named.files as Map<string, Uint8Array>).set(path, bytes);
-    return true;
-  };
-  const loading = async (): Promise<LoadedAdapter> => {
-    const { adapter, vocabulary } = await given();
-    for (;;) {
-      try {
-        return await bridge.load(adapter, vocabulary);
-      } catch (error) {
-        if (!(await fetched(error))) throw error;
-      }
+  let first: AdapterModule | undefined = await instance();
+  const { Adapter } = first;
+  const listing = async (paths: readonly string[]): Promise<string[]> =>
+    (
+      await Promise.all(
+        paths.map((path) => (path.endsWith("/") ? files.list(path) : [path])),
+      )
+    ).flat();
+  const listed = await listing(Adapter.files());
+
+  const starting = async (withSchema: boolean): Promise<Converter> => {
+    const fresh = first ?? (await instance());
+    first = undefined;
+    const given = new Map<string, string>();
+    const paths = withSchema
+      ? [...listed, ...(await listing(Adapter.schemaFiles()))]
+      : listed;
+    for (const path of paths) {
+      counted("adapter.files.read");
+      const bytes = await files.read(path);
+      if (bytes !== undefined) given.set(path, text(bytes));
+    }
+    try {
+      return new fresh.Adapter(given);
+    } catch (error) {
+      throw new BridgeError(
+        "adapter",
+        error instanceof Error ? error.message : String(error),
+      );
     }
   };
-
-  let loaded: Promise<LoadedAdapter> | undefined;
-  /** The adapter as loaded now, loading it again when the last load failed or was let go. */
-  const current = (): Promise<LoadedAdapter> => {
-    if (loaded === undefined) {
-      const next = loading();
-      next.catch(() => {
-        if (loaded === next) loaded = undefined;
-      });
-      loaded = next;
-    }
-    return loaded;
-  };
-  const envelopeOf = (document: BridgeDocument): BridgeDocument =>
-    document.envelope === undefined
-      ? document
-      : {
-          ...document,
-          envelope: new URL(document.envelope, `${source.iri}${METADATA}`).href,
-        };
-  const retrying = async <T>(
-    call: (on: LoadedAdapter) => Promise<T>,
+  let started: { on: Promise<Converter>; withSchema: boolean } | undefined;
+  const running = async <T>(
+    needsSchema: boolean,
+    call: (on: Converter) => T,
   ): Promise<T> => {
-    for (;;) {
-      const now = current();
-      const on = await now;
-      try {
-        return await call(on);
-      } catch (error) {
-        if (!missing(error) || (loaded === now && !(await fetched(error))))
-          throw error;
-        if (loaded === now) {
-          loaded = undefined;
-          void on.free().catch(() => undefined);
-        }
-      }
+    if (started !== undefined && needsSchema && !started.withSchema) {
+      const without = started.on;
+      started = undefined;
+      void without.then((on) => on.free()).catch(() => undefined);
+    }
+    const now = (started ??= {
+      on: starting(needsSchema),
+      withSchema: needsSchema,
+    });
+    now.on.catch(() => {
+      if (started === now) started = undefined;
+    });
+    const on = await now.on;
+    try {
+      return call(on);
+    } catch (error) {
+      if (!(error instanceof WebAssembly.RuntimeError)) throw error;
+      if (started === now) started = undefined;
+      throw new BridgeError("bridge", `the adapter's module: ${error.message}`);
     }
   };
+
   return {
-    description,
-    ...(vocabularySource && { vocabulary: vocabularySource }),
+    iri,
+    mediaType: Adapter.mediaType(),
+    files: [MODULE_GLUE, MODULE_WASM, ...listed],
     adapter: {
-      accepts: (document) => retrying((on) => on.accepts(envelopeOf(document))),
-      convert: (document, options) =>
-        retrying((on) => on.convert(envelopeOf(document), options)),
+      accepts: (document: BridgeDocument) =>
+        running(false, (on) => on.accepts(document.bytes)),
+      convert: (
+        document: BridgeDocument,
+        options?: ConvertOptions,
+      ): Promise<Conversion> =>
+        running(options?.sourceSchema === true, (on) => {
+          const { graph, findings, notCarried, timings } = on.convert(
+            document.bytes,
+            document.facts && text(document.facts.bytes),
+            document.facts?.iri,
+            options?.notCarried,
+            options?.sourceSchema,
+          );
+          return {
+            graph,
+            findings,
+            timings,
+            ...(notCarried?.length ? { notCarried } : {}),
+          };
+        }),
       free: async () => {
-        const last = loaded;
-        loaded = undefined;
-        await (await last)?.free();
+        const last = started;
+        started = undefined;
+        (await last?.on.catch(() => undefined))?.free();
       },
     },
   };
 }
 
-/**
- * Each adapter followed, described in order from the source `at` gives it, with the vocabulary its description names
- * from the source `at` gives that repository; if one fails, those already described are freed. None is loaded here: an
- * adapter loads when its first `accepts` or `convert` needs it, a load that fails rejects that call with a plain error,
- * and the next call tries the load again.
- */
+/** Each adapter followed, loaded in order from the source `at` gives it; if one fails, those already loaded are freed. */
 export async function loadAdapters(
-  bridge: Bridge,
   adapters: readonly Followed[],
   at: (followed: Followed) => Promise<Source>,
 ): Promise<Loaded[]> {
   const loaded: Loaded[] = [];
   try {
     for (const followed of adapters)
-      loaded.push(
-        await loadAdapter(bridge, await at(followed), async (repository) => {
-          if (repository === undefined)
-            throw new Error(
-              `${repositoryName(followed)} names vocabulary files but no vocabulary repository`,
-            );
-          return at({ repository });
-        }),
-      );
+      loaded.push(await loadAdapter(await at(followed)));
   } catch (error) {
     await Promise.allSettled(loaded.map(({ adapter }) => adapter.free()));
     throw error;
@@ -215,14 +215,10 @@ function essence(mediaType: string): string {
   return (mediaType.split(";")[0] ?? "").trim().toLowerCase();
 }
 
-/** Each media type's adapters: those whose description declares it as their `bridge:sourceMediaType`, in their order. */
+/** Each media type's adapters: those that read it, in their order. */
 export function ofMediaType(loaded: readonly Loaded[]): AdaptersOf {
   return (mediaType) =>
     loaded
-      .filter(
-        ({ description }) =>
-          description.sourceMediaType !== undefined &&
-          essence(description.sourceMediaType) === essence(mediaType),
-      )
+      .filter((one) => essence(one.mediaType) === essence(mediaType))
       .map(({ adapter }) => adapter);
 }

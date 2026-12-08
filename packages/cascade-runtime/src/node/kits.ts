@@ -13,7 +13,7 @@ import {
 } from "@cascade-runtime/runtime/node";
 import { tablesBeside } from "../index.js";
 import type { Phase } from "../phase.js";
-import type { LoadedBridge } from "../pod.js";
+import type { LoadedAdapters } from "../pod.js";
 import { shipped, Tables } from "../tables.js";
 import { installedParts, resolved, type ResolvedParts } from "./resolved.js";
 import { acceptOptions } from "../options.js";
@@ -198,7 +198,7 @@ export async function replayKit(
 
 /** `replayKit` from the parts given, whose vocabulary carries the kit. */
 export async function replayKitFrom(
-  parts: Pick<ResolvedParts, "local" | "loadBridge">,
+  parts: Pick<ResolvedParts, "local" | "loadAdapters">,
   kit: string,
   folder: string,
   options: { through?: string; tables?: Tables } = {},
@@ -216,10 +216,10 @@ export async function replayKitFrom(
     () => new OxigraphStore(),
     through,
   );
-  let bridge: Promise<LoadedBridge> | undefined;
+  let bridge: Promise<LoadedAdapters> | undefined;
   try {
     if (told.some(({ happened }) => happened.kind === "import")) {
-      bridge = parts.loadBridge();
+      bridge = parts.loadAdapters();
       bridge.catch(() => undefined);
     }
     const tables = options.tables ?? (await tablesBeside(dirname(target)));
@@ -231,7 +231,8 @@ export async function replayKitFrom(
       {
         ...through,
         tables: () => Promise.resolve(references),
-        adapters: async () => (await (bridge ??= parts.loadBridge())).adapters,
+        adapters: async () =>
+          (await (bridge ??= parts.loadAdapters())).adapters,
       },
     );
     await tables.recordOpen(

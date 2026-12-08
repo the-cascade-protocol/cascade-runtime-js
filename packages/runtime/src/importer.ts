@@ -7,7 +7,6 @@ export interface ExportDocument {
   readonly bytes: Uint8Array;
   /** What it is, offered only to the adapters whose `bridge:sourceMediaType` is the same. */
   readonly mediaType: string;
-  readonly envelope?: string;
   /**
    * What the export says of the document and of its import, as Turtle about `bridge:thisDocument` and
    * `bridge:thisImport`, for the Bridge to state.

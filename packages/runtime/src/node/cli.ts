@@ -23,15 +23,13 @@ import { catFile, unpack } from "./archive-commands.js";
 import { featuresOf } from "../features.js";
 import { folderOf } from "../files.js";
 import { importersNamed } from "../importers.js";
-import { type Resolved, type ResolverOptions, resolve } from "./resolver.js";
-import type { Components } from "./components.js";
 import {
-  BRIDGE_REPOSITORY,
-  compiledBridge,
-  findBridgePackage,
-  inWorker,
-  loadConfiguredAdapters,
-} from "./wasm.js";
+  type Resolved,
+  type ResolverOptions,
+  resolve,
+  resolveAdapter,
+} from "./resolver.js";
+import { loadConfiguredAdapters } from "./adapters.js";
 import {
   findRoot,
   localVocabulary,
@@ -52,8 +50,6 @@ import {
 import { kitAssertions, kitCountsLine, kitFindings } from "../kit-findings.js";
 import { kitsOf } from "../kit.js";
 import { ofMediaType } from "../load-adapter.js";
-import { WasmBridge } from "../wasm-bridge.js";
-import { bridgeRecord } from "./bridge-record.js";
 import {
   fixtureNames,
   sqlCheckAssertions,
@@ -187,11 +183,10 @@ async function conformance(args: string[]): Promise<number> {
     log,
   };
   const adapters = await Promise.all(
-    config.adapters.map((adapter) => resolve(adapter, options)),
+    config.adapters.map((adapter) => resolveAdapter(adapter, options)),
   );
-  const bridge = await findBridgePackage(options);
   const files = new FolderFiles(vocabulary.folder, vocabulary.iri);
-  const converting = adaptersLoader(bridge, config, options);
+  const converting = adaptersLoader(config, options);
   try {
     if (values.sql !== undefined && values.assertions !== undefined) {
       await writeFile(
@@ -263,7 +258,7 @@ async function conformance(args: string[]): Promise<number> {
             ...sqlWholeRunAssertions(files, sqlSeen),
           ]
         : assertions;
-    await reported(everything, report, vocabulary, adapters, bridge);
+    await reported(everything, report, vocabulary, adapters);
     return exitCodeOf(everything);
   } finally {
     await converting.end();
@@ -271,39 +266,26 @@ async function conformance(args: string[]): Promise<number> {
 }
 
 /**
- * The adapters `config` names, loaded into the Bridge the first time they are asked for, once for every conversion of
- * the run; `end` lets go of them, if they were.
+ * The adapters `config` names, loaded the first time they are asked for, once for every conversion of the run; `end`
+ * lets go of them, if they were.
  */
 function adaptersLoader(
-  found: Awaited<ReturnType<typeof findBridgePackage>>,
   config: RuntimeConfig,
   options: ResolverOptions,
 ): { adapters: () => Promise<AdaptersOf>; end: () => Promise<void> } {
-  let loading:
-    | Promise<{
-        bridge: WasmBridge;
-        configured: Awaited<ReturnType<typeof loadConfiguredAdapters>>;
-      }>
-    | undefined;
-  const load = async () => {
-    const bridge = new WasmBridge(inWorker(await compiledBridge(found.folder)));
-    return {
-      bridge,
-      configured: await loadConfiguredAdapters(bridge, config.adapters, {
-        resolve: (component) => resolve(component, options),
-      } as Components),
-    };
-  };
+  let loading: ReturnType<typeof loadConfiguredAdapters> | undefined;
+  const load = () =>
+    loadConfiguredAdapters(config.adapters, {
+      config,
+      resolve: (component) => resolve(component, options),
+      adapter: (component) => resolveAdapter(component, options),
+    });
   return {
-    adapters: async () => ofMediaType((await (loading ??= load())).configured),
+    adapters: async () => ofMediaType(await (loading ??= load())),
     end: async () => {
       if (loading === undefined) return;
-      const { bridge, configured } = await loading.catch(() => ({
-        bridge: undefined,
-        configured: [],
-      }));
-      for (const { adapter } of configured) await adapter.free();
-      bridge?.close();
+      for (const { adapter } of await loading.catch(() => []))
+        await adapter.free();
     },
   };
 }
@@ -533,22 +515,11 @@ async function reported(
   report: string,
   vocabulary: Resolved,
   adapters: readonly Resolved[],
-  bridge: Awaited<ReturnType<typeof findBridgePackage>>,
 ): Promise<void> {
   await mkdir(dirname(report), { recursive: true });
   await writeFile(
     report,
-    earl(assertions, RUNTIME, [
-      ...[vocabulary, ...adapters].map(testedWith),
-      {
-        name: repositoryName({ repository: BRIDGE_REPOSITORY }),
-        iri:
-          bridge.release === undefined
-            ? `${BRIDGE_REPOSITORY}/tree/${bridge.commit}/`
-            : `${BRIDGE_REPOSITORY}/releases/tag/${bridge.release}`,
-        revision: bridge.release ?? bridge.commit,
-      },
-    ]),
+    earl(assertions, RUNTIME, [vocabulary, ...adapters].map(testedWith)),
   );
   for (const { test, outcome, why } of assertions)
     if (outcome !== "passed")
@@ -588,34 +559,31 @@ async function buildExamplePod(args: string[]): Promise<number> {
   return 0;
 }
 
-/**
- * The Bridge's build a run reads, picked and downloaded, so the run's later steps read it from the cache. The build it
- * picked, whichever source, is recorded in `expected.json` beside it: the build the offline tests pin, which never ask the remote for another.
- */
-async function bridge(): Promise<number> {
-  const root = findRoot(dirname(fileURLToPath(import.meta.url)));
-  const cache = join(root, "build", "cache");
-  const found = await findBridgePackage({
-    siblingsIn: await siblingsOf(root),
-    cache,
-    log,
-  });
-  const at = join(cache, "cascade-bridge-rs");
-  await mkdir(at, { recursive: true });
-  await writeFile(
-    join(at, "expected.json"),
-    `${JSON.stringify(bridgeRecord(found, BRIDGE_REPOSITORY))}
-`,
-  );
-  return 0;
-}
-
 /** Fetches Oxigraph's native build for this platform, unless it is kept already, and checks that it loads. */
 async function fetchOxigraph(): Promise<number> {
   const file = await fetchNativeOxigraph();
   const engine = nativeOxigraph(file);
   if (engine instanceof Error) throw engine;
   log(`Oxigraph's native build is at ${file}, and loads`);
+  return 0;
+}
+
+/**
+ * Finds the built module of each adapter the runtime follows, downloading the build its repository published where its
+ * checkout holds none, and says which each is. A run that reaches no network, as the tests do, then reads them from the cache.
+ */
+async function adaptersCommand(): Promise<number> {
+  const root = findRoot(dirname(fileURLToPath(import.meta.url)));
+  const config = await readConfig(root);
+  const options = {
+    siblingsIn: await siblingsOf(root),
+    cache: join(root, "build", "cache"),
+    log,
+  };
+  for (const adapter of config.adapters) {
+    const { folder, version } = await resolveAdapter(adapter, options);
+    log(`${adapter.repository} at ${version}: its module is in ${folder}`);
+  }
   return 0;
 }
 
@@ -646,10 +614,10 @@ async function unpackCommand(args: string[]): Promise<number> {
 }
 
 const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
-  bridge,
   cat,
   unpack: unpackCommand,
   conformance,
+  adapters: adaptersCommand,
   "fetch-oxigraph": fetchOxigraph,
   "build-example-pod": buildExamplePod,
 };

@@ -22,19 +22,16 @@ import {
   OxigraphStore,
   packFolder,
   repositoryName,
-  WasmBridge,
 } from "@cascade-runtime/runtime";
 import {
   checkout,
-  compiledBridge,
   CONFIG_FILE,
   findRoot,
   FolderFiles,
-  inWorker,
   PACKED,
   type Packed,
   readConfig,
-  releasedBridgePackage,
+  resolveAdapter,
   resolve,
   type Resolved,
 } from "@cascade-runtime/runtime/node";
@@ -97,7 +94,6 @@ const VOCABULARY = [
 /** Where the package carries its starter copies of the feeds' series, under `components/`. */
 const TABLES_FOLDER = "tables";
 /** What an adapter reads of another vocabulary repository it names. */
-const OTHER_VOCABULARY = ["LICENSE", METADATA, "ontologies"];
 /**
  * What the package imports that is on a registry but is carried in it too, so that the staged package runs where nothing
  * is installed beside it, as the docs site reads it: a copy above it may be another version. The SQLite binding is
@@ -172,6 +168,19 @@ function headOf(component: Followed): Promise<Resolved> {
   });
 }
 
+/** An adapter as built, read once for the whole pack from where {@link headOf} reads a component. */
+function builtAdapter(component: Followed): Promise<Resolved> {
+  const siblings = process.env.CASCADE_PACK_SIBLINGS;
+  return resolveAdapter(component, {
+    siblingsIn: siblings === undefined ? [] : [siblings],
+    cache: CACHE,
+    log,
+  });
+}
+
+/** What of an adapter's folder a package carries: its module and the files the module reads. */
+const ADAPTER = ["dist", "tables", "vocab", "schema", "LICENSE"];
+
 function treeOf(resolved: Resolved): string {
   return join(COMPONENTS, repositoryName(resolved.component), resolved.version);
 }
@@ -197,69 +206,32 @@ function compiled(path: string): boolean {
   );
 }
 
-/** The vocabulary repositories the adapters name by `bridge:cascadeVocabularyRepository`, as the Bridge describes them. */
-async function vocabulariesNamed(
-  bridgeFolder: string,
-  adapters: readonly Resolved[],
-): Promise<string[]> {
-  const bridge = new WasmBridge(inWorker(await compiledBridge(bridgeFolder)));
-  try {
-    const named = new Set<string>();
-    for (const adapter of adapters) {
-      const metadata = await new FolderFiles(adapter.folder).read(METADATA);
-      if (metadata === undefined)
-        throw new Error(`${adapter.folder} holds no ${METADATA}`);
-      const { vocabulary } = await bridge.describe(adapter.iri, metadata);
-      if (vocabulary?.repository !== undefined)
-        named.add(vocabulary.repository);
-    }
-    return [...named];
-  } finally {
-    bridge.close();
-  }
-}
-
 async function packComponents(): Promise<{
   readonly resolved: readonly Resolved[];
   readonly components: Packed["components"];
-  readonly bridge: Packed["bridge"];
-  readonly bridgeFolder: string;
 }> {
   const config = await readConfig(ROOT);
   const vocabulary = await headOf(config.vocabulary);
   const adapters: Resolved[] = [];
-  for (const adapter of config.adapters) adapters.push(await headOf(adapter));
-  const bridge = await releasedBridgePackage(CACHE);
-  if (bridge.release === undefined)
-    throw new Error(`${bridge.folder} names no release`);
-  log(`cascade-bridge-rs: the release ${bridge.release}, ${bridge.how}`);
-  const others: Resolved[] = [];
-  for (const repository of await vocabulariesNamed(bridge.folder, adapters))
-    if (repository !== config.vocabulary.repository)
-      others.push(await headOf({ repository }));
+  for (const adapter of config.adapters)
+    adapters.push(await builtAdapter(adapter));
 
   const kits = await kitsOf(new FolderFiles(vocabulary.folder));
   await copyPaths(vocabulary.folder, treeOf(vocabulary), [
     ...VOCABULARY,
     ...kits,
   ]);
-  for (const other of others)
-    await copyPaths(other.folder, treeOf(other), OTHER_VOCABULARY);
   for (const adapter of adapters)
-    await cp(adapter.folder, treeOf(adapter), {
-      recursive: true,
-      filter: (path) => relative(adapter.folder, path).split(sep)[0] !== ".git",
-    });
+    await copyPaths(adapter.folder, treeOf(adapter), ADAPTER);
   await copyFile(join(ROOT, CONFIG_FILE), join(COMPONENTS, CONFIG_FILE));
   await packStarterTables(config.tables.feeds, treeOf(vocabulary));
   if (ROWS !== "") await pruneRows(ROWS);
-  const resolved = [vocabulary, ...adapters, ...others];
+  const resolved = [vocabulary, ...adapters];
   const record: Packed = {
     components: resolved.map(({ component, version }) => ({
       repository: component.repository,
       commit: version,
     })),
-    bridge: { release: bridge.release, commit: bridge.commit },
     layout: (
       await Layout.read(
         new FolderFiles(treeOf(vocabulary)),
@@ -269,12 +241,7 @@ async function packComponents(): Promise<{
   };
   await writeJson(join(COMPONENTS, PACKED), record);
   for (const component of resolved) await writeListed(treeOf(component));
-  return {
-    resolved,
-    components: record.components,
-    bridge: record.bridge,
-    bridgeFolder: bridge.folder,
-  };
+  return { resolved, components: record.components };
 }
 
 /** The starter copies: the feeds as they are now, with the rows of each version an app keeps, as published. */
@@ -342,11 +309,8 @@ async function writeListed(
   await writeFile(`${folder}.json`, JSON.stringify(packFolder(paths, files)));
 }
 
-/** The workspaces and the Bridge as real folders under the package's `node_modules/`, and the dependencies they bring. */
-async function packCode(
-  bridgeFolder: string,
-  own: Manifest,
-): Promise<{
+/** The workspaces as real folders under the package's `node_modules/`, and the dependencies they bring. */
+async function packCode(own: Manifest): Promise<{
   readonly bundled: Record<string, string>;
   readonly workspaces: readonly string[];
   readonly dependencies: Record<string, string>;
@@ -367,9 +331,6 @@ async function packCode(
   }
   const required = mergedDependencies([...declarers, own]);
   Object.assign(bundled, await vendored(VENDORED, WORKSPACE, NODE_MODULES));
-  const bridge = await manifestOf(bridgeFolder);
-  await cp(bridgeFolder, join(NODE_MODULES, bridge.name), { recursive: true });
-  bundled[bridge.name] = bridge.version;
   const dependencies = Object.fromEntries(
     Object.entries({ ...required, ...bundled }).sort(([a], [b]) =>
       a < b ? -1 : a > b ? 1 : 0,
@@ -478,17 +439,13 @@ async function main(): Promise<void> {
 
   await rm(STAGE, { recursive: true, force: true });
   await mkdir(STAGE, { recursive: true });
-  const { resolved, components, bridge, bridgeFolder } = await packComponents();
-  const { bundled, workspaces, dependencies } = await packCode(
-    bridgeFolder,
-    manifest,
-  );
+  const { resolved, components } = await packComponents();
+  const { bundled, workspaces, dependencies } = await packCode(manifest);
   const dirty = head.uncommitted > 0;
   const browserBuildVersion = await bundleBrowser(BROWSER, {
     commit,
     dirty,
     components,
-    bridge: bridgeFolder,
   });
   await packOwnFiles(manifest, address, tested);
   const undeclared = await undeclaredImports(STAGE, workspaces, {
@@ -534,7 +491,6 @@ async function main(): Promise<void> {
         iri,
         commit: version,
       })),
-      bridge,
       tested,
     }),
   );
