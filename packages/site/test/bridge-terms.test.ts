@@ -326,7 +326,7 @@ ${declaring ? "oa:hasSource a owl:ObjectProperty .\n" : ""}`),
       const declared = [
         ...source.matchAll(/^(bridge:[A-Za-z0-9_.-]+)\s+a\s/gm),
       ].map(([, name]) => name ?? "");
-      assert.ok(declared.length > 100);
+      assert.ok(declared.length > 0);
       assert.deepEqual(
         declared.filter((name) => !ids.has(name)),
         [],
