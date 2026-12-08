@@ -363,7 +363,7 @@ function isUtc(value: unknown): value is string {
   );
 }
 
-/** What the pull says of its document and of its import, as Turtle, for the Bridge to state. */
+/** What the pull says of its document and of its import, as Turtle, for the adapter to state. */
 function facts(pull: Described, importStarted: string): Uint8Array {
   const document = `<${BRIDGE}thisDocument>`;
   const thisImport = `<${BRIDGE}thisImport>`;
@@ -409,7 +409,7 @@ function authored(document: string, source: string): string[] {
   ];
 }
 
-/** What the pull says of a C-CDA document it read, and of its import, as Turtle, for the Bridge to state. */
+/** What the pull says of a C-CDA document it read, and of its import, as Turtle, for the adapter to state. */
 function documentFacts(
   pull: Described,
   retrievedFrom: string,

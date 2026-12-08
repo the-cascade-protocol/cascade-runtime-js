@@ -1,13 +1,17 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Followed } from "../config.js";
-import { type Loaded, loadAdapter, type Source } from "../load-adapter.js";
+import {
+  type LoadedAdapter,
+  loadAdapter,
+  type AdapterSource,
+} from "../load-adapter.js";
 import type { Components } from "./components.js";
 import { FolderFiles } from "./folder-files.js";
 import type { Resolved } from "./resolver.js";
 
 /** Where a resolved adapter's files are read from. */
-export const sourceOf = (resolved: Resolved): Source => ({
+export const sourceOf = (resolved: Resolved): AdapterSource => ({
   iri: resolved.iri,
   files: new FolderFiles(resolved.folder, resolved.iri),
 });
@@ -18,7 +22,7 @@ async function stamp(folder: string, path: string): Promise<string> {
 }
 
 interface Shared {
-  readonly loaded: Loaded;
+  readonly loaded: LoadedAdapter;
   /** Each file the adapter is made from, as it was when the adapter was loaded. */
   readonly stamps: ReadonlyMap<string, string>;
 }
@@ -57,9 +61,9 @@ async function loadShared(resolved: Resolved): Promise<Shared> {
 export async function loadSharedAdapters(
   adapters: readonly Followed[],
   components: Components,
-): Promise<Loaded[]> {
+): Promise<LoadedAdapter[]> {
   return Promise.all(
-    adapters.map(async (followed): Promise<Loaded> => {
+    adapters.map(async (followed): Promise<LoadedAdapter> => {
       const resolved = await components.adapter(followed);
       for (;;) {
         const live = shared.get(resolved.folder);

@@ -17,7 +17,7 @@ import {
   repositoryName,
   type RuntimeConfig,
   SealedIndex,
-  type Source,
+  type AdapterSource,
   type TablesSettings as ConfigSettings,
   tablesSettings,
   runtimeIri,
@@ -167,8 +167,8 @@ export interface RuntimeSettings {
 }
 
 /**
- * Sets where the package's files are served from, before the first pod opens: the components, every worker, the
- * Bridge and the engine's module. Without it they are read beside this module, as the package lays them out.
+ * Sets where the package's files are served from, before the first pod opens: the components, every worker, each
+ * adapter's module and the engine's module. Without it they are read beside this module, as the package lays them out.
  */
 export function configureRuntime(settings: RuntimeSettings): void {
   acceptOptions("configureRuntime", settings, { base: true });
@@ -234,7 +234,7 @@ interface Read {
   readonly build: VocabularyBuild;
   readonly tables: Tables;
   /** A component the package carries, read by URL and named by its tree, as Node names it; one per repository. */
-  carried(followed: Followed): Source;
+  carried(followed: Followed): AdapterSource;
 }
 
 const reading = once((): Promise<Read> => {
@@ -254,8 +254,8 @@ async function read(): Promise<Read> {
     ),
     fetched("packed.json").then((r) => r.json() as Promise<Packed>),
   ]);
-  const sources = new Map<string, Source>();
-  const carried = (followed: Followed): Source => {
+  const sources = new Map<string, AdapterSource>();
+  const carried = (followed: Followed): AdapterSource => {
     const known = sources.get(followed.repository);
     if (known !== undefined) return known;
     const commit = packed.components.find(

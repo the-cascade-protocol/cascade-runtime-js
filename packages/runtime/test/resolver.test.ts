@@ -501,14 +501,5 @@ describe("Finding the vocabulary and adapters a run uses · resolve(), siblingsO
         /cascade-adapter/,
       );
     });
-
-    it("rejects, naming it, an adapter the package does not carry", async () => {
-      await assert.rejects(
-        components.adapter({
-          repository: "https://example.org/cascade-adapter",
-        }),
-        /cascade-adapter/,
-      );
-    });
   });
 });

@@ -3,31 +3,34 @@
  * (runtime/rules.md, N8). Every call is asynchronous.
  */
 
-export type BridgeErrorKind = "document" | "facts" | "adapter" | "bridge";
+export type AdapterErrorKind = "document" | "facts" | "adapter" | "fault";
 
 /**
  * What a failing call throws: `document` where the adapter does not read the document, `facts` where what was said of
- * it cannot be read, `adapter` where the adapter's own files are wrong, and `bridge` where its module faulted, after
+ * it cannot be read, `adapter` where the adapter's own files are wrong, and `fault` where its module faulted, after
  * which the module is started again. Findings are data, never failures.
  */
-export class BridgeError extends Error {
-  override readonly name = "BridgeError";
+export class AdapterError extends Error {
+  override readonly name = "AdapterError";
 
   constructor(
-    readonly kind: BridgeErrorKind,
+    readonly kind: AdapterErrorKind,
     message: string,
   ) {
     super(message);
   }
 }
 
+/** The name an adapter's module gives the failures it throws. */
+const MODULE_ERROR = "BridgeError";
+
 /** Whether a thrown value is an adapter's failure, whether this class made it or the adapter's module threw it. */
-export function isBridgeError(
+export function isAdapterError(
   error: unknown,
-): error is Error & { readonly kind: BridgeErrorKind } {
+): error is Error & { readonly kind: AdapterErrorKind } {
   return (
     error instanceof Error &&
-    error.name === "BridgeError" &&
+    (error.name === "AdapterError" || error.name === MODULE_ERROR) &&
     typeof (error as { kind?: unknown }).kind === "string"
   );
 }
@@ -37,7 +40,7 @@ export interface Facts {
   readonly bytes: Uint8Array;
 }
 
-export interface BridgeDocument {
+export interface AdapterDocument {
   readonly iri: string;
   readonly bytes: Uint8Array;
   readonly facts?: Facts;
@@ -83,10 +86,11 @@ export interface Conversion {
   readonly timings: ReadonlyMap<string, number>;
 }
 
-export interface LoadedAdapter {
-  accepts(document: BridgeDocument): Promise<boolean>;
+/** An adapter, loaded: what the runtime asks of one. */
+export interface Adapter {
+  accepts(document: AdapterDocument): Promise<boolean>;
   convert(
-    document: BridgeDocument,
+    document: AdapterDocument,
     options?: ConvertOptions,
   ): Promise<Conversion>;
   /** Releases the loaded adapter; no call is made on it after. */
@@ -94,4 +98,4 @@ export interface LoadedAdapter {
 }
 
 /** The loaded adapters a document of a media type is offered to, in the order `cascade-runtime.json` names them. */
-export type AdaptersOf = (mediaType: string) => readonly LoadedAdapter[];
+export type AdaptersOf = (mediaType: string) => readonly Adapter[];

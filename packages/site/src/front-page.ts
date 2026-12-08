@@ -54,7 +54,7 @@ export const REPOSITORIES: readonly Repository[] = [
   {
     name: "cascade-bridge-spec",
     about:
-      "The Cascade Bridge specification: the contract every adapter and bridge follows.",
+      "The Cascade Bridge specification: what an adapter is, and how the repositories are checked together.",
   },
   {
     name: "cascade-bridge-rs",

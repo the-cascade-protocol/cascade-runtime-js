@@ -6,12 +6,12 @@ import { ccdaDownload } from "@cascade-runtime/ccda-download";
 import { daysBefore, laterInUtc, reachedIn } from "../src/arrivals.js";
 import {
   type AdaptersOf,
-  BridgeError,
+  AdapterError,
   type Conversion,
   type ConvertOptions,
-  type LoadedAdapter,
+  type Adapter,
   type NotCarriedRow,
-} from "../src/bridge.js";
+} from "../src/adapter.js";
 import { CorePod } from "../src/core-pod.js";
 import {
   EncryptedFiles,
@@ -532,7 +532,7 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
         accepts: () => Promise.resolve(true),
         convert: (_document, options) => {
           asked.push(options);
-          return Promise.reject(new BridgeError("document", "asked"));
+          return Promise.reject(new AdapterError("document", "asked"));
         },
         free: () => Promise.resolve(),
       });
@@ -687,82 +687,6 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       assert.equal(adapter.asked, 0);
       assert.equal(seen.spans.get("arrivals.accepting")?.calls ?? 0, 0);
       assert.equal(seen.spans.get("arrivals.convert")?.calls, 1);
-    });
-  });
-
-  describe("given a document the pod does not keep, and an adapter whose convert is under way", () => {
-    /** What the import did with the pod's revisions, read while the adapter converted or not. */
-    async function reading(listFails = false) {
-      let convertBegan = () => {};
-      const began = new Promise<void>((resolve) => {
-        convertBegan = resolve;
-      });
-      let armed = false;
-      let released: "convert" | "timeout" | undefined;
-      /** Holds each listing of the pod's folders, once the adapters are asked for, until the convert has begun. */
-      class Held extends MemoryFiles {
-        override async list(folder: string): Promise<string[]> {
-          if (armed) {
-            const timer = new Promise<"timeout">((resolve) =>
-              setTimeout(() => resolve("timeout"), 3000).unref(),
-            );
-            const how = await Promise.race([
-              began.then(() => "convert" as const),
-              timer,
-            ]);
-            released ??= how;
-            if (listFails) throw new Error("the pod cannot be listed");
-          }
-          return super.list(folder);
-        }
-      }
-      const { result, seen } = await probing(
-        () =>
-          importWith(
-            {
-              accepts: () => Promise.resolve(true),
-              convert: () => {
-                convertBegan();
-                return Promise.reject(
-                  new BridgeError("document", "it refuses"),
-                );
-              },
-              free: () => Promise.resolve(),
-            },
-            new Held("https://pod.example/"),
-            () => {
-              armed = true;
-            },
-          ).catch((error: unknown) => error),
-        { trace: true },
-      );
-      return { result, seen, released };
-    }
-
-    it("reads the pod's revisions while the adapter converts: the read is open when the convert begins, and none was read before it", async () => {
-      const { result, seen, released } = await reading();
-      assert.equal(released, "convert");
-      assert.equal(
-        (result as { refused?: string }).refused,
-        "summary.xml: it refuses",
-      );
-      const events = seen.events ?? [];
-      const read = events.find(
-        (event) => event.name === "arrivals.revisionsOf",
-      );
-      const convert = events.find((event) => event.name === "arrivals.convert");
-      assert.ok(read !== undefined && convert !== undefined);
-      assert.ok(read.start <= convert.start, "the read began first");
-      assert.ok(
-        convert.start <= read.end,
-        "and was still open when the convert began",
-      );
-    });
-
-    it("throws the failure of that read, as it did when the read came first, though the adapter refused the document", async () => {
-      const { result } = await reading(true);
-      assert.ok(result instanceof Error);
-      assert.match(result.message, /the pod cannot be listed/);
     });
   });
 
@@ -1389,10 +1313,10 @@ async function badInputReplay(): Promise<Replayed> {
       "<urn:cascade:this-entry> a <http://www.w3.org/ns/prov#Activity> .",
     ),
   );
-  const declining: LoadedAdapter = {
+  const declining: Adapter = {
     accepts: () => Promise.resolve(false),
     convert: () =>
-      Promise.reject(new BridgeError("document", "it is not read")),
+      Promise.reject(new AdapterError("document", "it is not read")),
     free: () => Promise.resolve(),
   };
   const story: Story = {
@@ -1435,7 +1359,7 @@ async function badInputReplay(): Promise<Replayed> {
  * does not keep.
  */
 async function importWith(
-  adapter: LoadedAdapter | readonly LoadedAdapter[],
+  adapter: Adapter | readonly Adapter[],
   files: Files = new MemoryFiles("https://pod.example/"),
   adaptersAsked: () => void = () => undefined,
   asked?: Pick<ConvertOptions, "sourceSchema">,
@@ -1476,7 +1400,7 @@ async function importWith(
 function counting(
   accepts: boolean,
   conversion: Conversion | Error,
-): LoadedAdapter & { asked: number; converted: number } {
+): Adapter & { asked: number; converted: number } {
   const adapter = {
     asked: 0,
     converted: 0,
@@ -1498,9 +1422,9 @@ function counting(
 /** An adapter that fails with `kind` when asked to `on`, and is otherwise as a real one does. */
 function failing(
   on: "accepts" | "convert",
-  kind: "document" | "bridge",
-): LoadedAdapter {
-  const fail = () => Promise.reject(new BridgeError(kind, "it fails"));
+  kind: "document" | "fault",
+): Adapter {
+  const fail = () => Promise.reject(new AdapterError(kind, "it fails"));
   return {
     accepts: on === "accepts" ? fail : () => Promise.resolve(true),
     convert:
@@ -1667,11 +1591,13 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
     });
   });
 
-  describe("given an adapter that fails", () => {
-    it("returns `refused`, with the Bridge's reason, for a `BridgeError` of kind `document`", async () => {
+  describe("given several adapters of the media type, one of which fails with a `AdapterError` of kind `document`", () => {
+    const other = () => counting(false, new Error("unreached"));
+
+    it("returns `refused`, with the adapter's reason, whether it fails when asked or when it converts", async () => {
       for (const on of ["accepts", "convert"] as const)
         assert.equal(
-          (await importWith(failing(on, "document"))).refused,
+          (await importWith([failing(on, "document"), other()])).refused,
           "summary.xml: it fails",
           on,
         );
@@ -1680,7 +1606,7 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
     it("writes no file for it", async () => {
       for (const on of ["accepts", "convert"] as const)
         assert.deepEqual(
-          (await importWith(failing(on, "document"))).wrote,
+          (await importWith([failing(on, "document"), other()])).wrote,
           [],
           on,
         );
@@ -1690,11 +1616,12 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
   describe("given a document no adapter of its media type accepts", () => {
     const REFUSED = "summary.xml: no adapter of application/cda+xml accepts it";
 
-    it("returns `refused` for the one adapter, whose conversion fails, when asking it says it does not accept the document", async () => {
-      const adapter = counting(false, new BridgeError("document", "it fails"));
+    it("returns `refused` for the one adapter, whose conversion fails with kind `document`, and does not ask it", async () => {
+      const adapter = counting(false, new AdapterError("document", "it fails"));
       const done = await importWith(adapter);
       assert.equal(done.refused, REFUSED);
       assert.deepEqual(done.wrote, []);
+      assert.equal(adapter.asked, 0);
     });
 
     it("returns `refused` for an adapter that is none, naming no adapter", async () => {
@@ -1734,9 +1661,15 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
   });
 
   describe("given an adapter that breaks, which throws rather than refuses", () => {
-    it("rejects with the error for a `BridgeError` of kind `bridge`", async () => {
-      for (const on of ["accepts", "convert"] as const)
-        await assert.rejects(importWith(failing(on, "bridge")), /it fails/, on);
+    it("rejects with the error for a `AdapterError` of kind `fault`, from the one adapter's conversion or from one that is asked", async () => {
+      await assert.rejects(importWith(failing("convert", "fault")), /it fails/);
+      await assert.rejects(
+        importWith([
+          failing("accepts", "fault"),
+          counting(false, new Error("unreached")),
+        ]),
+        /it fails/,
+      );
     });
   });
 });

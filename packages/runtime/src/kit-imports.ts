@@ -1,21 +1,21 @@
-import type { AdaptersOf, BridgeDocument, LoadedAdapter } from "./bridge.js";
+import type { AdaptersOf, AdapterDocument, Adapter } from "./adapter.js";
 import type { Files } from "./files.js";
 import type { Importer } from "./importer.js";
 import { documentName } from "./names.js";
 import type { Step } from "./story.js";
 
-/** A document an import step of a kit's story hands to the Bridge. */
+/** A document an import step of a kit's story hands to an adapter. */
 export interface KitDocument {
   /** The name of the folder under the step's converted folder that holds its output. */
   readonly stem: string;
-  /** Its path in the vocabulary, which the findings name it by when the Bridge's command line made them. */
+  /** Its path in the vocabulary, which the findings name it by in a report. */
   readonly path: string;
   /** Its N5 name. */
   readonly iri: string;
   /** The document as the runtime offers it to an adapter. */
-  readonly offered: BridgeDocument;
+  readonly offered: AdapterDocument;
   /** The first adapter of its media type that accepts it, if any. */
-  readonly accepting: LoadedAdapter | undefined;
+  readonly accepting: Adapter | undefined;
 }
 
 /** One import step of a kit's story and the documents its importer found, or why it found none. */
@@ -34,7 +34,7 @@ function stemOf(path: string): string {
 }
 
 /**
- * The documents each import step of a kit's story hands to the Bridge, as an import hands them: the first importer
+ * The documents each import step of a kit's story hands to an adapter, as an import hands them: the first importer
  * that reads the download finds them, each is named by N5 and carries the facts its step's time gives, and the first
  * adapter of its media type that accepts it is the one to convert it.
  */
@@ -68,12 +68,12 @@ export async function kitImports(options: {
     const documents: KitDocument[] = [];
     for (const document of found ?? []) {
       const iri = await documentName(document.bytes);
-      const offered: BridgeDocument = {
+      const offered: AdapterDocument = {
         iri,
         bytes: document.bytes,
         facts: { iri: `${iri}#facts`, bytes: document.facts(step.when) },
       };
-      let accepting: LoadedAdapter | undefined;
+      let accepting: Adapter | undefined;
       for (const adapter of options.adaptersOf(document.mediaType))
         if (await adapter.accepts(offered)) {
           accepting = adapter;

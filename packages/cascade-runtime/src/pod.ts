@@ -16,7 +16,7 @@ import {
   type Layout,
   LAYOUT_FILE,
   lenses,
-  type Loaded,
+  type LoadedAdapter,
   QUERIES,
   ofMediaType,
   type AdaptersOf,
@@ -340,7 +340,7 @@ export interface Pod {
 export interface ExportSource {
   /** Where the export says the records came from: the hospital, or the document's custodian. */
   readonly name?: string;
-  /** A FHIR source's server base URL, normalised as the Bridge does. */
+  /** A FHIR source's server base URL, normalised as an adapter does. */
   readonly server?: string;
   /** How many of each kind. */
   readonly records: Readonly<Record<string, number>>;
@@ -456,7 +456,7 @@ export interface Imported extends Done {
     readonly changeTime: string;
   }[];
   /**
-   * What each document this import brought held that its adapter does not carry, as the Bridge counted it: the document
+   * What each document this import brought held that its adapter does not carry, as the adapter counted it: the document
    * and its file as the import knows it, the place in its source's schema, how many nodes stand there and the address of
    * the first. Absent where there is none: a document the pod already held is not converted again, and an adapter that
    * lists no field it carries returns none.
@@ -511,7 +511,9 @@ export interface LoadedAdapters {
 }
 
 /** The adapters loaded, by the media type each reads; closing frees each. */
-export function adaptersLoaded(loaded: readonly Loaded[]): LoadedAdapters {
+export function adaptersLoaded(
+  loaded: readonly LoadedAdapter[],
+): LoadedAdapters {
   return {
     adapters: ofMediaType(loaded),
     close: async () => {
@@ -561,7 +563,7 @@ export interface Export {
   readonly name: string;
 }
 
-/** A server's base URL as a Bridge normalises it: scheme and host lower-cased, every trailing slash removed. */
+/** A server's base URL as an adapter normalises it: scheme and host lower-cased, every trailing slash removed. */
 function normalised(server: string): string {
   const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(server);
   const lowered =

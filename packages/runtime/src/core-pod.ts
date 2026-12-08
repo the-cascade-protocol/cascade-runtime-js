@@ -9,7 +9,7 @@ import {
   fileExport,
 } from "./arrivals.js";
 import { counted, countedQuery, timed, timedAside } from "./probe.js";
-import type { AdaptersOf, ConvertOptions } from "./bridge.js";
+import type { AdaptersOf, ConvertOptions } from "./adapter.js";
 import {
   builtFileBytes,
   type Derive,
@@ -230,7 +230,7 @@ export interface Performed {
   readonly profilesNamed?: readonly string[];
   /** Each source change time an import's arrival stated and its revision does not carry, being no `xsd:dateTime` that states a time zone from -14:00 to +14:00 or whose instant in UTC is outside the years 0001 to 9999. */
   readonly changeTimesDropped?: readonly ChangeTimeDropped[];
-  /** Each place of a document an import brought that its adapter does not carry, as the Bridge counted it. */
+  /** Each place of a document an import brought that its adapter does not carry, as the adapter counted it. */
   readonly notCarried?: readonly NotCarried[];
   /** Each thing a document an import brought breaks of its format's schema, where the import asked for that check. */
   readonly schemaRulesBroken?: readonly SchemaRuleBroken[];

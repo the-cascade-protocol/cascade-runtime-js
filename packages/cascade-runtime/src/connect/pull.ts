@@ -437,7 +437,7 @@ function iriSafe(href: string): string {
 
 /**
  * Whether the bytes read as XML whose root is a CDA ClinicalDocument. A document type declaration before the root,
- * even one that declares no entity, is refused on purpose: no DTD reaches the Bridge by this path.
+ * even one that declares no entity, is refused on purpose: no DTD reaches an adapter by this path.
  */
 function isCcda(bytes: Uint8Array): boolean {
   return /^(\uFEFF)?\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<(\w+:)?ClinicalDocument[\s>/]/.test(

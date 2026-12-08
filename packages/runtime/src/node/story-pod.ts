@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AdaptersOf } from "../bridge.js";
+import type { AdaptersOf } from "../adapter.js";
 import { featureStory } from "../conformance.js";
 import type { Files } from "../files.js";
 import { ofMediaType } from "../load-adapter.js";
@@ -46,7 +46,7 @@ export function adaptersOfCheckouts(): Promise<AdaptersOf> {
  * is: its background's, a kit's story, or those of the example named. The files the build writes are rebuilt under
  * the runtime's lens after every step. Given `tables`, the pod is given those instead of the story's own, and the
  * story's `reference` and `open` steps, which name the story's own versions, are left out. An import step whose folder
- * under `bridge/` saves no Bridge output is converted by the `adapters` given, or else by those the checkouts name, loaded when a step
+ * under `bridge/` saves no converted output is converted by the `adapters` given, or else by those the checkouts name, loaded when a step
  * first needs them.
  */
 export async function featurePod(

@@ -160,7 +160,7 @@ export interface Component {
   readonly uncommitted?: number;
 }
 
-/** The commits of the vocabulary, the adapters and the Bridge the runtime resolves, and the vocabulary's folder. */
+/** The commits of the vocabulary and the adapters the runtime resolves, and the vocabulary's folder. */
 export async function components(): Promise<{
   vocabulary: string;
   resolved: Component[];

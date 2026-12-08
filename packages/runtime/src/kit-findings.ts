@@ -1,9 +1,9 @@
-import type { AdaptersOf } from "./bridge.js";
+import type { AdaptersOf } from "./adapter.js";
 import { type Assertion, featureStory } from "./conformance.js";
 import type { Files } from "./files.js";
 import { triples } from "./graphs.js";
 import type { Importer } from "./importer.js";
-import { kitImports } from "./kit-bridge.js";
+import { kitImports } from "./kit-imports.js";
 import { kitsOf } from "./kit.js";
 import { OxigraphStore } from "./oxigraph-store.js";
 import { Shapes } from "./shapes.js";
@@ -35,8 +35,8 @@ export function unvouchedFor(
 }
 
 /**
- * Each result of severity Violation the vocabulary's shapes give of a graph, as a person reads one: for a
- * conversion that comes with no findings, because its adapter's own module converts and validates nothing.
+ * Each result of severity Violation the vocabulary's shapes give of a graph, as a person reads one: an adapter's
+ * module converts and validates nothing.
  */
 export async function shapeViolations(
   graph: Uint8Array,
@@ -85,9 +85,8 @@ export function kitAssertions(
 
 /**
  * What fails, by kit, step and stem, for each document its importers find in an import step's download: the first adapter
- * to accept it converts it, and fails it where the Bridge leaves the graph unvalidated or its output validation draws a
- * Violation. A conversion that comes with no findings is validated here, against the vocabulary's shapes. A document no
- * adapter accepts is counted, not failed.
+ * to accept it converts it, and the graph is validated here against the vocabulary's shapes: a Violation fails it. A
+ * document no adapter accepts is counted, not failed.
  */
 export async function kitFindings(options: {
   readonly vocabulary: Files;

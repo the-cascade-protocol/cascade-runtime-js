@@ -1,13 +1,13 @@
 import type { Reported } from "@cascade-runtime/fhir-pull";
 import {
   type AdaptersOf,
-  type BridgeDocument,
+  type AdapterDocument,
   type Conversion,
   type ConvertOptions,
-  isBridgeError,
-  type LoadedAdapter,
+  isAdapterError,
+  type Adapter,
   type NotCarriedRow,
-} from "./bridge.js";
+} from "./adapter.js";
 import { Graph, parseGraph } from "./graph.js";
 import type { ExportDocument } from "./importer.js";
 import { LAYOUT_GRAPH, type Layout, type Placement } from "./layout.js";
@@ -1187,7 +1187,7 @@ function arrivals(
     });
 }
 
-/** The import's description the Bridge gave with the document: its label, start and association, as `name`. */
+/** The import's description the adapter gave with the document: its label, start and association, as `name`. */
 function importDescription(
   graph: Graph,
   document: NamedNode,
@@ -1252,12 +1252,12 @@ function adapterSpans(conversion: Conversion, began: number): void {
   }
 }
 
-/** The Bridge's answer, a document failure being the document refused (A14). */
+/** The adapter's answer, a document failure being the document refused (A14). */
 async function refusing<T>(path: string, call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (error) {
-    if (isBridgeError(error) && error.kind === "document")
+    if (isAdapterError(error) && error.kind === "document")
       throw new Refusal(`${path}: ${error.message}`);
     throw error;
   }
@@ -1274,8 +1274,8 @@ function unaccepted(found: ExportDocument): Refusal {
 async function accepting(
   adapters: AdaptersOf,
   found: ExportDocument,
-  document: BridgeDocument,
-): Promise<LoadedAdapter> {
+  document: AdapterDocument,
+): Promise<Adapter> {
   for (const adapter of adapters(found.mediaType))
     if (await refusing(found.path, () => adapter.accepts(document)))
       return adapter;
@@ -1283,41 +1283,18 @@ async function accepting(
 }
 
 /**
- * What `convert` gives for a document that its adapter, the only one of its media type, is not asked about first: its
- * conversion says whether it accepts the document, and one it does not accept is refused (A14). Where the conversion
- * fails, or says nothing of it, the adapter is asked, as it was before the conversion: what asking says, a refusal or a
- * failure of its own, is what the step gives, and an adapter that accepts the document gives the conversion's own failure.
+ * What `convert` gives for a document that its adapter, the only one of its media type, is not asked about first: a
+ * conversion that fails with kind `document` says the adapter does not accept the document, which is refused (A14).
  */
-async function convertedAsking(
-  adapter: LoadedAdapter,
+async function convertedUnasked(
   found: ExportDocument,
-  document: BridgeDocument,
   convert: () => Promise<Conversion>,
 ): Promise<Conversion> {
-  const accepts = () => refusing(found.path, () => adapter.accepts(document));
-  let converted: Conversion;
   try {
-    converted = await refusing(found.path, convert);
+    return await convert();
   } catch (error) {
-    if (!(await accepts())) throw unaccepted(found);
-    throw error;
-  }
-  return converted;
-}
-
-/**
- * What `work` gives, while `reading` goes on. When `work` fails, `reading` is awaited to its end before the failure is
- * thrown, so that nothing of the step is read by it once the step is over, and its own failure is thrown instead, as it
- * was when the read came first.
- */
-async function overlapping<T>(
-  reading: Promise<unknown>,
-  work: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await work();
-  } catch (error) {
-    await reading;
+    if (isAdapterError(error) && error.kind === "document")
+      throw unaccepted(found);
     throw error;
   }
 }
@@ -1356,9 +1333,8 @@ async function serverRecord(
  * is kept, whether or not it wrote a revision (A10). `onProgress` is told of each conversion as its
  * adapter is found, which is as it begins where one adapter takes the document's media type: that one is not asked
  * whether it accepts the document, and refuses it, once converted, where its conversion says it does not. Where `asked.sourceSchema` is set, each document is also checked against the schema its format publishes.
- * The adapters are asked for, and the pod's revisions read, only once a document is found that the pod does not keep: an
- * export whose documents it keeps all makes no import, and gives no name. The revisions are read while the first such
- * document is converted, or first accepted by an adapter that is asked, and are waited for when its conversion is back.
+ * The adapters are asked for only once a document is found that the pod does not keep, and the pod's revisions are read
+ * once the first such document is converted: an export whose documents it keeps all makes no import, and gives no name.
  * Gives the import's name, the patient profiles the versions of its new revisions name, the files it wrote for each
  * record it revised, and each source change time an arrival stated that its revision does not carry, being no
  * `xsd:dateTime` that states its time zone.
@@ -1389,7 +1365,6 @@ export async function fileExport(
   const kept = new Map<string, Triple[]>();
   const wentBack: WentBack[] = [];
   const served = new Set<string>();
-  let reading: Promise<Revisions> | undefined;
   for (const [done, found] of documents.entries()) {
     const documentIri = await documentName(found.bytes);
     if (
@@ -1397,21 +1372,13 @@ export async function fileExport(
       (await pod.read(layout.storedBytes.path(documentIri))) !== undefined
     )
       continue;
-    const document: BridgeDocument = {
+    const document: AdapterDocument = {
       iri: documentIri,
       bytes: found.bytes,
       facts: { iri: `${documentIri}#facts`, bytes: read(found, started) },
     };
     const loaded = (adaptersOf ??= await adapters());
-    // The pod's revisions are read while the Bridge converts (and accepts, where several adapters share the media type): the
-    // two depend on each other only where the arrivals are compared with the revisions, and the Bridge runs in workers.
-    if (reading === undefined) {
-      reading = timedAside("arrivals.revisionsOf", () => Revisions.of(context));
-      // Its failure is thrown where it is awaited; until then it is handled, not lost.
-      reading.catch(() => undefined);
-    }
-    const pending = reading;
-    const conversion = await overlapping(pending, async () => {
+    const conversion = await (async () => {
       // The only adapter of a media type is not asked: its conversion says whether it accepts the document.
       const candidates = loaded(found.mediaType);
       const [only] = candidates.length === 1 ? candidates : [];
@@ -1431,12 +1398,14 @@ export async function fileExport(
         const converted =
           only === undefined
             ? await refusing(found.path, convert)
-            : await convertedAsking(adapter, found, document, convert);
+            : await convertedUnasked(found, convert);
         adapterSpans(converted, began);
         return converted;
       });
-    });
-    const held = (revisions ??= await pending);
+    })();
+    const held = (revisions ??= await timedAside("arrivals.revisionsOf", () =>
+      Revisions.of(context),
+    ));
     const graph = await timedAside("arrivals.parseGraph", () =>
       parseGraph(conversion.graph, documentIri, newStore),
     );

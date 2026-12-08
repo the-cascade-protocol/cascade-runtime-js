@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isBridgeError } from "../src/bridge.js";
+import { isAdapterError } from "../src/adapter.js";
 import { MemoryFiles } from "../src/files.js";
 import {
-  type Loaded,
+  type LoadedAdapter,
   loadAdapter,
   MODULE_GLUE,
   MODULE_WASM,
@@ -18,7 +18,7 @@ const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
  * and faults on `trap`.
  */
 const GLUE = `
-  export function initSync() {}
+  export default async function init() {}
   export class Adapter {
     static mediaType() { return "application/x-test"; }
     static files() { return ["tables/", "codes.ttl"]; }
@@ -109,25 +109,25 @@ describe("Loading an adapter · loadAdapter()", () => {
     await adapter.free();
   });
 
-  it("rejects a document the adapter does not read with a BridgeError of kind `document`", async () => {
+  it("rejects a document the adapter does not read with an AdapterError of kind `document`", async () => {
     const files = await adapterFiles();
     const { adapter } = await loadAdapter({ iri: files.iri, files });
     assert.equal(await adapter.accepts(document("no")), false);
     await assert.rejects(
       adapter.convert(document("no")),
-      (error) => isBridgeError(error) && error.kind === "document",
+      (error) => isAdapterError(error) && error.kind === "document",
     );
     await adapter.free();
   });
 
-  it("rejects the document its module faults on with a BridgeError of kind `bridge`, and starts the module again for the next", async () => {
+  it("rejects the document its module faults on with an AdapterError of kind `fault`, and starts the module again for the next", async () => {
     const files = await adapterFiles();
     const { adapter } = await loadAdapter({ iri: files.iri, files });
     await adapter.convert(document("{}"));
     const before = starts();
     await assert.rejects(
       adapter.convert(document("trap")),
-      (error) => isBridgeError(error) && error.kind === "bridge",
+      (error) => isAdapterError(error) && error.kind === "fault",
     );
     await adapter.convert(document("{}"));
     assert.equal(starts(), before + 1);
@@ -145,7 +145,7 @@ describe("Loading an adapter · loadAdapter()", () => {
 });
 
 describe("The adapters of a media type · ofMediaType(loaded)", () => {
-  const adapter = (mediaType: string): Loaded => ({
+  const adapter = (mediaType: string): LoadedAdapter => ({
     iri: `https://adapter.example/${mediaType}/`,
     mediaType,
     files: [],

@@ -5,7 +5,7 @@ import { FolderFiles } from "../src/node/folder-files.js";
 import { localVocabulary } from "../src/node/runtime.js";
 import { featurePod } from "../src/node/story-pod.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
-import { BridgeError, type LoadedAdapter } from "../src/bridge.js";
+import { AdapterError, type Adapter } from "../src/adapter.js";
 import { importersNamed } from "../src/importers.js";
 import { checkouts } from "../src/node/components.js";
 import { iri, literal, RDF, type Triple } from "../src/rdf.js";
@@ -327,10 +327,10 @@ describe("Replaying a story into a pod · replay(), PERFORMERS", () => {
       assert.ok(cda !== undefined);
       await source.write("s/downloads/not-a-ccda.xml", cda);
       kept = new MemoryFiles(source.iri);
-      const declining: LoadedAdapter = {
+      const declining: Adapter = {
         accepts: () => Promise.resolve(false),
         convert: () =>
-          Promise.reject(new BridgeError("document", "it is not read")),
+          Promise.reject(new AdapterError("document", "it is not read")),
         free: () => Promise.resolve(),
       };
       const replayed = await replay({

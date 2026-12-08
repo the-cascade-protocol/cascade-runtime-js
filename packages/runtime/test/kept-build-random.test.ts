@@ -5,7 +5,7 @@ import type { CorePod } from "../src/core-pod.js";
 import { MemoryFiles } from "../src/files.js";
 import { featureStory } from "../src/conformance.js";
 import { importersNamed } from "../src/importers.js";
-import { kitImports } from "../src/kit-bridge.js";
+import { kitImports } from "../src/kit-imports.js";
 import { localVocabulary, thisRuntime } from "../src/node/runtime.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { importing, type Perform, PERFORMERS, Replay } from "../src/replay.js";

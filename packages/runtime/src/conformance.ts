@@ -1,4 +1,4 @@
-import type { AdaptersOf } from "./bridge.js";
+import type { AdaptersOf } from "./adapter.js";
 import type { Derive } from "./build.js";
 import { dataset } from "./dataset.js";
 import {
@@ -158,7 +158,7 @@ export interface ConformanceOptions {
   readonly newPod: (address: string) => Files;
   readonly importers?: readonly Importer[];
   readonly performers?: Performers;
-  /** The adapters an import step is converted with when its folder saves no Bridge output, loaded when a step first needs them; not to be given with an import performer of your own. */
+  /** The adapters an import step is converted with when its folder saves no converted output, loaded when a step first needs them; not to be given with an import performer of your own. */
   readonly adapters?: () => Promise<AdaptersOf>;
   readonly derive?: Derive;
   /**

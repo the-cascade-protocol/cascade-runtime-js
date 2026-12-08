@@ -40,7 +40,7 @@ import {
 } from "./runtime.js";
 import { featurePod } from "./story-pod.js";
 import { OxigraphStore } from "../oxigraph-store.js";
-import type { AdaptersOf } from "../bridge.js";
+import type { AdaptersOf } from "../adapter.js";
 import { useOxigraph, usedOxigraph } from "../oxigraph-engine.js";
 import {
   chooseOxigraph,
@@ -289,7 +289,7 @@ function adaptersLoader(
 }
 
 /**
- * One assertion for each kit: that each document its imports hand the Bridge is accepted, draws no Violation, and, where
+ * One assertion for each kit: that each document its imports hand an adapter is accepted, draws no Violation, and, where
  * the kit saves its graph, is converted to it.
  */
 async function kitFindingAssertions(

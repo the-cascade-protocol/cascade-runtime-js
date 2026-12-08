@@ -1,8 +1,8 @@
-import { BridgeError, type LoadedAdapter } from "./bridge.js";
+import { AdapterError, type Adapter } from "./adapter.js";
 import type { Files } from "./files.js";
 import { documentName } from "./names.js";
 
-/** Where a story's import step keeps what it read and what the Bridge made of it. */
+/** Where a story's import step keeps what it read and what its adapter made of it. */
 export interface SavedOutput {
   /** The folder of the export, whose files are the documents, or the one file downloaded. */
   readonly export: string;
@@ -37,7 +37,7 @@ export async function stemsOf(
 export async function savedOutputAdapter(
   files: Files,
   saved: SavedOutput,
-): Promise<LoadedAdapter> {
+): Promise<Adapter> {
   const converted = saved.converted.replace(/\/?$/, "/");
   const stems = await stemsOf(files, saved.export);
   return {
@@ -50,8 +50,8 @@ export async function savedOutputAdapter(
           ? undefined
           : await files.read(`${converted}${stem}/graph.ttl`);
       if (graph === undefined)
-        throw new BridgeError(
-          "bridge",
+        throw new AdapterError(
+          "fault",
           `the story saves no converted output for ${document.iri}`,
         );
       return { graph, findings: [], timings: new Map() };

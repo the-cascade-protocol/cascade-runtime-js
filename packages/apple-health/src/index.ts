@@ -108,7 +108,7 @@ function server(sourceUrl: string): string {
   return sourceUrl.split("/").slice(0, -2).join("/");
 }
 
-/** What the export says of one document and of its import, as Turtle, for the Bridge to state. */
+/** What the export says of one document and of its import, as Turtle, for the adapter to state. */
 function facts(entry: Entry | undefined, importStarted: string): Uint8Array {
   const document = `<${BRIDGE}thisDocument>`;
   const thisImport = `<${BRIDGE}thisImport>`;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reads the runtime's performance files (packages/cascade-runtime/test/perf-report.ts), which are rows in the Bridge spec's
+// Reads the runtime's performance files (packages/cascade-runtime/test/perf-report.ts), which are rows in cascade-bridge-spec's
 // result format, and reports on them. It states what changed and by how much; it has no threshold and never fails on a
 // slowdown.
 //

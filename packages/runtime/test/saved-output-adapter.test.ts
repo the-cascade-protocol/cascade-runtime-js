@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import {
-  type BridgeDocument,
-  isBridgeError,
-  type LoadedAdapter,
-} from "../src/bridge.js";
+  type AdapterDocument,
+  isAdapterError,
+  type Adapter,
+} from "../src/adapter.js";
 import { MemoryFiles } from "../src/files.js";
 import { documentName } from "../src/names.js";
-import { savedOutputAdapter } from "../src/saved-output-bridge.js";
+import { savedOutputAdapter } from "../src/saved-output-adapter.js";
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 const PEANUT = "s/export/clinical-records/AllergyIntolerance-peanut.json";
 
 /** A document of the story's export, named as a runtime names it. */
-async function documentOf(text: string): Promise<BridgeDocument> {
+async function documentOf(text: string): Promise<AdapterDocument> {
   const content = bytes(text);
   return { iri: await documentName(content), bytes: content };
 }
@@ -42,7 +42,7 @@ describe("Converting from a kit's saved output · savedOutputAdapter()", () => {
   });
 
   describe("given a step whose export is a folder of documents", () => {
-    let adapter: LoadedAdapter;
+    let adapter: Adapter;
 
     before(async () => {
       adapter = await savedOutputAdapter(story, {
@@ -51,24 +51,20 @@ describe("Converting from a kit's saved output · savedOutputAdapter()", () => {
       });
     });
 
-    it("accepts a document the step saved output for", async () => {
-      assert.equal(await adapter.accepts(await documentOf(peanut)), true);
-    });
-
     it("converts it to the graph saved under its file's name", async () => {
       const converted = await adapter.convert(await documentOf(peanut));
       assert.deepEqual(converted.graph, graph);
       assert.deepEqual(converted.findings, []);
     });
 
-    it("accepts a document the step saved nothing for", async () => {
+    it("accepts every document, one the step saved nothing for too", async () => {
       assert.equal(await adapter.accepts(await documentOf(mango)), true);
     });
 
-    it("rejects the conversion of that document with a BridgeError of kind `bridge`", async () => {
+    it("rejects the conversion of that document with an AdapterError of kind `fault`", async () => {
       await assert.rejects(
         adapter.convert(await documentOf(mango)),
-        (error) => isBridgeError(error) && error.kind === "bridge",
+        (error) => isAdapterError(error) && error.kind === "fault",
       );
     });
   });

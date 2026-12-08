@@ -1,6 +1,6 @@
 export * from "./arrivals.js";
 export { boundTo } from "./bound-records.js";
-export * from "./bridge.js";
+export * from "./adapter.js";
 export * from "./build.js";
 export * from "./compare.js";
 export * from "./config.js";
@@ -42,7 +42,7 @@ export * from "./questions.js";
 export * from "./references.js";
 export * from "./rdf.js";
 export * from "./replay.js";
-export * from "./saved-output-bridge.js";
+export * from "./saved-output-adapter.js";
 export * from "./shapes.js";
 export * from "./shown.js";
 export {
