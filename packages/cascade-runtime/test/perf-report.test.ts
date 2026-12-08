@@ -140,7 +140,12 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
             ms: 20,
           },
           { name: "question:pod/My lab results", calls: 1, ms: 12, wallMs: 12 },
-          { name: "bridge.stage:records", calls: 1, ms: 9, wallMs: 9 },
+          {
+            name: "adapter.stage:find the records",
+            calls: 1,
+            ms: 9,
+            wallMs: 9,
+          },
         ],
         counts: {
           "store.queries": 40,

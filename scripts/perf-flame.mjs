@@ -114,31 +114,6 @@ export function summary(
         ),
         "",
       );
-    const queries = (build.trace.bridgeQueries ?? []).slice(0, top);
-    if (queries.length > 0) {
-      out.push(
-        `${markdown ? "_" : ""}Time per Bridge query, positions unknown: the Bridge says how long each took in all and not when, so the trace does not draw them, and a Bridge stage's own time includes the queries it ran.${markdown ? "_" : ""}`,
-        "",
-      );
-      if (markdown)
-        out.push(
-          "| Bridge query | what it is | time | runs |",
-          "|---|---|---:|---:|",
-          ...queries.map(
-            (row) =>
-              `| \`${row.name}\` | ${plain(row.says)} | ${shown(row.ms / 1000, "s")} | ${row.calls.toLocaleString("en-US")} |`,
-          ),
-          "",
-        );
-      else
-        out.push(
-          ...queries.map(
-            (row) =>
-              `  ${shown(row.ms / 1000, "s").padStart(8)}  ${row.name} (${row.calls} runs)`,
-          ),
-          "",
-        );
-    }
   }
   if (download !== undefined && viewer !== undefined)
     out.push(

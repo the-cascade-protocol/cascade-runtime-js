@@ -46,7 +46,7 @@ export const KIT = "cascade-starter-kit";
 
 /**
  * The commit of the runtime and of each component the run read (the vocabulary, the fhir-r4 adapter that owns the
- * record and its mapping, the Bridge, the reference tables), and of the kit when a checkout of it is beside this one.
+ * record and its mapping, the reference tables), and of the kit when a checkout of it is beside this one.
  */
 export async function commits(): Promise<Record<string, string>> {
   const root = RUNTIME_ROOT;

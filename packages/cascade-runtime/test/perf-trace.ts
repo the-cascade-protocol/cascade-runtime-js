@@ -115,7 +115,7 @@ const MAIN = "main thread";
  * that nest properly. A call is drawn under the call it ran inside of and nowhere else: on its parent's track where the
  * parent, or a call the parent ran inside of, is the innermost one open there, else on the first track where that holds,
  * else on a new one, so work that ran at the same time shows as tracks side by side; a call measured elsewhere (a worker
- * thread, the Bridge's clock) is on a track of its own name. What each span is, in the glossary's words, is in
+ * thread, an adapter's clock) is on a track of its own name. What each span is, in the glossary's words, is in
  * `otherData.says`. At most `MAX_TRACKS` tracks are made for one name. The calls of a name that would need one more are
  * drawn together, one event for each stretch of time some of them were running, labelled `<name> × <calls> at once`, on a
  * track of their own, so that the time drawn for the name is the time it took.

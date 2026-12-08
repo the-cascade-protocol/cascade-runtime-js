@@ -1241,11 +1241,11 @@ function read(found: ExportDocument, started: string): Uint8Array {
  * The stages of a convert, as its adapter timed them, recorded as spans that sit inside `arrivals.convert`. A trace
  * draws them from `began`, when the convert did, end to end on one track, which is the order they ran in.
  */
-function bridgeSpans(conversion: Conversion, began: number): void {
+function adapterSpans(conversion: Conversion, began: number): void {
   let stageAt = began;
   for (const [stage, seconds] of conversion.timings) {
-    recorded(`bridge.stage:${stage}`, seconds * 1000, 1, {
-      track: "Bridge stages",
+    recorded(`adapter.stage:${stage}`, seconds * 1000, 1, {
+      track: "Adapter stages",
       start: stageAt,
     });
     stageAt += seconds * 1000;
@@ -1432,7 +1432,7 @@ export async function fileExport(
           only === undefined
             ? await refusing(found.path, convert)
             : await convertedAsking(adapter, found, document, convert);
-        bridgeSpans(converted, began);
+        adapterSpans(converted, began);
         return converted;
       });
     });

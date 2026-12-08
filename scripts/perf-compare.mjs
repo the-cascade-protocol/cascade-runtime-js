@@ -192,14 +192,14 @@ export function podsLine(main, pull, subject = "this pull request") {
     : `The pods differ (${differ.join("; ")}); times are not the same work.`;
 }
 
-/** The components other than the runtime and the Bridge that the two files read at different commits, one line each. */
+/** The components other than the runtime that the two files read at different commits, one line each. */
 export function otherComponents(main, pull, subject = "this pull request") {
   const names = new Set([
     ...Object.keys(main.commit ?? {}),
     ...Object.keys(pull.commit ?? {}),
   ]);
   return [...names]
-    .filter((name) => name !== "runtime" && name !== "bridge")
+    .filter((name) => name !== "runtime")
     .filter((name) => main.commit?.[name] !== pull.commit?.[name])
     .map(
       (name) =>

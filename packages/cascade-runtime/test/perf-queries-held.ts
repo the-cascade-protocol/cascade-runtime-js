@@ -109,8 +109,8 @@ export const rowsOfQueries = (
   );
 
 /**
- * The rows of the first import that the queries are read against, as a build's file has them: the probed run's total, the Bridge's
- * conversion with the adapters' queries inside it, and the vocabulary's own queries the import runs.
+ * The rows of the first import that the queries are read against, as a build's file has them: the probed run's total, the adapters'
+ * conversion, and the vocabulary's own queries the import runs.
  */
 export const rowsOfImport = (dataset = "synthea-10y"): Row[] => {
   const key = `fresh-first-screen-${dataset}`;
@@ -138,9 +138,7 @@ export const rowsOfImport = (dataset = "synthea-10y"): Row[] => {
       kind: "cost",
     },
     stage("arrivals.convert", 2.5),
-    stage("bridge.stage-mapping", 0.5),
-    stage("bridge.query-record.rq", 0.2),
-    stage("bridge.query-lab-result.rq", 0.1),
+    stage("adapter.stage-find-the-records", 0.5),
     stage("derive.step-queries-derivations-records.rq", 0.3),
     stage("build.query-clinical-labels.ttl", 0.2),
     stage("matcher.rule-same-code-and-day", 0.1),

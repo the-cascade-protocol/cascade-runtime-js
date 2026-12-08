@@ -8,7 +8,7 @@
     }
   },
   "counts": {
-    "converts": "How many times the Bridge converted a document in this import: 0 where the pod already held the same file, which it knows by the file's hash, so the conversion is skipped; 1 for a file it had not seen.",
+    "converts": "How many times an adapter converted a document in this import: 0 where the pod already held the same file, which it knows by the file's hash, so the conversion is skipped; 1 for a file it had not seen.",
     "statements-added": "How many statements (one fact each) the files this import wrote hold, not counting the rebuilt view files, which replace what the views held.",
     "versions-added": "How many new versions of a record the import wrote: one for each record the source now says differently.",
     "revisions-added": "How many new revisions the import wrote: one for each record whose latest version the new document changed. An entry the pod had seen before, unchanged, adds none.",

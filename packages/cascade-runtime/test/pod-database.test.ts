@@ -1783,9 +1783,9 @@ describe("Answering a pod's questions from its database, a page at a time · pod
       }));
     });
 
-    it("records the Bridge's own stages as bridge.* spans", () => {
+    it("records the adapter's own stages as adapter.stage spans", () => {
       assert.ok(
-        spans.some((name) => name.startsWith("bridge.stage:")),
+        spans.some((name) => name.startsWith("adapter.stage:")),
         spans.join(", "),
       );
     });
