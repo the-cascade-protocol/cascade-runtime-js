@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve as absolute } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -72,6 +72,62 @@ async function newestBuild(repository: string, at: string): Promise<string> {
   } finally {
     await rm(history, { recursive: true, force: true });
   }
+}
+
+const DEPENDS_ON =
+  /^[^\S\n]*Depends-On:[^\S\n]*(\S+?)\/pull\/(\d+)[^\S\n]*$/gim;
+
+const same = (one: string, other: string): boolean =>
+  one.replace(/(\.git)?\/?$/, "").toLowerCase() ===
+  other.replace(/(\.git)?\/?$/, "").toLowerCase();
+
+/** The pull request of `repository` that a description names on a `Depends-On:` line, the first where it names several. */
+export function dependedOn(
+  description: string,
+  repository: string,
+): number | undefined {
+  for (const [, named = "", number] of description.matchAll(DEPENDS_ON))
+    if (same(named, repository)) return Number(number);
+  return undefined;
+}
+
+/** The description of the pull request this run is of, where it is a run of one. */
+function runDescription(env: NodeJS.ProcessEnv): string {
+  try {
+    const event = JSON.parse(
+      readFileSync(env.GITHUB_EVENT_PATH ?? "", "utf8"),
+    ) as { pull_request?: { body?: string | null } };
+    return event.pull_request?.body ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The commit whose build a run with no checkout of the adapter reads, and how it was picked: the head of the pull
+ * request that the run's own pull request names on a `Depends-On:` line, else the newest build of the default branch.
+ */
+export async function pickedBuild(
+  repository: string,
+  at: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ commit: string; how: string }> {
+  const pull = dependedOn(runDescription(env), repository);
+  if (pull === undefined)
+    return {
+      commit: await latestBuild(repository, at),
+      how: "the newest build of its default branch",
+    };
+  await mkdir(at, { recursive: true });
+  const ref = `refs/pull/${pull}/head`;
+  const [commit] = (await git(at, "ls-remote", repository, ref))
+    .trim()
+    .split("\t");
+  if (!commit) throw new Error(`${repository} has no pull request ${pull}`);
+  return {
+    commit,
+    how: `the head of its pull request ${pull}, named on a Depends-On: line`,
+  };
 }
 
 /** The files of a gzipped tarball, by their paths inside its one top folder. */

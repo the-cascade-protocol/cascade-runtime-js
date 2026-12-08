@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve as absolute } from "node:path";
 import { type Followed, repositoryName, treeIri } from "../config.js";
 import { counted } from "../probe.js";
-import { latestBuild, releasedAdapter } from "./adapter-build.js";
+import { pickedBuild, releasedAdapter } from "./adapter-build.js";
 import { checkout, git } from "./git.js";
 
 export type Source = "sibling" | "folder" | "fetched" | "packed";
@@ -297,7 +297,7 @@ export async function resolveAdapter(
   const { repository } = component;
   if (localCheckout(component, options) === undefined) {
     const { branch } = await headOf(repository, options.cache);
-    const commit = await latestBuild(repository, options.cache);
+    const { commit, how } = await pickedBuild(repository, options.cache);
     const resolved: Resolved = {
       component,
       source: "fetched",
@@ -308,7 +308,7 @@ export async function resolveAdapter(
       version: commit,
       iri: treeIri(component, commit),
     };
-    options.log?.(said(resolved));
+    options.log?.(`${said(resolved)}: ${how}`);
     return resolved;
   }
   const local = await resolve(component, options);
