@@ -127,18 +127,7 @@ export class EntryCalls {
       "SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object",
     );
     this.#ids = db.prepare("SELECT iri FROM entry ORDER BY iri");
-    this.#codes = db.prepare(
-      `SELECT other.predicate, other.object
-       FROM entry
-       JOIN entry_member member ON member.entry = entry.iri
-       JOIN current ON current.record = member.record
-       JOIN other ON other.subject = current.version
-       WHERE entry.iri = ?
-       ORDER BY member.record = entry.lead DESC, member.record, other.predicate, other.object`,
-    );
   }
-
-  readonly #codes;
 
   readonly #statements;
   readonly #ids;
@@ -228,7 +217,7 @@ export class EntryCalls {
       values.push(kind);
     }
     if (asked.status !== undefined && asked.status !== "all") {
-      where.push("status = ?");
+      where.push("lower(status) = lower(?)");
       values.push(asked.status);
     }
     if (asked.q !== undefined && asked.q !== "") {
@@ -244,7 +233,7 @@ export class EntryCalls {
       sort,
       order: descending ? "desc" : "asc",
     };
-    const key = `COALESCE(${sort}, '')`;
+    const key = `COALESCE(${sort === "date" ? "date_key" : "name"}, '')`;
     if (asked.cursor !== undefined) {
       const [at, iri] = fromCursor(asked.cursor, query).map(String) as [
         string,
@@ -264,8 +253,9 @@ export class EntryCalls {
       .all(...values, limit + 1);
     const page = rows.slice(0, limit);
     const last = page.at(-1);
+    const codes = this.#codesOf(page);
     return {
-      items: page.map((row) => this.#listed(row)),
+      items: page.map((row) => this.#listed(row, codes)),
       ...(rows.length > limit && last !== undefined
         ? {
             next: toCursor(query, [
@@ -302,7 +292,7 @@ export class EntryCalls {
       value === null || value === undefined ? null : String(value);
     const from = text(row["status_from"]);
     return {
-      ...this.#listed(row),
+      ...this.#listed(row, this.#codesOf([row])),
       statusFrom: from === null ? null : long(from),
       abatement: text(row["abatement"]),
       members,
@@ -310,31 +300,64 @@ export class EntryCalls {
     };
   }
 
-  #codesOf(entry: string, kind: string): string[] {
-    const properties = CODES[kind] ?? [];
-    if (properties.length === 0) return [];
-    const said = this.#codes
-      .all(entry)
-      .filter((row) => properties.includes(String(row["predicate"])))
-      .sort(
-        (a, b) =>
-          properties.indexOf(String(a["predicate"])) -
-          properties.indexOf(String(b["predicate"])),
-      );
-    return [
-      ...new Set(
-        said.map((row) => {
-          const literal = LITERAL_CODES[String(row["predicate"])];
-          const object = String(row["object"]);
-          return literal === undefined
-            ? long(object)
-            : `${literal}${encodeURIComponent(object)}`;
-        }),
-      ),
+  /**
+   * The codes of each entry named, in one query: of each member's current version, the lead's first, each kind's code
+   * properties in `CODES`'s order, a variant's literal codes as the IRI a table finds them by (R13).
+   */
+  #codesOf(rows: readonly Record<string, unknown>[]): Map<string, string[]> {
+    const found = new Map<string, string[]>();
+    const asked = rows.filter(
+      (row) => (CODES[String(row["kind"])] ?? []).length > 0,
+    );
+    if (asked.length === 0) return found;
+    const properties = [
+      ...new Set(asked.flatMap((row) => CODES[String(row["kind"])] ?? [])),
     ];
+    const said = this.db
+      .prepare(
+        `SELECT entry.iri AS entry, entry.kind, other.predicate, other.object
+         FROM entry
+         JOIN entry_member member ON member.entry = entry.iri
+         JOIN current ON current.record = member.record
+         JOIN other ON other.subject = current.version
+         WHERE entry.iri IN (${asked.map(() => "?").join(", ")})
+           AND other.predicate IN (${properties.map(() => "?").join(", ")})
+         ORDER BY entry.iri, member.record = entry.lead DESC, member.record, other.predicate, other.object`,
+      )
+      .all(...asked.map((row) => String(row["iri"])), ...properties);
+    const byEntry = new Map<string, Record<string, unknown>[]>();
+    for (const row of said) {
+      const entry = String(row["entry"]);
+      const kind = String(row["kind"]);
+      if (!(CODES[kind] ?? []).includes(String(row["predicate"]))) continue;
+      byEntry.set(entry, [...(byEntry.get(entry) ?? []), row]);
+    }
+    for (const [entry, rows] of byEntry) {
+      const order = CODES[String(rows[0]?.["kind"])] ?? [];
+      const sorted = [...rows].sort(
+        (a, b) =>
+          order.indexOf(String(a["predicate"])) -
+          order.indexOf(String(b["predicate"])),
+      );
+      found.set(entry, [
+        ...new Set(
+          sorted.map((row) => {
+            const literal = LITERAL_CODES[String(row["predicate"])];
+            const object = String(row["object"]);
+            return literal === undefined
+              ? long(object)
+              : `${literal}${encodeURIComponent(object)}`;
+          }),
+        ),
+      ]);
+    }
+    return found;
   }
 
-  #listed(row: Record<string, unknown>): EntryListed {
+  #listed(
+    row: Record<string, unknown>,
+    codes: ReadonlyMap<string, string[]>,
+  ): EntryListed {
     const text = (value: unknown): string | null =>
       value === null || value === undefined ? null : String(value);
     return {
@@ -345,7 +368,7 @@ export class EntryCalls {
       criticality: text(row["criticality"]),
       date: text(row["date"]),
       sources: Number(row["sources"]),
-      codes: this.#codesOf(String(row["iri"]), String(row["kind"])),
+      codes: codes.get(String(row["iri"])) ?? [],
     };
   }
 }

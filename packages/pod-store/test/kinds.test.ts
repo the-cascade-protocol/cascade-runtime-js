@@ -51,6 +51,19 @@ describe("each kind imported into the store, listed by the entry calls", () => {
     assert.deepEqual(problem?.codes, ["http://snomed.info/id/59621000"]);
   });
 
+  it("finds a status whatever its case", () => {
+    const { calls } = priya.index;
+    const active = calls.entries({
+      kind: "medication",
+      status: "active",
+    }).items;
+    assert.ok(active.length > 0);
+    assert.deepEqual(
+      calls.entries({ kind: "medication", status: "ACTIVE" }).items,
+      active,
+    );
+  });
+
   it("gives every kind the word KINDS gives it", () => {
     assert.ok(priya.index.calls.kinds().includes("lab-result"));
     assert.ok(priya.index.calls.kinds().includes("note"));

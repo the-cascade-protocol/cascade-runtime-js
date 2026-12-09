@@ -1,6 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { dispenseStatus, medicationStatus } from "./medication-status.js";
 import { long } from "./terms.js";
+import { dateKey } from "./instant.js";
 
 /**
  * What a kind's version says that a list shows, by the property that says it. A kind not listed here has entries with
@@ -258,8 +259,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, status_from, abatement, sources)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, date_key, status_from, abatement, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -293,6 +294,7 @@ export class EntryRows {
             row.status,
             row.criticality,
             row.date,
+            row.date === null ? null : dateKey(row.date),
             row.statusFrom,
             row.abatement,
             row.sources,

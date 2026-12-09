@@ -109,13 +109,16 @@ CREATE TABLE IF NOT EXISTS entry (
   criticality TEXT,
   -- The date the entry sorts by: the one stated by the member the ladder ranks first among those that state one (C7).
   date        TEXT,
+  -- The date as a UTC instant (src/instant.ts dateKey), which `sort=date` orders by: a year or a month reads as its first
+  -- day, a value with no zone as if in UTC; none for a date that is no date.
+  date_key    TEXT,
   -- The member the status comes from, and its abatement date, for a condition.
   status_from TEXT,
   abatement   TEXT,
   sources     INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, name, iri);
-CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, date, iri);
+CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, date_key, iri);
 
 -- A record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts in none,
 -- with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version; one
