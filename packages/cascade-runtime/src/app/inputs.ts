@@ -13,6 +13,8 @@ const object = z.custom<Record<string, unknown>>(
     value !== null && typeof value === "object" && !Array.isArray(value),
   { error: "an object" },
 );
+const sortBy = z.enum(["name", "date"], { error: "name or date" });
+const order = z.enum(["asc", "desc"], { error: "asc or desc" });
 const waitFor = z.union([z.literal(true), z.literal("change")], {
   error: 'true or "change"',
 });
@@ -63,8 +65,8 @@ export const INPUT_SCHEMAS = {
     kind: string,
     status: string,
     q: string,
-    sort: string,
-    order: string,
+    sort: sortBy,
+    order,
     limit: positiveInteger,
     cursor: string,
   }),
@@ -73,7 +75,12 @@ export const INPUT_SCHEMAS = {
   counts: input({ pod: string }),
   review: input({ pod: string }),
   leftOut: input({ pod: string }),
-  imports: input({ pod: string, limit: positiveInteger, cursor: string }),
+  imports: input({
+    pod: string,
+    since: string,
+    limit: positiveInteger,
+    cursor: string,
+  }),
   activity: input({ pod: string, limit: positiveInteger, cursor: string }),
   import: input({ pod: string, import: string }),
   subject: input({ pod: string }),

@@ -3,29 +3,31 @@ import { test } from "node:test";
 import { type PodReads, TOOLS } from "cascade-runtime/tools";
 import {
   STORE_TOOLS,
-  type StoreReads,
+  type StoreCalls,
   toolsFor,
 } from "cascade-runtime/tools/propose";
 
-// The store's read tools pass what the model asks for to the store's calls, and are offered only when switched on.
+// The store's read tools pass what the model asks for to the store's calls, through the adapter the app API uses too.
 
 const asked: unknown[] = [];
-const STORE: StoreReads = {
-  record: (id, options) => (id === "urn:x:a" ? { id, options } : undefined),
+const STORE = {
+  record: (id: string, options: object) =>
+    id === "urn:x:a" ? { id, options } : undefined,
   counts: () => [{ kind: "allergy", records: 1, current: 1, entries: 1 }],
   review: () => [],
   leftOut: () => [],
-  imports: (options) => (asked.push(options), { items: [] }),
+  imports: (options: object) => (asked.push(options), { items: [] }),
   import: () => undefined,
-  activity: (options) => (asked.push(options), { items: [] }),
-  subject: () => ({ id: "urn:x:ada", name: null, profiles: [] }),
-};
-const reads = (store: StoreReads): PodReads =>
+  activity: (options: object) => (asked.push(options), { items: [] }),
+  entries: (options: object) => (asked.push(options), { items: [] }),
+  subject: () => undefined,
+} as unknown as StoreCalls;
+const reads = (store: StoreCalls): PodReads =>
   ({
     pods: async () => ({ pods: [{ name: "p" }] }),
     store: async () => store,
   }) as unknown as PodReads;
-const run = (name: string, input: object, store: StoreReads = STORE) =>
+const run = (name: string, input: object, store: StoreCalls = STORE) =>
   STORE_TOOLS.find((tool) => tool.name === name)!.run(reads(store), {
     pod: "p",
     ...input,
@@ -70,8 +72,25 @@ test("list_activity passes only what is asked", async () => {
   assert.deepEqual(asked, [{ limit: 3 }]);
 });
 
-test("a store that lists no entries yet refuses", async () => {
-  await assert.rejects(run("list_entries", { kind: "allergy" }), /entries/);
+test("list_entries passes its filters, sort and order", async () => {
+  asked.length = 0;
+  await run("list_entries", {
+    kind: "allergy",
+    q: "pea",
+    sort: "date",
+    order: "desc",
+  });
+  assert.deepEqual(asked, [
+    { kind: "allergy", q: "pea", sort: "date", order: "desc" },
+  ]);
+});
+
+test("list_entries refuses a sort it does not take", async () => {
+  await assert.rejects(run("list_entries", { sort: "size" }), /name, date/);
+});
+
+test("subject answers null when no one is known", async () => {
+  assert.deepEqual(await run("subject", {}), { subject: null });
 });
 
 test("input the schema does not allow is refused", async () => {

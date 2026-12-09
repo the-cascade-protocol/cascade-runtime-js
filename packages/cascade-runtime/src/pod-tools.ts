@@ -11,7 +11,8 @@ import {
 } from "./changes.js";
 import { checkInput, type InputSchema } from "./check.js";
 import type { Row } from "./row-text.js";
-import { STORE_DECLARED, type StoreReads } from "./store-tools.js";
+import type { StoreCalls } from "@cascade-runtime/pod-store";
+import { STORE_DECLARED } from "./store-tools.js";
 import type {
   Answer,
   ProposalCheck,
@@ -68,7 +69,7 @@ export interface PodReads {
     input?: object;
   }): Promise<{ value: unknown; found?: readonly LabChange[] }>;
   /** The store's reads of the pod, which every pod keeps (#1124). */
-  store(input: { pod: string }): Promise<StoreReads>;
+  store(input: { pod: string }): Promise<StoreCalls>;
   /** What the reference tables and the pod's verdicts against them answer for the pod; absent, or none, when the tables are off. */
   tables?(input: { pod: string }): Promise<TableLookups | undefined>;
   /**
@@ -115,21 +116,18 @@ export interface TableLookups {
   }[];
 }
 
-/** The rows of the pod's store `reference_table_checks` reads: none from a pod that keeps no store. */
+/** The rows of the pod's store `reference_table_checks` reads. */
 export function storeRows(pod: {
-  readonly store?: {
-    medicationHistory?(): readonly object[];
-    variants?(): readonly object[];
-    variantReports?(): readonly object[];
-  };
+  readonly store: Pick<
+    StoreCalls,
+    "medicationHistory" | "variants" | "variantReports"
+  >;
 }): Pick<TableLookups, "medications" | "variants" | "reports"> {
-  const rows = (read: (() => readonly object[]) | undefined) => () =>
-    (read?.() ?? []) as readonly Row[];
-  const store = pod.store;
+  const { store } = pod;
   return {
-    medications: rows(store?.medicationHistory?.bind(store)),
-    variants: rows(store?.variants?.bind(store)),
-    reports: rows(store?.variantReports?.bind(store)),
+    medications: () => store.medicationHistory() as unknown as readonly Row[],
+    variants: () => store.variants() as unknown as readonly Row[],
+    reports: () => store.variantReports() as unknown as readonly Row[],
   };
 }
 
@@ -354,9 +352,13 @@ export function trendOf({
 }
 
 /** The change tools, as a model is told of them. */
-export const CHANGE_TOOLS = changeTools({}).map(
-  ({ name, description, inputSchema }) => ({ name, description, inputSchema }),
-);
+export const CHANGE_TOOLS = changeTools({
+  store: { labResults: () => [], medicationHistory: () => [] },
+}).map(({ name, description, inputSchema }) => ({
+  name,
+  description,
+  inputSchema,
+}));
 
 /** Why a host refuses a change tool it does not run, if it is none. */
 export function unknownChangeTool(called: string): void {

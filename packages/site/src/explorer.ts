@@ -1562,7 +1562,7 @@ function everyEntry(store: StoreCalls, kind: string): EntryListed[] {
       limit: 500,
       ...(cursor === undefined ? {} : { cursor }),
     });
-    found.push(...page.entries);
+    found.push(...page.items);
     cursor = page.next;
   } while (cursor !== undefined);
   return found;

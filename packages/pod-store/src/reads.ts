@@ -2,6 +2,8 @@ import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
 import { instantKey } from "./instant.js";
 import { long, short } from "./terms.js";
+import { fromCursor, type Page, pageLimit, toCursor } from "./paging.js";
+import { Refusal } from "@cascade-runtime/runtime/refusal";
 
 /**
  * The reads of #1124 that need nothing derived beyond what this file works out itself: a record with its history,
@@ -143,11 +145,7 @@ export interface ImportRead extends ImportRow {
   readonly findings: readonly string[];
 }
 
-export interface Page<T> {
-  readonly items: readonly T[];
-  /** Pass back as `cursor` for the next page; absent on the last. */
-  readonly next?: string;
-}
+export type { Page } from "./paging.js";
 
 export interface Profile {
   readonly id: string;
@@ -223,30 +221,15 @@ const iri = (row: DatabaseRow, column: string): string | null => {
 const list = (rows: DatabaseRow[], column: string): string[] =>
   rows.map((row) => long(String(row[column])));
 
-/** A cursor: the sort key of the last row a page held, opaque to the caller. */
-function cursorOf(key: readonly string[]): string {
-  return encodeURIComponent(JSON.stringify(key));
-}
-function keyOf(cursor: string): [string, string] {
-  const key: unknown = JSON.parse(decodeURIComponent(cursor));
-  if (
-    !Array.isArray(key) ||
-    key.length !== 2 ||
-    !key.every((each) => typeof each === "string")
-  )
-    throw new Error(`not a cursor: ${cursor}`);
-  return [key[0] as string, key[1] as string];
-}
-
-/** An activity cursor's key: the instant, whether the act has a cause, the act and its kind. */
-function activityKey(cursor: string): string[] {
-  const key: unknown = JSON.parse(decodeURIComponent(cursor));
-  if (
-    !Array.isArray(key) ||
-    key.length !== 4 ||
-    !key.every((each) => typeof each === "string")
-  )
-    throw new Error(`not a cursor: ${cursor}`);
+/** A cursor's sort key as strings, refused when it does not hold `length` of them. */
+function keyOf(
+  cursor: string,
+  query: Readonly<Record<string, unknown>>,
+  length: number,
+): string[] {
+  const key = fromCursor(cursor, query);
+  if (key.length !== length || !key.every((each) => typeof each === "string"))
+    throw new Refusal(`not a cursor: ${cursor}`);
   return key as string[];
 }
 
@@ -524,14 +507,16 @@ export class Reads {
   /** `GET /imports`: each import and entry session, oldest first, `limit` at a time. */
   imports({
     since,
-    limit = 50,
+    limit: asked,
     cursor,
   }: {
     since?: string;
     limit?: number;
     cursor?: string;
   } = {}): Page<ImportRow> {
-    const after = cursor === undefined ? undefined : keyOf(cursor);
+    const limit = pageLimit(asked);
+    const query = { since };
+    const after = cursor === undefined ? undefined : keyOf(cursor, query, 2);
     const rows = this.db
       .prepare(
         `${Reads.#IMPORT_ROWS}
@@ -552,7 +537,7 @@ export class Reads {
     return rows.length > limit && last !== undefined
       ? {
           items,
-          next: cursorOf([
+          next: toCursor(query, [
             String(last["started_at_instant"] ?? ""),
             String(last["iri"]),
           ]),
@@ -570,9 +555,10 @@ export class Reads {
    * At one instant an act with no cause comes before one with a cause, so a matcher run comes after the act it took.
    */
   activity({
-    limit = 50,
+    limit: asked,
     cursor,
   }: { limit?: number; cursor?: string } = {}): Page<ActivityRow> {
+    const limit = pageLimit(asked);
     const acts = this.db
       .prepare(
         `WITH kinds(class, kind) AS (VALUES ('cascade:DocumentImport', 'import'), ('cascade:HandEntrySession', 'entry'),
@@ -626,7 +612,7 @@ export class Reads {
         };
       })
       .sort((a, b) => compareKeys(a.key, b.key));
-    const after = cursor === undefined ? undefined : activityKey(cursor);
+    const after = cursor === undefined ? undefined : keyOf(cursor, {}, 4);
     const left =
       after === undefined
         ? acts
@@ -643,7 +629,7 @@ export class Reads {
     );
     const last = page[page.length - 1];
     return left.length > limit && last !== undefined
-      ? { items, next: cursorOf(last.key) }
+      ? { items, next: toCursor({}, last.key) }
       : { items };
   }
 

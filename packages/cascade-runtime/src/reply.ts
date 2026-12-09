@@ -30,7 +30,10 @@ import {
   type Tie,
   type Verdict,
 } from "./citations.js";
-import type { StoreFact, StoreReads } from "./store-tools.js";
+import type {
+  EntryFact as StoreFact,
+  StoreCalls,
+} from "@cascade-runtime/pod-store";
 
 /** The sources of a pod's records: each record's source and who wrote it. */
 interface CompactSources {
@@ -253,24 +256,14 @@ export interface PodFacts {
 
 /** The checks' reads of a store: its `allFacts` and `personFacts`, each read once. */
 export function podFactsOf(
-  store: Pick<StoreReads, "allFacts" | "personFacts">,
+  store: Pick<StoreCalls, "allFacts" | "personFacts">,
 ): PodFacts {
   let facts: Promise<readonly StoreFact[]> | undefined;
   let person: Promise<readonly StoreFact[]> | undefined;
-  const need = <T>(call: (() => T) | undefined, name: string): T => {
-    if (call === undefined)
-      throw new Error(`the pod's store gives no ${name} for the checks`);
-    return call();
-  };
   return {
-    facts: () =>
-      (facts ??= Promise.resolve().then(() =>
-        need(store.allFacts?.bind(store), "allFacts"),
-      )),
+    facts: () => (facts ??= Promise.resolve().then(() => store.allFacts())),
     person: () =>
-      (person ??= Promise.resolve().then(() =>
-        need(store.personFacts?.bind(store), "personFacts"),
-      )),
+      (person ??= Promise.resolve().then(() => store.personFacts())),
   };
 }
 

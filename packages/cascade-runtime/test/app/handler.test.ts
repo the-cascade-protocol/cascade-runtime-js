@@ -645,7 +645,7 @@ describe("Running the read tools over HTTP · GET /tools, POST /tools/<name>", (
   it("responds 423 with `{ unopened, refused }`, as `/api/` does, for an encrypted pod that is not open", async () => {
     const { request, cookie } = served(
       stubApi({
-        counts: async () => {
+        store: async () => {
           throw Object.assign(new Error("the pod is sealed"), {
             name: "Unopened",
             outcome: "secret needed",

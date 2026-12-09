@@ -4,7 +4,6 @@ import {
   OxigraphStore,
   randomId,
   RDF,
-  Refusal,
   type Triple,
 } from "@cascade-runtime/runtime";
 import type { Pod } from "../pod.js";
@@ -98,16 +97,9 @@ interface Held {
   recordFrom(iri: string): { label?: string; from: readonly string[] };
 }
 
-/** The pod's store, as the checks read it. @throws Refusal for a pod that keeps none. */
+/** The pod's store, as the checks read it. */
 function heldIn(pod: Pod): Held {
-  const store = pod.store as Partial<Held> | undefined;
-  if (
-    store?.holds === undefined ||
-    store.judgment === undefined ||
-    store.recordFrom === undefined
-  )
-    throw new Refusal("this pod keeps no store to check a proposal against");
-  return store as Held;
+  return pod.store as unknown as Held;
 }
 
 /**

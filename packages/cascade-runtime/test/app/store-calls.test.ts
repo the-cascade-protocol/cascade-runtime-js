@@ -39,15 +39,9 @@ describe("the app's API over a pod that keeps a store", () => {
   });
 
   it("lists the one aspirin allergy, active, of two sources", async () => {
-    const page = (await api.entries({ pod: "priya", kind: "allergy" })) as {
-      entries: {
-        name: string | null;
-        status: string | null;
-        sources: number;
-      }[];
-    };
+    const page = await api.entries({ pod: "priya", kind: "allergy" });
     assert.deepEqual(
-      page.entries.map(({ name, status, sources }) => ({
+      page.items.map(({ name, status, sources }) => ({
         name,
         status,
         sources,
@@ -80,23 +74,18 @@ describe("the app's API over a pod that keeps a store", () => {
   });
 
   it("gives the entry with its two records, and each record with its history", async () => {
-    const [listed] = (
-      (await api.entries({ pod: "priya", kind: "allergy" })) as {
-        entries: { id: string }[];
-      }
-    ).entries;
-    const entry = (await api.entry({ pod: "priya", entry: listed!.id })) as {
-      members: { record: string; lead: boolean }[];
-    };
+    const [listed] = (await api.entries({ pod: "priya", kind: "allergy" }))
+      .items;
+    const entry = await api.entry({ pod: "priya", entry: listed!.id });
     assert.equal(entry.members.length, 2);
     assert.equal(entry.members.filter(({ lead }) => lead).length, 1);
-    const record = (await api.record({
+    const record = await api.record({
       pod: "priya",
       record: entry.members[0]!.record,
       history: true,
-    })) as { entry: string; revisions: unknown[] };
+    });
     assert.equal(record.entry, listed!.id);
-    assert.equal(record.revisions.length, 1);
+    assert.equal(record.revisions?.length, 1);
   });
 
   it("counts the allergy kind and lists the two imports", async () => {
@@ -107,9 +96,7 @@ describe("the app's API over a pod that keeps a store", () => {
       kinds.find(({ kind }) => kind === "allergy"),
       { kind: "allergy", records: 2, current: 2, entries: 1 },
     );
-    const { items } = (await api.imports({ pod: "priya" })) as {
-      items: { id: string }[];
-    };
+    const { items } = await api.imports({ pod: "priya" });
     assert.equal(items.length, 2);
   });
 

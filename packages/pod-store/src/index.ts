@@ -19,6 +19,8 @@ export * from "./terms.js";
 export * from "./matcher.js";
 export * from "./medications.js";
 export * from "./writes.js";
+export type { Kept, StoreCalls } from "./kept.js";
+export type { EntryFact } from "./calls.js";
 
 const TYPE = "rdf:type";
 const WHOLE_NUMBER = /^(0|-?[1-9][0-9]{0,14})$/;

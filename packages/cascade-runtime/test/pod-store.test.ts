@@ -32,11 +32,9 @@ describe("a pod that keeps a store", () => {
   after(() => pod.close());
 
   it("lists the entries its imports wrote, as the store's calls give them", () => {
-    const page = pod.store?.entries?.({ kind: "allergy" }) as {
-      entries: { name: string | null; status: string | null }[];
-    };
+    const page = pod.store.entries({ kind: "allergy" });
     assert.deepEqual(
-      page.entries.map(({ name, status }) => ({ name, status })),
+      page.items.map(({ name, status }) => ({ name, status })),
       [
         { name: "Aspirin", status: "active" },
         { name: "Aspirin", status: "active" },
@@ -55,10 +53,10 @@ describe("a pod that keeps a store", () => {
         ...input,
       });
     const listed = (await run("list_entries", { kind: "allergy" })) as {
-      entries: { id: string }[];
+      items: { id: string }[];
     };
-    assert.equal(listed.entries.length, 2);
-    const [first] = listed.entries;
+    assert.equal(listed.items.length, 2);
+    const [first] = listed.items;
     const entry = (await run("get_entry", { entry: first!.id })) as {
       id: string;
       members: unknown[];
@@ -99,24 +97,20 @@ describe("a pod that keeps a store and matches what it imports", () => {
     );
     const entered = await pod.enter(typed);
     assert.equal(entered.refused, undefined, entered.refused);
-    const page = pod.store?.entries?.({
+    const page = pod.store.entries({
       kind: "medication",
       q: "loratadine",
-    }) as {
-      entries: { id: string; name: string | null; sources: number }[];
-    };
+    });
     assert.deepEqual(
-      page.entries.map(({ name, sources }) => ({ name, sources })),
+      page.items.map(({ name, sources }) => ({ name, sources })),
       [{ name: "loratadine 10 MG Oral Tablet", sources: 1 }],
     );
   });
 
   it("lists Kestrel Harbor's two aspirin allergies as one entry of two sources", () => {
-    const page = pod.store?.entries?.({ kind: "allergy", q: "aspirin" }) as {
-      entries: { name: string | null; sources: number }[];
-    };
+    const page = pod.store.entries({ kind: "allergy", q: "aspirin" });
     assert.deepEqual(
-      page.entries.map(({ name, sources }) => ({ name, sources })),
+      page.items.map(({ name, sources }) => ({ name, sources })),
       [{ name: "Aspirin", sources: 2 }],
     );
   });
@@ -124,11 +118,9 @@ describe("a pod that keeps a store and matches what it imports", () => {
   it("keeps the aspirin Same through a recheck over the store, whose rule list and tables are unchanged (M7)", async () => {
     const rechecked = await pod.match();
     assert.equal(rechecked.refused, undefined, rechecked.refused);
-    const page = pod.store?.entries?.({ kind: "allergy", q: "aspirin" }) as {
-      entries: { sources: number }[];
-    };
+    const page = pod.store.entries({ kind: "allergy", q: "aspirin" });
     assert.deepEqual(
-      page.entries.map(({ sources }) => sources),
+      page.items.map(({ sources }) => sources),
       [2],
     );
   });
@@ -157,12 +149,12 @@ describe("a pod in a folder that keeps a store", () => {
       { match: false },
     );
     assert.equal(imported.refused, undefined, imported.refused);
-    const listed = first.store?.entries?.({ kind: "allergy" });
+    const listed = first.store.entries({ kind: "allergy" });
     await first.close();
 
     const again = await openPod(folder, { store: keeping });
     try {
-      assert.deepEqual(again.store?.entries?.({ kind: "allergy" }), listed);
+      assert.deepEqual(again.store.entries({ kind: "allergy" }), listed);
     } finally {
       await again.close();
     }

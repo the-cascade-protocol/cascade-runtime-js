@@ -28,7 +28,10 @@ async function statuses(
   store.load(file, await parsed(turtle, file));
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
-  const { entries } = new EntryCalls(store.db).entries({ kind, limit: 100 });
+  const { items: entries } = new EntryCalls(store.db).entries({
+    kind,
+    limit: 100,
+  });
   return Object.fromEntries(
     entries.map(({ name, status }) => [name ?? "", status]),
   );

@@ -42,7 +42,7 @@ test("on SQLite's WebAssembly build the store answers the calls as it does on th
       native.reads.entries({ kind, limit: 500 }),
       kind,
     );
-  const [first] = native.reads.entries({ kind: "allergy" }).entries;
+  const [first] = native.reads.entries({ kind: "allergy" }).items;
   assert.ok(first !== undefined);
   assert.deepEqual(wasm.reads.entry(first.id), native.reads.entry(first.id));
   assert.deepEqual(wasm.reads.counts(), native.reads.counts());
@@ -63,7 +63,7 @@ test("a store kept as its database file opens again as it was kept, and is made 
   const first = await keptOn(shelf, SQL, files, ADDRESS, beside);
   assert.equal(first.made, true);
   const listed = first.reads.entries({ kind: "allergy" });
-  assert.ok(listed.entries.length > 0);
+  assert.ok(listed.items.length > 0);
   await first.close?.();
   assert.ok(images.held.has("priya"));
 

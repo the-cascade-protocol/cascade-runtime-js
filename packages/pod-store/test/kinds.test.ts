@@ -19,7 +19,7 @@ describe("each kind imported into the store, listed by the entry calls", () => {
   const names = (kind: string): (string | null)[] =>
     priya.index.calls
       .entries({ kind, limit: 100 })
-      .entries.map(({ name }) => name)
+      .items.map(({ name }) => name)
       .sort();
 
   it("lists Kestrel Harbor's medications by the drug each names (P2, P4)", () => {
@@ -42,12 +42,12 @@ describe("each kind imported into the store, listed by the entry calls", () => {
   it("gives its potassium the LOINC code the document states, as a table finds it", () => {
     const [potassium] = priya.index.calls.entries({
       kind: "lab-result",
-    }).entries;
+    }).items;
     assert.deepEqual(potassium?.codes, ["http://loinc.org/rdf/2823-3"]);
   });
 
   it("gives its problem the SNOMED CT code the document states", () => {
-    const [problem] = priya.index.calls.entries({ kind: "condition" }).entries;
+    const [problem] = priya.index.calls.entries({ kind: "condition" }).items;
     assert.deepEqual(problem?.codes, ["http://snomed.info/id/59621000"]);
   });
 

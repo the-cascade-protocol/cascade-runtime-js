@@ -1,4 +1,5 @@
 import { Refusal } from "@cascade-runtime/runtime/refusal";
+import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { checkInput, type InputSchema } from "./check.js";
 import { acceptOptions } from "./options.js";
 import { type Row, text } from "./row-text.js";
@@ -74,28 +75,17 @@ export interface ChangeOptions {
 
 /** What the changes need of a pod: its store's medication and lab result entries. */
 export interface ChangesPod {
-  readonly store?:
-    | {
-        labResults?(): readonly object[];
-        medicationHistory?(): readonly object[];
-      }
-    | undefined;
+  readonly store: Pick<StoreCalls, "labResults" | "medicationHistory">;
 }
 
 /** The pod's lab result rows, from its store. */
 function labsOf(pod: ChangesPod): Row[] {
-  const call = pod.store?.labResults;
-  if (call === undefined)
-    throw new Refusal("this pod keeps no store to read its lab results from");
-  return [...call.call(pod.store)] as Row[];
+  return [...pod.store.labResults()] as unknown as Row[];
 }
 
 /** The pod's medication rows, from its store. */
 function medicationsOf(pod: ChangesPod): Row[] {
-  const call = pod.store?.medicationHistory;
-  if (call === undefined)
-    throw new Refusal("this pod keeps no store to read its medications from");
-  return [...call.call(pod.store)] as Row[];
+  return [...pod.store.medicationHistory()] as unknown as Row[];
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}/;

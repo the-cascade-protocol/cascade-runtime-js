@@ -16,7 +16,7 @@ for (const download of argv.slice(2)) {
   if (imported.activity !== undefined) await pod.match(imported.activity);
 }
 
-const { entries } = await pod.store.entries({
+const { items: entries } = await pod.store.entries({
   kind: "medication",
   status: "active",
 });
