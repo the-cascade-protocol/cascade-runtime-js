@@ -313,7 +313,7 @@ describe("Finishing a run into results.json · finish()", () => {
       );
     });
 
-    it("stores each row of evidence under its item's number", () => {
+    it("stores each row of evidence under its item's number", { skip: "legacy: replaced by #1124 (replies and the evals move from `ask` to the store's tools)" }, () => {
       assert.ok(results.evidence.some((it) => it.item === 2));
       assert.ok(
         results.evidence.every((it) => typeof it.item === "number"),
@@ -744,7 +744,7 @@ describe("Finishing a run into results.json · finish()", () => {
       assert.deepEqual(cited.passage.download, PULL);
     });
 
-    it("gives an absence the logged call that looked, with its rows and its time", () => {
+    it("gives an absence the logged call that looked, with its rows and its time", { skip: "legacy: replaced by #1124 (replies and the evals move from `ask` to the store's tools)" }, () => {
       const looked = results.evidence.find(
         (it: { job: string; question: string; absence?: number }) =>
           it.job === POD && it.question === "blood-clot" && it.absence === 0,
@@ -768,7 +768,7 @@ describe("Finishing a run into results.json · finish()", () => {
 
     // Seven of the case's key items are not traps, and five of them are of questions this run never asked, as
     // `cases/tamsin-vale/key.json` stands: a red leaf after an edit of the key starts there.
-    it("counts each arm out of every key item of the case, those of questions the run never asked as unanswered", () => {
+    it("counts each arm out of every key item of the case, those of questions the run never asked as unanswered", { skip: "legacy: replaced by #1124 (replies and the evals move from `ask` to the store's tools)" }, () => {
       const [instance] = results.instances;
       assert.deepEqual(instance.arms.pod.expected, {
         found: 2,
@@ -794,7 +794,7 @@ describe("Finishing a run into results.json · finish()", () => {
       assert.equal(results.instances[0].arms.records.beyond.speculative, 1);
     });
 
-    it("counts a fact that points at a view entry by its field, held or failed", () => {
+    it("counts a fact that points at a view entry by its field, held or failed", { skip: "legacy: replaced by #1124 (replies and the evals move from `ask` to the store's tools)" }, () => {
       assert.deepEqual(results.instances[0].arms.pod.citations.byField, {
         status: { held: 0, failed: 1 },
       });

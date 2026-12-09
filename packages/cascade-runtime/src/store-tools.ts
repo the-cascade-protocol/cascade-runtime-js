@@ -4,6 +4,13 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { DeclaredTool, PodReads, ToolInput } from "./pod-tools.js";
 import type { InputSchema } from "./check.js";
 
+/** What the store reads of an entry beyond its list fields: its entry and lead, and a column for each value it states. */
+export interface EntryFacts {
+  readonly entry: string;
+  readonly lead: string;
+  readonly [column: string]: string | undefined;
+}
+
 /**
  * The store's reads of one pod, as `@cascade-runtime/pod-store`'s `Reads` gives them; said here by shape, so this
  * package does not depend on the store. `entries` and `entry` are there once the store lists entries.
@@ -21,6 +28,12 @@ export interface StoreReads {
   subject(): unknown;
   entries?(options: Readonly<Record<string, unknown>>): unknown;
   entry?(id: string): unknown;
+  /** Each lab result entry's test, code, value, unit, time and status, the latest first; given a code, that test's. */
+  labResults?(options?: { code?: string }): readonly EntryFacts[];
+  /** Each medication entry's name, code, status, lifecycle and dates. */
+  medicationHistory?(): readonly EntryFacts[];
+  /** Each entry and a reference table version that joined its records. */
+  joinedBy?(): readonly { readonly entry: string; readonly used: string }[];
 }
 
 const id = (what: string) =>

@@ -1,12 +1,13 @@
 import {
   clock,
-  codeIri,
   CorePod,
   type DeriveKey,
   EncryptedFiles,
   type Files,
   type KeptStore,
   type Head,
+  iri,
+  literal,
   type Importer,
   type ImportProgress,
   type IndexEntry,
@@ -34,7 +35,6 @@ import {
   Refusal,
   type Store,
   type StoreFactory,
-  tableTerms,
   type Triple,
   Union,
   type VocabularyBuild,
@@ -310,10 +310,8 @@ export interface Pod {
    * (`tables/medication-classes-through-precise-ingredients.rq`): the entry
    * (`entry`), its `medication`, the `class`, the `relation` the class row gives it, the version of the drug classes
    * table that holds the row (`origin`) and the code the row is on (`through`). It is answered over the current
-   * versions of the tables, and reads the pod. It writes nothing but, where it is the first read of the build of a pod
-   * with no database, the matches the pod is owed (`opened`), which can join the records it reads. Where a database
-   * holds the pod and an arrival is owed, a call made before the open's step starts (at the next timer turn) runs
-   * before it, over the pod as it was. A combination product is in no class: MED-RT classes none.
+   * versions of the tables and the medication entries the pod's store gives, and writes nothing. A combination product
+   * is in no class: MED-RT classes none.
    */
   medicationClasses(): Promise<TextRow[]>;
   /**
@@ -322,19 +320,15 @@ export interface Pod {
    * its `required` as LOINC writes it, the panel `via` whose row lists it, the version of the panel members table that
    * holds the row (`origin`) and the `entry` of the pod's result for it. A required member the pod has no result for is a
    * row with no `entry`. A member reached directly and through a nested panel is a row for each `via`, and a member with
-   * several results a row for each. It is answered over the current versions of the tables, and reads the pod. It
-   * writes nothing but, where it is the first read of the build of a pod with no database, the matches the pod is owed
-   * (`opened`), which can join the records it reads. Where a database holds the pod and an arrival is owed, a call made
-   * before the open's step starts (at the next timer turn) runs before it, over the pod as it was.
+   * several results a row for each. It is answered over the current versions of the tables and the lab result entries
+   * the pod's store gives, and writes nothing.
    */
   panelResults(panel: string): Promise<TextRow[]>;
   /**
-   * The reference table versions that joined each entry's records (`tables/joined-by.rq`): the `entry` and the version
-   * (`used`) that a counting machine Same cited while joining one of its records. The rule list and the records'
-   * versions are never among them, a Same that no longer counts names nothing, and an entry joined without a table has no
-   * row. It reads the pod. It writes nothing but, where it is the first read of the build of a pod with no database,
-   * the matches the pod is owed (`opened`), which are what it reports. Where a database holds the pod and an arrival is
-   * owed, a call made before the open's step starts (at the next timer turn) runs before it, over the pod as it was.
+   * The reference table versions that joined each entry's records, as the pod's store gives them (`tables/joined-by.rq`
+   * says the same in SPARQL): the `entry` and the version (`used`) that a counting machine Same cited while joining one
+   * of its records. The rule list and the records' versions are never among them, a Same that no longer counts names
+   * nothing, and an entry joined without a table has no row.
    */
   joinedBy(): Promise<TextRow[]>;
   /**
@@ -639,21 +633,10 @@ const AGREEMENT_QUERY = `${QUERIES}${AGREEMENT}.rq`;
 
 /** The medicines in a class are asked of the tables the app holds, beside the verdicts: a query beside the questions. */
 const CLASSES_QUERY = `${QUERIES}tables/medication-classes-through-precise-ingredients.rq`;
-/** The statements of the medication entries, which the classes query reads of the pod. */
-const MEDICATION_ENTRIES = `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
-CONSTRUCT { ?entry ?property ?value } WHERE { ?entry a cascade:PrescribedOrReportedMedication ; ?property ?value }`;
-const SELECTED_CODE = `${CASCADE}userSelectedCode`;
 const RXNORM_CODE = "https://ns.cascadeprotocol.org/cascade#rxNormCode";
 
 /** A person's results in a panel are asked of the tables the app holds the same way. */
 const PANEL_RESULTS_QUERY = `${QUERIES}tables/panel-results.rq`;
-/** The lab result entries `tables/panel-results.rq` reads of the pod: their test codes. */
-const LAB_ENTRIES = `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
-CONSTRUCT { ?entry cascade:testCode ?code ; cascade:leadMember ?lead }
-WHERE { ?entry cascade:testCode ?code ; cascade:leadMember ?lead }`;
-
-/** Which tables joined an entry is asked of the pod alone: its judgments name the versions, and it holds their descriptions. */
-const JOINED_BY_QUERY = `${QUERIES}tables/joined-by.rq`;
 
 const agreements = new WeakMap<Files, Promise<string>>();
 const tableQueries = new WeakMap<Files, Map<string, Promise<string>>>();
@@ -1617,22 +1600,27 @@ class OpenPod implements Pod {
    * ingredient the pod does not state.
    */
   async #medicationClasses(): Promise<TextRow[]> {
-    const { vocabulary, lens, newStore, tables } = this.#parts;
-    const [text, held, { codeSystems }] = await Promise.all([
-      tableQueryText(vocabulary, CLASSES_QUERY),
-      this.#core.dataset(lens),
-      tableTerms(vocabulary, newStore),
-    ]);
-    const entries = await held.construct(MEDICATION_ENTRIES);
-    const space = codeSystems.find(({ label }) => label === "RxNorm")?.uriSpace;
-    if (space === undefined)
-      throw new Error("the vocabulary registers no code system RxNorm");
+    const { vocabulary, newStore, tables } = this.#parts;
+    const history = this.#storeCall("medicationHistory")();
+    const text = await tableQueryText(vocabulary, CLASSES_QUERY);
+    const entries: Triple[] = [];
     const codes = new Set<string>();
-    for (const [, property, value] of entries)
-      if (property.value === SELECTED_CODE || property.value === RXNORM_CODE)
-        if (value.termType === "Literal")
-          codes.add(codeIri(space, value.value));
-        else if (value.value.startsWith(space)) codes.add(value.value);
+    for (const { entry, lifecycle, medication, code } of history) {
+      if (code === undefined || medication === undefined) continue;
+      const subject = iri(entry);
+      entries.push(
+        [
+          subject,
+          iri(`${RDF}type`),
+          iri(`${CASCADE}PrescribedOrReportedMedication`),
+        ],
+        [subject, iri(`${CASCADE}drugName`), literal(medication)],
+        [subject, iri(RXNORM_CODE), iri(code)],
+      );
+      if (lifecycle !== undefined)
+        entries.push([subject, iri(`${CASCADE}lifecycle`), iri(lifecycle)]);
+      codes.add(code);
+    }
     if (codes.size === 0) return [];
     const union = new Union(newStore());
     await union.add(entries, "urn:cascade:entries");
@@ -1656,12 +1644,18 @@ class OpenPod implements Pod {
    * every panel it finds on the way down; the rows kept are the panel's.
    */
   async #panelResults(panel: string): Promise<TextRow[]> {
-    const { vocabulary, lens, newStore, tables } = this.#parts;
-    const [text, held] = await Promise.all([
-      tableQueryText(vocabulary, PANEL_RESULTS_QUERY),
-      this.#core.dataset(lens),
-    ]);
-    const entries = await held.construct(LAB_ENTRIES);
+    const { vocabulary, newStore, tables } = this.#parts;
+    const labs = this.#storeCall("labResults")();
+    const text = await tableQueryText(vocabulary, PANEL_RESULTS_QUERY);
+    const entries: Triple[] = [];
+    for (const lab of labs) {
+      const code = lab["code"];
+      if (code === undefined) continue;
+      entries.push(
+        [iri(lab.entry), iri(`${CASCADE}testCode`), iri(code)],
+        [iri(lab.entry), iri(`${CASCADE}leadMember`), iri(lab.lead)],
+      );
+    }
     if (entries.length === 0) return [];
     const union = new Union(newStore());
     await union.add(entries, "urn:cascade:entries");
@@ -1682,14 +1676,20 @@ class OpenPod implements Pod {
   }
 
   async #joinedBy(): Promise<TextRow[]> {
-    const { vocabulary, lens } = this.#parts;
-    const [text, held] = await Promise.all([
-      tableQueryText(vocabulary, JOINED_BY_QUERY),
-      this.#core.dataset(lens),
-    ]);
-    return (await held.select(text)).rows.map((row) =>
-      Object.fromEntries([...row].map(([name, term]) => [name, term.value])),
-    );
+    return this.#storeCall("joinedBy")().map(({ entry, used }) => ({
+      entry,
+      used,
+    }));
+  }
+
+  /** A call of the pod's store: every pod keeps one (#1124), and one opened without refuses. */
+  #storeCall<K extends "labResults" | "medicationHistory" | "joinedBy">(
+    name: K,
+  ): NonNullable<StoreReads[K]> {
+    const call = this.store?.[name];
+    if (call === undefined)
+      throw new Refusal(`this pod keeps no store to answer ${name} from`);
+    return call.bind(this.store) as NonNullable<StoreReads[K]>;
   }
 
   async #ask(

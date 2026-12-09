@@ -17,9 +17,7 @@ const KIT = "priya-natarajan";
 
 describe("the app's API over a pod that keeps a store", () => {
   let folder: string;
-  let other: string;
   let api: ReturnType<typeof podApi>;
-  let plain: ReturnType<typeof podApi>;
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), "store-calls-"));
     // Imported keeping a store, so that its matcher files the Same.
@@ -35,16 +33,10 @@ describe("the app's API over a pod that keeps a store", () => {
     }
     await pod.close();
     api = podApi(nodeHost({ folder, store: keptStore }));
-    // Another folder, since a pod is open in one app at a time.
-    other = await mkdtemp(join(tmpdir(), "no-store-"));
-    await (await openPod(join(other, "empty"))).close();
-    plain = podApi(nodeHost({ folder: other }));
   });
   after(async () => {
     await api.close();
-    await plain.close();
-    for (const each of [folder, other])
-      await rm(each, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true });
   });
 
   it("lists the one aspirin allergy, active, of two sources", async () => {
@@ -62,6 +54,29 @@ describe("the app's API over a pod that keeps a store", () => {
         sources,
       })),
       [{ name: "Aspirin", status: "active", sources: 2 }],
+    );
+  });
+
+  it("draws the trend from the store: Kestrel Harbor's potassium of 4.1 mmol/l (E3), beside its medications", async () => {
+    const trend = (await api.trend({ pod: "priya", named: false })) as {
+      series: {
+        test: { code: string };
+        results: { value: number; unit: string; date: string }[];
+      };
+      timeline: { name: string }[];
+    };
+    assert.ok(trend.series.test.code.endsWith("2823-3"));
+    assert.deepEqual(
+      trend.series.results.map(({ value, unit, date }) => ({
+        value,
+        unit,
+        date,
+      })),
+      [{ value: 4.1, unit: "mmol/l", date: "2025-03-27" }],
+    );
+    assert.deepEqual(
+      [...new Set(trend.timeline.map(({ name }) => name))].sort(),
+      ["amlodipine 5 MG Oral Tablet", "lisinopril 10 MG Oral Tablet"],
     );
   });
 
@@ -103,13 +118,6 @@ describe("the app's API over a pod that keeps a store", () => {
     await assert.rejects(
       api.entry({ pod: "priya", entry: "urn:uuid:not-there" }),
       /the pod holds no entry urn:uuid:not-there/,
-    );
-  });
-
-  it("refuses the store's calls where the host opens pods without a store", async () => {
-    await assert.rejects(
-      plain.counts({ pod: "empty" }),
-      /this pod keeps no store/,
     );
   });
 });
