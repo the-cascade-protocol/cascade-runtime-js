@@ -1,7 +1,8 @@
 import { argv, stderr, stdout } from "node:process";
 import { openPod, ownerAbout } from "cascade-runtime";
+import { keptStore } from "cascade-runtime/store";
 
-const pod = await openPod("priya-pod");
+const pod = await openPod("priya-pod", { store: keptStore });
 
 for (const download of argv.slice(2)) {
   const seen = await pod.look(download);
@@ -15,7 +16,12 @@ for (const download of argv.slice(2)) {
   if (imported.activity !== undefined) await pod.match(imported.activity);
 }
 
-for (const row of await pod.ask("pod/My active medications")) {
-  stdout.write(`${JSON.stringify(row)}\n`);
-}
+const { entries } = await pod.store.entries({
+  kind: "medication",
+  status: "active",
+});
+for (const { id, name, sources } of entries)
+  stdout.write(
+    `${JSON.stringify({ entry: id, medication: name, sources: String(sources) })}\n`,
+  );
 await pod.close();
