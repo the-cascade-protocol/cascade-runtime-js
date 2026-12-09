@@ -122,7 +122,13 @@ describe("The API page · apiSection", () => {
   describe("given the package as it stands, `callNames()`", () => {
     it("holds the functions the index exports and the methods of `Pod`, and no class, property or helper", async () => {
       const names = await callNames(ROOT);
-      for (const name of ["openPod", "pullFiles", "look", "retitle", "agreement"])
+      for (const name of [
+        "openPod",
+        "pullFiles",
+        "look",
+        "retitle",
+        "agreement",
+      ])
         assert.ok(names.has(name), name);
       for (const name of ["Refusal", "titled", "text", "iri"])
         assert.ok(!names.has(name), name);
