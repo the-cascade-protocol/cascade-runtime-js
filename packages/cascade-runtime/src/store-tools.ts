@@ -55,12 +55,6 @@ export interface StoreReads {
     readonly label: string;
     readonly origin: string;
   }[];
-  /** Each code a current retired codes table retires, with its replacements and that version. */
-  retiredCodes?(codes: readonly string[]): readonly {
-    readonly code: string;
-    readonly replacedBy: readonly string[];
-    readonly origin: string;
-  }[];
 }
 
 const id = (what: string) =>
