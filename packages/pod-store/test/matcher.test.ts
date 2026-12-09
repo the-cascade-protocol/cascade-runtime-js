@@ -40,7 +40,9 @@ async function rule(query: string): Promise<MatcherRule> {
   return found ?? assert.fail(`no rule runs ${query}`);
 }
 
-/** A fixture's bound records and expected rows, as `record other`. */
+const MF = "http://www.w3.org/2001/sw/DataAccess/tests/test-manifest#";
+
+/** One test of a fixture's manifest, named by its query's result file: the records it binds and the rows it expects. */
 async function expected(
   fixture: string,
   result: string,
@@ -50,9 +52,16 @@ async function expected(
     await readText(vocabulary.files, `${folder}manifest.ttl`),
     "manifest.ttl",
   );
+  const entry = manifest.find(
+    ([, p, o]) => p.value === `${MF}result` && o.value.endsWith(`/${result}`),
+  )?.[0].value;
+  const action = manifest.find(
+    ([s, p]) => s.value === entry && p.value === `${MF}action`,
+  )?.[2].value;
   const bound = manifest
     .filter(
-      ([, p]) =>
+      ([s, p]) =>
+        s.value === action &&
         p.value === "https://ns.cascadeprotocol.org/test-manifest#boundRecord",
     )
     .map(([, , o]) => o.value);
@@ -64,9 +73,14 @@ async function expected(
   return { bound, rows: rows.sort() };
 }
 
-async function check(fixture: string, query: string): Promise<void> {
+async function check(
+  fixture: string,
+  query: string,
+  result = query.replace(".rq", ".tsv"),
+): Promise<void> {
   const store = await fixtureStore(fixture);
-  const { bound, rows } = await expected(fixture, query.replace(".rq", ".tsv"));
+  const { bound, rows } = await expected(fixture, result);
+  assert.ok(bound.length > 0, `${result} binds no record`);
   const matcher = new PodMatcher(store, vocabulary.layout, {
     version: RULE_LIST,
     rules: [],
@@ -99,6 +113,28 @@ test("lab results match on one code, one day and one value when either time is a
   check(
     "matcher-same-result-by-value-and-unit",
     "same-code-day-or-padded-time-value-and-unit-others-by-code-and-day.rq",
+  ));
+
+const NDC = "same-ndc-code-and-overlapping-exposure-periods.rq";
+
+test("medications sharing an NDC match when their exposure periods share a day (R5, M15, M16)", () =>
+  check("matcher-same-ndc-code", NDC, "same-ndc-code.tsv"));
+
+test("medications of one NDC match on overlapping exposure, an ongoing one running on (M15)", () =>
+  check("matcher-same-drug-and-overlapping-exposure-periods", NDC));
+
+test("a start given to the year is read as its last day, so exposure is never overstated (M15, M23)", () =>
+  check(
+    "matcher-same-drug-and-overlapping-exposure-periods",
+    NDC,
+    "partial-start-year.tsv",
+  ));
+
+test("an end given to the month is read as its first day (M15, M23)", () =>
+  check(
+    "matcher-same-drug-and-overlapping-exposure-periods",
+    NDC,
+    "partial-end-month.tsv",
   ));
 
 const SAME_CODE = `
