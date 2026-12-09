@@ -85,9 +85,9 @@ describe("The MCP page · mcpPage(), mcpSection", () => {
     });
 
     it("shows each tool's inputs, with the pod's name where it takes one, and which are required", () => {
-      const ask = readPage(rowOf(page, "ask")).said;
-      assert.match(ask, /pod/);
-      assert.match(ask, /required/);
+      const entries = readPage(rowOf(page, "list_entries")).said;
+      assert.match(entries, /pod/);
+      assert.match(entries, /required/);
       assert.ok(
         !/pod/.test(
           readPage(rowOf(page, "list_pods")).said.replace(/pods/g, ""),

@@ -138,8 +138,6 @@ async function elicit(
 export interface PodServerOptions {
   /** How long to wait for the person to answer a question before it counts as unanswered; five minutes if left out. */
   readonly waitMs?: number;
-  /** The store's read tools in place of `ask` (#1124); off if left out. */
-  readonly store?: boolean;
 }
 
 /**
@@ -150,7 +148,7 @@ export interface PodServerOptions {
  */
 export function podServer(
   reads: PodReads,
-  { waitMs = WAIT_MS, store = false }: PodServerOptions = {},
+  { waitMs = WAIT_MS }: PodServerOptions = {},
 ): McpServer {
   const server = new McpServer(
     {
@@ -175,7 +173,7 @@ export function podServer(
     };
   };
   const asking: RegisteredTool[] = [];
-  for (const tool of toolsFor({ canAsk: true, store })) {
+  for (const tool of toolsFor({ canAsk: true })) {
     const registered = server.registerTool(
       tool.name,
       {

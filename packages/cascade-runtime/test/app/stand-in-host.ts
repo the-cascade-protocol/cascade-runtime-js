@@ -44,7 +44,6 @@ export interface StandInOptions {
   tables?: unknown;
   /** The host's `tables()` throws this. */
   tablesFail?: Error;
-  compact?: PodHost["compact"];
   hospitals?: PodHost["hospitals"];
   world?: PodHost["world"];
   opensEncrypted?: boolean;
@@ -239,12 +238,6 @@ export function standIn(
         record("restore");
         for (const name of options.restores!) table[name] ??= {};
         return options.restores!;
-      },
-    }),
-    ...(options.compact !== undefined && {
-      compact: (...args: Parameters<NonNullable<PodHost["compact"]>>) => {
-        record("compact", [args[0], args[2]]);
-        return options.compact!(...args);
       },
     }),
     tables: async () => {

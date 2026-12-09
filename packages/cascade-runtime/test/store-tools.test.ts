@@ -32,15 +32,14 @@ const run = (name: string, input: object, store: StoreReads | null = STORE) =>
     },
   );
 
-test("off, the tools are those of TOOLS with ask; on, ask gives way to the store's", () => {
-  const names = (store: boolean) =>
-    toolsFor({ canAsk: false, store }).map(({ name }) => name);
+test("the tools are the store's, and ask is none of them", () => {
+  const names = toolsFor({ canAsk: false }).map(({ name }) => name);
   assert.deepEqual(
-    names(false),
+    names,
     TOOLS.map(({ name }) => name),
   );
-  assert.ok(!names(true).includes("ask"));
-  for (const { name } of STORE_TOOLS) assert.ok(names(true).includes(name));
+  assert.ok(!names.includes("ask"));
+  for (const { name } of STORE_TOOLS) assert.ok(names.includes(name));
 });
 
 test("get_record passes the record and whether history is asked for", async () => {

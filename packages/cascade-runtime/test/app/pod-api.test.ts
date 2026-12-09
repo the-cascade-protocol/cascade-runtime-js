@@ -3588,60 +3588,6 @@ SELECT ?act (COUNT(DISTINCT ?version) AS ?versions) (SAMPLE(?client) AS ?client)
       });
   }
 
-  /** The statin story's pod with its lab results repeated on other days, so that the compact read of it is two pages. */
-  const paged = once(async () => {
-    const at = await mkdtemp(join(tmpdir(), "pod-api-paged-"));
-    folders.push(at);
-    const { pull } = await pulled(north, STATIN);
-    const files = pullFiles(pull, "north");
-    const bundle = JSON.parse(
-      new TextDecoder().decode(files.get("north/bundle.json")),
-    );
-    const labs = bundle.entry.filter(
-      ({ resource }: Output) => resource.resourceType === "Observation",
-    );
-    for (let day = 0; day < 12; day += 1)
-      for (const lab of labs)
-        bundle.entry.push({
-          ...lab,
-          fullUrl: `${lab.fullUrl}-${day}`,
-          resource: {
-            ...lab.resource,
-            id: `${lab.resource.id}-${day}`,
-            effectiveDateTime: new Date(
-              Date.UTC(2020, 0, 1 + day),
-            ).toISOString(),
-          },
-        });
-    const pod = await openPod(join(at, "paged"));
-    const imported = await importClaimingEveryProfile(
-      pod,
-      new Map([
-        ...files,
-        ["north/bundle.json", new TextEncoder().encode(JSON.stringify(bundle))],
-      ]),
-    );
-    assert.equal(imported.refused, undefined);
-    await pod.close();
-    await settled(at);
-    return toolsOf(api(host(at) as Host));
-  });
-
-  /** The pages of the paged pod's compact read, each asked for with the `next` of the page before. */
-  const pagesOnce = once(async () => {
-    const run = await paged();
-    const pages: Output[] = [];
-    let input: Input | undefined = { pod: "paged", format: "compact" };
-    while (input !== undefined && pages.length < 10) {
-      const response = await run("ask", input);
-      assert.equal(response.status, 200);
-      const page: Output = await response.json();
-      pages.push(page);
-      input = page.next;
-    }
-    return pages;
-  });
-
   /**
    * The read tools run over the handler on pods the app holds: a page that carries no runtime of its own asks the server
    * for them. (The refusals, and the tools' list, are tested over a stub in `handler.test.ts`.)
@@ -3656,46 +3602,9 @@ SELECT ?act (COUNT(DISTINCT ?version) AS ?versions) (SAMPLE(?client) AS ?client)
       assert.equal(((await checked.json()) as { tables: string }).tables, "on");
     });
 
-    it("runs `ask` for a pod's compact read", async () => {
-      const { built: given, s } = local(
-        { [STATIN]: {} },
-        {
-          compact: async () => ({
-            format: "compact",
-            about: "",
-            sources: "",
-            views: [],
-          }),
-        },
-      );
-      const compact = await toolsOf(given)("ask", {
-        pod: STATIN,
-        format: "compact",
-      });
-      assert.equal(compact.status, 200);
-      assert.equal(
-        ((await compact.json()) as { format: string }).format,
-        "compact",
-      );
-      assert.equal(s.of("compact")[0]!.args[0], STATIN);
-    });
-
     it("responds 423 with `{ unopened, refused }`, as `/api/` does, for an encrypted pod that is not open", async () => {
-      const { built: given } = local(
-        { [SEALED]: { secret: SEALED_WORDS } },
-        {
-          compact: async () => ({
-            format: "compact",
-            about: "",
-            sources: "",
-            views: [],
-          }),
-        },
-      );
-      const locked = await toolsOf(given)("ask", {
-        pod: SEALED,
-        format: "compact",
-      });
+      const { built: given } = local({ [SEALED]: { secret: SEALED_WORDS } });
+      const locked = await toolsOf(given)("counts", { pod: SEALED });
       assert.equal(locked.status, 423);
       const body = (await locked.json()) as {
         unopened: string;
@@ -3703,26 +3612,6 @@ SELECT ?act (COUNT(DISTINCT ?version) AS ?versions) (SAMPLE(?client) AS ?client)
       };
       assert.equal(body.unopened, "secret needed");
       assert.equal(typeof body.refused, "string");
-    });
-
-    it("returns a larger pod's compact read in two pages or more, each page's `next` being the input of the one after", async () => {
-      const pages = await pagesOnce();
-      assert.ok(pages.length >= 2, "the pod is read in more than one page");
-      assert.equal(pages.at(-1)!.next, undefined);
-    });
-
-    it("returns every row of every view once across those pages", async () => {
-      const shown = new Map<string, number>();
-      const total = new Map<string, number>();
-      for (const { views } of await pagesOnce())
-        for (const view of views) {
-          shown.set(
-            view.question,
-            (shown.get(view.question) ?? 0) + view.shown,
-          );
-          total.set(view.question, view.total);
-        }
-      assert.deepEqual(shown, total);
     });
   });
 });

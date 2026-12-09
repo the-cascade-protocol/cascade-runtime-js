@@ -17,9 +17,7 @@ const KIT = "priya-natarajan";
 
 describe("the app's API over a pod that keeps a store", () => {
   let folder: string;
-  let other: string;
   let api: ReturnType<typeof podApi>;
-  let plain: ReturnType<typeof podApi>;
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), "store-calls-"));
     // Imported keeping a store, so that its matcher files the Same.
@@ -35,16 +33,10 @@ describe("the app's API over a pod that keeps a store", () => {
     }
     await pod.close();
     api = podApi(nodeHost({ folder, store: keptStore }));
-    // Another folder, since a pod is open in one app at a time.
-    other = await mkdtemp(join(tmpdir(), "no-store-"));
-    await (await openPod(join(other, "empty"))).close();
-    plain = podApi(nodeHost({ folder: other }));
   });
   after(async () => {
     await api.close();
-    await plain.close();
-    for (const each of [folder, other])
-      await rm(each, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true });
   });
 
   it("lists the one aspirin allergy, active, of two sources", async () => {
@@ -126,13 +118,6 @@ describe("the app's API over a pod that keeps a store", () => {
     await assert.rejects(
       api.entry({ pod: "priya", entry: "urn:uuid:not-there" }),
       /the pod holds no entry urn:uuid:not-there/,
-    );
-  });
-
-  it("refuses the store's calls where the host opens pods without a store", async () => {
-    await assert.rejects(
-      plain.counts({ pod: "empty" }),
-      /this pod keeps no store/,
     );
   });
 });

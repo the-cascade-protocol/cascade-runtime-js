@@ -11,7 +11,7 @@ import {
 } from "./changes.js";
 import { checkInput, type InputSchema } from "./check.js";
 import { type Row, textRow } from "./row-text.js";
-import type { StoreReads } from "./store-tools.js";
+import { STORE_DECLARED, type StoreReads } from "./store-tools.js";
 import type {
   Answer,
   ProposalCheck,
@@ -251,8 +251,6 @@ export interface PodReads {
     offset?: number;
     rows: readonly Row[];
   }>;
-  /** A page of the compact read of a pod; absent when the host does not make it (it is made where the pod is read). */
-  compact?(input: CompactInput & { pod: string }): Promise<CompactAnswer>;
   tool(input: {
     pod: string;
     tool: string;
@@ -618,115 +616,6 @@ export const TOOLS: readonly PodTool[] = (
           },
     ),
     {
-      name: "ask",
-      description: `A pod's records by the name of a question, as rows, each naming its entry and the records, documents and hospitals it came from: its allergies with their reactions and severity, conditions (active, or all with each ruled out or resolved one and when it ended), medications (active, or all with when each started and stopped) with each source's own status, lab results with their flags and reference ranges, observations (what anyone measured or noticed, with its value and unit), immunizations, procedures, the text a source wrote for a lab result, procedure or medication, genetic variants, the person it is about with each source's date of birth, gender and death, where an entry came from, which entries need review and why, or what each document held that its adapter does not carry (an empty answer means the pod keeps no such rows, because a document was imported before the count existed, its adapter has no list of what it carries, or the Bridge does not count that kind of document yet, not that everything came across; a field it names is still in the kept document at the address it gives). With format compact and no question, the whole pod in one read, a page of at most ${PAGE_CHARACTERS} characters at a time: ${COMPACT_QUESTIONS.join(", ")}, each view's rows tab-separated with its count, each entry by a short handle that can be cited as its entry, each source by a short name its legend explains. It leaves out ${Object.entries(
-        LEFT_OUT_OF_THE_COMPACT_READ,
-      )
-        .map(([question, reason]) => `${question} (${reason})`)
-        .join(
-          ", ",
-        )}, and when each record arrived; ${PROVENANCE_QUESTION} with entries gives an entry's records and documents, and entry/What it shows with entries every field of an entry, each with its source, and for a dose or a reference bound the part it sits on, which a reply can cite by the field's name. A record its maker withdrew stays in every list, and its row's withdrawn column says who withdrew it and when. A record the pod leaves out of every view (entered in error at its source, an allergy its source refutes, a record about no one known to be the person, or one a judgment sets aside) is in no question's answer.`,
-      inputSchema: {
-        type: "object",
-        properties: {
-          question: {
-            type: "string",
-            description:
-              "The question's name; with format compact, left out for every view at once.",
-            enum: QUESTIONS,
-          },
-          format: {
-            type: "string",
-            description:
-              "rows (the default): the question's rows as JSON; compact: its views' rows as tab-separated text, a page at a time.",
-            enum: ["rows", "compact"],
-          },
-          limit: {
-            type: "integer",
-            description: `For rows, at most this many; ${DEFAULT_ROWS} if left out. The answer says how many there are.`,
-            minimum: 1,
-            maximum: MAXIMUM_ROWS,
-          },
-          offset: {
-            type: "integer",
-            description:
-              "Where the answer starts: for rows, the row; for compact, the row over every view in order, as the last page's next gives it.",
-            minimum: 0,
-          },
-          entries: {
-            type: "array",
-            description:
-              "Only these entries' rows: each an entry's IRI or its handle.",
-            items: { type: "string" },
-          },
-        },
-        additionalProperties: false,
-      },
-      kind: "ReadingPodsOrTables",
-      ofPod: true,
-      run: async (reads, input) => {
-        const { pod, question, limit, offset, entries } = input as {
-          pod: string;
-          question?: string;
-          limit?: number;
-          offset?: number;
-          entries?: string[];
-        };
-        if (input.format === "compact") {
-          if (limit !== undefined)
-            throw new Refusal(
-              "limit is for rows; the compact read comes a page at a time, from offset",
-            );
-          if (reads.compact === undefined)
-            throw new Refusal(
-              "this host does not offer the compact read; ask a question for its rows",
-            );
-          return reads.compact({
-            pod,
-            questions: question === undefined ? COMPACT_QUESTIONS : [question],
-            ...(question === undefined
-              ? { leftOut: LEFT_OUT_OF_THE_COMPACT_READ }
-              : {}),
-            ...(offset === undefined ? {} : { offset }),
-            ...(entries === undefined ? {} : { entries }),
-            again: {
-              pod,
-              format: "compact",
-              ...(question === undefined ? {} : { question }),
-              ...(entries === undefined ? {} : { entries }),
-            },
-          });
-        }
-        if (question === undefined)
-          throw new Refusal(
-            "rows answer one question; the compact read (format compact) reads every view",
-          );
-        const page = { limit: limit ?? DEFAULT_ROWS, offset: offset ?? 0 };
-        if (entries === undefined)
-          return reads.ask({
-            pod,
-            question,
-            limit: page.limit,
-            ...(offset === undefined ? {} : { offset }),
-          });
-        const [all, provenance] = await Promise.all(
-          [question, PROVENANCE_QUESTION].map((asked) =>
-            reads.ask({ pod, question: asked }),
-          ),
-        );
-        const wanted = await entriesNamed(entries, provenance!.rows);
-        const rows = all!.rows.filter(
-          ({ entry }) => typeof entry === "string" && wanted.has(entry),
-        );
-        return {
-          question,
-          total: rows.length,
-          ...(page.offset === 0 ? {} : { offset: page.offset }),
-          rows: rows.slice(page.offset, page.offset + page.limit),
-        };
-      },
-    },
-    {
       name: "reference_table_checks",
       description:
         "What the pod's records and the reference tables say together, as rows naming their entries and the table row each cites: each variant report that differs from ClinVar's classification today, and each pair of active medications in two entries whose codes share an ingredient. Each check says whether a series it reads (ClinVar, product ingredients) is held and which versions; held false means nothing was checked. With held true, notChecked lists the entries it could not check and why (a variant ClinVar has no row for or whose gene it does not cover, a medication with no code or none an ingredients row maps); an entry in neither rows nor notChecked was checked and nothing found. Without the tables (cascade-mcp started without --check-tables) it says they are off and gives no rows.",
@@ -739,8 +628,14 @@ export const TOOLS: readonly PodTool[] = (
       ofPod: true,
       run: tableChecks,
     },
+    ...STORE_DECLARED,
   ] satisfies DeclaredTool[]
 ).map(checked);
+
+/** The tools of `TOOLS` on the store's calls (#1124). */
+export const STORE_TOOLS: readonly PodTool[] = TOOLS.filter(({ name }) =>
+  STORE_DECLARED.some((tool) => tool.name === name),
+);
 
 /** A tool as the conformance run lists it: its name, the IRI of its kind of act and the tier it declares. */
 export interface OfferedTool {
