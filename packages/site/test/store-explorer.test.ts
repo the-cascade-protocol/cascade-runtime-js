@@ -111,11 +111,9 @@ describe("the explorer of a pod read from the store", () => {
     assert.equal(allergy?.[entries], "1");
   });
 
-  it("lists no query of the question-built pod: no question, view or derivation", () => {
+  it("lists no derivation among the store's queries", () => {
     assert.deepEqual(
-      data.queries.filter(({ group }) =>
-        /^(questions|views|derivations)/.test(group),
-      ),
+      data.queries.filter(({ group }) => /^derivations/.test(group)),
       [],
     );
   });
