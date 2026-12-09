@@ -47,7 +47,6 @@ import { storeRows } from "./pod-tools.js";
 import { textRow } from "./row-text.js";
 import type { StoreReads } from "./store-tools.js";
 import { agreementOf, variantsAsked } from "./table-checks.js";
-import type { WhatClinVarSays } from "./tables/types.js";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import {
   answerKey,
