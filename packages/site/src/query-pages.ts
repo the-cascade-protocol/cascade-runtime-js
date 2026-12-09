@@ -188,7 +188,7 @@ const CLASS_OF = (token: string): string =>
           : "k";
 
 /** A query's text as markup, its comments, IRIs, strings, variables and keywords each in a span of their own. */
-export function highlighted(text: string): Html {
+function highlighted(text: string): Html {
   const parts: Content[] = [];
   let at = 0;
   for (const found of text.matchAll(SPARQL_TOKEN)) {
@@ -283,15 +283,13 @@ export interface CrateEntity {
 }
 
 /** One section of the build: its name and the paths of its queries, in the order the vocabulary lists them. */
-export interface PipelineSection {
+interface PipelineSection {
   readonly name: string;
   readonly steps: readonly string[];
 }
 
 /** The build's sections: the HowToSection entities the crate's root mentions, by position; none where the vocabulary has no crate. */
-export async function pipelineSections(
-  vocabulary: Files,
-): Promise<PipelineSection[]> {
+async function pipelineSections(vocabulary: Files): Promise<PipelineSection[]> {
   let text: string;
   try {
     text = await readText(vocabulary, CRATE);
@@ -498,7 +496,7 @@ ${by(id)
 }
 
 /** What the pages are made of. */
-export interface QueryPages {
+interface QueryPages {
   readonly vocabulary: Files;
   readonly chrome: Chrome;
 }

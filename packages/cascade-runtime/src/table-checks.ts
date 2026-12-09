@@ -11,7 +11,7 @@ const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
  * What the tables' `variantClassification` answers of one variant, as these checks read it (`WhatClinVarSays`, and
  * the starter's own type of it, satisfy it).
  */
-export type ClinVarSays =
+type ClinVarSays =
   | {
       readonly found: "rows";
       readonly version: string;
@@ -27,7 +27,7 @@ export type ClinVarSays =
     };
 
 /** A row of `Pod.agreement()`: how a report stands to the ClinVar row its variant finds, in a version. */
-export interface AgreementVerdict {
+interface AgreementVerdict {
   readonly report?: string;
   readonly row?: string;
   readonly origin?: string;
@@ -94,7 +94,7 @@ export interface ReportDifferingFromClinVar {
 }
 
 /** A medication of a pair, the code its row shows and the version of the ingredients table that mapped it. */
-export interface MedicationSharing {
+interface MedicationSharing {
   readonly entry: string;
   readonly code: string;
   readonly origin?: string;
@@ -215,7 +215,7 @@ function variantEntries(
  * Whether `verdicts` (`Pod.agreement()`'s rows) say the report `report` differs from the one row `says` (the
  * tables' `variantClassification` answer for its variant) found, in the version it was read from.
  */
-export function reportDiffers(
+function reportDiffers(
   report: string,
   says: ClinVarSays | undefined,
   verdicts: readonly AgreementVerdict[],

@@ -6,7 +6,7 @@ import {
 } from "../database.js";
 
 /** The bytes of a key `openDatabase` seals a database with. */
-export const DATABASE_KEY_BYTES = 32;
+const DATABASE_KEY_BYTES = 32;
 
 interface Binding {
   pragma(text: string, options?: { simple: boolean }): unknown;
@@ -42,7 +42,7 @@ function binding(): Constructor {
 }
 
 /** What `openDatabase` opens a database with. */
-export interface DatabaseOptions {
+interface DatabaseOptions {
   /** The 32 random bytes the file is sealed with. */
   readonly key?: Uint8Array;
   readonly functions?: readonly DatabaseFunction[];

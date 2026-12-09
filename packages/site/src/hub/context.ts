@@ -4,7 +4,7 @@ import type { BuiltFrom, Example, Ingredient, Start } from "../front-page.js";
 import type { SpecReport } from "../spec.js";
 
 /** The vocabulary the pages are built from, named by the IRI of its tree. */
-export interface VocabularyRead {
+interface VocabularyRead {
   readonly files: Files;
   /** The runtime and the vocabulary, at the commits the pages were built from. */
   readonly builtFrom: readonly Ingredient[];
@@ -34,7 +34,7 @@ export interface AdapterRead {
 }
 
 /** cascade-bridge-spec at the head of its default branch, or the sibling checkout as it stands: the Bridge's own vocabulary and shapes. */
-export interface BridgeSpecRead {
+interface BridgeSpecRead {
   readonly files: Files;
   readonly commit: string;
 }

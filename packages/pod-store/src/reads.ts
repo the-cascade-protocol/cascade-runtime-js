@@ -47,7 +47,7 @@ export interface Revision {
   readonly follows: readonly string[];
 }
 
-export interface JudgmentRef {
+interface JudgmentRef {
   readonly id: string;
   readonly verdict: string | null;
   readonly by: string | null;
@@ -302,7 +302,7 @@ const IS_PERSON = (agent: string): string =>
   `EXISTS (SELECT 1 FROM is_a WHERE subject = ${agent} AND class = 'prov:Person')`;
 
 /** One revision of a record: the version it carries, the documents it was read from, and whether it is current. */
-export interface RevisionRead {
+interface RevisionRead {
   readonly revision: string;
   readonly version: string | null;
   readonly documents: readonly string[];

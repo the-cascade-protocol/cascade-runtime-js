@@ -220,7 +220,7 @@ function notCarriedStatements(
 }
 
 /** What a document says of how it was reached. */
-export interface Reached {
+interface Reached {
   readonly retrieved?: string;
   readonly answered: boolean;
   /** Its transmitter's IRI, "" when it names none, undefined when no one IRI names its transmitter. */

@@ -343,7 +343,7 @@ function resultTime(
 }
 
 /** A narrative text as trimmed lines: runs of spaces, tabs and returns one space, each line trimmed, blank lines dropped. */
-export function trimmedLines(text: string): string {
+function trimmedLines(text: string): string {
   return text
     .replaceAll(/[ \t\r]+/g, " ")
     .replaceAll(/ ?\n[ \n]*/g, "\n")
@@ -486,7 +486,7 @@ const TABLE_ALIKE: Readonly<Record<string, NonNullable<Criterion["alike"]>>> = {
 };
 
 /** The comparisons answered here, by the query a rule's row names. A rule whose query is not here is not run. */
-export const CRITERIA: Readonly<Record<string, Criterion>> = {
+const CRITERIA: Readonly<Record<string, Criterion>> = {
   "matcher/same-self-asserted-base-url-and-authorization-endpoint-on-one-host.rq":
     {
       properties: [],

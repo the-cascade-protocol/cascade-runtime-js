@@ -11,7 +11,7 @@ import { long, short } from "./terms.js";
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
 /** A lab result entry: its lead's current version's test, code, value, unit, time and status. */
-export type LabResult = {
+type LabResult = {
   readonly entry: string;
   readonly lead: string;
   readonly test?: string;
@@ -23,7 +23,7 @@ export type LabResult = {
 };
 
 /** A medication entry: its lead's current version's name, code, status, lifecycle (L1) and dates. */
-export type MedicationHistory = {
+type MedicationHistory = {
   readonly entry: string;
   readonly lead: string;
   readonly medication?: string;
@@ -45,7 +45,7 @@ export type Variant = {
 };
 
 /** A variant interpretation entry: the variant entry it is about, its ACMG classification and date, and its lab. */
-export type VariantReport = {
+type VariantReport = {
   readonly report: string;
   readonly variant: string;
   readonly classification?: string;
@@ -55,20 +55,20 @@ export type VariantReport = {
 };
 
 /** A judgment the pod holds: its verdict and members, and whether an act took it back. */
-export interface JudgmentHeld {
+interface JudgmentHeld {
   readonly verdict?: string;
   readonly members: readonly string[];
   readonly retracted: boolean;
 }
 
 /** A record as a person is shown it: its label, and where its current revision came from. */
-export interface RecordFrom {
+interface RecordFrom {
   readonly label?: string;
   readonly from: readonly string[];
 }
 
 /** An entry and a reference table version a counting matcher Same cited while joining one of its records. */
-export interface JoinedBy {
+interface JoinedBy {
   readonly entry: string;
   readonly used: string;
 }
@@ -92,7 +92,7 @@ function present<T>(row: Record<string, unknown>): T {
 }
 
 /** A judgment of the pod, and whether each lens counts it. */
-export interface LensCount {
+interface LensCount {
   readonly judgment: string;
   readonly everyday: boolean;
   readonly export: boolean;

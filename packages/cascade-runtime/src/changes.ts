@@ -5,14 +5,14 @@ import { acceptOptions } from "./options.js";
 import { type Row, text } from "./row-text.js";
 
 /** Fewer results than this on either side of a medication's day is never a change. */
-export const MINIMUM_RESULTS = 3;
+const MINIMUM_RESULTS = 3;
 /** The least score at which a pair with enough results is a change. */
-export const MINIMUM_SCORE = 1;
+const MINIMUM_SCORE = 1;
 /** How many lab changes `findChanges` gives unless asked for more. */
-export const DEFAULT_LIMIT = 5;
+const DEFAULT_LIMIT = 5;
 
 /** What the results on one side of a medication's day came to; the first and last are days. */
-export interface LabChangeSide {
+interface LabChangeSide {
   count: number;
   mean: number;
   min: number;
@@ -65,7 +65,7 @@ function acceptChangeOptions(call: string, options: ChangeOptions): void {
   });
 }
 
-export interface ChangeOptions {
+interface ChangeOptions {
   /** One medication, by RxNorm code (bare or IRI) or name. */
   medication?: string;
   /** One test, by LOINC code (bare or IRI). */
@@ -481,10 +481,7 @@ export function labSeriesIn(labs: readonly Row[], test: string): LabSeries {
   };
 }
 
-export async function labSeries(
-  pod: ChangesPod,
-  test: string,
-): Promise<LabSeries> {
+async function labSeries(pod: ChangesPod, test: string): Promise<LabSeries> {
   return labSeriesIn(labsOf(pod), test);
 }
 

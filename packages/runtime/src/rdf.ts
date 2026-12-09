@@ -122,34 +122,10 @@ export function ntriples(
  * a triple written before (the same object, as a kept build hands back what did not change) is not written again; and
  * the lines last written, sorted, so the next writing sorts only the lines it adds and merges them in.
  */
-export class KeptLines {
+class KeptLines {
   readonly memo = new WeakMap<Triple, string>();
   sorted: readonly string[] | undefined;
   held: ReadonlySet<string> | undefined;
-}
-
-/** The `KeptLines` of each built file by its path, which hold only the paths a rebuild still builds. */
-export class KeptFiles {
-  readonly #of = new Map<string, KeptLines>();
-
-  get size(): number {
-    return this.#of.size;
-  }
-
-  of(path: string): KeptLines {
-    let found = this.#of.get(path);
-    if (found === undefined) {
-      found = new KeptLines();
-      this.#of.set(path, found);
-    }
-    return found;
-  }
-
-  /** Forgets the lines of each path not in `paths`: a file a rebuild no longer builds. */
-  keepOnly(paths: ReadonlySet<string>): void {
-    for (const path of [...this.#of.keys()])
-      if (!paths.has(path)) this.#of.delete(path);
-  }
 }
 
 /** The two sorted runs as one, in the order `sort()` gives. */

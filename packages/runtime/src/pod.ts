@@ -61,7 +61,7 @@ export interface Act {
  * arrived from another writer, what the act's file holds beside the act's description: the runtime that performed it
  * and its snapshot (N7, N14).
  */
-export type FinishAct = (
+type FinishAct = (
   act: Act,
   fresh: readonly (readonly [string, Uint8Array])[],
   arrived: ReadonlySet<string>,

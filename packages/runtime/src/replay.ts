@@ -57,7 +57,7 @@ export interface Proposal {
 export type Proposer = (proposal: Proposal) => Promise<Performed>;
 
 /** Performs a story's step by turning it into its inputs and calling the pod's step of its kind. */
-export type Perform = (
+type Perform = (
   pod: CorePod,
   step: Step,
   story: StorySide,
@@ -74,7 +74,7 @@ function inStory(folder: string, path: string): string {
  * Whether the story saves converted output in `converted`, an import step's own folder under `bridge/`. A step whose
  * folder holds any reads it; a step whose folder holds none has its download converted.
  */
-export async function savesConvertedOutput(
+async function savesConvertedOutput(
   source: Pick<Files, "list">,
   converted: string,
 ): Promise<boolean> {

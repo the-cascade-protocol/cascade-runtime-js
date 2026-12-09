@@ -5,7 +5,7 @@ import type { Input as In, Operation } from "./inputs.js";
 import type { Output } from "./pod-api.js";
 
 /** What a client sends each request with: `fetch` in place of the global one, and headers beside its own. */
-export interface RemoteOptions {
+interface RemoteOptions {
   readonly fetch?: (
     input: RequestInfo | URL,
     init?: RequestInit,

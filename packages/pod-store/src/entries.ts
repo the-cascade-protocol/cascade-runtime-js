@@ -24,7 +24,7 @@ export interface Lens {
   readonly members: "entry_member" | "export_member";
 }
 
-export const EVERYDAY: Lens = {
+const EVERYDAY: Lens = {
   judgments: "counting_judgment",
   members: "entry_member",
 };

@@ -6,7 +6,7 @@ import { stemOf } from "./saved-output-adapter.js";
 import type { Step } from "./story.js";
 
 /** A document an import step of a kit's story hands to an adapter. */
-export interface KitDocument {
+interface KitDocument {
   /** The name of the folder under the step's converted folder that holds its output. */
   readonly stem: string;
   /** Its path in the vocabulary, which the findings name it by in a report. */
@@ -20,7 +20,7 @@ export interface KitDocument {
 }
 
 /** One import step of a kit's story and the documents its importer found, or why it found none. */
-export interface KitImport {
+interface KitImport {
   readonly step: Step;
   /** Where the kit saves the step's output, in the vocabulary. */
   readonly converted: string;

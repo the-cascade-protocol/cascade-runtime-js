@@ -20,7 +20,7 @@ interface Row {
 }
 
 /** An adapter's table, as its file writes it, and the file. */
-export interface AdapterTable {
+interface AdapterTable {
   readonly file: string;
   readonly kind: string;
   /** Where a record of the kind stands in a source: one place, or several. */

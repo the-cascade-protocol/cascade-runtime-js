@@ -33,7 +33,7 @@ const RESULTS_FILE = "conformance/results.json";
 
 const API_FOLDER = "api/";
 export const API_PAGE = `${API_FOLDER}index.html`;
-export const PACKAGE_PAGE = `${API_FOLDER}package.html`;
+const PACKAGE_PAGE = `${API_FOLDER}package.html`;
 
 const SUMMARY =
   "A pod holds one person's health records as files, and an app reads and writes it through `cascade-runtime`, the reference runtime. These pages are built from the repositories on every merge: how to build an app, the example pods, and what the vocabulary and the runtime promise.";
@@ -95,7 +95,7 @@ export interface Listed {
 
 /** What the search box looks through, and the script that ranks it; both stand at the hub's root. */
 export const SEARCH_FILE = "search.json";
-export const SEARCH_SCRIPT_FILE = "search.js";
+const SEARCH_SCRIPT_FILE = "search.js";
 
 /** One place the search box can go: a page, or an anchor of a page that is a term or a rule. */
 export interface SearchRow {
@@ -122,15 +122,14 @@ const CALLED = /([A-Za-z_$][\w$]*)\(/g;
 const BARE = /^(?:await )?(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)$/;
 
 /** The id the API page gives the place its first inline code span names the call `name`. */
-export const callAnchor = (name: string): string =>
-  `${CALL_ANCHOR_PREFIX}${name}`;
+const callAnchor = (name: string): string => `${CALL_ANCHOR_PREFIX}${name}`;
 
 /**
  * The calls an inline code span names: each of `calls` that it writes with a parenthesis after it, wherever in the span
  * (`pod.import(pullFiles(pull, name))` names both), or that is the whole span, with or without a `pod.` before it
  * (`ask`, `pod.look`). A property or a name inside a longer span, such as `pod.titled`, is not a call.
  */
-export function callsNamed(
+function callsNamed(
   code: string,
   calls: ReadonlySet<string>,
 ): readonly string[] {

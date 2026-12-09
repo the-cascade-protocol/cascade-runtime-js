@@ -54,7 +54,7 @@ export const KIT_CHECKS = {
 } as const;
 
 /** What the kit's checks read: one replay of its story, and the pod at its last step under `everyday`. */
-export interface KitRun {
+interface KitRun {
   readonly vocabulary: Files;
   /** What the replay converted for each import step, saved where the kit's step names. */
   readonly converted: Files;
@@ -115,7 +115,7 @@ function activityKinds(terms: readonly Triple[]): Set<string> {
 }
 
 /** The part of check 2 that no shape states: a subject of prov:used must be a prov:Activity, or of a subclass the terms declare. */
-export function usedByNoActivity(
+function usedByNoActivity(
   terms: readonly Triple[],
   triples: readonly Triple[],
 ): string[] {
@@ -135,7 +135,7 @@ export function usedByNoActivity(
 }
 
 /** Check 2: every RDF file, read together with the vocabulary's terms, and prov:used only on a prov:Activity or a subclass the vocabulary declares. */
-export async function shapeFaults(
+async function shapeFaults(
   run: KitRun,
   pod: ReadonlyMap<string, Triple[]>,
 ): Promise<string[]> {
@@ -768,7 +768,7 @@ async function everyInput(vocabulary: Files, kit: string): Promise<string> {
  * The last sentence of check 4: a pod that holds an archive holds the file O4 names for reading archives, with O4's bytes.
  * Read from the host's files, not from `ArchivedFiles` over them, whose listing has no archive in it.
  */
-export async function requirementFaults(
+async function requirementFaults(
   pod: Files,
   layout: Layout,
 ): Promise<string[]> {

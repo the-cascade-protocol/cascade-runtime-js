@@ -158,7 +158,7 @@ export type KeepStore = (
 ) => Promise<KeptStore & { readonly reads: StoreCalls }>;
 
 /** What a store made from the pod's files takes in beside them: the tables' rows the pod's codes find. */
-export interface StoreMaking {
+interface StoreMaking {
   tables?(): Promise<StoreTables>;
 }
 
@@ -463,7 +463,7 @@ export interface Parts {
 }
 
 /** An export or a download as the importers are given it: the files it is in, and its name there. */
-export interface Export {
+interface Export {
   readonly files: Pick<Files, "read" | "list">;
   readonly name: string;
 }

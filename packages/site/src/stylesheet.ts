@@ -9,7 +9,7 @@ const CHROME = readFileSync(
 );
 
 /** The website's tokens, strip, header and footer, the tokens declared on `scope` where the file declares them on `:root`. */
-export const websiteChrome = (scope: string): string =>
+const websiteChrome = (scope: string): string =>
   CHROME.replaceAll(/:root(?=\s*\{)/g, scope);
 
 /**

@@ -5,7 +5,7 @@ import type { Rows } from "./store.js";
 import type { ShapeResult, Shapes } from "./shapes.js";
 
 /** What answers a query over the pod's files. */
-export interface Selects {
+interface Selects {
   select(query: string): Promise<Rows>;
 }
 
@@ -21,7 +21,7 @@ const SEEN = new Set(
 );
 
 /** Whether the verdict says something of its members' versions. */
-export function sawVersions(verdict: string): boolean {
+function sawVersions(verdict: string): boolean {
   return SEEN.has(verdict);
 }
 

@@ -2,7 +2,7 @@
  * What a span name took: `calls`, `ms` the sum of every call's own time (calls that overlap each count in full, so it can
  * pass the time that went by), and `wallMs` the time at least one call of the name was in progress, which cannot.
  */
-export interface Spent {
+interface Spent {
   calls: number;
   ms: number;
   wallMs: number;
@@ -204,17 +204,6 @@ export function probed(): boolean {
 /** Counts `by` of the name while probing. */
 export function counted(name: string, by = 1): void {
   active?.add(name, by);
-}
-
-/** A count under the name of the query's first 70 characters past its prefixes, to tell the callers of one method apart. */
-export function countedQuery(name: string, query: string): void {
-  if (active === undefined) return;
-  const head = query
-    .replace(/PREFIX\s+\S*\s*<[^>]*>/gi, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 70);
-  active.add(`${name}.query: ${head}`, 1);
 }
 
 /** One pass over `quads` of a graph held in memory, from a scan of all of it or a read of the part it is asked for. */

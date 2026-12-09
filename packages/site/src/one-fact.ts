@@ -19,7 +19,7 @@ export interface Shown {
 }
 
 /** Priya Natarajan's aspirin allergy in three sources and as the one record they become. */
-export interface OneFact {
+interface OneFact {
   readonly sources: readonly Shown[];
   readonly record: Shown;
 }

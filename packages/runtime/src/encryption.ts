@@ -29,7 +29,7 @@ const HEADER_MAX_BYTES = 65536;
 const MAX_WRAPS = 16;
 const MAX_PASSPHRASE_WRAPS = 6;
 /** The most Argon2 work, the sum of `t` times `m` over a header's passphrase wraps, that a header may ask for: eight times a new pod's wrap, or two wraps of the largest cost. */
-export const MAX_ARGON2_COST = 8 * 3 * 65536;
+const MAX_ARGON2_COST = 8 * 3 * 65536;
 const SEAL_MAX_BYTES = 256 * 1024 * 1024;
 /** How many files `writeMany` seals at once. */
 const SEALING_AT_ONCE = 16;
@@ -92,7 +92,7 @@ interface KeyWrap {
  * `1.3` refuses it by version. `1.4` still skips a wrap kind it does not know, as `1.3` does, so the next new kind is a
  * new version.
  */
-export type HeaderVersion = "1.0" | "1.1" | "1.2" | "1.3" | "1.4";
+type HeaderVersion = "1.0" | "1.1" | "1.2" | "1.3" | "1.4";
 
 /** A header that validated: its version, and its passphrase wraps and its key wraps, each in order. */
 export interface Header {
@@ -666,7 +666,7 @@ export async function newHeader(
  * depend on the earlier header's alone, so two openings that upgrade one pod write the same header. A `1.3` or `1.4`
  * header is returned as it is.
  */
-export function upgradedHeader(earlier: Uint8Array): Uint8Array {
+function upgradedHeader(earlier: Uint8Array): Uint8Array {
   const { version } = readHeader(earlier);
   if (keyedLayout(version)) return copied(earlier);
   const value = JSON.parse(new TextDecoder().decode(earlier)) as Members;
@@ -752,14 +752,6 @@ async function keyedName(
   return `${SEALED}/${mac.slice(0, 2)}/${mac.slice(2)}`;
 }
 
-/**
- * The name a sealed pod keeps a file beside it under that is written in place again and again, as its database is: its
- * path's keyed name with no tag, the same at every write, which says nothing of what the file holds.
- */
-export function keptBesideName(key: PodKey, path: string): Promise<string> {
-  return keyedName(key.names, path, new Uint8Array(0));
-}
-
 const tagOf = (sealed: Uint8Array): Uint8Array =>
   sealed.subarray(sealed.length - TAG);
 
@@ -811,7 +803,7 @@ function indexOf(
 }
 
 /** What opening a pod's sealed index takes besides the pod: how it waits on an upgrade's claim, and what the pod layout uses. */
-export interface SealedIndexOptions {
+interface SealedIndexOptions {
   /** How long a claim holds once it was last renewed, in milliseconds; 30 seconds unless given. */
   readonly claimHolds?: number;
   /** How often a claim is renewed while its upgrade runs, and looked at by an opening waiting on it; 5 seconds and 100 milliseconds unless given. */

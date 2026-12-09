@@ -3,7 +3,7 @@
  * (runtime/rules.md, N8). Every call is asynchronous.
  */
 
-export type AdapterErrorKind = "document" | "facts" | "adapter" | "fault";
+type AdapterErrorKind = "document" | "facts" | "adapter" | "fault";
 
 /**
  * What a failing call throws: `document` where the adapter does not read the document, `facts` where what was said of

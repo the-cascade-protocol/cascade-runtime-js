@@ -31,7 +31,7 @@ export interface Repeating {
 }
 
 /** That a subject has a row in a table because a row of another names it by a property. */
-export interface NamedBy {
+interface NamedBy {
   readonly property: string;
   readonly table: string;
 }

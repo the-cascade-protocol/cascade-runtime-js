@@ -2,7 +2,7 @@ import type { Database } from "@cascade-runtime/runtime";
 import { medicationStatus } from "./medication-status.js";
 
 /** A class of the vocabulary's cascade:MedicationLifecycle, as the store writes it. */
-export type Lifecycle = `cascade:Medication${string}`;
+type Lifecycle = `cascade:Medication${string}`;
 
 /** The concept of cascade:MedicationLifecycle rule L1 gives a status (src/medication-status.ts classes it). */
 export function lifecycle(status: string | undefined): Lifecycle {
@@ -70,7 +70,7 @@ function supplyDays(value: number, unit: string): number | undefined {
 }
 
 /** A medication record's exposure: its first and last day, or ongoing with no last day. */
-export interface Exposure {
+interface Exposure {
   readonly start: string;
   readonly end: string | undefined;
   readonly ongoing: boolean;

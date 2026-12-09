@@ -12,14 +12,14 @@ const RELATIONS = [
 ];
 
 /** A class row, before `facts` names its codes. */
-export interface ClassOf {
+interface ClassOf {
   readonly relation: string;
   readonly class: string;
   readonly through?: string;
 }
 
 /** A relation a code has no class for though a different form of its ingredient has one. */
-export interface WithheldOf {
+interface WithheldOf {
   readonly relation: string;
   readonly ingredient: string;
 }

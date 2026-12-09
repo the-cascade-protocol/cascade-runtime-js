@@ -61,12 +61,12 @@ import { STORE_READS } from "../store-tools.js";
 export { maps };
 
 /** Why a host that opens no encrypted pod refuses the pod `name`, in one line. */
-export function notOpenedHere(name: string): string {
+function notOpenedHere(name: string): string {
   return `${name} is encrypted: open it in the app (\`npm start\`) with its six words; this command does not open encrypted pods`;
 }
 
 /** What the app asks a hospital it signs in at to let it read. */
-export const SCOPES = ["launch/patient", "patient/*.read", "patient/*.rs"];
+const SCOPES = ["launch/patient", "patient/*.read", "patient/*.rs"];
 
 /** How long a `connection` call with `wait` holds before it answers the connection as it is. */
 export const WAIT_MS = 25_000;
@@ -115,7 +115,7 @@ function savedLoginChanged(
 export const IDLE_LOCK_MS = 15 * 60 * 1000;
 
 /** How often a quiet instance looks at the clock; a request looks at it too, so the pod is closed no later than its next one. */
-export const IDLE_CHECK_MS = 30 * 1000;
+const IDLE_CHECK_MS = 30 * 1000;
 
 const pairs = <K, V>(map: ReadonlyMap<K, V> | undefined) =>
   map === undefined ? undefined : [...map];
@@ -219,7 +219,7 @@ export const INPUTS: Readonly<
 };
 
 /** The operations a client may call, which is every member of `podApi(host)` but `close`. */
-export const OPERATIONS = Object.keys(INPUTS) as Operation[];
+const OPERATIONS = Object.keys(INPUTS) as Operation[];
 
 /** Why the operation `name` refuses `input`, an input that is no object or holds a field of the wrong type; else nothing. */
 export function inputRefusal(

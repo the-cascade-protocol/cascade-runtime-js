@@ -15,7 +15,7 @@ function shellWord(word: string): string {
 }
 
 /** The address of `create-cascade-app` in the starter kit's release of the commit. */
-export function starterAddress(commit: string): string {
+function starterAddress(commit: string): string {
   return `${STARTER_REPOSITORY}/releases/download/build-${commit}/${COMMAND}-0.0.0-commit-${commit}.tgz`;
 }
 

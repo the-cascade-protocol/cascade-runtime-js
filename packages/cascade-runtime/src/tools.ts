@@ -10,7 +10,7 @@ export interface ModelContext {
   registerTool(tool: Tool, options: { signal: AbortSignal }): unknown;
 }
 
-export interface ToolRegistry {
+interface ToolRegistry {
   /**
    * Lists the tool until `options.signal` aborts, and gives it to the model context the registry was made with.
    *

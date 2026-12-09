@@ -85,7 +85,7 @@ const ESCAPED: Readonly<Record<string, string>> = {
 const ENDS = new Set([" ", "\t", "\r", "\n"]);
 
 /** The triples of N-Triples as Oxigraph writes them: a triple a line, every IRI absolute. */
-export function nTriples(text: string): Triple[] {
+function nTriples(text: string): Triple[] {
   const triples: Triple[] = [];
   let at = 0;
   /** The next backslash at or after `at`, looked for again only once passed: a text with none is scanned once. */
@@ -264,7 +264,7 @@ function schemeAt(bytes: Uint8Array, at: number): boolean {
  * the document; it has no brace and no long string, and its last statement is ended, so nothing of it runs on past its
  * block. What only might be one of these makes the file read alone, as any file may be.
  */
-export function readsInABlock(turtle: Uint8Array): boolean {
+function readsInABlock(turtle: Uint8Array): boolean {
   if (turtle[0] === 0xef) return false;
   let previous: number = Byte.Newline;
   let last: number = Byte.Dot;
