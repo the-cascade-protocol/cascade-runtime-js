@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readText } from "@cascade-runtime/runtime";
-import { workOutExport } from "../src/index.js";
+import { Facts, workOutExport } from "../src/index.js";
 import { fixtureStore } from "./derived.js";
 import { vocabulary } from "./fixtures.js";
 
@@ -44,5 +44,20 @@ test("under export the matcher's same code and period counts", async () => {
     await expected(
       "conditions-whose-dates-cannot-tell/export-counts-the-period-rule.tsv",
     ),
+  );
+});
+
+test("the export lens call marks the judgments the export lens counts", async () => {
+  const store = await fixtureStore("which-judgments-count");
+  const rows = new Facts(store.db).exportLens();
+  // The everyday column is the store's own counting, which the fixture's recheck (M7) would narrow; it is not read here.
+  const under = (lens: "export"): string[] =>
+    rows
+      .filter((row) => row[lens])
+      .map(({ judgment }) => judgment.replace("urn:x:", ""))
+      .sort();
+  assert.deepEqual(
+    under("export"),
+    await expected("which-judgments-count/export-counts.tsv"),
   );
 });

@@ -1,4 +1,5 @@
 import { codeIri, type Database } from "@cascade-runtime/runtime";
+import { workOutExport } from "./export.js";
 import { lifecycle as lifecycleOf } from "./medications.js";
 import { long } from "./terms.js";
 
@@ -56,6 +57,13 @@ function present<T>(row: Record<string, unknown>): T {
       .filter(([, value]) => value !== null && value !== undefined)
       .map(([key, value]) => [key, String(value)]),
   ) as T;
+}
+
+/** A judgment of the pod, and whether each lens counts it. */
+export interface LensCount {
+  readonly judgment: string;
+  readonly everyday: boolean;
+  readonly export: boolean;
 }
 
 export class Facts {
@@ -193,5 +201,26 @@ export class Facts {
       entry: long(String(row["entry"])),
       used: long(String(row["used"])),
     }));
+  }
+
+  /**
+   * Every judgment of the pod and whether each lens counts it: the everyday lens, kept up at each write, and the export
+   * lens (the vocabulary's queries/lenses/export.rq), worked out over the whole store first.
+   */
+  exportLens(): LensCount[] {
+    workOutExport(this.db);
+    return this.db
+      .prepare(
+        `SELECT judgment.iri,
+                EXISTS (SELECT 1 FROM counting_judgment c WHERE c.iri = judgment.iri) AS everyday,
+                EXISTS (SELECT 1 FROM export_judgment e WHERE e.iri = judgment.iri) AS export
+         FROM judgment ORDER BY judgment.iri`,
+      )
+      .all()
+      .map((row) => ({
+        judgment: long(String(row["iri"])),
+        everyday: Number(row["everyday"]) === 1,
+        export: Number(row["export"]) === 1,
+      }));
   }
 }
