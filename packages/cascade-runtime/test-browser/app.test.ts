@@ -76,7 +76,7 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
     );
     server = await serving(await published());
     browser = await chromium.launch();
-    page = await browser.newPage();
+    page = await (await browser.newContext()).newPage();
     const { port } = server.address() as AddressInfo;
     await page.goto(`http://127.0.0.1:${port}/`);
   });
