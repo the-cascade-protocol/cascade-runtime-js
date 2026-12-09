@@ -9,7 +9,7 @@ the runtime calls it yet.
   date; `node packages/pod-store/dist/test/write-diagram.js` writes it again.
 - **`src/layout.ts`** reads that file. A table or a column that does not say what it holds is refused.
 - **`src/writes.ts`** is `PodWrites`: a person's judgment, its withdrawal and a note, each checked with point queries,
-  filed where the pod layout files it, loaded at once, and returned with the records whose derived state changes.
+  filed where the pod layout files it, loaded at once, and the current revision and entry of each record it touches worked out again.
 - **`src/index.ts`** is `PodStore`. `load` puts one file's statements in: each in the column that holds it, or in
   `other` when none does. `statements` gives every file's statements back.
 

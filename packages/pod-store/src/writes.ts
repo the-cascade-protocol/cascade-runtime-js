@@ -8,6 +8,8 @@ import {
   type Term,
   type Triple,
 } from "@cascade-runtime/runtime";
+import { CurrentRevisions } from "./current.js";
+import { Entries } from "./entries.js";
 import type { PodStore } from "./index.js";
 import { long, short } from "./terms.js";
 
@@ -36,7 +38,7 @@ export interface Written {
   readonly path: string;
   readonly bytes: Uint8Array;
   readonly triples: readonly Triple[];
-  /** Records, by IRI, whose current version, entry or left-out state is worked out again. */
+  /** Records, by IRI, whose current revision and entry the write worked out again. */
   readonly touched: readonly string[];
 }
 
@@ -61,7 +63,7 @@ const text = (value: string, datatype?: string): Term => ({
 /**
  * The write calls: a person's judgment, its withdrawal and a note. Each is checked with point queries against the
  * store, written as one file of the pod (the folder is the record), loaded into the store at once, and returns the
- * records whose derived state the caller works out again. The caller puts `bytes` at `path` in the pod.
+ * records whose current revision and entry it worked out again. The caller puts `bytes` at `path` in the pod.
  */
 export class PodWrites {
   readonly #known;
@@ -70,6 +72,8 @@ export class PodWrites {
   readonly #withdrawn;
   readonly #membersOf;
   readonly #isNote;
+  readonly #current;
+  readonly #entries;
   #blank = 0;
 
   constructor(
@@ -78,6 +82,8 @@ export class PodWrites {
     readonly ids: IdsAndTime = clock,
   ) {
     const { db } = store;
+    this.#current = new CurrentRevisions(db);
+    this.#entries = new Entries(db);
     this.#known = db.prepare(
       `WITH asked(i) AS (SELECT ?) SELECT 1 FROM is_a WHERE subject = (SELECT i FROM asked) UNION ALL SELECT 1 FROM record WHERE iri = (SELECT i FROM asked)
        UNION ALL SELECT 1 FROM revision WHERE iri = (SELECT i FROM asked) UNION ALL SELECT 1 FROM version WHERE iri = (SELECT i FROM asked)
@@ -277,6 +283,9 @@ export class PodWrites {
   ): Written {
     const path = this.layout.place(kind, stating).path(iri);
     this.store.load(path, triples);
+    const records = [...touched].map(short);
+    this.#current.workOut(records);
+    this.#entries.workOut(records);
     return {
       iri,
       path,

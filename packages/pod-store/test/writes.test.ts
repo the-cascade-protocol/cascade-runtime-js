@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newPodStore } from "../src/node.js";
 import { PodWrites, WriteRefused } from "../src/writes.js";
+import { workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
 
 const { layout } = vocabulary;
@@ -13,7 +14,7 @@ const ids = (...queue: string[]) => ({
 });
 const ana = { agent: "urn:x:ana", role: "PatientRole" };
 
-/** Two allergy records of one person, each with a revision and a version. */
+/** Two allergy records of one person, each with a revision observed once and a version. */
 async function pod(...queue: string[]) {
   const store = newPodStore();
   store.load(
@@ -21,8 +22,8 @@ async function pod(...queue: string[]) {
     await parsed(
       `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix prov: <http://www.w3.org/ns/prov#> . @prefix : <urn:x:> .
       :ana a prov:Person .
-      :a a cascade:AllergyOrIntolerance . :aV prov:specializationOf :a . :aR a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV .
-      :b a cascade:AllergyOrIntolerance . :bV prov:specializationOf :b . :bR a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV .`,
+      :a a cascade:AllergyOrIntolerance . :aV prov:specializationOf :a . :aR a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV ; cascade:observedAsOf "2026-01-02T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+      :b a cascade:AllergyOrIntolerance . :bV prov:specializationOf :b . :bR a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV ; cascade:observedAsOf "2026-01-02T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .`,
       "records.ttl",
     ),
   );
@@ -174,4 +175,42 @@ test("a withdrawn judgment is not changed", async () => {
       }),
     WriteRefused,
   );
+});
+
+const entryOf = (
+  store: {
+    db: {
+      prepare: (sql: string) => {
+        get: (...a: string[]) => Record<string, unknown> | undefined;
+      };
+    };
+  },
+  record: string,
+) =>
+  store.db
+    .prepare("SELECT entry FROM entry_member WHERE record = ?")
+    .get(record)?.["entry"];
+
+test("a person's Same puts its records in one entry at once, and its withdrawal takes them apart again", async () => {
+  const { store, writes } = await pod(ID, SECOND);
+  const same = writes.judge({
+    verdict: "Same",
+    members: ["urn:x:a", "urn:x:b"],
+    by: ana,
+  });
+  assert.equal(entryOf(store, "urn:x:a"), entryOf(store, "urn:x:b"));
+  writes.withdraw({ thing: same.iri, by: ana });
+  assert.notEqual(entryOf(store, "urn:x:a"), entryOf(store, "urn:x:b"));
+});
+
+test("a person's Erroneous on a record's only revision leaves the record no current revision", async () => {
+  const { store, writes } = await pod(ID);
+  const current = () =>
+    store.db
+      .prepare("SELECT revision FROM current WHERE record = ?")
+      .get("urn:x:a");
+  workOutAll(store);
+  assert.deepEqual(current(), { revision: "urn:x:aR" });
+  writes.judge({ verdict: "Erroneous", members: ["urn:x:aR"], by: ana });
+  assert.equal(current(), undefined);
 });
