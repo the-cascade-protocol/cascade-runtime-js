@@ -864,7 +864,7 @@ export class PodMatcher {
       for (const rule of this.ruleList.rules)
         for (const [origin, others] of matched.get(record)?.get(rule.term) ??
           []) {
-          // A table's rows join only from its current version (M10): here, the version no other revises.
+          // A table's rows join only from its current version (M10).
           if (origin !== "" && !this.#rows.current(origin)) continue;
           if (rule.finding === true)
             for (const other of others)
@@ -876,6 +876,127 @@ export class PodMatcher {
     if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
     this.#run = new RunMemo();
     // After every judgment, so a run stopped between them finishes when run again (W1).
+    written.push(...this.#describe());
+    return written;
+  }
+
+  /**
+   * A recheck (M7): each matcher Same the pod counts is filed again, under the current versions, when it used a table
+   * version the tables revise whose current version does not join its members, or when the current rule list's row
+   * for its rule carries a query hash no rule list version it is asserted under carries; and the rule is run again for
+   * its latest-arriving member when a Different has split its star. A Same whose rule the current rule list lacks, or
+   * whose rule reads a table and used no version of that table's kind, is left as it is.
+   */
+  async recheck(): Promise<Written[]> {
+    const { db } = this.store;
+    const sames = db
+      .prepare(
+        `SELECT judgment.iri, judgment.matcher_rule AS rule FROM counting_judgment judgment
+         WHERE judgment.attributed_to = 'cascade:CascadeMatcher' AND judgment.verdict = 'cascade:Same'
+         ORDER BY judgment.iri`,
+      )
+      .all()
+      .map((row) => ({ iri: String(row["iri"]), rule: String(row["rule"]) }));
+    const used = db.prepare(
+      "SELECT source FROM judgment_derived_from WHERE judgment = ?",
+    );
+    const hashes = db.prepare(
+      `SELECT DISTINCT hash.object AS hash FROM matcher_assertion assertion
+       JOIN other row ON row.predicate = 'cascade:rowOfRuleListVersion' AND row.object = assertion.rule_list_version
+       JOIN other rule ON rule.subject = row.subject AND rule.predicate = 'cascade:matcherRule' AND rule.object = ?
+       JOIN other hash ON hash.subject = row.subject AND hash.predicate = 'cascade:queryHash'
+       WHERE assertion.judgment = ?
+         AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri)`,
+    );
+    const assertedUnder = db.prepare(
+      `SELECT 1 FROM matcher_assertion assertion WHERE assertion.judgment = ? AND assertion.rule_list_version = ?
+         AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri)`,
+    );
+    const entryOf = db.prepare(
+      "SELECT entry FROM entry_member WHERE record = ?",
+    );
+    this.#rows.forget();
+    this.#run = new RunMemo();
+    const written: Written[] = [];
+    for (const same of sames) {
+      const rule = this.ruleList.rules.find(
+        (each) => short(each.term) === same.rule,
+      );
+      if (rule === undefined) continue;
+      const query = rule.query.slice(rule.query.lastIndexOf("matcher/"));
+      const table = TABLE_CRITERIA[query];
+      const kindVersions = new Set(
+        table === undefined ? [] : this.#rows.origins(table.table),
+      );
+      const origins = used
+        .all(same.iri)
+        .map((row) => String(row["source"]))
+        .filter((source) => kindVersions.has(source));
+      if (table !== undefined && origins.length === 0) continue;
+      const members = this.#membersOf
+        .all(same.iri)
+        .map((row) => String(row["member"]));
+      // Asserted under the current rule list itself, its rule runs the query it ran.
+      const queryChanged =
+        assertedUnder.get(same.iri, short(this.ruleList.version)) ===
+          undefined &&
+        !hashes
+          .all(same.rule, same.iri)
+          .some((row) => String(row["hash"]) === short(rule.hash));
+      const revised = origins.some((origin) => !this.#rows.current(origin));
+      // What the rule matches each member with now, among the members, at a current version.
+      this.#take(members);
+      for (const row of this.#different.all())
+        this.#run.different.add(
+          `${String(row["record"])} ${String(row["other"])}`,
+        );
+      const now = new Map<string, Map<string, string[]>>();
+      for (const [record, byOrigin] of this.#matching(rule))
+        for (const [origin, others] of byOrigin) {
+          if (origin !== "" && !this.#rows.current(origin)) continue;
+          const among = others.filter((other) => members.includes(other));
+          if (among.length === 0) continue;
+          const mine = now.get(record) ?? new Map<string, string[]>();
+          mine.set(origin, among);
+          now.set(record, mine);
+        }
+      const arrival = (record: string) =>
+        String(this.#arrived.get(record)?.["arrived"] ?? "");
+      const latestFirst = [...members].sort(
+        (a, b) =>
+          byCodePoint(arrival(b), arrival(a)) || byCodePoint(long(b), long(a)),
+      );
+      if (queryChanged || revised) {
+        const joined = [...now.values()].some((byOrigin) =>
+          [...byOrigin.values()].some(
+            (others) => others.length === members.length - 1,
+          ),
+        );
+        if (revised && !queryChanged && joined) continue;
+        const record = latestFirst.find((member) => now.has(member));
+        if (record === undefined) continue;
+        for (const [origin, others] of now.get(record) ?? [])
+          written.push(...(await this.#file(record, rule, others, origin)));
+        continue;
+      }
+      // A star a Different split: the latest member matches one it is not judged different from in another entry.
+      const [latest] = latestFirst;
+      if (latest === undefined) continue;
+      this.#take([latest]);
+      const entry = entryOf.get(latest)?.["entry"];
+      for (const [origin, others] of this.#matching(rule).get(latest) ?? []) {
+        if (origin !== "" && !this.#rows.current(origin)) continue;
+        const split = others.some(
+          (other) =>
+            !this.#run.different.has(`${latest} ${other}`) &&
+            entryOf.get(other)?.["entry"] !== entry,
+        );
+        if (split)
+          written.push(...(await this.#file(latest, rule, others, origin)));
+      }
+    }
+    if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
+    this.#run = new RunMemo();
     written.push(...this.#describe());
     return written;
   }

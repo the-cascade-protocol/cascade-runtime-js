@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type MatcherRule, readText } from "@cascade-runtime/runtime";
+import type { PodStore } from "../src/index.js";
 import { newPodStore } from "../src/node.js";
+import { loadTableRows } from "../src/tables.js";
 import { PodMatcher } from "../src/matcher.js";
 import { loadTurtle, PREFIXES, workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
@@ -469,4 +471,132 @@ test("a run writes the descriptions of the rule list and the current table versi
     )
     .get()?.["n"];
   assert.equal(rows, 3);
+});
+
+// M7: a recheck after a table's revision, on three allergies whose product codes one ingredient joins in version 1.
+const SERIES = "urn:uuid:3c0f1a2b-4d5e-4f60-8a71-92b3c4d5e6f7";
+const V1 = "urn:uuid:3c0f1a2b-4d5e-4f60-8a71-92b3c4d5e6f1";
+const V2 = "urn:uuid:3c0f1a2b-4d5e-4f60-8a71-92b3c4d5e6f2";
+const RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm/";
+
+const allergies = [1, 2, 3]
+  .map(
+    (
+      n,
+    ) => `:m${n} a cascade:AllergyOrIntolerance . :m${n}v prov:specializationOf :m${n} ; cascade:allergenCode <${RXNORM}10${n}> .
+:m${n}r a cascade:Revision ; cascade:revisionOf :m${n} ; cascade:version :m${n}v ; cascade:observedAsOf "2026-05-0${n}T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-05-0${n}T00:00:00Z"^^xsd:dateTime .`,
+  )
+  .join("\n");
+
+/** Version rows giving the products named the one ingredient 7980. */
+async function ingredientRows(products: readonly number[]) {
+  const axioms = products
+    .map(
+      (n) =>
+        `:axiom${n} owl:annotatedSource <${RXNORM}10${n}> ; owl:annotatedProperty <http://purl.obolibrary.org/obo/RO_0002248> ; owl:annotatedTarget <${RXNORM}7980> .`,
+    )
+    .join("\n");
+  return parsed(
+    `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> .\n${axioms}`,
+    "rows.ttl",
+  );
+}
+
+/** A pod whose three allergies the matcher joined by version 1, and version 2 of the table, the pod naming it. */
+async function revisedStore(v2Products: readonly number[]) {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "records.ttl",
+    `${allergies}
+<${SERIES}> a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${V1}> .
+<${V1}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "1" .`,
+  );
+  workOutAll(store);
+  loadTableRows(store.db, V1, await ingredientRows([1, 2, 3]));
+  const ingredient = await rule("same-active-ingredient-key-joined-first.rq");
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [ingredient],
+  });
+  await matcher.run(["urn:x:m1", "urn:x:m2", "urn:x:m3"]);
+  await loadTurtle(
+    store,
+    "references/v2.ttl",
+    `<${V2}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "2" ; prov:wasRevisionOf <${V1}> .
+<${SERIES}> pav:hasCurrentVersion <${V2}> .`,
+  );
+  loadTableRows(store.db, V2, await ingredientRows(v2Products));
+  return { store, matcher };
+}
+
+const matcherSames = (store: PodStore) =>
+  store.db
+    .prepare(
+      `SELECT group_concat(member.member, ' ' ORDER BY member.member) AS members,
+              (SELECT group_concat(used.source, ' ') FROM judgment_derived_from used
+               WHERE used.judgment = judgment.iri AND used.source LIKE 'urn:uuid:3c0f%') AS tables
+       FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+       WHERE judgment.attributed_to = 'cascade:CascadeMatcher' GROUP BY judgment.iri ORDER BY members`,
+    )
+    .all()
+    .map((row) => `${String(row["members"])} by ${String(row["tables"])}`);
+
+test("a recheck writes nothing for a Same whose members the revised table still joins (M7)", async () => {
+  const { store, matcher } = await revisedStore([1, 2, 3, 4]);
+  assert.deepEqual(await matcher.recheck(), []);
+  assert.deepEqual(matcherSames(store), [
+    `urn:x:m1 urn:x:m2 urn:x:m3 by ${V1}`,
+  ]);
+});
+
+test("a recheck files a Same of three again for the two the revised table still joins, by that version (M7)", async () => {
+  const { store, matcher } = await revisedStore([1, 2]);
+  const written = await matcher.recheck();
+  assert.equal(written.length, 2);
+  assert.deepEqual(matcherSames(store), [
+    `urn:x:m1 urn:x:m2 by ${V2}`,
+    `urn:x:m1 urn:x:m2 urn:x:m3 by ${V1}`,
+  ]);
+});
+
+test("a recheck writes nothing when fewer than two members still match under the revised table (M7)", async () => {
+  const { matcher } = await revisedStore([1]);
+  assert.deepEqual(await matcher.recheck(), []);
+});
+
+test("a recheck asserts a Same alone under a rule list whose row for its rule carries another query hash (M7, M9)", async () => {
+  const store = await sameCodeStore();
+  const sameCode = await rule("same-code-key-joined-first.rq");
+  const index = await parsed(
+    `${PREFIXES}<urn:uuid:f4e24578-cf10-48f7-b62b-6732550927a4> a cascade:ReferenceSeries .
+<${RULE_LIST}> a prov:Entity ; prov:specializationOf <urn:uuid:f4e24578-cf10-48f7-b62b-6732550927a4> .`,
+    "references.ttl",
+  );
+  await new PodMatcher(
+    store,
+    vocabulary.layout,
+    { version: RULE_LIST, rules: [sameCode] },
+    { index },
+  ).run(["urn:x:a2"]);
+  const later = "urn:uuid:5b1d2c3e-4f50-4a61-8b72-93c4d5e6f708";
+  const rechecking = new PodMatcher(store, vocabulary.layout, {
+    version: later,
+    rules: [{ ...sameCode, hash: "urn:x:another-hash" }],
+  });
+  const written = await rechecking.recheck();
+  assert.deepEqual(
+    written.map(({ path }) => path.split("/")[0]),
+    ["judgments"],
+  );
+  assert.deepEqual(
+    store.db
+      .prepare(
+        "SELECT rule_list_version FROM matcher_assertion ORDER BY rule_list_version",
+      )
+      .all()
+      .map((row) => String(row["rule_list_version"])),
+    [later, RULE_LIST].sort(),
+  );
+  assert.deepEqual(await rechecking.recheck(), []);
 });
