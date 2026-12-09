@@ -133,6 +133,7 @@ CREATE TABLE revision (
   file                   INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX revision_record ON revision (record);
+CREATE INDEX revision_source ON revision (source);
 
 -- rows: each prov:wasDerivedFrom of a revision (a document)
 CREATE TABLE revision_document (
@@ -140,6 +141,8 @@ CREATE TABLE revision_document (
   document TEXT NOT NULL,
   PRIMARY KEY (revision, document)
 ) STRICT, WITHOUT ROWID;
+-- The loader looks up by these whether a subject is named into a table: see `named by` in the header.
+CREATE INDEX revision_document_document ON revision_document (document);
 
 -- rows: each prov:wasGeneratedBy of a revision (an activity)
 CREATE TABLE revision_activity (
@@ -183,6 +186,7 @@ CREATE TABLE judgment (
   answers_warning_of_kind TEXT,       -- cascade:answersWarningOfKind
   file                    INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX judgment_attributed_to ON judgment (attributed_to);
 
 -- The shape lets a judgment be made by more than one act.
 -- rows: each prov:wasGeneratedBy of a judgment (an activity)
@@ -279,6 +283,7 @@ CREATE TABLE activity_agent (
   agent    TEXT NOT NULL,
   PRIMARY KEY (activity, agent)
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX activity_agent_agent ON activity_agent (agent);
 
 -- rows: each prov:used of an activity (a document, a version)
 CREATE TABLE activity_used (
@@ -312,6 +317,7 @@ CREATE TABLE association (
   basis TEXT,                         -- cascade:basis
   file  INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX association_agent ON association (agent);
 
 -- rows: each prov:hadRole of an association
 CREATE TABLE association_role (
@@ -357,6 +363,7 @@ CREATE TABLE document_attributed_to (
   agent    TEXT NOT NULL,
   PRIMARY KEY (document, agent)
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX document_attributed_to_agent ON document_attributed_to (agent);
 
 -- The base URL of the server a document came from, which a rule joins on to find records under the same server.
 -- rows: each cascade:serverBaseUrl of a document, xsd:string
