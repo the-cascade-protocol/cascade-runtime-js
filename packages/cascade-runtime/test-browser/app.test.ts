@@ -19,26 +19,10 @@ interface AppBuild {
   browserHost(options?: {
     samples: { names: readonly string[]; at: string };
   }): object;
-  worthALook(
-    answers: object,
-    about?: undefined,
-    said?: undefined,
-    sections?: readonly object[],
-  ): { sentence: string; tag?: string }[];
-  podApi(
-    host: object,
-    options?: { sections?: readonly object[] },
-  ): {
+  podApi(host: object): {
     makePod(input: { person: string }): Promise<unknown>;
     pods(): Promise<{ pods: { name: string }[] }>;
     pod(input: { pod: string }): Promise<unknown>;
-    ask(input: {
-      pod: string;
-      question: string;
-    }): Promise<{ rows: Record<string, unknown>[] }>;
-    answers(input: { pod: string }): Promise<{
-      answers: Record<string, unknown[]>;
-    }>;
     entries(input: {
       pod: string;
       kind: string;
@@ -96,7 +80,7 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
           });
         const allergens = (page: { items: { name: string | null }[] }) =>
           page.items.map(({ name }) => String(name)).sort();
-        const first = podApi(host(), { sections: [] });
+        const first = podApi(host());
         let at = performance.now();
         const made = await first.makePod({ person });
         const listed = await first.entries({
@@ -108,7 +92,7 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
         const all = await first.entries({ pod: person, kind: "allergy" });
         const { kinds } = await first.counts({ pod: person });
         await first.close();
-        const again = podApi(host(), { sections: [] });
+        const again = podApi(host());
         at = performance.now();
         const reopened = await again.entries({
           pod: person,
@@ -159,7 +143,6 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
                 at: new URL("/", location.href).href,
               },
             }),
-            { sections: [] },
           );
           const { items: entries } = await api.entries({
             pod: person,
@@ -195,7 +178,6 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
                 at: new URL("/", location.href).href,
               },
             }),
-            { sections: [] },
           );
           const { items: entries } = await api.entries({
             pod: person,

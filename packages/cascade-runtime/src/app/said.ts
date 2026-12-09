@@ -1,27 +1,18 @@
-// What any app showing a pod says the same way: the names, dates, review reasons and other sentences made from a pod's
-// question rows, the tables' answers, a hospital's record and the runtime's outcomes. Plain functions, in Node and in a
-// browser alike. The tiles a page shows are the app's own: a function that reads them takes them as `sections`.
+// What any app showing a pod says the same way: the names, dates and other sentences made from the store's rows, the
+// tables' answers, a hospital's record and the runtime's outcomes. Plain functions, in Node and in a browser alike.
 
 import type { DateIs } from "../changes.js";
-import {
-  medicationsSharingAnIngredient,
-  reportDiffers,
-  reportsDifferingFromClinVar,
-} from "../pod-tools.js";
 import { terms } from "../terms.js";
 
 /** A row of a question as the pod gives it: each variable it binds, as text, or as its values for a declared list column. */
-export type AnsweredRow = Readonly<Record<string, string | readonly string[]>>;
+type AnsweredRow = Readonly<Record<string, string | readonly string[]>>;
 /** The text columns of a question's row, which is every column of a question that declares no list column. */
 export type Row = Readonly<Record<string, string>>;
 /** A row a section shows: a question's row, or one a section builds, with its tags and, for a variant, its reports. */
-export type SectionRow = Row & {
+type SectionRow = Row & {
   readonly tags?: readonly string[];
   readonly reports?: number;
 };
-/** The rows of each question, by question, as the pod gave them. */
-export type Answers = Readonly<Record<string, readonly AnsweredRow[]>>;
-
 /**
  * A row's text columns: a list column is left out, which nothing that reads a row as text reads. A section's own `tags`
  * and `reports`, which a question has no column for, stay.
@@ -33,15 +24,8 @@ export const textOf = (row: AnsweredRow | SectionRow): SectionRow =>
         typeof value === "string" || column === "tags" || column === "reports",
     ),
   ) as SectionRow;
-
-/** The rows `answers` hold for `question`, as text; none for a question it holds none of. */
-export const rowsOf = (
-  answers: Answers,
-  question: string,
-): readonly SectionRow[] => (answers[question] ?? []).map(textOf);
-
 /** A name the tables give a code, and the table version that gave it. */
-export interface Naming {
+interface Naming {
   readonly label: string;
   readonly altLabels: readonly string[];
   readonly origin: string;
@@ -64,7 +48,7 @@ export interface About {
 export type Abouts = ReadonlyMap<string, About>;
 
 /** A version of a reference series. */
-export interface Version {
+interface Version {
   readonly iri: string;
   readonly label?: string;
   readonly issued?: string;
@@ -85,7 +69,7 @@ export interface Series {
   readonly modified?: string;
 }
 /** A held series and the version of it that something came from. */
-export interface HeldAt {
+interface HeldAt {
   readonly series: Series;
   readonly version: Version;
 }
@@ -95,35 +79,6 @@ export interface Source {
   readonly label: string;
   readonly series: readonly Series[];
 }
-
-/** A column of a section's table, as an entry's page says it: its heading, and what a cell shows. */
-export interface Column {
-  readonly head: string;
-  show(row: SectionRow): string;
-}
-/**
- * A tile of a pod's page, as the app gives it and these functions read it: what one of its rows is called, the question
- * it shows the rows of, the column of the record's own name for it, the columns holding its codes in the order a name
- * is taken from them, which of the question's rows it shows, and its table's columns, the name's first. A tile with
- * `rows` builds them from several questions and `said` (`variantsSaid`'s answer) instead, as `variantRows` does.
- */
-export interface Section {
-  readonly one: string;
-  readonly question?: string;
-  readonly field: string;
-  readonly codes: readonly string[];
-  shows?(row: SectionRow): boolean;
-  rows?(answers: Answers, said?: VariantsSaid): SectionRow[];
-  readonly columns: readonly Column[];
-}
-
-/** A line of Worth a look. */
-export interface Line {
-  readonly sentence: string;
-  readonly entry: string;
-  readonly tag?: string;
-}
-
 /** A row of a variant classifications table, as the tables' `variantClassification` gives it. */
 export interface ClassificationRow {
   readonly variation: string;
@@ -138,7 +93,7 @@ export interface ClassificationRow {
   readonly version?: string;
 }
 /** What the tables' `variantClassification` says of one variant. */
-export type Classification =
+type Classification =
   | {
       readonly found: "rows";
       readonly rows: readonly ClassificationRow[];
@@ -161,44 +116,12 @@ export type Classification =
       readonly version?: undefined;
       readonly series?: undefined;
     };
-/** A verdict of `pod.agreement()`. */
-export interface Verdict {
-  readonly report: string;
-  readonly row: string;
-  readonly origin: string;
-  readonly verdict: string;
-}
 /** A variant as the tables' `variantClassification` is asked of it. */
-export interface VariantAsked {
+interface VariantAsked {
   hgvs: string[];
   variations: string[];
   gene?: string;
 }
-/** `variantsSaid`'s answer. */
-export interface VariantsSaid {
-  readonly says: ReadonlyMap<string, Classification>;
-  readonly verdicts: readonly Verdict[];
-  readonly labels: ReadonlyMap<string, string>;
-  readonly names: ReadonlyMap<string, Naming>;
-}
-/** A report of a variant, as `variantSaid` says it. */
-export interface ReportSaid {
-  readonly report: string;
-  readonly when?: string;
-  readonly place?: string;
-  readonly sentence: string;
-  readonly tag?: string;
-}
-/** A variant entry, as `variantReports` gives it. */
-export interface VariantReport {
-  readonly name: string;
-  readonly asked: VariantAsked;
-  readonly reports: readonly ReportSaid[];
-  readonly clinvar: string | undefined;
-  readonly from?: HeldAt;
-  readonly namedFrom?: HeldAt;
-}
-
 /** What the tables are asked by these functions. */
 export interface Tables {
   about(codes: readonly string[]): Promise<Map<string, About>>;
@@ -210,13 +133,8 @@ export interface Tables {
     codes: readonly string[],
   ): Promise<Map<string, readonly string[]>>;
 }
-/** What a pod is asked by these functions. */
-export interface Pod {
-  agreement(): Promise<readonly Verdict[]>;
-  joinedBy(): Promise<readonly { entry: string; used: string }[]>;
-}
 /** The panels one held version lists a test in, as the tables' `inPanels` gives them. */
-export interface InPanels {
+interface InPanels {
   readonly version: string;
   readonly total: number;
   readonly panels: readonly {
@@ -240,7 +158,7 @@ export interface Left {
   readonly undated?: number;
 }
 /** A change after a medication was prescribed, started or stopped, as `changesIn` gives it. */
-export interface Finding {
+interface Finding {
   readonly key: string;
   readonly kind: string;
   readonly direction: string;
@@ -262,7 +180,7 @@ export interface Finding {
   };
 }
 /** A trend's test and medication, as an address names them. */
-export interface TrendAsked {
+interface TrendAsked {
   readonly test: string;
   readonly medication?: string;
 }
@@ -281,42 +199,9 @@ export interface Therapy {
   written?: string;
   ended?: string;
 }
-/** A pull, as `howOf` lists it. */
-export interface Pull {
-  readonly label: string;
-  readonly started: string;
-  readonly hospital?: string;
-  readonly retrieved?: string;
-  readonly asOf?: string;
-  readonly brought: number;
-  readonly revised: number;
-}
-/** What differs between two versions of a record. */
-export interface Difference {
-  readonly field: string;
-  readonly before: readonly string[];
-  readonly after: readonly string[];
-}
-/** An arrival of a new version of a medication's record. */
-export interface Step {
-  readonly from: number;
-  readonly to: number;
-  readonly pull: number;
-  readonly arrived: string;
-  readonly asOf?: string;
-  readonly said: readonly Difference[];
-}
-/** `howOf`'s answer. */
-export interface How {
-  readonly pulls: readonly Pull[];
-  readonly revisions: readonly {
-    readonly finding: Finding;
-    readonly steps: readonly Step[];
-  }[];
-}
 
 /** A hospital as the demo people's lists hold it. */
-export interface Hospital {
+interface Hospital {
   readonly name: string;
   readonly fhirBase: string;
 }
@@ -328,13 +213,13 @@ export interface Person {
   readonly at: Hospital[];
 }
 /** A FHIR HumanName. */
-export interface HumanName {
+interface HumanName {
   readonly use?: string;
   readonly family?: string;
   readonly given?: readonly string[];
 }
 /** A FHIR Bundle, as far as these functions read it. */
-export interface Bundle {
+interface Bundle {
   readonly entry?: readonly {
     readonly resource?: {
       readonly resourceType?: string;
@@ -343,40 +228,6 @@ export interface Bundle {
     };
     readonly response?: { readonly lastModified?: string };
   }[];
-}
-
-/** A line of what else is known of an entry. */
-export interface Known {
-  readonly sentence?: string;
-  readonly tag?: string;
-  readonly from?: HeldAt;
-  readonly fromLead?: string;
-}
-/** A line of where an entry came from. */
-export interface Where {
-  place: string;
-  issued?: string;
-  retrieved?: string;
-  arrived?: string;
-  importLabel?: string;
-  records: number;
-}
-/** An entry as its page reads it, as `entryOf` gives it. */
-export interface Entry {
-  readonly entry: string;
-  readonly name: string;
-  readonly kind: string;
-  readonly tags: readonly string[];
-  readonly what: readonly { readonly head: string; readonly text: string }[];
-  readonly recorded?: string;
-  readonly codes: readonly {
-    readonly notation: string;
-    readonly series?: Series;
-  }[];
-  readonly testCodes?: readonly string[];
-  readonly where: readonly Where[];
-  readonly known: readonly Known[];
-  readonly credits: readonly string[];
 }
 
 /** The paths of an operation's output that hold a `Map` as `[key, value]` pairs. */
@@ -403,198 +254,21 @@ export function maps(
   }
   return mapped;
 }
-
-const ACTIVE = terms.MedicationActive;
-
-export const SOURCES = "entry/Where it came from";
-export const REVIEW = "entry/What needs review";
-
 export const DIFFERS = "Differs";
 export const NEEDS_REVIEW = "Needs review";
-export const RETIRED_CODE = "Retired code";
-
-/** The one set of tag words a line, a row and an entry share, in the order they are drawn. How each is drawn is the app's. */
-export const TAGS: readonly string[] = [DIFFERS, NEEDS_REVIEW, RETIRED_CODE];
-
-/** The tags that hold, in `TAGS` order. */
-export function tagsOf({
-  differs = false,
-  review = false,
-  retired = false,
-}: {
-  differs?: boolean;
-  review?: boolean;
-  retired?: boolean;
-}): string[] {
-  const holds: Readonly<Record<string, boolean>> = {
-    [DIFFERS]: differs,
-    [NEEDS_REVIEW]: review,
-    [RETIRED_CODE]: retired,
-  };
-  return TAGS.filter((tag) => holds[tag]);
-}
-
-/** The entries `answers` say need review. */
-export const reviewed = (answers: Answers) =>
-  new Set(rowsOf(answers, REVIEW).map((row) => row.entry));
-
-const SEEN = "pod/What was seen more than once";
-export const VARIANTS = "pod/My genetic variants";
-export const REPORTS = "pod/What each report says of a variant";
-export const HISTORY = "pod/My medication history";
-export const MEDICATIONS = "pod/My active medications";
-export const LABS = "pod/My lab results";
-const IMPORTS = "pod/What each import brought in";
-const REVISIONS = "record/Its revisions, in the order they arrived";
-const VERSIONS = "record/What each version says";
-
-/** The questions only the import history under What changed reads: see `withImportHistory`. */
-export const IMPORT_HISTORY = [REVISIONS, VERSIONS];
-
-/** Every question a pod's page reads with `sections` as its tiles: ask each, and hand it the rows by question. */
-export const questionsOf = (sections: readonly Section[]) => [
-  ...new Set([
-    SOURCES,
-    SEEN,
-    REVIEW,
-    VARIANTS,
-    REPORTS,
-    HISTORY,
-    LABS,
-    IMPORTS,
-    ...sections.flatMap(({ question }) => question ?? []),
-  ]),
-];
-
-/**
- * The rows of `section` in `answers`: the only way a section's rows are read. A section with `rows` builds them from
- * several questions and `said` (`variantsSaid`'s answer, none until the tables can say) rather than from one.
- */
-export function sectionRows(
-  section: Section,
-  answers: Answers,
-  said?: VariantsSaid,
-): readonly SectionRow[] {
-  if (section.rows !== undefined) return section.rows(answers, said);
-  const rows = rowsOf(answers, section.question!);
-  return section.shows === undefined ? rows : rows.filter(section.shows);
-}
-
-export const isCode = (code: string | undefined): code is string =>
+const isCode = (code: string | undefined): code is string =>
   /^[a-z][a-z\d+.-]*:/i.test(code ?? "");
 
 /**
- * The codes the rows of `sections` in `answers`, and every row of the medication history, hold, each once: what to ask
- * the tables' `about` of. The change cards name their medication by any row of the history.
- */
-export function codesOf(
-  answers: Answers,
-  sections: readonly Section[] = [],
-): string[] {
-  const codes = [
-    ...sections.flatMap((section) =>
-      sectionRows(section, answers).flatMap((row) =>
-        section.codes.map((column) => row[column]),
-      ),
-    ),
-    ...rowsOf(answers, HISTORY).map((row) => row.code),
-  ];
-  return [...new Set(codes.filter(isCode))];
-}
-
-/**
- * What the tables' `about` makes of a row of `section`: `label`, the name of the first of its codes `about` names,
- * `origin`, the version of the table that named it, and `retired`, whether the code that named it, or with none the first
- * of its codes with a status, is retired.
- */
-function namingOf(section: Section, row: SectionRow, about: Abouts) {
-  const said = section.codes.map((column) => about.get(row[column]!));
-  const naming = said.find((each) => each?.name !== undefined);
-  return {
-    label: naming?.name!.label,
-    origin: naming?.name!.origin,
-    retired:
-      statusOf(naming ?? said.find((each) => each?.status !== undefined)) !==
-      "",
-  };
-}
-
-/**
- * The credit each series asks for that named a row of `sections` in `answers` (by `about`), once, among `held`: a
- * credit travels with what a table says, and a series whose names a page shows is one of them.
- */
-export function namingCredits(
-  answers: Answers,
-  about: Abouts,
-  held: readonly Series[],
-  sections: readonly Section[] = [],
-): string[] {
-  const origins = sections.flatMap((section) =>
-    section.question === undefined || answers[section.question] === undefined
-      ? []
-      : sectionRows(section, answers).flatMap((row) => {
-          const { origin } = namingOf(section, row, about);
-          return origin === undefined ? [] : [origin];
-        }),
-  );
-  return [
-    ...new Set(
-      [...new Set(origins)].flatMap(
-        (origin) => heldAt(origin, held)?.series.credit ?? [],
-      ),
-    ),
-  ];
-}
-
-/**
- * `answers` with the rows of each of `sections` named by the first of its codes `about` (the tables' `about`) names,
- * else by the record's own text, and `tags` when it has any: `Retired code` when the code that named it, or with none
- * the first of its codes with a status, is retired, and `Needs review` when What needs review names its entry.
- */
-export function named(
-  answers: Answers,
-  about: Abouts,
-  sections: readonly Section[] = [],
-): Record<string, readonly SectionRow[]> {
-  const renamed: Record<string, readonly SectionRow[]> = Object.fromEntries(
-    Object.keys(answers).map((question) => [
-      question,
-      rowsOf(answers, question),
-    ]),
-  );
-  const review = reviewed(answers);
-  for (const section of sections) {
-    if (
-      section.question === undefined ||
-      answers[section.question] === undefined
-    )
-      continue;
-    renamed[section.question] = sectionRows(section, answers).map((row) => {
-      const { label, retired } = namingOf(section, row, about);
-      const tags = tagsOf({ retired, review: review.has(row.entry) });
-      return {
-        ...row,
-        ...(label !== undefined && { [section.field]: label }),
-        ...(tags.length > 0 && { tags }),
-      } as SectionRow;
-    });
-  }
-  return renamed;
-}
-
-/**
- * What the tables say of the codes `answers` hold for `sections` (`codesOf`), as the tables' `about` answers (`tables`
- * is the tables), and of the ingredients those codes map to, which the sentences that name an ingredient need. An
- * ingredient the tables cannot say is left unnamed; the codes' own answer failing throws.
+ * What the tables say of `codes` (each a code, once; anything that is no code is passed over), as the tables' `about`
+ * answers, and of the ingredients those codes map to, which the sentences that name an ingredient need. An ingredient
+ * the tables cannot say is left unnamed; the codes' own answer failing throws.
  */
 export async function codesSaid(
-  answers: Answers,
-  {
-    tables,
-    sections = [],
-  }: { tables: Pick<Tables, "about">; sections?: readonly Section[] },
+  codes: readonly (string | undefined)[],
+  { tables }: { tables: Pick<Tables, "about"> },
 ): Promise<Map<string, About>> {
-  const about = await tables.about(codesOf(answers, sections));
+  const about = await tables.about([...new Set(codes.filter(isCode))]);
   const ingredients = new Set(
     [...about.values()].flatMap((each) => each.ingredients?.codes ?? []),
   );
@@ -668,7 +342,7 @@ export function slug(person: string): string {
 }
 
 /** The titles pods were made under, by pod name. */
-export type Titles = ReadonlyMap<string, string | undefined>;
+type Titles = ReadonlyMap<string, string | undefined>;
 
 const tidy = (title: string | undefined) => title?.trim().replace(/\s+/g, " ");
 
@@ -687,7 +361,7 @@ export function keptTitle(pod: string, titles?: Titles): string | undefined {
  * named for it, whatever title it holds, only for the pod `slug` of it names; a title `slug` empties (`李明`) is compared tidied and in any case, as no pod is named for it. A kit loaded again at another point under another name (`alex-rivera-j24`) holds the kit's title, and
  * showing it for both would hide what tells the copies apart.
  */
-export function typedName(pod: string, titles?: Titles): string | undefined {
+function typedName(pod: string, titles?: Titles): string | undefined {
   const typed = keptTitle(pod, titles);
   if (typed === undefined) return undefined;
   if (slug(typed) === pod) return typed;
@@ -726,48 +400,6 @@ export interface Waiting {
   readonly hospital?: string;
   readonly records: number;
 }
-
-/**
- * A hospital's name as a person says it: the sandbox's hospitals are `Cascade North Demo Hospital` and the like, said
- * `Cascade North`, and any other name is said as it is. Not exported: an app that lists the sandbox's hospitals says
- * them as it likes.
- */
-const hospitalName = (name: string) => name.replace(/ Demo Hospital$/, "");
-
-/** What waits under What needs review, as a note on `who`'s pod: the profiles, each with what names it; none for none. */
-export function waitingSaid(
-  who: string,
-  waiting: readonly Waiting[],
-): string | undefined {
-  if (waiting.length === 0) return undefined;
-  const profiles = new Set(waiting.map(({ profile }) => profile)).size;
-  const each = waiting.map(
-    ({ label, hospital, records }) =>
-      `${label ?? "a patient"}: ${records} ${records === 1 ? "record" : "records"}${hospital === undefined ? "" : ` from ${hospitalName(hospital)}`}`,
-  );
-  return `Waiting for an answer under What needs review: ${profiles === 1 ? "a patient profile" : `${profiles} patient profiles`} that no one has said ${profiles === 1 ? "is" : "are"} ${who}'s. ${profiles === 1 ? "Its" : "Their"} records are in this pod but in none of its views (${each.join("; ")}).`;
-}
-
-/** Where a row of "Where it came from" came from, as a person would say it: see `placeName`. */
-export function placeOf(row: Row): string {
-  return placeName(row.hospital ?? row.importLabel);
-}
-
-/**
- * A place records came from, a hospital's name or an import's label, as a person would say it: the hospital without
- * " Demo Hospital", the person's own entries (`entered by Alex …` is "Alex's own entries", `entered by the person` is
- * "Own entries"), or how it arrived, without " export".
- */
-export function placeName(place = ""): string {
-  if (place.startsWith("entered by ")) {
-    const name = /^entered by (\p{Lu}\S*)/u.exec(place)?.[1];
-    return name === undefined ? "Own entries" : `${name}'s own entries`;
-  }
-  return place === ""
-    ? "Somewhere unnamed"
-    : hospitalName(place).replace(/ export$/, "");
-}
-
 /** How many of each kind, in words, from `look`'s counts: `1 allergy, 2 conditions, 3 lab results`. */
 export function counted(records: Readonly<Record<string, number>>): string {
   return Object.entries(records)
@@ -779,260 +411,8 @@ export function counted(records: Readonly<Record<string, number>>): string {
     })
     .join(", ");
 }
-
-const UNNAMED = "An entry";
-
 export const capitalised = (sentence: string) =>
   sentence.slice(0, 1).toUpperCase() + sentence.slice(1);
-
-/** An entry as a sentence names it: its name, and what one of its kind is called. */
-interface Item {
-  readonly name: string;
-  readonly one: string;
-}
-
-const SAID: Readonly<Record<string, (item: Item, row: Row) => string>> = {
-  "members disagree on criticality": ({ name, one }) =>
-    `Sources disagree on how severe ${name === UNNAMED ? `an unnamed ${one}` : `the ${name} ${one}`} is.`,
-  "joined through two kinds of machine sameness": ({ name }) =>
-    `${name} was matched in two different ways.`,
-  "judged different, still joined": ({ name, one }) =>
-    `${name} was marked as different, but is still shown as one ${one}.`,
-  "same code, dates cannot tell": ({ name, one }) =>
-    `${name} was recorded more than once, and its dates cannot tell whether it is one ${one} or several.`,
-  "joined before, apart under newer tables or rules": ({ name, one }) =>
-    `${name === UNNAMED ? `An unnamed ${one}` : name} was kept as one ${one} with another before; newer reference tables or rules no longer match them, so they are shown apart.`,
-  "possibly the same medication": ({ name, one }, { otherRecordLabel }) =>
-    `${name === UNNAMED ? `An unnamed ${one}` : name} shares a code with ${otherNamed(otherRecordLabel, one)}, which Cascade keeps apart. Cascade cannot confirm that the shared code names one product, so they may or may not be the same.`,
-  "no longer joined under a newer rule list version": ({ name, one }) =>
-    `${who(name, one)} was matched with another under older matching rules; a newer version of the rules no longer joins them, so they are shown apart until someone decides.`,
-  "joined on one day, with no time to tell two draws apart": ({ name, one }) =>
-    `${who(name, one)} was joined from results recorded on one day with no time, so they may be two separate draws.`,
-  "one test at one instant, two values": ({ name, one }) =>
-    `${who(name, one)} has two results of one test at one moment that give different values.`,
-  "one test at one instant, in units that differ": ({ name, one }) =>
-    `${who(name, one)} has two results of one test at one moment in units that differ, so they may be one draw measured two ways.`,
-  "a member changed since it was judged": ({ name, one }) =>
-    `${who(name, one)} was judged to be one ${one}, but a record in it has changed since.`,
-  "retracted by someone other than who made it": ({ name, one }) =>
-    `A judgment about ${whom(name, one)} was taken back by someone other than the person who made it.`,
-  "replaced by someone other than who made it": ({ name, one }) =>
-    `A judgment about ${whom(name, one)} was replaced by someone other than the person who made it.`,
-  "observed later": ({ name, one }) =>
-    `The source's change time did not decide which version of ${whom(name, one)} is current, so the one seen later is shown.`,
-  "no basis": ({ name, one }) =>
-    `Nothing decided which version of ${whom(name, one)} is current, so the one shown was picked by its identifier alone.`,
-  "Befores that form a cycle": ({ name, one }) =>
-    `The order recorded for the versions of ${whom(name, one)} contradicts itself.`,
-};
-
-/** The reasons whose words carry a number or a date, which the vocabulary builds with CONCAT, each as its words match. */
-const SAID_BUILT: readonly (readonly [
-  RegExp,
-  (item: Item, found: string[]) => string,
-])[] = [
-  [
-    /^this source reports (\d+) records? at states older than it reported on (\S+)$/,
-    ({ name, one }, [count, date]) =>
-      `The source reports ${whom(name, one)}${count === "1" ? "" : ` and ${Number(count) - 1} more`} at ${count === "1" ? "a state" : "states"} older than it reported on ${dayInWords(date!)}.`,
-  ],
-  [
-    /^this writer's clock was at least (\d+) days? behind$/,
-    ({ name, one }, [count]) =>
-      `${who(name, one)} was written by a source whose clock was at least ${count} ${count === "1" ? "day" : "days"} behind, so its change time may be wrong.`,
-  ],
-];
-
-/** An entry as a sentence starts with it: its name, or `An unnamed allergy`. */
-const who = (name: string, one: string) =>
-  name === UNNAMED ? `An unnamed ${one}` : name;
-/** An entry as a sentence names it after its first words: its name, or `an unnamed allergy`. */
-const whom = (name: string, one: string) =>
-  name === UNNAMED ? `an unnamed ${one}` : name;
-
-/** The other record of a pair, named from its label `Medication · Name · …`, or `another medication` when it has no name. */
-function otherNamed(label: string | undefined, one: string): string {
-  const name = label?.split(" · ")[1];
-  return name === undefined || name === "no name" ? `another ${one}` : name;
-}
-
-/** `at A and B`, `at A and in Alex's own entries`: records are at a hospital, but in a person's own entries. */
-function where(places: readonly string[]): string {
-  let said: string | undefined;
-  return listed(
-    places.map((place) => {
-      const own = / own entries$|^Own entries$/.test(place);
-      const word = own ? "in" : "at";
-      const named =
-        place === "Own entries" ? "the person's own entries" : place;
-      const phrase = word === said ? named : `${word} ${named}`;
-      said = word;
-      return phrase;
-    }),
-  );
-}
-
-/** Where an entry seen more than once was seen, as `seenAt` gives it. */
-export interface Seen {
-  readonly places: string[];
-  readonly across: number;
-}
-
-/**
- * Each entry `answers` say is seen more than once, by its IRI: the places its records came from, as a person says
- * them, and `across`, from how many places (a record with no place counts in none).
- */
-export function seenAt(answers: Answers): Map<string, Seen> {
-  const seen = new Map<string, Seen>();
-  for (const row of rowsOf(answers, SEEN)) {
-    if (!seen.has(row.entry!))
-      seen.set(row.entry!, { places: [], across: Number(row.places) });
-    const { places } = seen.get(row.entry!)!;
-    const place = row.place === undefined ? undefined : placeName(row.place);
-    if (place !== undefined && !places.includes(place)) places.push(place);
-  }
-  return seen;
-}
-
-/** A date as a label carries it: an `xsd:gYear`, `gYearMonth`, `date` or `dateTime`, each with or without a zone. */
-const DISPLAY_DATE = /^\d{4}(-\d\d(-\d\d)?)?(Z|[+-]\d\d:\d\d|T\S*)?$/;
-
-/**
- * An entry the sections do not show, named from its label: `Allergy entry · Latex` is a latex allergy. The view labels
- * an entry with its kind, then its name if it has one, then its date if it has one, so `Allergy entry` and
- * `Allergy entry · 2020-01-01` are allergies with no name.
- */
-export function fromLabel(label = ""): Item {
-  const [kind = "", second = "", ...rest] = label.split(" · ");
-  const name = rest.length === 0 && DISPLAY_DATE.test(second) ? "" : second;
-  return {
-    name: name || UNNAMED,
-    one: kind.replace(/ entry$/, "").toLowerCase() || "entry",
-  };
-}
-
-/**
- * What is worth a look, as `{ sentence, entry, tag }` lines, `entry` the entry each is about and `tag` as `TAGS`
- * holds it, none for a shared ingredient: each entry that needs review; then each report that differs from ClinVar
- * today, which `said` (`variantsSaid`'s answer, none until the tables can say) gives; then each pair of medications in
- * two entries whose codes have an ingredient in common, which the tables' `about` gives. A line that needs the tables
- * comes after those that do not, so the part only grows when they load. `answers` holds the rows of each of
- * `questionsOf(sections)`, by question. An entry a row of `sections` shows is named as the row names it, and called what
- * one of the tile's rows is called; any other is named and called from its label.
- *
- * The pair is a hint the starter gives, not something the pod knows: a pod's questions never read the tables' rows.
- * A combination maps to its own multiple-ingredient concept (MIN), never to each of its ingredients, so lisinopril and
- * lisinopril with hydrochlorothiazide share none; two drugs that map to the same MIN share the combination.
- */
-export function worthALook(
-  answers: Answers,
-  about: Abouts = new Map(),
-  said?: VariantsSaid,
-  sections: readonly Section[] = [],
-): Line[] {
-  const entries = new Map<string, Item>();
-  for (const section of sections)
-    for (const row of sectionRows(section, answers))
-      entries.set(row.entry!, {
-        name: row[section.field] || fromLabel(row.entryLabel).name,
-        one: section.one,
-      });
-  const review = new Map<string, Line>();
-  for (const row of rowsOf(answers, REVIEW))
-    review.set(reviewKey(row), {
-      sentence: reviewSaid(
-        row,
-        entries.get(row.entry!) ?? fromLabel(row.entryLabel),
-      ),
-      entry: row.entry!,
-      tag: NEEDS_REVIEW,
-    });
-  const named = variantReports(answers, said);
-  const differing =
-    said === undefined
-      ? []
-      : reportsDifferingFromClinVar(
-          {
-            variants: rowsOf(answers, VARIANTS),
-            reports: rowsOf(answers, REPORTS),
-          },
-          { says: said.says, verdicts: said.verdicts },
-        ).map(({ entry, report }) => {
-          const { name, reports } = named.get(entry)!;
-          const { when, place } = reports.find(
-            (each) => each.report === report,
-          )!;
-          return {
-            sentence: `${name}: ${when === undefined ? "an undated" : `your ${when}`} report${place === undefined ? "" : ` from ${place}`} differs from ClinVar today.`,
-            entry,
-            tag: DIFFERS,
-          };
-        });
-  return [
-    ...review.values(),
-    ...differing,
-    ...sharedIngredients(answers, about).map(({ sentence, entries }) => ({
-      sentence,
-      entry: entries[0]!.entry,
-    })),
-  ].map((line) => ({ ...line, sentence: capitalised(line.sentence) }));
-}
-
-/** What a row of "What needs review" is told apart by: its entry, what it needs, and for a pair of medications, the other. */
-export function reviewKey(row: Row): string {
-  return JSON.stringify([
-    row.entry,
-    row.needs,
-    row.needs === "possibly the same medication" ? row.otherRecord : null,
-  ]);
-}
-
-/** The sentence a row of "What needs review" is told in, of `item`, the entry's `name` and what `one` of its kind is called. */
-export function reviewSaid(row: Row, item: Item): string {
-  if (Object.hasOwn(SAID, row.needs!)) return SAID[row.needs!]!(item, row);
-  for (const [pattern, said] of SAID_BUILT) {
-    const found = pattern.exec(row.needs!);
-    if (found !== null) return said(item, found.slice(1));
-  }
-  return `${item.name}: ${row.needs}.`;
-}
-
-/** A pair of medications that share an ingredient, as `sharedIngredients` gives it. */
-interface Shared {
-  readonly sentence: string;
-  readonly entries: readonly {
-    readonly entry: string;
-    readonly origin: string | undefined;
-  }[];
-}
-
-/**
- * A `{ sentence, entries }` for each pair of active medications (rule L1's class) in two entries whose codes share an
- * ingredient, in the order of the medication history's rows, once for the pair of entries whatever codes their rows show, and none for a pair whose rows share a
- * code, which What needs review lists. `entries` are the pair's `{ entry, origin }`, the first the sentence's subject and
- * `origin` the table version its code's ingredients were read from.
- */
-export function sharedIngredients(answers: Answers, about: Abouts): Shared[] {
-  const rows = rowsOf(answers, HISTORY);
-  const nameOf = (entry: string, code: string) => {
-    const row = rows.find(
-      (each) =>
-        each.entry === entry && each.code === code && each.lifecycle === ACTIVE,
-    )!;
-    return row.medication || fromLabel(row.entryLabel).name;
-  };
-  return medicationsSharingAnIngredient(rows, about).map(
-    ({ entries: [one, other], ingredient }) => {
-      const name = ingredient.label ?? ingredient.code.split("/").at(-1)!;
-      const what = name.includes(" / ") ? "the combination" : "an ingredient";
-      return {
-        sentence: `${nameOf(one.entry, one.code)} and ${nameOf(other.entry, other.code)} share ${what}, ${name}, and are shown apart.`,
-        entries: [one, other].map(({ entry, origin }) => ({ entry, origin })),
-      };
-    },
-  );
-}
-
 /** The five ACMG values, in the order a classification names them. */
 const ACMG: string[] = [
   terms.Pathogenic,
@@ -1046,8 +426,6 @@ const LABS_DISAGREE: string[] = [
   terms.ClinVarConflictingData,
 ];
 const COMBINATION_ONLY = terms.ClinVarCombinationOnly;
-const COUNSELLOR =
-  "Your clinician or a genetic counsellor can explain what this means for you.";
 const DIGITS = [
   "no",
   "one",
@@ -1060,62 +438,12 @@ const DIGITS = [
   "eight",
   "nine",
 ];
-
-/**
- * Each variant entry in `answers`, by its IRI, as the tables' `variantClassification` is asked of it: its distinct HGVS
- * expressions and ClinVar IDs, and its gene when its rows give one symbol, none when they give none or two.
- */
-export function variantsAsked(answers: Answers): Map<string, VariantAsked> {
-  const asked = new Map<string, VariantAsked>();
-  const genes = new Map<string, Set<string>>();
-  for (const row of rowsOf(answers, VARIANTS)) {
-    const variant = asked.get(row.variant!) ?? { hgvs: [], variations: [] };
-    asked.set(row.variant!, variant);
-    if (row.hgvs !== undefined && !variant.hgvs.includes(row.hgvs))
-      variant.hgvs.push(row.hgvs);
-    if (
-      row.variation !== undefined &&
-      !variant.variations.includes(row.variation)
-    )
-      variant.variations.push(row.variation);
-    if (row.gene !== undefined)
-      genes.set(
-        row.variant!,
-        new Set([...(genes.get(row.variant!) ?? []), row.gene]),
-      );
-  }
-  for (const [variant, symbols] of genes)
-    if (symbols.size === 1) asked.get(variant)!.gene = [...symbols][0];
-  return asked;
-}
-
-/** A variant as the page names it: its gene and first expression, else its ClinVar ID. */
-function variantName({ gene, hgvs, variations }: VariantAsked): string {
-  const named = [gene, hgvs[0]].filter(Boolean).join(" ");
-  return named !== ""
-    ? named
-    : variations.length > 0
-      ? `ClinVar ${variations[0]}`
-      : UNNAMED;
-}
-
 /** A concept's label as a sentence holds it: its first letter lower-case unless the second is upper-case. */
 function lowered(label: string): string {
   return /^.[A-Z]/.test(label)
     ? label
     : label.slice(0, 1).toLowerCase() + label.slice(1);
 }
-
-/** A concept's last part of its IRI, in words, for a label nobody has given. */
-function wordsOf(concept: string): string {
-  return concept
-    .replace(/^.*[/#]/, "")
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .split(" ")
-    .map((word) => (/^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase()))
-    .join(" ");
-}
-
 /** How many submitters a row counts, in words. */
 function counting({
   contributingSubmitters: contributing,
@@ -1160,234 +488,8 @@ export function rowSaid(row: ClassificationRow): string {
       : `ClinVar today says ${said.join("; ")}`;
   return `${lead}${status}${count === undefined ? "" : `, ${count}`}.`;
 }
-
-/**
- * What ClinVar says of one variant, as `variantClassification` answers (`says`): one sentence, none while it is not
- * known. `gene` is the variant's, for a gene the series does not cover.
- */
-function clinvarSaid(
-  says: Classification | undefined,
-  gene: string | undefined,
-): string | undefined {
-  if (says === undefined) return undefined;
-  switch (says.found) {
-    case "rows":
-      return rowSaid(says.rows[0]!);
-    case "not found":
-      return "ClinVar, as this app holds it, has no row for this variant.";
-    case "not covered":
-      return `ClinVar, as this app holds it, covers ${listed(says.genes)}, not ${gene}.`;
-    default:
-      return "This app holds no ClinVar table.";
-  }
-}
-
-/** The year a report is named by, or its day when another report of the variant is of the same year. */
-function whenOf(
-  date: string | undefined,
-  dates: readonly string[],
-): string | undefined {
-  if (date === undefined) return undefined;
-  const year = String(date).slice(0, 4);
-  return dates.filter((each) => String(each).slice(0, 4) === year).length > 1
-    ? dayOrAsWritten(date)
-    : year;
-}
-
-/**
- * What a variant's page says: a sentence for each of its `reports` (rows of "What each report says of a variant"),
- * oldest first, each with a tag when `verdicts` (`Pod.agreement()`'s rows) say it differs from the row `says` read; and
- * what ClinVar says today. Each is `{ report, when, place, sentence, tag }`, the year or day it is named by and the lab
- * it came from (`places`, a report's IRI to its lab) only when it has them. A report's classification is named by
- * `labels` (`Tables.labels`' answer). `variant` is as `variantsAsked` gives it.
- */
-export function variantSaid({
-  variant,
-  reports,
-  says,
-  verdicts = [],
-  labels = new Map(),
-  places = new Map(),
-}: {
-  variant?: VariantAsked;
-  reports: readonly Row[];
-  says?: Classification;
-  verdicts?: readonly Verdict[];
-  labels?: ReadonlyMap<string, string>;
-  places?: ReadonlyMap<string, string>;
-}): { reports: ReportSaid[]; clinvar: string | undefined } {
-  const dates = reports.flatMap((report) => report.date ?? []);
-  const ordered = [...reports].sort((a, b) =>
-    a.date === undefined || b.date === undefined
-      ? Number(a.date === undefined) - Number(b.date === undefined)
-      : a.date.localeCompare(b.date),
-  );
-  return {
-    reports: ordered.map((report) => {
-      const when = whenOf(report.date, dates);
-      const place = places.get(report.report!);
-      const head = `${when === undefined ? "An undated report" : `Your ${when} report`}${place === undefined ? "" : ` from ${place}`}`;
-      const sentence =
-        report.classification === undefined
-          ? `${head} gives no ACMG classification.`
-          : `${head} said ${lowered(labels.get(report.classification) ?? wordsOf(report.classification))}.`;
-      const differs = reportDiffers(report.report!, says, verdicts);
-      return {
-        report: report.report!,
-        ...(when !== undefined && { when }),
-        ...(place !== undefined && { place }),
-        sentence,
-        ...(differs && { tag: DIFFERS }),
-      };
-    }),
-    clinvar: clinvarSaid(says, variant?.gene),
-  };
-}
-
-/**
- * Everything the page says of variants that needs the tables: for each variant entry in `answers` what the tables'
- * `variantClassification` says of it, `pod.agreement()`'s verdicts only when the pod has a report, and the labels of
- * the reports' classifications; and `names`, the held ClinVar names' `about` answer's name of the one variation each
- * entry's classification found, an entry whose classification found none, or whose name's version the app does not hold,
- * having none.
- */
-export async function variantsSaid(
-  answers: Answers,
-  {
-    tables,
-    pod,
-  }: {
-    tables: Pick<Tables, "variantClassification" | "labels" | "about" | "held">;
-    pod: Pick<Pod, "agreement">;
-  },
-): Promise<VariantsSaid | undefined> {
-  const asked = variantsAsked(answers);
-  const reports = rowsOf(answers, REPORTS);
-  if (asked.size === 0 && reports.length === 0) return undefined;
-  const says = new Map(
-    await Promise.all(
-      [...asked].map(
-        async ([variant, each]) =>
-          [variant, await tables.variantClassification(each)] as const,
-      ),
-    ),
-  );
-  const [verdicts, labels] = await Promise.all([
-    reports.length === 0 ? [] : pod.agreement(),
-    tables.labels([
-      ...new Set(reports.flatMap(({ classification }) => classification ?? [])),
-    ]),
-  ]);
-  const found = new Map(
-    [...says].flatMap(([variant, each]) =>
-      each.found === "rows" && each.rows.length === 1
-        ? [[variant, each.rows[0]!.variation] as const]
-        : [],
-    ),
-  );
-  const about = await tables.about([...new Set(found.values())]);
-  const named = [...found].flatMap(([variant, variation]) => {
-    const name = about.get(variation)?.name;
-    return name === undefined ? [] : [[variant, name] as const];
-  });
-  const held = named.length === 0 ? [] : await tables.held();
-  const names = new Map(
-    named.filter(([, { origin }]) => heldAt(origin, held) !== undefined),
-  );
-  return { says, verdicts, labels, names };
-}
-
-/**
- * Each variant entry the Genetic variants section shows, by its IRI: its `name`, `asked` as `variantsAsked` gives it
- * (none of either for a variant only a report names), its `reports` as `variantSaid` gives them, each naming the lab
- * of its own entry's documents, `clinvar`, what ClinVar says today, and `from`, the `{ series, version }` among `held`
- * that sentence was read from. `said` is `variantsSaid`'s answer, none until the tables can say, and then no report is
- * tagged and there is no sentence from ClinVar.
- */
-export function variantReports(
-  answers: Answers,
-  said?: VariantsSaid,
-  held: readonly Series[] = [],
-): Map<string, VariantReport> {
-  const sources = rowsOf(answers, SOURCES);
-  const reported = new Map<string, Row[]>();
-  for (const report of rowsOf(answers, REPORTS))
-    reported.set(report.variant!, [
-      ...(reported.get(report.variant!) ?? []),
-      report,
-    ]);
-  const labs = new Map<string, string[]>();
-  for (const row of sources)
-    if (row.hospital !== undefined)
-      labs.set(row.entry!, [...(labs.get(row.entry!) ?? []), placeOf(row)]);
-  const places = new Map(
-    [...labs].map(([report, each]) => [report, listed([...new Set(each)])]),
-  );
-  const asked = variantsAsked(answers);
-  return new Map(
-    [...new Set([...asked.keys(), ...reported.keys()])].map((entry) => {
-      const variant = asked.get(entry) ?? { hgvs: [], variations: [] };
-      const says = said?.says.get(entry);
-      const read = variantSaid({
-        variant,
-        reports: reported.get(entry) ?? [],
-        says,
-        verdicts: said?.verdicts,
-        labels: said?.labels,
-        places,
-      });
-      const called = said?.names?.get(entry);
-      const namedFrom =
-        called === undefined ? undefined : heldAt(called.origin, held);
-      const named = called?.label ?? variantName(variant);
-      const from = says === undefined ? undefined : heldAt(says.version, held);
-      return [
-        entry,
-        {
-          name:
-            named === UNNAMED
-              ? fromLabel(
-                  sources.find((row) => row.entry === entry)?.entryLabel,
-                ).name
-              : named,
-          asked: variant,
-          reports: read.reports,
-          clinvar: read.clinvar,
-          ...(from !== undefined && { from }),
-          ...(namedFrom !== undefined && { namedFrom }),
-        },
-      ];
-    }),
-  );
-}
-
-/**
- * The rows of a tile of genetic variants, as its `rows`: `{ entry, variant, reports, tags }` for each variant
- * `variantReports` gives, `tags` only when it has any.
- */
-export function variantRows(
-  answers: Answers,
-  said?: VariantsSaid,
-): SectionRow[] {
-  const review = reviewed(answers);
-  return [...variantReports(answers, said)].map(
-    ([entry, { name, reports }]) => {
-      const tags = tagsOf({
-        differs: reports.some(({ tag }) => tag === DIFFERS),
-        review: review.has(entry),
-      });
-      return {
-        entry,
-        variant: name,
-        reports: reports.length,
-        ...(tags.length > 0 && { tags }),
-      } as unknown as SectionRow;
-    },
-  );
-}
-
 /** What happened to a medication on the day a finding is placed on, by the finding's `dateIs`. */
-export const MEDICATION_DAY: Readonly<
+const MEDICATION_DAY: Readonly<
   Record<DateIs, { readonly said: string; readonly mark: string }>
 > = {
   "start of use": { said: "started", mark: "start" },
@@ -1445,7 +547,7 @@ export function leftSaid({
 }
 
 /** A test a pod's lab rows hold, as `testsIn` gives it. */
-export interface Test {
+interface Test {
   code: string;
   notation: string | undefined;
   name: string | undefined;
@@ -1595,7 +697,7 @@ export function trendTitle(
 }
 
 /** The tables' name for `code` where it names it, else `own`. */
-export const labelled = (
+const labelled = (
   about: Abouts,
   code: string | undefined,
   own: string,
@@ -1635,205 +737,6 @@ export function sentenceOf(
   );
 }
 
-/** A statement's field in words: `…#medicationUseEndDate` is `medication use end date`. */
-const fieldSaid = (field: string) =>
-  field
-    .split(/[#/]/)
-    .at(-1)!
-    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
-    .toLowerCase();
-
-/** A statement's value as a person reads it in a sentence: a day in words, a thing by its label, an address by its last part. */
-function valueSaid({ value, valueLabel }: Row): string {
-  if (valueLabel !== undefined) return valueLabel;
-  const said = dayOrAsWritten(value);
-  if (said !== value) return said;
-  return isCode(value) ? value.split(/[#/:]/).at(-1)! : value;
-}
-
-/** What differs between two versions' statements, status first: `{ field, before, after }`, each side a list of values. */
-function differences(
-  before: ReadonlyMap<string, readonly string[]>,
-  after: ReadonlyMap<string, readonly string[]>,
-): Difference[] {
-  const status = (field: string) => Number(STATUSES.has(field));
-  return [...new Set([...before.keys(), ...after.keys()])]
-    .sort()
-    .sort((a, b) => status(b) - status(a))
-    .flatMap((field) => {
-      const [was, now] = [before.get(field) ?? [], after.get(field) ?? []];
-      return was.join("\n") === now.join("\n")
-        ? []
-        : [{ field: fieldSaid(field), before: was, after: now }];
-    });
-}
-
-/** Every kind's status property. */
-const STATUSES: ReadonlySet<string> = new Set(Object.values(terms.statusOf));
-
-/**
- * `answers` with the rows of `IMPORT_HISTORY` added when `podPage` would draw them: the pod holds two imports or more and
- * `changes` (as `changesIn` gives them) has a shown change of a medication. Otherwise `answers` as it is, and the two
- * questions are never asked; `ask` gives a question's rows.
- */
-export async function withImportHistory(
-  answers: Answers,
-  changes: readonly Finding[],
-  ask: (question: string) => Promise<readonly AnsweredRow[]>,
-): Promise<Answers> {
-  const imports = new Set(rowsOf(answers, IMPORTS).map((row) => row.import));
-  const shown = changes.some(
-    ({ direction, medication }) =>
-      direction !== "not enough results" && medication.entry,
-  );
-  if (imports.size < 2 || !shown) return answers;
-  const rows = await Promise.all(
-    IMPORT_HISTORY.map(async (question) => [question, await ask(question)]),
-  );
-  return { ...answers, ...Object.fromEntries(rows) };
-}
-
-/**
- * How the pod came to hold what What changed reads, from the rows of the imports, the revisions and the versions in
- * `answers`; none until the pod holds two imports.
- *
- * - `pulls`: the imports, in the order they began, each `{ label, started, hospital, retrieved, asOf, brought, revised }`;
- *   `hospital`, `retrieved` and `asOf` (the world's date the hospital answered as of, its document's
- *   `rec:answeredAsOf`) only when a document says them, `brought` is how many records it brought in and `revised`
- *   how many of those were a new version of a record already held;
- * - `revisions`: for each medication of `findings` whose record has more than one version, `{ finding, steps }`, a step
- *   `{ from, to, pull, arrived, asOf, said }` for each arrival after the first: the versions numbered in the order they
- *   came, the number of the pull that brought `to`, `asOf` (that pull's, only when it has one), and `said`, what differs between the two, as `differences` gives it.
- */
-export function howOf(
-  answers: Answers,
-  findings: readonly Finding[],
-): How | undefined {
-  const imports = new Map<
-    string,
-    { label: string; started: string; records: Set<string> }
-  >();
-  for (const row of rowsOf(answers, IMPORTS)) {
-    const each = imports.get(row.import!) ?? {
-      label: row.importLabel!,
-      started: row.started!,
-      records: new Set(),
-    };
-    each.records.add(row.record!);
-    imports.set(row.import!, each);
-  }
-  if (imports.size < 2) return undefined;
-  const arrivals = rowsOf(answers, REVISIONS);
-  const pulls = [...imports].map(([id, each]) => {
-    const own = arrivals.filter((row) => row.import === id);
-    const document = own.find(
-      (row) =>
-        row.hospital !== undefined ||
-        row.retrieved !== undefined ||
-        row.answeredAsOf !== undefined,
-    );
-    return {
-      label: each.label,
-      started: each.started,
-      ...(document?.hospital !== undefined && { hospital: document.hospital }),
-      ...(document?.retrieved !== undefined && {
-        retrieved: document.retrieved,
-      }),
-      ...(document?.answeredAsOf !== undefined && {
-        asOf: document.answeredAsOf,
-      }),
-      brought: each.records.size,
-      revised: new Set(
-        own
-          .filter((row) => row.previous !== undefined)
-          .map((row) => row.record),
-      ).size,
-    };
-  });
-  const stated = new Map<string, Map<string, string[]>>();
-  for (const row of rowsOf(answers, VERSIONS)) {
-    const fields = stated.get(row.version!) ?? new Map<string, string[]>();
-    fields.set(
-      row.field!,
-      [...(fields.get(row.field!) ?? []), valueSaid(row)].sort(),
-    );
-    stated.set(row.version!, fields);
-  }
-  const statements = (version: string) =>
-    stated.get(version) ?? new Map<string, string[]>();
-  const ids = [...imports.keys()];
-  const medications = [
-    ...new Map(
-      findings
-        .filter(({ medication }) => medication.entry)
-        .map((finding) => [finding.medication.entry, finding]),
-    ).values(),
-  ];
-  const revisions = medications.flatMap((finding) => {
-    const records = new Set(
-      rowsOf(answers, SOURCES)
-        .filter((row) => row.entry === finding.medication.entry)
-        .map((row) => row.record),
-    );
-    return [...records].flatMap((record) => {
-      const seen = new Set<string>();
-      const arrived = arrivals.filter(
-        (row) =>
-          row.record === record &&
-          !seen.has(row.revision!) &&
-          seen.add(row.revision!),
-      );
-      const versions = [...new Set(arrived.map((row) => row.version))];
-      const steps = arrived.slice(1).map((row, at) => ({
-        from: versions.indexOf(arrived[at]!.version) + 1,
-        to: versions.indexOf(row.version) + 1,
-        pull: ids.indexOf(row.import!) + 1,
-        arrived: row.arrived!,
-        asOf: pulls[ids.indexOf(row.import!)]?.asOf,
-        said: differences(
-          statements(arrived[at]!.version!),
-          statements(row.version!),
-        ),
-      }));
-      return steps.length === 0 ? [] : [{ finding, steps }];
-    });
-  });
-  return { pulls, revisions };
-}
-
-/** The values of one side of a difference, or `none`. */
-export const valuesSaid = (values: readonly string[]) =>
-  values.length === 0 ? "none" : values.join(", ");
-
-/**
- * One pull as the mechanism lists it: from where, as of the world's date it answered for (else retrieved when, else the
- * day it came in), and what it brought in.
- */
-export function pullSaid({
-  label,
-  started,
-  hospital,
-  retrieved,
-  asOf,
-  brought,
-  revised,
-}: Pull): string {
-  const records = `${brought} ${brought === 1 ? "record" : "records"}`;
-  const when =
-    asOf !== undefined
-      ? `as of ${dayInWords(asOf)}`
-      : retrieved === undefined
-        ? localDayInWords(started)
-        : `retrieved ${localDayInWords(retrieved)}`;
-  const newer =
-    revised === 0
-      ? ""
-      : revised === 1
-        ? ", 1 of them a new version of one the pod already held"
-        : `, ${revised} of them new versions of records the pod already held`;
-  return `From ${placeName(hospital ?? label)}, ${when}: ${records}${newer}.`;
-}
-
 /**
  * An entry's part in an address: the end of its IRI after its last `:` or `#`, which a host never turns back into one.
  * An entry is named under its pod's base, and this part is not, so one entry has one address in every pod.
@@ -1855,375 +758,6 @@ export function heldAt(
     : { series, version: series.versions.find(({ iri }) => iri === origin)! };
 }
 
-/** What names a code's page: the series of the version its name, else its status, else its ingredients came from. */
-function seriesOf(
-  said: About | undefined,
-  held: readonly Series[],
-): Series | undefined {
-  for (const part of [said?.name, said?.status, said?.ingredients]) {
-    const found = part === undefined ? undefined : heldAt(part.origin, held);
-    if (found !== undefined) return found.series;
-  }
-  return undefined;
-}
-
-/**
- * The table versions the matcher's counting Sames of each entry's records cite, by the entry's IRI, as the vocabulary's
- * `tables/joined-by.rq` gives them (`pod.joinedBy()`). A version the app does not hold is left out by `entryOf`.
- */
-export async function joinedBy(
-  pod: Pick<Pod, "joinedBy">,
-): Promise<Map<string, string[]>> {
-  const joined = new Map<string, string[]>();
-  for (const { entry, used } of await pod.joinedBy())
-    joined.set(entry, [...(joined.get(entry) ?? []), used]);
-  return joined;
-}
-
-/** What Cascade did with an entry seen more than once, as `seenAt` gives it, in a sentence about the entry itself. */
-function seenSaid({ places, across }: Seen, one: string): string {
-  return across > 1
-    ? `Cascade recorded it ${where(places)} and keeps it as one ${one}.`
-    : `It arrived more than once${places.length === 0 ? "" : ` from ${places[0]}`}. Cascade keeps it as one ${one}.`;
-}
-
-/**
- * A line for each document an entry's source rows came from, the oldest arrival first, as `entryOf`'s `where`;
- * `issued` is the date of the report each document held, by document, which the line says when it has one.
- */
-function linesOf(
-  rows: readonly Row[],
-  issued: ReadonlyMap<string, string> = new Map(),
-): Where[] {
-  const lines = new Map<
-    string,
-    Omit<Where, "records"> & { records: Set<string> }
-  >();
-  for (const row of rows) {
-    const document = (row.document ?? row.record)!;
-    const at = lines.get(document);
-    if (at === undefined)
-      lines.set(document, {
-        place: placeOf(row),
-        ...(issued.has(document) && { issued: issued.get(document) }),
-        ...(row.retrieved !== undefined && { retrieved: row.retrieved }),
-        arrived: row.arrived,
-        ...(row.hospital !== undefined &&
-          row.importLabel !== undefined && { importLabel: row.importLabel }),
-        records: new Set([row.record!]),
-      });
-    else {
-      at.records.add(row.record!);
-      if (compare("date", row.arrived ?? "", at.arrived ?? "") < 0)
-        at.arrived = row.arrived;
-    }
-  }
-  return [...lines.values()]
-    .map((line) => ({ ...line, records: line.records.size }))
-    .sort((a, b) => compare("date", a.arrived ?? "", b.arrived ?? ""));
-}
-
-/** What the tables say of each of `codes`, as `entryOf`'s `known` lines: those of a table among `held` only. */
-function claimsOf(
-  codes: readonly string[],
-  about: Abouts,
-  held: readonly Series[],
-): Known[] {
-  const known: Known[] = [];
-  for (const code of codes) {
-    const said = about.get(code);
-    if (said === undefined) continue;
-    const notation = said.notation ?? codeShown(code);
-    const claim = (part: { readonly origin: string }, sentence: string) => {
-      const from = heldAt(part.origin, held);
-      if (from !== undefined) known.push({ sentence, from });
-    };
-    if (said.name !== undefined)
-      claim(said.name, `${notation} is named "${said.name.label}".`);
-    if (said.status?.deprecated === true) {
-      const instead = said.status.replacedBy.map(
-        (each) => about.get(each)?.notation ?? codeShown(each),
-      );
-      claim(
-        said.status,
-        `${notation} is retired${instead.length === 0 ? "" : `, replaced by ${listed(instead)}`}.`,
-      );
-    }
-    if ((said.ingredients?.codes.length ?? 0) > 0) {
-      const names = said.ingredients!.codes.map(
-        (each) => about.get(each)?.name?.label ?? codeShown(each),
-      );
-      claim(
-        said.ingredients!,
-        `${notation} ${names.length === 1 ? "has the ingredient" : "has the ingredients"} ${listed(names)}.`,
-      );
-    }
-  }
-  return known;
-}
-
-/**
- * What a variant entry's page says that no other kind's does, from `variantReports`: `what`, its genes and expressions
- * as written; `codes`, its ClinVar IDs, linked to the series `said` read them from when `held` holds it; `issued`, the
- * date of each report by the document it came from, which is a document of the variant too; and `known`, each report
- * oldest first, what ClinVar says today with the table it was read from, then the counsellor sentence.
- */
-function variantFacts(
-  answers: Answers,
-  entry: string,
-  { name, asked, reports, clinvar, from, namedFrom }: VariantReport,
-  said: VariantsSaid | undefined,
-  held: readonly Series[],
-) {
-  const genes = [
-    ...new Set(
-      rowsOf(answers, VARIANTS)
-        .filter((row) => row.variant === entry)
-        .flatMap(({ gene }) => gene ?? []),
-    ),
-  ];
-  const facts: [string, readonly string[]][] = [
-    [genes.length === 1 ? "Gene" : "Genes", genes],
-    [asked.hgvs.length === 1 ? "Expression" : "Expressions", asked.hgvs],
-  ];
-  const series = held.find(({ iri }) => iri === said?.says.get(entry)?.series);
-  const dates = new Map(
-    rowsOf(answers, REPORTS).map(({ report, date }) => [report, date]),
-  );
-  const issued = new Map<string, string>();
-  for (const { report } of reports)
-    for (const row of rowsOf(answers, SOURCES))
-      if (
-        row.entry === report &&
-        row.document !== undefined &&
-        dates.get(report) !== undefined &&
-        !issued.has(row.document)
-      )
-        issued.set(row.document, dates.get(report)!);
-  return {
-    what: facts
-      .filter(([, texts]) => texts.length > 0)
-      .map(([head, texts]) => ({ head, text: texts.join(", ") })),
-    codes: asked.variations.map((notation) => ({
-      notation,
-      ...(series !== undefined && { series }),
-    })),
-    issued,
-    differs: reports.some(({ tag }) => tag === DIFFERS),
-    known: [
-      ...(namedFrom === undefined
-        ? []
-        : [
-            {
-              sentence: `ClinVar names this variation ${name}.`,
-              from: namedFrom,
-            },
-          ]),
-      ...reports.map(({ sentence, tag }) => ({
-        sentence,
-        ...(tag !== undefined && { tag }),
-      })),
-      ...(clinvar === undefined
-        ? []
-        : [{ sentence: clinvar, ...(from !== undefined && { from }) }]),
-      { sentence: COUNSELLOR },
-    ] as Known[],
-  };
-}
-
-/**
- * The entry whose address part is `id` (see `entryId`), as its page reads it, or undefined when no row of "Where it
- * came from" has it. `answers` holds the rows of each of `questionsOf(sections)`, by question, `sections` being the
- * app's tiles; `about` is `codesSaid`'s answer, and `held` the tables' `held()`, both empty until the tables can say;
- * `joined` is `joinedBy`'s answer, which names on the entry's seen-more-than-once line the held table version whose rows
- * joined its records.
- *
- * - `entry`, `name`, `kind` (`allergy`) and `tags`, as a row of its section has them: `Retired code`, `Needs review`
- *   when What needs review names it (an entry no section shows too), and `Differs` when a report of a variant does;
- * - `what`: the section's columns after the name, as `{ head, text }`; `recorded`, the record's own name when the tables
- *   named it otherwise; and `codes`, each `{ notation, series }`, the series that names it when one is held;
- * - `where`: a line for each document the entry's records came from, a record with none its own, the oldest arrival
- *   first, each `{ place, issued, retrieved, arrived, importLabel, records }`; `importLabel` only when a hospital is the place, `issued` only on a variant's line a report also came from;
- * - `known`: what Cascade did, each review line tagged `Needs review`, each pair of medications that share an ingredient
- *   the entry is one of, then what the tables say of each code, as `{ sentence, tag, from }`, a table's claim with
- *   `from`, the `{ series, version }` among `held` it came from; and `credits`, each cited series' once.
- *
- * An entry no section shows is named and kinded from its label, and has no columns or codes.
- *
- * A variant (an entry `variantReports` knows, whichever tile shows it, or none, and then named as it names it) has
- * instead, by `variantFacts`: its genes and expressions for `what`, its ClinVar IDs for `codes`, the date of each report on the `where` line of its document as `issued`, and `known` lines
- * for each report, ClinVar today and the counsellor sentence; `said` is `variantsSaid`'s answer, none until the tables
- * can say.
- */
-export function entryOf(
-  answers: Answers,
-  id: string,
-  {
-    about = new Map(),
-    said,
-    held = [],
-    joined = new Map(),
-    sections = [],
-  }: {
-    about?: Abouts;
-    said?: VariantsSaid;
-    held?: readonly Series[];
-    joined?: ReadonlyMap<string, readonly string[]>;
-    sections?: readonly Section[];
-  } = {},
-): Entry | undefined {
-  const sources = rowsOf(answers, SOURCES);
-  const entry = sources.find((row) => entryId(row.entry!) === id)?.entry;
-  if (entry === undefined) return undefined;
-  const ofEntry = <R extends Row>(rows: readonly R[]) =>
-    rows.filter((row) => row.entry === entry);
-  const section = sections.find(
-    (each) => ofEntry(sectionRows(each, answers, said)).length > 0,
-  );
-  const rows =
-    section === undefined ? [] : ofEntry(sectionRows(section, answers, said));
-  const found =
-    rowsOf(answers, VARIANTS).length === 0 &&
-    rowsOf(answers, REPORTS).length === 0
-      ? undefined
-      : variantReports(answers, said, held).get(entry);
-  const variant =
-    found === undefined
-      ? undefined
-      : variantFacts(answers, entry, found, said, held);
-  const label = [
-    ...rows,
-    ...ofEntry(sources),
-    ...ofEntry(rowsOf(answers, REVIEW)),
-  ]
-    .map((row) => row.entryLabel)
-    .find((each) => each !== undefined);
-  const labelled = fromLabel(label);
-  const kind = section?.one ?? labelled.one;
-  const namings = rows.map((row) => namingOf(section!, row, about));
-  const given = namings.find((each) => each.label !== undefined)?.label;
-  const own =
-    rows.map((row) => row[section!.field]).find(Boolean) ?? found?.name;
-  const title = given ?? (own || labelled.name);
-
-  const codes = [
-    ...new Set(
-      rows
-        .flatMap((row) => section!.codes.map((column) => row[column]))
-        .filter(isCode),
-    ),
-  ];
-
-  const known: Known[] = [];
-  const seen = seenAt(answers).get(entry);
-  const matched = [
-    ...new Map(
-      (joined.get(entry) ?? []).flatMap((used) => {
-        const at = heldAt(used, held);
-        return at === undefined ? [] : [[used, at] as const];
-      }),
-    ).values(),
-  ];
-  const how = (at: HeldAt) => ({ from: at, fromLead: "Matched using" });
-  if (seen !== undefined)
-    known.push({
-      sentence: seenSaid(seen, kind),
-      ...(matched.length > 0 && how(matched.shift()!)),
-    });
-  else if (matched.length > 0)
-    known.push({
-      sentence: `Cascade keeps it as one ${kind}.`,
-      ...how(matched.shift()!),
-    });
-  for (const at of matched)
-    known.push({ from: at, fromLead: "Also matched using" });
-  const reviews = new Map<string, string>();
-  for (const row of ofEntry(rowsOf(answers, REVIEW)))
-    reviews.set(
-      reviewKey(row),
-      capitalised(reviewSaid(row, { name: title, one: kind })),
-    );
-  for (const sentence of reviews.values())
-    known.push({ sentence, tag: NEEDS_REVIEW });
-  for (const { sentence, entries } of sharedIngredients(
-    named(answers, about, sections),
-    about,
-  )) {
-    const origin = entries.find((each) => each.entry === entry)?.origin;
-    const from = origin === undefined ? undefined : heldAt(origin, held);
-    if (from !== undefined)
-      known.push({ sentence: capitalised(sentence), from });
-  }
-  known.push(...claimsOf(codes, about, held));
-  if (variant !== undefined) known.push(...variant.known);
-
-  return {
-    entry,
-    name: title === UNNAMED ? `An unnamed ${kind}` : title,
-    kind,
-    tags: tagsOf({
-      differs: variant?.differs === true,
-      review: reviews.size > 0,
-      retired: namings.some((each) => each.retired),
-    }),
-    what:
-      variant !== undefined
-        ? variant.what
-        : section === undefined
-          ? []
-          : section.columns.slice(1).flatMap((column) => {
-              const texts = [
-                ...new Set(
-                  rows.map((row) => column.show(row) ?? "").filter(Boolean),
-                ),
-              ];
-              return texts.length === 0
-                ? []
-                : [{ head: column.head, text: texts.join(", ") }];
-            }),
-    ...(given !== undefined &&
-      own !== undefined &&
-      own !== given && { recorded: own }),
-    codes:
-      variant !== undefined
-        ? variant.codes
-        : codes.map((code) => {
-            const series = seriesOf(about.get(code), held);
-            return {
-              notation: about.get(code)?.notation ?? codeShown(code),
-              ...(series !== undefined && { series }),
-            };
-          }),
-    ...(section?.question === LABS && { testCodes: codes }),
-    where: linesOf(ofEntry(sources), variant?.issued),
-    known,
-    credits: [
-      ...new Set(known.flatMap(({ from }) => from?.series.credit ?? [])),
-    ],
-  };
-}
-
-/**
- * The LOINC panels the held panel members tables list the lab result `entry` (`entryOf`'s answer) in, as `entryPage`
- * takes them: for each version among `held` that lists its test code in a panel, its series and version and the panels
- * with their requirement. Nothing for an entry that is no lab result, or when the tables cannot say.
- */
-export async function panelsOf(
-  entry: Entry | undefined,
-  {
-    tables,
-    held,
-  }: { tables: Pick<Tables, "inPanels">; held: readonly Series[] },
-): Promise<(Omit<InPanels, "version"> & HeldAt)[]> {
-  const found = await Promise.all(
-    (entry?.testCodes ?? []).map((code) => tables.inPanels(code)),
-  );
-  return found.flat().flatMap((each) => {
-    const at = heldAt(each.version, held);
-    return at === undefined ? [] : [{ ...each, ...at }];
-  });
-}
-
 /** What an import is doing, as `pod.import`'s `onProgress` says it: `converting, 3 of 10 documents done`. */
 export function importPart({
   part,
@@ -2242,7 +776,7 @@ export function importPart({
 }
 
 /** The demo hospitals, as far as `demoPeople` reads them. */
-export interface Demo {
+interface Demo {
   readonly hospital: Hospital;
   readonly patients: Readonly<Record<string, Bundle>>;
 }
@@ -2383,7 +917,7 @@ export function tableId(series: string): string {
 }
 
 /** How long before `now` the time `at` was: `just now`, `5 minutes ago`, `2 hours ago`, `3 days ago`. */
-export function ago(at: string, now = Date.now()): string {
+function ago(at: string, now = Date.now()): string {
   const minutes = Math.floor((now - Date.parse(at)) / 60_000);
   if (Number.isNaN(minutes)) return "at an unknown time";
   const said = (count: number, unit: string) =>
@@ -2428,7 +962,7 @@ export function versionName({ label, issued }: Version): string {
 }
 
 /** A code, as written: the end of its IRI. */
-export function codeShown(code: string): string {
+function codeShown(code: string): string {
   return code.replace(/^.*[/#]/, "");
 }
 
@@ -2648,28 +1182,6 @@ export function utcInstant(asOf: string | undefined): string | undefined {
     : new Date(time).toISOString().replace(".000Z", "Z");
 }
 
-/** A time of the app's clock as the person's own day, in the words `dayInWords` uses: `29 January 2024`. */
-function localDayInWords(text: string): string {
-  if (/^\d{4}-\d\d-\d\d$/.test(String(text))) return dayInWords(String(text));
-  const date = new Date(Date.parse(String(text)));
-  return Number.isNaN(date.getTime())
-    ? String(text)
-    : `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
-}
-
-/** When a new version arrived, in the words `pullSaid` gives its import's day: `on 17 October 2026`, or `as of 1 February 2025`. */
-export function stepWhenSaid({
-  arrived,
-  asOf,
-}: Pick<Step, "arrived" | "asOf">): string {
-  return asOf === undefined ? onDaySaid(arrived) : `as of ${dayInWords(asOf)}`;
-}
-
-/** A time of the app's clock as the person's own day, said as `stepWhenSaid` says a version's arrival: `on 17 October 2026`. */
-export function onDaySaid(time: string): string {
-  return `on ${localDayInWords(time)}`;
-}
-
 /**
  * A date or a time said as a sentence says a day, in words: `1 February 2024`; the text as written when it does not
  * begin with a real day, as `2024-13-45` does not.
@@ -2687,7 +1199,7 @@ export const dayAtInWords = (time: number) =>
   dayOrAsWritten(new Date(time).toISOString());
 
 /** The UTC day of an instant, in words: `1 February 2024`. */
-export function dayInWords(asOf: string): string {
+function dayInWords(asOf: string): string {
   const day = new Date(Date.parse(asOf));
   return `${day.getUTCDate()} ${MONTHS[day.getUTCMonth()]} ${day.getUTCFullYear()}`;
 }
