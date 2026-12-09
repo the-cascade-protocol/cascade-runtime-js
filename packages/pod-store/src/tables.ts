@@ -243,10 +243,12 @@ export class TableRows {
     this.#holds = db.prepare(
       "SELECT 1 FROM reference_row WHERE origin = ? AND subject = ? LIMIT 1",
     );
-    // A version of a series of the kind: prov:specializationOf its series, which gives cascade:tableKind.
+    // A version of a series of the kind: prov:specializationOf its series, which gives cascade:tableKind. By series, then
+    // version, IRI: of two series that both answer, the one a read keeps is the same at every run.
     this.#origins = db.prepare(
-      `SELECT DISTINCT version.iri FROM version
-       JOIN other kind ON kind.subject = version.record AND kind.predicate = 'cascade:tableKind' AND kind.object = ?`,
+      `SELECT DISTINCT version.record, version.iri FROM version
+       JOIN other kind ON kind.subject = version.record AND kind.predicate = 'cascade:tableKind' AND kind.object = ?
+       ORDER BY version.record, version.iri`,
     );
     // M10: the version the pod names current (`pod_named_version`), else its series' default, else (an app's) the end
     // of its line.
@@ -273,7 +275,7 @@ export class TableRows {
     return String(this.#series.get(origin)?.["series"] ?? "");
   }
 
-  /** The versions of every series of a table kind. */
+  /** The versions of every series of a table kind, by series IRI, then version IRI. */
   origins(kind: string): string[] {
     return this.#origins.all(kind).map((row) => String(row["iri"]));
   }
@@ -301,7 +303,7 @@ export class TableRows {
 
   /**
    * The name each code has in the current version of a names table (`cascade:CodeNames`, M10): its `skos:prefLabel`,
-   * with the version that gives it. A code no current names table names is left out; of two that do, the first kept.
+   * with the version that gives it. A code no current names table names is left out; of two that do, the one of the least series IRI kept.
    */
   codeNames(codes: readonly string[]): {
     readonly code: string;
@@ -325,7 +327,7 @@ export class TableRows {
   /**
    * Each code a current version of a retired codes table (`cascade:RetiredCodes`, M10) says is retired (`owl:deprecated
    * true`), with each replacement it gives and that version. A code no current version retires is left out; of two that
-   * do, the first kept.
+   * do, the one of the least series IRI kept.
    */
   retiredCodes(codes: readonly string[]): {
     readonly code: string;

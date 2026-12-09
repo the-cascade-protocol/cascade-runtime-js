@@ -138,12 +138,15 @@ export function storeRows(pod: {
  * finds none, or two or more distinct rows, gets no verdict; one row gets a verdict from each version that holds it.
  */
 export function storeAgreement(
-  store: Pick<StoreCalls, "variants" | "variantReports" | "variantRows">,
+  store: Pick<
+    StoreCalls,
+    "medicationHistory" | "variants" | "variantReports" | "variantRows"
+  >,
 ): TextRow[] {
-  const variants = store.variants() as unknown as readonly Row[];
-  const reports = store.variantReports() as unknown as readonly Row[];
+  const rows = storeRows({ store });
+  const reports = rows.reports();
   const found = new Map(
-    [...variantsAsked(variants)].map(([variant, each]) => [
+    [...variantsAsked(rows.variants())].map(([variant, each]) => [
       variant,
       store.variantRows(each),
     ]),

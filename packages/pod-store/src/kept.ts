@@ -184,6 +184,13 @@ export async function keptOn(
   const keptAt = async (place: { revision(): Promise<string> }) =>
     matches && store.loads === synced ? await place.revision() : "";
   const { calls, reads, facts } = index;
+  let tables: TableRows | undefined;
+  /** The store's one `TableRows`, made at its first read, its current versions found again at each: a step may name others. */
+  const tableRows = () => {
+    tables ??= new TableRows(store.db);
+    tables.forget();
+    return tables;
+  };
   return {
     index,
     made,
@@ -228,9 +235,9 @@ export async function keptOn(
       recordFrom: (iri) => facts.recordFrom(iri),
       joinedBy: () => facts.joinedBy(),
       exportLens: () => facts.exportLens(),
-      codeNames: (codes) => new TableRows(store.db).codeNames(codes),
-      retiredCodes: (codes) => new TableRows(store.db).retiredCodes(codes),
-      variantRows: (variant) => new TableRows(store.db).variantRows(variant),
+      codeNames: (codes) => tableRows().codeNames(codes),
+      retiredCodes: (codes) => tableRows().retiredCodes(codes),
+      variantRows: (variant) => tableRows().variantRows(variant),
     },
   };
 }
