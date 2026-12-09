@@ -560,6 +560,9 @@ export class Reads {
     cursor,
   }: { limit?: number; cursor?: string } = {}): Page<ActivityRow> {
     const limit = pageLimit(asked);
+    const causeOf = this.db.prepare(
+      "SELECT earlier FROM activity_informed_by WHERE activity = ? ORDER BY earlier LIMIT 1",
+    );
     const acts = this.db
       .prepare(
         `WITH kinds(class, kind) AS (VALUES ('cascade:DocumentImport', 'import'), ('cascade:HandEntrySession', 'entry'),
@@ -588,16 +591,7 @@ export class Reads {
         const kind = String(row["kind"]) as ActivityRow["kind"];
         const started = String(row["started"]);
         const cause =
-          kind === "matcher"
-            ? text(
-                this.db
-                  .prepare(
-                    "SELECT earlier FROM activity_informed_by WHERE activity = ? ORDER BY earlier LIMIT 1",
-                  )
-                  .get(act) ?? {},
-                "earlier",
-              )
-            : null;
+          kind === "matcher" ? text(causeOf.get(act) ?? {}, "earlier") : null;
         // A note's time is in `other`, with its datatype in the column an act's instant is in.
         const instant =
           kind === "note"
