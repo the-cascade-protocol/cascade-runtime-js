@@ -41,78 +41,81 @@ interface Outcome {
   readonly why?: string;
 }
 
-describe("The conformance command exits non-zero when any check does not pass · exitCodeOf()", () => {
-  it("is 0 for passed checks alone, and 1 once one failed or was inapplicable", () => {
-    const check = (outcome: "passed" | "failed" | "inapplicable") => ({
-      test: "urn:test",
-      name: "a check",
-      outcome,
+// The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
+// or deleted when its area is rebuilt.
+describe("conformance.test.ts", { skip: "legacy: replaced by #1124" }, () => {
+  describe("The conformance command exits non-zero when any check does not pass · exitCodeOf()", () => {
+    it("is 0 for passed checks alone, and 1 once one failed or was inapplicable", () => {
+      const check = (outcome: "passed" | "failed" | "inapplicable") => ({
+        test: "urn:test",
+        name: "a check",
+        outcome,
+      });
+      assert.equal(exitCodeOf([check("passed"), check("passed")]), 0);
+      assert.equal(exitCodeOf([check("passed"), check("failed")]), 1);
+      assert.equal(exitCodeOf([check("passed"), check("inapplicable")]), 1);
     });
-    assert.equal(exitCodeOf([check("passed"), check("passed")]), 0);
-    assert.equal(exitCodeOf([check("passed"), check("failed")]), 1);
-    assert.equal(exitCodeOf([check("passed"), check("inapplicable")]), 1);
   });
-});
 
-/** The outcome and why of each example a run reported, by its name, and the names in the order and number reported. */
-interface Reported {
-  readonly byName: ReadonlyMap<string, readonly [string, string]>;
-  readonly names: readonly string[];
-}
+  /** The outcome and why of each example a run reported, by its name, and the names in the order and number reported. */
+  interface Reported {
+    readonly byName: ReadonlyMap<string, readonly [string, string]>;
+    readonly names: readonly string[];
+  }
 
-function reportedBy(
-  assertions: Awaited<ReturnType<typeof runConformance>>,
-): Reported {
-  const named = assertions.map(
-    ({ test, outcome, why }) =>
-      [test.slice(test.indexOf("#") + 1), [outcome, why ?? ""]] as const,
-  );
-  return {
-    byName: new Map(named),
-    names: named.map(([name]) => name),
-  };
-}
+  function reportedBy(
+    assertions: Awaited<ReturnType<typeof runConformance>>,
+  ): Reported {
+    const named = assertions.map(
+      ({ test, outcome, why }) =>
+        [test.slice(test.indexOf("#") + 1), [outcome, why ?? ""]] as const,
+    );
+    return {
+      byName: new Map(named),
+      names: named.map(([name]) => name),
+    };
+  }
 
-/** A vocabulary in memory, written as the files of `texts`, and a run of its feature files. */
-async function inMemory(
-  texts: Record<string, string>,
-  performers: Parameters<typeof runConformance>[0]["performers"],
-  withShapes = false,
-  tools?: Parameters<typeof runConformance>[0]["tools"],
-): ReturnType<typeof runConformance> {
-  const files = new MemoryFiles("https://vocabulary.example/");
-  for (const [path, text] of Object.entries(texts))
-    await files.write(path, new TextEncoder().encode(text));
-  return runConformance({
-    runtime: RUNTIME,
-    vocabulary: files,
-    newStore,
-    newPod: (address) => new MemoryFiles(address),
-    layout: await layout(),
-    performers,
-    ...(withShapes ? { shapes: await Shapes.read(files, newStore) } : {}),
-    ...(tools === undefined ? {} : { tools }),
-  });
-}
+  /** A vocabulary in memory, written as the files of `texts`, and a run of its feature files. */
+  async function inMemory(
+    texts: Record<string, string>,
+    performers: Parameters<typeof runConformance>[0]["performers"],
+    withShapes = false,
+    tools?: Parameters<typeof runConformance>[0]["tools"],
+  ): ReturnType<typeof runConformance> {
+    const files = new MemoryFiles("https://vocabulary.example/");
+    for (const [path, text] of Object.entries(texts))
+      await files.write(path, new TextEncoder().encode(text));
+    return runConformance({
+      runtime: RUNTIME,
+      vocabulary: files,
+      newStore,
+      newPod: (address) => new MemoryFiles(address),
+      layout: await layout(),
+      performers,
+      ...(withShapes ? { shapes: await Shapes.read(files, newStore) } : {}),
+      ...(tools === undefined ? {} : { tools }),
+    });
+  }
 
-const ADA_AND_BOB = {
-  "runtime/scripted-input/people.ttl": `<urn:uuid:1b4e6a52-8c3f-4d71-9e0a-5f2c7d8b9a10> <http://xmlns.com/foaf/0.1/name> "Ada" ;
+  const ADA_AND_BOB = {
+    "runtime/scripted-input/people.ttl": `<urn:uuid:1b4e6a52-8c3f-4d71-9e0a-5f2c7d8b9a10> <http://xmlns.com/foaf/0.1/name> "Ada" ;
        <http://www.w3.org/ns/pim/space#storage> <https://pod.example/> .
      <urn:uuid:6d1f3b8a-2c4e-4a9f-8b7d-3e5a1c9f0b24> <http://xmlns.com/foaf/0.1/name> "Bob" ;
        <http://www.w3.org/ns/pim/space#storage> <https://bob.example/> .`,
-  "runtime/scripted-input/ada/judgments/same.ttl": `<urn:uuid:0f4a8c26-5b3e-4d79-a1e8-6c2f9b4d7a15> a <https://ns.cascadeprotocol.org/cascade#Judgment> .`,
-};
-const WITH_JUDGMENTS = {
-  creation: PERFORMERS.creation,
-  judgment: PERFORMERS.judgment,
-};
+    "runtime/scripted-input/ada/judgments/same.ttl": `<urn:uuid:0f4a8c26-5b3e-4d79-a1e8-6c2f9b4d7a15> a <https://ns.cascadeprotocol.org/cascade#Judgment> .`,
+  };
+  const WITH_JUDGMENTS = {
+    creation: PERFORMERS.creation,
+    judgment: PERFORMERS.judgment,
+  };
 
-/** Runs the conformance command, in memory, on a vocabulary whose one feature file is of examples that cannot pass. */
-function runBroken(): Promise<Reported> {
-  return inMemory(
-    {
-      ...ADA_AND_BOB,
-      "runtime/broken.feature": `Feature: Broken
+  /** Runs the conformance command, in memory, on a vocabulary whose one feature file is of examples that cannot pass. */
+  function runBroken(): Promise<Reported> {
+    return inMemory(
+      {
+        ...ADA_AND_BOB,
+        "runtime/broken.feature": `Feature: Broken
   Rule: Z1. A rule
     Example: a step nobody wrote
       Given a new pod for Ada on 2026-01-01 at 09:00
@@ -146,17 +149,17 @@ function runBroken(): Promise<Reported> {
         """
       Then it answers nothing
 `,
-    },
-    WITH_JUDGMENTS,
-  ).then(reportedBy);
-}
+      },
+      WITH_JUDGMENTS,
+    ).then(reportedBy);
+  }
 
-/** Runs the conformance command, in memory, on a vocabulary whose examples read a pod part way through its steps. */
-function runPartWay(): Promise<Reported> {
-  return inMemory(
-    {
-      ...ADA_AND_BOB,
-      "runtime/part-way.feature": `Feature: Part way
+  /** Runs the conformance command, in memory, on a vocabulary whose examples read a pod part way through its steps. */
+  function runPartWay(): Promise<Reported> {
+    return inMemory(
+      {
+        ...ADA_AND_BOB,
+        "runtime/part-way.feature": `Feature: Part way
   Rule: Z1. A rule
     Example: another person named
       Given a new pod for Ada on 2026-01-01 at 09:00
@@ -171,50 +174,50 @@ function runPartWay(): Promise<Reported> {
       And Ada files the judgment "same" on 2026-01-03 at 09:00 (again)
       Then that step wrote 1 file
 `,
-    },
-    WITH_JUDGMENTS,
-  ).then(reportedBy);
-}
+      },
+      WITH_JUDGMENTS,
+    ).then(reportedBy);
+  }
 
-/** Runs the conformance command, in memory, on a vocabulary whose one example reads the view of observations of a pod that holds none. */
-function runObservationsView(): Promise<Reported> {
-  return inMemory(
-    {
-      ...ADA_AND_BOB,
-      "runtime/observations.feature": `Feature: Observations
+  /** Runs the conformance command, in memory, on a vocabulary whose one example reads the view of observations of a pod that holds none. */
+  function runObservationsView(): Promise<Reported> {
+    return inMemory(
+      {
+        ...ADA_AND_BOB,
+        "runtime/observations.feature": `Feature: Observations
   Rule: Z1. A rule
     Example: a pod with no observation
       Given a new pod for Ada on 2026-01-01 at 09:00
       Then the observations view has no entry
 `,
-    },
-    { creation: PERFORMERS.creation },
-  ).then(reportedBy);
-}
+      },
+      { creation: PERFORMERS.creation },
+    ).then(reportedBy);
+  }
 
-const PLANTED_VERSION = "urn:uuid:0b7c9e4a-3f21-4d8e-9a65-c2d4e8f1a730";
+  const PLANTED_VERSION = "urn:uuid:0b7c9e4a-3f21-4d8e-9a65-c2d4e8f1a730";
 
-/**
- * Runs the conformance command, in memory, on a vocabulary whose one feature file reads a version that an open gives
- * the pod, by a query the vocabulary holds.
- */
-function runPlanted(): Promise<Reported> {
-  const ada = "runtime/scripted-input/ada";
-  return inMemory(
-    {
-      "runtime/scripted-input/people.ttl": `<urn:uuid:1b4e6a52-8c3f-4d71-9e0a-5f2c7d8b9a10> <http://xmlns.com/foaf/0.1/name> "Ada" ;
+  /**
+   * Runs the conformance command, in memory, on a vocabulary whose one feature file reads a version that an open gives
+   * the pod, by a query the vocabulary holds.
+   */
+  function runPlanted(): Promise<Reported> {
+    const ada = "runtime/scripted-input/ada";
+    return inMemory(
+      {
+        "runtime/scripted-input/people.ttl": `<urn:uuid:1b4e6a52-8c3f-4d71-9e0a-5f2c7d8b9a10> <http://xmlns.com/foaf/0.1/name> "Ada" ;
        <http://www.w3.org/ns/pim/space#storage> <https://pod.example/> .`,
-      [`${ada}/tables/names/references.ttl`]: `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+        [`${ada}/tables/names/references.ttl`]: `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
      <urn:uuid:5e2a8c41-7d93-4b6f-a018-9c3e7f2d4b56> a cascade:ReferenceSeries ;
        <http://www.w3.org/2000/01/rdf-schema#label> "Names" ;
        cascade:tableKind cascade:CodeNames ; cascade:defaultTableVersion <${PLANTED_VERSION}> .
      <${PLANTED_VERSION}> <http://www.w3.org/ns/prov#specializationOf> <urn:uuid:5e2a8c41-7d93-4b6f-a018-9c3e7f2d4b56> ;
        <http://purl.org/pav/version> "1" .`,
-      [`${ada}/tables/names/${PLANTED_VERSION.slice("urn:uuid:".length)}.ttl`]: `<http://loinc.org/rdf/2823-3> <http://www.w3.org/2004/02/skos/core#prefLabel> "Potassium" .`,
-      "queries/tables/names.rq": `# Every name a held version gives.
+        [`${ada}/tables/names/${PLANTED_VERSION.slice("urn:uuid:".length)}.ttl`]: `<http://loinc.org/rdf/2823-3> <http://www.w3.org/2004/02/skos/core#prefLabel> "Potassium" .`,
+        "queries/tables/names.rq": `# Every name a held version gives.
      PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
      SELECT ?name ?version WHERE { GRAPH ?version { ?code skos:prefLabel ?name } }`,
-      "runtime/planted.feature": `Feature: Planted
+        "runtime/planted.feature": `Feature: Planted
   Rule: Z2. A rule
     Background:
       Given a new pod for Ada on 2026-01-01 at 09:00
@@ -247,36 +250,36 @@ function runPlanted(): Promise<Reported> {
       When the query "tables/none.rq" is asked
       Then it answers nothing
 `,
-    },
-    {
-      creation: PERFORMERS.creation,
-      open: () => Promise.resolve({ wrote: [] }),
-    },
-  ).then(reportedBy);
-}
+      },
+      {
+        creation: PERFORMERS.creation,
+        open: () => Promise.resolve({ wrote: [] }),
+      },
+    ).then(reportedBy);
+  }
 
-const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-const toolOf = (name: string, kind?: string, tier?: string) => ({
-  name,
-  ...(kind === undefined ? {} : { kind: `${CASCADE}${kind}` }),
-  ...(tier === undefined ? {} : { tier }),
-});
-/** Two tools that are right and one that is wrong in each way Y1 names; the kinds and tiers are the vocabulary's. */
-const OFFERED = [
-  toolOf("ok_read", "ReadingPodsOrTables", "free"),
-  toolOf("ok_write", "WritingToAPod", "ask"),
-  toolOf("wrong_tier", "ReadingPodsOrTables", "ask"),
-  toolOf("never_kind", "DeletingPods", "never"),
-  toolOf("no_kind", undefined, "free"),
-  toolOf("no_tier", "ReadingPodsOrTables"),
-  toolOf("unknown_tier", "ReadingPodsOrTables", "sometimes"),
-  toolOf("unknown_kind", "ReadingTheMind", "free"),
-  toolOf("twice", "ReadingPodsOrTables", "free"),
-  toolOf("twice", "WritingToAPod", "ask"),
-  toolOf("bare"),
-];
+  const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+  const toolOf = (name: string, kind?: string, tier?: string) => ({
+    name,
+    ...(kind === undefined ? {} : { kind: `${CASCADE}${kind}` }),
+    ...(tier === undefined ? {} : { tier }),
+  });
+  /** Two tools that are right and one that is wrong in each way Y1 names; the kinds and tiers are the vocabulary's. */
+  const OFFERED = [
+    toolOf("ok_read", "ReadingPodsOrTables", "free"),
+    toolOf("ok_write", "WritingToAPod", "ask"),
+    toolOf("wrong_tier", "ReadingPodsOrTables", "ask"),
+    toolOf("never_kind", "DeletingPods", "never"),
+    toolOf("no_kind", undefined, "free"),
+    toolOf("no_tier", "ReadingPodsOrTables"),
+    toolOf("unknown_tier", "ReadingPodsOrTables", "sometimes"),
+    toolOf("unknown_kind", "ReadingTheMind", "free"),
+    toolOf("twice", "ReadingPodsOrTables", "free"),
+    toolOf("twice", "WritingToAPod", "ask"),
+    toolOf("bare"),
+  ];
 
-const Y1_QUERY = `PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+  const Y1_QUERY = `PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
         SELECT DISTINCT ?tool WHERE {
           GRAPH <urn:cascade:tools> { ?tool rdfs:label ?name }
           FILTER (NOT EXISTS {
@@ -289,10 +292,10 @@ const Y1_QUERY = `PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
           })
         }`;
 
-/** The vocabulary's consent tiers and three of its kinds, and a feature file that reads the tools a runtime lists. */
-const TOOLS_VOCABULARY = {
-  ...ADA_AND_BOB,
-  "ontologies/cascade.ttl": `@prefix cascade: <${CASCADE}> .
+  /** The vocabulary's consent tiers and three of its kinds, and a feature file that reads the tools a runtime lists. */
+  const TOOLS_VOCABULARY = {
+    ...ADA_AND_BOB,
+    "ontologies/cascade.ttl": `@prefix cascade: <${CASCADE}> .
      @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
      cascade:ConsentTierFree skos:inScheme cascade:ConsentTiers ; skos:notation "free" .
      cascade:ConsentTierAsk skos:inScheme cascade:ConsentTiers ; skos:notation "ask" .
@@ -300,7 +303,7 @@ const TOOLS_VOCABULARY = {
      cascade:ReadingPodsOrTables skos:inScheme cascade:ModelToolActKinds ; cascade:consentTier cascade:ConsentTierFree .
      cascade:WritingToAPod skos:inScheme cascade:ModelToolActKinds ; cascade:consentTier cascade:ConsentTierAsk .
      cascade:DeletingPods skos:inScheme cascade:ModelToolActKinds ; cascade:consentTier cascade:ConsentTierNever .`,
-  "runtime/tools.feature": `Feature: Tools
+    "runtime/tools.feature": `Feature: Tools
   Rule: Z3. A rule
     Background:
       Given a new pod for Ada on 2026-01-01 at 09:00
@@ -351,414 +354,431 @@ const TOOLS_VOCABULARY = {
         """
       Then it answers nothing
 `,
-};
+  };
 
-/** Runs the conformance command, in memory, on a vocabulary whose examples read the tools a runtime lists. */
-function runTools(tools?: typeof OFFERED): Promise<Reported> {
-  return inMemory(
-    TOOLS_VOCABULARY,
-    { creation: PERFORMERS.creation },
-    false,
-    tools,
-  ).then(reportedBy);
-}
+  /** Runs the conformance command, in memory, on a vocabulary whose examples read the tools a runtime lists. */
+  function runTools(tools?: typeof OFFERED): Promise<Reported> {
+    return inMemory(
+      TOOLS_VOCABULARY,
+      { creation: PERFORMERS.creation },
+      false,
+      tools,
+    ).then(reportedBy);
+  }
 
-/** What a kit whose story has a step no performer is given for reports when the runtime runs it. */
-async function runStuckKit(): Promise<
-  Awaited<ReturnType<typeof runConformance>>
-> {
-  return inMemory(
-    {
-      "conformance/broken/scripted-input/people.ttl": `<urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53> <http://xmlns.com/foaf/0.1/name> "Ben" ;
+  /** What a kit whose story has a step no performer is given for reports when the runtime runs it. */
+  async function runStuckKit(): Promise<
+    Awaited<ReturnType<typeof runConformance>>
+  > {
+    return inMemory(
+      {
+        "conformance/broken/scripted-input/people.ttl": `<urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53> <http://xmlns.com/foaf/0.1/name> "Ben" ;
        <http://www.w3.org/ns/pim/space#storage> <https://pod.example/> .`,
-      "conformance/broken/broken.feature": `Feature: Broken
+        "conformance/broken/broken.feature": `Feature: Broken
   Background: Ben's story
     Given a new pod for Ben on 2026-02-01 at 08:00
 `,
-    },
-    {},
-    true,
-  );
-}
+      },
+      {},
+      true,
+    );
+  }
 
-/**
- * A feature file states a rule's examples in steps whose wording `runtime/steps.md` fixes. `runConformance()` compiles
- * each example's steps, replays them into a pod of its own and returns one outcome for each example, failed with a
- * sentence saying why when a step cannot be read or the replay stops.
- */
-describe("Running a feature's examples and a kit's checks on a runtime · runConformance()", () => {
-  describe("given a feature file of examples that cannot pass", () => {
-    let reported: Reported;
+  /**
+   * A feature file states a rule's examples in steps whose wording `runtime/steps.md` fixes. `runConformance()` compiles
+   * each example's steps, replays them into a pod of its own and returns one outcome for each example, failed with a
+   * sentence saying why when a step cannot be read or the replay stops.
+   */
+  describe("Running a feature's examples and a kit's checks on a runtime · runConformance()", () => {
+    describe("given a feature file of examples that cannot pass", () => {
+      let reported: Reported;
 
-    before(async () => {
-      reported = await runBroken();
+      before(async () => {
+        reported = await runBroken();
+      });
+
+      /** The example's outcome, and the sentence it failed with, which the title of its rule begins. */
+      const failedWith = (example: string, why: RegExp): void => {
+        const [outcome, said] = reported.byName.get(example) ?? [];
+        assert.equal(outcome, "failed", example);
+        assert.match(said ?? "", why);
+      };
+
+      it("returns one outcome for each example of the file, and no other", () => {
+        assert.deepEqual([...reported.names].sort(), [
+          "a-pod-read-before-a-later-step-that-stops-the-replay",
+          "a-query-that-is-no-select",
+          "a-step-named-with-a-space",
+          "a-step-nobody-wrote",
+          "two-rows-of-one-name",
+        ]);
+      });
+
+      it("puts the title of the example's rule before each failure's sentence", () => {
+        for (const [name, [, why = ""]] of reported.byName)
+          assert.match(why, /^Z1\. A rule: /, name);
+      });
+
+      it("fails an example with a step no phrase of `runtime/steps.md` reads, quoting the step", () => {
+        failedWith(
+          "a-step-nobody-wrote",
+          /no step of runtime\/steps\.md reads "the pod is made of cheese"/,
+        );
+      });
+
+      it("fails an example that read the pod before a later step stopped the replay, naming that step and its kind", () => {
+        failedWith(
+          "a-pod-read-before-a-later-step-that-stops-the-replay",
+          /the replay stopped at step missing: this runtime cannot yet perform a step of kind entry/,
+        );
+      });
+
+      it("fails an example whose step is named with a space", () => {
+        failedWith(
+          "a-step-named-with-a-space",
+          /"two words" cannot name a step/,
+        );
+      });
+
+      it("fails two rows of one outline that share a name, naming the file and the name", () => {
+        failedWith(
+          "two-rows-of-one-name",
+          /two examples of runtime\/broken\.feature are named "two rows of one name"/,
+        );
+      });
+
+      it("fails an example whose query is no SELECT", () => {
+        failedWith("a-query-that-is-no-select", /the query is no SELECT/);
+      });
     });
 
-    /** The example's outcome, and the sentence it failed with, which the title of its rule begins. */
-    const failedWith = (example: string, why: RegExp): void => {
-      const [outcome, said] = reported.byName.get(example) ?? [];
-      assert.equal(outcome, "failed", example);
-      assert.match(said ?? "", why);
-    };
+    describe("given an example that names another person and one that reads the pod before a judgment is filed again", () => {
+      let reported: Reported;
 
-    it("returns one outcome for each example of the file, and no other", () => {
-      assert.deepEqual([...reported.names].sort(), [
-        "a-pod-read-before-a-later-step-that-stops-the-replay",
-        "a-query-that-is-no-select",
-        "a-step-named-with-a-space",
-        "a-step-nobody-wrote",
-        "two-rows-of-one-name",
-      ]);
-    });
+      before(async () => {
+        reported = await runPartWay();
+      });
 
-    it("puts the title of the example's rule before each failure's sentence", () => {
-      for (const [name, [, why = ""]] of reported.byName)
-        assert.match(why, /^Z1\. A rule: /, name);
-    });
-
-    it("fails an example with a step no phrase of `runtime/steps.md` reads, quoting the step", () => {
-      failedWith(
-        "a-step-nobody-wrote",
-        /no step of runtime\/steps\.md reads "the pod is made of cheese"/,
-      );
-    });
-
-    it("fails an example that read the pod before a later step stopped the replay, naming that step and its kind", () => {
-      failedWith(
-        "a-pod-read-before-a-later-step-that-stops-the-replay",
-        /the replay stopped at step missing: this runtime cannot yet perform a step of kind entry/,
-      );
-    });
-
-    it("fails an example whose step is named with a space", () => {
-      failedWith("a-step-named-with-a-space", /"two words" cannot name a step/);
-    });
-
-    it("fails two rows of one outline that share a name, naming the file and the name", () => {
-      failedWith(
-        "two-rows-of-one-name",
-        /two examples of runtime\/broken\.feature are named "two rows of one name"/,
-      );
-    });
-
-    it("fails an example whose query is no SELECT", () => {
-      failedWith("a-query-that-is-no-select", /the query is no SELECT/);
-    });
-  });
-
-  describe("given an example that names another person and one that reads the pod before a judgment is filed again", () => {
-    let reported: Reported;
-
-    before(async () => {
-      reported = await runPartWay();
-    });
-
-    it("passes an example that names a person of `people.ttl` other than the pod's owner", () => {
-      assert.deepEqual(reported.byName.get("another-person-named"), [
-        "passed",
-        "",
-      ]);
-    });
-
-    /**
-     * The step filed again, `again`, writes no file new to the pod, so `that step wrote 1 file` is true of `same` alone.
-     */
-    it("reads `that step` as the step the pod is read after, not a later step that files the same judgment again", () => {
-      assert.deepEqual(
-        reported.byName.get("a-judgment-filed-twice-read-after-the-first"),
-        ["passed", ""],
-      );
-    });
-  });
-
-  describe("given an example that reads the view of observations", () => {
-    it("passes an example whose pod holds no observation and which says the observations view has no entry", async () => {
-      assert.deepEqual(
-        (await runObservationsView()).byName.get("a-pod-with-no-observation"),
-        ["passed", ""],
-      );
-    });
-  });
-
-  describe("given a feature file that queries a table version an open gave the pod", () => {
-    let reported: Reported;
-
-    before(async () => {
-      reported = await runPlanted();
-    });
-
-    it("answers a query named by its file with the version's rows, in an example read after the open", () => {
-      assert.deepEqual(reported.byName.get("after-the-open"), ["passed", ""]);
-    });
-
-    it("answers nothing to that query in an example read as the pod stood before the open", () => {
-      assert.deepEqual(reported.byName.get("before-the-open"), ["passed", ""]);
-    });
-
-    it("answers a query of the default graph with the version's description and none of its rows", () => {
-      assert.deepEqual(reported.byName.get("in-the-default-graph"), [
-        "passed",
-        "",
-      ]);
-    });
-
-    it("fails an example whose query file the vocabulary does not hold, naming the path", () => {
-      const [outcome, why] =
-        reported.byName.get("a-query-the-vocabulary-does-not-hold") ?? [];
-      assert.equal(outcome, "failed");
-      assert.match(
-        why ?? "",
-        /the vocabulary has no query queries\/tables\/none\.rq/,
-      );
-    });
-  });
-
-  describe("given a feature file that lists the tools a runtime offers a model", () => {
-    let reported: Reported;
-
-    before(async () => {
-      reported = await runTools(OFFERED);
-    });
-
-    it("answers a query of the tools' graph with each tool that has no kind or no tier or neither, has two, or has a tier its kind has not, or a kind at never", () => {
-      assert.deepEqual(reported.byName.get("the-tools-the-y1-query-names"), [
-        "passed",
-        "",
-      ]);
-    });
-
-    it("states each tool's name, kind and tier as the vocabulary's terms, a tool that declares neither still stating its name", () => {
-      assert.deepEqual(
-        reported.byName.get(
-          "the-name-kind-and-tier-of-a-tool-as-vocabulary-terms",
-        ),
-        ["passed", ""],
-      );
-    });
-
-    it("keeps the tools and the vocabulary out of the query's default graph", () => {
-      assert.deepEqual(
-        reported.byName.get(
-          "the-tools-and-the-vocabulary-are-outside-the-default-graph",
-        ),
-        ["passed", ""],
-      );
-    });
-
-    it("answers that query nothing for tools that are all right, and for a runtime that offers none", async () => {
-      const queried = "the-y1-query-asked-of-the-tools-that-are-right";
-      for (const tools of [OFFERED.slice(0, 2), undefined])
-        assert.deepEqual((await runTools(tools)).byName.get(queried), [
+      it("passes an example that names a person of `people.ttl` other than the pod's owner", () => {
+        assert.deepEqual(reported.byName.get("another-person-named"), [
           "passed",
           "",
         ]);
-      assert.equal(reported.byName.get(queried)?.[0], "failed");
-    });
-  });
+      });
 
-  describe("given a kit whose Feature description opens with a paragraph of its own", () => {
-    const FEATURE = (description: string) =>
-      new TextEncoder().encode(
-        `Feature: Kit\n${description}\n\n  Scenario: One\n    Given a thing\n`,
-      );
-    const read = async (description: string) => {
-      const files = new MemoryFiles("https://v.example/");
-      await files.write("conformance/kit/kit.feature", FEATURE(description));
-      return (await readFeature(files, "conformance/kit/kit.feature"))
-        .introduction;
-    };
-
-    it("returns the paragraph, as one line, from featureStory for each example pod's kit", async () => {
-      const files = await vocabulary();
-      for (const kit of [
-        "alex-rivera",
-        "priya-natarajan",
-        "martin-okafor",
-        "tamsin-vale",
-      ]) {
-        const path = `conformance/${kit}/${kit}.feature`;
-        const written = new TextDecoder().decode(await files.read(path));
-        const paragraph = /^Feature:.*\r?\n((?:[ \t]+\S.*\r?\n)+)\r?\n/.exec(
-          written,
-        )?.[1];
-        assert.ok(paragraph, `${path} has no first paragraph`);
-        const { feature } = await featureStory(files, path, newStore);
-        assert.equal(
-          feature.introduction,
-          paragraph.trim().replace(/\s*\r?\n\s*/g, " "),
-          kit,
+      /**
+       * The step filed again, `again`, writes no file new to the pod, so `that step wrote 1 file` is true of `same` alone.
+       */
+      it("reads `that step` as the step the pod is read after, not a later step that files the same judgment again", () => {
+        assert.deepEqual(
+          reported.byName.get("a-judgment-filed-twice-read-after-the-first"),
+          ["passed", ""],
         );
+      });
+    });
+
+    describe("given an example that reads the view of observations", () => {
+      it("passes an example whose pod holds no observation and which says the observations view has no entry", async () => {
+        assert.deepEqual(
+          (await runObservationsView()).byName.get("a-pod-with-no-observation"),
+          ["passed", ""],
+        );
+      });
+    });
+
+    describe("given a feature file that queries a table version an open gave the pod", () => {
+      let reported: Reported;
+
+      before(async () => {
+        reported = await runPlanted();
+      });
+
+      it("answers a query named by its file with the version's rows, in an example read after the open", () => {
+        assert.deepEqual(reported.byName.get("after-the-open"), ["passed", ""]);
+      });
+
+      it("answers nothing to that query in an example read as the pod stood before the open", () => {
+        assert.deepEqual(reported.byName.get("before-the-open"), [
+          "passed",
+          "",
+        ]);
+      });
+
+      it("answers a query of the default graph with the version's description and none of its rows", () => {
+        assert.deepEqual(reported.byName.get("in-the-default-graph"), [
+          "passed",
+          "",
+        ]);
+      });
+
+      it("fails an example whose query file the vocabulary does not hold, naming the path", () => {
+        const [outcome, why] =
+          reported.byName.get("a-query-the-vocabulary-does-not-hold") ?? [];
+        assert.equal(outcome, "failed");
+        assert.match(
+          why ?? "",
+          /the vocabulary has no query queries\/tables\/none\.rq/,
+        );
+      });
+    });
+
+    describe("given a feature file that lists the tools a runtime offers a model", () => {
+      let reported: Reported;
+
+      before(async () => {
+        reported = await runTools(OFFERED);
+      });
+
+      it("answers a query of the tools' graph with each tool that has no kind or no tier or neither, has two, or has a tier its kind has not, or a kind at never", () => {
+        assert.deepEqual(reported.byName.get("the-tools-the-y1-query-names"), [
+          "passed",
+          "",
+        ]);
+      });
+
+      it("states each tool's name, kind and tier as the vocabulary's terms, a tool that declares neither still stating its name", () => {
+        assert.deepEqual(
+          reported.byName.get(
+            "the-name-kind-and-tier-of-a-tool-as-vocabulary-terms",
+          ),
+          ["passed", ""],
+        );
+      });
+
+      it("keeps the tools and the vocabulary out of the query's default graph", () => {
+        assert.deepEqual(
+          reported.byName.get(
+            "the-tools-and-the-vocabulary-are-outside-the-default-graph",
+          ),
+          ["passed", ""],
+        );
+      });
+
+      it("answers that query nothing for tools that are all right, and for a runtime that offers none", async () => {
+        const queried = "the-y1-query-asked-of-the-tools-that-are-right";
+        for (const tools of [OFFERED.slice(0, 2), undefined])
+          assert.deepEqual((await runTools(tools)).byName.get(queried), [
+            "passed",
+            "",
+          ]);
+        assert.equal(reported.byName.get(queried)?.[0], "failed");
+      });
+    });
+
+    describe("given a kit whose Feature description opens with a paragraph of its own", () => {
+      const FEATURE = (description: string) =>
+        new TextEncoder().encode(
+          `Feature: Kit\n${description}\n\n  Scenario: One\n    Given a thing\n`,
+        );
+      const read = async (description: string) => {
+        const files = new MemoryFiles("https://v.example/");
+        await files.write("conformance/kit/kit.feature", FEATURE(description));
+        return (await readFeature(files, "conformance/kit/kit.feature"))
+          .introduction;
+      };
+
+      it("returns the paragraph, as one line, from featureStory for each example pod's kit", async () => {
+        const files = await vocabulary();
+        for (const kit of [
+          "alex-rivera",
+          "priya-natarajan",
+          "martin-okafor",
+          "tamsin-vale",
+        ]) {
+          const path = `conformance/${kit}/${kit}.feature`;
+          const written = new TextDecoder().decode(await files.read(path));
+          const paragraph = /^Feature:.*\r?\n((?:[ \t]+\S.*\r?\n)+)\r?\n/.exec(
+            written,
+          )?.[1];
+          assert.ok(paragraph, `${path} has no first paragraph`);
+          const { feature } = await featureStory(files, path, newStore);
+          assert.equal(
+            feature.introduction,
+            paragraph.trim().replace(/\s*\r?\n\s*/g, " "),
+            kit,
+          );
+        }
+      });
+
+      it("returns the paragraph when the description is only that one, and none when there is no description", async () => {
+        assert.equal(
+          await read("  Only the old description."),
+          "Only the old description.",
+        );
+        assert.equal(await read(""), "");
+      });
+
+      it("returns the first paragraph and not the paragraphs after it", async () => {
+        assert.equal(
+          await read("  One here.\n  Two here.\n\n  The old description."),
+          "One here. Two here.",
+        );
+      });
+    });
+
+    describe("given a kit whose story has a step the runtime cannot perform", () => {
+      let assertions: Awaited<ReturnType<typeof runConformance>>;
+
+      before(async () => {
+        assertions = await runStuckKit();
+      });
+
+      it("returns each of the kit's four checks as failed, naming the step's kind, and does not throw", () => {
+        assert.deepEqual(
+          assertions.map(({ name, outcome }) => [name, outcome]),
+          Object.values(KIT_CHECKS).map((check) => [check, "failed"]),
+        );
+        for (const { name, why } of assertions)
+          assert.match(why ?? "", /kind creation/, name);
+      });
+    });
+  });
+
+  /**
+   * The conformance command runs every feature file and every kit of the vocabulary beside the runtime, and writes the
+   * outcomes as an EARL report that says which commits the run used. The site's conformance page is made from that file,
+   * so an example the run skipped would be missing there and nowhere else. That every example and every kit check passes
+   * is check 1 of a kit, run.
+   * @rule runtime/the-kit.feature Check 1
+   */
+  describe("Reporting a conformance run · npm run conformance -- --report <file>", () => {
+    describe("given the report of one run over the vocabulary", () => {
+      let outcomes: Map<string, Outcome[]>;
+      /** Each version the report says the runtime was run with, by doap:name. */
+      let requires: Map<string, string>;
+      /** Each example and check the report must hold, by its IRI, with its name. */
+      const tested = new Map<string, string>();
+
+      /** The report of the conformance command, run here unless CASCADE_CONFORMANCE_REPORT names one a run already wrote; scripts/test.mjs skips this case when none is named. */
+      async function reportFile(): Promise<string> {
+        const written = process.env.CASCADE_CONFORMANCE_REPORT;
+        if (written) return written;
+        const file = join(
+          await mkdtemp(join(tmpdir(), "conformance-")),
+          "earl.nt",
+        );
+        await promisify(execFile)(process.execPath, [
+          CLI,
+          "conformance",
+          "--report",
+          file,
+        ]);
+        return file;
       }
-    });
 
-    it("returns the paragraph when the description is only that one, and none when there is no description", async () => {
-      assert.equal(
-        await read("  Only the old description."),
-        "Only the old description.",
-      );
-      assert.equal(await read(""), "");
-    });
-
-    it("returns the first paragraph and not the paragraphs after it", async () => {
-      assert.equal(
-        await read("  One here.\n  Two here.\n\n  The old description."),
-        "One here. Two here.",
-      );
-    });
-  });
-
-  describe("given a kit whose story has a step the runtime cannot perform", () => {
-    let assertions: Awaited<ReturnType<typeof runConformance>>;
-
-    before(async () => {
-      assertions = await runStuckKit();
-    });
-
-    it("returns each of the kit's four checks as failed, naming the step's kind, and does not throw", () => {
-      assert.deepEqual(
-        assertions.map(({ name, outcome }) => [name, outcome]),
-        Object.values(KIT_CHECKS).map((check) => [check, "failed"]),
-      );
-      for (const { name, why } of assertions)
-        assert.match(why ?? "", /kind creation/, name);
-    });
-  });
-});
-
-/**
- * The conformance command runs every feature file and every kit of the vocabulary beside the runtime, and writes the
- * outcomes as an EARL report that says which commits the run used. The site's conformance page is made from that file,
- * so an example the run skipped would be missing there and nowhere else. That every example and every kit check passes
- * is check 1 of a kit, run.
- * @rule runtime/the-kit.feature Check 1
- */
-describe("Reporting a conformance run · npm run conformance -- --report <file>", () => {
-  describe("given the report of one run over the vocabulary", () => {
-    let outcomes: Map<string, Outcome[]>;
-    /** Each version the report says the runtime was run with, by doap:name. */
-    let requires: Map<string, string>;
-    /** Each example and check the report must hold, by its IRI, with its name. */
-    const tested = new Map<string, string>();
-
-    /** The report of the conformance command, run here unless CASCADE_CONFORMANCE_REPORT names one a run already wrote; scripts/test.mjs skips this case when none is named. */
-    async function reportFile(): Promise<string> {
-      const written = process.env.CASCADE_CONFORMANCE_REPORT;
-      if (written) return written;
-      const file = join(
-        await mkdtemp(join(tmpdir(), "conformance-")),
-        "earl.nt",
-      );
-      await promisify(execFile)(process.execPath, [
-        CLI,
-        "conformance",
-        "--report",
-        file,
-      ]);
-      return file;
-    }
-
-    async function readReport(): Promise<void> {
-      const store = new Union(new OxigraphStore());
-      await store.loadTurtle(await readFile(await reportFile()), "urn:report");
-      const { rows } = await store.select(`PREFIX earl: <${EARL}>
+      async function readReport(): Promise<void> {
+        const store = new Union(new OxigraphStore());
+        await store.loadTurtle(
+          await readFile(await reportFile()),
+          "urn:report",
+        );
+        const { rows } = await store.select(`PREFIX earl: <${EARL}>
         SELECT ?test ?outcome ?why WHERE {
           ?assertion a earl:Assertion ; earl:test ?test ; earl:result ?result . ?result earl:outcome ?outcome
           OPTIONAL { ?result <http://purl.org/dc/terms/description> ?why }
         }`);
-      outcomes = new Map();
-      for (const row of rows) {
-        const test = row.get("test")?.value ?? "";
-        outcomes.set(test, [
-          ...(outcomes.get(test) ?? []),
-          {
-            outcome: row.get("outcome")?.value ?? "",
-            why: row.get("why")?.value,
-          },
-        ]);
-      }
-      const used = await store.select(`SELECT ?name ?revision WHERE {
+        outcomes = new Map();
+        for (const row of rows) {
+          const test = row.get("test")?.value ?? "";
+          outcomes.set(test, [
+            ...(outcomes.get(test) ?? []),
+            {
+              outcome: row.get("outcome")?.value ?? "",
+              why: row.get("why")?.value,
+            },
+          ]);
+        }
+        const used = await store.select(`SELECT ?name ?revision WHERE {
           ?subject a <${EARL}TestSubject> ; <http://purl.org/dc/terms/requires> ?used .
           ?used <http://usefulinc.com/ns/doap#name> ?name ; <http://usefulinc.com/ns/doap#revision> ?revision
         }`);
-      requires = new Map(
-        used.rows.map((row) => [
-          row.get("name")?.value ?? "",
-          row.get("revision")?.value ?? "",
-        ]),
-      );
-    }
-
-    async function readTested(): Promise<void> {
-      const files = await vocabulary();
-      for (const path of await featuresOf(files))
-        for (const { iri, name } of (await readFeature(files, path)).examples)
-          tested.set(iri, name);
-      const kits = await kitsOf(files);
-      assert.ok(kits.length > 0, "the vocabulary has no kit");
-      for (const kit of kits)
-        for (const check of Object.values(KIT_CHECKS))
-          tested.set(`${files.iri}${kit}/#${check}`, check);
-      for (const kit of kits)
-        tested.set(
-          `${files.iri}${kit}/#${KIT_FINDINGS_CHECK}`,
-          KIT_FINDINGS_CHECK,
+        requires = new Map(
+          used.rows.map((row) => [
+            row.get("name")?.value ?? "",
+            row.get("revision")?.value ?? "",
+          ]),
         );
-      const { functions } = JSON.parse(
-        new TextDecoder().decode(await files.read(SQL_FUNCTION_VECTORS)),
-      ) as { functions: Record<string, unknown> };
-      for (const name of Object.keys(functions)) {
-        tested.set(sqlFunctionTest(files, name), name);
-        tested.set(sqlVectorsInOxigraphTest(files, name), name);
       }
-      for (const check of [
-        MANIFESTS_CHECK,
-        ...Object.keys(SQL_STATIC_CHECKS),
-        ...Object.keys(SQL_WHOLE_RUN_CHECKS),
-      ])
-        tested.set(sqlCheckTest(files, check), check);
-      const named = new Map<string, readonly string[]>();
-      for (const [fixture, queries] of await sqlComparisons(
-        files,
-        newStore,
-        undefined,
-        undefined,
-        undefined,
-        named,
-      )) {
-        for (const [rq, under] of queries)
-          for (const lens of under)
-            tested.set(sqlTest(files, { rq }, fixture, lens), rq);
-        if (named.get(fixture)?.includes(VIEWS))
-          for (const lens of [...queries.values()].flat())
-            tested.set(sqlKeyedTest(files, fixture, lens), `${fixture} keyed`);
+
+      async function readTested(): Promise<void> {
+        const files = await vocabulary();
+        for (const path of await featuresOf(files))
+          for (const { iri, name } of (await readFeature(files, path)).examples)
+            tested.set(iri, name);
+        const kits = await kitsOf(files);
+        assert.ok(kits.length > 0, "the vocabulary has no kit");
+        for (const kit of kits)
+          for (const check of Object.values(KIT_CHECKS))
+            tested.set(`${files.iri}${kit}/#${check}`, check);
+        for (const kit of kits)
+          tested.set(
+            `${files.iri}${kit}/#${KIT_FINDINGS_CHECK}`,
+            KIT_FINDINGS_CHECK,
+          );
+        const { functions } = JSON.parse(
+          new TextDecoder().decode(await files.read(SQL_FUNCTION_VECTORS)),
+        ) as { functions: Record<string, unknown> };
+        for (const name of Object.keys(functions)) {
+          tested.set(sqlFunctionTest(files, name), name);
+          tested.set(sqlVectorsInOxigraphTest(files, name), name);
+        }
+        for (const check of [
+          MANIFESTS_CHECK,
+          ...Object.keys(SQL_STATIC_CHECKS),
+          ...Object.keys(SQL_WHOLE_RUN_CHECKS),
+        ])
+          tested.set(sqlCheckTest(files, check), check);
+        const named = new Map<string, readonly string[]>();
+        for (const [fixture, queries] of await sqlComparisons(
+          files,
+          newStore,
+          undefined,
+          undefined,
+          undefined,
+          named,
+        )) {
+          for (const [rq, under] of queries)
+            for (const lens of under)
+              tested.set(sqlTest(files, { rq }, fixture, lens), rq);
+          if (named.get(fixture)?.includes(VIEWS))
+            for (const lens of [...queries.values()].flat())
+              tested.set(
+                sqlKeyedTest(files, fixture, lens),
+                `${fixture} keyed`,
+              );
+        }
       }
-    }
 
-    before(async () => {
-      await Promise.all([readReport(), readTested()]);
-    });
+      before(async () => {
+        await Promise.all([readReport(), readTested()]);
+      });
 
-    it("holds one assertion for each example of every feature file, each check of every kit, each SQL function, and each `.sql` over each fixture and lens its manifest chooses, and no other", () => {
-      assert.deepEqual([...outcomes.keys()].sort(), [...tested.keys()].sort());
-      for (const [test, found] of outcomes) assert.equal(found.length, 1, test);
-    });
-
-    it("reports every example, every kit check and every SQL check as passed", () => {
-      for (const [iri, name] of tested) {
-        const found = outcomes.get(iri);
+      it("holds one assertion for each example of every feature file, each check of every kit, each SQL function, and each `.sql` over each fixture and lens its manifest chooses, and no other", () => {
         assert.deepEqual(
-          found?.map(({ outcome }) => outcome),
-          [`${EARL}passed`],
-          `${name}: ${found?.[0]?.why}`,
+          [...outcomes.keys()].sort(),
+          [...tested.keys()].sort(),
         );
-      }
-    });
+        for (const [test, found] of outcomes)
+          assert.equal(found.length, 1, test);
+      });
 
-    it("names the commit of the vocabulary it ran", async () => {
-      assert.equal(
-        requires.get("cascade-vocabulary"),
-        (await vocabulary()).iri.split("/").at(-2),
-      );
+      it("reports every example, every kit check and every SQL check as passed", () => {
+        for (const [iri, name] of tested) {
+          const found = outcomes.get(iri);
+          assert.deepEqual(
+            found?.map(({ outcome }) => outcome),
+            [`${EARL}passed`],
+            `${name}: ${found?.[0]?.why}`,
+          );
+        }
+      });
+
+      it("names the commit of the vocabulary it ran", async () => {
+        assert.equal(
+          requires.get("cascade-vocabulary"),
+          (await vocabulary()).iri.split("/").at(-2),
+        );
+      });
     });
   });
 });

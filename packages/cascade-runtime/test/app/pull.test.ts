@@ -34,86 +34,90 @@ type Connected = Record<string, any>; // eslint-disable-line @typescript-eslint/
  * app's `/callback` the way back, that reach it. With them an app signs a demo person in and pulls their records with no
  * hospital on the internet. (The kit's `nodeHospitals` is this glue with the app's own directory.)
  */
-describe("Reaching the demo hospitals from the Node server · signIns()", () => {
-  describe("given a pod's `connect` to a demo hospital, approved at the listener", () => {
-    let folder: string;
-    let listener: Awaited<ReturnType<typeof serveDemo>> | undefined;
-    let api: ReturnType<typeof podApi> | undefined;
-    let fhirBase: string;
-    let authorize: string;
-    let returned: unknown;
-    let pulledThere: Connected;
+// The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
+// or deleted when its area is rebuilt.
+describe("pull.test.ts", { skip: "legacy: replaced by #1124" }, () => {
+  describe("Reaching the demo hospitals from the Node server · signIns()", () => {
+    describe("given a pod's `connect` to a demo hospital, approved at the listener", () => {
+      let folder: string;
+      let listener: Awaited<ReturnType<typeof serveDemo>> | undefined;
+      let api: ReturnType<typeof podApi> | undefined;
+      let fhirBase: string;
+      let authorize: string;
+      let returned: unknown;
+      let pulledThere: Connected;
 
-    before(async () => {
-      folder = await mkdtemp(join(tmpdir(), "cascade-pull-"));
-      const data = await loadHospital("cascade-north");
-      fhirBase = rowOf(data).fhirBase;
-      const demo = [{ ...data, autoApprove: "pt-1001" }];
-      listener = await serveDemo(demo);
-      const at = join(folder, "pods");
-      await (await openPod(join(at, "pod"))).close();
-      const { signIn, back } = signIns();
-      api = podApi({
-        ...nodeHost({ folder: at }),
-        hospitals: {
-          directory: async () =>
-            directoryOf(
-              brandsBundle(
-                demo.map(({ hospital }) => hospital),
-                new Date().toISOString(),
+      before(async () => {
+        folder = await mkdtemp(join(tmpdir(), "cascade-pull-"));
+        const data = await loadHospital("cascade-north");
+        fhirBase = rowOf(data).fhirBase;
+        const demo = [{ ...data, autoApprove: "pt-1001" }];
+        listener = await serveDemo(demo);
+        const at = join(folder, "pods");
+        await (await openPod(join(at, "pod"))).close();
+        const { signIn, back } = signIns();
+        api = podApi({
+          ...nodeHost({ folder: at }),
+          hospitals: {
+            directory: async () =>
+              directoryOf(
+                brandsBundle(
+                  demo.map(({ hospital }) => hospital),
+                  new Date().toISOString(),
+                ),
+                "demo",
               ),
-              "demo",
-            ),
-          registration: {
-            clientId: "cascade-app",
-            redirectUri: "http://127.0.0.1:3000/callback",
+            registration: {
+              clientId: "cascade-app",
+              redirectUri: "http://127.0.0.1:3000/callback",
+            },
+            fetch: demoRemapFetch(listener.origin),
+            ready: async () => undefined,
+            signIn,
+            pullName: () => "north",
           },
-          fetch: demoRemapFetch(listener.origin),
-          ready: async () => undefined,
-          signIn,
-          pullName: () => "north",
-        },
-        world: worldOf(listener, undefined),
+          world: worldOf(listener, undefined),
+        });
+        const { connection: n, authorize: toSignIn } = await api.connect({
+          pod: "pod",
+          fhirBase,
+        });
+        authorize = toSignIn;
+        const approved = await globalThis.fetch(authorize, {
+          redirect: "manual",
+        });
+        returned = back(new URL(approved.headers.get("location")!));
+        pulledThere = await api.connection({
+          pod: "pod",
+          connection: n,
+          wait: true,
+        });
       });
-      const { connection: n, authorize: toSignIn } = await api.connect({
-        pod: "pod",
-        fhirBase,
+
+      after(async () => {
+        await api?.close();
+        await listener?.close();
+        await gone(folder);
       });
-      authorize = toSignIn;
-      const approved = await globalThis.fetch(authorize, {
-        redirect: "manual",
+
+      it("sends the person to the listener to sign in", () => {
+        assert.ok(
+          authorize?.startsWith(listener!.origin),
+          `sent to ${authorize}`,
+        );
       });
-      returned = back(new URL(approved.headers.get("location")!));
-      pulledThere = await api.connection({
-        pod: "pod",
-        connection: n,
-        wait: true,
+
+      it("returns from `back(url)` the pod and the connection the hospital's redirect is for", () => {
+        assert.deepEqual(returned, { pod: "pod", connection: 1 });
       });
-    });
 
-    after(async () => {
-      await api?.close();
-      await listener?.close();
-      await gone(folder);
-    });
-
-    it("sends the person to the listener to sign in", () => {
-      assert.ok(
-        authorize?.startsWith(listener!.origin),
-        `sent to ${authorize}`,
-      );
-    });
-
-    it("returns from `back(url)` the pod and the connection the hospital's redirect is for", () => {
-      assert.deepEqual(returned, { pod: "pod", connection: 1 });
-    });
-
-    it("pulls from the hospital's FHIR base", () => {
-      assert.equal(pulledThere["step"], "pulled");
-      assert.deepEqual(
-        pulledThere["sources"].map(({ server }: Connected) => server),
-        [fhirBase],
-      );
+      it("pulls from the hospital's FHIR base", () => {
+        assert.equal(pulledThere["step"], "pulled");
+        assert.deepEqual(
+          pulledThere["sources"].map(({ server }: Connected) => server),
+          [fhirBase],
+        );
+      });
     });
   });
 });

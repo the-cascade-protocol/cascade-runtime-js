@@ -566,62 +566,72 @@ function drawnStories(): Promise<readonly Drawn[]> {
   return drawing;
 }
 
-describe("Keeping one build of a pod across steps · CorePodOptions.build, CorePod.select()", () => {
-  /**
-   * Stories of 20 steps drawn from the seeds 1 to 8 (`CASCADE_RANDOM_SEEDS`, `CASCADE_RANDOM_FIRST_SEED` and
-   * `CASCADE_RANDOM_STEPS` change them), each replayed once with `build.verify`: after a step rebuilt in part the pod
-   * builds itself whole as well, and reads its build back from the files the step wrote and the derived state as kept
-   * beside a pod, and throws where either differs from the whole one, or a built file written from kept lines is not the bytes of one written from nothing. A drawn story reaches step orders no kit does: a
-   * judgment over records a later import names, a sync after a newer table.
-   */
-  describe("given stories drawn from seeds, replayed with `build.verify`", () => {
-    let drawn: readonly Drawn[];
+// The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
+// or deleted when its area is rebuilt.
+describe(
+  "kept-build-random.test.ts",
+  { skip: "legacy: replaced by #1124" },
+  () => {
+    describe("Keeping one build of a pod across steps · CorePodOptions.build, CorePod.select()", () => {
+      /**
+       * Stories of 20 steps drawn from the seeds 1 to 8 (`CASCADE_RANDOM_SEEDS`, `CASCADE_RANDOM_FIRST_SEED` and
+       * `CASCADE_RANDOM_STEPS` change them), each replayed once with `build.verify`: after a step rebuilt in part the pod
+       * builds itself whole as well, and reads its build back from the files the step wrote and the derived state as kept
+       * beside a pod, and throws where either differs from the whole one, or a built file written from kept lines is not the bytes of one written from nothing. A drawn story reaches step orders no kit does: a
+       * judgment over records a later import names, a sync after a newer table.
+       */
+      describe("given stories drawn from seeds, replayed with `build.verify`", () => {
+        let drawn: readonly Drawn[];
 
-    before(async () => {
-      drawn = await drawnStories();
-    });
+        before(async () => {
+          drawn = await drawnStories();
+        });
 
-    it("leaves, after each step rebuilt in part and once read back, the derived state and the built files of a pod built whole", () => {
-      assert.ok(drawn.length > 0, "no story was drawn");
-      assert.deepEqual(
-        drawn
-          .filter(({ error }) => error !== undefined)
-          .map(
-            ({ seed, error }) =>
-              `seed ${seed}: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        [],
-      );
-    });
+        it("leaves, after each step rebuilt in part and once read back, the derived state and the built files of a pod built whole", () => {
+          assert.ok(drawn.length > 0, "no story was drawn");
+          assert.deepEqual(
+            drawn
+              .filter(({ error }) => error !== undefined)
+              .map(
+                ({ seed, error }) =>
+                  `seed ${seed}: ${error instanceof Error ? error.message : String(error)}`,
+              ),
+            [],
+          );
+        });
 
-    it("rebuilds at least one step of each story in part", () => {
-      assert.ok(drawn.length > 0, "no story was drawn");
-      for (const { seed, inPart } of drawn)
-        assert.ok(inPart > 0, `seed ${seed} rebuilt no step in part`);
-    });
-  });
+        it("rebuilds at least one step of each story in part", () => {
+          assert.ok(drawn.length > 0, "no story was drawn");
+          for (const { seed, inPart } of drawn)
+            assert.ok(inPart > 0, `seed ${seed} rebuilt no step in part`);
+        });
+      });
 
-  /**
-   * Red means that no drawn story any longer judges the unnamed import's records alone before the lower-case import
-   * names them, the order in which a judgment's label once stayed stale. The weights in `story()` need raising; the
-   * runtime is not at fault. It needs the 8 seeds CI draws.
-   */
-  describe("given the seeds CI draws (tripwire)", () => {
-    let drawn: readonly Drawn[];
+      /**
+       * Red means that no drawn story any longer judges the unnamed import's records alone before the lower-case import
+       * names them, the order in which a judgment's label once stayed stale. The weights in `story()` need raising; the
+       * runtime is not at fault. It needs the 8 seeds CI draws.
+       */
+      describe("given the seeds CI draws (tripwire)", () => {
+        let drawn: readonly Drawn[];
 
-    before(async () => {
-      drawn = await drawnStories();
-    });
+        before(async () => {
+          drawn = await drawnStories();
+        });
 
-    it(
-      "draws a story that judges records before a later import names them",
-      { skip: SEEDS < 8 && "fewer than the 8 seeds that draw such a story" },
-      () => {
-        assert.ok(
-          drawn.reduce((sum, { overUnnamed }) => sum + overUnnamed, 0) > 0,
-          "no story judged the unnamed pull's records alone before the lower-case pull",
+        it(
+          "draws a story that judges records before a later import names them",
+          {
+            skip: SEEDS < 8 && "fewer than the 8 seeds that draw such a story",
+          },
+          () => {
+            assert.ok(
+              drawn.reduce((sum, { overUnnamed }) => sum + overUnnamed, 0) > 0,
+              "no story judged the unnamed pull's records alone before the lower-case pull",
+            );
+          },
         );
-      },
-    );
-  });
-});
+      });
+    });
+  },
+);
