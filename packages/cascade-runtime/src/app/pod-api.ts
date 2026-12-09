@@ -37,18 +37,14 @@ import {
 import { sixWords, typedWords } from "../six-words.js";
 import type { Checked, Tables } from "../tables.js";
 import {
-  type Answers,
   classedElsewhere,
   classesSaid,
   codesSaid,
-  HISTORY,
-  LABS,
   maps,
   pageNumber,
   panelSaid,
   patientName,
   patientNames,
-  type Section,
   slug,
   sourcesOf,
   tableId,
@@ -372,15 +368,10 @@ function typed<K extends Operation, Output>(
 /**
  * The operations over the pods and tables `host` gives; `host.hospitals` and `host.world` are read at each call. An
  * encrypted pod is closed, and asks for its words again, once `IDLE_LOCK_MS` of `clock`'s milliseconds pass with no call.
- * `sections` are the app's tiles: `answers` asks their questions too, and an entry, its names and Worth a look read
- * their rows as the tiles show them. With none, a page reads only the questions every pod's page asks.
  */
 export function podApi(
   host: PodHost,
-  {
-    clock = () => Date.now(),
-    sections = [],
-  }: { clock?: () => number; sections?: readonly Section[] } = {},
+  { clock = () => Date.now() }: { clock?: () => number } = {},
 ) {
   /** Each pod this instance opened, by name, as the promise of its opening. */
   const opened = new Map<string, Promise<Pod>>();
@@ -625,11 +616,11 @@ export function podApi(
     },
   };
 
-  /** What the tables say of the codes `answered` holds; nothing when they cannot say, which the host is told. */
-  function aboutCodes(answered: Answers, pod: Pod) {
+  /** What the tables say of `codes`; nothing when they cannot say, which the host is told. */
+  function aboutCodes(codes: readonly (string | undefined)[], pod: Pod) {
     return host
       .tables(pod)
-      .then((tables) => codesSaid(answered, { tables, sections }))
+      .then((tables) => codesSaid(codes, { tables }))
       .catch((error: Error) => {
         host.unsaid?.("names", error);
         return undefined;
@@ -699,7 +690,12 @@ export function podApi(
       }
     }
     const about = named
-      ? await aboutCodes({ [HISTORY]: medications, [LABS]: labs }, pod)
+      ? await aboutCodes(
+          [...medications, ...labs].map(({ code }) =>
+            typeof code === "string" ? code : undefined,
+          ),
+          pod,
+        )
       : undefined;
     return {
       labs,
