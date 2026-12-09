@@ -23,6 +23,26 @@ interface Revision {
   readonly observed: string | null;
 }
 
+/** Why the ladder picked a record's current revision, where the review lists it (C4, C5, C7). */
+export interface PickReview {
+  readonly record: string;
+  /** Each person's Before that the record's other Befores order the other way, so it removes nothing (C4). */
+  readonly cycles: readonly string[];
+  /**
+   * How a pick among candidates at other versions was decided, when the source's change time and ancestry did not
+   * decide it: by the observation time, or by the least IRI (C5, C7).
+   */
+  readonly how?: "observed-later" | "no-basis";
+  /** The revision shown first, then each candidate at another version, by IRI. */
+  readonly revisions: readonly string[];
+}
+
+interface Before {
+  readonly judgment: string;
+  readonly earlier: string;
+  readonly later: string;
+}
+
 /** The first instant an instant column can hold: a revision that carries no time ranks at it. */
 const NONE = "";
 
@@ -62,7 +82,7 @@ export class CurrentRevisions {
        CROSS JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'`,
     );
     this.#befores = db.prepare(
-      `SELECT DISTINCT earlier.record, judgment.earlier_member AS earlier, member.member AS later
+      `SELECT DISTINCT earlier.record, judgment.iri AS judgment, judgment.earlier_member AS earlier, member.member AS later
        FROM temp.current_at at
        CROSS JOIN revision earlier ON earlier.record = at.record
        CROSS JOIN persons_judgment judgment ON judgment.earlier_member = earlier.iri AND judgment.verdict = 'cascade:Before'
@@ -140,8 +160,36 @@ export class CurrentRevisions {
     return this.#pickAll(new Set([record])).get(record);
   }
 
+  /** Why the ladder picked each record named, for the ones the review lists. */
+  reviewed(records: Iterable<string>): PickReview[] {
+    const listed: PickReview[] = [];
+    for (const [record, { pick, cycles, how, others }] of this.#ladderAll(
+      new Set(records),
+    ))
+      if (pick !== undefined && (cycles.length > 0 || how !== undefined))
+        listed.push({
+          record,
+          cycles,
+          ...(how === undefined ? {} : { how }),
+          revisions: [
+            pick.iri,
+            ...others
+              .map(({ iri }) => iri)
+              .sort((a, b) => (long(a) < long(b) ? -1 : 1)),
+          ],
+        });
+    return listed;
+  }
+
   /** The ladder's pick for each record named, read in one query a step for all of them. */
   #pickAll(records: ReadonlySet<string>): Map<string, Revision> {
+    const picked = new Map<string, Revision>();
+    for (const [record, { pick }] of this.#ladderAll(records))
+      if (pick !== undefined) picked.set(record, pick);
+    return picked;
+  }
+
+  #ladderAll(records: ReadonlySet<string>): Map<string, Ladder> {
     const { db } = this;
     db.exec("DELETE FROM temp.current_at");
     for (const record of records) this.#put.run(record);
@@ -152,36 +200,28 @@ export class CurrentRevisions {
       this.#erroneous.all().map((row) => String(row["revision"])),
     );
     const befores = group(
-      this.#befores.all() as unknown as {
-        record: string;
-        earlier: string;
-        later: string;
-      }[],
+      this.#befores.all() as unknown as (Before & { record: string })[],
     );
     const discounted = new Set(
       this.#discounted.all().map((row) => String(row["revision"])),
     );
     db.exec("DELETE FROM temp.current_at");
-    const picked = new Map<string, Revision>();
-    for (const [record, all] of revisions) {
-      const first = this.#ladder(
-        all,
-        erroneous,
-        befores.get(record) ?? [],
-        discounted,
+    const laddered = new Map<string, Ladder>();
+    for (const [record, all] of revisions)
+      laddered.set(
+        record,
+        this.#ladder(all, erroneous, befores.get(record) ?? [], discounted),
       );
-      if (first !== undefined) picked.set(record, first);
-    }
-    return picked;
+    return laddered;
   }
 
   /** The ladder over one record's revisions. */
   #ladder(
     all: readonly Revision[],
     erroneous: ReadonlySet<string>,
-    befores: readonly { earlier: string; later: string }[],
+    befores: readonly Before[],
     discounted: ReadonlySet<string>,
-  ): Revision | undefined {
+  ): Ladder {
     const placedBefore = (from: string, to: string): boolean => {
       const seen = new Set<string>();
       const next = [from];
@@ -220,14 +260,41 @@ export class CurrentRevisions {
       (most, each) => (seen(each) > most ? seen(each) : most),
       NONE,
     );
+    const standing = ordered.filter(
+      (each) => seen(each) === latestSeen || discounted.has(each.iri),
+    );
     let first: Revision | undefined;
-    for (const each of ordered)
-      if (
-        (seen(each) === latestSeen || discounted.has(each.iri)) &&
-        (first === undefined || long(each.iri) < long(first.iri))
-      )
-        first = each;
-    return first;
+    for (const each of standing)
+      if (first === undefined || long(each.iri) < long(first.iri)) first = each;
+    // C4: a Before the record's Befores order the other way is in a cycle. C5: a pick among candidates at other
+    // versions that the change time and ancestry left is decided by the observation time, or by no basis at all.
+    const cycles = [
+      ...new Set(
+        befores
+          .filter(
+            ({ earlier, later }) =>
+              !erroneous.has(earlier) &&
+              !erroneous.has(later) &&
+              placedBefore(later, earlier),
+          )
+          .map(({ judgment }) => judgment),
+      ),
+    ].sort();
+    const others = ordered.filter(
+      ({ version }) => first !== undefined && version !== first.version,
+    );
+    const how =
+      others.length === 0
+        ? undefined
+        : standing.some(({ version }) => version !== first?.version)
+          ? ("no-basis" as const)
+          : ("observed-later" as const);
+    return {
+      pick: first,
+      cycles,
+      others,
+      ...(how === undefined ? {} : { how }),
+    };
   }
 
   /** The candidates no other candidate is later than in ancestry. */
@@ -282,6 +349,13 @@ export class CurrentRevisions {
   ): Set<string> {
     return new Set(statement.all(parameter).map((row) => String(row[column])));
   }
+}
+
+interface Ladder {
+  readonly pick: Revision | undefined;
+  readonly cycles: readonly string[];
+  readonly others: readonly Revision[];
+  readonly how?: "observed-later" | "no-basis";
 }
 
 /** Rows by their record, in the order read. */

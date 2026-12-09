@@ -172,3 +172,78 @@ for (const [name, fixture, kind, expected] of [
   test(name, async () => {
     assert.deepEqual(await listed(fixture, [kind], entryTold), [...expected]);
   });
+
+// C4: each Before that the record's other Befores order the other way removes nothing, and waits with the record.
+// C5: a pick among states the source's change time left is listed by what decided it, the observation time ("observed
+// later") or the least IRI ("no basis"), the state shown first; not a pick between live pulls of one source that
+// ancestry orders. C7: a revision whose act's clock a person discounted stands beside the greatest observation time, so
+// the least IRI picks and it is listed with no basis.
+const pickTold = (kind: ReviewKind, about: string, names: string[]): string =>
+  [kind, about, ...names].join(" ");
+for (const [name, fixture, expected] of [
+  [
+    "each Before of a cycle is listed with its record",
+    "a-cycle-of-befores-removes-nothing",
+    [
+      "befores-form-a-cycle xBeforeY record",
+      "befores-form-a-cycle yBeforeX record",
+    ],
+  ],
+  [
+    "Befores through another record form no cycle",
+    "befores-through-another-record-form-no-cycle",
+    [],
+  ],
+  [
+    "a pick between two writers is observed later, and one at one instant has no basis",
+    "a-pick-between-two-writers-is-listed-as-observed-later",
+    [
+      "no-basis tie tieA tieB",
+      "observed-later twoWriters twoWritersTheirs twoWritersMine",
+    ],
+  ],
+  [
+    "a tie is listed with no basis",
+    "a-tie-is-listed-with-no-basis",
+    ["no-basis tie tieA tieB"],
+  ],
+  [
+    "two pulls ancestry orders are not listed",
+    "ancestry-orders-two-live-pulls-of-one-source",
+    [],
+  ],
+  [
+    "two paths ancestry never orders are listed as observed later",
+    "two-paths-are-not-ordered-by-ancestry",
+    [
+      "observed-later directThenRelayed directThenRelayedDirect directThenRelayedRelayed",
+      "observed-later twoRelays twoRelaysApple twoRelaysOtherApple",
+    ],
+  ],
+  [
+    "exports and a file ancestry never orders are listed as observed later",
+    "exports-and-files-are-not-ordered-by-ancestry",
+    [
+      "observed-later exported exportedFromNewer exportedFromOlder",
+      "observed-later filed filedFromPull filedFromCcda",
+    ],
+  ],
+  [
+    "a discounted clock's picks are listed with no basis",
+    "an-act-whose-clock-is-discounted",
+    [
+      "no-basis eczema eczemaOnTheSkewedClock eczemaPulledByThem",
+      "no-basis gout goutPulledByThem goutPulledOnTheSkewedClock",
+    ],
+  ],
+] as const)
+  test(name, async () => {
+    assert.deepEqual(
+      await listed(
+        fixture,
+        ["befores-form-a-cycle", "observed-later", "no-basis"],
+        pickTold,
+      ),
+      [...expected],
+    );
+  });
