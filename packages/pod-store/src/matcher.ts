@@ -41,6 +41,13 @@ interface Criterion {
   readonly properties: readonly string[];
   /** Only codes that start with this, for the properties listed here. */
   readonly codeStarts?: Readonly<Record<string, string>>;
+  /**
+   * What the key is: an IRI (the default), any term compared with its datatype, or a literal typed by anything but
+   * xsd:string, as an identifier typed by its system is.
+   */
+  readonly key?: "iri" | "term" | "typed";
+  /** The other record may carry the key under any of the properties, not only the one this record does. */
+  readonly acrossProperties?: boolean;
   readonly alike?: (
     pair: Pair,
     said: (version: string) => Map<string, Said[]>,
@@ -237,8 +244,59 @@ function resultTime(
   };
 }
 
+/** A narrative text as trimmed lines: runs of spaces, tabs and returns one space, each line trimmed, blank lines dropped. */
+export function trimmedLines(text: string): string {
+  return text
+    .replaceAll(/[ \t\r]+/g, " ")
+    .replaceAll(/ ?\n[ \n]*/g, "\n")
+    .replaceAll(/^[ \n]+|[ \n]+$/g, "");
+}
+
+/** A note's type as the note rules read it: its LOINC code, or a code of another system when it has no LOINC code. */
+function noteTypes(said: Map<string, Said[]>): string[] {
+  const loinc = (said.get("cascade:noteOrDocumentTypeCode") ?? []).map(
+    ({ object }) => object,
+  );
+  const others = (said.get("cascade:noteOrDocumentTypeCodeInOtherSystem") ?? [])
+    .filter(({ datatype }) => datatype === "" || loinc.length === 0)
+    .map(({ object }) => object);
+  return [...loinc, ...others];
+}
+
+/** A note's text, its lines joined by a space, when it is long enough to compare (200 characters). */
+function noteText(said: Map<string, Said[]>): string | undefined {
+  const written = said.get("cascade:narrativeText")?.[0]?.object;
+  if (written === undefined) return undefined;
+  const text = trimmedLines(written).replaceAll("\n", " ");
+  return text.length >= 200 ? text : undefined;
+}
+
 /** The comparisons answered here, by the query a rule's row names. A rule whose query is not here is not run. */
 export const CRITERIA: Readonly<Record<string, Criterion>> = {
+  "matcher/same-variation-key-joined-first.rq": {
+    properties: ["cascade:clinvarVariationId"],
+    key: "term",
+  },
+  "matcher/same-note-or-document-master-identifier.rq": {
+    properties: ["cascade:noteOrDocumentMasterIdentifier"],
+    key: "typed",
+  },
+  "matcher/same-note-type-and-text.rq": {
+    properties: [
+      "cascade:noteOrDocumentTypeCode",
+      "cascade:noteOrDocumentTypeCodeInOtherSystem",
+    ],
+    key: "term",
+    acrossProperties: true,
+    alike: ({ version, otherVersion }, said) => {
+      const [mine, theirs] = [said(version), said(otherVersion)];
+      const shared = noteTypes(mine).some((type) =>
+        noteTypes(theirs).includes(type),
+      );
+      const text = noteText(mine);
+      return shared && text !== undefined && text === noteText(theirs);
+    },
+  },
   "matcher/same-ndc-code-and-overlapping-exposure-periods.rq": {
     properties: ["cascade:ndcCode"],
     alike: (pair, _said, derived) => exposuresOverlap(pair, derived),
@@ -477,18 +535,28 @@ export class PodMatcher {
     const startClause = starts
       .map(() => "AND (code.predicate <> ? OR substr(code.object, 1, ?) = ?)")
       .join(" ");
+    const keyClause = {
+      iri: "AND code.datatype = ''",
+      term: "",
+      typed: "AND code.datatype NOT IN ('', 'xsd:string')",
+    }[criterion.key ?? "iri"];
+    const sameProperty =
+      criterion.acrossProperties === true
+        ? `same.predicate IN (${properties})`
+        : "same.predicate = code.predicate";
     const sql = `SELECT DISTINCT taken.record, theirs.record AS other, mine.version, theirs.version AS otherVersion
       FROM temp.matcher_taken taken
       JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
       JOIN current mine ON mine.record = taken.record
-      JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) AND code.datatype = '' ${startClause}
-      JOIN other same ON same.predicate = code.predicate AND same.object = code.object AND same.datatype = ''
+      JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) ${keyClause} ${startClause}
+      JOIN other same ON ${sameProperty} AND same.object = code.object AND same.datatype = code.datatype
                      AND same.subject <> mine.version
       JOIN current theirs ON theirs.version = same.subject AND theirs.record <> taken.record
       JOIN record them ON them.iri = theirs.record AND them.kind = record.kind`;
     const parameters = [
       ...classes,
       ...criterion.properties,
+      ...(criterion.acrossProperties === true ? criterion.properties : []),
       ...starts.flatMap(([property, start]) => [property, start.length, start]),
     ];
     return this.store.db.prepare(sql).all(...parameters) as unknown as Pair[];

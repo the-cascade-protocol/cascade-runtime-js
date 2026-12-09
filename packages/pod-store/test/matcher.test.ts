@@ -137,6 +137,21 @@ test("an end given to the month is read as its first day (M15, M23)", () =>
     "partial-end-month.tsv",
   ));
 
+test("variants match on a shared ClinVar VariationID, whatever transcript each names (R12, M17)", () =>
+  check(
+    "matcher-same-variation-key-joined-first",
+    "same-variation-key-joined-first.rq",
+  ));
+
+test("notes match on one master identifier typed by its system, never an untyped one (R21)", () =>
+  check(
+    "matcher-same-note-or-document-master-identifier",
+    "same-note-or-document-master-identifier.rq",
+  ));
+
+test("notes match on one type and one text of 200 characters or more, white space aside (R20)", () =>
+  check("matcher-same-note-type-and-text", "same-note-type-and-text.rq"));
+
 const SAME_CODE = `
 :a1 a cascade:AllergyOrIntolerance . :a1v prov:specializationOf :a1 ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .
 :a1r a cascade:Revision ; cascade:revisionOf :a1 ; cascade:version :a1v ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .
