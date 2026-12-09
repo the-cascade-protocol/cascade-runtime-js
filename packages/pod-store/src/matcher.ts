@@ -726,6 +726,8 @@ export class PodMatcher {
   readonly #notesOfType;
   readonly #nearSames;
   readonly #nearArrivals;
+  readonly #takeable;
+  readonly #prune;
   /** What one run has looked up, kept for the run: a later record sees the Sames an earlier one filed (M5). */
   #run = new RunMemo();
 
@@ -751,6 +753,21 @@ export class PodMatcher {
        JOIN record_kind ON record_kind.class = record.kind
        WHERE (record_kind.clinical = 1 AND EXISTS (SELECT 1 FROM current WHERE current.record = taken.record))
           OR (record.kind = 'cascade:Server' AND EXISTS (SELECT 1 FROM version WHERE version.record = taken.record))`,
+    );
+    // What the matcher takes (M2): the subject's clinical records that have a current version, and the servers' records
+    // that have a version; a record the run is given or a comparison reaches that is neither is never taken nor compared.
+    const takeable = (name: string) =>
+      `(EXISTS (SELECT 1 FROM record JOIN record_kind ON record_kind.class = record.kind
+                WHERE record.iri = ${name} AND record_kind.clinical = 1
+                  AND EXISTS (SELECT 1 FROM current WHERE current.record = ${name})
+                  AND NOT EXISTS (SELECT 1 FROM not_the_subjects WHERE not_the_subjects.record = ${name}))
+        OR EXISTS (SELECT 1 FROM record WHERE record.iri = ${name} AND record.kind = 'cascade:Server'
+                   AND EXISTS (SELECT 1 FROM version WHERE version.record = ${name})))`;
+    this.#takeable = db.prepare(
+      `WITH asked (name) AS (SELECT ?) SELECT ${takeable("asked.name")} AS yes FROM asked`,
+    );
+    this.#prune = db.prepare(
+      `DELETE FROM temp.matcher_taken WHERE NOT ${takeable("matcher_taken.record")}`,
     );
     this.#said = db.prepare(
       "SELECT predicate, object, datatype FROM other WHERE subject = ?",
@@ -862,10 +879,14 @@ export class PodMatcher {
       taken.map(({ record }) => record),
       matched,
     );
-    for (const { record } of taken)
+    // A record is compared with the run's records taken before it, then added to them for the next (M3), and with
+    // every other record the matcher takes.
+    const place = new Map(taken.map(({ record }, at) => [record, at]));
+    for (const [at, { record }] of taken.entries())
       for (const rule of this.ruleList.rules)
-        for (const [origin, others] of matched.get(record)?.get(rule.term) ??
-          []) {
+        for (const [origin, all] of matched.get(record)?.get(rule.term) ?? []) {
+          const others = all.filter((other) => (place.get(other) ?? -1) < at);
+          if (others.length === 0) continue;
           // A table's rows join only from its current version (M10).
           if (origin !== "" && !this.#rows.current(origin)) continue;
           if (rule.finding === true)
@@ -1174,6 +1195,7 @@ export class PodMatcher {
     db.transaction(() => {
       for (const record of records) put.run(short(record));
     });
+    this.#prune.run();
   }
 
   /** For each taken record a rule's comparison matches anything with, what it matches; none for a rule not here. */
@@ -1256,8 +1278,18 @@ export class PodMatcher {
         : criterion.pairs === undefined
           ? this.#candidates(criterion, classes)
           : (this.store.db.prepare(criterion.pairs).all() as unknown as Pair[]);
+    const takeable = new Map<string, boolean>();
+    const taken = (record: string): boolean => {
+      let yes = takeable.get(record);
+      if (yes === undefined) {
+        yes = this.#takeable.get(record)?.["yes"] === 1;
+        takeable.set(record, yes);
+      }
+      return yes;
+    };
     for (const pair of pairs)
-      if (
+      if (!taken(pair.other)) continue;
+      else if (
         criterion.alike === undefined ||
         criterion.alike(pair, said, derived)
       ) {
