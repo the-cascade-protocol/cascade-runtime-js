@@ -10,13 +10,58 @@ import { vocabulary } from "./fixtures.js";
 
 /** The records a fixture's expected rows list, `urn:x:` left off. */
 async function listed(expected: string): Promise<string[]> {
-  const rows = (await readText(vocabulary.files, `tests/fixtures/${expected}`))
-    .trim()
-    .split("\n")
-    .slice(1);
   return [
-    ...new Set(rows.map((row) => row.split("\t")[0]?.slice(7, -1) ?? "")),
+    ...new Set((await rowsOf(expected)).map(([record]) => record ?? "")),
   ].sort();
+}
+
+/** A cell or a store's value without its angle brackets, `urn:x:`, or the vocabulary's namespace or prefix. */
+const bare = (value: string): string =>
+  value
+    .replace(/^<(.*)>$/, "$1")
+    .replace(/^urn:x:/, "")
+    .replace(/^(https:\/\/ns\.cascadeprotocol\.org\/cascade#|cascade:)/, "");
+
+/** A fixture's expected rows, each as its record, reason and because columns. */
+async function rowsOf(expected: string): Promise<string[][]> {
+  const [header = "", ...rows] = (
+    await readText(vocabulary.files, `tests/fixtures/${expected}`)
+  )
+    .replace(/\r/g, "")
+    .split("\n")
+    .filter((row) => row !== "");
+  const columns = header.split("\t");
+  // Some fixtures name the reason `?why`.
+  const at = ["?record", "?reason", "?because"].map((name) =>
+    name === "?reason" && !columns.includes(name)
+      ? columns.indexOf("?why")
+      : columns.indexOf(name),
+  );
+  return rows
+    .map((row) => {
+      const cells = row.split("\t");
+      return at.map((index) => bare((cells[index] ?? "").trim()));
+    })
+    .sort();
+}
+
+/** The `left_out` view's rows for the clinical records, each as record, reason and because. */
+async function leftOut(fixture: string): Promise<string[][]> {
+  const store = await fixtureStore(fixture);
+  return store.db
+    .prepare(
+      `SELECT DISTINCT left_out.record, left_out.reason, COALESCE(left_out.because, '') AS because FROM left_out
+       JOIN record ON record.iri = left_out.record
+       JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+       WHERE left_out.reason <> 'cascade:NoCurrentVersion'`,
+    )
+    .all()
+    .map((row) =>
+      [row["record"], row["reason"], row["because"]].map((each) =>
+        bare(String(each)),
+      ),
+    )
+    .sort();
 }
 
 /** The clinical records with a current version that no entry holds, `urn:x:` left off. */
@@ -62,5 +107,13 @@ for (const [name, expected] of CASES)
     assert.deepEqual(
       await inNoEntry(expected.split("/")[0] ?? ""),
       await listed(expected),
+    );
+  });
+
+for (const [name, expected] of CASES)
+  test(`${name}, for the reason and because of what its fixture gives`, async () => {
+    assert.deepEqual(
+      await leftOut(expected.split("/")[0] ?? ""),
+      await rowsOf(expected),
     );
   });

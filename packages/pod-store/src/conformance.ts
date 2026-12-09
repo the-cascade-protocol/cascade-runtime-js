@@ -17,6 +17,24 @@ export interface EntriesRead {
   of(kind: string): Promise<readonly (readonly string[])[]>;
   /** The entry holding the record, or undefined when none does. */
   holding(record: string): Promise<string | undefined>;
+  /** What the entry holding the record shows, or undefined when none holds it. */
+  shows(record: string): Promise<EntryShows | undefined>;
+  /** What `review` lists: each item's kind and the records or profiles it names. */
+  review(): Promise<readonly { kind: string; names: readonly string[] }[]>;
+  /** Why the record is in no entry, in the vocabulary's terms, each with what it is left out because of. */
+  leftOut(
+    record: string,
+  ): Promise<readonly { reason: string; because: string | null }[]>;
+}
+
+/** What an entry shows, as its row holds it: IRIs in full, values as written. */
+export interface EntryShows {
+  readonly type: string;
+  readonly status: string | null;
+  readonly criticality: string | null;
+  readonly abatement: string | null;
+  readonly statusFrom: string | null;
+  readonly lead: string;
 }
 
 const CLASSES = new Map(
@@ -55,6 +73,15 @@ export async function entriesRead(
      JOIN record ON record.iri = member.record WHERE record.kind = ? ORDER BY member.entry, member.record`,
   );
   const holding = db.prepare("SELECT entry FROM entry_member WHERE record = ?");
+  const row = db.prepare(
+    `SELECT entry.kind, entry.status, entry.criticality, entry.abatement, entry.status_from, entry.lead
+     FROM entry_member member JOIN entry ON entry.iri = member.entry WHERE member.record = ?`,
+  );
+  const leftOut = db.prepare(
+    "SELECT DISTINCT reason, because FROM left_out WHERE record = ? ORDER BY reason, because",
+  );
+  const text = (value: unknown): string | null =>
+    value === null || value === undefined ? null : String(value);
   const profiles = (): string[] =>
     (new Reads(db).subject()?.profiles ?? [])
       .filter((profile) => profile.counted)
@@ -79,6 +106,37 @@ export async function entriesRead(
       if (profiles().includes(record)) return Promise.resolve("subject");
       const entry = holding.get(short(record))?.["entry"];
       return Promise.resolve(entry === undefined ? undefined : String(entry));
+    },
+    shows(record) {
+      const shown = row.get(short(record));
+      if (shown === undefined) return Promise.resolve(undefined);
+      const from = text(shown["status_from"]);
+      return Promise.resolve({
+        type: long(String(shown["kind"])),
+        status: text(shown["status"]),
+        criticality: text(shown["criticality"]),
+        abatement: text(shown["abatement"]),
+        statusFrom: from === null ? null : long(from),
+        lead: long(String(shown["lead"])),
+      });
+    },
+    leftOut(record) {
+      return Promise.resolve(
+        leftOut.all(short(record)).map((each) => {
+          const because = text(each["because"]);
+          return {
+            reason: long(String(each["reason"])),
+            because: because === null ? null : long(because),
+          };
+        }),
+      );
+    },
+    review() {
+      return Promise.resolve(
+        new Reads(db)
+          .review()
+          .map(({ kind, names }) => ({ kind, names: [...names] })),
+      );
     },
   };
 }

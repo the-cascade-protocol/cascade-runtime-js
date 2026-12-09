@@ -144,18 +144,6 @@ async function unstated(
 
 export type Outcome = "passed" | "failed" | "inapplicable" | "untested";
 
-/** Why an example the store epic leaves untested is not run: it reads the labels or a view file a build no longer writes. */
-export const LEGACY = "legacy: replaced by #1124";
-
-/**
- * The examples that read what the store does not answer yet (#1124), by name: each is untested. Both read the review
- * page's matcher findings, which the store's `review` does not list yet.
- */
-export const LEGACY_EXAMPLES: ReadonlySet<string> = new Set([
-  "the review page lists the finding as one line of the pairs it names that are now apart",
-  '"What needs review" lists the two Claritin records as possibly the same medication',
-]);
-
 export interface Assertion {
   /** The test's IRI. */
   readonly test: string;
@@ -384,6 +372,9 @@ function lazyEntries(make: () => Promise<EntriesRead>): EntriesRead {
   return {
     of: async (kind) => (await read()).of(kind),
     holding: async (record) => (await read()).holding(record),
+    shows: async (record) => (await read()).shows(record),
+    review: async () => (await read()).review(),
+    leftOut: async (record) => (await read()).leftOut(record),
   };
 }
 
@@ -688,13 +679,6 @@ class Run {
 
   async outcome(planned: Planned): Promise<Assertion> {
     const { example, compiled, path } = planned;
-    if (LEGACY_EXAMPLES.has(example.name))
-      return {
-        test: example.iri,
-        name: example.name,
-        outcome: "untested",
-        why: LEGACY,
-      };
     const at = compiled.at ?? {
       index: compiled.steps.length - 1,
       lens: "everyday",

@@ -14,6 +14,9 @@ import { long } from "./terms.js";
  *
  * A record the `left_out` view lists (the vocabulary's excluded-* derivations) is in no entry.
  */
+/** Up to how many records reached `Entries` looks up in the `left_out` view one by one. */
+const FEW = 1000;
+
 export class Entries {
   readonly #person;
   readonly #personsSame;
@@ -22,6 +25,7 @@ export class Entries {
   readonly #sames;
   readonly #differents;
   readonly #kinds;
+  readonly #kindsOfFew;
   readonly #was;
   readonly #dropOne;
   readonly #keep;
@@ -53,13 +57,24 @@ export class Entries {
        CROSS JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Different'
        CROSS JOIN judgment_member other ON other.judgment = judgment.iri AND other.member <> member.member`,
     );
-    this.#kinds = db.prepare(
+    // The clinical records reached, but those left out. For many records SQLite works the view out once; for a few,
+    // the filter is uncorrelated so that it looks up only those records in the view.
+    const kinds = (leftOut: string): string =>
       `SELECT record.iri, record.kind FROM temp.entries_at at
        CROSS JOIN record ON record.iri = at.record
        CROSS JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
        WHERE (EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
           OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri))
-         AND NOT EXISTS (SELECT 1 FROM left_out WHERE left_out.record = record.iri)`,
+         AND ${leftOut}`;
+    this.#kinds = db.prepare(
+      kinds(
+        "NOT EXISTS (SELECT 1 FROM left_out WHERE left_out.record = record.iri)",
+      ),
+    );
+    this.#kindsOfFew = db.prepare(
+      kinds(
+        "record.iri NOT IN (SELECT record FROM left_out WHERE record IN (SELECT record FROM temp.entries_at))",
+      ),
     );
     this.#person = db.prepare(
       "SELECT 1 FROM is_a WHERE subject = ? AND class = 'prov:Person'",
@@ -118,7 +133,7 @@ export class Entries {
               join(a, b);
       }
       const kinds = new Map(
-        this.#kinds
+        (reached.size > FEW ? this.#kinds : this.#kindsOfFew)
           .all()
           .map((row) => [String(row["iri"]), String(row["kind"])] as const),
       );
