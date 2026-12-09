@@ -126,18 +126,19 @@ describe("the lifetime Synthea record, whose Bundle names its entries urn:uuid:,
     return pod;
   };
 
-  describe("given it imported, then again with one entry more", () => {
+  describe("given it imported with its entries named at the server, then again with one entry more", () => {
     let pod: Pod;
     let wrote: number;
     before(async () => {
-      pod = await podOf(generated);
+      const served = atServer(structuredClone(generated), BASE);
+      pod = await podOf(served);
       const more = await pod.import(
         pullOf(
           {
             fhirBase: BASE,
             patient: generated.entry[0]!.resource.id,
           } as Awaited<ReturnType<typeof loadDataset>>,
-          oneMoreBundle(generated).bundle,
+          oneMoreBundle(served).bundle,
         ),
         { match: false, claimProfiles: (named) => named },
       );
