@@ -36,6 +36,7 @@ import { DESCRIBED, Description } from "../described.js";
 import { LOOKUPS, type Lookups, lookupsOf, withLookups } from "../lookups.js";
 import { givenSecret, podKey, secretChecked } from "../encrypted.js";
 import { acceptOptions } from "../options.js";
+import { storeAgreement } from "../pod-tools.js";
 import {
   acceptImportOptions,
   adaptersLoaded,
@@ -703,9 +704,10 @@ class BrowserPod implements Pod {
     return (await this.#pod()).match(activity);
   }
 
+  /** From the store, which answers before the engine has loaded, as its other calls do. */
   async agreement(): Promise<TextRow[]> {
     if (this.#closed) throw new Error(`the pod at ${this.address} is closed`);
-    return (await this.#pod()).agreement();
+    return storeAgreement(this.store);
   }
 
   async medicationClasses(): Promise<TextRow[]> {
