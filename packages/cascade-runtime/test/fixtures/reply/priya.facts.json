@@ -1,0 +1,358 @@
+{
+  "facts": [
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+      "value": "https://ns.cascadeprotocol.org/cascade#LaboratoryTestResult",
+      "record": "",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#leadMember",
+      "value": "urn:uuid:ca582a17-052b-890b-a5ad-0f2567e25670",
+      "record": "",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#referenceRangeText",
+      "value": "4.0-5.6 %",
+      "record": "urn:uuid:ca582a17-052b-890b-a5ad-0f2567e25670",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#referenceRangeText",
+      "value": "4.0-5.6 %",
+      "record": "urn:uuid:2a2516eb-46b0-8352-9042-93639f23ae9c",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#resultClinicallyRelevantTime",
+      "value": "2025-09-22T16:15:00Z",
+      "record": "urn:uuid:ca582a17-052b-890b-a5ad-0f2567e25670",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#resultClinicallyRelevantTime",
+      "value": "2025-09-22T16:15:00Z",
+      "record": "urn:uuid:2a2516eb-46b0-8352-9042-93639f23ae9c",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#resultInterpretationCode",
+      "value": "https://ns.cascadeprotocol.org/codes/observationinterpretation/H",
+      "record": "urn:uuid:ca582a17-052b-890b-a5ad-0f2567e25670",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#resultInterpretationCode",
+      "value": "https://ns.cascadeprotocol.org/codes/observationinterpretation/H",
+      "record": "urn:uuid:2a2516eb-46b0-8352-9042-93639f23ae9c",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#resultUnitText",
+      "value": "%",
+      "record": "",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#resultValueText",
+      "value": "6.9",
+      "record": "",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#statusFrom",
+      "value": "urn:uuid:ca582a17-052b-890b-a5ad-0f2567e25670",
+      "record": "",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#testCode",
+      "value": "http://loinc.org/rdf/4548-4",
+      "record": "urn:uuid:ca582a17-052b-890b-a5ad-0f2567e25670",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#testCode",
+      "value": "http://loinc.org/rdf/4548-4",
+      "record": "urn:uuid:2a2516eb-46b0-8352-9042-93639f23ae9c",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#testName",
+      "value": "Hemoglobin A1c/Hemoglobin.total in Blood",
+      "record": "urn:uuid:ca582a17-052b-890b-a5ad-0f2567e25670",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#testName",
+      "value": "Hemoglobin A1c/Hemoglobin.total in Blood",
+      "record": "urn:uuid:2a2516eb-46b0-8352-9042-93639f23ae9c",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#workflowStatus",
+      "value": "final",
+      "record": "urn:uuid:ca582a17-052b-890b-a5ad-0f2567e25670",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712",
+      "field": "https://ns.cascadeprotocol.org/cascade#workflowStatus",
+      "value": "final",
+      "record": "urn:uuid:2a2516eb-46b0-8352-9042-93639f23ae9c",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+      "value": "https://ns.cascadeprotocol.org/cascade#ClinicalNoteOrDocument",
+      "record": "",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#leadMember",
+      "value": "urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb",
+      "record": "",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#narrativeText",
+      "value": "September 22, 2025 (annual visit, Elena Marsh, MD): Fasting glucose 138 and hemoglobin A1c 6.9%: new diagnosis of type 2 diabetes. Start metformin ER 500 mg with the evening meal; referred to diabetes education. Dry cough for several months on lisinopril: stop lisinopril, start losartan 50 mg daily. Continue amlodipine 5 mg.\nDecember 9, 2025 (follow-up, Elena Marsh, MD): Cough resolved. Blood pressure 142/88, above goal. Add hydrochlorothiazide 12.5 mg daily. A1c 6.7%. Return in 3 months.\nJune 15, 2026 (follow-up, Elena Marsh, MD): Blood pressure 128/80, at goal. A1c 6.6%. Continue current medications. Return in 6 months.",
+      "record": "urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#narrativeText",
+      "value": "September 22, 2025 (annual visit, Elena Marsh, MD): Fasting glucose 138 and hemoglobin A1c 6.9%: new diagnosis of type 2 diabetes. Start metformin ER 500 mg with the evening meal; referred to diabetes education. Dry cough for several months on lisinopril: stop lisinopril, start losartan 50 mg daily. Continue amlodipine 5 mg.\nDecember 9, 2025 (follow-up, Elena Marsh, MD): Cough resolved. Blood pressure 142/88, above goal. Add hydrochlorothiazide 12.5 mg daily. A1c 6.7%. Return in 3 months.",
+      "record": "urn:uuid:80afad1b-91cb-8766-b527-1beabf2a4158",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#noteOrDocumentDate",
+      "value": "2026-06-22T18:03:44Z",
+      "record": "urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#noteOrDocumentDate",
+      "value": "2026-01-05T17:12:05Z",
+      "record": "urn:uuid:80afad1b-91cb-8766-b527-1beabf2a4158",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#noteOrDocumentTitle",
+      "value": "Plan of Treatment",
+      "record": "urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#noteOrDocumentTitle",
+      "value": "Plan of Treatment",
+      "record": "urn:uuid:80afad1b-91cb-8766-b527-1beabf2a4158",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#noteOrDocumentTypeCode",
+      "value": "http://loinc.org/rdf/18776-5",
+      "record": "urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#noteOrDocumentTypeCode",
+      "value": "http://loinc.org/rdf/18776-5",
+      "record": "urn:uuid:80afad1b-91cb-8766-b527-1beabf2a4158",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#noteOrDocumentTypeName",
+      "value": "Plan of care note",
+      "record": "urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#noteOrDocumentTypeName",
+      "value": "Plan of care note",
+      "record": "urn:uuid:80afad1b-91cb-8766-b527-1beabf2a4158",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#statusFrom",
+      "value": "urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb",
+      "record": "",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#workflowStatus",
+      "value": "current",
+      "record": "urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20",
+      "field": "https://ns.cascadeprotocol.org/cascade#workflowStatus",
+      "value": "current",
+      "record": "urn:uuid:80afad1b-91cb-8766-b527-1beabf2a4158",
+      "version": "",
+      "lead": false
+    }
+  ],
+  "person": [
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "dateOfBirth",
+      "value": "1968-11-04",
+      "record": "urn:uuid:052a6e7d-382b-891b-a6f0-cc7540681817",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "dateOfBirth",
+      "value": "1968-11-04",
+      "record": "urn:uuid:2ac2622d-c327-8f8b-ad3b-c818bbda69f2",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "dateOfBirth",
+      "value": "1968-11-04",
+      "record": "urn:uuid:42b81298-5706-89b9-a054-bc4dfacc0753",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "dateOfBirth",
+      "value": "1968-11-04",
+      "record": "urn:uuid:5d5ec9e3-66e6-8264-96ec-1cb07f9fb0ba",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "dateOfBirth",
+      "value": "1968-11-04",
+      "record": "urn:uuid:5f56d939-331d-8188-a8c9-498c75654753",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "dateOfBirth",
+      "value": "1968-11-04",
+      "record": "urn:uuid:c51f530c-52eb-876a-9d3c-4c705e1dae23",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "administrativeGender",
+      "value": "female",
+      "record": "urn:uuid:052a6e7d-382b-891b-a6f0-cc7540681817",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "administrativeGender",
+      "value": "female",
+      "record": "urn:uuid:2ac2622d-c327-8f8b-ad3b-c818bbda69f2",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "administrativeGender",
+      "value": "female",
+      "record": "urn:uuid:42b81298-5706-89b9-a054-bc4dfacc0753",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "administrativeGender",
+      "value": "female",
+      "record": "urn:uuid:5d5ec9e3-66e6-8264-96ec-1cb07f9fb0ba",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "administrativeGender",
+      "value": "female",
+      "record": "urn:uuid:5f56d939-331d-8188-a8c9-498c75654753",
+      "version": "",
+      "lead": false
+    },
+    {
+      "entry": "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3",
+      "field": "administrativeGender",
+      "value": "female",
+      "record": "urn:uuid:c51f530c-52eb-876a-9d3c-4c705e1dae23",
+      "version": "",
+      "lead": false
+    }
+  ]
+}

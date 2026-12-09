@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { podOfAnswers } from "./pod-of-answers.js";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   checkReply,
   type CheckedFact,
+  type PodFacts,
   downloadsSource,
   numberedReply,
   replyErrors,
@@ -16,6 +16,7 @@ import {
   recordsReplySchema,
   type Source,
 } from "cascade-runtime";
+import type { EntryFact } from "@cascade-runtime/pod-store";
 import { checkCopiedReply } from "cascade-runtime/copied-reply";
 import { readConfig, resolveVocabulary } from "@cascade-runtime/runtime/node";
 // The package does not export it: it exists to be held to the vocabulary, which is what the last leaf does.
@@ -58,7 +59,9 @@ const shown = (
     entry: which,
     field: NS + field,
     value,
-    from,
+    record: from,
+    version: "",
+    lead: false,
   }));
 
 const WHAT_IT_SHOWS = [
@@ -97,18 +100,24 @@ const WHAT_IT_SHOWS = [
   ]),
 ];
 
-const ask = async (question: string) =>
-  question === "entry/What it shows" ? WHAT_IT_SHOWS : [];
+/** The pod of the blood clot reply: the facts of its four entries, and none of the person. */
+const BLOOD_CLOT: PodFacts = {
+  facts: async () => WHAT_IT_SHOWS,
+  person: async () => [],
+};
 
-// Priya's pod (the eval case priya-natarajan), cut to the rows the checker reads of her and of two view entries, with one
-// provenance row per document so its sources are named as a whole read of her pod names them: her hemoglobin A1c of
+// Priya's pod (the eval case priya-natarajan), cut to the facts the checker reads of her and of two entries: her
+// hemoglobin A1c of
 // 2025-09-22, which came from both her clinic (S3, Fernhill Family Clinic) and the lab (S12, Northbay Clinical
 // Laboratories), and a plan of care note two records state, each with its own date.
-const priya = read("priya.pod.json") as Record<
-  string,
-  Readonly<Record<string, string>>[]
->;
-const askPriya = async (question: string) => priya[question] ?? [];
+const priya = read("priya.facts.json") as {
+  facts: EntryFact[];
+  person: EntryFact[];
+};
+const PRIYA: PodFacts = {
+  facts: async () => priya.facts,
+  person: async () => priya.person,
+};
 const POD = "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical";
 const HBA1C = `${POD}/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712`;
 const NOTE = `${POD}/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20`;
@@ -121,22 +130,20 @@ const replyOf = (...facts: Record<string, unknown>[]) => ({
   items: [{ says: "…", why: "…", confidence: "high", facts }],
 });
 
-/** The facts checked against the pod that `asking` reads; none breaks the contract. */
+/** The facts checked against `pod`; none breaks the contract. */
 const pointedIn = async (
-  asking: (
-    question: string,
-  ) => Promise<readonly Record<string, string | readonly string[]>[]>,
+  pod: PodFacts,
   ...facts: Record<string, unknown>[]
 ) => {
   const checked = await checkReply(replyOf(...facts), {
-    pod: podOfAnswers(asking),
+    pod,
     ran: [],
   });
   assert.deepEqual(checked.errors, []);
   return checked.items[0]!.facts;
 };
 const pointed = (...facts: Record<string, unknown>[]) =>
-  pointedIn(askPriya, ...facts);
+  pointedIn(PRIYA, ...facts);
 const fact = (entry: string, field: string, more = {}) => ({
   says: "…",
   cite: { entry },
@@ -227,7 +234,7 @@ async function declaredProperties(): Promise<string[]> {
  * @rule runtime/naming.feature N13
  */
 describe("Checking a model's reply against a person's records · checkReply(), replyErrors(), replySchema, numberedReply()", () => {
-  describe("given a reply about a pod (`ask`)", () => {
+  describe("given a reply about a pod (`pod`)", () => {
     it("returns in `filled` what the pod holds of the view entry: its IRI, its name, its value with its unit, and its date", async () => {
       const [result] = await pointed(fact(HBA1C, "value"));
       const { entry, label, value, date, dateKind } = result!.filled!;
@@ -276,20 +283,22 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         entry: LAB_ENTRY,
         field: NS + field,
         value,
-        from: S3,
+        record: S3,
+        version: "",
+        lead: false,
         ...(part === undefined ? {} : { part }),
       });
       const [result, high] = await pointedIn(
-        async (question) =>
-          question === "entry/What it shows"
-            ? [
-                ...priya[question]!,
-                row("referenceRangeHigh", `${LAB_ENTRY}-high`),
-                // a name a kind is mapped to, written on a part: the bound is still not the result
-                row("writtenValue", "5.6", "referenceRangeHigh"),
-                row("resultValueText", "5.6", "referenceRangeHigh"),
-              ]
-            : (priya[question] ?? []),
+        {
+          ...PRIYA,
+          facts: async () => [
+            ...priya.facts,
+            row("referenceRangeHigh", `${LAB_ENTRY}-high`),
+            // a name a kind is mapped to, written on a part: the bound is still not the result
+            row("writtenValue", "5.6", "referenceRangeHigh"),
+            row("resultValueText", "5.6", "referenceRangeHigh"),
+          ],
+        },
         fact(HBA1C, "value"),
         fact(HBA1C, "value", { property: "referenceRangeHigh" }),
       );
@@ -361,18 +370,19 @@ describe("Checking a model's reply against a person's records · checkReply(), r
 
     it("returns `ok: true` for a quote of three words or more, and for one that is the whole of a shorter text", async () => {
       const seen = entry("reports", "5ee00001");
-      const askSeen = async (question: string) =>
-        question === "entry/What it shows"
-          ? shown(seen, [
-              ["reportName", "Chest film"],
-              ["reportConclusion", "Not seen"],
-            ])
-          : [];
+      const seenPod: PodFacts = {
+        facts: async () =>
+          shown(seen, [
+            ["reportName", "Chest film"],
+            ["reportConclusion", "Not seen"],
+          ]),
+        person: async () => [],
+      };
       const [long] = await pointed(
         fact(NOTE, "text", { quote: "new diagnosis of type 2 diabetes" }),
       );
       const [whole, part] = await pointedIn(
-        askSeen,
+        seenPod,
         fact(seen, "text", { quote: "Not seen" }),
         fact(seen, "text", { quote: "seen" }),
       );
@@ -410,11 +420,13 @@ describe("Checking a model's reply against a person's records · checkReply(), r
           ["a fact citing a view entry", HBA1C],
           ["a fact citing the person", PERSON],
         ] as const) {
-          const failing = (question: string) =>
-            Promise.reject(new Error(`cannot read ${question}`));
+          const failing: PodFacts = {
+            facts: () => Promise.reject(new Error("cannot read the facts")),
+            person: () => Promise.reject(new Error("cannot read the person")),
+          };
           await assert.rejects(
             checkReply(replyOf(fact(cited, "value")), {
-              pod: podOfAnswers(failing),
+              pod: failing,
               ran: [],
             }),
             /cannot read/,
@@ -437,14 +449,14 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         "/items must NOT have fewer than 1 items",
       ]);
       assert.deepEqual(
-        (await checkReply(broken, { pod: podOfAnswers(ask), ran })).errors,
+        (await checkReply(broken, { pod: BLOOD_CLOT, ran })).errors,
         await replyErrors(broken),
       );
     });
 
     it("returns no checked items", async () => {
       assert.deepEqual(
-        (await checkReply(broken, { pod: podOfAnswers(ask), ran })).items,
+        (await checkReply(broken, { pod: BLOOD_CLOT, ran })).items,
         [],
       );
     });
@@ -599,7 +611,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
 
     it("returns errors for a reply about a pod whose facts copy what the record says, and for a reply about downloads whose facts name a field", async () => {
       assert.notDeepEqual(
-        (await checkReply(copied, { pod: podOfAnswers(ask), ran })).errors,
+        (await checkReply(copied, { pod: BLOOD_CLOT, ran })).errors,
         [],
         "an app's reply that copies is turned away",
       );
@@ -611,7 +623,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
     });
   });
 
-  describe("given `files` in place of `ask`, for a reply about downloads", () => {
+  describe("given `files` in place of `pod`, for a reply about downloads", () => {
     it("checks each fact's citation against the file it cites, and returns that file in `record.source`", async () => {
       const files = downloadsSource(
         fileURLToPath(
@@ -655,7 +667,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
     });
   });
 
-  describe("given neither `ask` nor `files`", () => {
+  describe("given neither `pod` nor `files`", () => {
     it("rejects, naming both", async () => {
       // @ts-expect-error a call names a pod to ask or the downloads to read, and at least one of them
       const neither = checkReply(reply, { ran });
@@ -663,7 +675,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
     });
   });
 
-  describe("checkCopiedReply(reply, { pod: podOfAnswers(ask), ran })", () => {
+  describe("checkCopiedReply(reply, { pod, ran })", () => {
     it("checks a reply that copies what a view entry says against the pod's rows", async () => {
       const copied = {
         answer: "…",
@@ -685,7 +697,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         ],
       };
       const answered = await checkCopiedReply(copied, {
-        pod: podOfAnswers(ask),
+        pod: BLOOD_CLOT,
         ran,
       });
       assert.deepEqual(answered.errors, []);
