@@ -1,14 +1,22 @@
 # pod-store
 
-A pod's files kept as rows of tables that follow the ontology, and the same statements written back out. Nothing in
-the runtime calls it yet.
+The store a runtime keeps beside a pod: the pod's files kept as rows of tables that follow the ontology, what is worked
+out from them, and the calls apps and models read it by. Every pod the runtime opens keeps one. It is derived: made
+from the pod's files, and made again from them whenever it is missing or out of date.
 
 - **`sql/layout.sql`** is the schema and the mapping in one: above each table, which subjects get a row; beside each
   column, the property it holds. Its header says how to read it.
 - **`layout.md`** is the same layout as a diagram, made from that file and checked in. A test fails when it is out of
   date; `node packages/pod-store/dist/test/write-diagram.js` writes it again.
 - **`src/layout.ts`** reads that file. A table or a column that does not say what it holds is refused.
-- **`src/reads.ts`** is `Reads`, the read calls of #1124 that do not list entries: a
+- **`src/calls.ts`** is the entry calls: `entries` (a page of entries by kind, status and name, sorted by name or
+  date) and `entry` (one entry, its members with the lead first, and each value it shows with the record and version
+  it came from).
+- **`src/current.ts`**, **`src/entries.ts`** and **`src/entry-rows.ts`** work out each record's current version, the
+  entries that join records judged the same, and each entry's row, only for the records an import or a write touches.
+- **`src/matcher.ts`** and **`src/tables.ts`** are the matcher, its candidates found in one batched query, and the
+  reference tables it compares with.
+- **`src/reads.ts`** is `Reads`, the read calls that do not list entries: a
   record with its heads, current version, entry, history and judgments; counts of each kind; the clinical folder; the imports, a page at a time, and one import with what it did not
   carry; the subject and the profiles counted as theirs; and what waits on the person.
 - **`src/writes.ts`** is `PodWrites`: a person's judgment, its withdrawal and a note, each checked with point queries,
@@ -29,13 +37,14 @@ loaded first, so a pod's files are loaded in a fixed order.
 The database refuses nothing a file says, since files arrive in any order and the folder is the record. What the
 files should never say is found by a view that lists it: `revision_of_another_record` is the first.
 
-## What is here and what is not
+## Kept between sessions
 
-Here: the tables every pod has (records, revisions, versions, judgments, assertions, snapshots, activities,
-associations, agents, documents), the loader, the export.
+A folder pod keeps its store in a file beside it, with the pod's revision it was kept at. An open that finds the same
+revision reads the store as it is; any other open makes it again from the files. An encrypted pod keeps its store in
+memory, so nothing is written unencrypted. In a browser the store runs on SQLite's WebAssembly build.
 
-Not here yet: what a version says of its kind (a medication's drug name, a result's value), so a version's row holds
-only the record it is a version of; any rule; imports.
+The vocabulary's `queries/reads/` asks the same questions as these calls in SPARQL over the pod's files. The tests run
+each over the fixtures and check that the call and the query agree.
 
 ## Running it
 
