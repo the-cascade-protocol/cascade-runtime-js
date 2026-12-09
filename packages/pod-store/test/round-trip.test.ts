@@ -4,15 +4,27 @@ import { newPodStore } from "../src/node.js";
 import { differences } from "./came-back.js";
 import { fixtureFiles, fixtureNames, parsed, vocabulary } from "./fixtures.js";
 
+/** Each agent and document a row names, that a file says something of, and that has no row of its own. */
+const ROWLESS = `
+  WITH described AS (SELECT subject FROM is_a UNION SELECT subject FROM other),
+  agents AS (SELECT agent AS iri FROM association UNION SELECT attributed_to FROM judgment
+             UNION SELECT agent FROM document_attributed_to UNION SELECT agent FROM activity_agent),
+  documents AS (SELECT document AS iri FROM revision_document UNION SELECT source FROM revision)
+  SELECT 'agent' AS what, iri FROM agents WHERE iri IN described AND iri NOT IN (SELECT iri FROM agent)
+  UNION ALL
+  SELECT 'document', iri FROM documents WHERE iri IN described AND iri NOT IN (SELECT iri FROM document)`;
+
 /** Every fixture loaded once: how what came back out differs from its files, and what its files should not say. */
 async function fixturesLoaded(): Promise<{
   count: number;
   differing: string[];
   mismatched: string[];
+  rowless: string[];
 }> {
   const names = await fixtureNames(vocabulary.files);
   const differing: string[] = [];
   const mismatched: string[] = [];
+  const rowless: string[] = [];
   for (const name of names) {
     const files = await fixtureFiles(vocabulary.files, name);
     const store = newPodStore();
@@ -23,15 +35,21 @@ async function fixturesLoaded(): Promise<{
       .prepare("SELECT revision FROM revision_of_another_record")
       .all())
       mismatched.push(`${name}: ${String(row["revision"])}`);
+    for (const row of store.db.prepare(ROWLESS).all())
+      rowless.push(`${name}: ${String(row["what"])} ${String(row["iri"])}`);
     store.db.close();
   }
-  return { count: names.length, differing, mismatched };
+  return { count: names.length, differing, mismatched, rowless };
 }
 const loaded = await fixturesLoaded();
 
 test("every fixture of the vocabulary comes back out as the statements its files made", () => {
   assert.ok(loaded.count > 200, `only ${loaded.count} fixtures were found`);
   assert.deepEqual(loaded.differing, []);
+});
+
+test("every agent and document a fixture names and describes has its row", () => {
+  assert.deepEqual(loaded.rowless, []);
 });
 
 test("no fixture of the vocabulary holds a revision of another record than its version's", () => {
