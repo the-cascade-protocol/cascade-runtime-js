@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { type MatcherRule, readText } from "@cascade-runtime/runtime";
 import { newPodStore } from "../src/node.js";
 import { PodMatcher } from "../src/matcher.js";
-import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
+import { loadTurtle, workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
+import { fixtureStore } from "./table-rows.js";
 
 // Each comparison on the fixture the vocabulary made for its query: the records its manifest binds, and the rows its
 // result file expects. A comparison with no fixture is checked on records written here from its rule.
@@ -26,7 +27,11 @@ async function rules(): Promise<MatcherRule[]> {
     .filter((row) => row.has(`${CASCADE}queryPath`))
     .map((row) => ({
       term: row.get(`${CASCADE}matcherRule`)?.[0] ?? "",
-      justification: row.get(`${CASCADE}justifiedAs`)?.[0] ?? "",
+      justification:
+        row.get(`${CASCADE}justifiedAs`)?.[0] ??
+        row.get(`${CASCADE}findingKind`)?.[0] ??
+        "",
+      finding: row.has(`${CASCADE}findingKind`),
       appliesTo: new Set(row.get(`${CASCADE}appliesToClass`)),
       query: `queries/${row.get(`${CASCADE}queryPath`)?.[0] ?? ""}`,
       hash: row.get(`${CASCADE}queryHash`)?.[0] ?? "",
@@ -69,7 +74,7 @@ async function expected(
     .trim()
     .split("\n")
     .slice(1)
-    .map((line) => line.replaceAll(/[<>]/g, "").replace("\t", " "));
+    .map((line) => line.replaceAll(/[<>]/g, "").replaceAll("\t", " "));
   return { bound, rows: rows.sort() };
 }
 
@@ -136,6 +141,116 @@ test("an end given to the month is read as its first day (M15, M23)", () =>
     NDC,
     "partial-end-month.tsv",
   ));
+
+test("variants match on a shared ClinVar VariationID, whatever transcript each names (R12, M17)", () =>
+  check(
+    "matcher-same-variation-key-joined-first",
+    "same-variation-key-joined-first.rq",
+  ));
+
+test("notes match on one master identifier typed by its system, never an untyped one (R21)", () =>
+  check(
+    "matcher-same-note-or-document-master-identifier",
+    "same-note-or-document-master-identifier.rq",
+  ));
+
+test("notes match on one type and one text of 200 characters or more, white space aside (R20)", () =>
+  check("matcher-same-note-type-and-text", "same-note-type-and-text.rq"));
+
+const VALUES =
+  "same-code-instant-to-the-second-different-values-others-by-code-and-instant.rq";
+
+test("lab results of one code and instant whose values differ in one unit give a finding, texts never compared (R16, M21)", () =>
+  check("matcher-same-result-by-value-and-unit", VALUES));
+
+test("lab results of one code and instant whose units differ give a finding of their own (R17, M21)", () =>
+  check(
+    "matcher-same-result-by-value-and-unit",
+    "same-code-instant-to-the-second-different-units-others-by-code-and-instant.rq",
+  ));
+
+test("a run files a finding for review of each pair once, naming the two records and their versions, and no judgment (R16, M21)", async () => {
+  const store = await fixtureStore("matcher-same-result-by-value-and-unit");
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule(VALUES)],
+  });
+  const written = await matcher.run(["urn:x:titreOther", "urn:x:titreA"]);
+  assert.deepEqual(
+    written.map(({ path, touched }) => [path.split("/")[0], touched]),
+    [
+      ["findings", ["urn:x:titreA", "urn:x:titreOther"]],
+      ["findings", ["urn:x:titreB", "urn:x:titreOther"]],
+    ],
+  );
+  assert.equal(
+    store.db
+      .prepare("SELECT count(*) AS n FROM judgment WHERE attributed_to = ?")
+      .get("cascade:CascadeMatcher")?.["n"],
+    0,
+  );
+  assert.deepEqual(await matcher.run(["urn:x:titreOther", "urn:x:titreA"]), []);
+});
+
+test("lab results of one typed business identifier, code and time, from one organization or two judged one, match (R18, M22)", () =>
+  check(
+    "matcher-same-business-identifier-and-test-code-within-one-organization-bound-per-side",
+    "same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq",
+  ));
+
+test("servers reporting one self-asserted base URL and authorization endpoint to one client id, on one host, match (R14, M20)", () =>
+  check(
+    "matcher-same-self-asserted-base-url-and-authorization-endpoint-on-one-host",
+    "same-self-asserted-base-url-and-authorization-endpoint-on-one-host.rq",
+  ));
+
+test("allergies whose codes share an active ingredient in a version of the product ingredients table match (R3)", () =>
+  check(
+    "matcher-same-active-ingredient-key-joined-first",
+    "same-active-ingredient-key-joined-first.rq",
+  ));
+
+test("immunizations whose codes are in one vaccine group, on one day or exact time, match (R4)", () =>
+  check(
+    "matcher-same-vaccine-group-and-day-or-exact-time",
+    "same-vaccine-group-and-day-or-exact-time-key-joined-first.rq",
+  ));
+
+test("conditions whose ICD-10-CM codes a 1:1 conversion row joins match, a split or a merge joining none (R7)", () =>
+  check(
+    "matcher-same-one-to-one-conversion-key-joined-first",
+    "same-one-to-one-conversion-key-joined-first.rq",
+  ));
+
+test("a brand and its generic, or two brands of one, on overlapping exposure and sharing no code, match (R10, M15)", () =>
+  check(
+    "matcher-same-brand-generic",
+    "same-brand-generic-and-overlapping-exposure-periods.rq",
+    "same-brand-generic.tsv",
+  ));
+
+test("medications sharing the one product code a current drug products version lists match on overlapping exposure (R11, M16)", () =>
+  check(
+    "matcher-same-product-code",
+    "same-product-code-in-current-tables-and-overlapping-exposure-periods.rq",
+    "same-product-code-in-current-tables.tsv",
+  ));
+
+test("variants finding one row of a variant classifications version match, by ID or else by their one expression (R13, M17)", () =>
+  check(
+    "matcher-same-variation-through-current-tables-key-joined-first",
+    "same-variation-through-current-tables-key-joined-first.rq",
+  ));
+
+for (const result of [
+  "same-product-code-in-current-tables-and-overlapping-exposure-periods.tsv",
+  "same-brand-generic-and-overlapping-exposure-periods.tsv",
+])
+  test(`the medication tables' rules on one pod of courses and brands (${result})`, () =>
+    check(
+      "matcher-same-drug-and-overlapping-exposure-periods",
+      result.replace(".tsv", ".rq"),
+    ));
 
 const SAME_CODE = `
 :a1 a cascade:AllergyOrIntolerance . :a1v prov:specializationOf :a1 ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .
@@ -220,4 +335,70 @@ test("a run again over the same records writes nothing (M9)", async () => {
   });
   await matcher.run(["urn:x:a2", "urn:x:a1"]);
   assert.deepEqual(await matcher.run(["urn:x:a2", "urn:x:a1"]), []);
+});
+
+const STAR = `
+:p a prov:Person .
+${[1, 2, 3, 4]
+  .map(
+    (
+      n,
+    ) => `:s${n} a cascade:AllergyOrIntolerance . :s${n}v prov:specializationOf :s${n} ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .
+:s${n}r a cascade:Revision ; cascade:revisionOf :s${n} ; cascade:version :s${n}v ; cascade:observedAsOf "2026-01-0${n}T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-01-0${n}T00:00:00Z"^^xsd:dateTime .`,
+  )
+  .join(" ")}
+:same12 a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :s1 , :s2 ; prov:wasAttributedTo :p .
+:different14 a cascade:Judgment ; cascade:verdict cascade:Different ; prov:hadMember :s1 , :s4 ; prov:wasAttributedTo :p .
+`;
+
+test("a judgment's star holds, of each entry, the least the record is not judged different from (M5)", async () => {
+  const store = newPodStore();
+  await loadTurtle(store, "records.ttl", STAR);
+  workOutAll(store);
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule("same-code-key-joined-first.rq")],
+  });
+  await matcher.run(["urn:x:s4"]);
+  const members = store.db
+    .prepare(
+      `SELECT group_concat(member.member, ' ' ORDER BY member.member) AS members
+       FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+       WHERE judgment.attributed_to = 'cascade:CascadeMatcher' GROUP BY judgment.iri`,
+    )
+    .all()
+    .map((row) => String(row["members"]));
+  assert.deepEqual(members, ["urn:x:s2 urn:x:s3 urn:x:s4"]);
+});
+
+test("a run again over records its own judgments joined reaches the same stars and writes nothing (M5, M9)", async () => {
+  const store = newPodStore();
+  await loadTurtle(store, "records.ttl", STAR);
+  workOutAll(store);
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule("same-code-key-joined-first.rq")],
+  });
+  const records = ["urn:x:s1", "urn:x:s2", "urn:x:s3", "urn:x:s4"];
+  assert.notDeepEqual(await matcher.run(records), []);
+  assert.deepEqual(await matcher.run(records), []);
+});
+
+test("a judgment of a rule that reads a table uses the table's version whose rows joined it (M5, M13)", async () => {
+  const store = await fixtureStore(
+    "matcher-same-active-ingredient-key-joined-first",
+  );
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule("same-active-ingredient-key-joined-first.rq")],
+  });
+  await matcher.run(["urn:x:ingredient"]);
+  const used = store.db
+    .prepare(
+      `SELECT used.source FROM judgment JOIN judgment_derived_from used ON used.judgment = judgment.iri
+       WHERE judgment.attributed_to = 'cascade:CascadeMatcher' ORDER BY used.source`,
+    )
+    .all()
+    .map((row) => Object.values(row).map(String).join(""));
+  assert.ok(used.includes("urn:x:ingredients-1"), used.join(", "));
 });

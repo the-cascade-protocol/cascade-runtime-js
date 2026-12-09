@@ -1,0 +1,308 @@
+import type { Database, Triple } from "@cascade-runtime/runtime";
+import { kept, short } from "./terms.js";
+
+// The rows of reference tables, each version's rows kept apart by the version they are in (the vocabulary's
+// runtime/matcher.feature, M4b), and the comparisons of the rules that read them (R3, R4, R7, R10, R11, R13).
+
+const OWL = "http://www.w3.org/2002/07/owl#";
+const SOURCE = `${OWL}annotatedSource`;
+const PROPERTY = `${OWL}annotatedProperty`;
+const TARGET = `${OWL}annotatedTarget`;
+const OBO = "http://purl.obolibrary.org/obo/";
+const CARDINALITY = "https://w3id.org/sssom/mapping_cardinality";
+const ICD10CM = "https://ns.cascadeprotocol.org/codes/icd10cm/";
+const CLINVAR = "https://identifiers.org/clinvar:";
+const HGVS = "https://ns.cascadeprotocol.org/codes/hgvs/";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS reference_row (
+  origin    TEXT NOT NULL,
+  subject   TEXT NOT NULL,
+  predicate TEXT NOT NULL,
+  object    TEXT NOT NULL,
+  datatype  TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (origin, subject, predicate, object, datatype)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS reference_row_value ON reference_row (origin, predicate, object);`;
+
+/** Keeps the rows of one version of a table, the graph named `origin`, in place of any it held. */
+export function loadTableRows(
+  db: Database,
+  origin: string,
+  rows: readonly Triple[],
+): void {
+  db.exec(SCHEMA);
+  const name = short(origin);
+  const drop = db.prepare("DELETE FROM reference_row WHERE origin = ?");
+  const put = db.prepare(
+    "INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES (?, ?, ?, ?, ?)",
+  );
+  db.transaction(() => {
+    drop.run(name);
+    for (const [subject, predicate, object] of rows)
+      put.run(
+        name,
+        kept(subject, 0),
+        short(predicate.value),
+        object.termType === "Literal" ? object.value : kept(object, 0),
+        object.termType === "Literal"
+          ? short(
+              (object as { datatype?: { value: string } }).datatype?.value ??
+                "",
+            )
+          : "",
+      );
+  });
+}
+
+/** The rows of a table's versions, as a comparison reads them. */
+export class TableRows {
+  readonly #subjects;
+  readonly #objects;
+  readonly #origins;
+  readonly #current;
+  readonly #holds;
+
+  constructor(db: Database) {
+    db.exec(SCHEMA);
+    this.#subjects = db.prepare(
+      "SELECT subject FROM reference_row WHERE origin = ? AND predicate = ? AND object = ?",
+    );
+    this.#objects = db.prepare(
+      "SELECT object FROM reference_row WHERE origin = ? AND subject = ? AND predicate = ?",
+    );
+    this.#holds = db.prepare(
+      "SELECT 1 FROM reference_row WHERE origin = ? AND subject = ? LIMIT 1",
+    );
+    // A version of a series of the kind: prov:specializationOf its series, which gives cascade:tableKind.
+    this.#origins = db.prepare(
+      `SELECT version.iri FROM version
+       JOIN other kind ON kind.subject = version.record AND kind.predicate = 'cascade:tableKind' AND kind.object = ?`,
+    );
+    this.#current = db.prepare(
+      "SELECT 1 FROM other WHERE predicate = 'prov:wasRevisionOf' AND object = ? LIMIT 1",
+    );
+  }
+
+  /** The versions of every series of a table kind. */
+  origins(kind: string): string[] {
+    return this.#origins.all(kind).map((row) => String(row["iri"]));
+  }
+
+  /** Whether no version revises this one: the current version of its series, as the drug products and variant rules count. */
+  current(origin: string): boolean {
+    return this.#current.get(origin) === undefined;
+  }
+
+  subjects(origin: string, predicate: string, object: string): string[] {
+    return this.#subjects
+      .all(origin, predicate, object)
+      .map((row) => String(row["subject"]));
+  }
+
+  objects(origin: string, subject: string, predicate: string): string[] {
+    return this.#objects
+      .all(origin, subject, predicate)
+      .map((row) => String(row["object"]));
+  }
+
+  holds(origin: string, subject: string): boolean {
+    return this.#holds.get(origin, subject) !== undefined;
+  }
+
+  /** The axioms of a version that map `code` from its source by `property`. */
+  mapped(origin: string, side: string, code: string, property: string) {
+    return this.subjects(origin, side, code).filter((row) =>
+      this.objects(origin, row, short(PROPERTY)).includes(property),
+    );
+  }
+}
+
+/** What a version states, by property. */
+export type Said = Map<string, readonly { object: string; datatype: string }[]>;
+
+/** A key a version's code finds in a version of a table, and the code that found it. */
+export interface Found {
+  readonly key: string;
+  readonly code: string;
+}
+
+/** A comparison that reads a table: the keys each side finds in a version, two sides joined by one key. */
+export interface TableCriterion {
+  readonly table: string;
+  /** The properties of a version a key is found from. */
+  readonly properties: readonly string[];
+  /** Whether the two codes that find one key must differ (a rule of mapped codes), or may be one (R11, R13). */
+  readonly differentCodes: boolean;
+  /** The keys a version finds in a version of the table. */
+  readonly keys: (rows: TableRows, origin: string, said: Said) => Found[];
+  /** The codes that may find a key in a version, which the other records are looked up by. */
+  readonly codes: (rows: TableRows, origin: string, key: string) => string[];
+}
+
+const codesOf = (said: Said, properties: readonly string[]) =>
+  properties.flatMap((property) =>
+    (said.get(property) ?? []).map(({ object }) => object),
+  );
+
+/** Axioms of one relation, `property`, from a code to its target: R3's ingredient, R4's vaccine group. */
+function through(property: string, codeProperty: string): TableCriterion {
+  const relation = short(property);
+  return {
+    table: "",
+    properties: [codeProperty],
+    differentCodes: true,
+    keys: (rows, origin, said) =>
+      codesOf(said, [codeProperty]).flatMap((code) =>
+        rows
+          .mapped(origin, short(SOURCE), code, relation)
+          .flatMap((row) => rows.objects(origin, row, short(TARGET)))
+          .map((key) => ({ key, code })),
+      ),
+    codes: (rows, origin, key) =>
+      rows
+        .mapped(origin, short(TARGET), key, relation)
+        .flatMap((row) => rows.objects(origin, row, short(SOURCE))),
+  };
+}
+
+/** Codes a version of the kind lists, over the current version of each series alone. */
+function listedInCurrent(
+  rows: TableRows,
+  table: string,
+  codes: readonly string[],
+  listed: (origin: string, code: string) => boolean,
+): Set<string> {
+  const current = rows.origins(table).filter((origin) => rows.current(origin));
+  return new Set(
+    codes.filter((code) => current.some((origin) => listed(origin, code))),
+  );
+}
+
+/** The row a variant finds: by its ClinVar VariationID alone, else the one row holding its HGVS expression (R13). */
+function variantRow(rows: TableRows, said: Said): string | undefined {
+  const id = said.get("cascade:clinvarVariationId")?.[0]?.object;
+  if (id !== undefined) return `${CLINVAR}${encodeURIComponent(id)}`;
+  const expressions = codesOf(said, ["cascade:hgvsCodingDnaExpression"]);
+  if (expressions.length !== 1) return undefined;
+  const lookup = `${HGVS}${encodeURIComponent(expressions[0] as string)}`;
+  const found = new Set(
+    rows
+      .origins("cascade:VariantClassifications")
+      .filter((origin) => rows.current(origin))
+      .flatMap((origin) =>
+        rows.subjects(origin, "cascade:hgvsExpression", lookup),
+      ),
+  );
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+/** The comparisons of the rules that read a table, by the query a rule's row names. */
+export const TABLE_CRITERIA: Readonly<Record<string, TableCriterion>> = {
+  "matcher/same-active-ingredient-key-joined-first.rq": {
+    ...through(`${OBO}RO_0002248`, "cascade:allergenCode"),
+    table: "cascade:ProductIngredients",
+  },
+  "matcher/same-vaccine-group-and-day-or-exact-time-key-joined-first.rq": {
+    ...through(`${OBO}RO_0002350`, "cascade:vaccineCode"),
+    table: "cascade:VaccineGroups",
+  },
+  "matcher/same-one-to-one-conversion-key-joined-first.rq": {
+    table: "cascade:CodeConversions",
+    properties: ["cascade:conditionCode"],
+    differentCodes: true,
+    keys: (rows, origin, said) =>
+      codesOf(said, ["cascade:conditionCode"])
+        .filter((code) => code.startsWith(ICD10CM))
+        .flatMap((code) =>
+          [
+            ...rows.mapped(origin, short(SOURCE), code, "dct:isReplacedBy"),
+            ...rows.mapped(origin, short(TARGET), code, "dct:isReplacedBy"),
+          ]
+            .filter((row) =>
+              rows.objects(origin, row, short(CARDINALITY)).includes("1:1"),
+            )
+            .map((key) => ({ key, code })),
+        ),
+    codes: (rows, origin, key) =>
+      [
+        ...rows.objects(origin, key, short(SOURCE)),
+        ...rows.objects(origin, key, short(TARGET)),
+      ].filter((code) => code.startsWith(ICD10CM)),
+  },
+  "matcher/same-brand-generic-and-overlapping-exposure-periods.rq": {
+    table: "cascade:BrandGenerics",
+    properties: ["cascade:rxNormCode"],
+    differentCodes: true,
+    // A brand finds its generic, and a generic itself: so a brand and its generic, and two brands of one, share a key.
+    keys: (rows, origin, said) =>
+      codesOf(said, ["cascade:rxNormCode"]).flatMap((code) => [
+        ...rows
+          .subjects(origin, short(SOURCE), code)
+          .flatMap((row) => rows.objects(origin, row, short(TARGET)))
+          .map((key) => ({ key, code })),
+        ...(rows.subjects(origin, short(TARGET), code).length > 0
+          ? [{ key: code, code }]
+          : []),
+      ]),
+    codes: (rows, origin, key) => [
+      key,
+      ...rows
+        .subjects(origin, short(TARGET), key)
+        .flatMap((row) => rows.objects(origin, row, short(SOURCE))),
+    ],
+  },
+  "matcher/same-product-code-in-current-tables-and-overlapping-exposure-periods.rq":
+    {
+      table: "cascade:DrugProducts",
+      properties: ["cascade:rxNormCode"],
+      differentCodes: false,
+      // A version finds the one code of its own that the current versions list; one listing two finds none.
+      keys: (rows, origin, said) => {
+        const listed = listedInCurrent(
+          rows,
+          "cascade:DrugProducts",
+          codesOf(said, ["cascade:rxNormCode"]),
+          (at, code) => rows.objects(at, code, "cascade:termType").length > 0,
+        );
+        const [code] = [...listed];
+        return listed.size === 1 &&
+          code !== undefined &&
+          rows.objects(origin, code, "cascade:termType").length > 0
+          ? [{ key: code, code }]
+          : [];
+      },
+      codes: (_rows, _origin, key) => [key],
+    },
+  "matcher/same-variation-through-current-tables-key-joined-first.rq": {
+    table: "cascade:VariantClassifications",
+    properties: [
+      "cascade:clinvarVariationId",
+      "cascade:hgvsCodingDnaExpression",
+    ],
+    differentCodes: false,
+    keys: (rows, origin, said) => {
+      const row = variantRow(rows, said);
+      if (row === undefined || !rows.holds(origin, row)) return [];
+      const id = said.get("cascade:clinvarVariationId")?.[0]?.object;
+      if (id === undefined) {
+        const expression = said.get("cascade:hgvsCodingDnaExpression")?.[0]
+          ?.object as string;
+        const lookup = `${HGVS}${encodeURIComponent(expression)}`;
+        if (
+          !rows.objects(origin, row, "cascade:hgvsExpression").includes(lookup)
+        )
+          return [];
+      }
+      return [{ key: row, code: "" }];
+    },
+    codes: (rows, origin, key) => [
+      ...(key.startsWith(CLINVAR)
+        ? [decodeURIComponent(key.slice(CLINVAR.length))]
+        : []),
+      ...rows
+        .objects(origin, key, "cascade:hgvsExpression")
+        .map((lookup) => decodeURIComponent(lookup.slice(HGVS.length))),
+    ],
+  },
+};

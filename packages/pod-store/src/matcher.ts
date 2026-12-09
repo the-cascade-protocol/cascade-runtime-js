@@ -1,5 +1,6 @@
 import {
   byCodePoint,
+  findingName,
   type Layout,
   type MatcherRule,
   matcherJudgmentAssertionName,
@@ -9,6 +10,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { Entries } from "./entries.js";
 import type { PodStore } from "./index.js";
+import { TABLE_CRITERIA, type TableCriterion, TableRows } from "./tables.js";
 import { long, short } from "./terms.js";
 import type { Written } from "./writes.js";
 
@@ -18,6 +20,9 @@ const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 const MATCHER = `${CASCADE}CascadeMatcher`;
+const OA = "http://www.w3.org/ns/oa#";
+/** The name a finding's triples are hashed under before it has its own (cascade:FindingNamingRule). */
+const THIS_FINDING = "urn:cascade:this-finding";
 
 /** One value a version states, as the store keeps it. */
 interface Said {
@@ -31,6 +36,8 @@ interface Pair {
   readonly other: string;
   readonly version: string;
   readonly otherVersion: string;
+  /** The version of a table whose rows joined the two, for a rule that reads a table. */
+  readonly origin?: string;
 }
 
 /**
@@ -41,6 +48,18 @@ interface Criterion {
   readonly properties: readonly string[];
   /** Only codes that start with this, for the properties listed here. */
   readonly codeStarts?: Readonly<Record<string, string>>;
+  /**
+   * What the key is: an IRI (the default), any term compared with its datatype, or a literal typed by anything but
+   * xsd:string, as an identifier typed by its system is.
+   */
+  readonly key?: "iri" | "term" | "typed";
+  /**
+   * A query of its own for the candidate pairs, in place of a shared code: it reads `temp.matcher_taken` and gives
+   * `record`, `other`, `version` and `otherVersion`.
+   */
+  readonly pairs?: string;
+  /** The other record may carry the key under any of the properties, not only the one this record does. */
+  readonly acrossProperties?: boolean;
   readonly alike?: (
     pair: Pair,
     said: (version: string) => Map<string, Said[]>,
@@ -54,6 +73,29 @@ interface Derived {
   readonly exposure: (
     record: string,
   ) => { from: string; to: string } | undefined;
+  /** The base URLs a server's record is named by. */
+  readonly baseUrls: (record: string) => readonly string[];
+  /** The organizations the documents a record's revisions come from name, with those currently the same as them. */
+  readonly organizations: (record: string) => ReadonlySet<string>;
+}
+
+/** A URL's host, its scheme, path and port left off (R14). */
+function host(url: string): string {
+  return (`${url.split("://")[1] ?? ""}/`.split("/")[0] ?? "").replace(
+    /:[0-9]*$/,
+    "",
+  );
+}
+
+/** A result's time as R18 compares it: a moment, a local time as written, a day alone, or none. */
+function moment(said: Map<string, Said[]>): string | undefined {
+  const time = one(said, "cascade:resultClinicallyRelevantTime");
+  if (time === undefined) return undefined;
+  if (time.datatype !== "xsd:dateTime") return `day ${time.object}`;
+  const zoned = /(Z|[+-]\d\d:\d\d)$/.test(time.object);
+  if (!zoned) return `local ${time.object}`;
+  const at = Date.parse(time.object);
+  return Number.isNaN(at) ? `written ${time.object}` : String(at);
 }
 
 /** Two medications whose exposure periods share a day (M15). */
@@ -212,6 +254,60 @@ function sameValue(a: Value | undefined, b: Value | undefined): boolean {
   );
 }
 
+/** The stem of a code's IRI, its code system. */
+const stem = (code: string): string =>
+  code.slice(0, Math.max(code.lastIndexOf("/"), code.lastIndexOf("#")) + 1);
+
+/** Two values of one kind other than text and coded, a number in one place of both, in units that differ (R17). */
+function unitsDiffer(a: Value | undefined, b: Value | undefined): boolean {
+  if (a === undefined || b === undefined || a.kind !== b.kind) return false;
+  if (a.kind === "cascade:CodedResultValue") return false;
+  return (["first", "second"] as const).some((at) => {
+    const [mine, theirs] = [a[at], b[at]];
+    return (
+      mine !== undefined && theirs !== undefined && mine.unit !== theirs.unit
+    );
+  });
+}
+
+/**
+ * Two values that differ (R16): of two kinds, text included; of one kind other than text in one unit, a number, a
+ * comparator, a part or a bound apart; or coded, sharing no code, two of their codes of one code system.
+ */
+function valuesDiffer(
+  said: (subject: string) => Map<string, Said[]>,
+  version: string,
+  otherVersion: string,
+): boolean {
+  const kinds = [version, otherVersion].map(
+    (each) => one(said(each), "cascade:resultValueKind")?.object,
+  );
+  if (kinds[0] === undefined || kinds[1] === undefined) return false;
+  if (kinds[0] !== kinds[1]) return true;
+  if (kinds[0] === "cascade:TextResultValue") return false;
+  const [a, b] = [valueOf(said, version), valueOf(said, otherVersion)];
+  if (a === undefined || b === undefined) return false;
+  if (a.kind === "cascade:CodedResultValue")
+    return (
+      !a.codes.some((code) => b.codes.includes(code)) &&
+      a.codes.some((code) =>
+        b.codes.some((other) => stem(other) === stem(code)),
+      )
+    );
+  if (unitsDiffer(a, b)) return false;
+  return !(samePlace(a.first, b.first) && samePlace(a.second, b.second));
+}
+
+/** Two results of one code at one instant, as R6, R16 and R17 compare them. */
+function oneInstant(
+  said: (subject: string) => Map<string, Said[]>,
+  version: string,
+  otherVersion: string,
+): boolean {
+  const [a, b] = [resultTime(said(version)), resultTime(said(otherVersion))];
+  return a?.instant !== undefined && a.instant === b?.instant;
+}
+
 /** A result's time: as an instant (a time to the second, compared as a moment when zoned), or as a day alone. */
 function resultTime(
   said: Map<string, Said[]>,
@@ -237,8 +333,155 @@ function resultTime(
   };
 }
 
+/** A narrative text as trimmed lines: runs of spaces, tabs and returns one space, each line trimmed, blank lines dropped. */
+export function trimmedLines(text: string): string {
+  return text
+    .replaceAll(/[ \t\r]+/g, " ")
+    .replaceAll(/ ?\n[ \n]*/g, "\n")
+    .replaceAll(/^[ \n]+|[ \n]+$/g, "");
+}
+
+/** A note's type as the note rules read it: its LOINC code, or a code of another system when it has no LOINC code. */
+function noteTypes(said: Map<string, Said[]>): string[] {
+  const loinc = (said.get("cascade:noteOrDocumentTypeCode") ?? []).map(
+    ({ object }) => object,
+  );
+  const others = (said.get("cascade:noteOrDocumentTypeCodeInOtherSystem") ?? [])
+    .filter(({ datatype }) => datatype === "" || loinc.length === 0)
+    .map(({ object }) => object);
+  return [...loinc, ...others];
+}
+
+/** A note's text, its lines joined by a space, when it is long enough to compare (200 characters). */
+function noteText(said: Map<string, Said[]>): string | undefined {
+  const written = said.get("cascade:narrativeText")?.[0]?.object;
+  if (written === undefined) return undefined;
+  const text = trimmedLines(written).replaceAll("\n", " ");
+  return text.length >= 200 ? text : undefined;
+}
+
+/** No code, RxNorm or NDC, that two medications share (R10), or no NDC (R11). */
+const share = (
+  said: (version: string) => Map<string, Said[]>,
+  { version, otherVersion }: Pair,
+  properties: readonly string[],
+): boolean => {
+  const codes = new Set(
+    properties.flatMap((property) =>
+      (said(version).get(property) ?? []).map(({ object }) => object),
+    ),
+  );
+  return properties.some((property) =>
+    (said(otherVersion).get(property) ?? []).some(({ object }) =>
+      codes.has(object),
+    ),
+  );
+};
+
+/** What a rule that reads a table compares beyond the key its rows give, by the query its row names. */
+const TABLE_ALIKE: Readonly<Record<string, NonNullable<Criterion["alike"]>>> = {
+  "matcher/same-vaccine-group-and-day-or-exact-time-key-joined-first.rq": (
+    { version, otherVersion },
+    said,
+  ) => {
+    const [a, b] = [exactDate(said(version)), exactDate(said(otherVersion))];
+    return (
+      a !== undefined &&
+      b !== undefined &&
+      a.object === b.object &&
+      a.datatype === b.datatype
+    );
+  },
+  "matcher/same-brand-generic-and-overlapping-exposure-periods.rq": (
+    pair,
+    said,
+    derived,
+  ) =>
+    !share(said, pair, ["cascade:rxNormCode", "cascade:ndcCode"]) &&
+    exposuresOverlap(pair, derived),
+  "matcher/same-product-code-in-current-tables-and-overlapping-exposure-periods.rq":
+    (pair, said, derived) =>
+      !share(said, pair, ["cascade:ndcCode"]) &&
+      exposuresOverlap(pair, derived),
+  "matcher/same-variation-through-current-tables-key-joined-first.rq": (
+    pair,
+    said,
+  ) => !share(said, pair, ["cascade:clinvarVariationId"]),
+};
+
 /** The comparisons answered here, by the query a rule's row names. A rule whose query is not here is not run. */
 export const CRITERIA: Readonly<Record<string, Criterion>> = {
+  "matcher/same-self-asserted-base-url-and-authorization-endpoint-on-one-host.rq":
+    {
+      properties: [],
+      pairs: `SELECT DISTINCT taken.record, theirs.record AS other, mine.iri AS version, theirs.iri AS otherVersion
+        FROM temp.matcher_taken taken
+        JOIN record ON record.iri = taken.record AND record.kind = 'cascade:Server'
+        JOIN version mine ON mine.record = taken.record
+        JOIN other client ON client.subject = mine.iri AND client.predicate = 'cascade:connectClientId'
+        JOIN other base ON base.subject = mine.iri AND base.predicate = 'cascade:selfAssertedBaseUrl'
+        JOIN other endpoint ON endpoint.subject = mine.iri AND endpoint.predicate = 'cascade:authorizationEndpoint'
+        JOIN other theirClient ON theirClient.predicate = client.predicate AND theirClient.object = client.object
+                               AND theirClient.datatype = client.datatype AND theirClient.subject <> mine.iri
+        JOIN version theirs ON theirs.iri = theirClient.subject AND theirs.record <> taken.record
+        JOIN record them ON them.iri = theirs.record AND them.kind = 'cascade:Server'
+        JOIN other theirBase ON theirBase.subject = theirs.iri AND theirBase.predicate = base.predicate
+                             AND theirBase.object = base.object AND theirBase.datatype = base.datatype
+        JOIN other theirEndpoint ON theirEndpoint.subject = theirs.iri AND theirEndpoint.predicate = endpoint.predicate
+                                 AND theirEndpoint.object = endpoint.object AND theirEndpoint.datatype = endpoint.datatype
+`,
+      alike: ({ record, other }, _said, derived) => {
+        const hosts = new Set(derived.baseUrls(record).map(host));
+        return derived.baseUrls(other).some((url) => hosts.has(host(url)));
+      },
+    },
+  "matcher/same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq":
+    {
+      properties: ["dct:identifier"],
+      key: "typed",
+      alike: ({ record, other, version, otherVersion }, said, derived) => {
+        const [mine, theirs] = [said(version), said(otherVersion)];
+        const codes = (mine.get("cascade:testCode") ?? []).map(
+          ({ object }) => object,
+        );
+        if (
+          !(theirs.get("cascade:testCode") ?? []).some(({ object }) =>
+            codes.includes(object),
+          )
+        )
+          return false;
+        const [a, b] = [moment(mine), moment(theirs)];
+        if (a !== undefined && b !== undefined && a !== b) return false;
+        const ours = derived.organizations(record);
+        return [...derived.organizations(other)].some((organization) =>
+          ours.has(organization),
+        );
+      },
+    },
+  "matcher/same-variation-key-joined-first.rq": {
+    properties: ["cascade:clinvarVariationId"],
+    key: "term",
+  },
+  "matcher/same-note-or-document-master-identifier.rq": {
+    properties: ["cascade:noteOrDocumentMasterIdentifier"],
+    key: "typed",
+  },
+  "matcher/same-note-type-and-text.rq": {
+    properties: [
+      "cascade:noteOrDocumentTypeCode",
+      "cascade:noteOrDocumentTypeCodeInOtherSystem",
+    ],
+    key: "term",
+    acrossProperties: true,
+    alike: ({ version, otherVersion }, said) => {
+      const [mine, theirs] = [said(version), said(otherVersion)];
+      const shared = noteTypes(mine).some((type) =>
+        noteTypes(theirs).includes(type),
+      );
+      const text = noteText(mine);
+      return shared && text !== undefined && text === noteText(theirs);
+    },
+  },
   "matcher/same-ndc-code-and-overlapping-exposure-periods.rq": {
     properties: ["cascade:ndcCode"],
     alike: (pair, _said, derived) => exposuresOverlap(pair, derived),
@@ -282,6 +525,20 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
         );
       },
     },
+  "matcher/same-code-instant-to-the-second-different-values-others-by-code-and-instant.rq":
+    {
+      properties: ["cascade:testCode"],
+      alike: ({ version, otherVersion }, said) =>
+        oneInstant(said, version, otherVersion) &&
+        valuesDiffer(said, version, otherVersion),
+    },
+  "matcher/same-code-instant-to-the-second-different-units-others-by-code-and-instant.rq":
+    {
+      properties: ["cascade:testCode"],
+      alike: ({ version, otherVersion }, said) =>
+        oneInstant(said, version, otherVersion) &&
+        unitsDiffer(valueOf(said, version), valueOf(said, otherVersion)),
+    },
   "matcher/same-code-day-or-padded-time-value-and-unit-others-by-code-and-day.rq":
     {
       properties: ["cascade:testCode"],
@@ -322,17 +579,26 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
  * worked out again after each, so a later record sees what an earlier one joined. The matcher reads no person's Same
  * or Different (M6), save through the entries.
  *
- * Not yet here: rules that read a reference table (R with a table kind), the findings of lab results, variants, notes and
- * servers; the recheck (M7); the rule list version's description (M8); a judgment's star leaving out what a
- * Different splits (M5).
+ * A rule that reads a table joins by each version's rows (src/tables.ts) and files a judgment per version, citing it
+ * (M13); a run files only from the current version of each series, here the one no version revises.
+ *
+ * Not yet here: the recheck (M7); a reference version's description (M8); the version a pod names, or a story's
+ * default, as a table's current version (M10); R19, a note grown within one organization.
  */
 export class PodMatcher {
   readonly #entries;
   readonly #taken;
   readonly #said;
-  readonly #entryOf;
   readonly #held;
   readonly #exposure;
+  readonly #organizations;
+  readonly #anyVersion;
+  readonly #rows;
+  readonly #arrived;
+  readonly #samesOf;
+  readonly #membersOf;
+  readonly #different;
+  readonly #baseUrls;
 
   constructor(
     readonly store: PodStore,
@@ -351,16 +617,56 @@ export class PodMatcher {
       `SELECT taken.record,
               (SELECT min(generated_at_instant) FROM revision WHERE revision.record = taken.record) AS arrived
        FROM matcher_taken taken JOIN record ON record.iri = taken.record
-       JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
-       JOIN current ON current.record = taken.record`,
+       JOIN record_kind ON record_kind.class = record.kind
+       WHERE (record_kind.clinical = 1 AND EXISTS (SELECT 1 FROM current WHERE current.record = taken.record))
+          OR (record.kind = 'cascade:Server' AND EXISTS (SELECT 1 FROM version WHERE version.record = taken.record))`,
     );
     this.#said = db.prepare(
       "SELECT predicate, object, datatype FROM other WHERE subject = ?",
     );
-    this.#entryOf = db.prepare(
-      "SELECT entry FROM entry_member WHERE record = ?",
-    );
     this.#held = db.prepare("SELECT 1 FROM file WHERE path = ?");
+    const organization = (name: string) =>
+      `(EXISTS (SELECT 1 FROM record WHERE iri = ${name} AND kind = 'cascade:Organization')
+        OR EXISTS (SELECT 1 FROM is_a WHERE subject = ${name} AND class = 'cascade:Organization'))`;
+    this.#organizations = db.prepare(
+      `WITH RECURSIVE named (organization) AS (
+         SELECT DISTINCT attributed.agent FROM revision
+         JOIN revision_document read ON read.revision = revision.iri
+         JOIN document_attributed_to attributed ON attributed.document = read.document
+         WHERE revision.record = ? AND ${organization("attributed.agent")}
+         UNION
+         SELECT other.member FROM named
+         JOIN judgment_member member ON member.member = named.organization
+         JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+         JOIN judgment_member other ON other.judgment = judgment.iri
+         WHERE ${organization("other.member")})
+       SELECT organization FROM named`,
+    );
+    // A server's version, for a server no revision has a current version of: the least named.
+    this.#anyVersion = db.prepare(
+      "SELECT iri FROM version WHERE record = ? ORDER BY iri LIMIT 1",
+    );
+    this.#rows = new TableRows(db);
+    this.#arrived = db.prepare(
+      "SELECT min(generated_at_instant) AS arrived FROM revision WHERE record = ?",
+    );
+    this.#samesOf = db.prepare(
+      `SELECT DISTINCT judgment.iri FROM judgment_member member
+       JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       WHERE member.member = ?`,
+    );
+    this.#membersOf = db.prepare(
+      "SELECT member FROM judgment_member WHERE judgment = ?",
+    );
+    this.#different = db.prepare(
+      `SELECT 1 FROM judgment_member mine
+       JOIN counting_judgment judgment ON judgment.iri = mine.judgment AND judgment.verdict = 'cascade:Different'
+       JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member = ?
+       WHERE mine.member = ?`,
+    );
+    this.#baseUrls = db.prepare(
+      "SELECT base_url FROM record_base_url WHERE record = ?",
+    );
     this.#exposure = db.prepare(
       "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
     );
@@ -379,28 +685,43 @@ export class PodMatcher {
         byCodePoint(a.arrived ?? "", b.arrived ?? "") ||
         byCodePoint(long(a.record), long(b.record)),
     );
-    const matched = new Map<string, Map<string, string[]>>();
+    const matched = new Map<string, Map<string, Map<string, string[]>>>();
     for (const rule of this.ruleList.rules)
-      for (const [record, others] of this.#matching(rule)) {
-        const byRule = matched.get(record) ?? new Map<string, string[]>();
-        byRule.set(rule.term, others);
+      for (const [record, byOrigin] of this.#matching(rule)) {
+        const byRule = matched.get(record) ?? new Map();
+        byRule.set(rule.term, byOrigin);
         matched.set(record, byRule);
       }
     const written: Written[] = [];
     for (const { record } of taken)
-      for (const rule of this.ruleList.rules) {
-        const others = matched.get(record)?.get(rule.term);
-        if (others !== undefined)
-          written.push(...(await this.#file(record, rule, others)));
-      }
+      for (const rule of this.ruleList.rules)
+        for (const [origin, others] of matched.get(record)?.get(rule.term) ??
+          []) {
+          // A table's rows join only from its current version (M10): here, the version no other revises.
+          if (origin !== "" && !this.#rows.current(origin)) continue;
+          if (rule.finding === true)
+            for (const other of others)
+              written.push(...(await this.#finding(record, other, rule)));
+          else
+            written.push(...(await this.#file(record, rule, others, origin)));
+        }
     return written;
   }
 
-  /** What a rule's comparison matches each of the records named with, as `record other` rows, `<>` written. */
-  matches(rule: MatcherRule, records: Iterable<string>): [string, string][] {
+  /**
+   * What a rule's comparison matches each of the records named with, as `record other` rows, and the table version
+   * whose rows joined them after, for a rule that reads a table, `<>` written.
+   */
+  matches(rule: MatcherRule, records: Iterable<string>): string[][] {
     this.#take(records);
-    return [...this.#matching(rule)].flatMap(([record, others]) =>
-      others.map((other): [string, string] => [long(record), long(other)]),
+    return [...this.#matching(rule)].flatMap(([record, byOrigin]) =>
+      [...byOrigin].flatMap(([origin, others]) =>
+        others.map((other) => [
+          long(record),
+          long(other),
+          ...(origin === "" ? [] : [long(origin)]),
+        ]),
+      ),
     );
   }
 
@@ -416,10 +737,15 @@ export class PodMatcher {
   }
 
   /** For each taken record a rule's comparison matches anything with, what it matches; none for a rule not here. */
-  #matching(rule: MatcherRule): Map<string, string[]> {
-    const criterion =
-      CRITERIA[rule.query.slice(rule.query.lastIndexOf("matcher/"))];
-    const found = new Map<string, string[]>();
+  #matching(rule: MatcherRule): Map<string, Map<string, string[]>> {
+    const query = rule.query.slice(rule.query.lastIndexOf("matcher/"));
+    const table = TABLE_CRITERIA[query];
+    const criterion: Criterion | undefined =
+      CRITERIA[query] ??
+      (table === undefined
+        ? undefined
+        : { properties: table.properties, alike: TABLE_ALIKE[query] });
+    const found = new Map<string, Map<string, string[]>>();
     if (criterion === undefined) return found;
     const cache = new Map<string, Map<string, Said[]>>();
     const said = (version: string): Map<string, Said[]> => {
@@ -439,7 +765,22 @@ export class PodMatcher {
       }
       return kept;
     };
+    const organizations = new Map<string, ReadonlySet<string>>();
     const derived: Derived = {
+      baseUrls: (record) =>
+        this.#baseUrls.all(record).map((row) => String(row["base_url"])),
+      organizations: (record) => {
+        let found = organizations.get(record);
+        if (found === undefined) {
+          found = new Set(
+            this.#organizations
+              .all(record)
+              .map((row) => String(row["organization"])),
+          );
+          organizations.set(record, found);
+        }
+        return found;
+      },
       exposure: (record) => {
         const row = this.#exposure.get(record);
         if (row === undefined) return undefined;
@@ -457,16 +798,93 @@ export class PodMatcher {
       },
     };
     const classes = [...rule.appliesTo].map(short);
-    for (const pair of this.#candidates(criterion, classes))
+    const pairs =
+      table !== undefined
+        ? this.#tablePairs(table, classes, said)
+        : criterion.pairs === undefined
+          ? this.#candidates(criterion, classes)
+          : (this.store.db.prepare(criterion.pairs).all() as unknown as Pair[]);
+    for (const pair of pairs)
       if (
         criterion.alike === undefined ||
         criterion.alike(pair, said, derived)
       ) {
-        const others = found.get(pair.record) ?? [];
+        const byOrigin = found.get(pair.record) ?? new Map<string, string[]>();
+        const others = byOrigin.get(pair.origin ?? "") ?? [];
         if (!others.includes(pair.other)) others.push(pair.other);
-        found.set(pair.record, others);
+        byOrigin.set(pair.origin ?? "", others);
+        found.set(pair.record, byOrigin);
       }
     return found;
+  }
+
+  /**
+   * The pairs a table's rows join: for each taken record of a rule's class, the keys its current version finds in each
+   * version of the table, the codes that find those keys there, and the current versions of the other records of its
+   * kind that carry one and find the key too, by another code where the rule maps codes.
+   */
+  #tablePairs(
+    table: TableCriterion,
+    classes: readonly string[],
+    said: (version: string) => Map<string, Said[]>,
+  ): Pair[] {
+    const kinds = classes.map(() => "?").join(", ");
+    const taken = this.store.db
+      .prepare(
+        `SELECT taken.record, record.kind, current.version FROM temp.matcher_taken taken
+         JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
+         JOIN current ON current.record = taken.record`,
+      )
+      .all(...classes);
+    const properties = table.properties.map(() => "?").join(", ");
+    const carrying = this.store.db.prepare(
+      `SELECT DISTINCT current.record, current.version FROM other
+       JOIN current ON current.version = other.subject
+       JOIN record ON record.iri = current.record AND record.kind = ?
+       WHERE other.predicate IN (${properties}) AND other.object = ?`,
+    );
+    const pairs: Pair[] = [];
+    for (const row of taken) {
+      const [record, kind, version] = [
+        String(row["record"]),
+        String(row["kind"]),
+        String(row["version"]),
+      ];
+      for (const origin of this.#rows.origins(table.table))
+        for (const { key, code } of table.keys(
+          this.#rows,
+          origin,
+          said(version),
+        ))
+          for (const otherCode of table.codes(this.#rows, origin, key)) {
+            if (table.differentCodes && otherCode === code) continue;
+            for (const other of carrying.all(
+              kind,
+              ...table.properties,
+              otherCode,
+            )) {
+              const them = String(other["record"]);
+              const otherVersion = String(other["version"]);
+              if (them === record) continue;
+              const theirs = table.keys(this.#rows, origin, said(otherVersion));
+              if (
+                theirs.some(
+                  (found) =>
+                    found.key === key &&
+                    (!table.differentCodes || found.code !== code),
+                )
+              )
+                pairs.push({
+                  record,
+                  other: them,
+                  version,
+                  otherVersion,
+                  origin,
+                });
+            }
+          }
+    }
+    return pairs;
   }
 
   /** The pairs sharing one of the criterion's codes: a taken record of a rule's class and another of its kind. */
@@ -477,42 +895,144 @@ export class PodMatcher {
     const startClause = starts
       .map(() => "AND (code.predicate <> ? OR substr(code.object, 1, ?) = ?)")
       .join(" ");
+    const keyClause = {
+      iri: "AND code.datatype = ''",
+      term: "",
+      typed: "AND code.datatype NOT IN ('', 'xsd:string')",
+    }[criterion.key ?? "iri"];
+    const sameProperty =
+      criterion.acrossProperties === true
+        ? `same.predicate IN (${properties})`
+        : "same.predicate = code.predicate";
     const sql = `SELECT DISTINCT taken.record, theirs.record AS other, mine.version, theirs.version AS otherVersion
       FROM temp.matcher_taken taken
       JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
       JOIN current mine ON mine.record = taken.record
-      JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) AND code.datatype = '' ${startClause}
-      JOIN other same ON same.predicate = code.predicate AND same.object = code.object AND same.datatype = ''
+      JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) ${keyClause} ${startClause}
+      JOIN other same ON ${sameProperty} AND same.object = code.object AND same.datatype = code.datatype
                      AND same.subject <> mine.version
       JOIN current theirs ON theirs.version = same.subject AND theirs.record <> taken.record
       JOIN record them ON them.iri = theirs.record AND them.kind = record.kind`;
     const parameters = [
       ...classes,
       ...criterion.properties,
+      ...(criterion.acrossProperties === true ? criterion.properties : []),
       ...starts.flatMap(([property, start]) => [property, start.length, start]),
     ];
     return this.store.db.prepare(sql).all(...parameters) as unknown as Pair[];
   }
 
+  /**
+   * A finding for review of a rule that files findings (R16, R17): its kind, the two records and their current
+   * versions, named by its triples, unless the pod holds it (M21).
+   */
+  async #finding(
+    record: string,
+    other: string,
+    rule: MatcherRule,
+  ): Promise<Written[]> {
+    const current = this.store.db.prepare(
+      "SELECT version FROM current WHERE record = ?",
+    );
+    const iri = (value: string) => ({ termType: "NamedNode", value }) as const;
+    const content = (subject: string): Triple[] => [
+      [iri(subject), iri(`${RDF}type`), iri(`${CASCADE}FindingForReview`)],
+      [iri(subject), iri(`${OA}hasBody`), iri(rule.justification)],
+      [iri(subject), iri(`${OA}motivatedBy`), iri(`${OA}classifying`)],
+      ...[record, other].flatMap((member): Triple[] => [
+        [iri(subject), iri(`${OA}hasTarget`), iri(long(member))],
+        [
+          iri(subject),
+          iri(`${PROV}wasDerivedFrom`),
+          iri(long(String(current.get(member)?.["version"]))),
+        ],
+      ]),
+    ];
+    const name = await findingName(content(THIS_FINDING));
+    const path = this.layout.place(`${CASCADE}FindingForReview`).path(name);
+    if (this.#held.get(path) !== undefined) return [];
+    return [
+      this.#write(
+        name,
+        path,
+        content(name),
+        [long(record), long(other)].sort(byCodePoint),
+      ),
+    ];
+  }
+
   /** One matcher judgment of a rule for a record and what it matched, and its assertion, each unless the pod holds it. */
+  /**
+   * A record and, of each entry among what it matched, the least it is not judged different from, or the least of them
+   * all when it is judged different from each (M5). The entries are those the counting Sames make without any Same that
+   * holds the record or a record that arrived after it, so a run again over the same records reaches the same star.
+   */
+  #star(record: string, others: readonly string[]): string[] {
+    const arrival = (name: string) =>
+      String(this.#arrived.get(name)?.["arrived"] ?? "");
+    const mine = arrival(record);
+    const allowed = (judgment: string) =>
+      this.#membersOf
+        .all(judgment)
+        .map((row) => String(row["member"]))
+        .every((member) => member !== record && arrival(member) <= mine);
+    const groupOf = new Map<string, number>();
+    let groups = 0;
+    for (const start of others) {
+      if (groupOf.has(start)) continue;
+      const group = groups++;
+      const queue = [start];
+      groupOf.set(start, group);
+      while (queue.length > 0) {
+        const at = queue.pop() as string;
+        for (const row of this.#samesOf.all(at)) {
+          const judgment = String(row["iri"]);
+          if (!allowed(judgment)) continue;
+          for (const member of this.#membersOf.all(judgment)) {
+            const name = String(member["member"]);
+            if (groupOf.has(name)) continue;
+            groupOf.set(name, group);
+            queue.push(name);
+          }
+        }
+      }
+    }
+    const byGroup = new Map<number, string[]>();
+    for (const other of others) {
+      const group = groupOf.get(other) as number;
+      byGroup.set(group, [...(byGroup.get(group) ?? []), other]);
+    }
+    const chosen = [...byGroup.values()].map((group) => {
+      const sorted = group.map(long).sort(byCodePoint);
+      return (
+        sorted.find(
+          (other) => this.#different.get(record, short(other)) === undefined,
+        ) ?? (sorted[0] as string)
+      );
+    });
+    return [long(record), ...chosen].sort(byCodePoint);
+  }
+
   async #file(
     record: string,
     rule: MatcherRule,
     others: readonly string[],
+    origin = "",
   ): Promise<Written[]> {
-    const least = new Map<string, string>();
-    for (const other of others) {
-      const entry = String(this.#entryOf.get(other)?.["entry"] ?? other);
-      const now = least.get(entry);
-      if (now === undefined || byCodePoint(long(other), long(now)) < 0)
-        least.set(entry, other);
-    }
-    const members = [record, ...least.values()].map(long).sort(byCodePoint);
+    const members = this.#star(record, others);
     const current = this.store.db.prepare(
       "SELECT version FROM current WHERE record = ?",
     );
     const used = members
-      .map((member) => long(String(current.get(short(member))?.["version"])))
+      .map((member) =>
+        long(
+          String(
+            current.get(short(member))?.["version"] ??
+              this.#anyVersion.get(short(member))?.["iri"],
+          ),
+        ),
+      )
+      .concat(origin === "" ? [] : [long(origin)])
       .sort(byCodePoint);
     const name = await matcherJudgmentName({
       maker: MATCHER,
