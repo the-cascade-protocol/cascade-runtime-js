@@ -6,7 +6,6 @@ import {
   queryAddresses,
   queryPlace,
   ruleHref,
-  slugOf,
   termHref,
 } from "./links.js";
 import { STYLESHEET_FILE } from "./stylesheet.js";
