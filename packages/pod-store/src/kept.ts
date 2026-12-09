@@ -87,6 +87,9 @@ export interface StoreCalls {
   subject: Reads["subject"];
   entries: PodIndex["calls"]["entries"];
   entry: PodIndex["calls"]["entry"];
+  labResults: PodIndex["facts"]["labResults"];
+  medicationHistory: PodIndex["facts"]["medicationHistory"];
+  joinedBy: PodIndex["facts"]["joinedBy"];
 }
 
 /** A store a pod keeps, as `openPod`'s `store` option gives it. */
@@ -120,7 +123,7 @@ export async function keptOn(
   const store = made ? shelf.make(kept?.path) : found;
   const index = new PodIndex(store, pod, address);
   if (made) await index.take((await pod.list("")).sort());
-  const { calls, reads } = index;
+  const { calls, reads, facts } = index;
   return {
     index,
     made,
@@ -143,6 +146,9 @@ export async function keptOn(
       subject: () => reads.subject(),
       entries: (options) => calls.entries(options),
       entry: (id) => calls.entry(id),
+      labResults: (options) => facts.labResults(options),
+      medicationHistory: () => facts.medicationHistory(),
+      joinedBy: () => facts.joinedBy(),
     },
   };
 }
