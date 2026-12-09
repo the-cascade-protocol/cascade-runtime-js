@@ -8,14 +8,6 @@ const boolean = z.boolean({ error: "true or false" });
 const positiveInteger = z
   .int({ error: "a whole number from 1" })
   .positive({ error: "a whole number from 1" });
-const wholeNumber = z
-  .int({ error: "a whole number from 0" })
-  .nonnegative({ error: "a whole number from 0" });
-const strings = z.custom<string[]>(
-  (value) =>
-    Array.isArray(value) && value.every((each) => typeof each === "string"),
-  { error: "a list of strings" },
-);
 const object = z.custom<Record<string, unknown>>(
   (value) =>
     value !== null && typeof value === "object" && !Array.isArray(value),
@@ -32,8 +24,6 @@ export const INPUT_SCHEMAS = {
   pods: input({}),
   held: input({}),
   pod: input({ pod: string }),
-  answers: input({ pod: string, wait: boolean }),
-  said: input({ pod: string, entry: string }),
   trend: input({
     pod: string,
     test: string,
@@ -43,14 +33,6 @@ export const INPUT_SCHEMAS = {
   classes: input({ pod: string }),
   panel: input({ pod: string, panel: string }),
   table: input({ id: string, q: string, page: positiveInteger, code: string }),
-  ask: input({
-    pod: string,
-    question: string,
-    limit: positiveInteger,
-    offset: wholeNumber,
-    format: string,
-    entries: strings,
-  }),
   tool: input({ pod: string, tool: string, input: object }),
   makePod: input({ person: string, encrypt: boolean }),
   waiting: input({ pod: string }),

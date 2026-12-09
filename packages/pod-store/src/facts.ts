@@ -1,6 +1,7 @@
 import { codeIri, type Database } from "@cascade-runtime/runtime";
 import { lifecycle as lifecycleOf } from "./medications.js";
-import { long } from "./terms.js";
+import { valuesReader } from "./entry-rows.js";
+import { long, short } from "./terms.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
 // code, and which reference tables joined an entry. Each is read from the entry's lead's current version, as the
@@ -34,6 +35,37 @@ export type MedicationHistory = {
   readonly ended?: string;
 };
 
+/** A genetic variant entry and one code it states: its HGVS expression or ClinVar VariationID, and its gene. */
+export type Variant = {
+  readonly variant: string;
+  readonly gene?: string;
+  readonly hgvs?: string;
+  readonly variation?: string;
+};
+
+/** A variant interpretation entry: the variant entry it is about, its ACMG classification and date, and its lab. */
+export type VariantReport = {
+  readonly report: string;
+  readonly variant: string;
+  readonly classification?: string;
+  readonly date?: string;
+  readonly lab?: string;
+  readonly labName?: string;
+};
+
+/** A judgment the pod holds: its verdict and members, and whether an act took it back. */
+export interface JudgmentHeld {
+  readonly verdict?: string;
+  readonly members: readonly string[];
+  readonly retracted: boolean;
+}
+
+/** A record as a person is shown it: its label, and where its current revision came from. */
+export interface RecordFrom {
+  readonly label?: string;
+  readonly from: readonly string[];
+}
+
 /** An entry and a reference table version a counting matcher Same cited while joining one of its records. */
 export interface JoinedBy {
   readonly entry: string;
@@ -62,6 +94,16 @@ export class Facts {
   readonly #labs;
   readonly #medications;
   readonly #joinedBy;
+  readonly #variants;
+  readonly #reports;
+  readonly #isRecord;
+  readonly #isRevision;
+  readonly #judgment;
+  readonly #members;
+  readonly #retracted;
+  readonly #label;
+  readonly #values;
+  readonly #from;
 
   constructor(readonly db: Database) {
     this.#labs = db.prepare(
@@ -97,6 +139,80 @@ export class Facts {
        WHERE entry.kind = 'cascade:PrescribedOrReportedMedication'
        GROUP BY entry.iri
        ORDER BY medication, entry.iri`,
+    );
+    // A variant entry's codes, from every member's current version: a row for each HGVS expression and each
+    // VariationID, and one row with neither for an entry that states none (the codes a page looks a variant up by).
+    const variantMember = `FROM entry JOIN entry_member member ON member.entry = entry.iri
+       JOIN current ON current.record = member.record
+       LEFT JOIN other gene ON gene.subject = current.version AND gene.predicate = 'cascade:geneSymbol'`;
+    this.#variants = db.prepare(
+      `SELECT entry.iri AS variant, gene.object AS gene, code.object AS hgvs, NULL AS variation ${variantMember}
+         JOIN other code ON code.subject = current.version AND code.predicate = 'cascade:hgvsCodingDnaExpression'
+         WHERE entry.kind = 'cascade:GeneticVariantFinding'
+       UNION
+       SELECT entry.iri, gene.object, NULL, code.object ${variantMember}
+         JOIN other code ON code.subject = current.version AND code.predicate = 'cascade:clinvarVariationId'
+         WHERE entry.kind = 'cascade:GeneticVariantFinding'
+       UNION
+       SELECT entry.iri, gene.object, NULL, NULL ${variantMember}
+         WHERE entry.kind = 'cascade:GeneticVariantFinding'
+           AND NOT EXISTS (SELECT 1 FROM entry_member each JOIN current now ON now.record = each.record
+             JOIN other code ON code.subject = now.version
+               AND code.predicate IN ('cascade:hgvsCodingDnaExpression', 'cascade:clinvarVariationId')
+             WHERE each.entry = entry.iri)
+       ORDER BY 1, 3, 4, 2`,
+    );
+    // A variant interpretation entry, from its lead's current version: the entry of the variant record it is about.
+    this.#reports = db.prepare(
+      `SELECT entry.iri AS report, about.entry AS variant,
+              ${pick("classification", "cascade:acmgClassification")}, ${pick("date", "cascade:variantInterpretationDate")},
+              ${pick("lab", "prov:wasAttributedTo")}
+       FROM entry
+       JOIN current ON current.record = entry.lead
+       JOIN other subject ON subject.subject = current.version AND subject.predicate = 'cascade:subjectVariant'
+       JOIN entry_member about ON about.record = subject.object
+       LEFT JOIN other said ON said.subject = current.version
+       WHERE entry.kind = 'cascade:VariantInterpretation'
+       GROUP BY entry.iri, about.entry
+       ORDER BY about.entry, COALESCE(date, '') DESC, entry.iri`,
+    );
+    this.#isRecord = db.prepare(`SELECT 1 FROM record WHERE iri = ?`);
+    this.#isRevision = db.prepare(`SELECT 1 FROM revision WHERE iri = ?`);
+    this.#judgment = db.prepare(`SELECT verdict FROM judgment WHERE iri = ?`);
+    this.#members = db.prepare(
+      `SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member`,
+    );
+    this.#retracted = db.prepare(
+      `SELECT 1 FROM activity_invalidated WHERE thing = ? LIMIT 1`,
+    );
+    // A record named by its kind and its current version's name, as a list shows an entry: "Condition · Eczema".
+    this.#label = db.prepare(
+      `SELECT kind.kind_word AS word, record.kind, current.version
+       FROM record JOIN record_kind kind ON kind.class = record.kind
+       LEFT JOIN current ON current.record = record.iri
+       WHERE record.iri = ? AND kind.kind_word IS NOT NULL`,
+    );
+    this.#values = valuesReader(db);
+    // Where a record's current revision came from: its import's label, its documents' labels and who wrote them.
+    // A label is in the table of what it names (an activity, an agent) or else in `other`.
+    const label = (thing: string) =>
+      `COALESCE((SELECT label FROM activity WHERE iri = ${thing}), (SELECT label FROM agent WHERE iri = ${thing}),
+         (SELECT object FROM other WHERE subject = ${thing} AND predicate = 'rdfs:label' ORDER BY object LIMIT 1))`;
+    this.#from = db.prepare(
+      `WITH asked (record) AS (SELECT ?), said (thing, n) AS (
+         SELECT act.activity, 1 FROM current JOIN revision_activity act ON act.revision = current.revision
+           WHERE current.record = (SELECT record FROM asked)
+         UNION ALL
+         SELECT doc.document, 2 FROM current JOIN revision_document doc ON doc.revision = current.revision
+           WHERE current.record = (SELECT record FROM asked)
+         UNION ALL
+         SELECT by.agent, 3 FROM current JOIN revision_document doc ON doc.revision = current.revision
+           JOIN document_attributed_to by ON by.document = doc.document WHERE current.record = (SELECT record FROM asked)
+         UNION ALL
+         SELECT by.object, 3 FROM current JOIN revision_document doc ON doc.revision = current.revision
+           JOIN other by ON by.subject = doc.document AND by.predicate = 'prov:wasAttributedTo'
+           WHERE current.record = (SELECT record FROM asked))
+       SELECT ${label("thing")} AS said FROM said WHERE said IS NOT NULL ORDER BY n, said`,
     );
     this.#joinedBy = db.prepare(
       `SELECT DISTINCT member.entry, cited.source AS used
@@ -185,6 +301,75 @@ export class Facts {
         code,
       });
     });
+  }
+
+  /** Every genetic variant entry's codes (`Variant`). */
+  variants(): Variant[] {
+    return this.#variants
+      .all()
+      .map((row) =>
+        present<Variant>({ ...row, variant: long(String(row["variant"])) }),
+      );
+  }
+
+  /** Every variant interpretation, newest first for each variant (`VariantReport`). */
+  variantReports(): VariantReport[] {
+    return this.#reports.all().map((row) =>
+      present<VariantReport>({
+        ...row,
+        report: long(String(row["report"])),
+        variant: long(String(row["variant"])),
+        ...(row["classification"] != null && {
+          classification: long(String(row["classification"])),
+        }),
+        ...(row["lab"] != null && { lab: long(String(row["lab"])) }),
+      }),
+    );
+  }
+
+  /** Whether the pod holds `iri` as a record or a revision. */
+  holds(iri: string): boolean {
+    const name = short(iri);
+    return (
+      this.#isRecord.get(name) !== undefined ||
+      this.#isRevision.get(name) !== undefined
+    );
+  }
+
+  /** The judgment `iri` as the pod holds it; none when it holds no such judgment. */
+  judgment(iri: string): JudgmentHeld | undefined {
+    const name = short(iri);
+    const row = this.#judgment.get(name);
+    if (row === undefined) return undefined;
+    const verdict = row["verdict"];
+    return {
+      ...(verdict !== null &&
+        verdict !== undefined && { verdict: long(String(verdict)) }),
+      members: this.#members
+        .all(name)
+        .map((each) => long(String(each["member"]))),
+      retracted: this.#retracted.get(name) !== undefined,
+    };
+  }
+
+  /** A record's label and where its current revision came from. */
+  recordFrom(iri: string): RecordFrom {
+    const name = short(iri);
+    const row = this.#label.get(name);
+    const named =
+      row?.["version"] === null || row?.["version"] === undefined
+        ? null
+        : this.#values(String(row["kind"]), String(row["version"]))?.name;
+    const label =
+      row === undefined
+        ? undefined
+        : `${String(row["word"])}${named === null || named === undefined ? "" : ` · ${named}`}`;
+    return {
+      ...(label !== undefined && label !== null && { label: String(label) }),
+      from: [
+        ...new Set(this.#from.all(name).map((each) => String(each["said"]))),
+      ],
+    };
   }
 
   /** The reference table versions that joined each entry's records (`tables/joined-by.rq`). */

@@ -30,29 +30,24 @@ import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
 import type { Row } from "../row-text.js";
 import {
   citedLabChange,
+  storeRows,
   type TableLookups,
   unknownChangeTool,
 } from "../pod-tools.js";
 import { sixWords, typedWords } from "../six-words.js";
 import type { Checked, Tables } from "../tables.js";
 import {
-  type Abouts,
   type Answers,
   classedElsewhere,
   classesSaid,
   codesSaid,
-  entryId,
-  entryOf,
   HISTORY,
-  joinedBy,
   LABS,
   maps,
   pageNumber,
   panelSaid,
-  panelsOf,
   patientName,
   patientNames,
-  questionsOf,
   type Section,
   slug,
   sourcesOf,
@@ -61,12 +56,8 @@ import {
   textOf,
   trendInput,
   utcInstant,
-  type VariantsSaid,
-  variantsSaid,
   type Waiting,
-  withImportHistory,
   worldInstant,
-  worthALook,
 } from "./said.js";
 import type { Input, Operation } from "./inputs.js";
 
@@ -129,11 +120,6 @@ export const IDLE_LOCK_MS = 15 * 60 * 1000;
 /** How often a quiet instance looks at the clock; a request looks at it too, so the pod is closed no later than its next one. */
 export const IDLE_CHECK_MS = 30 * 1000;
 
-/** The pod as `said.ts` reads its rows: by the fields its queries give each, which `Row` leaves open. */
-const byFields = (pod: Pod) =>
-  pod as unknown as Parameters<typeof variantsSaid>[1]["pod"] &
-    Parameters<typeof joinedBy>[0];
-
 const pairs = <K, V>(map: ReadonlyMap<K, V> | undefined) =>
   map === undefined ? undefined : [...map];
 
@@ -144,17 +130,6 @@ export interface PodTool {
   readonly inputSchema: InputSchema;
 }
 
-const WORTH_A_LOOK: PodTool = {
-  name: "worth_a_look",
-  description:
-    "What a pod's page lists under Worth a look, in its order: each line's sentence, the ID of the entry it is about and its tag. It states what is flagged (an entry that needs review, a report that differs from ClinVar today, medications that share an ingredient), never why; there are none when nothing is.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-};
-
-/** The tools `tool` runs that the runtime's `cascade-runtime/tools` does not offer, as a model is told of them. */
-export const POD_TOOLS: readonly PodTool[] = [WORTH_A_LOOK];
-
-/** What a field a client may send can be: how its refusal reads, and which values pass. */
 type Check = readonly [what: string, is: (value: unknown) => boolean];
 
 const string: Check = ["a string", (value) => typeof value === "string"];
@@ -162,15 +137,6 @@ const boolean: Check = ["true or false", (value) => typeof value === "boolean"];
 const positiveInteger: Check = [
   "a whole number from 1",
   (value) => Number.isSafeInteger(value) && (value as number) > 0,
-];
-const wholeNumber: Check = [
-  "a whole number from 0",
-  (value) => Number.isSafeInteger(value) && (value as number) >= 0,
-];
-const strings: Check = [
-  "a list of strings",
-  (value) =>
-    Array.isArray(value) && value.every((each) => typeof each === "string"),
 ];
 const object: Check = [
   "an object",
@@ -189,20 +155,10 @@ export const INPUTS: Readonly<
   pods: {},
   held: {},
   pod: { pod: string },
-  answers: { pod: string, wait: boolean },
-  said: { pod: string, entry: string },
   trend: { pod: string, test: string, medication: string, named: boolean },
   classes: { pod: string },
   panel: { pod: string, panel: string },
   table: { id: string, q: string, page: positiveInteger, code: string },
-  ask: {
-    pod: string,
-    question: string,
-    limit: positiveInteger,
-    offset: wholeNumber,
-    format: string,
-    entries: strings,
-  },
   tool: { pod: string, tool: string, input: object },
   makePod: { person: string, encrypt: boolean },
   waiting: { pod: string },
@@ -374,13 +330,6 @@ async function claim(pod: Pod, profile: string) {
     throw new Error(`the About of ${profile} was refused: ${refused}`);
 }
 
-/** A pod's open of the app's newer tables as `answers` follows it, which `adoptionOf` in `podApi` describes. */
-interface Adoption {
-  done: boolean;
-  changed: boolean;
-  settled: Promise<void>;
-}
-
 /** A connection's pull saved as files, or why there are none. */
 type Saved =
   | { pulled: Pull; files: ReadonlyMap<string, Uint8Array>; failed?: never }
@@ -411,15 +360,10 @@ export function podApi(
     sections = [],
   }: { clock?: () => number; sections?: readonly Section[] } = {},
 ) {
-  const questions = questionsOf(sections);
   /** Each pod this instance opened, by name, as the promise of its opening. */
   const opened = new Map<string, Promise<Pod>>();
   /** The title each pod keeps, by name, once read. */
   const titles = new Map<string, string>();
-  /** The last answers given for each pod, by name, as `answers` gave them. */
-  const last = new Map<string, Answered>();
-  /** Each pod's open of newer tables, once `answers` has followed it. */
-  const adoptions = new WeakMap<Pod, Adoption>();
   /** The pods the folder was last seen to hold, so one page scans it once: a pod seen needs no second scan. */
   const seen = new Set<string>();
   /** The six words of each encrypted pod being made, and the person's name as typed, by the pod's name, until checked. */
@@ -430,12 +374,6 @@ export function podApi(
   /** Each connection to a hospital, by its number; `count` numbers the next. */
   const connections = new Map<number, Underway>();
   let count = 0;
-
-  /** Whether a record is being brought into the pod: its answers are then the ones last given, until it is in. */
-  const bringingInto = (name: string) =>
-    [...connections.values()].some(
-      (each) => each.pod === name && each.bringing !== undefined,
-    );
 
   /** The hospitals the host signs in at, which a Node host is given once its server listens. */
   function hospitalsOf(): Hospitals {
@@ -491,7 +429,6 @@ export function podApi(
         closed.push(name);
       }
     }
-    last.clear();
     seen.clear();
     if (!plaintextOnly && !encryptedOnly) titles.clear();
     await Promise.allSettled(closing);
@@ -646,93 +583,6 @@ export function podApi(
     },
   };
 
-  async function asked(pod: Pod) {
-    // Asked with the questions, so that they take their place before the pod's open of newer tables.
-    const unheld = pod.unheldTableVersions();
-    const waiting = waitingForAnswer(pod);
-    unheld.catch(() => undefined);
-    waiting.catch(() => undefined);
-    const answers: Answers = Object.fromEntries(
-      await Promise.all(
-        questions.map(async (question) => [question, await pod.ask(question)]),
-      ),
-    );
-    const changes = changesIn(answers[HISTORY] ?? [], answers[LABS] ?? [], {
-      limit: 20,
-    });
-    return {
-      answers: await withImportHistory(answers, changes, (question) =>
-        pod.ask(question),
-      ),
-      changes,
-      unheld: await unheld,
-      waiting: await waiting,
-    };
-  }
-  type Answered = Awaited<ReturnType<typeof asked>> & {
-    readonly adopting?: true;
-    readonly adopted?: true;
-  };
-
-  /**
-   * The pod's open of the app's newer tables, which runs after the pod opens (`pod.opened`), as `answers` follows it:
-   * `done` once it has settled, either way, when the answers last given for the pod are dropped, and `changed` unless
-   * it had nothing to take in.
-   */
-  function adoptionOf(name: string, pod: Pod): Adoption {
-    let adoption = adoptions.get(pod);
-    if (adoption === undefined) {
-      const following = {
-        done: false,
-        changed: true,
-        settled: Promise.resolve(),
-      };
-      following.settled = Promise.resolve(pod.opened).then(
-        (opened) => {
-          following.changed = opened !== undefined;
-          following.done = true;
-          last.delete(name);
-        },
-        () => {
-          following.done = true;
-          last.delete(name);
-        },
-      );
-      adoptions.set(pod, following);
-      adoption = following;
-    }
-    return adoption;
-  }
-
-  /**
-   * The pod's answers; `adopting` while its open has not settled, when they are the pod's as it was opened, or when
-   * that open settled while they were asked: a pod whose open takes in nothing has it settled before its first read
-   * returns. With `wait`, once that open has settled, and `adopted` when it took something in, so that the page is read
-   * again only for that: an open that settles with nothing taken in (a close, a match that wrote nothing) is not one.
-   */
-  async function answers({
-    pod: given,
-    wait = false,
-  }: Input<"answers">): Promise<Answered> {
-    const name = await known(given);
-    const pod = await podNamed(name);
-    const adoption = adoptionOf(name, pod);
-    if (wait) await adoption.settled;
-    const kept = bringingInto(name) ? last.get(name) : undefined;
-    if (kept !== undefined) return kept;
-    const settledBefore = adoption.done;
-    const asking = await asked(pod);
-    // Answers asked across the end of an open that changed the pod mix the pod as it was with the pod after it.
-    const mixed = !settledBefore && adoption.changed;
-    if (adoption.done && !mixed) {
-      last.set(name, asking);
-      return wait && adoption.changed ? { ...asking, adopted: true } : asking;
-    }
-    const answered: Answered = { ...asking, adopting: true };
-    if (!adoption.done) last.set(name, answered);
-    return answered;
-  }
-
   /** What the tables say of the codes `answered` holds; nothing when they cannot say, which the host is told. */
   function aboutCodes(answered: Answers, pod: Pod) {
     return host
@@ -742,71 +592,6 @@ export function podApi(
         host.unsaid?.("names", error);
         return undefined;
       });
-  }
-
-  async function variantsOf(answered: Answers, pod: Pod) {
-    try {
-      return await variantsSaid(answered, {
-        tables: await host.tables(pod),
-        pod: byFields(pod),
-      });
-    } catch (error) {
-      host.unsaid?.("variants", error as Error);
-      return undefined;
-    }
-  }
-
-  async function said({ pod: given, entry: id }: Input<"said">) {
-    const name = await known(given);
-    const pod = await podNamed(name);
-    let answered = last.get(name) ?? (await answers({ pod: name }));
-    if (id !== undefined && entryOf(answered.answers, id) === undefined) {
-      answered = await answers({ pod: name });
-      if (entryOf(answered.answers, id) === undefined)
-        throw new Refusal(`the pod ${name} holds no entry ${id}`);
-    }
-    const [about, variants, heldNow] = await Promise.all([
-      aboutCodes(answered.answers, pod),
-      variantsOf(answered.answers, pod),
-      held().catch(() => []),
-    ]);
-    const output = {
-      ...(about !== undefined && { about: pairs(about) }),
-      ...(variants !== undefined && {
-        said: {
-          ...variants,
-          says: pairs(variants.says),
-          labels: pairs(variants.labels),
-          names: pairs(variants.names),
-        },
-      }),
-      held: heldNow,
-    };
-    if (id === undefined) return output;
-    const [panels, joined] = await Promise.all([
-      host
-        .tables()
-        .then(async (tables) =>
-          panelsOf(entryOf(answered.answers, id, { sections }), {
-            tables,
-            held: await tables.held(),
-          }),
-        )
-        .catch(() => []),
-      joinedBy(byFields(pod)).catch(() => new Map<string, string[]>()),
-    ]);
-    return {
-      ...output,
-      entry: entryOf(answered.answers, id, {
-        about,
-        said: variants,
-        held: heldNow,
-        joined,
-        sections,
-      }),
-      panels,
-      joined: pairs(joined),
-    };
   }
 
   /** A medication active by rule L1. */
@@ -981,49 +766,12 @@ export function podApi(
     };
   }
 
-  async function ask(input: Input<"ask">) {
-    if (input.format !== undefined && input.format !== "rows")
-      throw new Refusal("format must be rows");
-    if (input.entries !== undefined)
-      throw new Refusal("entries are no longer asked of a question");
-    const { pod: given, question = "", limit, offset = 0 } = input;
-    const pod = await podNamed(await known(given));
-    const rows = await pod.ask(question);
-    return {
-      question,
-      total: rows.length,
-      ...(offset === 0 ? {} : { offset }),
-      rows: rows.slice(
-        offset,
-        limit === undefined ? undefined : offset + limit,
-      ),
-    };
-  }
-
   async function tool({ pod: given, tool: called, input = {} }: Input<"tool">) {
-    if (called !== WORTH_A_LOOK.name) unknownChangeTool(String(called));
-    const name = await known(given);
-    const pod = await podNamed(name);
-    if (called === WORTH_A_LOOK.name) {
-      checkInput(WORTH_A_LOOK.inputSchema, input);
-      const answered = last.get(name) ?? (await answers({ pod: name }));
-      const { about, said: variants } = maps(await said({ pod: name }));
-      return {
-        value: worthALook(
-          answered.answers,
-          about as Abouts | undefined,
-          variants as VariantsSaid | undefined,
-          sections,
-        ).map(({ sentence, entry, tag }) => ({
-          sentence,
-          entry: entryId(entry),
-          ...(tag === undefined ? {} : { tag }),
-        })),
-      };
-    }
-    const run = changeTools(pod).find((each) => each.name === called)!;
-    if (called !== "find_changes") return { value: await run.execute(input) };
-    checkInput(run.inputSchema, input);
+    const pod = await podNamed(await known(given));
+    const run = changeTools(pod).find((each) => each.name === called);
+    if (run === undefined) unknownChangeTool(String(called));
+    if (called !== "find_changes") return { value: await run!.execute(input) };
+    checkInput(run!.inputSchema, input);
     const found = await findChanges(pod, input);
     return { value: found.map(citedLabChange), found };
   }
@@ -1041,6 +789,7 @@ export function podApi(
       about: (codes) => tables.about(codes),
       variantClassification: (variant) => tables.variantClassification(variant),
       agreement: () => pod.agreement(),
+      ...storeRows(pod),
     };
   }
 
@@ -1193,7 +942,6 @@ export function podApi(
     const checked = await host.checkTables();
     if (checked.some(({ kept }) => kept.length > 0))
       await closeOpened({ plaintextOnly: true });
-    last.clear();
     return { checked, held: await held() };
   }
 
@@ -1539,7 +1287,6 @@ export function podApi(
         connection.failed = NOT_BROUGHT_IN;
         connection.retry = true;
       } finally {
-        last.delete(name);
         connection.bringing = undefined;
         changed(connection);
       }
@@ -1576,13 +1323,10 @@ export function podApi(
         return { name, title, encrypted: true, locked: error.outcome };
       }
     },
-    answers,
-    said,
     trend,
     classes,
     panel,
     table,
-    ask,
     tool,
     makePod,
     waiting: async ({ pod: name }: Input<"waiting">) => ({

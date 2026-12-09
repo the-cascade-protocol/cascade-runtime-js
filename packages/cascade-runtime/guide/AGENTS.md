@@ -695,8 +695,8 @@ await her.close();
 
 `cascade-runtime/app` is this runtime's own aid to app builders; a conforming runtime need not provide it. It is what
 every screen of an app reads and writes through, with no framework: `podApi(host)`
-gives each operation of the starter's app (`pods`, `answers`, `ask`, `makePod`, `unlock`, `connect`, `bring` and
-the rest), each taking and giving plain JSON and refusing bad input with a `Refusal`, which it exports. In Node, `nodeHost({ folder })`
+gives each operation of the starter's app (`pods`, `entries`, `entry`, `record`, `makePod`, `unlock`, `connect`,
+`bring` and the rest), each taking and giving plain JSON and refusing bad input with a `Refusal`, which it exports. In Node, `nodeHost({ folder })`
 is the host whose pods are the folders in `folder`, with the reference tables beside them; in a browser the same import
 gives `browserHost({ samples })`, whose pods are the IndexedDB databases. `remoteApi(base)` calls the same operations
 at a server's `POST /api/<operation>`. Close it once, as a pod is closed. The starter is built on it: its code shows
@@ -705,11 +705,11 @@ the server, the page and the build around it.
 ```js
 import { nodeHost, podApi } from "cascade-runtime/app";
 const api = podApi(nodeHost({ folder: "pods" }));
-const { rows } = await api.ask({
+const allergies = await api.entries({
   pod: "alex-rivera",
-  question: "pod/My active allergies",
+  kind: "allergy",
 });
-await showPerson(rows);
+await showPerson(allergies);
 await api.close();
 ```
 

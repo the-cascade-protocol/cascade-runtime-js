@@ -23,7 +23,6 @@ import {
   HISTORY_QUESTION,
   medicationsNotChecked,
   medicationsSharingAnIngredient,
-  REPORTS_QUESTION,
   reportsDifferingFromClinVar,
   VARIANTS_QUESTION,
   variantsAsked,
@@ -239,18 +238,6 @@ export function citedLabChange(change: LabChange): CitedLabChange {
 /** What the tools read: the pods there are, a question's rows, and a change tool's answer. */
 export interface PodReads {
   pods(input?: object): Promise<{ pods: readonly { name: string }[] }>;
-  /** A question's rows: all of them, or `limit` from `offset`, beside how many there are and, when not 0, the offset. */
-  ask(input: {
-    pod: string;
-    question: string;
-    limit?: number;
-    offset?: number;
-  }): Promise<{
-    question: string;
-    total: number;
-    offset?: number;
-    rows: readonly Row[];
-  }>;
   tool(input: {
     pod: string;
     tool: string;
@@ -290,6 +277,30 @@ export interface TableLookups {
   variantClassification(variant: VariantAsked): Promise<WhatClinVarSays>;
   /** `Pod.agreement()`'s rows. */
   agreement(): Promise<readonly Row[]>;
+  /** The store's medication entries, as `medicationsSharingAnIngredient` reads them. */
+  medications(): readonly Row[];
+  /** The store's genetic variant entries, a row for each code each states. */
+  variants(): readonly Row[];
+  /** The store's variant interpretations, each with the variant entry it is about. */
+  reports(): readonly Row[];
+}
+
+/** The rows of the pod's store `reference_table_checks` reads: none from a pod that keeps no store. */
+export function storeRows(pod: {
+  readonly store?: {
+    medicationHistory?(): readonly object[];
+    variants?(): readonly object[];
+    variantReports?(): readonly object[];
+  };
+}): Pick<TableLookups, "medications" | "variants" | "reports"> {
+  const rows = (read: (() => readonly object[]) | undefined) => () =>
+    (read?.() ?? []) as readonly Row[];
+  const store = pod.store;
+  return {
+    medications: rows(store?.medicationHistory?.bind(store)),
+    variants: rows(store?.variants?.bind(store)),
+    reports: rows(store?.variantReports?.bind(store)),
+  };
 }
 
 const CLINVAR_KIND =
@@ -340,17 +351,14 @@ async function tableChecks(
     held
       .filter((series) => series.kind === kind)
       .map(({ current }) => current.iri);
-  const rowsOf = async (question: string) =>
-    (await reads.ask({ pod: pod as string, question })).rows;
   const clinvar = versionsOf(CLINVAR_KIND);
   const ingredientSeries = versionsOf(INGREDIENTS_KIND);
   const [variantCheck, ingredientCheck] = await Promise.all([
     clinvar.length === 0
       ? ({ held: false } as const)
       : (async () => {
-          const [variants, reports] = await Promise.all(
-            [VARIANTS_QUESTION, REPORTS_QUESTION].map(rowsOf),
-          );
+          const variants = lookups.variants();
+          const reports = lookups.reports();
           const asked = variantsAsked(variants!);
           const [says, verdicts] = await Promise.all([
             Promise.all(
@@ -374,7 +382,7 @@ async function tableChecks(
     ingredientSeries.length === 0
       ? ({ held: false } as const)
       : (async () => {
-          const history = await rowsOf(HISTORY_QUESTION);
+          const history = lookups.medications();
           const about = await lookups.about([
             ...new Set(history.flatMap(({ code }) => code ?? [])),
           ]);
