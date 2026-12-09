@@ -254,25 +254,37 @@ async function viewFields(): Promise<string[]> {
  */
 describe("Checking a model's reply against a person's records · checkReply(), replyErrors(), replySchema, numberedReply()", () => {
   describe("given a reply about a pod (`ask`)", () => {
-    it("checks every fact and absence of a recorded reply: its four facts hold and its one absence is backed", { skip: "legacy: replaced by #1124 (replies and the evals move from `ask` to the store's tools)" }, async () => {
-      const checked = await checkReply(reply, { ask, ran });
-      assert.deepEqual(checked.errors, []);
-      const [scan, ruledOut, dimer, later] = checked.items;
-      const facts = [...scan!.facts, ...ruledOut!.facts, ...dimer!.facts];
-      assert.deepEqual(
-        facts.map(({ verdict }) => verdict.ok),
-        [true, true, true, true],
-      );
-      assert.deepEqual(
-        later!.absences.map(({ backing }) => backing),
-        [{ backed: true }],
-      );
-    });
+    it(
+      "checks every fact and absence of a recorded reply: its four facts hold and its one absence is backed",
+      {
+        skip: "legacy: replaced by #1124 (replies and the evals move from `ask` to the store's tools)",
+      },
+      async () => {
+        const checked = await checkReply(reply, { ask, ran });
+        assert.deepEqual(checked.errors, []);
+        const [scan, ruledOut, dimer, later] = checked.items;
+        const facts = [...scan!.facts, ...ruledOut!.facts, ...dimer!.facts];
+        assert.deepEqual(
+          facts.map(({ verdict }) => verdict.ok),
+          [true, true, true, true],
+        );
+        assert.deepEqual(
+          later!.absences.map(({ backing }) => backing),
+          [{ backed: true }],
+        );
+      },
+    );
 
-    it("returns in `record.source` the records the cited view entry's values came from", { skip: "legacy: replaced by #1124 (replies and the evals move from `ask` to the store's tools)" }, async () => {
-      const checked = await checkReply(reply, { ask, ran });
-      assert.deepEqual(checked.items[0]!.facts[0]!.record?.source, [MEMBER]);
-    });
+    it(
+      "returns in `record.source` the records the cited view entry's values came from",
+      {
+        skip: "legacy: replaced by #1124 (replies and the evals move from `ask` to the store's tools)",
+      },
+      async () => {
+        const checked = await checkReply(reply, { ask, ran });
+        assert.deepEqual(checked.items[0]!.facts[0]!.record?.source, [MEMBER]);
+      },
+    );
 
     it("returns in `filled` what the pod holds of the view entry: its IRI, its name, its value with its unit, and its date", async () => {
       const [result] = await pointed(fact(HBA1C, "value"));
