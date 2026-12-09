@@ -548,7 +548,10 @@ export class Revisions {
     }
   }
 
-  /** Reads, in one batch from the store kept beside the pod, what it holds of the records not read yet. */
+  /**
+   * Reads, in one batch from the store kept beside the pod, what it holds of the records not read yet: `prepare` reads
+   * an import's at once, and each read of a record its own before anything of it is added.
+   */
   #load(records: readonly string[]): void {
     const store = this.#store;
     const unread = [...new Set(records)].filter(
@@ -571,6 +574,7 @@ export class Revisions {
     readonly heads: readonly string[];
     readonly files: readonly string[];
   } {
+    this.#load([record]);
     return {
       heads: (this.#heads.get(record) ?? [])
         .map(({ revision }) => revision)
@@ -581,11 +585,13 @@ export class Revisions {
 
   /** The types the pod's record files give the record, as read before the step. */
   kindsOf(record: string): readonly string[] {
+    this.#load([record]);
     return [...(this.#kinds.get(record) ?? [])].sort();
   }
 
   /** Whether the record's one head is at the version (A4). */
   isCurrent(record: string, version: string): boolean {
+    this.#load([record]);
     const heads = this.#heads.get(record) ?? [];
     return heads.length === 1 && heads[0]?.version === version;
   }
@@ -610,6 +616,7 @@ export class Revisions {
 
   /** The revision of the record holding the arrival's version, source version and source change time, if one does. */
   holding(arrival: Arrival): string | undefined {
+    this.#load([arrival.record.value]);
     return this.#holding
       .get(arrival.record.value)
       ?.get(
@@ -649,6 +656,7 @@ export class Revisions {
     const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
     if (arrival.pullSource === undefined || changed === undefined) return [];
     const record = arrival.record.value;
+    this.#load([record]);
     const later = (this.#before.get(record) ?? []).filter(
       (one) => one.changed !== undefined && laterInUtc(one.changed, changed),
     );
@@ -721,6 +729,7 @@ export class Revisions {
    */
   async repeats(arrival: Arrival): Promise<boolean> {
     const record = arrival.record.value;
+    this.#load([record]);
     const version = arrival.version.value;
     if (this.#readsTheLadder(arrival)) {
       if (!this.#current.has(record)) await this.#readCurrent([record]);
@@ -740,6 +749,7 @@ export class Revisions {
   /** Adds the record and its version, and holds the revision after each of the record's heads (A2, A5) until `write`. */
   async revise(arrival: Arrival, writes: StepWrites): Promise<string> {
     const record = arrival.record.value;
+    this.#load([record]);
     const recordFiles =
       arrival.recordTriples.length > 0
         ? [

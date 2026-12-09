@@ -17,6 +17,7 @@ import {
   DEMO_PLAN,
   type FailureKind,
   loopbackSignIn,
+  openPod,
   type Pull,
   pull,
   pullFiles,
@@ -366,6 +367,22 @@ describe("Reading what a hospital's server says of itself · serverReport(), con
   });
 
   describe("connectFiles(report, name)", () => {
+    it("is kept once by a pod that is handed it twice: the second connect finds the server's record at that version and writes nothing (A4)", async () => {
+      const pod = await openPod();
+      try {
+        const first = await pod.connect(connectFiles(report, "north"));
+        assert.equal(first.refused, undefined, first.refused);
+        assert.notEqual(first.wrote.length, 0);
+        const again = await pod.connect(connectFiles(report, "north"));
+        assert.deepEqual(
+          { refused: again.refused, wrote: again.wrote },
+          { refused: undefined, wrote: [] },
+        );
+      } finally {
+        await pod.close();
+      }
+    });
+
     it("returns the report as three files under the folder `name`: `connect.json`, `capability.json` and `smart-configuration.json`", () => {
       assert.deepEqual(
         [...connectFiles(report, "north").keys()],
