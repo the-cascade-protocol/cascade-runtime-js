@@ -81,6 +81,7 @@ import { type References, tableTerms } from "./references.js";
 import { Shapes } from "./shapes.js";
 import { matcherJudgmentTouched } from "./shown.js";
 import {
+  type HeldState,
   type OnProgress,
   Refusal,
   type StepContext,
@@ -147,6 +148,8 @@ export interface CorePodOptions {
    * triples, so a store kept beside the pod takes them without reading them back.
    */
   readonly written?: (files: readonly WrittenFile[]) => Promise<void>;
+  /** What the pod holds of the records a step names, read from a store kept beside the pod (`StepContext.held`). */
+  readonly held?: HeldState;
   /**
    * When given, the files the build writes are rebuilt under the lens after every step and written to the pod: with
    * `incremental`, the build `derive` makes, kept across steps and rebuilt only where a step reached.
@@ -2403,6 +2406,7 @@ export class CorePod {
           releaseMatcherView: () => this.#releaseMatcherView(),
           keptDataset: () => this.#keptOrBuiltWhole(at),
           selectStated: (query) => this.selectStated(query),
+          ...(options.held === undefined ? {} : { held: options.held }),
         }),
       ).finally(async () => {
         this.#performing = false;
