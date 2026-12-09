@@ -1,5 +1,4 @@
 import {} from "./bound-records.js";
-import { QUERIES } from "./derive.js";
 import type { Files } from "./files.js";
 import { Graph } from "./graph.js";
 import {
@@ -29,6 +28,8 @@ const TYPE = `${RDF}type`;
 const PREFIXES = `PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}> PREFIX pav: <${PAV}> PREFIX dct: <${DCT}> PREFIX oa: <${OA}> PREFIX xsd: <${XSD}>`;
 
 export const MATCHER = `${CASCADE}CascadeMatcher`;
+/** The vocabulary folder its queries are named under, and the folder of the matcher rules among them. */
+const QUERIES = "queries/";
 const COMPARISONS = `${QUERIES}matcher/`;
 
 export interface MatcherRule {

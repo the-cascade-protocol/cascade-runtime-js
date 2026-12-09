@@ -13,7 +13,6 @@ import {
   type IndexEntry,
   type Layout,
   LAYOUT_FILE,
-  lenses,
   type LoadedAdapter,
   QUERIES,
   ofMediaType,
@@ -21,13 +20,11 @@ import {
   type Exported,
   exportedNames,
   ExportedFiles,
-  type ListColumn,
   MemoryFiles,
   podRevision,
   type PodKey,
   SealedIndex,
   podStated,
-  questions,
   randomId,
   RDF,
   readText,
@@ -37,7 +34,6 @@ import {
   type StoreFactory,
   type Triple,
   Union,
-  type VocabularyQuery,
 } from "@cascade-runtime/runtime";
 import type {
   ReviewItem as StoreReviewItem,
@@ -478,29 +474,13 @@ function compared(a: string | undefined, b: string | undefined): number {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-const read = new WeakMap<
-  Files,
-  Promise<{
-    readonly questions: ReadonlyMap<string, VocabularyQuery>;
-    readonly lenses: readonly string[];
-    readonly layout: string;
-  }>
->();
+const read = new WeakMap<Files, Promise<{ readonly layout: string }>>();
 
-/** The vocabulary's questions, lenses and layout, read once. */
+/** The vocabulary's layout, read once: the key a pod's kept answers are under names it. */
 function askable(vocabulary: Files) {
   let found = read.get(vocabulary);
   if (found === undefined) {
-    const reading = Promise.all([
-      questions(vocabulary),
-      lenses(vocabulary),
-      readText(vocabulary, LAYOUT_FILE),
-    ]);
-    found = reading.then(([questions, lenses, layout]) => ({
-      questions,
-      lenses,
-      layout,
-    }));
+    found = readText(vocabulary, LAYOUT_FILE).then((layout) => ({ layout }));
     read.set(vocabulary, found);
     found.catch(() => read.delete(vocabulary));
   }
@@ -542,27 +522,19 @@ function keyOf(
     readonly runtime: string;
     readonly question: string;
     readonly text: string;
-    /** The question's list columns, which change its rows as the text does. */
-    readonly lists?: readonly ListColumn[];
     readonly lens: string;
     readonly revision: string;
     readonly tables: readonly string[];
   },
 ): Promise<string> {
-  const { runtime, question, text, lists, lens, revision, tables } = asked;
+  const { runtime, question, text, lens, revision, tables } = asked;
   return answerKey({
     runtime,
     question,
     lens,
     revision,
     tables,
-    texts: [
-      text,
-      ...(lists === undefined || lists.length === 0
-        ? []
-        : [JSON.stringify(lists)]),
-      layout,
-    ],
+    texts: [text, layout],
   });
 }
 

@@ -1,7 +1,6 @@
 export * from "./arrivals.js";
 export { boundTo } from "./bound-records.js";
 export * from "./adapter.js";
-export * from "./build.js";
 export * from "./compare.js";
 export * from "./config.js";
 export * from "./conformance.js";
@@ -29,7 +28,6 @@ export * from "./phrases.js";
 export * from "./oxigraph-engine.js";
 export * from "./oxigraph-store.js";
 export * from "./pod.js";
-export * from "./questions.js";
 export * from "./references.js";
 export * from "./rdf.js";
 export * from "./replay.js";

@@ -1,6 +1,6 @@
 import type { CucumberExpression } from "@cucumber/cucumber-expressions";
 import { compared, differences } from "./compare.js";
-import { QUERIES } from "./derive.js";
+
 import type { StatedStep } from "./features.js";
 import type { Files } from "./files.js";
 import { Graph } from "./graph.js";
@@ -419,6 +419,9 @@ async function wroteGraph(
     ),
   );
 }
+
+/** The vocabulary folder a query step names its query under. */
+const QUERIES = "queries/";
 
 const valuesOf = (rows: readonly Row[], variable: string): string[] =>
   rows.map((row) => row.get(variable)?.value ?? "");

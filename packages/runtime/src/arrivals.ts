@@ -53,7 +53,6 @@ import {
 } from "./step.js";
 import type { Shapes } from "./shapes.js";
 import { podFiles } from "./dataset.js";
-import { DERIVED, derivationsOf, QUERIES } from "./derive.js";
 import { probed, recorded, scanned, timedAside, timedSync } from "./probe.js";
 import { type Dataset, Union } from "./store.js";
 
@@ -72,8 +71,6 @@ const DRAFT = /^urn:cascade:output-(\d+)$/;
 const OBSERVED_AS_OF = `${CASCADE}observedAsOf`;
 const LAST_UPDATE_ON = `${PAV}lastUpdateOn`;
 const DERIVED_FROM = `${PROV}wasDerivedFrom`;
-const CURRENT_REVISIONS = `${QUERIES}derivations/current-revisions.rq`;
-const LADDER_LENS = "everyday";
 /**
  * The waves of an import's files (W1): its content-addressed files, then its revisions, then the findings that name them, then its act.
  * Two revisions of one record in a step, the second naming the first, share a wave and are written in no order, so a crash may leave the second
@@ -821,7 +818,10 @@ export class Revisions {
    */
   async #readCurrent(asked: readonly string[]): Promise<void> {
     const ladder = this.#store ?? this.context.held;
-    if (ladder === undefined) return this.#deriveCurrent(asked);
+    if (ladder === undefined)
+      throw new Error(
+        "arrivals read each record's current version from the store kept beside the pod: open the pod with a store (`keptStore`)",
+      );
     const pending = asked.flatMap((record) => this.#pending.get(record) ?? []);
     const current = timedSync("arrivals.current.store", () =>
       pending.length === 0
@@ -829,43 +829,6 @@ export class Revisions {
         : ladder.currentWith(asked, pending),
     );
     for (const record of asked) this.#current.set(record, current.get(record));
-  }
-
-  /** `#readCurrent` over the pod's files and the files the step holds, through the vocabulary's derivation. */
-  async #deriveCurrent(records: readonly string[]): Promise<void> {
-    const { context } = this;
-    const union = await this.#sharedFiles();
-    const graphs: string[] = [];
-    const paths = records.flatMap((record) => [
-      ...(this.#recordFiles.get(record) ?? []),
-    ]);
-    await timedAside("arrivals.current.podFiles", () =>
-      podFiles(context.pod, this.layout, context.address, union, paths),
-    );
-    graphs.push(...paths.map((path) => context.address + path));
-    for (const record of records)
-      for (const { path, bytes } of this.#pending.get(record) ?? []) {
-        const graph = `${context.address}${path}#held`;
-        await union.loadTurtle(bytes, graph);
-        graphs.push(graph);
-      }
-    await (
-      await derivationsOf(context.vocabulary)
-    ).derive(union, LADDER_LENS, undefined, CURRENT_REVISIONS);
-    const { rows } = await union.select(
-      `SELECT ?record ?current WHERE {
-        VALUES ?record { ${records.map((record) => `<${record}>`).join(" ")} }
-        ?record <${PAV}hasCurrentVersion> ?current
-      }`,
-    );
-    for (const graph of [...graphs, DERIVED + LADDER_LENS])
-      await union.drop(graph);
-    for (const record of records) this.#current.set(record, undefined);
-    for (const row of rows)
-      this.#current.set(
-        row.get("record")?.value ?? "",
-        row.get("current")?.value ?? "",
-      );
   }
 
   /**

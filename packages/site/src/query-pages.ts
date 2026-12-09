@@ -1,9 +1,4 @@
-import {
-  type Files,
-  parseCrate,
-  prose,
-  readText,
-} from "@cascade-runtime/runtime";
+import { type Files, parseCrate, readText } from "@cascade-runtime/runtime";
 import {
   type Chrome,
   type Content,
@@ -132,8 +127,15 @@ function placed(path: string, text: string): Query {
   };
 }
 
-/** A query's leading comment, which says what it is for; nothing when it has none. */
-const purposeOf = (text: string): string => prose(text).trim();
+/** A query's leading comment, which says what it is for, as one paragraph; nothing when it has none. */
+function purposeOf(text: string): string {
+  const lines: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith("#")) break;
+    lines.push(line.replace(/^#+/, "").trim());
+  }
+  return lines.join(" ").trim();
+}
 
 /** A line of a numbered step: its words after the number and its stop. */
 const STEP = /^\s*\d+[.)]\s+(.*)$/;

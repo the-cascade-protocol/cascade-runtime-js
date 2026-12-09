@@ -764,14 +764,5 @@ describe("pod-tools.test.ts", () => {
     it("bundles for a browser with no error", () => {
       assert.deepEqual(bundle.errors, []);
     });
-
-    it("holds no file of the compact read", () => {
-      assert.deepEqual(
-        Object.keys(bundle.metafile.inputs).filter((it) =>
-          /compact-read/.test(it),
-        ),
-        [],
-      );
-    });
   });
 });
