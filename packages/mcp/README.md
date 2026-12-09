@@ -33,6 +33,7 @@ write a model proposes is theirs and they are the one asked to say yes; without 
 - `review`: what waits on the person, one list with a kind on each item.
 - `list_imports` and `get_import`: the imports, and one import with what it wrote and what its document held that its
   adapter does not carry.
+- `list_activity`: every act that changed the pod, oldest first, with who said it and who wrote it down.
 - `subject`: whom the pod is about.
 - `find_changes`: what changed in a pod's lab results after a medication started or stopped, strongest first, with the
   numbers; `finding_rows` gives the lab rows behind one, `lab_series` one test's results over time and `timeline` each

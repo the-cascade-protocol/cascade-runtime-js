@@ -109,6 +109,7 @@ const readsOf = (api: PodApi): PodReads => ({
       counts: () => api.counts({ pod }),
       review: () => api.review({ pod }),
       imports: (options) => api.imports({ ...options, pod }),
+      activity: (options) => api.activity({ ...options, pod }),
       import: (id) => api.import({ pod, import: id }),
       subject: () => api.subject({ pod }),
     }),

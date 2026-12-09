@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ActivityRow } from "../src/reads.js";
+import { fixtureStore, reads } from "./derived.js";
+
+// GET /activity over the vocabulary's fixtures for queries/reads/activity.rq: each case gives, from the rule its
+// fixture shows, what the call lists. reads-sparql.test.ts holds the rows equal to the read's; these hold what the
+// SPARQL does not say: the order, and a page at a time. An act or an agent is named with `urn:x:` left off.
+
+const bare = (value: string | null): string | null =>
+  value === null
+    ? null
+    : value
+        .replace(/^urn:x:/, "")
+        .replace(/^https:\/\/ns\.cascadeprotocol\.org\/cascade#/, "cascade:");
+
+async function activity(fixture: string): Promise<ActivityRow[]> {
+  return [...reads(await fixtureStore(fixture)).activity({ limit: 100 }).items];
+}
+
+test("the acts are listed oldest first, a matcher run after the import it took at the same instant", async () => {
+  const rows = await activity(
+    "an-import-an-entry-a-judgment-and-the-matcher-run-the-import-caused",
+  );
+  assert.deepEqual(
+    rows.map((row) => [bare(row.id), row.kind, bare(row.cause)]),
+    [
+      ["pull", "import", null],
+      ["run", "matcher", "pull"],
+      ["entered", "entry", null],
+      ["same", "judgment", null],
+    ],
+  );
+});
+
+test("an import is said by the hospital its document names, and the patient's acts by the patient", async () => {
+  const rows = await activity(
+    "an-import-an-entry-a-judgment-and-the-matcher-run-the-import-caused",
+  );
+  assert.deepEqual(
+    rows.map((row) => ({
+      act: bare(row.id),
+      said: row.saidBy.map((one) => one.name),
+      wrote: row.writtenDownBy.map((one) => one.name),
+      records: row.records,
+    })),
+    [
+      { act: "pull", said: ["Larkspur Valley Health"], wrote: [], records: 2 },
+      { act: "run", said: [null], wrote: [], records: 0 },
+      {
+        act: "entered",
+        said: ["the patient"],
+        wrote: ["the patient"],
+        records: 1,
+      },
+      {
+        act: "same",
+        said: ["the patient"],
+        wrote: ["the patient"],
+        records: 2,
+      },
+    ],
+  );
+});
+
+test("an act a model proposed is marked, and a retraction is said by whom it is associated with", async () => {
+  const rows = await activity(
+    "a-model-proposal-and-a-retraction-in-the-history",
+  );
+  assert.deepEqual(
+    rows.map((row) => [
+      bare(row.id),
+      row.kind,
+      row.proposedByModel,
+      row.saidBy.map((one) => one.name).join(),
+      row.writtenDownBy.map((one) => one.name).join(),
+    ]),
+    [
+      ["proposed", "entry", true, "Alex Rivera", "Alex Rivera"],
+      ["erroneous", "judgment", true, "the patient", "Alex Rivera"],
+      ["withdrawn", "retraction", false, "Alex Rivera", "the patient"],
+      ["proposedWithdrawal", "retraction", true, "the patient", ""],
+    ],
+  );
+});
+
+test("the runtime's own acts each have their kind, and what has no time has no row", async () => {
+  const rows = await activity("the-runtimes-own-acts-take-their-class-labels");
+  assert.deepEqual(
+    rows.map((row) => [bare(row.id), row.kind]),
+    [
+      ["recheck", "matcher"],
+      ["connect", "connect"],
+      ["otherWritersImport", "import"],
+      ["sync", "sync"],
+      ["afterSync", "matcher"],
+      ["migration", "migration"],
+    ],
+  );
+});
+
+test("a page at a time, each page going on from the last", async () => {
+  const pod = reads(
+    await fixtureStore("the-runtimes-own-acts-take-their-class-labels"),
+  );
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = pod.activity({
+      limit: 4,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    seen.push(...page.items.map((row) => bare(row.id) ?? ""));
+    cursor = page.next;
+  } while (cursor !== undefined);
+  assert.deepEqual(seen, [
+    "recheck",
+    "connect",
+    "otherWritersImport",
+    "sync",
+    "afterSync",
+    "migration",
+  ]);
+});

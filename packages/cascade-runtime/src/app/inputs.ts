@@ -73,6 +73,7 @@ export const INPUT_SCHEMAS = {
   counts: input({ pod: string }),
   review: input({ pod: string }),
   imports: input({ pod: string, limit: positiveInteger, cursor: string }),
+  activity: input({ pod: string, limit: positiveInteger, cursor: string }),
   import: input({ pod: string, import: string }),
   subject: input({ pod: string }),
   codes: input({

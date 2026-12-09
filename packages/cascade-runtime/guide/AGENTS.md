@@ -321,6 +321,10 @@ if (labs.next)
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins.
 - `imports({ since, limit, cursor })`: the pod's imports and entry sessions, oldest first, a page at a time: when, by
   which adapter, from which documents, and how many records each began or changed.
+- `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
+  session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
+  `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it, how many
+  `records` it touched and a matcher run's `cause`.
 - `import(id)`: one import: each record it wrote, as added or changed, what its documents held that the adapter did
   not carry, and its findings.
 - `subject()`: whom the pod is about, and each patient profile a judgment ties to them or unties, counted as theirs or
@@ -342,6 +346,7 @@ A model reads a pod through tools on the same calls. `STORE_TOOLS` of `cascade-r
 - `counts`: `counts`.
 - `review`: `review`.
 - `list_imports`: `imports`.
+- `list_activity`: `activity`.
 - `get_import`: `import`.
 - `subject`: `subject`.
 

@@ -200,6 +200,7 @@ export const INPUTS: Readonly<
   counts: { pod: string },
   review: { pod: string },
   imports: { pod: string, limit: positiveInteger, cursor: string },
+  activity: { pod: string, limit: positiveInteger, cursor: string },
   import: { pod: string, import: string },
   subject: { pod: string },
   codes: { pod: string, codes: strings },
@@ -581,6 +582,9 @@ export function podApi(
     },
     async imports({ pod, ...asked }: Input<"imports">) {
       return (await storeOf(pod)).imports(asked);
+    },
+    async activity({ pod, ...asked }: Input<"activity">) {
+      return (await storeOf(pod)).activity(asked);
     },
     async import({ pod, import: id }: Input<"import">) {
       return holding((await storeOf(pod)).import(id ?? ""), "import", id);
