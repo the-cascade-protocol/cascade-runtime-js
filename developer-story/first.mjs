@@ -13,7 +13,7 @@ console.log(await pod.look(folder)); // what the export holds; writes nothing
 const brought = await pod.import(folder, { claimProfiles: (named) => named });
 if (brought.refused) console.log(`Not brought in: ${brought.refused}`);
 
-const { entries } = await pod.store.entries({
+const { items: entries } = await pod.store.entries({
   kind: "allergy",
   status: "active",
 });

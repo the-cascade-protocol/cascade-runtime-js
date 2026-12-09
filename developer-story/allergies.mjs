@@ -15,7 +15,7 @@ for (const profile of imported.unclaimedProfiles)
   await pod.judge(ownerAbout(pod, profile));
 if (imported.activity !== undefined) await pod.match(imported.activity);
 
-const { entries } = await pod.store.entries({
+const { items: entries } = await pod.store.entries({
   kind: "allergy",
   status: "active",
 });

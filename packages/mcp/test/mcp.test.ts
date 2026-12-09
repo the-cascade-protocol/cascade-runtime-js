@@ -148,7 +148,9 @@ describe("mcp.test.ts", () => {
 
       it("returns the `counts` tool's answer, for a pod in the folder, as JSON text", async () => {
         const { value } = await call("counts", { pod: "tamsin-vale" });
-        const kinds = value as { kind: string; records: number }[];
+        const { kinds } = value as {
+          kinds: { kind: string; records: number }[];
+        };
         assert.ok(
           kinds.some(({ records }) => records > 0),
           "a pod of the folder holds a lab result once J1 judges the first pull about the person",
