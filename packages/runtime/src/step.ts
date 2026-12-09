@@ -98,6 +98,8 @@ export interface HeldState {
    * naming the act stands, one that no act invalidates and no judgment that stands replaces.
    */
   filedUnanswered(head: string, paths: readonly string[]): boolean;
+  /** The profiles held back (M2a): a counting NotAbout of each, and a person's standing About against it. */
+  heldBackProfiles(): readonly string[];
   /** The patient profiles, IRIs, the versions of the revisions the act generated name. */
   patientsNamedBy(activity: string): readonly string[];
   /**

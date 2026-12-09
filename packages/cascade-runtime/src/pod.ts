@@ -35,10 +35,7 @@ import {
   type Triple,
   Union,
 } from "@cascade-runtime/runtime";
-import type {
-  ReviewItem as StoreReviewItem,
-  Subject as StoreSubject,
-} from "@cascade-runtime/pod-store";
+import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
 import { storeRows } from "./pod-tools.js";
 import { textRow } from "./row-text.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
@@ -1053,11 +1050,7 @@ class OpenPod implements Pod {
         .patientsNamedBy(activity)
         .filter((profile) => profile !== this.subject);
       const answered = this.#profilesAnswered();
-      const held = new Set(
-        this.#review()
-          .filter(({ kind }) => kind === "profile-held-back")
-          .map(({ about }) => about),
-      );
+      const held = new Set(this.#kept.held.heldBackProfiles());
       const profiles = [...named].sort(compared);
       return {
         unclaimedProfiles: profiles.filter((profile) => !answered.has(profile)),
@@ -1081,11 +1074,6 @@ class OpenPod implements Pod {
       if (counted) by.set(id, "About");
       else if (judgments.some(({ stands }) => stands)) by.set(id, "NotAbout");
     return by;
-  }
-
-  /** What waits on the person, as the store's review call gives it. */
-  #review(): readonly StoreReviewItem[] {
-    return this.store.review() as readonly StoreReviewItem[];
   }
 
   #judge(turtle: string, recorder?: string): Promise<Done> {
