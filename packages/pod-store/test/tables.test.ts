@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newPodStore } from "../src/node.js";
-import { loadReferences, TableRows, takeTables } from "../src/tables.js";
+import {
+  loadReferences,
+  TABLES_INDEX,
+  TableRows,
+  takeTables,
+} from "../src/tables.js";
 import { short } from "../src/terms.js";
 import { loadTurtle, PREFIXES } from "./derived.js";
 import { parsed } from "./fixtures.js";
@@ -19,24 +24,28 @@ const series = (shipped: boolean) => `
 <${V2}> a prov:Entity ; prov:specializationOf :ingredients ; pav:version "2" ; prov:wasRevisionOf <${V1}> .
 `;
 
-async function current(turtle: string): Promise<string[]> {
+/** The versions current when the tables' index is `index` and the pod's own files describe what `pod` says. */
+async function current(index: string, pod = ""): Promise<string[]> {
   const store = newPodStore();
-  await loadTurtle(store, "references.ttl", turtle);
+  await loadTurtle(store, TABLES_INDEX, index);
+  if (pod !== "") await loadTurtle(store, "references/versions.ttl", pod);
   const rows = new TableRows(store.db);
   return [V1, V2].filter((version) => rows.current(version));
 }
+
+const v2 = `<${V2}> a prov:Entity ; prov:specializationOf :ingredients ; pav:version "2" ; prov:wasRevisionOf <${V1}> .`;
+const v1 = `<${V1}> a prov:Entity ; prov:specializationOf :ingredients ; pav:version "1" .`;
 
 test("a series' current version is its default, the one its tables ship with, though a later one is listed (M10)", async () => {
   assert.deepEqual(await current(series(true)), [V1]);
 });
 
 test("a series' current version is the one the pod names, over its default (M10)", async () => {
-  assert.deepEqual(
-    await current(
-      `${series(true)} :ingredients pav:hasCurrentVersion <${V2}> .`,
-    ),
-    [V2],
-  );
+  assert.deepEqual(await current(series(true), v1 + v2), [V2]);
+});
+
+test("the version the pod names is the one no version its files describe revises, though the tables list a later one (M10)", async () => {
+  assert.deepEqual(await current(series(false), v1), [V1]);
 });
 
 test("a series with no default, as an app's, has its newest version current: the one no version revises (M10)", async () => {
