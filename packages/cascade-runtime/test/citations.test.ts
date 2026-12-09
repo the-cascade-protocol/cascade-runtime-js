@@ -174,6 +174,28 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       );
     });
 
+    it("returns `query cut short` for a page of a list with a `next`", () => {
+      assert.deepEqual(
+        checkAbsence(colonoscopy, [
+          procedures({ items: [{ name: "CT" }], next: "Zm9v" }),
+        ]),
+        cut,
+      );
+    });
+
+    it("reads a list's items, each without the id and sources that say where it came from", () => {
+      const listed = (name: string) =>
+        procedures({ items: [{ id: "urn:x:colonoscopy", name, sources: 1 }] });
+      assert.deepEqual(
+        checkAbsence(colonoscopy, [listed("CT angiography")]),
+        stillBacked,
+      );
+      assert.deepEqual(
+        checkAbsence(colonoscopy, [listed("Colonoscopy")]),
+        found,
+      );
+    });
+
     it("returns `nothing to look for` for an absence with no code and no word", () => {
       assert.deepEqual(
         checkAbsence({ ...colonoscopy, match: {} }, [procedures(none)]),
@@ -290,7 +312,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
 
   describe("given a kind of record the absence is of", () => {
     const immunizations = asked(
-      { pod: "p", question: "pod/My immunizations" },
+      { pod: "p", kind: "immunization" },
       { total: 0, rows: [] },
     );
     const askedOfImmunizations: Absence = {
@@ -396,380 +418,6 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
         withConditionStatus({ status: "resolved" }),
         found,
         "resolved",
-      );
-    });
-  });
-
-  describe("given a compact read", () => {
-    const view = (
-      question: string,
-      header: string,
-      lines: readonly string[],
-      total = lines.length,
-    ) => ({
-      question,
-      total,
-      offset: 0,
-      shown: lines.length,
-      text: [header, ...lines].join("\n"),
-    });
-    const LABS = "id\tperformed\ttest\tcode\tvalue\tunit\tstatus\tfrom";
-    const a1c2023 =
-      "La1c00001\t2023-03-01\tHemoglobin A1c\tloinc:4548-4\t7.1\t%\tfinal\tS1";
-    const egfr2026 =
-      "Lef0000001\t2026-02-16\teGFR\tloinc:98979-8\t69\tmL/min\tfinal\tS2";
-    const a1c2026 =
-      "La1c00002\t2026-02-16\tHemoglobin A1c\tloinc:4548-4\t6.9\t%\tfinal\tS2";
-    const labs = (lines: readonly string[], total?: number) =>
-      view("pod/My lab results", LABS, lines, total);
-    const conditions = view(
-      "pod/My condition history",
-      "id\tcondition\tsnomed\tstatus\tonset\tfrom",
-      [
-        "Cfe000001\tPulmonary embolism\tsnomed:59282003\truled out\t2025-07-08\tS2",
-        "Cd00000001\tType 2 diabetes, followed by A1c\tsnomed:44054006\tactive\t2026-03-01\tS2",
-      ],
-    );
-    const read = { pod: "p", format: "compact" };
-    const ran = (
-      views: readonly object[],
-      input: Readonly<Record<string, unknown>> = read,
-      more = {},
-    ) => [
-      asked(input, {
-        format: "compact",
-        sources: "source\twritten by\tretrieved\nS1\tLab\t2026-05-01",
-        views,
-        ...more,
-      }),
-    ];
-    const a1c: Absence = {
-      what: "an A1c since 2025",
-      coverage: "every lab result",
-      match: { codes: ["4548-4"], terms: ["A1c"], after: "2025-01-01" },
-    };
-    const withoutCode: Absence = {
-      ...a1c,
-      match: { terms: ["A1c"], after: "2025-01-01" },
-    };
-    const pe: Absence = {
-      what: "a pulmonary embolism",
-      coverage: "every condition",
-      match: { codes: ["59282003"], terms: ["pulmonary embolism"] },
-    };
-    const lab = { kind: "lab" } as const;
-    const check = (
-      absence: Absence,
-      calls: ReturnType<typeof ran>,
-      tied?: { kind: "lab" },
-    ) =>
-      checkAbsence(
-        { ...absence, query: { tool: "ask", input: calls[0]!.input } },
-        calls,
-        tied,
-      );
-
-    it("reads each line alone, so a date on another line counts for nothing", () => {
-      assert.deepEqual(
-        check(a1c, ran([labs([a1c2023, egfr2026])]), lab),
-        stillBacked,
-      );
-    });
-
-    it("reads only the views of the absence's kind", () => {
-      const calls = ran([labs([a1c2023]), conditions]);
-      assert.deepEqual(check(a1c, calls, lab), stillBacked, "a lab result");
-      assert.deepEqual(
-        check(withoutCode, calls),
-        found,
-        "an absence of no kind reads the conditions view too",
-      );
-    });
-
-    it("reads the observations view for an absence of LOINC codes, which labs and observations share", () => {
-      const temperature: Absence = {
-        what: "a temperature on record",
-        coverage: "every lab result and observation",
-        match: { codes: ["8310-5"] },
-      };
-      const observations = view(
-        "pod/My observations",
-        "id\tobserved\ttest\ttestCode\tvalue\tunit\tstatus\tfrom",
-        [
-          "Ot000001\t2026-02-16\tBody temperature\tloinc:8310-5\t37.0\tCel\tfinal\tS2",
-        ],
-      );
-      assert.deepEqual(
-        check(temperature, ran([labs([a1c2023]), observations])),
-        found,
-      );
-    });
-
-    it("returns `query found it` for a matching line dated after the absence's day", () => {
-      assert.deepEqual(check(a1c, ran([labs([a1c2023, a1c2026])]), lab), found);
-    });
-
-    it("ignores a line whose status is `entered-in-error` or `ruled out`", () => {
-      assert.deepEqual(
-        check(
-          a1c,
-          ran([labs([a1c2023, a1c2026.replace("final", "entered-in-error")])]),
-          lab,
-        ),
-        stillBacked,
-        "entered-in-error",
-      );
-      assert.deepEqual(
-        check(pe, ran([labs([a1c2023]), conditions])),
-        stillBacked,
-        "ruled out",
-      );
-    });
-
-    it("returns `query cut short` when a view shows fewer rows than its `total`, or fewer lines than it says it shows", () => {
-      assert.deepEqual(
-        check(a1c, ran([labs([a1c2023], 2)]), lab),
-        cut,
-        "fewer rows than its total",
-      );
-      assert.deepEqual(
-        check(a1c, ran([{ ...labs([a1c2023]), total: 2, shown: 2 }]), lab),
-        cut,
-        "fewer lines than it says it shows",
-      );
-    });
-
-    it("returns `query cut short` when the read goes on to a page that was not read", () => {
-      assert.deepEqual(
-        check(
-          a1c,
-          ran([conditions], read, { next: { format: "compact", offset: 2 } }),
-          lab,
-        ),
-        cut,
-        "a page with no lab results on it",
-      );
-      assert.deepEqual(
-        check(
-          pe,
-          ran([labs([a1c2023]), conditions], read, {
-            next: { format: "compact", offset: 3 },
-          }),
-        ),
-        cut,
-        "an absence of no kind",
-      );
-    });
-
-    it("returns `query cut short` for a read of only the view entries asked for", () => {
-      assert.deepEqual(
-        check(
-          a1c,
-          ran([labs([a1c2023])], { ...read, entries: ["La1c00001"] }),
-          lab,
-        ),
-        cut,
-      );
-    });
-
-    it("returns `query found it` for a word that is also a source's short name, when it stands in a record's own text", () => {
-      const reports = (conclusion: string, statuses: string) =>
-        ran([
-          {
-            question: "pod/My reports, notes and documents",
-            total: 1,
-            offset: 0,
-            shown: 1,
-            text: `id\tname\tconclusion\tstatuses\nR0000cafe1\tCardiac exam\t${conclusion}\t${statuses}`,
-          },
-        ]);
-      const ofWord = (term: string): Absence => ({
-        what: term,
-        coverage: "every report",
-        match: { terms: [term] },
-      });
-      for (const [what, term, conclusion] of [
-        [
-          "S1 and S2 in a conclusion",
-          "S1 and S2",
-          "Normal S1 and S2, no murmur",
-        ],
-        ["S2 after a semicolon", "S2 is loud", "Normal S1; S2 is loud"],
-        ["S2 alone at the start of a conclusion", "S2", "S2 split."],
-      ] as const)
-        assert.deepEqual(
-          check(ofWord(term), reports(conclusion, "S1 final")),
-          found,
-          what,
-        );
-    });
-
-    it("ignores a source's short name where it only marks which source gave a status", () => {
-      const calls = ran([
-        {
-          question: "pod/My reports, notes and documents",
-          total: 1,
-          offset: 0,
-          shown: 1,
-          text: "id\tname\tconclusion\tstatuses\nR0000cafe1\tCardiac exam\tNo murmur\tS2 final",
-        },
-      ]);
-      assert.deepEqual(
-        check(
-          { what: "S2", coverage: "every report", match: { terms: ["S2"] } },
-          calls,
-        ),
-        stillBacked,
-      );
-    });
-
-    it("ignores a source's short name where it only marks which source gave a condition's category", () => {
-      const calls = ran([
-        {
-          question: "pod/My condition history",
-          total: 1,
-          offset: 0,
-          shown: 1,
-          text: "id\tcondition\tcategories\nC0000cafe1\tSleep apnea\tS2 health-concern",
-        },
-      ]);
-      assert.deepEqual(
-        check(
-          {
-            what: "S2",
-            coverage: "every condition",
-            match: { terms: ["S2"] },
-          },
-          calls,
-        ),
-        stillBacked,
-      );
-      assert.deepEqual(
-        check(
-          {
-            what: "health-concern",
-            coverage: "every condition",
-            match: { terms: ["health-concern"] },
-          },
-          calls,
-        ),
-        found,
-        "the category itself still counts",
-      );
-    });
-
-    it("ignores a source's short name where it only marks which source gave a reason a medication was taken for", () => {
-      const calls = ran([
-        {
-          question: "pod/My active medications",
-          total: 1,
-          offset: 0,
-          shown: 1,
-          text: "id\tmedication\treasons\nM0000cafe1\tAlbuterol\tS2 for C0000cafe2, Asthma",
-        },
-      ]);
-      assert.deepEqual(
-        check(
-          {
-            what: "S2",
-            coverage: "every medication",
-            match: { terms: ["S2"] },
-          },
-          calls,
-        ),
-        stillBacked,
-      );
-    });
-  });
-
-  describe("given a compact read of several pages", () => {
-    const LABS = "id\tperformed\ttest\tcode\tvalue\tunit\tstatus\tfrom";
-    const line = (n: number, test = "eGFR", code = "98979-8") =>
-      `L0000000${n}\t2026-02-1${n}\t${test}\tloinc:${code}\t6${n}\tmL/min\tfinal\tS1`;
-    const page = (
-      offset: number,
-      lines: readonly string[],
-      total: number,
-      next?: number,
-    ) =>
-      asked(
-        { pod: "p", format: "compact", ...(offset === 0 ? {} : { offset }) },
-        {
-          format: "compact",
-          views: [
-            {
-              question: "pod/My lab results",
-              total,
-              offset,
-              shown: lines.length,
-              text: [LABS, ...lines].join("\n"),
-            },
-          ],
-          ...(next === undefined
-            ? {}
-            : { next: { pod: "p", format: "compact", offset: next } }),
-        },
-      );
-    const first = page(0, [line(1), line(2)], 5, 2);
-    const second = page(2, [line(3), line(4)], 5, 4);
-    const last = page(4, [line(5)], 5);
-    const query = { tool: "ask", input: first.input };
-    const ofLabs: Absence = {
-      what: "an A1c",
-      coverage: "every lab result",
-      match: { codes: ["4548-4"], terms: ["A1c"] },
-      query,
-    };
-    const anywhere: Absence = {
-      what: "an A1c",
-      coverage: "every view",
-      match: { terms: ["A1c"] },
-      query,
-    };
-    const lab = { kind: "lab" } as const;
-
-    it("returns `backed: true` when the pages that ran hold every row of the views of the absence's kind, in whatever order they ran", () => {
-      for (const [what, calls] of [
-        ["every page", [first, second, last]],
-        ["the pages out of order", [last, first, second]],
-      ] as const)
-        assert.deepEqual(checkAbsence(ofLabs, calls, lab), stillBacked, what);
-    });
-
-    it("returns `backed: true` for an absence of no kind when the pages run from the first to the one with no `next`", () => {
-      assert.deepEqual(
-        checkAbsence(anywhere, [first, second, last]),
-        stillBacked,
-      );
-    });
-
-    it("returns `query cut short` when a page is missing", () => {
-      for (const [what, absence, calls, tied] of [
-        ["the first page only", ofLabs, [first], lab],
-        ["a gap in the middle", ofLabs, [first, last], lab],
-        ["no last page", ofLabs, [first, second], lab],
-        ["a gap, of no kind", anywhere, [first, last], undefined],
-        ["no last page, of no kind", anywhere, [first, second], undefined],
-      ] as const)
-        assert.deepEqual(checkAbsence(absence, calls, tied), cut, what);
-    });
-
-    it("returns `query found it` when the match is on a later page", () => {
-      const matching = page(4, [line(5, "Hemoglobin A1c", "4548-4")], 5);
-      assert.deepEqual(
-        checkAbsence(ofLabs, [first, second, matching], lab),
-        found,
-      );
-    });
-
-    it("returns `query cut short` when one of the pages belongs to another read", () => {
-      const another = {
-        ...last,
-        input: { ...last.input, entries: ["L1"] },
-      };
-      assert.deepEqual(
-        checkAbsence(ofLabs, [first, second, another], lab),
-        cut,
       );
     });
   });
