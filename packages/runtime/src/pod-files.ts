@@ -26,7 +26,6 @@ export function manifest(
   title: string | undefined,
   at: string,
   snapshot?: string,
-  inputsHash?: string,
 ): Triple[] {
   const manifest = iri(`${file}#manifest`);
   const activity = blank("activity");
@@ -45,15 +44,6 @@ export function manifest(
     ...(snapshot === undefined
       ? []
       : [[activity, iri(`${PROV}used`), iri(snapshot)] as Triple]),
-    ...(inputsHash === undefined
-      ? []
-      : [
-          [
-            activity,
-            iri(`${CASCADE}buildInputsHash`),
-            literal(inputsHash),
-          ] as Triple,
-        ]),
     [agent, iri(TYPE), iri(`${PROV}SoftwareAgent`)],
     [agent, iri(`${RDFS}label`), literal(RUNTIME)],
   ];

@@ -12,6 +12,8 @@ export interface Selects {
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
 const OA = "http://www.w3.org/ns/oa#";
+/** What the store names an entry with, the start of every entry's IRI; no judgment, note or retraction is of one. */
+const ENTRY = "urn:cascade:entry:";
 const DCT_REPLACES = "http://purl.org/dc/terms/replaces";
 /** The verdicts that say something of their members' versions, which name the document each member was shown from. */
 const SEEN = new Set(
@@ -256,7 +258,7 @@ async function basisRefused(
 /**
  * A person's judgment or retraction as the pod keeps it (N16), the one copy every way a judgment is filed shares: the
  * reason it is refused, for a name the pod gives something else, for replacing or retracting a matcher's judgment or,
- * for a member that is an entry of a view, an IRI under `views`, which no judgment is of, for a member that is a
+ * for a member that is an entry (an IRI the store names entries with, which no judgment is of), for a member that is a
  * finding, whatever the verdict, and for an Acknowledged, one that names no one kind of warning or a member that is a
  * version, a revision, a judgment or a matcher judgment assertion, or, of a kind that is about a pair, other than two
  * records; any other verdict that names a kind of warning; else its triples with the document each member was shown
@@ -269,7 +271,6 @@ async function basisRefused(
 export async function judgmentFiled(
   held: Pick<CorePod, "shownFrom">,
   triples: readonly Triple[],
-  views: string,
   stated: Selects,
   shapes: () => Promise<Pick<Shapes, "resultsOf">>,
   kinds: () => Promise<ReadonlySet<string>>,
@@ -309,10 +310,10 @@ export async function judgmentFiled(
         ? [o.value]
         : [],
     )
-    .find((target) => target.startsWith(views));
+    .find((target) => target.startsWith(ENTRY));
   if (aimed !== undefined)
     return {
-      refused: `${aimed} is a view entry: a note or a retraction is of what was stated, never of entries`,
+      refused: `${aimed} is an entry: a note or a retraction is of what was stated, never of entries`,
     };
   const judgment = judged;
   if (judgment === undefined) return { triples: [...triples], changed: false };
@@ -337,10 +338,10 @@ export async function judgmentFiled(
     return {
       refused: `${written(unnamed[2])} is no IRI: a judgment's members are named by their IRIs`,
     };
-  const entry = members.find((member) => member.startsWith(views));
+  const entry = members.find((member) => member.startsWith(ENTRY));
   if (entry !== undefined)
     return {
-      refused: `${entry} is a view entry: a judgment is of records, never entries`,
+      refused: `${entry} is an entry: a judgment is of records, never entries`,
     };
   const acknowledged = verdicts.includes(`${CASCADE}Acknowledged`);
   const named = await memberRefused(stated, members, acknowledged);

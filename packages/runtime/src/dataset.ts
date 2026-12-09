@@ -14,8 +14,6 @@ export const STEPS_GRAPH = "urn:cascade:steps";
 export const STEP = "urn:cascade:step:";
 const GENERATED = "http://www.w3.org/ns/prov#generated";
 const USED = "http://www.w3.org/ns/prov#used";
-const BUILD_INPUTS_HASH =
-  "https://ns.cascadeprotocol.org/cascade#buildInputsHash";
 const STORAGE = "http://www.w3.org/ns/pim/space#storage";
 const DCT = "http://purl.org/dc/terms/";
 /** The files `podFiles` reads at once: a pod of many revisions read all at once runs out of file descriptors. */
@@ -139,8 +137,6 @@ export interface PodStated {
   readonly title?: string;
   readonly at?: string;
   readonly snapshot?: string;
-  /** The hash of what the manifest's build read (C8). */
-  readonly inputsHash?: string;
 }
 
 export async function podStated(
@@ -155,13 +151,11 @@ export async function podStated(
   const title = valueOf(manifest, `${DCT}title`)?.value;
   const at = valueOf(manifest, `${DCT}created`)?.value;
   const snapshot = valueOf(manifest, USED)?.value;
-  const inputsHash = valueOf(manifest, BUILD_INPUTS_HASH)?.value;
   return {
     address: storage.value,
     ...(title === undefined ? {} : { title }),
     ...(at === undefined ? {} : { at }),
     ...(snapshot === undefined ? {} : { snapshot }),
-    ...(inputsHash === undefined ? {} : { inputsHash }),
   };
 }
 

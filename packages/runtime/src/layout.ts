@@ -58,9 +58,6 @@ export class Layout {
   /** The layout's Turtle, whose relative IRIs resolve against a pod's address when read with it as the base. */
   readonly turtle: string;
   readonly placements: readonly Placement[];
-  readonly viewsFolder: string;
-  /** The placement of the views' folder. */
-  readonly viewsPlacement: Placement;
   /** The folder of syncs' act files (cascade:SyncFromAnotherWriter), outside the set; undefined when the layout gives none. */
   readonly syncsFolder: string | undefined;
   /** The folders of act files, the syncs' among them; a retraction (prov:invalidated) is an activity and no act. */
@@ -73,12 +70,6 @@ export class Layout {
   private constructor(turtle: string, placements: readonly Placement[]) {
     this.turtle = turtle;
     this.placements = placements;
-    const views = placements.filter(({ kind }) => kind === `${CASCADE}View`);
-    const [placement] = views;
-    if (views.length !== 1 || placement?.folder === undefined)
-      throw new Error(`${LAYOUT_FILE} gives no one folder for the views`);
-    this.viewsPlacement = placement;
-    this.viewsFolder = placement.folder;
     this.syncsFolder = placements.find(
       ({ kind, folder }) => kind === SYNC && folder !== undefined,
     )?.folder;
@@ -196,20 +187,13 @@ export class Layout {
     return new Layout(turtle, placements);
   }
 
-  #inViews(placement: Placement): boolean {
-    return (placement.file ?? placement.folder ?? "").startsWith(
-      this.viewsFolder,
-    );
-  }
-
   /**
    * Whether the file at the path is in a snapshot's set (cascade:Snapshot): named as N9 names a file in a folder the
-   * layout gives, the views' folder aside. A file the layout gives by itself changes in place, and is outside it, and
+   * layout gives. A file the layout gives by itself changes in place, and is outside it, and
    * so is any other file in those folders, such as a `.DS_Store`, `.acl` or `.meta`. The syncs' folder is outside it.
    */
   inSnapshotSet(path: string): boolean {
-    if (path.startsWith(this.viewsFolder) || this.inRequirements(path))
-      return false;
+    if (this.inRequirements(path)) return false;
     if (this.syncsFolder !== undefined && path.startsWith(this.syncsFolder))
       return false;
     return this.#namedInAFolder(path);
@@ -272,12 +256,12 @@ export class Layout {
   }
 
   /**
-   * Where a thing of the class is filed outside the views: by the placement for a property it states, prov:invalidated
+   * Where a thing of the class is filed: by the placement for a property it states, prov:invalidated
    * over prov:used, else by the one for its class alone; undefined when the layout files it nowhere.
    */
   find(kind: string, stating: readonly string[] = []): Placement | undefined {
     const matching = this.placements.filter(
-      (placement) => placement.kind === kind && !this.#inViews(placement),
+      (placement) => placement.kind === kind,
     );
     const stated = matching.filter(
       ({ forSubjectsOf }) =>

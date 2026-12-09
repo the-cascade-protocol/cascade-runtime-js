@@ -844,7 +844,6 @@ class OpenPod implements Pod {
           core: this.#core,
           newStore: this.#parts.newStore,
           address: this.address,
-          views: this.#viewsAddress(),
           time: clock,
         },
         turtle,
@@ -1194,17 +1193,12 @@ class OpenPod implements Pod {
     return this.#storeCall("review")() as readonly StoreReviewItem[];
   }
 
-  #viewsAddress(): string {
-    return `${this.address}${this.#parts.layout.viewsFolder}`;
-  }
-
   #judge(turtle: string, recorder?: string): Promise<Done> {
     return judged(
       {
         core: this.#core,
         newStore: this.#parts.newStore,
         address: this.address,
-        views: this.#viewsAddress(),
         time: clock,
       },
       turtle,
