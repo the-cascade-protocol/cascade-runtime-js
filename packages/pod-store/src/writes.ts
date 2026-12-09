@@ -10,6 +10,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
 import { Entries } from "./entries.js";
+import { Medications } from "./medications.js";
 import type { PodStore } from "./index.js";
 import { long, short } from "./terms.js";
 
@@ -74,6 +75,7 @@ export class PodWrites {
   readonly #isNote;
   readonly #current;
   readonly #entries;
+  readonly #medications;
   #blank = 0;
 
   constructor(
@@ -84,6 +86,7 @@ export class PodWrites {
     const { db } = store;
     this.#current = new CurrentRevisions(db);
     this.#entries = new Entries(db);
+    this.#medications = new Medications(db);
     this.#known = db.prepare(
       `WITH asked(i) AS (SELECT ?) SELECT 1 FROM is_a WHERE subject = (SELECT i FROM asked) UNION ALL SELECT 1 FROM record WHERE iri = (SELECT i FROM asked)
        UNION ALL SELECT 1 FROM revision WHERE iri = (SELECT i FROM asked) UNION ALL SELECT 1 FROM version WHERE iri = (SELECT i FROM asked)
@@ -286,6 +289,7 @@ export class PodWrites {
     const records = [...touched].map(short);
     this.#current.workOut(records);
     this.#entries.workOut(records);
+    this.#medications.workOut(records);
     return {
       iri,
       path,

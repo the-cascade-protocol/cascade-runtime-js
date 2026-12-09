@@ -14,6 +14,7 @@ export * from "./layout.js";
 export * from "./reads.js";
 export * from "./terms.js";
 export * from "./matcher.js";
+export * from "./medications.js";
 export * from "./writes.js";
 
 const TYPE = "rdf:type";
