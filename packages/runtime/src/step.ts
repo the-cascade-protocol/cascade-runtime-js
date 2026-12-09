@@ -6,7 +6,7 @@ import type { StepWrites } from "./pod.js";
 import { Refusal } from "./refusal.js";
 import type { MatcherRule } from "./matcher.js";
 import type { Triple } from "./rdf.js";
-import type { Dataset, Rows, StoreFactory, Union } from "./store.js";
+import type { Dataset, Rows, StoreFactory } from "./store.js";
 
 export { Refusal };
 
@@ -40,16 +40,6 @@ export interface StepContext {
   readonly vocabulary: Files;
   /** The writer's last snapshot, which its next act's snapshot names as its first parent; none for a new writer. */
   readonly lastSnapshot?: string;
-  /**
-   * The pod as the matcher reads it before the step, built once for the pod as it stands. The step may add to it and
-   * drop from it, through the union, until it releases it; the pod releases it when the step ends.
-   */
-  matcherView(): Promise<Union>;
-  /**
-   * Takes the matcher's view out of what the pod keeps, so whatever reads the pod next builds a view of its own, and
-   * undoes what the step changed in it where the view is the dataset the pod keeps.
-   */
-  releaseMatcherView(): Promise<void>;
   /**
    * The dataset the pod keeps as it stands before the step, when it keeps one: every file of it a graph named by the
    * pod's address plus its path, beside the derived state; the files the build writes and the layout may be out of it,
@@ -116,6 +106,11 @@ export interface HeldState {
    * sync that brought a revision of a record the matcher takes, one of the subject's or a server's (M1).
    */
   notTaken(): readonly string[];
+  /**
+   * The version the pod names of each series a matcher Same that an assertion still keeps used another version of (M7,
+   * M10): where the tables do not hold it, the Same counts on what a device that holds it finds.
+   */
+  namedOverUsed(): readonly string[];
   /**
    * Of each member that is a record with a current version, or a revision, the documents its current revision, or it,
    * was derived from: none for one entered by hand. A member that is neither is not in the map.

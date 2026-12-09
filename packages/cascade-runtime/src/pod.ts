@@ -22,8 +22,6 @@ import {
   exportedNames,
   ExportedFiles,
   type ListColumn,
-  type VocabularyBuild,
-  vocabularyBuild,
   MemoryFiles,
   podRevision,
   type PodKey,
@@ -45,7 +43,10 @@ import type {
   ReviewItem as StoreReviewItem,
   Subject as StoreSubject,
 } from "@cascade-runtime/pod-store";
+import { storeRows } from "./pod-tools.js";
+import { textRow } from "./row-text.js";
 import type { StoreReads } from "./store-tools.js";
+import { agreementOf, variantsAsked } from "./table-checks.js";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import {
   answerKey,
@@ -508,7 +509,9 @@ function askable(vocabulary: Files) {
 
 /** What the verdicts are kept under, among a pod's answers: not a question of the vocabulary's, a query beside them. */
 export const AGREEMENT = "tables/agreement";
-const AGREEMENT_QUERY = `${QUERIES}${AGREEMENT}.rq`;
+/** What the verdicts are worked out by, which the key they are kept under names: a new way is a new key. */
+const AGREEMENT_TEXT =
+  "each report's ACMG value against the one row the tables' current version gives its variant";
 
 /** The medicines in a class are asked of the tables the app holds, beside the verdicts: a query beside the questions. */
 const CLASSES_QUERY = `${QUERIES}tables/medication-classes-through-precise-ingredients.rq`;
@@ -517,7 +520,6 @@ const RXNORM_CODE = "https://ns.cascadeprotocol.org/cascade#rxNormCode";
 /** A person's results in a panel are asked of the tables the app holds the same way. */
 const PANEL_RESULTS_QUERY = `${QUERIES}tables/panel-results.rq`;
 
-const agreements = new WeakMap<Files, Promise<string>>();
 const tableQueries = new WeakMap<Files, Map<string, Promise<string>>>();
 
 /** The text of a query of the vocabulary's `tables/` folder, read once. */
@@ -529,33 +531,6 @@ function tableQueryText(vocabulary: Files, path: string): Promise<string> {
     found = readText(vocabulary, path);
     read.set(path, found);
     found.catch(() => read.delete(path));
-  }
-  return found;
-}
-
-const builds = new WeakMap<Files, Promise<VocabularyBuild>>();
-
-/** The vocabulary's build, which the agreement query's views are made with, made once. */
-function vocabularyBuildOf(
-  vocabulary: Files,
-  layout: Layout,
-): Promise<VocabularyBuild> {
-  let found = builds.get(vocabulary);
-  if (found === undefined) {
-    found = vocabularyBuild(vocabulary, layout);
-    builds.set(vocabulary, found);
-    found.catch(() => builds.delete(vocabulary));
-  }
-  return found;
-}
-
-/** The text of the vocabulary's agreement query, read once. */
-function agreementText(vocabulary: Files): Promise<string> {
-  let found = agreements.get(vocabulary);
-  if (found === undefined) {
-    found = readText(vocabulary, AGREEMENT_QUERY);
-    agreements.set(vocabulary, found);
-    found.catch(() => agreements.delete(vocabulary));
   }
   return found;
 }
@@ -625,7 +600,7 @@ export async function keptPod(
         await keyOf(offered.layout, {
           runtime: answers.runtime,
           question: AGREEMENT,
-          text: await agreementText(vocabulary),
+          text: AGREEMENT_TEXT,
           lens: reading.lens,
           revision: await revision,
           tables: await tables,
@@ -1261,10 +1236,7 @@ class OpenPod implements Pod {
 
   async #agreement(): Promise<TextRow[]> {
     const { vocabulary, lens } = this.#parts;
-    const [offered, text] = await Promise.all([
-      askable(vocabulary),
-      agreementText(vocabulary),
-    ]);
+    const [offered, text] = [await askable(vocabulary), AGREEMENT_TEXT];
     const answers = this.#answers;
     let key: string | undefined;
     if (answers !== undefined) {
@@ -1279,23 +1251,39 @@ class OpenPod implements Pod {
       const kept = await answers.rows(lens, AGREEMENT, key);
       if (kept !== undefined) return kept as TextRow[];
     }
-    // The query reads the entries of the views, which the store does not yet answer it from: they are built here.
-    const build = await vocabularyBuildOf(vocabulary, this.#parts.layout);
-    const { rows } = await this.#core.selectWithRows(
-      text,
-      `${CASCADE}VariantClassifications`,
-      async (union, samesStillJoined) => {
-        await build.derivations.derive(union, lens, samesStillJoined);
-        await build.files(union, {
-          address: this.address,
-          at: new Date().toISOString(),
-          title: undefined,
+    // Each report with an ACMG value, against the one row its variant finds over the current version of every series
+    // (`tables/agreement.rq`): a variant that finds none, or two or more distinct rows, gets no verdict; one row gets a
+    // verdict from each version that holds it.
+    const { variants, reports } = storeRows(this);
+    const asked = variantsAsked(variants());
+    const found = new Map<
+      string,
+      Awaited<ReturnType<Tables["variantRowsFound"]>>
+    >();
+    for (const [variant, each] of asked)
+      found.set(variant, await this.#parts.tables.variantRowsFound(each));
+    const verdicts: TextRow[] = [];
+    for (const { report, variant, classification } of reports().map(textRow)) {
+      if (classification === undefined) continue;
+      const versions = found.get(variant!) ?? [];
+      const subjects = new Set(
+        versions.flatMap(({ rows }) => rows.map(({ variation }) => variation)),
+      );
+      if (subjects.size !== 1) continue;
+      for (const { version, rows } of versions) {
+        const [row] = rows;
+        if (row === undefined) continue;
+        verdicts.push({
+          report: report!,
+          row: row.variation,
+          origin: version,
+          verdict: agreementOf(
+            classification,
+            row.classification.map(({ iri }) => iri),
+          ),
         });
-      },
-    );
-    const verdicts = rows.map((row) =>
-      Object.fromEntries([...row].map(([name, term]) => [name, term.value])),
-    );
+      }
+    }
     if (answers !== undefined && key !== undefined)
       await answers.keep(lens, AGREEMENT, key, verdicts);
     return verdicts;

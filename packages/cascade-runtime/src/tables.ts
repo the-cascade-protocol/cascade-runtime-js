@@ -42,7 +42,11 @@ import type {
   VariantAsked,
   WhatClinVarSays,
 } from "./tables/types.js";
-import { conceptLabels, variantClassification } from "./tables/variants.js";
+import {
+  conceptLabels,
+  variantClassification,
+  variantRowsFound,
+} from "./tables/variants.js";
 import { VersionIndexes } from "./tables/version-indexes.js";
 
 export { HELD, PAGE_SIZE } from "./tables/constants.js";
@@ -442,6 +446,11 @@ export class Tables {
    */
   variantClassification(variant: VariantAsked): Promise<WhatClinVarSays> {
     return variantClassification(this.#context, variant);
+  }
+
+  /** The rows the variant finds in the current version of every variant classifications series (`tables/agreement.rq`). */
+  variantRowsFound(variant: VariantAsked): ReturnType<typeof variantRowsFound> {
+    return variantRowsFound(this.#context, variant);
   }
 
   /** Each concept's `skos:prefLabel`, else `rdfs:label`, in the vocabulary's records ontology; a concept with neither is left out. */

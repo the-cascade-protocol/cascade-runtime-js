@@ -54,6 +54,7 @@ export class StoreHeld implements HeldState {
   readonly #synced: Statement;
   readonly #informed: Statement;
   readonly #notTaken: Statement;
+  readonly #namedOverUsed: Statement;
   readonly #store: PodStore;
   /** The rule list version and tables the store's lens check was last worked out under. */
   #lensBasis: string | undefined;
@@ -153,6 +154,17 @@ export class StoreHeld implements HeldState {
          LEFT JOIN revision_document document ON document.revision = revision.iri`,
     );
     db.exec(TABLES);
+    // A matcher Same an assertion no act invalidated keeps, and a version of a series it used that is not the one named.
+    this.#namedOverUsed = db.prepare(
+      `SELECT DISTINCT named.version FROM judgment same
+       JOIN judgment_derived_from used ON used.judgment = same.iri
+       JOIN version ON version.iri = used.source
+       JOIN pod_named_version named ON named.series = version.record AND named.version <> version.iri
+       WHERE same.attributed_to = 'cascade:CascadeMatcher' AND same.verdict = 'cascade:Same'
+         AND EXISTS (SELECT 1 FROM matcher_assertion asserted WHERE asserted.judgment = same.iri
+                     AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = asserted.iri))
+       ORDER BY named.version`,
+    );
     // Of a reference series, which a record is not.
     this.#named = db.prepare(
       `SELECT named.series, named.version FROM pod_named_version named
@@ -355,6 +367,10 @@ export class StoreHeld implements HeldState {
       if (error !== LEFT_AS_IT_WAS) throw error;
     }
     return found;
+  }
+
+  namedOverUsed(): readonly string[] {
+    return this.#namedOverUsed.all().map((row) => long(String(row["version"])));
   }
 
   currentOf(records: readonly string[]): ReadonlyMap<string, string> {
