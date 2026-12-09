@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CurrentRevisions } from "../src/index.js";
-import { currentRevisions, fixtureStore, loadTurtle } from "./derived.js";
+import { newPodStore } from "../src/node.js";
+import {
+  currentRevisions,
+  fixtureStore,
+  loadTurtle,
+  workOutAll,
+} from "./derived.js";
 
 // Each fact of the vocabulary's runtime/currency.feature on the fixture made for it; the rows are those its manifest
 // expects.
@@ -111,4 +117,20 @@ test("a Before filed later is worked out for its record alone, and a retraction 
   );
   current.workOut(["urn:x:record"]);
   assert.deepEqual(currentRevisions(store), ["record b"]);
+});
+
+test("a revision carrying no observation time is kept, ranked below every one that carries one, so a record whose revisions carry none still has a current one (C2)", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "records.ttl",
+    `:unclocked a cascade:Record . :unclockedB cascade:revisionOf :unclocked . :unclockedA cascade:revisionOf :unclocked .
+     :mixed a cascade:Record . :mixedUnclocked cascade:revisionOf :mixed .
+     :mixedClocked cascade:revisionOf :mixed ; cascade:observedAsOf "2026-01-02T10:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  assert.deepEqual(currentRevisions(store), [
+    "mixed mixedClocked",
+    "unclocked unclockedA",
+  ]);
 });

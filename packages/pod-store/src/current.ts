@@ -159,9 +159,8 @@ export class CurrentRevisions {
     const candidates = kept.filter(
       ({ changed }) => changed === null || changed === latest,
     );
-    const ordered = this.#notLaterInAncestry(candidates).filter(
-      ({ observed }) => observed !== null,
-    );
+    // A revision carrying no observation time is kept, ranked below every one that carries one.
+    const ordered = this.#notLaterInAncestry(candidates);
     const discounted = this.#strings(this.#discounted, record, "revision");
     const seen = ({ iri, observed }: Revision): string =>
       discounted.has(iri) ? NONE : (observed ?? NONE);
