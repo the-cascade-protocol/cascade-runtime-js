@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { type MatcherRule, readText } from "@cascade-runtime/runtime";
 import { newPodStore } from "../src/node.js";
 import { PodMatcher } from "../src/matcher.js";
-import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
+import { loadTurtle, workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
+import { fixtureStore } from "./table-rows.js";
 
 // Each comparison on the fixture the vocabulary made for its query: the records its manifest binds, and the rows its
 // result file expects. A comparison with no fixture is checked on records written here from its rule.
@@ -73,7 +74,7 @@ async function expected(
     .trim()
     .split("\n")
     .slice(1)
-    .map((line) => line.replaceAll(/[<>]/g, "").replace("\t", " "));
+    .map((line) => line.replaceAll(/[<>]/g, "").replaceAll("\t", " "));
   return { bound, rows: rows.sort() };
 }
 
@@ -202,6 +203,54 @@ test("servers reporting one self-asserted base URL and authorization endpoint to
     "matcher-same-self-asserted-base-url-and-authorization-endpoint-on-one-host",
     "same-self-asserted-base-url-and-authorization-endpoint-on-one-host.rq",
   ));
+
+test("allergies whose codes share an active ingredient in a version of the product ingredients table match (R3)", () =>
+  check(
+    "matcher-same-active-ingredient-key-joined-first",
+    "same-active-ingredient-key-joined-first.rq",
+  ));
+
+test("immunizations whose codes are in one vaccine group, on one day or exact time, match (R4)", () =>
+  check(
+    "matcher-same-vaccine-group-and-day-or-exact-time",
+    "same-vaccine-group-and-day-or-exact-time-key-joined-first.rq",
+  ));
+
+test("conditions whose ICD-10-CM codes a 1:1 conversion row joins match, a split or a merge joining none (R7)", () =>
+  check(
+    "matcher-same-one-to-one-conversion-key-joined-first",
+    "same-one-to-one-conversion-key-joined-first.rq",
+  ));
+
+test("a brand and its generic, or two brands of one, on overlapping exposure and sharing no code, match (R10, M15)", () =>
+  check(
+    "matcher-same-brand-generic",
+    "same-brand-generic-and-overlapping-exposure-periods.rq",
+    "same-brand-generic.tsv",
+  ));
+
+test("medications sharing the one product code a current drug products version lists match on overlapping exposure (R11, M16)", () =>
+  check(
+    "matcher-same-product-code",
+    "same-product-code-in-current-tables-and-overlapping-exposure-periods.rq",
+    "same-product-code-in-current-tables.tsv",
+  ));
+
+test("variants finding one row of a variant classifications version match, by ID or else by their one expression (R13, M17)", () =>
+  check(
+    "matcher-same-variation-through-current-tables-key-joined-first",
+    "same-variation-through-current-tables-key-joined-first.rq",
+  ));
+
+for (const result of [
+  "same-product-code-in-current-tables-and-overlapping-exposure-periods.tsv",
+  "same-brand-generic-and-overlapping-exposure-periods.tsv",
+])
+  test(`the medication tables' rules on one pod of courses and brands (${result})`, () =>
+    check(
+      "matcher-same-drug-and-overlapping-exposure-periods",
+      result.replace(".tsv", ".rq"),
+    ));
 
 const SAME_CODE = `
 :a1 a cascade:AllergyOrIntolerance . :a1v prov:specializationOf :a1 ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .
@@ -333,4 +382,23 @@ test("a run again over records its own judgments joined reaches the same stars a
   const records = ["urn:x:s1", "urn:x:s2", "urn:x:s3", "urn:x:s4"];
   assert.notDeepEqual(await matcher.run(records), []);
   assert.deepEqual(await matcher.run(records), []);
+});
+
+test("a judgment of a rule that reads a table uses the table's version whose rows joined it (M5, M13)", async () => {
+  const store = await fixtureStore(
+    "matcher-same-active-ingredient-key-joined-first",
+  );
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule("same-active-ingredient-key-joined-first.rq")],
+  });
+  await matcher.run(["urn:x:ingredient"]);
+  const used = store.db
+    .prepare(
+      `SELECT used.source FROM judgment JOIN judgment_derived_from used ON used.judgment = judgment.iri
+       WHERE judgment.attributed_to = 'cascade:CascadeMatcher' ORDER BY used.source`,
+    )
+    .all()
+    .map((row) => Object.values(row).map(String).join(""));
+  assert.ok(used.includes("urn:x:ingredients-1"), used.join(", "));
 });
