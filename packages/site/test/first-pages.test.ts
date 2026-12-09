@@ -13,7 +13,7 @@ import {
   START_PAGE,
   STARTER_TRY,
   TRY_PAGE,
-  viewTitles,
+  kindTitles,
 } from "../src/front-page.js";
 import { escape, PLAIN } from "../src/html.js";
 import { examplesSection } from "../src/hub/examples.js";
@@ -81,7 +81,7 @@ async function pagesOf(vocabulary: LocalVocabulary) {
   };
   const sections = [startSection, trySection, examplesSection];
   const front = (rows: Parameters<typeof hubFiles>[1]) =>
-    hubFiles(viewTitles(vocabulary.layout), rows, PLAIN);
+    hubFiles(kindTitles(vocabulary.layout), rows, PLAIN);
   return {
     examples,
     vocabularyAt,
@@ -254,15 +254,15 @@ describe("A newcomer's first pages · startSection, examplesSection, trySection"
 });
 
 describe("The front page · hubFiles()", () => {
-  describe("given the titles of a pod's views", () => {
+  describe("given the titles of the kinds of record a pod holds", () => {
     let front: ReturnType<typeof readPage>;
 
     before(() => {
       front = readPage(textOf(built.tree, FRONT_PAGE));
     });
 
-    it("names each kind of record a pod holds, in the views' order", () => {
-      const titles = vocabulary.layout.views.map(({ title }) => title ?? "");
+    it("names each kind of record a pod holds, in the layout's order", () => {
+      const titles = kindTitles(vocabulary.layout);
       assert.ok(titles.length > 0);
       assert.ok(front.said.includes(titles.join(" ")));
     });

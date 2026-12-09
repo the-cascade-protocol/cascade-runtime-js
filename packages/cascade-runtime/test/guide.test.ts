@@ -320,11 +320,6 @@ async function showPerson(shown) {
       it("leaves a pod that conforms to the vocabulary's shapes", async () => {
         const pod = examplesPod();
         const at = join(folder!, "pods", "mine");
-        const labelled = new Set(
-          vocabulary.layout.built
-            .filter(({ kind }) => kind === undefined)
-            .flatMap(({ file }) => file ?? []),
-        );
         const store = new OxigraphStore();
         const triples: Triple[] = [];
         for (const entry of await readdir(at, {
@@ -336,7 +331,6 @@ async function showPerson(shown) {
             .slice(at.length + 1)
             .split(/[\\/]/)
             .join("/");
-          if (labelled.has(path)) continue;
           triples.push(
             ...(await store.parse(
               await readFile(join(at, ...path.split("/"))),
@@ -354,7 +348,7 @@ async function showPerson(shown) {
     });
 
     describe("given the guide's lists", () => {
-      it("lists under The model's tools exactly the store's tools, and under What a pod holds exactly the vocabulary's views", () => {
+      it("lists under The model's tools exactly the store's tools, and under What a pod holds exactly the vocabulary's kinds of record", () => {
         const { sections } = guide;
         assert.deepEqual(
           sorted(itemsUnder(sections, "The model's tools")),
@@ -362,7 +356,7 @@ async function showPerson(shown) {
         );
         assert.deepEqual(
           sorted(itemsUnder(sections, "What a pod holds")),
-          sorted(vocabulary.layout.views.flatMap(({ title }) => title ?? [])),
+          sorted(vocabulary.layout.kinds.flatMap(({ title }) => title ?? [])),
         );
       });
 

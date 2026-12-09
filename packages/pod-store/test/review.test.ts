@@ -170,7 +170,5 @@ for (const [name, fixture, kind, expected] of [
   ],
 ] as const)
   test(name, async () => {
-    assert.deepEqual(await listed(fixture, [kind], entryTold), [
-      ...expected,
-    ]);
+    assert.deepEqual(await listed(fixture, [kind], entryTold), [...expected]);
   });

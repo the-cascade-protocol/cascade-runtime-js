@@ -1274,20 +1274,27 @@ class OpenPod implements Pod {
     const text = await tableQueryText(vocabulary, CLASSES_QUERY);
     const entries: Triple[] = [];
     const codes = new Set<string>();
-    for (const { entry, lifecycle, medication, code } of history) {
+    // Each entry as the derived state holds it: its lead, its lifecycle, and the lead's current version's name and code.
+    for (const { entry, lead, lifecycle, medication, code } of history) {
       if (code === undefined || medication === undefined) continue;
-      const subject = iri(entry);
+      const version = iri(`${lead}#current`);
       entries.push(
+        [iri(entry), iri(`${CASCADE}leadMember`), iri(lead)],
         [
-          subject,
+          iri(lead),
           iri(`${RDF}type`),
           iri(`${CASCADE}PrescribedOrReportedMedication`),
         ],
-        [subject, iri(`${CASCADE}drugName`), literal(medication)],
-        [subject, iri(RXNORM_CODE), iri(code)],
+        [iri(lead), iri(`${PAV}hasCurrentVersion`), version],
+        [version, iri(`${CASCADE}drugName`), literal(medication)],
+        [version, iri(RXNORM_CODE), iri(code)],
       );
       if (lifecycle !== undefined)
-        entries.push([subject, iri(`${CASCADE}lifecycle`), iri(lifecycle)]);
+        entries.push([
+          iri(entry),
+          iri(`${CASCADE}statusLifecycle`),
+          iri(lifecycle),
+        ]);
       codes.add(code);
     }
     if (codes.size === 0) return [];
@@ -1320,9 +1327,11 @@ class OpenPod implements Pod {
     for (const lab of labs) {
       const code = lab["code"];
       if (code === undefined) continue;
+      const version = iri(`${lab.lead}#current`);
       entries.push(
-        [iri(lab.entry), iri(`${CASCADE}testCode`), iri(code)],
         [iri(lab.entry), iri(`${CASCADE}leadMember`), iri(lab.lead)],
+        [iri(lab.lead), iri(`${PAV}hasCurrentVersion`), version],
+        [version, iri(`${CASCADE}testCode`), iri(code)],
       );
     }
     if (entries.length === 0) return [];

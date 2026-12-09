@@ -128,7 +128,7 @@ export async function podFiles(
 /** The kind a file's place in the layout gives it; a file of a folder that holds records is `records` until its statements say more. */
 function kindOfPlace(layout: Layout, path: string): StoredKind {
   if (layout.inStoredBytes(path)) return "stored-documents";
-  if (layout.built.some(({ file }) => file === path)) return "views";
+  if (path.startsWith(layout.viewsFolder)) return "views";
   if (layout.placements.some(({ file }) => file === path))
     return "creation-settings";
   const found = layout.placements

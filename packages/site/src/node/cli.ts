@@ -38,7 +38,7 @@ import {
   hubFiles,
   type Ingredient,
   podOf,
-  viewTitles,
+  kindTitles,
 } from "../front-page.js";
 import type { AdapterRead, Conformance, PagesContext } from "../hub/context.js";
 import { type Chrome, markup } from "../html.js";
@@ -548,7 +548,7 @@ async function buildPages(args: string[]): Promise<number> {
   const { tree } = await buildTree({
     sections: SECTIONS,
     ctx: pagesContext(vocabulary, reportFileOf(values.report), chrome),
-    front: (rows) => hubFiles(viewTitles(vocabulary.layout), rows, chrome),
+    front: (rows) => hubFiles(kindTitles(vocabulary.layout), rows, chrome),
     finishers: FINISHERS,
     skip: ({ needsKits }) => values["no-kits"] === true && needsKits === true,
   });

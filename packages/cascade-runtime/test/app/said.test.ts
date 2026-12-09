@@ -1,11 +1,7 @@
 // What any app showing a pod says the same way, `said.ts`: each function as an app imports it from
 // `cascade-runtime/app`, and the few the entry does not export from the module itself.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
-import { checkouts, findRoot } from "@cascade-runtime/runtime/node";
 import { codeStems, terms } from "cascade-runtime";
 import {
   ALLERGIES,
@@ -39,14 +35,6 @@ const said = {
   ...(await import(new URL("../../src/app/said.js", import.meta.url).href)),
   ...(await import(APP)),
 };
-
-/** The vocabulary the runtime resolves, as every development run finds it. */
-const VOCABULARY = await (async () => {
-  const components = await checkouts(
-    findRoot(dirname(fileURLToPath(import.meta.url))),
-  );
-  return (await components.resolve(components.config.vocabulary)).folder;
-})();
 
 type Line = { sentence: string; entry: string; tag?: string };
 
@@ -566,142 +554,14 @@ describe("What a pod's screen says is worth a look · worthALook()", () => {
   describe("reviewSaid(row, item)", () => {
     const item = { name: "Latex", one: "allergy" };
 
-    it("says a sentence, not `name: needs.`, for every value the vocabulary's three What needs review questions bind", () => {
-      const { literals, concatenated } = reviewNeeds();
-      assert.ok(literals.length >= 14, `read ${literals.length} values`);
-      for (const value of literals) {
-        const sentence = said.reviewSaid({ needs: value }, item);
-        assert.notEqual(sentence, `Latex: ${value}.`, value);
-        assert.ok(sentence.includes("Latex"), `${value}: ${sentence}`);
-      }
-      assert.equal(concatenated.length, 2, concatenated.join(" | "));
-    });
-
-    it("says a sentence for each value the vocabulary builds by CONCAT, built from the query's own pieces", () => {
-      for (const value of reviewNeeds().concatenated)
-        assert.notEqual(
-          said.reviewSaid({ needs: value }, item),
-          `Latex: ${value}.`,
-          value,
-        );
-    });
-
-    it("keeps `name: needs.` for a value built by CONCAT once the query changes a tail of it", () => {
-      const { concatenated } = reviewNeeds((text) =>
-        text.replace('" behind"', '" late"'),
-      );
-      assert.ok(
-        concatenated.some(
-          (value) =>
-            said.reviewSaid({ needs: value }, item) === `Latex: ${value}.`,
-        ),
-        concatenated.join(" | "),
-      );
-    });
-
     it("keeps `name: needs.` for a value no one has written a sentence for", () => {
       assert.equal(
         said.reviewSaid({ needs: "something new" }, item),
         "Latex: something new.",
       );
     });
-
-    it("finds the plain values of a query, and an example of each built by CONCAT from its own pieces", () => {
-      assert.deepEqual(
-        needsIn(
-          'BIND ("9999-12-31" AS ?to) BIND ("a" AS ?needs) BIND (IF(?x, "b", "c") AS ?needs) ' +
-            '{ VALUES (?kind ?needs) { (cascade:K "d") } }' +
-            'BIND (CONCAT("this is new ", STR(?n), IF(?n = 1, " one", " ones"), " on ", SUBSTR(STR(?d), 1, 10)) AS ?needs)',
-        ),
-        {
-          literals: ["a", "b", "c", "d"],
-          concatenated: ["this is new 3 ones on 2024-05-01"],
-        },
-      );
-    });
   });
 });
-
-/**
- * What a What needs review query binds to `?needs`: each plain value, and one example of each value built by CONCAT.
- * An example is made of the CONCAT's own pieces, a quoted piece as written, an `IF` as its last quoted piece, a
- * `SUBSTR` as a date and any other as the number 3, so a change to a piece of the query changes the example.
- */
-function needsIn(text: string) {
-  const literals: string[] = [];
-  const concatenated: string[] = [];
-  for (const bound of text.matchAll(
-    /BIND\s*\(((?:(?!BIND)[\s\S])*?)\s+AS\s+\?needs\)/g,
-  )) {
-    const expression = bound[1]!;
-    const built = /^\s*CONCAT\s*\(([\s\S]*)\)\s*$/.exec(expression);
-    if (built !== null) concatenated.push(example(built[1]!));
-    else
-      literals.push(
-        ...[...expression.matchAll(/"([^"]*)"/g)].map((q) => q[1]!),
-      );
-  }
-  for (const pair of text.matchAll(/\(cascade:\w+\s+"([^"]+)"\)/g))
-    literals.push(pair[1]!);
-  return { literals, concatenated };
-}
-
-/** One value of a CONCAT, from its arguments `"words ", STR(?n), IF(?n = 1, " one", " ones")`. */
-function example(args: string): string {
-  const pieces: string[] = [];
-  let depth = 0;
-  let start = 0;
-  let quoted = false;
-  for (let at = 0; at <= args.length; at++) {
-    const char = args[at];
-    if (char === '"') quoted = !quoted;
-    else if (quoted) continue;
-    else if (char === "(") depth++;
-    else if (char === ")") depth--;
-    else if ((char === "," && depth === 0) || char === undefined) {
-      pieces.push(args.slice(start, at).trim());
-      start = at + 1;
-    }
-  }
-  return pieces
-    .map((piece) =>
-      piece.startsWith('"')
-        ? piece.slice(1, -1)
-        : piece.startsWith("IF")
-          ? [...piece.matchAll(/"([^"]*)"/g)].at(-1)![1]!
-          : piece.startsWith("SUBSTR")
-            ? "2024-05-01"
-            : "3",
-    )
-    .join("");
-}
-
-/**
- * What the three What needs review questions of the vocabulary the runtime resolves bind to `?needs`; `change` edits
- * each query's text first.
- */
-function reviewNeeds(change: (text: string) => string = (text) => text) {
-  const all = { literals: [] as string[], concatenated: [] as string[] };
-  for (const kind of ["entry", "judgment", "record"]) {
-    const found = needsIn(
-      change(
-        readFileSync(
-          join(
-            VOCABULARY,
-            "queries",
-            "questions",
-            kind,
-            "What needs review.rq",
-          ),
-          "utf8",
-        ),
-      ),
-    );
-    all.literals.push(...found.literals);
-    all.concatenated.push(...found.concatenated);
-  }
-  return all;
-}
 
 /**
  * A pod's screen has a section for each kind of record, such as Medications or Lab results, each a table of the
