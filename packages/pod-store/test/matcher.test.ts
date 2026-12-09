@@ -600,3 +600,62 @@ test("a recheck asserts a Same alone under a rule list whose row for its rule ca
   );
   assert.deepEqual(await rechecking.recheck(), []);
 });
+
+// M7's lens part: a matcher Same counts only while its rule runs the query it was asserted with, and while each table
+// version it used is current or has a current version that joins its members.
+const countingSames = (store: PodStore) =>
+  store.db
+    .prepare(
+      `SELECT group_concat(member.member, ' ' ORDER BY member.member) AS members
+       FROM counting_judgment judgment JOIN judgment_member member ON member.judgment = judgment.iri
+       WHERE judgment.attributed_to = 'cascade:CascadeMatcher' AND judgment.verdict = 'cascade:Same'
+       GROUP BY judgment.iri ORDER BY members`,
+    )
+    .all()
+    .map((row) => String(row["members"]));
+
+test("a Same whose members the revised table still joins counts on after a recheck (M7)", async () => {
+  const { store, matcher } = await revisedStore([1, 2, 3, 4]);
+  await matcher.recheck();
+  assert.deepEqual(countingSames(store), ["urn:x:m1 urn:x:m2 urn:x:m3"]);
+});
+
+test("a Same the revised table no longer joins counts no longer; the one filed for the two it joins counts (M7)", async () => {
+  const { store, matcher } = await revisedStore([1, 2]);
+  await matcher.recheck();
+  assert.deepEqual(countingSames(store), ["urn:x:m1 urn:x:m2"]);
+});
+
+test("a Same of which fewer than two members match under the revised table counts no longer (M7)", async () => {
+  const { store, matcher } = await revisedStore([1]);
+  await matcher.recheck();
+  assert.deepEqual(countingSames(store), []);
+});
+
+test("worked out without filing, the lens check writes nothing and leaves out a Same the revised table does not join (M7)", async () => {
+  const { store, matcher } = await revisedStore([1, 2]);
+  assert.deepEqual(await matcher.recheck(false), []);
+  assert.deepEqual(countingSames(store), []);
+});
+
+test("a Same whose rule the current rule list lacks counts no longer (M7)", async () => {
+  const { store } = await revisedStore([1, 2, 3]);
+  await new PodMatcher(store, vocabulary.layout, {
+    version: "urn:uuid:5b1d2c3e-4f50-4a61-8b72-93c4d5e6f709",
+    rules: [],
+  }).recheck(false);
+  assert.deepEqual(countingSames(store), []);
+});
+
+test("a Same whose rule now runs another query counts no longer until a recheck asserts it under the rule list (M7, N15)", async () => {
+  const { store } = await revisedStore([1, 2, 3]);
+  const ingredient = await rule("same-active-ingredient-key-joined-first.rq");
+  const later = {
+    version: "urn:uuid:5b1d2c3e-4f50-4a61-8b72-93c4d5e6f70a",
+    rules: [{ ...ingredient, hash: "urn:x:another-hash" }],
+  };
+  await new PodMatcher(store, vocabulary.layout, later).recheck(false);
+  assert.deepEqual(countingSames(store), []);
+  await new PodMatcher(store, vocabulary.layout, later).recheck();
+  assert.deepEqual(countingSames(store), ["urn:x:m1 urn:x:m2 urn:x:m3"]);
+});

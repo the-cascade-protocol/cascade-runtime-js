@@ -109,6 +109,7 @@ export interface HeldState {
     activity: string,
     ruleList: () => Promise<StoreRuleList | undefined>,
     layout: Layout,
+    tables?: StoreTables,
   ): Promise<{
     readonly files: readonly {
       readonly path: string;
@@ -116,6 +117,29 @@ export interface HeldState {
     }[];
     readonly informed: boolean;
   }>;
+  /**
+   * A recheck over the store (M7) under the rule list given, the tables taken in first: its files for the step to
+   * write. None where the store has no rule list to recheck under.
+   */
+  recheck?(
+    ruleList: () => Promise<StoreRuleList | undefined>,
+    layout: Layout,
+    tables: StoreTables,
+  ): Promise<{
+    readonly files: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[];
+  }>;
+}
+
+/**
+ * The pod's reference tables as a store takes them in: their index (`references.ttl`) and the rows of a version it
+ * lists, none where the tables hold none.
+ */
+export interface StoreTables {
+  readonly index: readonly Triple[];
+  rows(version: string): Promise<readonly Triple[] | undefined>;
 }
 
 /** A version of the matcher's rule list and the rules it holds. */

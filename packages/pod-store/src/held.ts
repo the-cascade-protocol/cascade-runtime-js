@@ -4,9 +4,11 @@ import type {
   Layout,
   Statement,
   StoreRuleList,
+  StoreTables,
 } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { PodMatcher } from "./matcher.js";
+import { takeTables } from "./tables.js";
 import { long, short } from "./terms.js";
 
 /** Several rows of a query as cells. */
@@ -46,6 +48,8 @@ export class StoreHeld implements HeldState {
   readonly #made: Statement;
   readonly #informed: Statement;
   readonly #store: PodStore;
+  /** The rule list version and tables the store's lens check was last worked out under. */
+  #lensBasis: string | undefined;
 
   constructor(store: PodStore) {
     this.#store = store;
@@ -149,6 +153,7 @@ export class StoreHeld implements HeldState {
     activity: string,
     ruleList: () => Promise<StoreRuleList | undefined>,
     layout: Layout,
+    tables?: StoreTables,
   ): ReturnType<NonNullable<HeldState["match"]>> {
     const act = short(activity);
     const informed = this.#informed.get(act) !== undefined;
@@ -164,13 +169,49 @@ export class StoreHeld implements HeldState {
       .map((row) => long(String(row["record"])));
     const rules = records.length === 0 ? undefined : await ruleList();
     if (rules === undefined) return { files: [], informed };
-    const written = await new PodMatcher(this.#store, layout, rules).run(
-      records,
+    const matcher = new PodMatcher(
+      this.#store,
+      layout,
+      rules,
+      tables === undefined ? undefined : { index: tables.index },
     );
+    if (tables !== undefined) await this.#takeTables(tables, rules, matcher);
+    const written = await matcher.run(records);
     return {
       files: written.map(({ path, triples }) => ({ path, triples })),
       informed,
     };
+  }
+
+  async recheck(
+    ruleList: () => Promise<StoreRuleList | undefined>,
+    layout: Layout,
+    tables: StoreTables,
+  ): ReturnType<NonNullable<HeldState["recheck"]>> {
+    const rules = await ruleList();
+    if (rules === undefined) return { files: [] };
+    await takeTables(this.#store, tables);
+    const written = await new PodMatcher(this.#store, layout, rules, {
+      index: tables.index,
+    }).recheck();
+    this.#lensBasis = basis(rules, tables);
+    return { files: written.map(({ path, triples }) => ({ path, triples })) };
+  }
+
+  /**
+   * The tables taken in, and the everyday lens's M7 check worked out again when the rule list version or the tables
+   * differ from those it was last worked out under, as for a store just filled from the pod's files.
+   */
+  async #takeTables(
+    tables: StoreTables,
+    rules: StoreRuleList,
+    matcher: PodMatcher,
+  ): Promise<void> {
+    await takeTables(this.#store, tables);
+    const now = basis(rules, tables);
+    if (now === this.#lensBasis) return;
+    await matcher.recheck(false);
+    this.#lensBasis = now;
   }
 
   currentOf(records: readonly string[]): ReadonlyMap<string, string> {
@@ -183,4 +224,12 @@ export class StoreHeld implements HeldState {
         ]),
     );
   }
+}
+
+/** What the lens check depends on besides the pod: the rule list version and the tables' index. */
+function basis(rules: StoreRuleList, tables: StoreTables): string {
+  return `${rules.version} ${tables.index.length} ${tables.index
+    .map(([s, p, o]) => `${s.value} ${p.value} ${o.value}`)
+    .sort()
+    .join(" ; ")}`;
 }

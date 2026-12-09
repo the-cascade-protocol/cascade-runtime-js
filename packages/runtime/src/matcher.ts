@@ -1901,26 +1901,37 @@ export async function runMatcher(
   activity?: string,
 ): Promise<string | undefined> {
   const store = context.held;
+  const ruleList = async () => {
+    const version = references.current(await references.ruleList(), []);
+    if (version === undefined) return undefined;
+    const found = await matcherRules(
+      new Graph(await references.rows(version)),
+      context.vocabulary,
+    );
+    return { version, rules: found.map(({ rule }) => rule) };
+  };
+  // The tables as the store takes them in: a version the tables hold no rows for gives none.
+  const tables = {
+    index: references.index.triples,
+    rows: (version: string) => references.rows(version).catch(() => undefined),
+  };
   if (activity !== undefined && store?.match !== undefined) {
     // The store kept beside the pod answers the run for the records the act made, reading no view of the pod.
     const run = await timedAside("matcher.store", () =>
-      store.match!(
-        activity,
-        async () => {
-          const version = references.current(await references.ruleList(), []);
-          if (version === undefined) return undefined;
-          const found = await matcherRules(
-            new Graph(await references.rows(version)),
-            context.vocabulary,
-          );
-          return { version, rules: found.map(({ rule }) => rule) };
-        },
-        context.layout,
-      ),
+      store.match!(activity, ruleList, context.layout, tables),
     );
     for (const { path, triples } of run.files)
       context.writes.add(path, triples);
     return actOfRun(context, activity, run.informed);
+  }
+  if (activity === undefined && store?.recheck !== undefined) {
+    // A recheck over the store (M7), reading no view of the pod.
+    const run = await timedAside("matcher.store.recheck", () =>
+      store.recheck!(ruleList, context.layout, tables),
+    );
+    for (const { path, triples } of run.files)
+      context.writes.add(path, triples);
+    return actOfRun(context, activity, false);
   }
   const takes =
     activity === undefined

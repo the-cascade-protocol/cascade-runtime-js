@@ -115,6 +115,18 @@ describe("a pod that keeps a store and matches what it imports", () => {
       [{ name: "Aspirin", sources: 2 }],
     );
   });
+
+  it("keeps the aspirin Same through a recheck over the store, whose rule list and tables are unchanged (M7)", async () => {
+    const rechecked = await pod.match();
+    assert.equal(rechecked.refused, undefined, rechecked.refused);
+    const page = pod.store?.entries?.({ kind: "allergy", q: "aspirin" }) as {
+      entries: { sources: number }[];
+    };
+    assert.deepEqual(
+      page.entries.map(({ sources }) => sources),
+      [2],
+    );
+  });
 });
 
 describe("a pod opened without a store", () => {
