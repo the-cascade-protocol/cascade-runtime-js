@@ -1,4 +1,9 @@
-import { type Database, fileStem, type Triple } from "@cascade-runtime/runtime";
+import {
+  type Database,
+  fileStem,
+  type StoreTables,
+  type Triple,
+} from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { kept, short } from "./terms.js";
 
@@ -85,6 +90,47 @@ export async function loadReferences(
     const rows = await rowsOf(stem);
     if (rows !== undefined) loadTableRows(store.db, version, rows);
   }
+}
+
+/**
+ * Takes a pod's tables into the store before a matcher run: their index, when the store does not hold that index
+ * already, and the rows of each version it lists that the store holds none of. A version's rows never change, so a
+ * version is read once; a new index, as when a version arrives, is taken beside the one held.
+ */
+export async function takeTables(
+  store: PodStore,
+  tables: StoreTables,
+): Promise<void> {
+  const { db } = store;
+  db.exec(SCHEMA);
+  const path = `${TABLES_INDEX}#${digest(tables.index)}`;
+  if (db.prepare("SELECT 1 FROM file WHERE path = ?").get(path) === undefined)
+    store.load(path, tables.index);
+  const held = db.prepare(
+    "SELECT 1 FROM reference_row WHERE origin = ? LIMIT 1",
+  );
+  const versions = new Set(
+    tables.index
+      .filter(([, predicate]) => predicate.value === `${PROV}specializationOf`)
+      .map(([version]) => version.value),
+  );
+  for (const version of versions) {
+    if (held.get(short(version)) !== undefined) continue;
+    const rows = await tables.rows(version);
+    if (rows !== undefined) loadTableRows(db, version, rows);
+  }
+}
+
+/** A short name for a set of triples, the same whatever their order. */
+function digest(triples: readonly Triple[]): string {
+  const lines = triples
+    .map(([s, p, o]) => `${s.value} ${p.value} ${o.termType}:${o.value}`)
+    .sort();
+  let hash = 0x811c9dc5;
+  for (const line of lines)
+    for (let at = 0; at < line.length; at++)
+      hash = Math.imul(hash ^ line.charCodeAt(at), 0x01000193) >>> 0;
+  return `${hash.toString(16)}-${lines.length}`;
 }
 
 /** The rows of a table's versions, as a comparison reads them. */

@@ -890,9 +890,20 @@ export class PodMatcher {
    * for its rule carries a query hash no rule list version it is asserted under carries; and the rule is run again for
    * its latest-arriving member when a Different has split its star. A Same whose rule the current rule list lacks, or
    * whose rule reads a table and used no version of that table's kind, is left as it is.
+   *
+   * With `file` false nothing is filed or written: only the everyday lens's M7 check is worked out again, as a store
+   * filled from the pod's files needs before it counts the matcher's Sames.
    */
-  async recheck(): Promise<Written[]> {
+  async recheck(file = true): Promise<Written[]> {
     const { db } = this.store;
+    // The lens's check is worked out again from every Same the pod would count without it.
+    const staleBefore = new Set(
+      db
+        .prepare("SELECT judgment FROM matcher_stale")
+        .all()
+        .map((row) => String(row["judgment"])),
+    );
+    db.exec("DELETE FROM matcher_stale");
     const sames = db
       .prepare(
         `SELECT judgment.iri, judgment.matcher_rule AS rule FROM counting_judgment judgment
@@ -922,11 +933,26 @@ export class PodMatcher {
     this.#rows.forget();
     this.#run = new RunMemo();
     const written: Written[] = [];
+    /** Each Same's members, and whether the lens finds it stale but for its query hash, read after filing. */
+    const judged: {
+      iri: string;
+      members: string[];
+      stale: boolean;
+      rule?: string;
+      hash?: string;
+    }[] = [];
+    const runsItsQuery = (iri: string, rule: string, hash: string): boolean =>
+      assertedUnder.get(iri, short(this.ruleList.version)) !== undefined ||
+      hashes.all(rule, iri).some((row) => String(row["hash"]) === hash);
     for (const same of sames) {
       const rule = this.ruleList.rules.find(
         (each) => short(each.term) === same.rule,
       );
-      if (rule === undefined) continue;
+      if (rule === undefined) {
+        // The current rule list has no row for its rule: it counts no longer, and is not filed again.
+        judged.push({ iri: same.iri, members: [], stale: true });
+        continue;
+      }
       const query = rule.query.slice(rule.query.lastIndexOf("matcher/"));
       const table = TABLE_CRITERIA[query];
       const kindVersions = new Set(
@@ -936,18 +962,22 @@ export class PodMatcher {
         .all(same.iri)
         .map((row) => String(row["source"]))
         .filter((source) => kindVersions.has(source));
-      if (table !== undefined && origins.length === 0) continue;
       const members = this.#membersOf
         .all(same.iri)
         .map((row) => String(row["member"]));
       // Asserted under the current rule list itself, its rule runs the query it ran.
-      const queryChanged =
-        assertedUnder.get(same.iri, short(this.ruleList.version)) ===
-          undefined &&
-        !hashes
-          .all(same.rule, same.iri)
-          .some((row) => String(row["hash"]) === short(rule.hash));
+      const queryChanged = !runsItsQuery(same.iri, same.rule, short(rule.hash));
+      const asked = { iri: same.iri, rule: same.rule, hash: short(rule.hash) };
+      if (table !== undefined && origins.length === 0) {
+        judged.push({ ...asked, members, stale: false });
+        continue;
+      }
       const revised = origins.some((origin) => !this.#rows.current(origin));
+      // Not filing, only a revised table needs the rule asked; the query hash is read after.
+      if (!file && !revised) {
+        judged.push({ ...asked, members, stale: false });
+        continue;
+      }
       // What the rule matches each member with now, among the members, at a current version.
       this.#take(members);
       for (const row of this.#different.all())
@@ -976,13 +1006,17 @@ export class PodMatcher {
             (others) => others.length === members.length - 1,
           ),
         );
+        // Revised, a Same the current version does not join counts no longer (M7's lens part).
+        judged.push({ ...asked, members, stale: revised && !joined });
         if (revised && !queryChanged && joined) continue;
         const record = latestFirst.find((member) => now.has(member));
         if (record === undefined) continue;
         for (const [origin, others] of now.get(record) ?? [])
-          written.push(...(await this.#file(record, rule, others, origin)));
+          if (file)
+            written.push(...(await this.#file(record, rule, others, origin)));
         continue;
       }
+      judged.push({ ...asked, members, stale: false });
       // A star a Different split: the latest member matches one it is not judged different from in another entry.
       const [latest] = latestFirst;
       if (latest === undefined) continue;
@@ -996,15 +1030,57 @@ export class PodMatcher {
             entryOf.get(other)?.["entry"] !== entry,
         );
         if (split)
-          written.push(...(await this.#file(latest, rule, others, origin)));
+          if (file)
+            written.push(...(await this.#file(latest, rule, others, origin)));
       }
     }
     this.#flush();
+    this.#judgeStale(judged, staleBefore, runsItsQuery);
     if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
     this.#run = new RunMemo();
-    written.push(...this.#describe());
+    if (file) written.push(...this.#describe());
     this.#flush();
     return written;
+  }
+
+  /**
+   * Keeps the Sames the everyday lens finds stale (M7): those `recheck` found so, and those whose rule, after its
+   * filing, still has no assertion under a rule list version whose row for it carries the current query hash. The
+   * entries of each whose standing changed are worked out again.
+   */
+  #judgeStale(
+    judged: readonly {
+      iri: string;
+      members: readonly string[];
+      stale: boolean;
+      rule?: string;
+      hash?: string;
+    }[],
+    before: ReadonlySet<string>,
+    runsItsQuery: (iri: string, rule: string, hash: string) => boolean,
+  ): void {
+    const { db } = this.store;
+    const put = db.prepare(
+      "INSERT OR IGNORE INTO matcher_stale (judgment) VALUES (?)",
+    );
+    const membersOf = (iri: string) =>
+      this.#membersOf.all(iri).map((row) => String(row["member"]));
+    const now = new Set<string>();
+    db.transaction(() => {
+      for (const same of judged) {
+        const stale =
+          same.stale ||
+          (same.rule !== undefined &&
+            same.hash !== undefined &&
+            !runsItsQuery(same.iri, same.rule, same.hash));
+        if (!stale) continue;
+        now.add(same.iri);
+        put.run(same.iri);
+      }
+    });
+    for (const iri of new Set([...before, ...now]))
+      if (before.has(iri) !== now.has(iri))
+        for (const member of membersOf(iri)) this.#run.touched.add(member);
   }
 
   /**
