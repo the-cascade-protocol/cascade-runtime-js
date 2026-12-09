@@ -9,7 +9,8 @@ import { kitDownload } from "cascade-runtime/fixtures";
 import { keptStore } from "cascade-runtime/store";
 
 // The app's API answers the store's calls (#1124) over a pod its host opens keeping a store. Priya's kit: Kestrel
-// Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each active; the matcher joins them
+// Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each active; Priya claims the
+// profiles each names, so the records are hers; the matcher joins them
 // by their one code (M2), so the pod holds one allergy entry of two records.
 
 const KIT = "priya-natarajan";
@@ -27,7 +28,9 @@ describe("the app's API over a pod that keeps a store", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download);
+      const imported = await pod.import(download, {
+        claimProfiles: (named) => named,
+      });
       assert.equal(imported.refused, undefined, imported.refused);
     }
     await pod.close();
