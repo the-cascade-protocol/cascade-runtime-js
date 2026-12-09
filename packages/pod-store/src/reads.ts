@@ -1,4 +1,5 @@
 import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
+import { CurrentRevisions } from "./current.js";
 import { long, short } from "./terms.js";
 
 /**
@@ -154,7 +155,10 @@ export interface ReviewItem {
     | "two-kinds-of-sameness"
     | "judged-different-still-joined"
     | "dates-cannot-tell"
-    | "joined-on-one-day";
+    | "joined-on-one-day"
+    | "befores-form-a-cycle"
+    | "observed-later"
+    | "no-basis";
   /** The finding or judgment it is about. */
   readonly about: string;
   /** The records or revisions it names. */
@@ -614,7 +618,8 @@ export class Reads {
    * whose member changed since it was judged, a patient profile no one has answered for or one held back (M2a), once
    * each, a
    * matcher Same no longer reached whose records are now apart (M19), two medications in two entries that share a code
-   * (M16), and a finding of two results at one instant that differ (R16, R17).
+   * (M16), a finding of two results at one instant that differ (R16, R17), each Before in a cycle with the record it
+   * orders (C4), and each pick the source's change time did not decide, the state shown first (C5, C7).
    */
   review(): ReviewItem[] {
     const findings = (body: string) =>
@@ -699,7 +704,35 @@ export class Reads {
         ),
       });
     }
-    items.push(...this.#reviewedLater());
+    items.push(...this.#reviewedLater(), ...this.#picks());
+    return items;
+  }
+
+  /** C4, C5, C7: what the ladder could not settle by the Befores, the change time or ancestry. */
+  #picks(): ReviewItem[] {
+    const records = this.db
+      .prepare(
+        "SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1 ORDER BY record",
+      )
+      .all()
+      .map((row) => String(row["record"]));
+    const items: ReviewItem[] = [];
+    for (const { record, cycles, how, revisions } of new CurrentRevisions(
+      this.db,
+    ).reviewed(records)) {
+      for (const before of cycles)
+        items.push({
+          kind: "befores-form-a-cycle",
+          about: long(before),
+          names: [long(record)],
+        });
+      if (how !== undefined)
+        items.push({
+          kind: how,
+          about: long(record),
+          names: revisions.map(long),
+        });
+    }
     return items;
   }
 
