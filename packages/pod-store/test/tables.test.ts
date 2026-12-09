@@ -216,34 +216,3 @@ test("a code's name is its skos:prefLabel in the current version of a names tabl
     ],
   );
 });
-
-test("a code is retired when the current version of a retired codes table says owl:deprecated true, with its replacements (M10)", async () => {
-  const store = newPodStore();
-  const retired = `
-:retired a cascade:ReferenceSeries ; cascade:tableKind cascade:RetiredCodes ; cascade:defaultTableVersion <${V2}> .
-<${V1}> a prov:Entity ; prov:specializationOf :retired ; pav:version "1" .
-<${V2}> a prov:Entity ; prov:specializationOf :retired ; pav:version "2" ; prov:wasRevisionOf <${V1}> .`;
-  // Version 1 retires 1 alone; version 2, the current one, retires 2, replaced by 3.
-  const rows: Record<string, string> = {
-    [V1]: `<urn:code:1> owl:deprecated true .`,
-    [V2]: `<urn:code:2> owl:deprecated true ; dct:isReplacedBy <urn:code:3> .`,
-  };
-  await takeTables(store, {
-    index: await parsed(PREFIXES + retired, "references.ttl"),
-    rows: (version) =>
-      parsed(
-        `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> .
-         @prefix dct: <http://purl.org/dc/terms/> .
-         ${rows[version]!}`,
-        "rows.ttl",
-      ),
-  });
-  assert.deepEqual(
-    new TableRows(store.db).retiredCodes([
-      "urn:code:1",
-      "urn:code:2",
-      "urn:code:3",
-    ]),
-    [{ code: "urn:code:2", replacedBy: ["urn:code:3"], origin: V2 }],
-  );
-});

@@ -100,7 +100,6 @@ export interface StoreCalls {
   joinedBy: PodIndex["facts"]["joinedBy"];
   exportLens: PodIndex["facts"]["exportLens"];
   codeNames: TableRows["codeNames"];
-  retiredCodes: TableRows["retiredCodes"];
 }
 
 /** A store a pod keeps, as `openPod`'s `store` option gives it. */
@@ -174,7 +173,6 @@ export async function keptOn(
       joinedBy: () => facts.joinedBy(),
       exportLens: () => facts.exportLens(),
       codeNames: (codes) => new TableRows(store.db).codeNames(codes),
-      retiredCodes: (codes) => new TableRows(store.db).retiredCodes(codes),
     },
   };
 }
