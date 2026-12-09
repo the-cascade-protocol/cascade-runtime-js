@@ -191,6 +191,12 @@ test("a run files a finding for review of each pair once, naming the two records
   assert.deepEqual(await matcher.run(["urn:x:titreOther", "urn:x:titreA"]), []);
 });
 
+test("lab results of one typed business identifier, code and time, from one organization or two judged one, match (R18, M22)", () =>
+  check(
+    "matcher-same-business-identifier-and-test-code-within-one-organization-bound-per-side",
+    "same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq",
+  ));
+
 const SAME_CODE = `
 :a1 a cascade:AllergyOrIntolerance . :a1v prov:specializationOf :a1 ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .
 :a1r a cascade:Revision ; cascade:revisionOf :a1 ; cascade:version :a1v ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .

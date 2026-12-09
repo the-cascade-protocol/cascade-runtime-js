@@ -65,6 +65,19 @@ interface Derived {
   readonly exposure: (
     record: string,
   ) => { from: string; to: string } | undefined;
+  /** The organizations the documents a record's revisions come from name, with those currently the same as them. */
+  readonly organizations: (record: string) => ReadonlySet<string>;
+}
+
+/** A result's time as R18 compares it: a moment, a local time as written, a day alone, or none. */
+function moment(said: Map<string, Said[]>): string | undefined {
+  const time = one(said, "cascade:resultClinicallyRelevantTime");
+  if (time === undefined) return undefined;
+  if (time.datatype !== "xsd:dateTime") return `day ${time.object}`;
+  const zoned = /(Z|[+-]\d\d:\d\d)$/.test(time.object);
+  if (!zoned) return `local ${time.object}`;
+  const at = Date.parse(time.object);
+  return Number.isNaN(at) ? `written ${time.object}` : String(at);
 }
 
 /** Two medications whose exposure periods share a day (M15). */
@@ -331,6 +344,29 @@ function noteText(said: Map<string, Said[]>): string | undefined {
 
 /** The comparisons answered here, by the query a rule's row names. A rule whose query is not here is not run. */
 export const CRITERIA: Readonly<Record<string, Criterion>> = {
+  "matcher/same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq":
+    {
+      properties: ["dct:identifier"],
+      key: "typed",
+      alike: ({ record, other, version, otherVersion }, said, derived) => {
+        const [mine, theirs] = [said(version), said(otherVersion)];
+        const codes = (mine.get("cascade:testCode") ?? []).map(
+          ({ object }) => object,
+        );
+        if (
+          !(theirs.get("cascade:testCode") ?? []).some(({ object }) =>
+            codes.includes(object),
+          )
+        )
+          return false;
+        const [a, b] = [moment(mine), moment(theirs)];
+        if (a !== undefined && b !== undefined && a !== b) return false;
+        const ours = derived.organizations(record);
+        return [...derived.organizations(other)].some((organization) =>
+          ours.has(organization),
+        );
+      },
+    },
   "matcher/same-variation-key-joined-first.rq": {
     properties: ["cascade:clinvarVariationId"],
     key: "term",
@@ -463,6 +499,7 @@ export class PodMatcher {
   readonly #entryOf;
   readonly #held;
   readonly #exposure;
+  readonly #organizations;
 
   constructor(
     readonly store: PodStore,
@@ -491,6 +528,23 @@ export class PodMatcher {
       "SELECT entry FROM entry_member WHERE record = ?",
     );
     this.#held = db.prepare("SELECT 1 FROM file WHERE path = ?");
+    const organization = (name: string) =>
+      `(EXISTS (SELECT 1 FROM record WHERE iri = ${name} AND kind = 'cascade:Organization')
+        OR EXISTS (SELECT 1 FROM is_a WHERE subject = ${name} AND class = 'cascade:Organization'))`;
+    this.#organizations = db.prepare(
+      `WITH RECURSIVE named (organization) AS (
+         SELECT DISTINCT attributed.agent FROM revision
+         JOIN revision_document read ON read.revision = revision.iri
+         JOIN document_attributed_to attributed ON attributed.document = read.document
+         WHERE revision.record = ? AND ${organization("attributed.agent")}
+         UNION
+         SELECT other.member FROM named
+         JOIN judgment_member member ON member.member = named.organization
+         JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+         JOIN judgment_member other ON other.judgment = judgment.iri
+         WHERE ${organization("other.member")})
+       SELECT organization FROM named`,
+    );
     this.#exposure = db.prepare(
       "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
     );
@@ -572,7 +626,20 @@ export class PodMatcher {
       }
       return kept;
     };
+    const organizations = new Map<string, ReadonlySet<string>>();
     const derived: Derived = {
+      organizations: (record) => {
+        let found = organizations.get(record);
+        if (found === undefined) {
+          found = new Set(
+            this.#organizations
+              .all(record)
+              .map((row) => String(row["organization"])),
+          );
+          organizations.set(record, found);
+        }
+        return found;
+      },
       exposure: (record) => {
         const row = this.#exposure.get(record);
         if (row === undefined) return undefined;
