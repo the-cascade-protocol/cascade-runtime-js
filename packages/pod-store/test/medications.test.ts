@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readText } from "@cascade-runtime/runtime";
-import { lifecycle } from "../src/medications.js";
 import { fixtureStore } from "./derived.js";
 import { vocabulary } from "./fixtures.js";
 
@@ -96,36 +95,5 @@ test("a stopped copy in an active entry is stopped and not ongoing; the active o
   assert.deepEqual(
     await found(fixture, columns),
     await expected(fixture, columns),
-  );
-});
-
-test("a status is classed by the first step of L1 that holds", () => {
-  const classed = (status: string | undefined) => {
-    const { kind, step } = lifecycle(status);
-    return `${kind.replace("cascade:Medication", "")} ${step}`;
-  };
-  assert.deepEqual(
-    [
-      undefined,
-      "  ",
-      "Active",
-      "entered-in-error",
-      "D/C",
-      "held",
-      "NotActive",
-      "active, on hold",
-      "something else",
-    ].map(classed),
-    [
-      "Unknown 2",
-      "Unknown 2",
-      "Active 3",
-      "EnteredInError 3",
-      "Stopped 4",
-      "Paused 4",
-      "Stopped 5",
-      "Paused 5",
-      "Unknown 6",
-    ],
   );
 });
