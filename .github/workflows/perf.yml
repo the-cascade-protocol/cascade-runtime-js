@@ -159,6 +159,10 @@ jobs:
         run: node packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/syn-c521b4f4b8f5b303.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
       - name: the lifetime record
         run: node --max-old-space-size=6000 packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/synthea-lifetime-a8b18ea4.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: the lifetime record, by span
+        env:
+          CASCADE_SPANS: "1"
+        run: node --max-old-space-size=6000 packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/synthea-lifetime-a8b18ea4.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
 
   perf:
     name: performance file

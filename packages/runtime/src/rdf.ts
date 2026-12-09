@@ -82,8 +82,20 @@ function quoted(text: string): string {
   return `"${escaped}"`;
 }
 
+/** Each term's written form, made once for a term that is asked for again, as a graph's terms are. */
+const writtenOnce = new WeakMap<Term, string>();
+
 /** The term as N-Triples writes it, which is also how two terms are told equal. */
 export function written(term: Term): string {
+  let made = writtenOnce.get(term);
+  if (made === undefined) {
+    made = writtenAnew(term);
+    writtenOnce.set(term, made);
+  }
+  return made;
+}
+
+function writtenAnew(term: Term): string {
   switch (term.termType) {
     case "NamedNode":
       return `<${term.value}>`;
