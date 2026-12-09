@@ -104,6 +104,11 @@ interface Derived {
   readonly notesOfType: (
     type: string,
   ) => readonly { record: string; version: string }[];
+  /** The notes of a type whose text, as R19 reads it, has this end (`grownEnds`). */
+  readonly notesByEnd: (
+    type: string,
+    end: string,
+  ) => readonly { record: string; version: string }[];
 }
 
 /** A URL's host, its scheme, path and port left off (R14). */
@@ -440,12 +445,24 @@ function grewFrom(longer: string, shorter: string): boolean {
   const line = "\n";
   if (longer.startsWith(shorter + line) || longer.endsWith(line + shorter))
     return true;
-  const lines = shorter.split(line);
-  for (let header = 1; header <= 20 && header < lines.length; header++) {
-    const head = lines.slice(0, header).join(line) + line;
-    const rest = lines.slice(header).join(line);
-    if (longer.startsWith(head) && longer.endsWith(line + rest)) return true;
-  }
+  // Grown after a header, the longer one begins with the shorter's first line and ends with its last.
+  const first = shorter.indexOf(line);
+  if (
+    first === -1 ||
+    !longer.startsWith(shorter.slice(0, first + 1)) ||
+    !longer.endsWith(shorter.slice(shorter.lastIndexOf(line)))
+  )
+    return false;
+  for (
+    let header = 1, end = first;
+    header <= 20 && end !== -1;
+    header++, end = shorter.indexOf(line, end + 1)
+  )
+    if (
+      longer.startsWith(shorter.slice(0, end + 1)) &&
+      longer.endsWith(shorter.slice(end))
+    )
+      return true;
   return false;
 }
 
@@ -612,20 +629,19 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
       // The query finds that note as it finds a pair, by an end it shares with the shorter one.
       const ends = grownEnds(shorter === a ? mine : theirs);
       return !types.some((type) =>
-        derived.notesOfType(type).some((witness) => {
-          const seen = grown(said(witness.version));
-          return (
-            seen !== undefined &&
-            grownEnds(said(witness.version)).some((end) =>
-              ends.includes(end),
-            ) &&
-            seen.text !== longer.text &&
-            grownInto(seen, shorter) &&
-            !grewFrom(longer.text, seen.text) &&
-            !grewFrom(seen.text, longer.text) &&
-            oneOrganization(derived, witness.record, shorterRecord)
-          );
-        }),
+        ends.some((end) =>
+          derived.notesByEnd(type, end).some((witness) => {
+            const seen = grown(said(witness.version));
+            return (
+              seen !== undefined &&
+              seen.text !== longer.text &&
+              grownInto(seen, shorter) &&
+              !grewFrom(longer.text, seen.text) &&
+              !grewFrom(seen.text, longer.text) &&
+              oneOrganization(derived, witness.record, shorterRecord)
+            );
+          }),
+        ),
       );
     },
   },
@@ -1566,6 +1582,10 @@ export class PodMatcher {
     };
     const organizations = new Map<string, ReadonlySet<string>>();
     const notes = new Map<string, { record: string; version: string }[]>();
+    const ends = new Map<
+      string,
+      Map<string, { record: string; version: string }[]>
+    >();
     const derived: Derived = {
       notesOfType: (type) => {
         let found = notes.get(type);
@@ -1577,6 +1597,20 @@ export class PodMatcher {
           notes.set(type, found);
         }
         return found;
+      },
+      notesByEnd: (type, end) => {
+        let found = ends.get(type);
+        if (found === undefined) {
+          found = new Map();
+          for (const note of derived.notesOfType(type))
+            for (const each of grownEnds(said(note.version))) {
+              const alike = found.get(each) ?? [];
+              alike.push(note);
+              found.set(each, alike);
+            }
+          ends.set(type, found);
+        }
+        return found.get(end) ?? [];
       },
       baseUrls: (record) =>
         this.#baseUrls.all(record).map((row) => String(row["base_url"])),
