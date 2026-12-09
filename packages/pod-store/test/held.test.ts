@@ -60,15 +60,20 @@ describe("what the store kept beside a pod gives a step", () => {
 
 // M1: the matcher takes an arrival once a matcher run is informed by it. An import, a session of hand entry, a connect to
 // a server and a sync are arrivals; a sync brought what the acts it names generated. One whose records are neither the
-// subject's nor a server's brought nothing the matcher takes.
+// subject's (a version naming the subject as its patient) nor a server's brought nothing the matcher takes (M2).
 const ARRIVALS = `
-:labs a cascade:LabResultRecord ; cascade:subject :me .
+:me a cascade:Subject .
+:labs a cascade:LaboratoryTestResult .
+:labsV prov:specializationOf :labs ; cascade:patient :me .
 :server a cascade:Server .
-:other a cascade:ConditionRecord .
-:labsR a cascade:Revision ; cascade:revisionOf :labs ; prov:wasGeneratedBy :late .
-:taken a cascade:Revision ; cascade:revisionOf :labs ; prov:wasGeneratedBy :done .
-:serverR a cascade:Revision ; cascade:revisionOf :server ; prov:wasGeneratedBy :elsewhere .
-:otherR a cascade:Revision ; cascade:revisionOf :other ; prov:wasGeneratedBy :typed .
+:serverV prov:specializationOf :server .
+:other a cascade:ProblemOrDiagnosis .
+:otherV prov:specializationOf :other .
+:labsR a cascade:Revision ; cascade:revisionOf :labs ; cascade:version :labsV ; prov:wasRevisionOf :taken ;
+  prov:wasGeneratedBy :late .
+:taken a cascade:Revision ; cascade:revisionOf :labs ; cascade:version :labsV ; prov:wasGeneratedBy :done .
+:serverR a cascade:Revision ; cascade:revisionOf :server ; cascade:version :serverV ; prov:wasGeneratedBy :elsewhere .
+:otherR a cascade:Revision ; cascade:revisionOf :other ; cascade:version :otherV ; prov:wasGeneratedBy :typed .
 :late a cascade:DocumentImport ; prov:startedAtTime "2026-03-01T00:00:00Z"^^xsd:dateTime .
 :done a cascade:DocumentImport ; prov:startedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .
 :sync a cascade:SyncFromAnotherWriter ; prov:wasInformedBy :elsewhere ;
