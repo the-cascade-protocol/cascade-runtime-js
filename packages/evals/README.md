@@ -13,7 +13,7 @@ Recorded runs: **[reference.cascadeprotocol.org/evals/](https://reference.cascad
 
 - `cases/<case>/`: a synthetic person. A case must say `"synthetic": true`, and its downloads must hash to the digest its key was
   written against. A judge reads both halves of the key and is not told which arm wrote an answer, so what is true of one
-  arm only (where the pod holds an item, what a view shows) goes in a `- **Pod:**` bullet of `key.md`, a `pod` field of an
+  arm only (where the pod holds an item, what an entry shows) goes in a `- **Pod:**` bullet of `key.md`, a `pod` field of an
   item or a `podNote` of a pre-existing item, none of which reach the judge; a test builds each case's packet and fails on
   any term that names an arm.
 - `configs/`: the tiers. **smoke**: one case, one run per arm, one judge (so the judging path runs end to end). **standard**: every case, one run, one
