@@ -23,7 +23,10 @@ import {
   newPodStore,
   PodIndex,
 } from "../src/node.js";
+import { ownerAbout } from "./claims.js";
 import { vocabulary } from "./fixtures.js";
+
+const SUBJECT = "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70";
 
 /**
  * `node dist/test/time-import.js <Bundle .json.gz>`, a tool, not a test: a FHIR Bundle pulled into a new pod with no
@@ -79,7 +82,7 @@ const pod = new CorePod({
   runtime: await thisRuntime(),
   pod: files,
   address: ADDRESS,
-  subject: "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70",
+  subject: SUBJECT,
   title: "",
   vocabulary: vocabulary.files,
   layout: vocabulary.layout,
@@ -102,6 +105,13 @@ if (done.refused !== undefined) throw new Error(done.refused);
 console.log(
   `import, the files written (no build): ${ms(since)}, ${done.wrote.length} files`,
 );
+// The person says the profiles the import names are theirs, as an app files it: until then no record is in an entry.
+for (const profile of done.profilesNamed ?? []) {
+  const about = await pod.judge(
+    ownerAbout(SUBJECT, profile, "2026-11-01T09:05:00Z", ADDRESS),
+  );
+  if (about.refused !== undefined) throw new Error(about.refused);
+}
 since = performance.now();
 const took = await index.take(taken);
 console.log(

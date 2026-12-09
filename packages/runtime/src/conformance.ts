@@ -1,6 +1,6 @@
 import type { AdaptersOf } from "./adapter.js";
 import type { Derive } from "./build.js";
-import { dataset } from "./dataset.js";
+import { dataset, filesRead } from "./dataset.js";
 import {
   type Example,
   type Feature,
@@ -13,11 +13,12 @@ import type { Importer } from "./importer.js";
 import { keptMatcherJudgments } from "./kept.js";
 import { isKitStory, kitChecks, KIT_CHECKS, KIT_LENS } from "./kit.js";
 import { Layout } from "./layout.js";
-import { namedVersions } from "./matcher.js";
+import { namedVersions, storeMatcherInputs } from "./matcher.js";
 import {
   compile,
   type Compiled,
   type Compiling,
+  type EntriesRead,
   type Reading,
 } from "./phrases.js";
 import {
@@ -41,7 +42,12 @@ import {
   titleOf,
 } from "./replay.js";
 import type { Shapes } from "./shapes.js";
-import { Refusal, CASCADE } from "./step.js";
+import {
+  Refusal,
+  CASCADE,
+  type StoreRuleList,
+  type StoreTables,
+} from "./step.js";
 import type { Dataset, StoreFactory, Union } from "./store.js";
 import type { Step, ToolsDoor } from "./story.js";
 import { peopleOf, type Person, Words } from "./words.js";
@@ -141,11 +147,11 @@ export type Outcome = "passed" | "failed" | "inapplicable" | "untested";
 /** Why an example the store epic leaves untested is not run: it reads the labels or a view file a build no longer writes. */
 export const LEGACY = "legacy: replaced by #1124";
 
-/** The examples that read the labels or a view file, which a build no longer writes (#1124), by name: each is untested. */
+/**
+ * The examples that read what the store does not answer yet (#1124), by name: each is untested. Both read the review
+ * page's matcher findings, which the store's `review` does not list yet.
+ */
 export const LEGACY_EXAMPLES: ReadonlySet<string> = new Set([
-  "a pod of an allergy and a condition holds those two views, the patient-profile view and the labels, and no other",
-  "an observation of a number with a unit and one of words are each filed, and listed with who asserted and who recorded it",
-  "an About Cleo files after her NotAbout, as an import claiming the profile would, holds the profile back and lists it",
   "the review page lists the finding as one line of the pairs it names that are now apart",
   '"What needs review" lists the two Claritin records as possibly the same medication',
 ]);
@@ -185,6 +191,16 @@ export interface ConformanceOptions {
   readonly layout?: Layout;
   /** The vocabulary's shapes, which a kit's check 2 reads; without them, no kit's checks are run. */
   readonly shapes?: Shapes;
+  /**
+   * The pod's entries as its store answers them, for the files a step's writer reads: given, the steps that read the
+   * entries under the everyday lens read them from it, in place of the view files (#1124).
+   */
+  readonly entriesOf?: (
+    pod: Pick<Files, "read">,
+    address: string,
+    paths: readonly string[],
+    lens?: EntriesLens,
+  ) => Promise<EntriesRead>;
   /** The feature files to run, by their paths; every one of the vocabulary when not given. */
   readonly features?: readonly string[];
 }
@@ -348,6 +364,26 @@ function named(
             },
           },
         }),
+  };
+}
+
+/**
+ * What the everyday lens's matcher check (M7) reads beside the pod: the tables the story then holds, as a store's
+ * matcher takes them, and the layout.
+ */
+export interface EntriesLens {
+  readonly ruleList: () => Promise<StoreRuleList | undefined>;
+  readonly tables: StoreTables;
+  readonly layout: Layout;
+}
+
+/** Entries read from a store made only once something reads them. */
+function lazyEntries(make: () => Promise<EntriesRead>): EntriesRead {
+  let made: Promise<EntriesRead> | undefined;
+  const read = () => (made ??= make());
+  return {
+    of: async (kind) => (await read()).of(kind),
+    holding: async (record) => (await read()).holding(record),
   };
 }
 
@@ -611,7 +647,26 @@ class Run {
       this.#handles.set(feature.folder, handles);
     }
     const handled = await handles;
+    const { entriesOf } = this.#options;
+    const entries =
+      entriesOf === undefined || lens !== "everyday"
+        ? undefined
+        : lazyEntries(async () => {
+            const tables = await this.#tables(person.folder, replayed);
+            return entriesOf(
+              replayed.pod,
+              replayed.story.address,
+              filesRead(replayed.steps),
+              tables === undefined
+                ? undefined
+                : {
+                    ...storeMatcherInputs(tables, vocabulary),
+                    layout: this.layout,
+                  },
+            );
+          });
     return {
+      ...(entries === undefined ? {} : { entries }),
       store,
       replayed,
       person,

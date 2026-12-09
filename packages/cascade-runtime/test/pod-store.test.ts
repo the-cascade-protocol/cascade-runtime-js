@@ -11,7 +11,7 @@ import { STORE_TOOLS } from "cascade-runtime/tools/propose";
 
 // A pod opened keeping a store (#1124) answers the store's calls, and the model's tools read them; a pod opened without
 // keeps none. Priya's kit: Kestrel Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each
-// active; with no matcher run, the two stay two entries.
+// active; Priya claims the profiles each names, and with no matcher run, the two stay two entries.
 
 const KIT = "priya-natarajan";
 
@@ -23,7 +23,10 @@ describe("a pod that keeps a store", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, { match: false });
+      const imported = await pod.import(download, {
+        match: false,
+        claimProfiles: (named) => named,
+      });
       assert.equal(imported.refused, undefined, imported.refused);
     }
   });
@@ -76,7 +79,9 @@ describe("a pod that keeps a store and matches what it imports", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download);
+      const imported = await pod.import(download, {
+        claimProfiles: (named) => named,
+      });
       assert.equal(imported.refused, undefined, imported.refused);
     }
   });
