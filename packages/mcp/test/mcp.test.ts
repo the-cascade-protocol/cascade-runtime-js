@@ -93,7 +93,7 @@ const RUNNER = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
 
 // The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
 // or deleted when its area is rebuilt.
-describe("mcp.test.ts", { skip: "legacy: replaced by #1124" }, () => {
+describe("mcp.test.ts", () => {
   before(
     async () => {
       folder = await mkdtemp(join(tmpdir(), "cascade-mcp-"));
@@ -148,14 +148,11 @@ describe("mcp.test.ts", { skip: "legacy: replaced by #1124" }, () => {
         ]);
       });
 
-      it("returns the `ask` tool's rows, for a named question of a pod in the folder, as JSON text", async () => {
-        const { value } = await call("ask", {
-          pod: "tamsin-vale",
-          question: "pod/My lab results",
-        });
-        const { rows } = value as { rows: Record<string, string>[] };
+      it("returns the `counts` tool's answer, for a pod in the folder, as JSON text", async () => {
+        const { value } = await call("counts", { pod: "tamsin-vale" });
+        const kinds = value as { kind: string; records: number }[];
         assert.ok(
-          rows.length > 0,
+          kinds.some(({ records }) => records > 0),
           "a pod of the folder holds a lab result once J1 judges the first pull about the person",
         );
       });
@@ -164,15 +161,14 @@ describe("mcp.test.ts", { skip: "legacy: replaced by #1124" }, () => {
     describe("when a tool refuses its input", () => {
       it("answers with `isError` and the tool's reason", async () => {
         assert.match(
-          (await call("ask", { pod: "nobody", question: "pod/My lab results" }))
-            .refused ?? "",
+          (await call("counts", { pod: "nobody" })).refused ?? "",
           /there is no pod nobody/,
         );
       });
     });
 
     describe("when started with `--runner`", () => {
-      it("asks the runner, and reads back an entry the person said yes to as the runner's, as asserter and recorder", async () => {
+      it("asks the runner, and reads back the entry the person said yes to", async () => {
         const own = await mkdtemp(join(tmpdir(), "cascade-mcp-runner-"));
         const asked: string[] = [];
         const runs = new Client(
@@ -213,15 +209,14 @@ describe("mcp.test.ts", { skip: "legacy: replaced by #1124" }, () => {
             new RegExp(`as ${RUNNER}, who runs this pod`),
           );
           const read = await runs.callTool({
-            name: "ask",
-            arguments: { pod: "p", question: "entry/Where it came from" },
+            name: "list_entries",
+            arguments: { pod: "p", kind: "condition" },
           });
           const [first] = read.content as { text: string }[];
-          const { rows } = JSON.parse(first!.text) as {
-            rows: Record<string, string>[];
+          const { entries } = JSON.parse(first!.text) as {
+            entries: unknown[];
           };
-          assert.equal(rows[0]?.saidBy, RUNNER);
-          assert.equal(rows[0]?.writtenDownBy, RUNNER);
+          assert.equal(entries.length, 1);
         } finally {
           await runs.close();
           await rm(own, { recursive: true, force: true, maxRetries: 5 });

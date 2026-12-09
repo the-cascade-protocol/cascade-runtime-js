@@ -136,26 +136,32 @@ export class PodIndex {
 }
 
 /**
- * The records the files from number `first` on touch: those their revisions and versions are of, and those their
- * judgments name, directly or by a revision of theirs; and those whose current version names a patient profile they
- * name, or whose current revision an act they name brought, since whether those are left out of every entry turns on it.
+ * The records the files from number `first` on touch: those their revisions and versions are of, and those named by a
+ * judgment they file, take back (an act that invalidates it) or replace, directly or by a revision of theirs; and those
+ * whose current version names a patient profile such a judgment names, or whose current revision an act it names
+ * brought, since whether those are left out of every entry turns on it.
  */
 function touched(store: PodStore, first: number): string[] {
   return store.db
     .prepare(
-      `SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL
+      `WITH judged(iri) AS (
+         SELECT iri FROM judgment WHERE file >= ?
+         UNION SELECT invalidated.thing FROM activity JOIN activity_invalidated invalidated
+               ON invalidated.activity = activity.iri WHERE activity.file >= ?
+         UNION SELECT replaces.replaced FROM judgment JOIN judgment_replaces replaces
+               ON replaces.judgment = judgment.iri WHERE judgment.file >= ?),
+       named(member) AS (
+         SELECT member.member FROM judged JOIN judgment_member member ON member.judgment = judged.iri)
+       SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL
        UNION SELECT record FROM version WHERE file >= ? AND record IS NOT NULL
-       UNION SELECT record.iri FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
-             JOIN record ON record.iri = member.member WHERE judgment.file >= ?
-       UNION SELECT revision.record FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
-             JOIN revision ON revision.iri = member.member WHERE judgment.file >= ? AND revision.record IS NOT NULL
-       UNION SELECT current.record FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
-             JOIN version ON version.patient = member.member JOIN current ON current.version = version.iri
-             WHERE judgment.file >= ?
-       UNION SELECT current.record FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
-             JOIN revision_activity brought ON brought.activity = member.member
-             JOIN current ON current.revision = brought.revision WHERE judgment.file >= ?`,
+       UNION SELECT record.iri FROM named JOIN record ON record.iri = named.member
+       UNION SELECT revision.record FROM named JOIN revision ON revision.iri = named.member
+             WHERE revision.record IS NOT NULL
+       UNION SELECT current.record FROM named JOIN version ON version.patient = named.member
+             JOIN current ON current.version = version.iri
+       UNION SELECT current.record FROM named JOIN revision_activity brought ON brought.activity = named.member
+             JOIN current ON current.revision = brought.revision`,
     )
-    .all(first, first, first, first, first, first)
+    .all(first, first, first, first, first)
     .map((row) => String(row["record"]));
 }

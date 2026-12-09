@@ -138,7 +138,7 @@ async function call(
  */
 // The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
 // or deleted when its area is rebuilt.
-describe("elicitation.test.ts", { skip: "legacy: replaced by #1124" }, () => {
+describe("elicitation.test.ts", () => {
   describe("Asking the person before a write · elicitation", () => {
     describe("when a client declares no elicitation capability", () => {
       let none: Connected;
@@ -372,12 +372,12 @@ describe("elicitation.test.ts", { skip: "legacy: replaced by #1124" }, () => {
         (
           (
             (
-              await call(client, "ask", {
+              await call(client, "list_entries", {
                 pod: "p",
-                question: "pod/My condition history",
+                kind: "condition",
               })
-            ).value as { rows: { name?: string; condition?: string }[] }
-          ).rows ?? []
+            ).value as { entries: unknown[] }
+          ).entries ?? []
         ).length;
 
       it("writes nothing to the pod when the person declines", async () => {
@@ -396,16 +396,16 @@ describe("elicitation.test.ts", { skip: "legacy: replaced by #1124" }, () => {
         });
         assert.equal((entry.value as { written: boolean }).written, true);
         assert.equal(await conditions(), before + 1);
-        const { rows } = (
-          await call(client, "ask", {
-            pod: "p",
-            question: "entry/Where it came from",
-          })
-        ).value as { rows: { record: string }[] };
+        const { entries } = (
+          await call(client, "list_entries", { pod: "p", kind: "condition" })
+        ).value as { entries: { id: string }[] };
+        const { members } = (
+          await call(client, "get_entry", { pod: "p", entry: entries[0]!.id })
+        ).value as { members: { record: string }[] };
         const judged = await call(client, "propose_judgment", {
           pod: "p",
           verdict: "erroneous",
-          members: [rows[0]!.record],
+          members: [members[0]!.record],
         });
         const { id } = judged.value as { written: boolean; id: string };
         assert.equal((judged.value as { written: boolean }).written, true);

@@ -256,44 +256,6 @@ async function viewFields(): Promise<string[]> {
  */
 describe("Checking a model's reply against a person's records · checkReply(), replyErrors(), replySchema, numberedReply()", () => {
   describe("given a reply about a pod (`ask`)", () => {
-    it(
-      "checks every fact and absence of a recorded reply: its four facts hold and its one absence is backed",
-      {
-        skip: "legacy: replaced by #1124 (the recorded reply's absence cites the ask tool, which is gone)",
-      },
-      async () => {
-        const checked = await checkReply(reply, {
-          pod: podOfAnswers(ask),
-          ran,
-        });
-        assert.deepEqual(checked.errors, []);
-        const [scan, ruledOut, dimer, later] = checked.items;
-        const facts = [...scan!.facts, ...ruledOut!.facts, ...dimer!.facts];
-        assert.deepEqual(
-          facts.map(({ verdict }) => verdict.ok),
-          [true, true, true, true],
-        );
-        assert.deepEqual(
-          later!.absences.map(({ backing }) => backing),
-          [{ backed: true }],
-        );
-      },
-    );
-
-    it(
-      "returns in `record.source` the records the cited view entry's values came from",
-      {
-        skip: "legacy: replaced by #1124 (the recorded reply's absence cites the ask tool, which is gone)",
-      },
-      async () => {
-        const checked = await checkReply(reply, {
-          pod: podOfAnswers(ask),
-          ran,
-        });
-        assert.deepEqual(checked.items[0]!.facts[0]!.record?.source, [MEMBER]);
-      },
-    );
-
     it("returns in `filled` what the pod holds of the view entry: its IRI, its name, its value with its unit, and its date", async () => {
       const [result] = await pointed(fact(HBA1C, "value"));
       const { entry, label, value, date, dateKind } = result!.filled!;
@@ -308,69 +270,6 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         },
       );
     });
-
-    it(
-      "returns in `held` every value the view entry holds of the field the fact names",
-      {
-        skip: "legacy: replaced by #1124 (source short names and labels of the compact read)",
-      },
-      async () => {
-        const [result, note] = await pointed(
-          fact(HBA1C, "value"),
-          fact(NOTE, "date"),
-        );
-        assert.deepEqual(
-          result!.filled!.held,
-          [
-            {
-              records: [],
-              sources: [],
-              fields: [{ name: "resultValueText", value: "6.9" }],
-            },
-          ],
-          "one value, of the entry as a whole",
-        );
-        assert.deepEqual(
-          note!.filled!.held,
-          [
-            {
-              records: ["urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb"],
-              sources: ["S6"],
-              fields: [
-                { name: "noteOrDocumentDate", value: "2026-06-22T18:03:44Z" },
-              ],
-            },
-            {
-              records: ["urn:uuid:80afad1b-91cb-8766-b527-1beabf2a4158"],
-              sources: ["S3"],
-              fields: [
-                { name: "noteOrDocumentDate", value: "2026-01-05T17:12:05Z" },
-              ],
-            },
-          ],
-          "a note two records state, each with its own time and its own source",
-        );
-        assert.equal(
-          note!.filled!.date,
-          "2026-06-22",
-          "its date is the first of them",
-        );
-      },
-    );
-
-    it(
-      "lists in `sources` each source of the view entry, by its short name and who wrote it",
-      {
-        skip: "legacy: replaced by #1124 (source short names and labels of the compact read)",
-      },
-      async () => {
-        const [result] = await pointed(fact(HBA1C, "value"));
-        assert.deepEqual(result!.filled!.sources, [
-          "S3 Fernhill Family Clinic",
-          "S12 Northbay Clinical Laboratories",
-        ]);
-      },
-    );
 
     it("checks a fact about the person, cited by the subject's IRI", async () => {
       const [born] = await pointed(fact(PERSON, "date"));
@@ -391,59 +290,6 @@ describe("Checking a model's reply against a person's records · checkReply(), r
   });
 
   describe("given a fact that names a `source`", () => {
-    it(
-      "returns in `held` and `sources` only what that source says",
-      {
-        skip: "legacy: replaced by #1124 (source short names and labels of the compact read)",
-      },
-      async () => {
-        const facts = await pointed(
-          fact(HBA1C, "value", { source: "S12" }),
-          fact(HBA1C, "date", { source: "S3" }),
-          fact(NOTE, "date", { source: "S6" }),
-          fact(NOTE, "date", { source: "S3" }),
-        );
-        assert.deepEqual(reasons(facts), ["ok", "ok", "ok", "ok"]);
-        assert.deepEqual(
-          facts.map(({ filled }) =>
-            filled?.held.map((item) => item.fields.map((it) => it.value)),
-          ),
-          [
-            [["6.9"]],
-            [["2025-09-22T16:15:00Z"]],
-            [["2026-06-22T18:03:44Z"]],
-            [["2026-01-05T17:12:05Z"]],
-          ],
-        );
-        assert.deepEqual(
-          facts.slice(0, 2).map(({ filled }) => filled?.sources),
-          [
-            ["S12 Northbay Clinical Laboratories"],
-            ["S3 Fernhill Family Clinic"],
-          ],
-        );
-        assert.deepEqual(
-          facts.slice(0, 2).map(({ filled }) => {
-            const { entry, label, value, date, dateKind } = filled!;
-            return { entry, label, value, date, dateKind };
-          }),
-          Array(2).fill({
-            entry: `${POD}/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712`,
-            label: A1C_LABEL,
-            value: "6.9 %",
-            date: "2025-09-22",
-            dateKind: "when",
-          }),
-          "the view entry's own name, value and date, whichever source is named",
-        );
-        assert.deepEqual(
-          facts.slice(2).map(({ filled }) => filled?.date),
-          ["2026-06-22", "2026-01-05"],
-          "the note's date is that source's own",
-        );
-      },
-    );
-
     it("returns `no such source` for a source that is none of the view entry's", async () => {
       const [lacking] = await pointed(fact(HBA1C, "value", { source: "S1" }));
       assert.deepEqual(reasons([lacking!]), ["no such source: source S1"]);
