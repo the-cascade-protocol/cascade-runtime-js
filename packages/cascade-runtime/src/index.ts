@@ -1,6 +1,7 @@
 import { dirname, join, resolve as absolute } from "node:path";
 import { argon2id } from "@cascade-runtime/runtime/node";
 import { resolved } from "./node/resolved.js";
+import { keptStore } from "./node/store.js";
 import { acceptOptions } from "./options.js";
 import { checkedOutcome, startedOutcome } from "./outcomes.js";
 import type { Phase } from "./phase.js";
@@ -222,7 +223,7 @@ export async function openPod(
     title?: string;
     secret?: string;
     key?: Uint8Array;
-    /** Keeps a store beside the pod (#1124), off by default: `keptStore` of `@cascade-runtime/pod-store/node`. */
+    /** The store kept beside the pod (#1124), which its matcher runs over: `keptStore` of `@cascade-runtime/pod-store/node` unless given. */
     store?: KeepStore;
   } = {},
 ): Promise<Pod> {
@@ -235,7 +236,7 @@ export async function openPod(
   const { store, ...opening } = options;
   const parts = {
     ...(await resolved()),
-    ...(store === undefined ? {} : { keepStore: store }),
+    keepStore: store ?? keptStore,
   };
   if (folder === undefined) return openFolderPod(parts, folder, opening);
   const pods = dirname(absolute(folder));
