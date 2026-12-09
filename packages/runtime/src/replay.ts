@@ -1,5 +1,5 @@
 import type { AdaptersOf } from "./adapter.js";
-import { CorePod, type Performed } from "./core-pod.js";
+import { CorePod, type CorePodOptions, type Performed } from "./core-pod.js";
 import { StoryTime } from "./ids.js";
 import type { Files } from "./files.js";
 import type { Importer } from "./importer.js";
@@ -375,6 +375,8 @@ export interface ReplayOptions {
   readonly proposer?: Proposer;
   /** The runtime performing its acts, as N7 names it. */
   readonly runtime: string;
+  /** A store kept beside each writer's pod, made over its files: given, the matcher runs over it (`CorePodOptions.keptStore`). */
+  readonly keptStore?: CorePodOptions["keptStore"];
   /** The tables the pod is given, instead of the story's own `references/`. */
   readonly references?: () => Promise<References>;
 }
@@ -432,6 +434,9 @@ export class Replay {
       time: this.#time,
       importers: options.importers ?? [],
       runtime: options.runtime,
+      ...(options.keptStore === undefined
+        ? {}
+        : { keptStore: options.keptStore }),
       references:
         options.references ??
         (() =>
