@@ -5,9 +5,7 @@ import {
 } from "@cascade-runtime/pod-store";
 import type { EntryListed, StoreCalls } from "@cascade-runtime/pod-store/node";
 import { type Chrome, type Content, type Html, markup, shell } from "./html.js";
-import { STYLESHEET } from "./stylesheet.js";
-
-const STYLESHEET_FILE = "site.css";
+import { STYLESHEET, STYLESHEET_FILE } from "./stylesheet.js";
 
 /**
  * A pod's pages from the store's calls (#1124): what the pod holds of each kind, each kind's entries, each entry with its
@@ -20,15 +18,21 @@ const STYLESHEET_FILE = "site.css";
 export function storePages(
   store: StoreCalls,
   chrome: Chrome = {},
+  paths: Paths = new Paths(),
+  /** Pages beside the pod's, such as the explorer and the story, which every page's nav links. */
+  beside: readonly { readonly href: string; readonly label: string }[] = [],
+  /** Whose pod it is, as its manifest titles it; else the name the store gives the person it is about. */
+  named?: string,
 ): Map<string, string> {
   const pages = new Map<string, Html>();
-  const paths = new Paths();
+  /** Each page's heading, which its title leads with. */
+  const headings = new Map<string, string>();
   const counts = (store.counts() as readonly KindCount[]).filter(
     ({ records }) => records > 0,
   );
   const imports = everyImport(store);
   const subject = store.subject();
-  const title = subject?.name ?? "The pod";
+  const title = named ?? subject?.name ?? "The pod";
   const profiles = subject?.profiles ?? [];
 
   const entriesOf = new Map<string, EntryListed[]>();
@@ -101,6 +105,7 @@ ${table(
   );
 
   for (const [kind, entries] of entriesOf) {
+    headings.set(paths.of("kinds", kind), kind);
     pages.set(
       paths.of("kinds", kind),
       markup`<h1>${kind}</h1>
@@ -118,6 +123,10 @@ ${table(
     for (const listed of entries) {
       const entry = store.entry(listed.id);
       if (entry === undefined) continue;
+      headings.set(
+        paths.of("entries", entry.id),
+        entry.name ?? short(entry.id),
+      );
       pages.set(
         paths.of("entries", entry.id),
         markup`<h1>${entry.name ?? short(entry.id)}</h1>
@@ -151,6 +160,12 @@ ${table(
   for (const id of records) {
     const record = store.record(id, { history: true });
     if (record === undefined) continue;
+    headings.set(
+      paths.of("records", id),
+      record.sourceRecordId === null
+        ? record.kind
+        : `${record.kind} ${record.sourceRecordId}`,
+    );
     pages.set(
       paths.of("records", id),
       markup`<h1>${record.kind}${record.sourceRecordId !== null && markup` <code>${record.sourceRecordId}</code>`}</h1>
@@ -193,6 +208,7 @@ ${table(
 
   for (const each of imported) {
     if (each === undefined) continue;
+    headings.set(paths.of("imports", each.id), each.label ?? each.kind);
     pages.set(
       paths.of("imports", each.id),
       markup`<h1>${each.label ?? each.kind}</h1>
@@ -222,24 +238,41 @@ ${table(
   }
 
   const out = new Map<string, string>();
-  for (const [path, main] of pages) {
-    const up = "../".repeat(path.split("/").length - 1);
+  for (const [path, main] of pages)
     out.set(
       path,
-      relinked(
-        shell({
-          chrome,
-          title: path === "index.html" ? title : [title, " · ", path],
-          stylesheet: `${up}${STYLESHEET_FILE}`,
-          nav: markup`<a href="${up}index.html">${title}</a>`,
-          main,
-        }),
-        up,
-      ),
+      storePage(path, main, title, chrome, beside, headings.get(path)),
     );
-  }
   out.set(STYLESHEET_FILE, STYLESHEET);
   return out;
+}
+
+/** A page of the pod's site, `main` in the site's chrome, its links made from its own folder. */
+export function storePage(
+  path: string,
+  main: Html,
+  title: string,
+  chrome: Chrome,
+  beside: readonly { readonly href: string; readonly label: string }[] = [],
+  /** The page's own heading, which its title leads with; the front page's title is the pod's alone. */
+  heading?: string,
+): string {
+  const up = "../".repeat(path.split("/").length - 1);
+  return relinked(
+    shell({
+      chrome,
+      title:
+        path === "index.html"
+          ? title === "The pod"
+            ? title
+            : ["The pod · ", title]
+          : [heading ?? path, " · ", title],
+      stylesheet: `${up}${STYLESHEET_FILE}`,
+      nav: markup`<a href="${up}index.html">${title}</a>${beside.map(({ href, label }) => markup` <a href="${up}${href}">${label}</a>`)}`,
+      main,
+    }),
+    up,
+  );
 }
 
 /** A table of rows, or a line saying there are none. */
@@ -258,9 +291,10 @@ ${rows.map(
 }
 
 /** Each page's own path for a thing, by its folder and the end of its IRI; a second thing ending the same gets a number. */
-class Paths {
+export class Paths {
   readonly #given = new Map<string, string>();
   readonly #taken = new Set<string>();
+  readonly #of = new Map<string, string>();
 
   of(folder: string, id: string): string {
     const key = `${folder} ${id}`;
@@ -280,7 +314,13 @@ class Paths {
       path = `${folder}/${stem}-${n}.html`;
     this.#taken.add(path);
     this.#given.set(key, path);
+    this.#of.set(id, path);
     return path;
+  }
+
+  /** The page given the thing, in whichever folder, or none. */
+  given(id: string): string | undefined {
+    return this.#of.get(id);
   }
 }
 

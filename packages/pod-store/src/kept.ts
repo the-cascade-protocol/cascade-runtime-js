@@ -97,6 +97,7 @@ export interface StoreCalls {
   judgment: PodIndex["facts"]["judgment"];
   recordFrom: PodIndex["facts"]["recordFrom"];
   joinedBy: PodIndex["facts"]["joinedBy"];
+  exportLens: PodIndex["facts"]["exportLens"];
 }
 
 /** A store a pod keeps, as `openPod`'s `store` option gives it. */
@@ -163,6 +164,7 @@ export async function keptOn(
       judgment: (iri) => facts.judgment(iri),
       recordFrom: (iri) => facts.recordFrom(iri),
       joinedBy: () => facts.joinedBy(),
+      exportLens: () => facts.exportLens(),
     },
   };
 }

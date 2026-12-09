@@ -5,7 +5,9 @@
 What an app imports to keep a Cascade pod: it opens a pod in a folder, looks
 into an Apple Health export or a C-CDA file a patient portal handed out,
 imports it, enters and judges records, runs the
-matcher and asks the vocabulary's questions. `openPod` is the whole interface;
+matcher and reads the pod through the store's calls (`pod.store`: `entries`,
+`entry`, `record`, `counts`, `review`, `imports`, `import`, `subject`).
+`openPod` is the whole interface;
 `cascade-runtime/samples` is the made-up people the package carries: `samplePeople`,
 `sampleExport`, one of a person's exports by the name of its download in the kit, such as `harbourline-2022`, and `loadSample`, which makes
 a person's pod in a folder. `cascade-runtime/fixtures` is for tests only. `cascade-runtime/check` is `checkInput`, the checker of a
@@ -20,16 +22,17 @@ browser build, its demo hospitals. `terms`, from each entry and from
 names, keyed by the term's local name in the vocabulary's one namespace, and `codeStems`
 each code system's IRI stem, keyed by the system's local name. `cascade-runtime/tools`
 is the tools a model reads pods by (`TOOLS`), each with its input schema, in Node and in a
-page; `cascade-runtime/tools/node` is the reads and the write they run over a folder of pods
-(`podReads(podsIn(folder))`); every row they give names its entry. `cascade-runtime/tools/propose` is the tools a model proposes a write with (`PROPOSAL_TOOLS`: `propose_entry`,
+page: the store's calls (`list_entries`, `get_entry`, `get_record`, `counts`, `review`,
+`list_imports`, `get_import`, `subject`); `cascade-runtime/tools/node` is the reads and the write they run over a folder of pods
+(`podReads(podsIn(folder))`); everything they give names its entry or record. `cascade-runtime/tools/propose` is the tools a model proposes a write with (`PROPOSAL_TOOLS`: `propose_entry`,
 `propose_judgment`, `propose_retraction`), at `ask`: each writes only when the `door` it is called through asks the person and
 the person says yes, and `toolsFor({ canAsk })` offers them to a door that can ask and to none that cannot. None opens an
 encrypted pod. `cascade-mcp` serves them over MCP.
 
 `replySchema` is the contract for a model's reply about a person's records (an answer, a short form, and items whose
 facts each cite a record and whose absences each name the query that looked), `replyContract(pronoun)` is the words
-that explain it to the model, and `checkReply(reply, { ask, ran, files?, tie? })` holds a reply to the schema and
-every citation and absence to what the pod's rows and the calls that ran say, giving each fact its verdict and the
+that explain it to the model, and `checkReply` holds a reply to the schema and
+every citation and absence to what the pod's store (`podFactsOf(pod.store)`) and the calls that ran say, giving each fact its verdict and the
 cited record's own fields and source (`CheckedReply`). The checker trusts only those sources, never the model's words.
 A fact that names a `property` also comes back with `filled.held`: what the pod holds of that field, as items by record and
 part, each with its `records` and `sources`; `heldInWords(item)` words an item for a person, so an app shows those lines
@@ -37,7 +40,7 @@ part, each with its `records` and `sources`; `heldInWords(item)` words an item f
 
 The package needs only Node 24 or later. It carries everything a pod reads, at
 the commits its build resolved: the code under its interface, the
-vocabulary's ontologies, queries, pod layout and every conformance kit, and
+store and its SQL, the vocabulary's ontologies, queries, pod layout and every conformance kit, and
 each adapter's built module and tables. `components/packed.json` records
 which commit of each it carries, and the release notes
 name them. Nothing is fetched and no other folder is read when a pod is used.

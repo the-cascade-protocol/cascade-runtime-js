@@ -1,7 +1,7 @@
 import { markup, shell } from "../html.js";
 import { frontPageLink } from "../links.js";
 import type { Section } from "../sections.js";
-import { STYLESHEET_FILE } from "../site.js";
+import { STYLESHEET_FILE } from "../stylesheet.js";
 import {
   type FeatureResult,
   ranWithList,

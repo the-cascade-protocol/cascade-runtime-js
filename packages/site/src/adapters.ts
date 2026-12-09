@@ -1,6 +1,6 @@
 import { repositoryName } from "@cascade-runtime/runtime";
 import { type Chrome, type Html, markup, shell as pageShell } from "./html.js";
-import { STYLESHEET_FILE } from "./site.js";
+import { STYLESHEET_FILE } from "./stylesheet.js";
 
 /** The hub's folder of the adapters' explorers: the adapters page, and a folder for each adapter. */
 export const ADAPTERS_FOLDER = "adapters/";

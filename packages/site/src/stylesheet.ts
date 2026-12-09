@@ -1,3 +1,6 @@
+/** The stylesheet's path from the site's root. */
+export const STYLESHEET_FILE = "site.css";
+
 import { readFileSync } from "node:fs";
 
 const CHROME = readFileSync(
