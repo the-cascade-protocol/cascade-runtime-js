@@ -104,12 +104,12 @@ export const replySchema = {
         property: {
           type: "string",
           description:
-            "For a point that rests on a field the kinds above do not name (a dose, how often, a route, a reference limit), that field's name as entry/What it shows gives it (dosageDoseQuantity); the whole part under a field that links one is shown, and a field that sits on a part shows the whole part it sits on.",
+            "For a point that rests on a field the kinds above do not name (a dose, how often, a route, a reference limit), that field's name as get_entry's fields give it (dosageDoseQuantity); the whole part under a field that links one is shown, and a field that sits on a part shows the whole part it sits on.",
         },
         source: {
           type: "string",
           description:
-            "For an entry from more than one source, the one whose word the point rests on, by its short name in the read's legend (S3).",
+            "For an entry from more than one source, the record whose word the point rests on, by its IRI as get_entry gives the entry's members.",
         },
         quote: {
           type: "string",

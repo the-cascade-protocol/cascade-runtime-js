@@ -1,12 +1,12 @@
 // node pinned.mjs <cascade-runtime's dist/src/index.js> build <pod folder> <title> <download>...
-// node pinned.mjs <cascade-runtime's dist/src/index.js> ask <pod folder> <question>...
+// node pinned.mjs <cascade-runtime's dist/src/index.js> facts <pod folder>
 // node pinned.mjs <cascade-runtime's dist/src/index.js> components
 
 // The harness's pod work done by another build of the runtime (a run pinned to earlier commits): build a pod from a
-// case's downloads, or ask it questions. Prints JSON: each download's import, or each question's rows.
+// case's downloads, or read its store's facts. Prints JSON: each download's import, or `{ facts, person }`.
 import { dirname, join } from "node:path";
 import process, { argv, stdout } from "node:process";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, URL } from "node:url";
 
 const [, , index, command, pod, ...rest] = argv;
 
@@ -80,13 +80,19 @@ if (command === "build") {
     await opened.close();
   }
   stdout.write(JSON.stringify(imports));
-} else if (command === "ask") {
-  const opened = await openPod(pod);
-  const rows = {};
+} else if (command === "facts") {
+  const { keptStore } = await import(
+    new URL("./node/store.js", pathToFileURL(index)).href
+  );
+  const opened = await openPod(pod, { store: keptStore });
   try {
-    for (const question of rest) rows[question] = await opened.ask(question);
+    stdout.write(
+      JSON.stringify({
+        facts: opened.store.allFacts(),
+        person: opened.store.personFacts(),
+      }),
+    );
   } finally {
     await opened.close();
   }
-  stdout.write(JSON.stringify(rows));
 } else throw new Error(`no command ${command}`);

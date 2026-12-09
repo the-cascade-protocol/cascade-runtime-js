@@ -112,4 +112,24 @@ describe("allergies imported into the store, read by the entry calls", () => {
       2,
     );
   });
+  it("shows every value of its member's current version, with the record and version that state it (C6)", () => {
+    const [listed] = priya.index.calls.entries({ kind: "allergy" }).entries;
+    const entry = priya.index.calls.entry(listed!.id)!;
+    const [member] = entry.members;
+    assert.ok(entry.fields.length > 0);
+    for (const fact of entry.fields) {
+      assert.equal(fact.entry, entry.id);
+      assert.equal(fact.record, member!.record);
+      assert.equal(fact.version, member!.version);
+      assert.equal(fact.lead, true);
+    }
+    assert.ok(
+      entry.fields.some(
+        ({ value, part }) => value === entry.name && part === undefined,
+      ),
+      "the name the list shows is a value the lead's version states",
+    );
+    assert.deepEqual(priya.index.calls.facts(entry.id), entry.fields);
+    assert.deepEqual(priya.index.calls.facts("urn:cascade:entry:none"), []);
+  });
 });
