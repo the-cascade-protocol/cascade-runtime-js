@@ -113,6 +113,10 @@ on:
         description: "Time the new store (#1124) alone, not the scenarios: it runs beside them on a push, the nightly run and a hand-started run of every scenario"
         type: boolean
         default: false
+      vocabulary:
+        description: "The store timing only: the vocabulary's branch to time against, in place of its default branch (an epic's)"
+        type: string
+        default: ""
 
 concurrency:
   group: perf-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -150,6 +154,16 @@ jobs:
       - uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main
         with:
           checkout-only: "true"
+      - name: the vocabulary's branch asked for
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.vocabulary != '' }}
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
+          BRANCH: ${{ inputs.vocabulary }}
+        run: |
+          set -euo pipefail
+          rm -rf cascade-vocabulary
+          git clone --quiet --depth 1 --branch "$BRANCH" https://github.com/the-cascade-protocol/cascade-vocabulary cascade-vocabulary
       - run: npm ci
       - run: npx tsc -b packages/pod-store
       - name: the ten-year record
