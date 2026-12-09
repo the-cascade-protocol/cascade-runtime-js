@@ -2,9 +2,11 @@ import type {
   HeldRevision,
   HeldState,
   Layout,
+  MatcherRule,
   Statement,
   StoreRuleList,
   StoreTables,
+  Triple,
 } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { PodMatcher } from "./matcher.js";
@@ -229,6 +231,30 @@ export class StoreHeld implements HeldState {
     if (now === this.#lensBasis) return;
     await matcher.recheck(false);
     this.#lensBasis = now;
+  }
+
+  async open(
+    described: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[],
+    named: readonly MatcherRule[],
+    ruleList: () => Promise<StoreRuleList | undefined>,
+    layout: Layout,
+    tables: StoreTables,
+  ): ReturnType<NonNullable<HeldState["open"]>> {
+    const rules = await ruleList();
+    if (rules === undefined) return { files: [] };
+    await takeTables(this.#store, tables);
+    const written = await new PodMatcher(this.#store, layout, rules, {
+      index: tables.index,
+    }).open(
+      described.map(({ path, triples }) => ({ path, triples: [...triples] })),
+      named,
+      () => takeTables(this.#store, tables),
+    );
+    this.#lensBasis = basis(rules, tables);
+    return { files: written.map(({ path, triples }) => ({ path, triples })) };
   }
 
   currentOf(records: readonly string[]): ReadonlyMap<string, string> {

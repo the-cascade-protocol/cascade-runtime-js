@@ -47,6 +47,7 @@ import {
   thisRuntime,
 } from "./runtime.js";
 import { featurePod } from "./story-pod.js";
+import { storeKept } from "./store-kept.js";
 import { OxigraphStore } from "../oxigraph-store.js";
 import type { AdaptersOf } from "../adapter.js";
 import { useOxigraph, usedOxigraph } from "../oxigraph-engine.js";
@@ -403,22 +404,6 @@ async function storeEntries(): Promise<
       `${name} loaded but has no \`conformanceEntries\`: its build is stale (tsc -b packages/cascade-runtime builds it)`,
     );
   return built.conformanceEntries;
-}
-
-/** The pod store kept beside each replayed pod, in memory, which the matcher runs over (#1124). */
-async function storeKept(): Promise<
-  NonNullable<ConformanceOptions["keptStore"]>
-> {
-  const name = "@cascade-runtime/pod-store/node";
-  const built = (await import(name)) as {
-    keptStore?: NonNullable<ConformanceOptions["keptStore"]>;
-  };
-  if (built.keptStore === undefined)
-    throw new Error(
-      `${name} loaded but has no \`keptStore\`: its build is stale (tsc -b packages/cascade-runtime builds it)`,
-    );
-  const kept = built.keptStore;
-  return (pod, address) => kept(pod, address);
 }
 
 async function reported(

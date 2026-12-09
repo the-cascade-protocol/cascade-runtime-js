@@ -869,7 +869,16 @@ export class PodMatcher {
   }
 
   /** Runs every rule on the records named and returns the files it wrote, which the caller puts in the pod. */
-  async run(records: Iterable<string>): Promise<Written[]> {
+  async run(
+    records: Iterable<string>,
+    /** Whether the run files the pair the rule joins; every pair, given none. */
+    files: (
+      rule: MatcherRule,
+      record: string,
+      other: string,
+      origin: string,
+    ) => boolean = () => true,
+  ): Promise<Written[]> {
     this.#take(records);
     const taken = (
       this.#taken.all() as unknown as {
@@ -905,7 +914,11 @@ export class PodMatcher {
     for (const [at, { record }] of taken.entries())
       for (const rule of this.ruleList.rules)
         for (const [origin, all] of matched.get(record)?.get(rule.term) ?? []) {
-          const others = all.filter((other) => (place.get(other) ?? -1) < at);
+          const others = all.filter(
+            (other) =>
+              (place.get(other) ?? -1) < at &&
+              files(rule, record, other, origin),
+          );
           if (others.length === 0) continue;
           // A table's rows join only from its current version (M10).
           if (origin !== "" && !this.#rows.current(origin)) continue;
@@ -936,7 +949,7 @@ export class PodMatcher {
    * With `file` false nothing is filed or written: only the everyday lens's M7 check is worked out again, as a store
    * filled from the pod's files needs before it counts the matcher's Sames.
    */
-  async recheck(file = true): Promise<Written[]> {
+  async recheck(file = true, noLongerReached = file): Promise<Written[]> {
     const { db } = this.store;
     // The lens's check is worked out again from every Same the pod would count without it.
     const staleBefore = new Set(
@@ -1085,6 +1098,8 @@ export class PodMatcher {
     this.#judgeStale(judged, staleBefore, runsItsQuery);
     if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
     this.#run = new RunMemo();
+    if (noLongerReached) written.push(...(await this.#noLongerReached()));
+    this.#flush();
     if (file) written.push(...this.#describe());
     this.#flush();
     return written;
@@ -1128,6 +1143,250 @@ export class PodMatcher {
     for (const iri of new Set([...before, ...now]))
       if (before.has(iri) !== now.has(iri))
         for (const member of membersOf(iri)) this.#run.touched.add(member);
+  }
+
+  /**
+   * The pod opened with the tables (O1). The pairs the rule list the pod names joins with the versions it names are
+   * worked out first; then the descriptions of the versions the open adopts go in, so the pod names them (M10); then a
+   * recheck (M7); then a Same is filed for each pair the current rule list and tables join and the pod's own do not,
+   * by M3 and M5 over those pairs, and a finding for each pair a finding rule joins that the pod lacks; then the
+   * finding of the matcher judgments the rule list version no longer reaches (M18); and the reference descriptions
+   * last, M8's and then the adopted line's, oldest first. `named` is the rules of the rule list the pod names, none
+   * when it names none or M11 refuses it.
+   */
+  async open(
+    described: readonly { readonly path: string; readonly triples: Triple[] }[],
+    named: readonly MatcherRule[],
+    /** Takes in the rows of the versions the pod names once the descriptions are in. */
+    adopted: () => Promise<void> = () => Promise.resolve(),
+  ): Promise<Written[]> {
+    const all = this.store.db
+      .prepare("SELECT iri FROM record")
+      .all()
+      .map((row) => long(String(row["iri"])));
+    this.#take(all);
+    this.#rows.forget();
+    // Only a version the pod names joins a pair for the pod's own rule list: a series it names none of judges every
+    // pair it joins.
+    const podNames = this.store.db.prepare(
+      "SELECT 1 FROM pod_named_version WHERE version = ?",
+    );
+    const known = new Set<string>();
+    for (const rule of named)
+      for (const [record, byOrigin] of this.#matching(rule))
+        for (const [origin, others] of byOrigin)
+          if (origin === "" || podNames.get(origin) !== undefined)
+            for (const other of others)
+              known.add(
+                `${rule.justification} ${this.#rows.series(origin)} ${record} ${other}`,
+              );
+    const line: Written[] = [];
+    for (const { path, triples } of described)
+      if (!this.#holds(path)) line.push(this.#write(path, path, triples, []));
+    this.#flush();
+    await adopted();
+    this.#rows.forget();
+    // A pair a matcher Same the pod holds joins, whose rule runs the query it is asserted with, and which used the
+    // current version of its rule's table, if it reads one, is reached already (M9): nothing is filed of it.
+    const { db } = this.store;
+    const hashes = db.prepare(
+      `SELECT DISTINCT hash.object AS hash FROM matcher_assertion assertion
+       JOIN other row ON row.predicate = 'cascade:rowOfRuleListVersion' AND row.object = assertion.rule_list_version
+       JOIN other rule ON rule.subject = row.subject AND rule.predicate = 'cascade:matcherRule' AND rule.object = ?
+       JOIN other hash ON hash.subject = row.subject AND hash.predicate = 'cascade:queryHash'
+       WHERE assertion.judgment = ?
+         AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri)`,
+    );
+    const used = db.prepare(
+      "SELECT source FROM judgment_derived_from WHERE judgment = ?",
+    );
+    const tableVersions = new Set(
+      this.ruleList.rules.flatMap((rule) =>
+        rule.kind === undefined ? [] : this.#rows.origins(short(rule.kind)),
+      ),
+    );
+    const sames = db
+      .prepare(
+        `SELECT judgment.iri, judgment.matcher_rule AS rule, group_concat(member.member, ' ') AS members
+         FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+         WHERE judgment.attributed_to = 'cascade:CascadeMatcher' AND judgment.verdict = 'cascade:Same'
+           AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = judgment.iri)
+         GROUP BY judgment.iri`,
+      )
+      .all();
+    for (const same of sames) {
+      const rule = this.ruleList.rules.find(
+        (each) => short(each.term) === String(same["rule"]),
+      );
+      if (
+        rule === undefined ||
+        !hashes
+          .all(String(same["rule"]), String(same["iri"]))
+          .some((row) => String(row["hash"]) === short(rule.hash))
+      )
+        continue;
+      if (
+        rule.kind !== undefined &&
+        !used
+          .all(String(same["iri"]))
+          .some(
+            (row) =>
+              tableVersions.has(String(row["source"])) &&
+              this.#rows.current(String(row["source"])),
+          )
+      )
+        continue;
+      const members = String(same["members"]).split(" ");
+      const series =
+        rule.kind === undefined
+          ? [""]
+          : used
+              .all(String(same["iri"]))
+              .map((row) => String(row["source"]))
+              .filter((source) => tableVersions.has(source))
+              .map((source) => this.#rows.series(source));
+      for (const each of series)
+        for (const record of members)
+          for (const other of members)
+            if (record !== other)
+              known.add(`${rule.justification} ${each} ${record} ${other}`);
+    }
+    const written = [
+      ...(await this.recheck(true, false)),
+      ...(await this.run(
+        all,
+        (rule, record, other, origin) =>
+          rule.finding === true ||
+          !known.has(
+            `${rule.justification} ${this.#rows.series(origin)} ${record} ${other}`,
+          ),
+      )),
+      ...(await this.#noLongerReached()),
+    ];
+    this.#flush();
+    const folder = this.layout.place(`${CASCADE}ReferenceSeries`).folder ?? "";
+    const isDescription = ({ path }: Written) => path.startsWith(folder);
+    return [
+      ...written.filter((each) => !isDescription(each)),
+      ...written.filter(isDescription),
+      ...line,
+    ];
+  }
+
+  /**
+   * The rule list version's finding of the matcher judgments it no longer reaches (M18), when the version revises
+   * another and the pod holds no such finding of it: every matcher judgment nothing takes back that is asserted with
+   * the query hash of its rule's row in a version this one revises, as the rows the pod describes give it, and not with
+   * this version's row for it, and that no finding the pod holds names. None when it would name none.
+   */
+  async #noLongerReached(): Promise<Written[]> {
+    const { db } = this.store;
+    const version = this.ruleList.version;
+    const index = this.tables?.index ?? [];
+    const earlier: string[] = [];
+    for (let at: string | undefined = version; at !== undefined;) {
+      const from: string = at;
+      at = index.find(
+        ([subject, predicate]) =>
+          subject.value === from && predicate.value === `${PROV}wasRevisionOf`,
+      )?.[2].value;
+      if (at === undefined || at === version || earlier.includes(at)) break;
+      earlier.push(at);
+    }
+    if (earlier.length === 0) return [];
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM other WHERE predicate = 'cascade:noLongerReachedUnderRuleListVersion' AND object = ? LIMIT 1",
+        )
+        .get(short(version)) !== undefined
+    )
+      return [];
+    const shortEarlier = new Set(earlier.map(short));
+    const earlierHashes = new Map<string, Set<string>>();
+    for (const row of db
+      .prepare(
+        `SELECT rule.object AS rule, hash.object AS hash, row.object AS version FROM other row
+         JOIN other rule ON rule.subject = row.subject AND rule.predicate = 'cascade:matcherRule'
+         JOIN other hash ON hash.subject = row.subject AND hash.predicate = 'cascade:queryHash'
+         WHERE row.predicate = 'cascade:rowOfRuleListVersion'`,
+      )
+      .all()) {
+      if (!shortEarlier.has(String(row["version"]))) continue;
+      const rule = String(row["rule"]);
+      earlierHashes.set(
+        rule,
+        (earlierHashes.get(rule) ?? new Set()).add(String(row["hash"])),
+      );
+    }
+    if (earlierHashes.size === 0) return [];
+    // Each matcher judgment nothing takes back and no finding names, with the hashes it is asserted with.
+    const asserted = new Map<string, { rule: string; hashes: Set<string> }>();
+    for (const row of db
+      .prepare(
+        `SELECT judgment.iri, judgment.matcher_rule AS rule, hash.object AS hash
+         FROM judgment
+         JOIN matcher_assertion assertion ON assertion.judgment = judgment.iri
+         JOIN other row ON row.predicate = 'cascade:rowOfRuleListVersion' AND row.object = assertion.rule_list_version
+         JOIN other rule ON rule.subject = row.subject AND rule.predicate = 'cascade:matcherRule'
+                        AND rule.object = judgment.matcher_rule
+         JOIN other hash ON hash.subject = row.subject AND hash.predicate = 'cascade:queryHash'
+         WHERE judgment.attributed_to = 'cascade:CascadeMatcher'
+           AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = judgment.iri)
+           AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri)
+           AND NOT EXISTS (SELECT 1 FROM other target WHERE target.predicate = 'oa:hasTarget'
+                             AND target.object = judgment.iri)
+           AND NOT EXISTS (SELECT 1 FROM matcher_assertion now WHERE now.judgment = judgment.iri
+                             AND now.rule_list_version = ?
+                             AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = now.iri))`,
+      )
+      .all(short(version))) {
+      const iri = String(row["iri"]);
+      const each = asserted.get(iri) ?? {
+        rule: String(row["rule"]),
+        hashes: new Set<string>(),
+      };
+      each.hashes.add(String(row["hash"]));
+      asserted.set(iri, each);
+    }
+    const hashesNow = new Map(
+      this.ruleList.rules.map(({ term, hash }) => [short(term), short(hash)]),
+    );
+    const named = [...asserted]
+      .filter(([, { rule, hashes }]) => {
+        const now = hashesNow.get(rule);
+        if (now !== undefined && hashes.has(now)) return false;
+        return [...(earlierHashes.get(rule) ?? [])].some((hash) =>
+          hashes.has(hash),
+        );
+      })
+      .map(([iri]) => long(iri))
+      .sort(byCodePoint);
+    if (named.length === 0) return [];
+    const iri = (value: string) => ({ termType: "NamedNode", value }) as const;
+    const content = (subject: string): Triple[] => [
+      [iri(subject), iri(`${RDF}type`), iri(`${CASCADE}FindingForReview`)],
+      [
+        iri(subject),
+        iri(`${OA}hasBody`),
+        iri(`${CASCADE}MatcherJudgmentsNoLongerReached`),
+      ],
+      [iri(subject), iri(`${OA}motivatedBy`), iri(`${OA}classifying`)],
+      [
+        iri(subject),
+        iri(`${CASCADE}noLongerReachedUnderRuleListVersion`),
+        iri(version),
+      ],
+      ...named.map((judgment): Triple => [
+        iri(subject),
+        iri(`${OA}hasTarget`),
+        iri(judgment),
+      ]),
+    ];
+    const name = await findingName(content(THIS_FINDING));
+    const path = this.layout.place(`${CASCADE}FindingForReview`).path(name);
+    if (this.#holds(path)) return [];
+    return [this.#write(name, path, content(name), [])];
   }
 
   /**

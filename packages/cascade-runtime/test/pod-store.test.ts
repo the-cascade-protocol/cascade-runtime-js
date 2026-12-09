@@ -9,8 +9,7 @@ import { kitDownload } from "cascade-runtime/fixtures";
 import type { PodReads } from "cascade-runtime/tools";
 import { STORE_TOOLS } from "cascade-runtime/tools/propose";
 
-// A pod opened keeping a store (#1124) answers the store's calls, and the model's tools read them; a pod opened without
-// keeps none. Priya's kit: Kestrel Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each
+// A pod keeps a store (#1124), which answers the store's calls, and the model's tools read them. Priya's kit: Kestrel Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each
 // active; Priya claims the profiles each names, and with no matcher run, the two stay two entries.
 
 const KIT = "priya-natarajan";
@@ -168,16 +167,5 @@ describe("a pod in a folder that keeps a store", () => {
       await again.close();
     }
     assert.deepEqual(made, [true, false]);
-  });
-});
-
-describe("a pod opened without a store", () => {
-  it("keeps none", async () => {
-    const pod = await openPod();
-    try {
-      assert.equal(pod.store, undefined);
-    } finally {
-      await pod.close();
-    }
   });
 });
