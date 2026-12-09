@@ -188,7 +188,6 @@ export interface ReviewItem {
     | "different-result-values"
     | "different-result-units"
     | "criticality-disagrees"
-    | "two-kinds-of-sameness"
     | "judged-different-still-joined"
     | "dates-cannot-tell"
     | "joined-on-one-day"
@@ -250,19 +249,6 @@ function compareKeys(a: readonly string[], b: readonly string[]): number {
   }
   return 0;
 }
-
-/** The matcher's justifications that are exact identity of a medication product (R5, R11): one kind together. */
-const ONE_MEDICATION = new Set([
-  "cascade:SameMedicationCode",
-  "cascade:SameProductCode",
-]);
-
-/** The justifications that say the members are one note (R19, R20, R21): one kind together. */
-const ONE_NOTE = new Set([
-  "cascade:SameNoteTypeAndTextGrownWithinOneOrganization",
-  "cascade:SameNoteTypeAndText",
-  "cascade:SameNoteOrDocumentMasterIdentifier",
-]);
 
 /** A value a version states, with its datatype (`''` for an IRI). */
 interface Said {
@@ -968,7 +954,7 @@ export class Reads {
         about: long(finding),
         names: records,
       });
-    // A person's judgment that someone else withdrew or replaced.
+    // A person's judgment that someone else withdrew, or replaced with a judgment no act retracted (N10).
     for (const row of this.db
       .prepare(
         `SELECT j.iri, 'withdrawn-by-another' AS kind FROM judgment j
@@ -981,6 +967,7 @@ export class Reads {
          SELECT j.iri, 'replaced-by-another' FROM judgment j
          JOIN judgment_replaces r ON r.replaced = j.iri JOIN judgment later ON later.iri = r.judgment
          WHERE ${IS_PERSON("j.attributed_to")} AND later.attributed_to != j.attributed_to
+           AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = later.iri)
          ORDER BY 1, 2`,
       )
       .all()) {
@@ -1243,41 +1230,6 @@ export class Reads {
         about: long(entry),
         names: members(entry),
       });
-    }
-    // Two kinds of sameness: two justifications among the machine's counting Sames of an entry, unless all are exact
-    // identity of a medication (R5, R11) or all say the members are one note (R19, R20, R21); a shared business
-    // identifier within one organization (R18) is certain and adds no kind.
-    const kinds = new Map<string, Set<string>>();
-    for (const row of db
-      .prepare(
-        `SELECT DISTINCT em.entry, j.justification FROM counting_judgment j
-         JOIN judgment_member m ON m.judgment = j.iri
-         JOIN entry_member em ON em.record = m.member
-         WHERE j.verdict = 'cascade:Same' AND j.justification IS NOT NULL
-           AND j.justification <> 'cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganization'
-           AND (j.attributed_to = 'cascade:CascadeMatcher'
-                OR EXISTS (SELECT 1 FROM is_a WHERE subject = j.attributed_to AND class = 'prov:SoftwareAgent'))`,
-      )
-      .all()) {
-      const entry = String(row["entry"]);
-      const why = kinds.get(entry) ?? new Set<string>();
-      why.add(String(row["justification"]));
-      kinds.set(entry, why);
-    }
-    for (const [entry, why] of [...kinds].sort(([a], [b]) =>
-      a < b ? -1 : a > b ? 1 : 0,
-    )) {
-      const all = [...why];
-      if (
-        all.length > 1 &&
-        all.some((each) => !ONE_MEDICATION.has(each)) &&
-        all.some((each) => !ONE_NOTE.has(each))
-      )
-        items.push({
-          kind: "two-kinds-of-sameness",
-          about: long(entry),
-          names: members(entry),
-        });
     }
     // Two records currently different (a counting Different names both, unless no person made it and a person's
     // counting Same names both), each pair once, with the Different of least IRI.

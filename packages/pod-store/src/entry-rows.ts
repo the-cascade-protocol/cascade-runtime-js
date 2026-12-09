@@ -14,6 +14,8 @@ export interface KindContent {
   readonly verification?: string;
   readonly criticality?: string;
   readonly date?: string;
+  /** The date a version states when it states no `date`: a medication's prescription day, a dispense's preparing. */
+  readonly dateOtherwise?: string;
   /** The date a condition ended, which an entry takes from the member its status comes from. */
   readonly abatement?: string;
   /** The status as the API gives it, from the status as written: a medication's by L1, a dispense's by L2. */
@@ -21,10 +23,15 @@ export interface KindContent {
 }
 
 /** A kind that says what happened, when, and its workflow status. */
-const happened = (name: string, date: string): KindContent => ({
+const happened = (
+  name: string,
+  date: string,
+  dateOtherwise?: string,
+): KindContent => ({
   name,
   status: "cascade:workflowStatus",
   date,
+  ...(dateOtherwise === undefined ? {} : { dateOtherwise }),
 });
 
 export const CONTENT: ReadonlyMap<string, KindContent> = new Map([
@@ -51,14 +58,22 @@ export const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   [
     "cascade:PrescribedOrReportedMedication",
     {
-      ...happened("cascade:drugName", "cascade:medicationUseStartDate"),
+      ...happened(
+        "cascade:drugName",
+        "cascade:medicationUseStartDate",
+        "cascade:prescriptionWrittenDate",
+      ),
       classify: medicationStatus,
     },
   ],
   [
     "cascade:MedicationDispense",
     {
-      ...happened("cascade:drugName", "cascade:dispenseHandedOverTime"),
+      ...happened(
+        "cascade:drugName",
+        "cascade:dispenseHandedOverTime",
+        "cascade:dispensePreparedTime",
+      ),
       classify: dispenseStatus,
     },
   ],
@@ -144,7 +159,7 @@ function valuesOf(
         : content.classify(of(content.status)),
     verification: of(content.verification),
     criticality: of(content.criticality),
-    date: of(content.date),
+    date: of(content.date) ?? of(content.dateOtherwise),
     abatement: of(content.abatement),
   };
 }
@@ -366,6 +381,10 @@ function rowOf(
   const named = [lead, ...ranked].find(
     (member) => values.get(member.record)?.name != null,
   );
+  // The date comes from the member the ladder ranks first among those that state one (C7), as date-sources.rq picks it.
+  const dated = ranking(
+    members.filter((member) => values.get(member.record)?.date != null),
+  )[0];
   const critical = members
     .map((member) => values.get(member.record)?.criticality)
     .filter((each): each is string => each != null)
@@ -382,7 +401,7 @@ function rowOf(
           ? "refuted"
           : stated.status,
     criticality: critical ?? null,
-    date: values.get(lead.record)?.date ?? null,
+    date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     statusFrom: stating?.record ?? null,
     abatement: stated?.abatement ?? null,
     sources: members.length,

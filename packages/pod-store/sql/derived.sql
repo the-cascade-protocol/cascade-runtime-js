@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS entry (
   name        TEXT,
   status      TEXT,
   criticality TEXT,
-  -- The date the entry sorts by: the lead's current version's onset, for an allergy.
+  -- The date the entry sorts by: the one stated by the member the ladder ranks first among those that state one (C7).
   date        TEXT,
   -- The member the status comes from, and its abatement date, for a condition.
   status_from TEXT,
