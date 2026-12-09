@@ -9,6 +9,7 @@ import { featureStory, runConformance } from "../src/conformance.js";
 import { featuresOf, readFeature } from "../src/features.js";
 import { MemoryFiles } from "../src/files.js";
 import { KIT_CHECKS, kitsOf } from "../src/kit.js";
+import type { EntriesRead } from "../src/phrases.js";
 import { KIT_FINDINGS_CHECK } from "../src/kit-findings.js";
 import { exitCodeOf } from "../src/node/outcomes.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
@@ -67,6 +68,7 @@ async function inMemory(
   performers: Parameters<typeof runConformance>[0]["performers"],
   withShapes = false,
   tools?: Parameters<typeof runConformance>[0]["tools"],
+  entriesOf?: Parameters<typeof runConformance>[0]["entriesOf"],
 ): ReturnType<typeof runConformance> {
   const files = new MemoryFiles("https://vocabulary.example/");
   for (const [path, text] of Object.entries(texts))
@@ -80,8 +82,22 @@ async function inMemory(
     performers,
     ...(withShapes ? { shapes: await Shapes.read(files, newStore) } : {}),
     ...(tools === undefined ? {} : { tools }),
+    ...(entriesOf === undefined ? {} : { entriesOf }),
   });
 }
+
+/** A store's answers for a pod that holds no record: no entry, no review item, nothing left out. */
+const NO_ENTRIES: EntriesRead = {
+  of: () => Promise.resolve([]),
+  holding: () => Promise.resolve(undefined),
+  shows: () => Promise.resolve(undefined),
+  current: () => Promise.resolve(undefined),
+  counts: () => Promise.resolve(false),
+  subjects: () => Promise.resolve([]),
+  lapsed: () => Promise.resolve(false),
+  review: () => Promise.resolve([]),
+  leftOut: () => Promise.resolve([]),
+};
 
 const ADA_AND_BOB = {
   "runtime/scripted-input/people.ttl": `<urn:uuid:1b4e6a52-8c3f-4d71-9e0a-5f2c7d8b9a10> <http://xmlns.com/foaf/0.1/name> "Ada" ;
@@ -177,6 +193,9 @@ function runObservationsView(): Promise<Reported> {
 `,
     },
     { creation: PERFORMERS.creation },
+    false,
+    undefined,
+    () => Promise.resolve(NO_ENTRIES),
   ).then(reportedBy);
 }
 
