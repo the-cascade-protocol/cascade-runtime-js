@@ -8,6 +8,9 @@ the runtime calls it yet.
 - **`layout.md`** is the same layout as a diagram, made from that file and checked in. A test fails when it is out of
   date; `node packages/pod-store/dist/test/write-diagram.js` writes it again.
 - **`src/layout.ts`** reads that file. A table or a column that does not say what it holds is refused.
+- **`src/reads.ts`** is `Reads`, the read calls of #1124 that do not list entries: a
+  record with its heads, current version, entry, history and judgments; counts of each kind; the clinical folder; the imports, a page at a time, and one import with what it did not
+  carry; the subject and the profiles counted as theirs; and what waits on the person.
 - **`src/writes.ts`** is `PodWrites`: a person's judgment, its withdrawal and a note, each checked with point queries,
   filed where the pod layout files it, loaded at once, and the current revision and entry of each record it touches worked out again.
 - **`src/index.ts`** is `PodStore`. `load` puts one file's statements in: each in the column that holds it, or in
