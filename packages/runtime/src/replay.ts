@@ -9,7 +9,7 @@ import { savedOutputAdapter, stemsOf } from "./saved-output-adapter.js";
 import { CASCADE, type StepFile } from "./step.js";
 import type { StoreFactory } from "./store.js";
 import type { ProposalAnswer, Step, StepKind, Story } from "./story.js";
-import { PAV, PROV } from "./words.js";
+import { PROV } from "./words.js";
 
 const FOAF = "http://xmlns.com/foaf/0.1/";
 
@@ -110,7 +110,7 @@ async function revisionsNamed(
   const named = new Map<string, string>();
   for (const [placeholder, version = ""] of text.matchAll(SETTING)) {
     if (named.has(placeholder)) continue;
-    const { rows } = await pod.select(
+    const { rows } = await pod.selectStated(
       `SELECT DISTINCT ?revision WHERE { ?revision <https://ns.cascadeprotocol.org/cascade#version> <${version}> }`,
     );
     const [only] = rows;
@@ -567,14 +567,25 @@ export class Replay {
   /** The subject when no name is given, else the related person whose record's current version has the name. */
   async #personNamed(pod: CorePod, name: string | undefined): Promise<string> {
     if (name === undefined) return this.#options.story.subject;
-    const { rows } = await pod.select(
-      `SELECT DISTINCT ?person WHERE { ?person a <${CASCADE}RelatedPerson> ; <${PAV}hasCurrentVersion>/<${FOAF}name> ${JSON.stringify(name)} }`,
+    const { rows } = await pod.selectStated(
+      `SELECT DISTINCT ?person ?version WHERE { ?person a <${CASCADE}RelatedPerson> . ?version <${PROV}specializationOf> ?person ; <${FOAF}name> ${JSON.stringify(name)} }`,
     );
-    const [only] = rows;
-    const person = only?.get("person")?.value;
-    if (rows.length !== 1 || person === undefined)
+    const named = rows.map((row) => [
+      row.get("person")?.value ?? "",
+      row.get("version")?.value ?? "",
+    ]);
+    const current = await pod.currentOf(named.map(([person]) => person!));
+    const people = [
+      ...new Set(
+        named.flatMap(([person, version]) =>
+          current.get(person!) === version ? [person!] : [],
+        ),
+      ),
+    ];
+    const [person] = people;
+    if (people.length !== 1 || person === undefined)
       throw new Error(
-        `the pod holds ${rows.length === 0 ? "no" : String(rows.length)} related person${rows.length === 1 ? "" : "s"} named ${name}`,
+        `the pod holds ${people.length === 0 ? "no" : String(people.length)} related person${people.length === 1 ? "" : "s"} named ${name}`,
       );
     return person;
   }

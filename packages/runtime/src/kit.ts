@@ -44,7 +44,6 @@ const SUBCLASS_OF = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
 const DRAFT = /^urn:cascade:output-(\d+)$/;
 const UUID_V4 =
   /^urn:uuid:([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
-const OUT_OF_PLACE = "queries/questions/pod/Which files are out of place.rq";
 /** The lens the pod at the story's last step is read under, for the kit's checks. */
 export const KIT_LENS = "everyday";
 
@@ -798,20 +797,12 @@ export async function requirementFaults(
       ];
 }
 
-/** Check 4: no file the runtime wrote is out of place, by the vocabulary's question and, for stored documents, by path. */
+/** Check 4: no stored document the runtime wrote is out of place, by path, and no file breaks the layout's requirements. */
 async function layoutFaults(
   run: KitRun,
   by: ReadonlyMap<string, ReplayedStep>,
 ): Promise<string[]> {
-  const query = await readText(run.vocabulary, OUT_OF_PLACE);
-  const { rows } = await run.final.select(query);
-  const address = run.replayed.story.address;
-  const faults = rows
-    .filter((row) => row.get("file")?.value.startsWith(address))
-    .map(
-      (row) =>
-        `${row.get("file")?.value} holds ${row.get("thing")?.value}, which the layout files at ${row.get("place")?.value}`,
-    );
+  const faults: string[] = [];
   const stores = run.layout.placements.filter(({ storesBytes }) => storesBytes);
   for (const path of by.keys()) {
     if (run.layout.isRdf(path)) continue;
