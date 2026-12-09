@@ -7,6 +7,7 @@ import {
   MemoryFiles,
   OxigraphStore,
   StoryTime,
+  type WrittenFile,
 } from "@cascade-runtime/runtime";
 import {
   adaptersOfCheckouts,
@@ -60,6 +61,10 @@ for (const [name, bytes] of pullFiles(
 console.log(`${bundle.entry.length} resources`);
 
 const files = new MemoryFiles(ADDRESS);
+/** What the import wrote, with the statements of the files the runtime wrote from triples. */
+const taken: WrittenFile[] = [];
+const store = newPodStore();
+const index = new PodIndex(store, files, ADDRESS);
 const time = new StoryTime();
 time.begin("2026-11-01T09:05:00Z");
 const pod = new CorePod({
@@ -74,6 +79,11 @@ const pod = new CorePod({
   time,
   importers: importersNamed(vocabulary.config.importers),
   references: () => Promise.reject(new Error("an import reads no table")),
+  held: index.held,
+  written: (written) => {
+    taken.push(...written);
+    return Promise.resolve();
+  },
 });
 const adapters = await adaptersOfCheckouts();
 let since = performance.now();
@@ -84,10 +94,8 @@ if (done.refused !== undefined) throw new Error(done.refused);
 console.log(
   `import, the files written (no build): ${ms(since)}, ${done.wrote.length} files`,
 );
-const store = newPodStore();
-const index = new PodIndex(store, files, ADDRESS);
 since = performance.now();
-const took = await index.take(done.wrote);
+const took = await index.take(taken);
 console.log(
   `taken into the store: ${ms(since)} (parse ${took.parse.toFixed(1)}, load ${took.load.toFixed(1)}, derive ${took.derive.toFixed(1)} ms) for ${took.records} records`,
 );

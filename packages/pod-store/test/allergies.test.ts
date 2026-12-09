@@ -6,6 +6,7 @@ import {
   MemoryFiles,
   OxigraphStore,
   StoryTime,
+  type WrittenFile,
 } from "@cascade-runtime/runtime";
 import {
   adaptersOfCheckouts,
@@ -26,6 +27,7 @@ const DOWNLOADS = "conformance/priya-natarajan/scripted-input/priya/downloads/";
 async function priyasPod() {
   const files = new MemoryFiles(ADDRESS);
   const time = new StoryTime();
+  const taken: WrittenFile[] = [];
   const pod = new CorePod({
     runtime: await thisRuntime(),
     pod: files,
@@ -38,6 +40,10 @@ async function priyasPod() {
     time,
     importers: importersNamed(vocabulary.config.importers),
     references: () => Promise.reject(new Error("an import reads no table")),
+    written: (files) => {
+      taken.push(...files);
+      return Promise.resolve();
+    },
   });
   const index = new PodIndex(newPodStore(), files, ADDRESS);
   /** Imports the export or download named at `when`, and takes what it wrote into the store. */
@@ -49,7 +55,7 @@ async function priyasPod() {
       adaptersOfCheckouts,
     );
     assert.equal(done.refused, undefined, done.refused);
-    await index.take(done.wrote);
+    await index.take(taken.splice(0));
     return done;
   };
   return { index, imported };

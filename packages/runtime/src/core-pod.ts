@@ -81,6 +81,7 @@ import { type References, tableTerms } from "./references.js";
 import { Shapes } from "./shapes.js";
 import { matcherJudgmentTouched } from "./shown.js";
 import {
+  type HeldState,
   type OnProgress,
   Refusal,
   type StepContext,
@@ -111,6 +112,12 @@ const REVISION = "revision";
 const KEPT = "kept";
 const STATED = "stated";
 
+/** A file a step wrote, with its statements where the runtime wrote it from triples. */
+export interface WrittenFile {
+  readonly path: string;
+  readonly triples?: readonly Triple[];
+}
+
 export interface CorePodOptions {
   /** The pod's files, named by its address. */
   readonly pod: Files;
@@ -136,6 +143,13 @@ export interface CorePodOptions {
   readonly head?: Head;
   /** Told each new last snapshot once its act is written, to keep it outside the pod; a failure loses only the head. */
   readonly keepHead?: (head: Head) => Promise<void>;
+  /**
+   * Told of every file a step wrote, in the order written, with the statements of those the runtime wrote from
+   * triples, so a store kept beside the pod takes them without reading them back.
+   */
+  readonly written?: (files: readonly WrittenFile[]) => Promise<void>;
+  /** What the pod holds of the records a step names, read from a store kept beside the pod (`StepContext.held`). */
+  readonly held?: HeldState;
   /**
    * When given, the files the build writes are rebuilt under the lens after every step and written to the pod: with
    * `incremental`, the build `derive` makes, kept across steps and rebuilt only where a step reached.
@@ -2392,6 +2406,7 @@ export class CorePod {
           releaseMatcherView: () => this.#releaseMatcherView(),
           keptDataset: () => this.#keptOrBuiltWhole(at),
           selectStated: (query) => this.selectStated(query),
+          ...(options.held === undefined ? {} : { held: options.held }),
         }),
       ).finally(async () => {
         this.#performing = false;
@@ -2410,6 +2425,15 @@ export class CorePod {
         ),
       );
       for (const [path, file] of this.#writing) this.#chain.set(path, file);
+      if (options.written !== undefined && writes.committed.length > 0) {
+        const stated = writes.stated;
+        await options.written(
+          writes.committed.map((path) => {
+            const triples = stated.get(path);
+            return triples === undefined ? { path } : { path, triples };
+          }),
+        );
+      }
       if (head !== undefined) {
         this.#head = head;
         this.#headHeld = true;
