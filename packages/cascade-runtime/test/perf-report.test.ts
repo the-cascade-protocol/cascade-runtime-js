@@ -26,7 +26,6 @@ import { resolved } from "../src/node/resolved.js";
 import { loadPlainly } from "./perf-floor.js";
 import { rowsOfHeld } from "./perf-held.js";
 import { rowsOfJobs } from "./perf-jobs-held.js";
-import { heldQueries, rowsOfQueries } from "./perf-queries-held.js";
 import { profileOf, syntheticPull } from "./import-bench.js";
 import {
   changedBundle,
@@ -110,12 +109,6 @@ const compare = (await import(
     ),
   ).href
 )) as Compare;
-
-const file = (rows: Row[]) => ({
-  env: { os: "linux", runner: "ci; cpu", cpus: 4, node: "24.0.0" },
-  commit: { runtime: "a".repeat(40) },
-  results: rows,
-});
 
 /**
  * The runtime's performance file is rows in cascade-bridge-spec's result format: the headline times come from unprobed
@@ -1036,120 +1029,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         explain("reopen-after-kill-synthea-10y/total") ?? "",
         /stopped|closed/i,
       );
-    });
-  });
-
-  describe("given every query of the vocabulary asked of one pod on both engines", () => {
-    const rows = rowsOfQueries();
-    const at = (name: string) =>
-      rows.find((row) => row.name === `each-query-synthea-10y/${name}`);
-
-    it("writes the time of each engine, its rows with a fingerprint, whether they agree, and the query that ran past its limit, under the name of the query's file", () => {
-      assert.deepEqual(
-        rows.filter((row) => refused(row) !== undefined),
-        [],
-      );
-      assert.equal(new Set(rows.map(({ name }) => name)).size, rows.length);
-      const lab = "questions-pod-my-lab-results.rq";
-      assert.equal(at(`sparql/${lab}`)?.value, 1.8);
-      assert.equal(at(`sparql/${lab}`)?.kind, "clock");
-      assert.equal(at(`sql/${lab}`)?.value, 0.036);
-      assert.equal(at(`page/${lab}`)?.value, 0.004);
-      assert.equal(at(`rows/${lab}`)?.value, 8100);
-      assert.equal(at(`rows/${lab}`)?.kind, "output");
-      assert.match(at(`rows/${lab}`)?.sha256 ?? "", /^[0-9a-f]{64}$/);
-      assert.equal(at(`equal/${lab}`)?.value, 1);
-      assert.equal(
-        at("equal/questions-pod-what-each-folder-holds.rq")?.value,
-        0,
-      );
-      assert.equal(at("sql/views-lab-results.rq")?.value, 0.2);
-      // A query with no .sql has its reference time and rows and no SQL row and no verdict.
-      assert.equal(at("sparql/derivations-records.rq")?.value, 0.8);
-      assert.equal(at("sql/derivations-records.rq"), undefined);
-      assert.equal(at("equal/derivations-records.rq"), undefined);
-      // The one over its limit says so, in the schema's form: seconds, an output.
-      const over = at("timeout/questions-pod-what-each-folder-holds.rq");
-      assert.equal(over?.value, 60);
-      assert.equal(over?.unit, "s");
-      assert.equal(over?.kind, "output");
-      assert.equal(at(`timeout/${lab}`), undefined);
-      // A query the pod's database cannot run is counted, says why, and is left without a time.
-      assert.equal(at("sparql/tables-agreement.rq"), undefined);
-      assert.equal(at("not-run/tables-agreement.rq")?.value, 1);
-      assert.match(
-        at("not-run/tables-agreement.rq")?.extra ?? "",
-        /reference tables/,
-      );
-      assert.match(
-        at(`sparql/${lab}`)?.extra ?? "",
-        /questions\/pod\/My lab results\.rq$/,
-      );
-      assert.equal(at("reference-load")?.value, 0.9);
-      assert.equal(at("database-load")?.value, 1.4);
-      assert.equal(at("count/queries")?.value, 6);
-      assert.equal(at("count/with-sql")?.value, 3);
-      assert.equal(at("count/without-sql")?.value, 3);
-      assert.equal(at("count/not-run")?.value, 1);
-    });
-
-    const queries$ = (name: string) =>
-      import(
-        pathToFileURL(
-          fileURLToPath(
-            new URL(`../../../../scripts/${name}`, import.meta.url),
-          ),
-        ).href
-      ) as Promise<{
-        queriesKeys(file: object): string[];
-        queriesOf(
-          file: object,
-          key: string,
-        ):
-          | {
-              lines: { id: string; text: string }[];
-              queries: { name: string; sparql?: number; sql?: number }[];
-            }
-          | undefined;
-        queriesHtml(page: object, options?: object): string;
-      }>;
-    it("says that the reference engine itself failed on a query, as that and not as a SQL version that gave no answer or a query not asked", async () => {
-      const { queriesOf, queriesHtml } = await queries$("perf-queries.mjs");
-      const failedOn = file(
-        rowsOfQueries("synthea-10y", {
-          ...heldQueries(),
-          queries: [
-            {
-              rq: "views/lab-results.rq",
-              kind: "view",
-              records: 0,
-              hasSql: true,
-              why: "the reference engine failed: out of memory",
-            },
-          ],
-        }),
-      );
-      const rows = failedOn.results as { name: string; extra?: string }[];
-      assert.equal(
-        rows.some(({ name }) => name.includes("/equal/views-lab-results.rq")),
-        false,
-        "no verdict on a SQL version that was never compared",
-      );
-      const page = queriesOf(failedOn, "synthea-10y") as unknown as {
-        lines: { id: string; text: string }[];
-      };
-      assert.equal(
-        page.lines.some((line) => line.id === "failed"),
-        false,
-        "not a SQL version that gave no answer",
-      );
-      assert.match(
-        page.lines.find((line) => line.id === "reference-failed")?.text ?? "",
-        /1 query failed on the reference engine: lab-results/,
-      );
-      const html = queriesHtml(page, { heading: "" });
-      assert.match(html, /the reference engine failed: out of memory/);
-      assert.doesNotMatch(html, /not asked: the reference engine failed/);
     });
   });
 });

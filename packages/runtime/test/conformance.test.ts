@@ -14,25 +14,10 @@ import { featuresOf, readFeature } from "../src/features.js";
 import { MemoryFiles } from "../src/files.js";
 import { KIT_CHECKS, kitsOf } from "../src/kit.js";
 import { KIT_FINDINGS_CHECK } from "../src/kit-findings.js";
-import { exitCodeOf } from "../src/node/sql-run.js";
+import { exitCodeOf } from "../src/node/outcomes.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { PERFORMERS } from "../src/replay.js";
 import { Shapes } from "../src/shapes.js";
-import {
-  MANIFESTS_CHECK,
-  sqlCheckTest,
-  sqlComparisons,
-  sqlFunctionTest,
-  sqlKeyedTest,
-  sqlTest,
-  sqlVectorsInOxigraphTest,
-  VIEWS,
-} from "../src/sql-check.js";
-import {
-  SQL_STATIC_CHECKS,
-  SQL_WHOLE_RUN_CHECKS,
-} from "../src/sql-static-check.js";
-import { SQL_FUNCTION_VECTORS } from "../src/statements.js";
 import { Union } from "../src/store.js";
 import { layout, RUNTIME, ROOT, vocabulary } from "./vocabulary.js";
 
@@ -639,9 +624,6 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
  * is check 1 of a kit, run.
  * @rule runtime/the-kit.feature Check 1
  */
-/** Why the report holds no SQL check: the store epic replaces the `.sql` twins. */
-const SQL_CHECKS_SKIPPED: string | undefined = "legacy: replaced by #1124";
-
 describe("Reporting a conformance run · npm run conformance -- --report <file>", () => {
   describe("given the report of one run over the vocabulary", () => {
     let outcomes: Map<string, Outcome[]>;
@@ -713,49 +695,18 @@ describe("Reporting a conformance run · npm run conformance -- --report <file>"
           `${files.iri}${kit}/#${KIT_FINDINGS_CHECK}`,
           KIT_FINDINGS_CHECK,
         );
-      // A whole conformance run makes no SQL check while the store epic replaces the `.sql` twins, so the report holds none.
-      if (SQL_CHECKS_SKIPPED !== undefined) return;
-      const { functions } = JSON.parse(
-        new TextDecoder().decode(await files.read(SQL_FUNCTION_VECTORS)),
-      ) as { functions: Record<string, unknown> };
-      for (const name of Object.keys(functions)) {
-        tested.set(sqlFunctionTest(files, name), name);
-        tested.set(sqlVectorsInOxigraphTest(files, name), name);
-      }
-      for (const check of [
-        MANIFESTS_CHECK,
-        ...Object.keys(SQL_STATIC_CHECKS),
-        ...Object.keys(SQL_WHOLE_RUN_CHECKS),
-      ])
-        tested.set(sqlCheckTest(files, check), check);
-      const named = new Map<string, readonly string[]>();
-      for (const [fixture, queries] of await sqlComparisons(
-        files,
-        newStore,
-        undefined,
-        undefined,
-        undefined,
-        named,
-      )) {
-        for (const [rq, under] of queries)
-          for (const lens of under)
-            tested.set(sqlTest(files, { rq }, fixture, lens), rq);
-        if (named.get(fixture)?.includes(VIEWS))
-          for (const lens of [...queries.values()].flat())
-            tested.set(sqlKeyedTest(files, fixture, lens), `${fixture} keyed`);
-      }
     }
 
     before(async () => {
       await Promise.all([readReport(), readTested()]);
     });
 
-    it("holds one assertion for each example of every feature file, each check of every kit, each SQL function, and each `.sql` over each fixture and lens its manifest chooses, and no other", () => {
+    it("holds one assertion for each example of every feature file, and each check of every kit, and no other", () => {
       assert.deepEqual([...outcomes.keys()].sort(), [...tested.keys()].sort());
       for (const [test, found] of outcomes) assert.equal(found.length, 1, test);
     });
 
-    it("reports every example, every kit check and every SQL check as passed, but those the store does not answer yet", () => {
+    it("reports every example and every kit check as passed, but those the store does not answer yet", () => {
       for (const [iri, name] of tested) {
         const found = outcomes.get(iri);
         assert.deepEqual(
