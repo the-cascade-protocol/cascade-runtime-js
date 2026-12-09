@@ -20,19 +20,16 @@ const STORE: StoreReads = {
   activity: (options) => (asked.push(options), { items: [] }),
   subject: () => ({ id: "urn:x:ada", name: null, profiles: [] }),
 };
-const reads = (store?: StoreReads): PodReads =>
+const reads = (store: StoreReads): PodReads =>
   ({
     pods: async () => ({ pods: [{ name: "p" }] }),
     store: async () => store,
   }) as unknown as PodReads;
-const run = (name: string, input: object, store: StoreReads | null = STORE) =>
-  STORE_TOOLS.find((tool) => tool.name === name)!.run(
-    reads(store ?? undefined),
-    {
-      pod: "p",
-      ...input,
-    },
-  );
+const run = (name: string, input: object, store: StoreReads = STORE) =>
+  STORE_TOOLS.find((tool) => tool.name === name)!.run(reads(store), {
+    pod: "p",
+    ...input,
+  });
 
 test("the tools are the store's, and ask is none of them", () => {
   const names = toolsFor({ canAsk: false }).map(({ name }) => name);
@@ -73,8 +70,7 @@ test("list_activity passes only what is asked", async () => {
   assert.deepEqual(asked, [{ limit: 3 }]);
 });
 
-test("a host that keeps no store refuses, and so does a store that lists no entries yet", async () => {
-  await assert.rejects(run("counts", {}, null), /no store/);
+test("a store that lists no entries yet refuses", async () => {
   await assert.rejects(run("list_entries", { kind: "allergy" }), /entries/);
 });
 

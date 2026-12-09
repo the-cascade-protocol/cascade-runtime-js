@@ -309,8 +309,7 @@ interface Underway {
 
 /** Each profile no one has said whether it is the subject's, with each hospital whose records name it. */
 async function waitingForAnswer(pod: Pod): Promise<Waiting[]> {
-  // Every pod keeps a store (#1124): its review lists the profiles no one has answered for (M2a).
-  if (pod.store === undefined) return [];
+  // The store's review lists the profiles no one has answered for (M2a).
   return (
     (await pod.store.review()) as readonly {
       kind: string;
@@ -539,14 +538,9 @@ export function podApi(
     }
   }
 
-  /** The store's calls over the pod `given` names (#1124); a pod the host opens keeping no store is refused. */
+  /** The store's calls over the pod `given` names (#1124). */
   async function storeOf(given: string | undefined) {
-    const pod = await podNamed(await known(given));
-    if (pod.store === undefined)
-      throw new Refusal(
-        "this pod keeps no store: the host opens its pods without one",
-      );
-    return pod.store;
+    return (await podNamed(await known(given))).store;
   }
 
   /** `found`, or a refusal naming what the pod does not hold. */

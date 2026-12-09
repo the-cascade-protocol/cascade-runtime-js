@@ -67,8 +67,8 @@ export interface PodReads {
     tool: string;
     input?: object;
   }): Promise<{ value: unknown; found?: readonly LabChange[] }>;
-  /** The store's reads of the pod (#1124); absent when the host keeps no store, and then the store's tools refuse. */
-  store?(input: { pod: string }): Promise<StoreReads | undefined>;
+  /** The store's reads of the pod, which every pod keeps (#1124). */
+  store(input: { pod: string }): Promise<StoreReads>;
   /** What the reference tables and the pod's verdicts against them answer for the pod; absent, or none, when the tables are off. */
   tables?(input: { pod: string }): Promise<TableLookups | undefined>;
   /**

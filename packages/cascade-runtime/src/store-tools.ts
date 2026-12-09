@@ -80,10 +80,7 @@ const CURSOR = {
 } as const;
 
 async function storeOf(reads: PodReads, input: ToolInput): Promise<StoreReads> {
-  const store = await reads.store?.({ pod: input["pod"] as string });
-  if (store === undefined)
-    throw new Refusal("this host keeps no store for the pod");
-  return store;
+  return reads.store({ pod: input["pod"] as string });
 }
 
 /** `found` or, for an IRI the pod does not hold, a refusal naming it. */

@@ -12,8 +12,7 @@ export const entriesOf = (kind: string, status?: string): StoreRead => [
     store.entries?.({ kind, ...(status === undefined ? {} : { status }) }),
 ];
 
-/** Runs a store read of the opened pod; a pod that keeps no store is an error, not a zero. */
-export async function readStore(pod: Pod, [name, read]: StoreRead) {
-  if (pod.store === undefined) throw new Error(`no store to read ${name} from`);
+/** Runs a store read of the opened pod. */
+export async function readStore(pod: Pod, [, read]: StoreRead) {
   return read(pod.store);
 }

@@ -190,8 +190,8 @@ export interface StoreBeside {
 export interface Pod {
   /** The pod's naming base, ending in a slash. */
   readonly address: string;
-  /** The store's calls over the pod, where the pod was opened keeping a store; else none. */
-  readonly store?: StoreReads;
+  /** The store's calls over the pod: every pod keeps a store beside it (#1124). */
+  readonly store: StoreReads;
   /** The one cascade:Subject. */
   readonly subject: string;
   /** The pod's owner, who acts in it as the subject: the subject's IRI. */
@@ -464,8 +464,8 @@ export interface Parts {
   /** The export or download at the path, as the files it is in and its name there, or why no path is read. */
   exportAt(path: string): Export | string;
   loadAdapters(): Promise<LoadedAdapters>;
-  /** Makes the store a pod keeps beside it; none keeps none, the default. */
-  readonly keepStore?: KeepStore;
+  /** Makes the store every pod keeps beside it (#1124). */
+  readonly keepStore: KeepStore;
   /** The file the store of a pod in the folder is kept in between sessions; none keeps it in memory. */
   readonly storeBeside?: (folder: string) => string;
 }
@@ -628,8 +628,8 @@ function newBase(): string {
 }
 
 class OpenPod implements Pod {
-  store?: StoreReads;
-  #kept: KeptStore | undefined;
+  readonly store: StoreReads;
+  readonly #kept: KeptStore;
   readonly #parts: Parts;
   readonly #core: CorePod;
   readonly #answers: Answers | undefined;
@@ -658,8 +658,11 @@ class OpenPod implements Pod {
     answers: Answers | undefined,
     readonly encrypted: boolean,
     titled: boolean,
+    kept: KeptStore & { readonly reads: StoreReads },
     adopting?: Adopting,
   ) {
+    this.store = kept.reads;
+    this.#kept = kept;
     this.#titled = titled;
     this.#parts = parts;
     this.#core = core;
@@ -879,19 +882,13 @@ class OpenPod implements Pod {
     return this.#unheldBefore?.catch(queued) ?? queued();
   }
 
-  /** Keeps the store beside the pod: its calls are the pod's `store`, and it is let go of as the pod closes. */
-  keep(kept: KeptStore & { readonly reads: StoreReads }): void {
-    this.store = kept.reads;
-    this.#kept = kept;
-  }
-
   close(): Promise<void> {
     this.#waiting?.start();
     this.#closing = true;
     return this.#next(async () => {
       this.#closed = true;
       this.#core.close();
-      await this.#kept?.close?.();
+      await this.#kept.close?.();
       const loaded = this.#adapters;
       this.#adapters = undefined;
       if (loaded !== undefined) await (await loaded).close();
@@ -1366,12 +1363,12 @@ class OpenPod implements Pod {
     }));
   }
 
-  /** A call of the pod's store: every pod keeps one (#1124), and one opened without refuses. */
+  /** A call of the pod's store, which every pod keeps (#1124); refused where the store gives no such call. */
   #storeCall<
     K extends
       "labResults" | "medicationHistory" | "joinedBy" | "subject" | "review",
   >(name: K): NonNullable<StoreReads[K]> {
-    const call = this.store?.[name];
+    const call = this.store[name];
     if (call === undefined)
       throw new Refusal(`this pod keeps no store to answer ${name} from`);
     return call.bind(this.store) as NonNullable<StoreReads[K]>;
@@ -1389,13 +1386,12 @@ function coreOver(
   address: string,
   subject: string,
   title: string | undefined,
-  writer?: { readonly head: Head | undefined },
-  kept?: KeptStore,
+  writer: { readonly head: Head | undefined } | undefined,
+  kept: KeptStore,
 ): CorePod {
   return new CorePod({
-    ...(kept === undefined
-      ? {}
-      : { held: kept.held, written: (files) => kept.written(files) }),
+    held: kept.held,
+    written: (files) => kept.written(files),
     pod,
     address,
     subject,
@@ -1519,7 +1515,7 @@ export async function openPodWith(
       folder === undefined
         ? new MemoryFiles(address)
         : parts.folder(folder, address).files;
-    const kept = await parts.keepStore?.(
+    const kept = await parts.keepStore(
       files,
       address,
       storeBeside(parts, folder, files, address, encrypted),
@@ -1555,8 +1551,8 @@ export async function openPodWith(
       answers,
       encrypted,
       title !== undefined,
+      kept,
     );
-    if (kept !== undefined) pod.keep(kept);
     return pod;
   }
   const store = parts.newStore();
@@ -1580,7 +1576,7 @@ export async function openPodWith(
     titled: title !== undefined,
   });
   const files = parts.folder(folder, address).files;
-  const kept = await parts.keepStore?.(
+  const kept = await parts.keepStore(
     files,
     address,
     storeBeside(parts, folder, files, address, encrypted),
@@ -1605,11 +1601,11 @@ export async function openPodWith(
     answers,
     encrypted,
     title !== undefined,
+    kept,
     options.adopt === false
       ? undefined
       : await tablesChanged(parts.tables, references, core, address, disk.name),
   );
-  if (kept !== undefined) pod.keep(kept);
   return pod;
 }
 

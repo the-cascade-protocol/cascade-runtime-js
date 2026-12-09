@@ -18,7 +18,6 @@ interface AppBuild {
   Refusal: new (...rest: never[]) => Error;
   browserHost(options?: {
     samples: { names: readonly string[]; at: string };
-    store?: boolean;
   }): object;
   worthALook(
     answers: object,
@@ -94,7 +93,6 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
         const host = () =>
           browserHost({
             samples: { names: [person], at: new URL("/", location.href).href },
-            store: true,
           });
         const allergens = (page: { entries: { name: string | null }[] }) =>
           page.entries.map(({ name }) => String(name)).sort();
@@ -160,7 +158,6 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
                 names: [person],
                 at: new URL("/", location.href).href,
               },
-              store: true,
             }),
             { sections: [] },
           );
@@ -197,7 +194,6 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
                 names: [person],
                 at: new URL("/", location.href).href,
               },
-              store: true,
             }),
             { sections: [] },
           );

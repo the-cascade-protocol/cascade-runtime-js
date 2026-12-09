@@ -5,7 +5,6 @@ import { randomId, Refusal, Unopened } from "@cascade-runtime/runtime";
 import { changeTools, findChanges } from "../changes.js";
 import { checkInput } from "../check.js";
 import { openPod, tablesBeside } from "../index.js";
-import { keptStore } from "./store.js";
 import type { KeepStore, Pod } from "../pod.js";
 import type { Tables } from "../tables.js";
 import { storeRows } from "../pod-tools.js";
@@ -58,7 +57,10 @@ export function podsIn(
       return names.sort();
     },
     open: (name) =>
-      openPod(join(folder, name), { store: options.store ?? keptStore }),
+      openPod(
+        join(folder, name),
+        options.store === undefined ? {} : { store: options.store },
+      ),
     tables: () => tablesBeside(folder),
   };
 }

@@ -31,8 +31,6 @@ export interface BrowserHostOptions {
   readonly hospitals?: Hospitals;
   /** The world's date the demo hospitals answer as of. */
   readonly world?: World;
-  /** Whether each pod opens keeping a store (#1124), so the store's calls answer over it, as `nodeHost`'s `store` does. */
-  readonly store?: boolean;
 }
 
 /** The names of the databases here whose name starts with `prefix`, without it. */
@@ -54,7 +52,6 @@ export function browserHost({
   unsaid = () => {},
   hospitals,
   world,
-  store = false,
 }: BrowserHostOptions = {}): PodHost {
   const published = samples && new URL(samples.at, location.href);
   if (published !== undefined && !published.pathname.endsWith("/"))
@@ -65,8 +62,7 @@ export function browserHost({
     pods: {
       names: () => databases(DATABASE),
       title: (name) => podTitle(name),
-      open: (name, options) =>
-        openPod(name, store ? { ...options, store } : options),
+      open: (name, options) => openPod(name, options),
       checkSecret: (name, secret) => checkSecret(name, secret),
       /** Deletes the pods and their answers, with `all` every answers database; never the tables. */
       async remove(names, { all = false } = {}) {
@@ -88,7 +84,6 @@ export function browserHost({
     copySample: (name) =>
       openPod(name, {
         from: new URL(`${name}/pod/`, published).href,
-        ...(store && { store }),
       }),
     tables: (pod) => appTables(pod),
     checkTables: () => checkTables(),

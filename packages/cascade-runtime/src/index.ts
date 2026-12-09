@@ -1,7 +1,6 @@
 import { dirname, join, resolve as absolute } from "node:path";
 import { argon2id } from "@cascade-runtime/runtime/node";
 import { resolved } from "./node/resolved.js";
-import { keptStore } from "./node/store.js";
 import { acceptOptions } from "./options.js";
 import { checkedOutcome, startedOutcome } from "./outcomes.js";
 import type { Phase } from "./phase.js";
@@ -235,7 +234,7 @@ export async function openPod(
   const { store, ...opening } = options;
   const parts = {
     ...(await resolved()),
-    keepStore: store ?? keptStore,
+    ...(store === undefined ? {} : { keepStore: store }),
   };
   if (folder === undefined) return openFolderPod(parts, folder, opening);
   const pods = dirname(absolute(folder));

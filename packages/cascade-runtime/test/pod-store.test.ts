@@ -17,7 +17,7 @@ const KIT = "priya-natarajan";
 describe("a pod that keeps a store", () => {
   let pod: Pod;
   before(async () => {
-    pod = await openPod(undefined, { store: keptStore });
+    pod = await openPod();
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
@@ -73,7 +73,7 @@ describe("a pod that keeps a store and matches what it imports", () => {
   // here answered by the store.
   let pod: Pod;
   before(async () => {
-    pod = await openPod(undefined, { store: keptStore });
+    pod = await openPod();
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),

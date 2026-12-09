@@ -192,8 +192,6 @@ export async function askerOf(
 ): Promise<PodFacts & { close(): Promise<void> }> {
   if (prepared.runtime === undefined) {
     const pod = await openPrepared(prepared);
-    if (pod.store === undefined)
-      throw new Error("the case's pod was opened keeping no store");
     return { ...podFactsOf(pod.store), close: () => pod.close() };
   }
   const read = pinned(
