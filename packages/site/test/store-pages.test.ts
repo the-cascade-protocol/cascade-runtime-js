@@ -7,7 +7,7 @@ import { kitDownload } from "cascade-runtime/fixtures";
 import { storePages } from "../src/store-pages.js";
 
 // A pod's pages read from the store's calls (#1124). Priya's kit: Kestrel Harbor sends her aspirin allergy through
-// Apple Health (E2) and as a C-CDA (E3), each active; the matcher joins the two by their one code (M2), so the pod
+// Apple Health (E2) and as a C-CDA (E3), each active; Priya claims the profiles each names; the matcher joins the two by their one code (M2), so the pod
 // holds one allergy entry of two records.
 
 const KIT = "priya-natarajan";
@@ -34,7 +34,9 @@ describe("a pod's pages from the store", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download);
+      const imported = await pod.import(download, {
+        claimProfiles: (named) => named,
+      });
       assert.equal(imported.refused, undefined, imported.refused);
     }
     pages = storePages(pod.store as unknown as StoreCalls);
