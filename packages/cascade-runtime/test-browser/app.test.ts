@@ -87,7 +87,7 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
   });
 
   describe("given Alex Rivera's sample published beside the app", () => {
-    it("copies it into IndexedDB with a store beside it, which lists Alex's allergies and opens again as it was kept", async (t) => {
+    it("copies it into IndexedDB with a store beside it, which lists Alex's allergies and her active ones, and opens again as it was kept", async (t) => {
       const seen = await page.evaluate(async (person) => {
         const url = "/dist/browser/app.js";
         const { browserHost, podApi } = (await import(url)) as AppBuild;
@@ -107,6 +107,7 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
           status: "active",
         });
         const madeMs = performance.now() - at;
+        const all = await first.entries({ pod: person, kind: "allergy" });
         const { kinds } = await first.counts({ pod: person });
         await first.close();
         const again = podApi(host(), { sections: [] });
@@ -123,7 +124,8 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
         await again.close();
         return {
           made,
-          allergens: allergens(listed),
+          allergens: allergens(all),
+          active: allergens(listed),
           reopened: allergens(reopened),
           counted: kinds.length > 0,
           ms: { madeMs, reopenMs, listMs },
@@ -133,10 +135,12 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
       t.diagnostic(
         `copy, open and make the store, then list: ${ms.madeMs.toFixed(0)} ms; open again from the kept store, then list: ${ms.reopenMs.toFixed(0)} ms; list once open: ${ms.listMs.toFixed(1)} ms`,
       );
+      // The peanut allergy Alex entered herself supplies no status (P16), so it is an allergy but not an active one.
       assert.deepEqual(read, {
         made: { pod: PERSON, loaded: true },
         allergens: ["Latex", "Peanuts", "Penicillin", "Sulfamethoxazole"],
-        reopened: ["Latex", "Peanuts", "Penicillin", "Sulfamethoxazole"],
+        active: ["Latex", "Penicillin", "Sulfamethoxazole"],
+        reopened: ["Latex", "Penicillin", "Sulfamethoxazole"],
         counted: true,
       });
     });
