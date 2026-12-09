@@ -101,59 +101,6 @@ export async function variantClassification(
       };
 }
 
-/**
- * The rows a variant finds in the current version of every variant classifications series, as `tables/agreement.rq`
- * finds them: through its ClinVar IDs when it has any, through its HGVS expressions only when it has none. Each version
- * comes with the row subjects it holds for the variant; a version holding none is left out.
- */
-export async function variantRowsFound(
-  context: TablesContext,
-  variant: VariantAsked,
-): Promise<{ series: string; version: string; rows: ClassificationRow[] }[]> {
-  const [references, { codeSystems }] = await Promise.all([
-    context.references(),
-    context.terms(),
-  ]);
-  const uri = (system: string): string => {
-    const found = codeSystems.find(
-      (each) => each.iri === `${CASCADE}${system}`,
-    );
-    if (found === undefined)
-      throw new Error(
-        `the vocabulary registers no code system cascade:${system}`,
-      );
-    return found.uriSpace;
-  };
-  const codes =
-    variant.variations.length > 0
-      ? variant.variations.map((each) => codeIri(uri("ClinVar"), each))
-      : variant.hgvs.map((each) => codeIri(uri("HGVS"), each));
-  const found: {
-    series: string;
-    version: string;
-    rows: ClassificationRow[];
-  }[] = [];
-  for (const { series, version } of currentOfKind(
-    references,
-    context.options.preference,
-    CLASSIFICATIONS,
-  )) {
-    const index = await context.indexes.codesIn(version);
-    const subjects = [
-      ...new Set(codes.flatMap((code) => index.get(code) ?? [])),
-    ];
-    if (subjects.length === 0) continue;
-    const text = await context.indexes.text(version);
-    const rows: ClassificationRow[] = [];
-    for (const subject of subjects)
-      rows.push(
-        await classificationRow(context, subject, rowsAbout(text, subject)),
-      );
-    found.push({ series, version, rows });
-  }
-  return found;
-}
-
 /** A variant classifications row, read from the lines of its subject. */
 export async function classificationRow(
   context: TablesContext,

@@ -114,6 +114,7 @@ export interface StoreCalls {
   exportLens: PodIndex["facts"]["exportLens"];
   codeNames: TableRows["codeNames"];
   retiredCodes: TableRows["retiredCodes"];
+  variantRows: TableRows["variantRows"];
 }
 
 /** A store a pod keeps, as `openPod`'s `store` option gives it. */
@@ -229,6 +230,7 @@ export async function keptOn(
       exportLens: () => facts.exportLens(),
       codeNames: (codes) => new TableRows(store.db).codeNames(codes),
       retiredCodes: (codes) => new TableRows(store.db).retiredCodes(codes),
+      variantRows: (variant) => new TableRows(store.db).variantRows(variant),
     },
   };
 }
