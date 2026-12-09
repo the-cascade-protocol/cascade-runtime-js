@@ -9,6 +9,7 @@ import { CurrentRevisions } from "./current.js";
 import { Entries } from "./entries.js";
 import { EntryRows } from "./entry-rows.js";
 import { StoreHeld } from "./held.js";
+import { Reads } from "./reads.js";
 import type { PodStore } from "./index.js";
 
 /** How long each part of taking files in took, in milliseconds. */
@@ -26,6 +27,8 @@ export interface Took {
  */
 export class PodIndex {
   readonly calls: EntryCalls;
+  /** The store's other read calls: a record, counts, review, imports, the subject. */
+  readonly reads: Reads;
   /** What the store holds of the records an import names, for the pod's `held` option. */
   readonly held: StoreHeld;
   readonly #current: CurrentRevisions;
@@ -41,6 +44,7 @@ export class PodIndex {
     readonly address: string,
   ) {
     this.calls = new EntryCalls(store.db);
+    this.reads = new Reads(store.db);
     this.held = new StoreHeld(store.db);
     this.#current = new CurrentRevisions(store.db);
     this.#entries = new Entries(store.db);

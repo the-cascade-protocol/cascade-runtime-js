@@ -5,7 +5,7 @@ import { acceptOptions } from "./options.js";
 import { checkedOutcome, startedOutcome } from "./outcomes.js";
 import type { Phase } from "./phase.js";
 import { checkFolderSecret, openFolderPod } from "./node/folder-pod.js";
-import type { Pod } from "./pod.js";
+import type { KeepStore, Pod } from "./pod.js";
 import { CHECK_ON_OPEN_MS, type Tables } from "./tables.js";
 
 export type {
@@ -15,6 +15,7 @@ export type {
   Imported,
   ImportOptions,
   ImportProgress,
+  KeepStore,
   Opened,
   Page,
   Pod,
@@ -219,18 +220,33 @@ export function tablesBeside(pods = "pods", phase?: Phase): Promise<Tables> {
  */
 export async function openPod(
   folder?: string,
-  options: { title?: string; secret?: string; key?: Uint8Array } = {},
+  options: {
+    title?: string;
+    secret?: string;
+    key?: Uint8Array;
+    /** Keeps a store beside the pod (#1124), off by default: `keptStore` of `@cascade-runtime/pod-store/node`. */
+    store?: KeepStore;
+  } = {},
 ): Promise<Pod> {
-  acceptOptions("openPod", options, { title: true, secret: true, key: true });
-  const parts = await resolved();
-  if (folder === undefined) return openFolderPod(parts, folder, options);
+  acceptOptions("openPod", options, {
+    title: true,
+    secret: true,
+    key: true,
+    store: true,
+  });
+  const { store, ...opening } = options;
+  const parts = {
+    ...(await resolved()),
+    ...(store === undefined ? {} : { keepStore: store }),
+  };
+  if (folder === undefined) return openFolderPod(parts, folder, opening);
   const pods = dirname(absolute(folder));
   const release = holdTablesBeside(pods);
   try {
     const pod = await openFolderPod(
       { ...parts, tables: await tablesBeside(pods) },
       folder,
-      options,
+      opening,
     );
     const close = pod.close.bind(pod);
     pod.close = async () => {

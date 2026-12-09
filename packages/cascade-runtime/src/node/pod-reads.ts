@@ -6,7 +6,7 @@ import { changeTools, findChanges } from "../changes.js";
 import { checkInput } from "../check.js";
 import { compactRead } from "../compact-read.js";
 import { openPod, tablesBeside } from "../index.js";
-import type { Pod } from "../pod.js";
+import type { KeepStore, Pod } from "../pod.js";
 import type { Tables } from "../tables.js";
 import {
   CHANGE_TOOLS,
@@ -29,8 +29,14 @@ export interface PodsHost {
   tables?(): Promise<Pick<Tables, "about" | "variantClassification" | "held">>;
 }
 
-/** The pods of a folder: each folder in it that holds something and is not hidden, as `.answers/` and `.tables/` are. */
-export function podsIn(folder: string): PodsHost {
+/**
+ * The pods of a folder: each folder in it that holds something and is not hidden, as `.answers/` and `.tables/` are.
+ * With `options.store`, each pod is opened keeping a store beside it (#1124), which the store's tools read.
+ */
+export function podsIn(
+  folder: string,
+  options: { store?: KeepStore } = {},
+): PodsHost {
   return {
     async names() {
       let entries;
@@ -50,7 +56,11 @@ export function podsIn(folder: string): PodsHost {
           names.push(entry.name);
       return names.sort();
     },
-    open: (name) => openPod(join(folder, name)),
+    open: (name) =>
+      openPod(
+        join(folder, name),
+        options.store === undefined ? {} : { store: options.store },
+      ),
     tables: () => tablesBeside(folder),
   };
 }
@@ -112,6 +122,9 @@ export function podReads(
           limit === undefined ? undefined : offset + limit,
         ),
       };
+    },
+    async store({ pod }) {
+      return (await podNamed(pod)).store;
     },
     async compact({ pod, ...input }) {
       const asked = await podNamed(pod);

@@ -9,6 +9,7 @@ import {
   EncryptedFiles,
   keptBesideName,
   type Files,
+  type KeptStore,
   type Head,
   type Importer,
   type ImportProgress,
@@ -46,6 +47,7 @@ import {
   type VocabularyQuery,
   withLists,
 } from "@cascade-runtime/runtime";
+import type { StoreReads } from "./store-tools.js";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import {
   answerKey,
@@ -158,9 +160,21 @@ export function acceptAskOptions(options: { lens?: string }): void {
   acceptOptions("pod.ask", options, { lens: true });
 }
 
+/**
+ * A store kept beside a pod (#1124), made from the pod's files when it opens, told of every file a step writes, and
+ * read for what the pod holds of the records a step names; its reads are the store's calls. A host that depends on
+ * `@cascade-runtime/pod-store` gives one; none keeps no store.
+ */
+export type KeepStore = (
+  pod: Pick<Files, "read" | "list">,
+  address: string,
+) => Promise<KeptStore & { readonly reads: StoreReads }>;
+
 export interface Pod {
   /** The pod's naming base, ending in a slash. */
   readonly address: string;
+  /** The store's calls over the pod, where the pod was opened keeping a store; else none. */
+  readonly store?: StoreReads;
   /** The one cascade:Subject. */
   readonly subject: string;
   /** The pod's owner, who acts in it as the subject: the subject's IRI. */
@@ -555,6 +569,8 @@ export interface Parts {
   /** The export or download at the path, as the files it is in and its name there, or why no path is read. */
   exportAt(path: string): Export | string;
   loadAdapters(): Promise<LoadedAdapters>;
+  /** Makes the store a pod keeps beside it; none keeps none, the default. */
+  readonly keepStore?: KeepStore;
 }
 
 /** An export or a download as the importers are given it: the files it is in, and its name there. */
@@ -829,6 +845,7 @@ function newBase(): string {
 }
 
 class OpenPod implements Pod {
+  store?: StoreReads;
   readonly #parts: Parts;
   readonly #core: CorePod;
   readonly #answers: Answers | undefined;
@@ -1848,9 +1865,13 @@ function coreOver(
   writer?: { readonly head: Head | undefined },
   beside?: Files,
   database?: BesideDatabase,
+  kept?: KeptStore,
 ): CorePod {
   const { build } = parts;
   return new CorePod({
+    ...(kept === undefined
+      ? {}
+      : { held: kept.held, written: (files) => kept.written(files) }),
     pod,
     address,
     subject,
@@ -2009,6 +2030,7 @@ export async function openPodWith(
       folder === undefined
         ? new MemoryFiles(address)
         : parts.folder(folder, address).files;
+    const kept = await parts.keepStore?.(files, address);
     const core = coreOver(
       parts,
       references,
@@ -2019,6 +2041,7 @@ export async function openPodWith(
       folder === undefined ? undefined : { head: undefined },
       beside,
       database,
+      kept,
     );
     const created = await core.create();
     if (created.refused !== undefined)
@@ -2031,7 +2054,7 @@ export async function openPodWith(
     });
     if (folder !== undefined)
       await parts.tables.recordOpen(address, shipped(references), disk?.name);
-    return new OpenPod(
+    const pod = new OpenPod(
       parts,
       core,
       address,
@@ -2041,6 +2064,8 @@ export async function openPodWith(
       encrypted,
       title !== undefined,
     );
+    if (kept !== undefined) pod.store = kept.reads;
+    return pod;
   }
   const store = parts.newStore();
   const [stated, described] = await Promise.all([
@@ -2063,6 +2088,7 @@ export async function openPodWith(
     titled: title !== undefined,
   });
   const files = parts.folder(folder, address).files;
+  const kept = await parts.keepStore?.(files, address);
   const core = coreOver(
     parts,
     references,
@@ -2073,8 +2099,9 @@ export async function openPodWith(
     { head: await parts.tables.headOf(address) },
     beside,
     database,
+    kept,
   );
-  return new OpenPod(
+  const pod = new OpenPod(
     parts,
     core,
     address,
@@ -2087,6 +2114,8 @@ export async function openPodWith(
       ? undefined
       : await tablesChanged(parts.tables, references, core, address, disk.name),
   );
+  if (kept !== undefined) pod.store = kept.reads;
+  return pod;
 }
 
 /**

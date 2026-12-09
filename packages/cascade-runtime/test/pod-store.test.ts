@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { keptStore } from "@cascade-runtime/pod-store/node";
+import { openPod, type Pod } from "cascade-runtime";
+import { kitDownload } from "cascade-runtime/fixtures";
+import type { PodReads } from "cascade-runtime/tools";
+import { STORE_TOOLS } from "cascade-runtime/tools/propose";
+
+// A pod opened keeping a store (#1124) answers the store's calls, and the model's tools read them; a pod opened without
+// keeps none. Priya's kit: Kestrel Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each
+// active; with no matcher run, the two stay two entries.
+
+const KIT = "priya-natarajan";
+
+describe("a pod that keeps a store", () => {
+  let pod: Pod;
+  before(async () => {
+    pod = await openPod(undefined, { store: keptStore });
+    for (const download of [
+      join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+      await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
+    ]) {
+      const imported = await pod.import(download, { match: false });
+      assert.equal(imported.refused, undefined, imported.refused);
+    }
+  });
+  after(() => pod.close());
+
+  it("lists the entries its imports wrote, as the store's calls give them", () => {
+    const page = pod.store?.entries?.({ kind: "allergy" }) as {
+      entries: { name: string | null; status: string | null }[];
+    };
+    assert.deepEqual(
+      page.entries.map(({ name, status }) => ({ name, status })),
+      [
+        { name: "Aspirin", status: "active" },
+        { name: "Aspirin", status: "active" },
+      ],
+    );
+  });
+
+  it("answers the model's list_entries and get_entry tools from the store", async () => {
+    const reads = {
+      pods: async () => ({ pods: [{ name: "priya" }] }),
+      store: async () => pod.store,
+    } as unknown as PodReads;
+    const run = (name: string, input: object) =>
+      STORE_TOOLS.find((tool) => tool.name === name)!.run(reads, {
+        pod: "priya",
+        ...input,
+      });
+    const listed = (await run("list_entries", { kind: "allergy" })) as {
+      entries: { id: string }[];
+    };
+    assert.equal(listed.entries.length, 2);
+    const [first] = listed.entries;
+    const entry = (await run("get_entry", { entry: first!.id })) as {
+      id: string;
+      members: unknown[];
+    };
+    assert.equal(entry.id, first!.id);
+    assert.equal(entry.members.length, 1);
+  });
+});
+
+describe("a pod opened without a store", () => {
+  it("keeps none", async () => {
+    const pod = await openPod();
+    try {
+      assert.equal(pod.store, undefined);
+    } finally {
+      await pod.close();
+    }
+  });
+});

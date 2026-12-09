@@ -83,6 +83,7 @@ import { matcherJudgmentTouched } from "./shown.js";
 import {
   type HeldState,
   type OnProgress,
+  type WrittenFile,
   Refusal,
   type StepContext,
   type StepFile,
@@ -111,12 +112,6 @@ const COMPACT_AFTER_MOVED = 100_000;
 const REVISION = "revision";
 const KEPT = "kept";
 const STATED = "stated";
-
-/** A file a step wrote, with its statements where the runtime wrote it from triples. */
-export interface WrittenFile {
-  readonly path: string;
-  readonly triples?: readonly Triple[];
-}
 
 export interface CorePodOptions {
   /** The pod's files, named by its address. */
