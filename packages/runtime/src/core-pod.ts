@@ -301,14 +301,9 @@ class HeldFiles implements ListedFiles {
 const TITLE_LINE =
   /(?<=^|\n)\S+ <http:\/\/purl\.org\/dc\/terms\/title> [^\n]*\n?/g;
 
-/** The manifest's line giving the hash of what its build read (C8), which a read may write again and no answer depends on. */
-const INPUTS_HASH_LINE =
-  /(?<=^|\n)\S+ <https:\/\/ns\.cascadeprotocol\.org\/cascade#buildInputsHash> [^\n]*\n?/g;
-
 /**
- * The hash of the pod's address, the files it holds but those the build writes, and its manifest's bytes but its title
- * and its build's inputs hash; nothing is parsed. The build adds the title to the pod's union, so a named question that read the manifest's
- * `dct:title` would keep a stale answer after a retitle; none does.
+ * The hash of the pod's address, the files it holds but the type index and the manifest, and the manifest's bytes but its
+ * title, which a retitle changes and nothing the store keeps depends on; nothing is parsed.
  */
 export async function podRevision(
   pod: Files,
@@ -327,10 +322,7 @@ export async function podRevision(
     written === undefined
       ? new Uint8Array()
       : new TextEncoder().encode(
-          new TextDecoder()
-            .decode(written)
-            .replace(TITLE_LINE, "")
-            .replace(INPUTS_HASH_LINE, ""),
+          new TextDecoder().decode(written).replace(TITLE_LINE, ""),
         );
   const bytes = new Uint8Array(listing.length + manifest.length);
   bytes.set(listing);

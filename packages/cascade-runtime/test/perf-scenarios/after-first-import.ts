@@ -192,7 +192,7 @@ export function againBundle(bundle: object, again: Again): Edited {
 export interface Added {
   /** The files the import wrote. */
   readonly files: number;
-  /** The statements of the files it wrote, those of the views it rebuilt not counted: they replace what the views held. */
+  /** The statements of the files it wrote. */
   readonly statements: number;
   readonly versions: number;
   readonly revisions: number;
@@ -236,8 +236,8 @@ export async function countWritten(
   }
   return {
     files: wrote.length,
-    statements: Object.entries(kinds).reduce(
-      (sum, [kind, each]) => sum + (kind === "views" ? 0 : each.statements),
+    statements: Object.values(kinds).reduce(
+      (sum, each) => sum + each.statements,
       0,
     ),
     versions: kinds.versions?.files ?? 0,

@@ -85,7 +85,6 @@ export async function fileJudgment(
   const kept = await judgmentFiled(
     store,
     graph.triples,
-    context.address + context.layout.viewsFolder,
     { select: (query) => context.selectStated(query) },
     shapes,
     async () =>

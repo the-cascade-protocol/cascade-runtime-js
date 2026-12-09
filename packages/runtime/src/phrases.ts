@@ -42,7 +42,6 @@ import {
 } from "./words.js";
 
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
-const ENTRY_MEMBER = `${CASCADE}entryMember`;
 const FINDING = `${CASCADE}FindingForReview`;
 const OA = "http://www.w3.org/ns/oa#";
 const NO_LONGER_REACHED_UNDER = `${CASCADE}noLongerReachedUnderRuleListVersion`;
@@ -154,32 +153,17 @@ const VIEW_KINDS: Readonly<Record<string, string>> = {
   "variant-interpretations": "variant-interpretation",
 };
 
-/** Each entry the view lists, as its members: from the store when the run reads it, else from the view's graph. */
+/** Each entry the view lists, as its members, as the store answers them. */
 async function viewEntries(
   reading: Reading,
   view: unknown,
 ): Promise<(readonly string[])[]> {
-  if (reading.entries !== undefined)
-    return [...(await reading.entries.of(VIEW_KINDS[String(view)] ?? ""))];
-  const entries = new Map<string, string[]>();
-  for (const [entry, member] of await selected(
-    reading.store,
-    `SELECT ?entry ?member WHERE { GRAPH <${viewGraph(reading, view)}> { ?entry <${ENTRY_MEMBER}> ?member } }`,
-  ))
-    entries.set(entry ?? "", [
-      ...(entries.get(entry ?? "") ?? []),
-      member ?? "",
-    ]);
-  return [...entries.values()];
+  return [...(await entriesOf(reading).of(VIEW_KINDS[String(view)] ?? ""))];
 }
 
-/** Whether an entry holds the record: in the store when the run reads it, else in any view. */
+/** Whether an entry holds the record, as the store answers it. */
 async function inAnEntry(reading: Reading, record: string): Promise<boolean> {
-  if (reading.entries !== undefined)
-    return (await reading.entries.holding(record)) !== undefined;
-  return reading.store.ask(
-    `ASK { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${record}> } }`,
-  );
+  return (await entriesOf(reading).holding(record)) !== undefined;
 }
 
 /** Why the pod does not read as the step says, or undefined when it does. */
@@ -501,8 +485,6 @@ const FIELDS: Readonly<Record<string, Field>> = {
     thing: true,
   },
 };
-
-const ENTRY_FIELDS = Object.entries(FIELDS).filter(([, { entry }]) => entry);
 
 const recordField = (words: string): Field | undefined =>
   FIELDS[words]?.of === undefined ? undefined : FIELDS[words];
@@ -989,43 +971,7 @@ const entryShows =
         throw new Error(`"${row.field ?? ""}" is no field of an entry`);
     return async (reading) => {
       const record = await reading.words.record(words as string);
-      if (reading.entries !== undefined)
-        return storeEntryShows(reading, reading.entries, record, rows, only);
-      const views = `${reading.replayed.story.address}${reading.layout.viewsFolder}`;
-      const entries = await selected(
-        reading.store,
-        `SELECT DISTINCT ?view ?entry WHERE { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${record}> } FILTER (STRSTARTS(STR(?view), "${views}")) }`,
-      );
-      if (entries.length !== 1)
-        return `${entries.length} entries hold ${String(words)}`;
-      const [[view, entry]] = entries as [[string, string]];
-      const said = (
-        await reading.store.select(
-          `SELECT ?p ?o WHERE { GRAPH <${view}> { <${entry}> ?p ?o } }`,
-        )
-      ).rows.map(
-        (row) => [row.get("p")?.value ?? "", row.get("o") as Term] as const,
-      );
-      const fields = new Set(rows.map((row) => row.field ?? ""));
-      const expected: string[] = [];
-      const found: string[] = [];
-      for (const row of rows)
-        if ((row.value ?? "") !== "")
-          expected.push(
-            `${row.field ?? ""} | ${await cellShown(reading, row.value ?? "", FIELDS[row.field ?? ""])}`,
-          );
-      for (const [predicate, value] of said) {
-        if (predicate === ENTRY_MEMBER) continue;
-        const field = ENTRY_FIELDS.find(([, { predicates }]) =>
-          predicates.includes(predicate),
-        );
-        if (field === undefined || !fields.has(field[0])) {
-          if (only) found.push(`${predicate} | ${await shown(reading, value)}`);
-          continue;
-        }
-        found.push(`${field[0]} | ${await shown(reading, value, field[1])}`);
-      }
-      return compared(expected, found);
+      return storeEntryShows(reading, entriesOf(reading), record, rows, only);
     };
   };
 
@@ -1119,9 +1065,6 @@ const newRandomUuid = (pattern: string) => (): Check => async (reading) => {
   const [name] = activities as [string];
   return UUID_V4.test(name) ? undefined : `${name} is no version 4 urn:uuid:`;
 };
-
-const viewGraph = (reading: Reading, view: unknown): string =>
-  `${reading.replayed.story.address}${reading.layout.viewsFolder}${String(view)}.ttl`;
 
 const readAfter: Act = (compiled, [said, lens]) => {
   compiled.at = {

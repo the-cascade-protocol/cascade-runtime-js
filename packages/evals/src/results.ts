@@ -281,10 +281,9 @@ export interface Instance {
   };
 }
 
-/** A pod entry, followed mechanically: the records merged into it, their revisions and the documents they came in. */
+/** A pod entry, followed mechanically: its rows as the store gives them, the records merged into it, their revisions and the documents they came in. */
 export interface EntryProvenance {
   readonly entry: string;
-  readonly type: string;
   readonly fields: readonly (readonly [string, string])[];
   readonly members: readonly {
     readonly record: string;
