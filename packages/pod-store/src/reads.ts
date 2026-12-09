@@ -58,6 +58,13 @@ export interface RecordRead {
   readonly sourceRecordId: string | null;
   /** Its revisions no other revision of it follows. One, unless two writers revised it apart. */
   readonly heads: readonly string[];
+  /** Its current revision and that revision's version (C2); null when none of its revisions is left. */
+  readonly current: {
+    readonly revision: string;
+    readonly version: string;
+  } | null;
+  /** The entry it is in; null for a kind that has no entries. */
+  readonly entry: string | null;
   /** Every revision, in the order the pod wrote them; left out unless asked for. */
   readonly revisions?: readonly Revision[];
   /** The judgments naming it as a member, oldest first. */
@@ -158,16 +165,53 @@ function keyOf(cursor: string): [string, string] {
   return [key[0] as string, key[1] as string];
 }
 
-/** Whether a judgment stands: no act withdrew it and no judgment replaced it. */
-const STANDS = (judgment: string): string => `NOT EXISTS (
-  SELECT 1 FROM activity_invalidated WHERE thing = ${judgment}) AND NOT EXISTS (
-  SELECT 1 FROM judgment_replaces WHERE replaced = ${judgment})`;
+/** Whether a judgment stands: neither withdrawn nor replaced by a judgment that stands (the derived `taken_back`). */
+const STANDS = (judgment: string): string =>
+  `NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = ${judgment})`;
 
 const IS_PERSON = (agent: string): string =>
   `EXISTS (SELECT 1 FROM is_a WHERE subject = ${agent} AND class = 'prov:Person')`;
 
+/** One revision of a record: the version it carries, the documents it was read from, and whether it is current. */
+export interface RevisionRead {
+  readonly revision: string;
+  readonly version: string | null;
+  readonly documents: readonly string[];
+  readonly current: boolean;
+}
+
+/** One member of an entry, by its current revision, that revision's version and the documents it was read from. */
+export interface MemberRead {
+  readonly record: string;
+  readonly revision: string | null;
+  readonly version: string | null;
+  readonly documents: readonly string[];
+}
+
 export class Reads {
-  constructor(readonly db: Database) {}
+  readonly #revisionRows;
+  readonly #members;
+
+  constructor(readonly db: Database) {
+    this.#revisionRows = db.prepare(
+      `SELECT revision.iri AS revision, revision.version, current.revision IS NOT NULL AS current,
+              json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
+       FROM revision
+       LEFT JOIN current ON current.record = revision.record AND current.revision = revision.iri
+       LEFT JOIN revision_document read ON read.revision = revision.iri
+       WHERE revision.record = ?
+       GROUP BY revision.iri ORDER BY revision.iri`,
+    );
+    this.#members = db.prepare(
+      `SELECT member.record, current.revision, current.version,
+              json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
+       FROM entry_member member
+       LEFT JOIN current ON current.record = member.record
+       LEFT JOIN revision_document read ON read.revision = current.revision
+       WHERE member.entry = ?
+       GROUP BY member.record ORDER BY member.record`,
+    );
+  }
 
   #judgments(member: string): JudgmentRef[] {
     return this.db
@@ -190,7 +234,11 @@ export class Reads {
   record(id: string, { history = false } = {}): RecordRead | undefined {
     const key = short(id);
     const row = this.db
-      .prepare("SELECT kind, source_record_id FROM record WHERE iri = ?")
+      .prepare(
+        `SELECT kind, source_record_id, current.revision, current.version,
+           (SELECT entry FROM entry_member WHERE entry_member.record = record.iri) AS entry
+         FROM record LEFT JOIN current ON current.record = record.iri WHERE iri = ?`,
+      )
       .get(key);
     if (row === undefined) return undefined;
     const heads = list(
@@ -209,6 +257,14 @@ export class Reads {
       kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
       sourceRecordId: text(row, "source_record_id"),
       heads,
+      current:
+        row["revision"] === null || row["revision"] === undefined
+          ? null
+          : {
+              revision: long(String(row["revision"])),
+              version: long(String(row["version"])),
+            },
+      entry: text(row, "entry"),
       ...(history ? { revisions: this.#revisions(key) } : {}),
       judgments: this.#judgments(key),
     };
@@ -514,5 +570,25 @@ export class Reads {
       });
     }
     return items;
+  }
+
+  /** Each revision of a record, the current one marked, as the vocabulary's `queries/reads/record.rq` gives them. */
+  revisionsOf(record: string): RevisionRead[] {
+    return this.#revisionRows.all(record).map((row) => ({
+      revision: String(row["revision"]),
+      version: row["version"] === null ? null : String(row["version"]),
+      documents: JSON.parse(String(row["documents"] ?? "[]")) as string[],
+      current: Boolean(row["current"]),
+    }));
+  }
+
+  /** Each member of an entry as it stands now, as the vocabulary's `queries/reads/entry.rq` gives them. */
+  membersOf(entry: string): MemberRead[] {
+    return this.#members.all(entry).map((row) => ({
+      record: String(row["record"]),
+      revision: row["revision"] === null ? null : String(row["revision"]),
+      version: row["version"] === null ? null : String(row["version"]),
+      documents: JSON.parse(String(row["documents"] ?? "[]")) as string[],
+    }));
   }
 }

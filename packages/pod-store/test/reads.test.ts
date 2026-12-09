@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Reads } from "../src/index.js";
-import { newPodStore } from "../src/node.js";
+import { named, newPodStore } from "../src/node.js";
+import { workOutAll } from "./derived.js";
 import { fixtureFiles, parsed, vocabulary } from "./fixtures.js";
 
 const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix prov: <http://www.w3.org/ns/prov#> .
@@ -14,6 +15,7 @@ async function reads(files: Readonly<Record<string, string>>): Promise<Reads> {
   const store = newPodStore();
   for (const [path, turtle] of Object.entries(files))
     store.load(path, await parsed(PREFIXES + turtle, path));
+  workOutAll(store);
   return new Reads(store.db);
 }
 
@@ -25,12 +27,12 @@ const TWO_ALLERGIES_AND_AN_ENTRY = {
 :entered a prov:Activity, cascade:HandEntrySession ; prov:startedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .
 :a a cascade:AllergyOrIntolerance .
 :aR1 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV1 ; prov:wasGeneratedBy :pull ;
-  prov:wasDerivedFrom :bundle ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
+  prov:wasDerivedFrom :bundle ; cascade:observedAsOf "2026-03-01T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
 :b a cascade:AllergyOrIntolerance .
 :bR1 a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV1 ; prov:wasGeneratedBy :pull ;
   prov:wasDerivedFrom :bundle ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
 :aR2 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV2 ; prov:wasGeneratedBy :entered ;
-  prov:wasRevisionOf :aR1 ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .
+  prov:wasRevisionOf :aR1 ; cascade:observedAsOf "2026-03-02T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .
 :c a cascade:AllergyOrIntolerance .
 :cR1 a cascade:Revision ; cascade:revisionOf :c ; cascade:version :cV1 ; prov:wasGeneratedBy :entered ;
   prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .`,
@@ -48,6 +50,12 @@ test("a record's head is the revision no later one follows, and its history is e
       { id: `${X}aR2`, acts: [`${X}entered`], follows: [`${X}aR1`] },
     ],
   );
+});
+
+test("a record carries the ladder's pick, here the latest observed, with its version (C2) and the entry it is in", async () => {
+  const read = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).record(`${X}a`);
+  assert.deepEqual(read?.current, { revision: `${X}aR2`, version: `${X}aV2` });
+  assert.equal(read?.entry, named(`${X}a`));
 });
 
 test("a record asked for without its history leaves the revisions out", async () => {
