@@ -22,8 +22,6 @@ import {
   tablesSettings,
   runtimeIri,
   treeIri,
-  type VocabularyBuild,
-  vocabularyBuild,
   withTables,
   podRevision,
 } from "@cascade-runtime/runtime";
@@ -222,13 +220,12 @@ function once<T>(make: () => Promise<T>): () => Promise<T> {
   };
 }
 
-/** What a pod's kept answers are read with, no engine: the components, the vocabulary, its layout and build, and the runtime's version. */
+/** What a pod's kept answers are read with, no engine: the components, the vocabulary, its layout, and the runtime's version. */
 interface Read {
   readonly config: RuntimeConfig;
   readonly runtime: string;
   readonly vocabulary: FetchedFiles;
   readonly layout: Layout;
-  readonly build: VocabularyBuild;
   readonly tables: Tables;
   /** A component the package carries, read by URL and named by its tree, as Node names it; one per repository. */
   carried(followed: Followed): AdapterSource;
@@ -291,7 +288,6 @@ async function read(): Promise<Read> {
     runtime,
     vocabulary,
     layout,
-    build: await vocabularyBuild(vocabulary, layout),
     tables: await tablesOf(config, vocabulary),
     carried,
   };
@@ -481,7 +477,6 @@ const resolved = once(async (): Promise<Resolved> => {
   return {
     vocabulary,
     layout: read.layout,
-    build: read.build,
     lens: config.lens,
     importers: importersNamed(config.importers),
     tables: read.tables,

@@ -1,10 +1,5 @@
 import type { AdaptersOf } from "./adapter.js";
-import {
-  BuildFailure,
-  CorePod,
-  type PodBuildOption,
-  type Performed,
-} from "./core-pod.js";
+import { CorePod, type Performed } from "./core-pod.js";
 import { StoryTime } from "./ids.js";
 import type { Files } from "./files.js";
 import type { Importer } from "./importer.js";
@@ -382,8 +377,6 @@ export interface ReplayOptions {
   readonly runtime: string;
   /** The tables the pod is given, instead of the story's own `references/`. */
   readonly references?: () => Promise<References>;
-  /** When given, the files the build writes are rebuilt under the lens after every step and written to the pod. */
-  readonly build?: PodBuildOption;
 }
 
 /** The name the source's crate gives the folder, or else the folder's own. */
@@ -448,7 +441,6 @@ export class Replay {
             options.newStore,
             options.vocabulary,
           )),
-      ...(options.build === undefined ? {} : { build: options.build }),
     });
     const steps = standing?.steps ?? [];
     this.#steps = [...steps];
@@ -546,10 +538,6 @@ export class Replay {
         },
       });
     } catch (error) {
-      if (error instanceof BuildFailure) {
-        this.#record(step, error.performed);
-        throw error;
-      }
       this.#stopped = {
         step,
         why: error instanceof Error ? error.message : String(error),

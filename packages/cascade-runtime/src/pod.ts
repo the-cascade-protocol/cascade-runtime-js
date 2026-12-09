@@ -37,7 +37,6 @@ import {
   type StoreFactory,
   type Triple,
   Union,
-  type VocabularyBuild,
   type VocabularyQuery,
 } from "@cascade-runtime/runtime";
 import type { StoreReads } from "./store-tools.js";
@@ -431,7 +430,6 @@ export interface Parts {
   /** The runtime performing a pod's acts, as N7 names it. */
   readonly performer: string;
   readonly layout: Layout;
-  readonly build: VocabularyBuild;
   /** The lens `cascade-runtime.json` names. */
   readonly lens: string;
   readonly importers: readonly Importer[];
@@ -443,10 +441,6 @@ export interface Parts {
   folder(path: string, iri?: string): Folder;
   /** Where the answers of a pod in a folder are kept; none when nothing may be kept. */
   readonly answers?: AnswerStore;
-  /** Where the build of a pod in a folder is kept beside it when its answers are not; none when it may not be. */
-  readonly builtBeside?: (folder: string) => Files;
-  /** What the code that runs is, by its bytes, where the performer does not name it exactly; a kept build names it. */
-  readonly builtCode?: string;
   /** The export or download at the path, as the files it is in and its name there, or why no path is read. */
   exportAt(path: string): Export | string;
   loadAdapters(): Promise<LoadedAdapters>;
@@ -546,7 +540,6 @@ function agreementText(vocabulary: Files): Promise<string> {
 
 /** The key the answer to the question, of the text given, under the lens is kept under at the revision. */
 function keyOf(
-  build: VocabularyBuild,
   layout: string,
   asked: {
     readonly runtime: string;
@@ -571,18 +564,13 @@ function keyOf(
       ...(lists === undefined || lists.length === 0
         ? []
         : [JSON.stringify(lists)]),
-      ...build.derivations.for(lens).map(({ query }) => query),
       layout,
-      ...build.queries,
     ],
   });
 }
 
 /** What a pod's kept answers are read with: no store, so no engine. */
-export type Reading = Pick<
-  Parts,
-  "vocabulary" | "layout" | "build" | "lens" | "tables"
->;
+export type Reading = Pick<Parts, "vocabulary" | "layout" | "lens" | "tables">;
 
 /** A pod as its kept answers read it, without the engine. */
 export interface KeptPod extends Described {
@@ -599,7 +587,7 @@ export async function keptPod(
 ): Promise<KeptPod | undefined> {
   const described = await answers.described();
   if (described === undefined) return undefined;
-  const { vocabulary, layout, build } = reading;
+  const { vocabulary, layout } = reading;
   let revision: Promise<string> | undefined;
   let tables: Promise<readonly string[]> | undefined;
   return {
@@ -612,7 +600,7 @@ export async function keptPod(
       return answers.rows(
         reading.lens,
         AGREEMENT,
-        await keyOf(build, offered.layout, {
+        await keyOf(offered.layout, {
           runtime: answers.runtime,
           question: AGREEMENT,
           text: await agreementText(vocabulary),
@@ -921,7 +909,6 @@ class OpenPod implements Pod {
     this.#closing = true;
     return this.#next(async () => {
       this.#closed = true;
-      await this.#core.keepBuild().catch(() => undefined);
       this.#core.close();
       await this.#kept?.close?.();
       const loaded = this.#adapters;
@@ -1090,14 +1077,13 @@ class OpenPod implements Pod {
       typeof claimProfiles === "function" ? [] : claimProfiles,
     );
     // What the import writes holds no judgment, so which profiles are answered now is which are answered once it is
-    // written. It is read from the pod's kept build, built if the pod was just opened, which the import then continues from.
+    // written.
     const answered =
       confirmedBy !== undefined || confirmed.size > 0
         ? await timed("pod.profilesTied", () => this.#profilesAnswered(true))
         : new Map<string, "About" | "NotAbout">();
-    // The import, the judgments that claim its profiles and the pod's build after them (one rebuild of all three) come
-    // before the matcher's run, which reads what the build derives of them.
-    const done = await this.#core.deferring(async () => {
+    // The import and the judgments that claim its profiles come before the matcher's run, which reads them.
+    const done = await (async () => {
       const { profilesNamed, ...filed } = await this.#core.import(
         found.files,
         found.name,
@@ -1145,7 +1131,7 @@ class OpenPod implements Pod {
           )
         : undefined;
       return { filed, activity, matched, claimedProfiles };
-    });
+    })();
     const { filed, activity, matched, claimedProfiles } = done;
     if (activity === undefined)
       return {
@@ -1235,7 +1221,7 @@ class OpenPod implements Pod {
           { ?judgment cascade:verdict cascade:NotAbout . BIND ("NotAbout" AS ?verdict) }
         }`;
     const answered = await (kept
-      ? this.#core.selectKept(query)
+      ? this.#core.selectWithoutTheOwed(query)
       : this.#core.select(query));
     const by = new Map<string, "About" | "NotAbout">();
     for (const row of answered.rows) {
@@ -1266,7 +1252,7 @@ class OpenPod implements Pod {
   }
 
   async #agreement(): Promise<TextRow[]> {
-    const { vocabulary, build, lens } = this.#parts;
+    const { vocabulary, lens } = this.#parts;
     const [offered, text] = await Promise.all([
       askable(vocabulary),
       agreementText(vocabulary),
@@ -1274,7 +1260,7 @@ class OpenPod implements Pod {
     const answers = this.#answers;
     let key: string | undefined;
     if (answers !== undefined) {
-      key = await keyOf(build, offered.layout, {
+      key = await keyOf(offered.layout, {
         runtime: answers.runtime,
         question: AGREEMENT,
         text,
@@ -1400,8 +1386,7 @@ class OpenPod implements Pod {
 
 /**
  * The core over the pod's files. `writer`, given for a pod kept in a folder, holds the head the app's tables store kept
- * for it, and each new head is kept there, `beside` where its build is kept beside it with its answers; a pod in memory
- * keeps none.
+ * for it, and each new head is kept there; a pod in memory keeps none.
  */
 function coreOver(
   parts: Parts,
@@ -1411,10 +1396,8 @@ function coreOver(
   subject: string,
   title: string | undefined,
   writer?: { readonly head: Head | undefined },
-  beside?: Files,
   kept?: KeptStore,
 ): CorePod {
-  const { build } = parts;
   return new CorePod({
     ...(kept === undefined
       ? {}
@@ -1434,16 +1417,6 @@ function coreOver(
       ? {}
       : { keepHead: (kept: Head) => parts.tables.keepHead(address, kept) }),
     references: () => Promise.resolve(references),
-    ...(beside === undefined ? {} : { besidePod: beside }),
-    ...(parts.builtCode === undefined ? {} : { builtCode: parts.builtCode }),
-    build: {
-      lens: parts.lens,
-      derive: async (store, lens, pod, samesStillJoined) => {
-        await build.derivations.derive(store, lens, samesStillJoined);
-        return build.files(store, pod);
-      },
-      incremental: build,
-    },
   });
 }
 
@@ -1477,7 +1450,7 @@ async function subjectsFiled(
 
 /** The parts with every file of a pod's folder, read through its sealed index, and of its kept answers and build sealed under the key. */
 function sealedParts(parts: Parts, index: SealedIndex): Parts {
-  const { answers, builtBeside } = parts;
+  const { answers } = parts;
   const { key } = index;
   return {
     ...parts,
@@ -1496,12 +1469,6 @@ function sealedParts(parts: Parts, index: SealedIndex): Parts {
             at: (folder) =>
               new EncryptedFiles(answers.at(folder), key, { kind: "answers" }),
           },
-        }),
-    ...(builtBeside === undefined
-      ? {}
-      : {
-          builtBeside: (folder) =>
-            new EncryptedFiles(builtBeside(folder), key, { kind: "answers" }),
         }),
   };
 }
@@ -1537,10 +1504,7 @@ export async function openPodWith(
             })),
         );
   const disk = folder === undefined ? undefined : parts.folder(folder);
-  const beside =
-    folder === undefined
-      ? undefined
-      : (parts.answers?.at(folder) ?? parts.builtBeside?.(folder));
+  const beside = folder === undefined ? undefined : parts.answers?.at(folder);
   const answers =
     beside === undefined || parts.answers === undefined
       ? undefined
@@ -1574,7 +1538,6 @@ export async function openPodWith(
       subject,
       title,
       folder === undefined ? undefined : { head: undefined },
-      beside,
       kept,
     );
     const created = await core.create();
@@ -1635,7 +1598,6 @@ export async function openPodWith(
     subject,
     title,
     { head: await parts.tables.headOf(address) },
-    beside,
     kept,
   );
   const pod = new OpenPod(

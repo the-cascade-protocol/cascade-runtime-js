@@ -131,7 +131,7 @@ export const RUNTIME = runtimeIri("0".repeat(40));
 
 /**
  * The example of a feature replayed on a new pod, its story's files those `source` gives for the example's folder and
- * otherwise the vocabulary's. `importers`, `build` and `performers` are the replay's.
+ * otherwise the vocabulary's. `importers` and `performers` are the replay's.
  */
 export async function replayed(
   feature: string,
@@ -139,7 +139,6 @@ export async function replayed(
   options: {
     readonly source?: (files: Files, folder: string) => Promise<Files>;
     readonly importers?: ReplayOptions["importers"];
-    readonly build?: ReplayOptions["build"];
     readonly performers?: ReplayOptions["performers"];
     /** The pod's files, from its address, where they are not `MemoryFiles`. */
     readonly pod?: (address: string) => Files;
@@ -163,7 +162,6 @@ export async function replayed(
     ...(options.importers === undefined
       ? {}
       : { importers: options.importers }),
-    ...(options.build === undefined ? {} : { build: options.build }),
     performers: converting(options.performers ?? PERFORMERS),
   });
   return { ...done, folder };
