@@ -302,7 +302,7 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
     });
 
     it("has exactly one page for each .rq under queries/, and no other page but the index", () => {
-      assert.ok(paths.length > 100, `${paths.length} queries`);
+      assert.ok(paths.length > 40, `${paths.length} queries`);
       const sources = new Map<string, number>();
       for (const [path, bytes] of tree) {
         if (path === "queries/index.html") continue;
@@ -320,39 +320,9 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
       assert.ok([...sources.values()].every((count) => count === 1));
     });
 
-    it("finds a real question's rows by its path under queries/questions/, and shows them as a table", async () => {
-      const { files } = await localVocabulary(ROOT);
-      const real = await build(
-        files,
-        alex({
-          "pod/My immunizations": {
-            key: "k",
-            rows: [
-              {
-                vaccine: "https://pod.example/v1",
-                vaccineLabel: "Flu shot",
-                given: "2025-10-15",
-              },
-            ],
-          },
-        }),
-      );
-      const page = read(real, "queries/questions/pod/my-immunizations.html");
-      assert.match(page, /<table[^>]*class="[^"]*rows/);
-      assert.match(page, /Flu shot/);
-      assert.match(page, /2025-10-15/);
-    });
-
-    it("links each index anchor the website links: questions, views, matcher, derivations, lenses and tables", () => {
+    it("links each index anchor the website links: matcher, derivations, lenses and tables", () => {
       const { ids } = readPage(read(tree, "queries/index.html"));
-      for (const id of [
-        "questions",
-        "views",
-        "matcher",
-        "derivations",
-        "lenses",
-        "tables",
-      ])
+      for (const id of ["matcher", "derivations", "lenses", "tables"])
         assert.ok(ids.has(id), `no #${id}`);
     });
   });

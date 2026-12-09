@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { podOfAnswers } from "./pod-of-answers.js";
 import { describe, it } from "node:test";
@@ -206,46 +206,19 @@ function beyondStructuredOutput(
   ];
 }
 
-/** The field names one view's CONSTRUCT template writes; it throws, saying what to do, on a view or a prefix it cannot read. */
-function constructedBy(file: string, text: string): string[] {
-  const from = text.indexOf("CONSTRUCT {");
-  const to = text.search(/^WHERE/m);
-  if (from === -1 || to < from)
-    throw new Error(
-      `${file} has no "CONSTRUCT {" block ending at a line that starts with WHERE, so its fields cannot be read: ` +
-        `put the template in that shape, or teach this test the view's shape`,
-    );
-  const template = text.slice(from, to);
-  const prefix = /\b([A-Za-z]\w*):([A-Za-z_]\w*)/g;
-  const names: string[] = [];
-  for (const [, at, name] of template.matchAll(prefix)) {
-    if (!["cascade", "prov", "obo"].includes(at!))
-      throw new Error(
-        `${file} writes ${at}:${name}, a prefix this test does not read, so a field could be missed: ` +
-          `add "${at}" to the prefixes read in constructedBy`,
-      );
-    if (/^[a-z]|^RO_/.test(name!)) names.push(name!);
-  }
-  if (/<https?:/.test(template))
-    throw new Error(
-      `${file} writes a field by full IRI, which this test does not read: write it with a prefix`,
-    );
-  return names;
-}
-
-/** The field names the vocabulary's views construct on a view entry. */
-async function viewFields(): Promise<string[]> {
+/** The properties the vocabulary's ontology declares, by local name. */
+async function declaredProperties(): Promise<string[]> {
   const root = fileURLToPath(new URL("../../../../", import.meta.url));
   const { folder } = await resolveVocabulary(root, await readConfig(root));
-  const dir = join(folder, "queries", "views");
-  const names = new Set<string>();
-  for (const file of (await readdir(dir)).filter((it) => it.endsWith(".rq")))
-    for (const name of constructedBy(
-      file,
-      await readFile(join(dir, file), "utf8"),
-    ))
-      names.add(name);
-  return [...names].sort();
+  const text = await readFile(
+    join(folder, "ontologies", "cascade.ttl"),
+    "utf8",
+  );
+  return [
+    ...text.matchAll(/^cascade:(\w+) a owl:(?:Datatype|Object)Property\b/gm),
+  ]
+    .map(([, name]) => name!)
+    .sort();
 }
 
 /**
@@ -802,14 +775,14 @@ describe("Checking a model's reply against a person's records · checkReply(), r
     });
   });
 
-  describe("given the fields the vocabulary's views write on a view entry", () => {
-    it("has a view that writes every field a kind is mapped to", async () => {
-      const fields = await viewFields();
-      assert.ok(fields.length > 40, "the views were read");
+  describe("given the properties the vocabulary's ontology declares", () => {
+    it("declares every field a kind is mapped to", async () => {
+      const fields = await declaredProperties();
+      assert.ok(fields.length > 40, "the ontology was read");
       assert.deepEqual(
         Object.keys(POD_FIELDS).filter((name) => !fields.includes(name)),
         [],
-        "a field no view writes is no coverage: remove it from POD_FIELDS. Any other field a view writes is cited by its name, as a `property`, with nothing to map",
+        "a field the ontology does not declare is no field of a record: remove it from POD_FIELDS",
       );
     });
   });
