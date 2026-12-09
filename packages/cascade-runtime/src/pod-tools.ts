@@ -516,7 +516,7 @@ export function trendOf({
 }
 
 /** The change tools, as a model is told of them. */
-export const CHANGE_TOOLS = changeTools({ ask: async () => [] }).map(
+export const CHANGE_TOOLS = changeTools({}).map(
   ({ name, description, inputSchema }) => ({ name, description, inputSchema }),
 );
 

@@ -514,8 +514,10 @@ describe("Tools a model reads a pod with · TOOLS", () => {
       { ...lab("LDL", "2024-03", "150"), performed: "2024-03" },
     ];
     const pod = {
-      ask: async (question: string) =>
-        question === "pod/My medication history" ? medications : labs,
+      store: {
+        medicationHistory: () => medications,
+        labResults: () => labs,
+      },
     };
     const tools = changeTools(pod);
     const toolNamed = (name: string) =>
