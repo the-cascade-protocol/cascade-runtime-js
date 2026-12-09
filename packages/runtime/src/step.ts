@@ -75,6 +75,8 @@ export interface WrittenFile {
 export interface KeptStore {
   readonly held: HeldState;
   written(files: readonly WrittenFile[]): Promise<void>;
+  /** Lets go of what the store holds open, a file it is kept in among it; the pod calls it as it closes, last. */
+  close?(): Promise<void>;
 }
 
 /** A revision the pod holds, as an import reads it to tell what an arrival adds. */

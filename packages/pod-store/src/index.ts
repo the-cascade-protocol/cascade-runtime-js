@@ -186,6 +186,11 @@ export class PodStore {
   /** A new store: the layout's SQL run in an empty database. */
   static made(db: Database, layoutSql: string): PodStore {
     db.exec(layoutSql);
+    return PodStore.reopened(db, layoutSql);
+  }
+
+  /** A store kept from an earlier session: a database the layout's SQL was run in once already. */
+  static reopened(db: Database, layoutSql: string): PodStore {
     return new PodStore(
       db,
       layoutOf(layoutSql).map((table) =>

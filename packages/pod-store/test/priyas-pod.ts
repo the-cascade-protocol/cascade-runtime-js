@@ -55,5 +55,5 @@ export async function priyasPod() {
     await index.take(taken.splice(0));
     return done;
   };
-  return { index, imported };
+  return { files, index, imported };
 }
