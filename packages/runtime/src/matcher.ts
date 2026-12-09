@@ -979,7 +979,7 @@ ${query}`;
     if (!this.pod.held.has(name))
       writes.add(
         layout.place(`${CASCADE}Judgment`).path(name),
-        ntriples([
+        [
           [matcherJudgment, iri(TYPE), iri(`${CASCADE}Judgment`)],
           [matcherJudgment, iri(`${CASCADE}verdict`), iri(`${CASCADE}Same`)],
           [
@@ -1001,7 +1001,7 @@ ${query}`;
           [matcherJudgment, iri(`${PROV}wasAttributedTo`), matcher],
           [matcher, iri(TYPE), iri(`${PROV}SoftwareAgent`)],
           [matcher, iri(`${RDFS}label`), literal("Cascade matcher")],
-        ]),
+        ],
         undefined,
         "matcherJudgment",
       );
@@ -1011,7 +1011,7 @@ ${query}`;
     );
     writes.add(
       layout.place(`${CASCADE}MatcherJudgmentAssertion`).path(assertion),
-      ntriples([
+      [
         [iri(assertion), iri(TYPE), iri(`${CASCADE}MatcherJudgmentAssertion`)],
         [iri(assertion), iri(`${CASCADE}assertedJudgment`), matcherJudgment],
         [
@@ -1019,7 +1019,7 @@ ${query}`;
           iri(`${CASCADE}assertedUnderRuleListVersion`),
           iri(this.rulesVersion),
         ],
-      ]),
+      ],
       undefined,
       "matcherJudgmentAssertion",
     );
@@ -1234,7 +1234,7 @@ ${query}`;
     const { layout, writes } = this.context;
     writes.add(
       layout.place(`${CASCADE}FindingForReview`).path(name),
-      ntriples(content(name)),
+      content(name),
       undefined,
       "findingForReview",
     );
@@ -1275,7 +1275,7 @@ ${query}`;
         filed.add(name);
         writes.add(
           layout.place(`${CASCADE}FindingForReview`).path(name),
-          ntriples(content(name)),
+          content(name),
           undefined,
           "findingForReview",
         );
@@ -2087,7 +2087,7 @@ export function migrateRuleListVersions(
           triples.map(([, p]) => p.value),
         )
         .path(name),
-      ntriples([...triples]),
+      [...triples],
       undefined,
       "releaseRetraction",
     );

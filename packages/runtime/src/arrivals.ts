@@ -24,7 +24,7 @@ import {
   THIS_REVISION,
   THIS_VERSION,
 } from "./names.js";
-import type { StepWrites } from "./pod.js";
+import type { Stated, StepWrites } from "./pod.js";
 import {
   blank,
   type BlankNode,
@@ -467,7 +467,7 @@ export class Revisions {
   readonly #recordFiles = new Map<string, Set<string>>();
   /** The types the pod's record files give each record. */
   readonly #kinds = new Map<string, Set<string>>();
-  readonly #files: [string, Uint8Array][] = [];
+  readonly #files: [string, Stated][] = [];
   /** The files the step holds for each record it revised, until `write`: the record's and its new revisions'. */
   readonly #pending = new Map<string, [string, Uint8Array][]>();
   /** Each record's current version as the ladder picks it, read when an arrival needs it; dropped once the record is revised. */
@@ -838,10 +838,10 @@ export class Revisions {
         ? [[arrival.place.path(record), ntriples(arrival.recordTriples)]]
         : [];
     for (const [path, bytes] of recordFiles)
-      writes.add(path, bytes, CONTENT_WAVE);
+      writes.add(path, { bytes, triples: arrival.recordTriples }, CONTENT_WAVE);
     writes.add(
       this.layout.version(arrival.place, arrival.version.value),
-      ntriples(arrival.versionTriples),
+      arrival.versionTriples,
       CONTENT_WAVE,
       "version",
     );
@@ -868,11 +868,12 @@ export class Revisions {
       ]),
     ];
     const { value: name } = await named(triples, `the revision of ${record}`);
+    const stated = renamedWithin(triples, THIS_REVISION, name);
     const revision: [string, Uint8Array] = [
       this.layout.revision(arrival.place, name),
-      ntriples(renamedWithin(triples, THIS_REVISION, name)),
+      ntriples(stated),
     ];
-    this.#files.push(revision);
+    this.#files.push([revision[0], { bytes: revision[1], triples: stated }]);
     const paths = this.filesOf.get(record) ?? [];
     paths.push(
       arrival.place.path(record),
@@ -1002,7 +1003,7 @@ export class Revisions {
     const name = await findingName(content(iri(THIS_FINDING)));
     writes.add(
       this.layout.place(FINDING).path(name),
-      ntriples(content(iri(name))),
+      content(iri(name)),
       FINDING_WAVE,
       "finding",
     );
@@ -1079,8 +1080,8 @@ export class Revisions {
     writes: StepWrites,
     wentBack: readonly WentBack[] = [],
   ): Promise<void> {
-    for (const [path, bytes] of this.#files)
-      writes.add(path, bytes, REVISION_WAVE, "revision");
+    for (const [path, triples] of this.#files)
+      writes.add(path, triples, REVISION_WAVE, "revision");
     await this.#fileFindings(writes, wentBack);
     const shared = this.#shared;
     this.#shared = undefined;
@@ -1457,14 +1458,14 @@ export async function fileExport(
     );
     writes.add(
       layout.place(`${PROV}Entity`).path(documentIri),
-      ntriples([
+      [
         ...graph.closure(subject),
         ...notCarriedStatements(
           subject,
           rows,
           found.mediaType.includes("json"),
         ),
-      ]),
+      ],
       CONTENT_WAVE,
     );
     kept.set(documentIri, importDescription(graph, subject, name, found.path));
@@ -1475,7 +1476,7 @@ export async function fileExport(
       if (server !== undefined)
         writes.add(
           server.place.path(server.record.value),
-          ntriples(server.triples),
+          server.triples,
           CONTENT_WAVE,
           "serverRecord",
         );
