@@ -12,7 +12,7 @@ import { type Stored } from "./perf-scenarios/stored.js";
 import { fixed, part, type Tabulated, tabulated } from "./perf-rows.js";
 import { chromeTrace } from "./perf-trace.js";
 import { openFolderPod } from "../src/node/folder-pod.js";
-import { answersBeside, resolved } from "../src/node/resolved.js";
+import { filesBeside, resolved } from "../src/node/resolved.js";
 import { keptStore } from "../src/node/store.js";
 
 export const SECRET = "t-shirt abacus yo-yo zoom drop-down felt-tip";
@@ -118,7 +118,7 @@ const TOP = 10;
 export async function openedAt(folder: string, encrypted: boolean) {
   const parts = {
     ...(await resolved()),
-    answers: { runtime: "perf", at: answersBeside },
+    beside: filesBeside,
     tables: await tablesBeside(dirname(folder)),
     keepStore: keptStore,
   };

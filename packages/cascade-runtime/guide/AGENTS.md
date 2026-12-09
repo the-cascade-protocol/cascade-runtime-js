@@ -668,10 +668,11 @@ its `dist/`, runs every call. A pod's name names
 its IndexedDB database, `cascade-pod:<name>`; `openPod(name, { from })` starts
 an empty one as a copy of the pod published at the URL `from`: from its pack,
 `<folder>.pack.json`, when one is published beside it, else as its `files.json`
-lists it, with the `answers.json` and `pod.json` published beside it. Its
-answers are kept in `cascade-answers:<name>`, `podTitle(name)` reads the title typed when
-it was made (undefined where none is kept), and `deletePod(name)` deletes both. Its address is a name, never the page's. A browser may clear its storage,
-and the pod with it. A pod with kept answers opens and answers its questions
+lists it, with the `pod.json` published beside it. A plain pod keeps its
+`pod.json` in its own database, `podTitle(name)` reads the title typed when
+it was made (undefined where none is kept), and `deletePod(name)` deletes the pod
+and its store, `cascade-store:<name>`. Its address is a name, never the page's. A browser may clear its storage,
+and the pod with it. A plain pod with a kept store opens and answers the store's calls
 without the engine, a 4 MB module; the first call that computes loads it, and
 `warm()` loads it ahead, so it is ready when a record arrives.
 A browser has no path, so `look` and `import` take the files the person picked,

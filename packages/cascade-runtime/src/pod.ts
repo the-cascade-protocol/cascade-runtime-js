@@ -12,7 +12,6 @@ import {
   type ImportProgress,
   type IndexEntry,
   type Layout,
-  LAYOUT_FILE,
   type LoadedAdapter,
   QUERIES,
   ofMediaType,
@@ -46,17 +45,12 @@ import { textRow } from "./row-text.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { agreementOf, variantsAsked } from "./table-checks.js";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
-import {
-  answerKey,
-  Answers,
-  type AnswerStore,
-  type Described,
-} from "./answers.js";
+import { type Described, Description } from "./described.js";
 import { checkJudgment, judged } from "./judging.js";
 import { acceptOptions } from "./options.js";
 import { THIS_JUDGMENT } from "./proposals.js";
 import type { TextRow } from "./row-text.js";
-import { currentOf, ofKinds, shipped, type Tables } from "./tables.js";
+import { ofKinds, shipped, type Tables } from "./tables.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
@@ -215,13 +209,13 @@ export interface Pod {
    * returns, and those made from their answers, run before it, on the pod as it was opened; calls that keep the queue
    * busy hold it back for at most 2 s of them, and `close` starts it. A `close` that comes first runs the open for
    * changed tables and leaves the matches for the next open. Once it runs, a question by name is answered from `pod.db`,
-   * as during any step, or else with the rows kept for the pod as it was opened, where they were kept,
+   * as during any step,
    * `unheldTableVersions` with the versions read over the pod as it was opened, and any other call, `close` too, waits
-   * for the step. A browser's pod drawn from its kept answers settles it once a call opens the pod with the engine, as
+   * for the step. A browser's pod drawn from its `pod.json` settles it once a call opens the pod with the engine, as
    * that open's, or at `close`, to undefined.
    */
   readonly opened: Promise<Opened | undefined>;
-  /** Whether its files and its kept answers are sealed under a key only its secret opens. */
+  /** Whether its files and its `pod.json` are sealed under a key only its secret opens. */
   readonly encrypted: boolean;
   /**
    * Whether a title was given when the pod was made, or since by `retitle`. A pod made with none is named for its
@@ -318,7 +312,7 @@ export interface Pod {
    * The current table versions the pod names that the app's tables do not hold, of each series a matcher Same used
    * another version of: such a Same counts where a device holds the version and its rows join the members, and not on
    * this one (M7). It reads the pod and writes nothing, and, while `opened` is pending, answers over the pod as it was
-   * opened, without waiting for it. Undefined while they are not known: a browser's pod drawn from its kept answers knows
+   * opened, without waiting for it. Undefined while they are not known: a browser's pod drawn from its `pod.json` knows
    * them once the engine has opened it.
    */
   unheldTableVersions(): Promise<readonly string[] | undefined>;
@@ -459,8 +453,8 @@ export interface Parts {
   /** What derives the key an encrypted pod's secret opens it with. */
   readonly derive: DeriveKey;
   folder(path: string, iri?: string): Folder;
-  /** Where the answers of a pod in a folder are kept; none when nothing may be kept. */
-  readonly answers?: AnswerStore;
+  /** The files kept beside a pod in a folder, where its `pod.json` is; none keeps no `pod.json`. */
+  readonly beside?: (folder: string) => Files;
   /** The export or download at the path, as the files it is in and its name there, or why no path is read. */
   exportAt(path: string): Export | string;
   loadAdapters(): Promise<LoadedAdapters>;
@@ -491,25 +485,6 @@ function compared(a: string | undefined, b: string | undefined): number {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-const read = new WeakMap<Files, Promise<{ readonly layout: string }>>();
-
-/** The vocabulary's layout, read once: the key a pod's kept answers are under names it. */
-function askable(vocabulary: Files) {
-  let found = read.get(vocabulary);
-  if (found === undefined) {
-    found = readText(vocabulary, LAYOUT_FILE).then((layout) => ({ layout }));
-    read.set(vocabulary, found);
-    found.catch(() => read.delete(vocabulary));
-  }
-  return found;
-}
-
-/** What the verdicts are kept under, among a pod's answers: not a question of the vocabulary's, a query beside them. */
-export const AGREEMENT = "tables/agreement";
-/** What the verdicts are worked out by, which the key they are kept under names: a new way is a new key. */
-const AGREEMENT_TEXT =
-  "each report's ACMG value against the one row the tables' current version gives its variant";
-
 /** The medicines in a class are asked of the tables the app holds, beside the verdicts: a query beside the questions. */
 const CLASSES_QUERY = `${QUERIES}tables/medication-classes-through-precise-ingredients.rq`;
 const RXNORM_CODE = "https://ns.cascadeprotocol.org/cascade#rxNormCode";
@@ -532,71 +507,19 @@ function tableQueryText(vocabulary: Files, path: string): Promise<string> {
   return found;
 }
 
-/** The key the answer to the question, of the text given, under the lens is kept under at the revision. */
-function keyOf(
-  layout: string,
-  asked: {
-    readonly runtime: string;
-    readonly question: string;
-    readonly text: string;
-    readonly lens: string;
-    readonly revision: string;
-    readonly tables: readonly string[];
-  },
-): Promise<string> {
-  const { runtime, question, text, lens, revision, tables } = asked;
-  return answerKey({
-    runtime,
-    question,
-    lens,
-    revision,
-    tables,
-    texts: [text, layout],
-  });
-}
-
-/** What a pod's kept answers are read with: no store, so no engine. */
-export type Reading = Pick<Parts, "vocabulary" | "layout" | "lens" | "tables">;
-
-/** A pod as its kept answers read it, without the engine. */
+/** A pod as its `pod.json` says it is, without the engine. */
 export interface KeptPod extends Described {
   readonly owner: string;
-  /** The rows kept for `agreement()` under the lens for the pod as it stands; none when none were. */
-  agreement(): Promise<TextRow[] | undefined>;
 }
 
-/** The pod in `pod`, as its answers kept in `answers` read it: what `pod.json` says it is; none when it says nothing. */
+/** The pod `pod.json` in `description` says it is; none when it says nothing. */
 export async function keptPod(
-  reading: Reading,
-  pod: Files,
-  answers: Answers,
+  description: Description,
 ): Promise<KeptPod | undefined> {
-  const described = await answers.described();
-  if (described === undefined) return undefined;
-  const { vocabulary, layout } = reading;
-  let revision: Promise<string> | undefined;
-  let tables: Promise<readonly string[]> | undefined;
-  return {
-    ...described,
-    owner: described.subject,
-    agreement: async () => {
-      const offered = await askable(vocabulary);
-      revision ??= podRevision(pod, layout, described.address);
-      tables ??= reading.tables.current();
-      return answers.rows(
-        reading.lens,
-        AGREEMENT,
-        await keyOf(offered.layout, {
-          runtime: answers.runtime,
-          question: AGREEMENT,
-          text: AGREEMENT_TEXT,
-          lens: reading.lens,
-          revision: await revision,
-          tables: await tables,
-        }),
-      );
-    },
-  };
+  const described = await description.described();
+  return described === undefined
+    ? undefined
+    : { ...described, owner: described.subject };
 }
 
 function failure(error: unknown): string {
@@ -632,9 +555,7 @@ class OpenPod implements Pod {
   readonly #kept: KeptStore;
   readonly #parts: Parts;
   readonly #core: CorePod;
-  readonly #answers: Answers | undefined;
-  /** The current versions of the tables the pod was opened with, which its kept answers are keyed by. */
-  readonly #tables: readonly string[];
+  readonly #description: Description | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   #adapters: Promise<LoadedAdapters> | undefined;
   #closed = false;
@@ -654,8 +575,7 @@ class OpenPod implements Pod {
     core: CorePod,
     readonly address: string,
     readonly subject: string,
-    tables: readonly string[],
-    answers: Answers | undefined,
+    description: Description | undefined,
     readonly encrypted: boolean,
     titled: boolean,
     kept: KeptStore & { readonly reads: StoreCalls },
@@ -666,8 +586,7 @@ class OpenPod implements Pod {
     this.#titled = titled;
     this.#parts = parts;
     this.#core = core;
-    this.#answers = answers;
-    this.#tables = tables;
+    this.#description = description;
     if (adopting === undefined) {
       this.opened = Promise.resolve(undefined);
       return;
@@ -741,7 +660,7 @@ class OpenPod implements Pod {
       if (title.trim() === "")
         throw new Refusal("a pod's title is not empty or all white space");
       await this.#core.retitle(title);
-      await this.#answers?.describe({
+      await this.#description?.describe({
         address: this.address,
         subject: this.subject,
         title,
@@ -1204,22 +1123,6 @@ class OpenPod implements Pod {
   }
 
   async #agreement(): Promise<TextRow[]> {
-    const { vocabulary, lens } = this.#parts;
-    const [offered, text] = [await askable(vocabulary), AGREEMENT_TEXT];
-    const answers = this.#answers;
-    let key: string | undefined;
-    if (answers !== undefined) {
-      key = await keyOf(offered.layout, {
-        runtime: answers.runtime,
-        question: AGREEMENT,
-        text,
-        lens,
-        revision: await this.#core.revision(),
-        tables: this.#tables,
-      });
-      const kept = await answers.rows(lens, AGREEMENT, key);
-      if (kept !== undefined) return kept as TextRow[];
-    }
     // Each report with an ACMG value, against the one row its variant finds over the current version of every series
     // (`tables/agreement.rq`): a variant that finds none, or two or more distinct rows, gets no verdict; one row gets a
     // verdict from each version that holds it.
@@ -1253,8 +1156,6 @@ class OpenPod implements Pod {
         });
       }
     }
-    if (answers !== undefined && key !== undefined)
-      await answers.keep(lens, AGREEMENT, key, verdicts);
     return verdicts;
   }
 
@@ -1421,9 +1322,9 @@ async function subjectsFiled(
   return [...found];
 }
 
-/** The parts with every file of a pod's folder, read through its sealed index, and of its kept answers and build sealed under the key. */
+/** The parts with every file of a pod's folder, read through its sealed index, and of what is kept beside it sealed under the key. */
 function sealedParts(parts: Parts, index: SealedIndex): Parts {
-  const { answers } = parts;
+  const { beside } = parts;
   const { key } = index;
   return {
     ...parts,
@@ -1434,14 +1335,11 @@ function sealedParts(parts: Parts, index: SealedIndex): Parts {
         files: new EncryptedFiles(folder.files, key, { index }),
       };
     },
-    ...(answers === undefined
+    ...(beside === undefined
       ? {}
       : {
-          answers: {
-            runtime: answers.runtime,
-            at: (folder) =>
-              new EncryptedFiles(answers.at(folder), key, { kind: "answers" }),
-          },
+          beside: (folder) =>
+            new EncryptedFiles(beside(folder), key, { kind: "answers" }),
         }),
   };
 }
@@ -1477,15 +1375,12 @@ export async function openPodWith(
             })),
         );
   const disk = folder === undefined ? undefined : parts.folder(folder);
-  const beside = folder === undefined ? undefined : parts.answers?.at(folder);
-  const answers =
-    beside === undefined || parts.answers === undefined
-      ? undefined
-      : new Answers(beside, parts.answers.runtime);
+  const beside = folder === undefined ? undefined : parts.beside?.(folder);
+  const description =
+    beside === undefined ? undefined : new Description(beside);
   const card =
     disk === undefined ? undefined : await disk.files.read(parts.layout.card);
   const references = await parts.tables.references();
-  const tables = currentOf(references);
   if (disk === undefined || folder === undefined || card === undefined) {
     if (disk !== undefined && (await disk.files.list("")).length > 0)
       throw new Error(
@@ -1517,7 +1412,7 @@ export async function openPodWith(
     const created = await core.create();
     if (created.refused !== undefined)
       throw new Error(`the pod's creation was refused: ${created.refused}`);
-    await answers?.describe({
+    await description?.describe({
       address,
       subject,
       title: title ?? disk?.name ?? "pod",
@@ -1530,8 +1425,7 @@ export async function openPodWith(
       core,
       address,
       subject,
-      tables,
-      answers,
+      description,
       encrypted,
       title !== undefined,
       kept,
@@ -1541,7 +1435,7 @@ export async function openPodWith(
   const store = parts.newStore();
   const [stated, described] = await Promise.all([
     podStated(disk.files, parts.layout, store),
-    answers?.described(),
+    description?.described(),
   ]);
   const { address } = stated;
   const subjects =
@@ -1552,7 +1446,7 @@ export async function openPodWith(
   if (subject === undefined || subjects.length > 1)
     throw new Error(`${folder} holds ${subjects.length} subjects, not one`);
   const { title } = stated;
-  await answers?.describe({
+  await description?.describe({
     address,
     subject,
     title: title ?? disk.name,
@@ -1580,8 +1474,7 @@ export async function openPodWith(
     core,
     address,
     subject,
-    tables,
-    answers,
+    description,
     encrypted,
     title !== undefined,
     kept,
@@ -1610,8 +1503,8 @@ function storeBeside(
 
 /**
  * The pod's first step, which runs after `openPod` returns: when the app's tables changed since the pod was last
- * opened, or it never was, the open that gives it them (O1, O2), with the versions of a kind it was last opened with,
- * which its kept answers are keyed by until that step has run; and, whichever the tables, a matcher run for each
+ * opened, or it never was, the open that gives it them (O1, O2), with the versions of a kind it was last opened with;
+ * and, whichever the tables, a matcher run for each
  * arrival no run is informed by, which a stop between an arrival and its run leaves. With nothing to adopt the step is
  * no build made or read back: what is owed is asked at the pod's next step or the first time a question needs the
  * build, so a session that only looks, checks an entry or retitles never pays for it.

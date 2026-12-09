@@ -268,7 +268,7 @@ export interface PodHost {
     ): Promise<Pod>;
     /** Whether `secret` is the secret of the encrypted pod `name`, read from its header alone; opens no pod. */
     checkSecret(name: string, secret: string): Promise<boolean>;
-    /** Removes the pods and their answers, with `all` every answer kept; never the reference tables. */
+    /** Removes the pods and what is kept beside them, with `all` everything kept beside any pod; never the reference tables. */
     remove(
       names: readonly string[],
       options?: { all?: boolean },

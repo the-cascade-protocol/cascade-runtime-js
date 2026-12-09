@@ -87,12 +87,12 @@
   "measures": {
     "files/all": "Every file the pod holds, counted by the pod's layout: the kinds' counts add up to it.",
     "files/on-disk": "Every file in the pod's folder as the disk has it. For a plain pod it equals the count above; for an encrypted pod it also counts the sealed index.",
-    "files/beside": "The files kept beside the pod: its kept build and its kept answers.",
+    "files/beside": "The files kept beside the pod: its kept build, its store and its pod.json.",
     "statements/all": "Every statement in the pod's files, one for each line: a statement a view holds again is counted in each file that holds it, and the kinds' counts add up to it. A statement is one fact the pod keeps, a thing, one of its properties and the value. The lines are counted as N-Triples, one statement to a line, which is how this runtime writes them: a pod written by another writer in Turtle would be miscounted.",
     "bytes/all": "What the pod's files hold, in bytes, read back (an encrypted pod's once opened): the bytes of their content, not the space they take on a disk. The kinds' counts add up to it.",
     "bytes/on-disk": "What the files of the pod's folder add up to as the disk holds them: sealed files are larger than what they hold, and the sealed index is a file of its own.",
     "bytes/in-4k-blocks": "What the files of the pod's folder take when each is rounded up to whole 4 KiB blocks, as NTFS and most other file systems allocate: the cost of many small files, which the bytes they hold do not show.",
-    "bytes/beside": "The bytes of the files kept beside the pod: its kept build and its kept answers."
+    "bytes/beside": "The bytes of the files kept beside the pod: its kept build, its store and its pod.json."
   },
   "measureFamilies": [
     {
