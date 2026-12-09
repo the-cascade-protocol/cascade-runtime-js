@@ -1027,17 +1027,14 @@ export class Reads {
         about: long(finding),
         names: records,
       });
-    // A person's judgment withdrawn by an act whose author, the agent in a patient's or related person's part, is
-    // someone else, or replaced with a judgment no act retracted (N10). A recorder or a proposing model is no author.
+    // A person's judgment withdrawn by an act someone else is associated with (prov:wasAssociatedWith), or replaced with
+    // a judgment no act retracted (N10). A recorder or a proposing model, named on a qualified association alone, is not.
     for (const row of this.db
       .prepare(
         `SELECT j.iri, 'withdrawn-by-another' AS kind FROM judgment j
          JOIN activity_invalidated i ON i.thing = j.iri
-         JOIN activity_association aa ON aa.activity = i.activity
-         JOIN association s ON s.iri = aa.association
-         JOIN association_role part ON part.association = s.iri
-           AND part.role IN ('cascade:PatientRole', 'cascade:RelatedPersonRole')
-         WHERE ${IS_PERSON("j.attributed_to")} AND s.agent != j.attributed_to
+         JOIN activity_agent g ON g.activity = i.activity
+         WHERE ${IS_PERSON("j.attributed_to")} AND g.agent != j.attributed_to
          UNION
          SELECT j.iri, 'replaced-by-another' FROM judgment j
          JOIN judgment_replaces r ON r.replaced = j.iri JOIN judgment later ON later.iri = r.judgment
