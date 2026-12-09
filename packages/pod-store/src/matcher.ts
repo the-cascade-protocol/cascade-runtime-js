@@ -10,7 +10,12 @@ import {
 } from "@cascade-runtime/runtime";
 import { Entries } from "./entries.js";
 import type { PodStore } from "./index.js";
-import { TABLE_CRITERIA, type TableCriterion, TableRows } from "./tables.js";
+import {
+  type Found,
+  TABLE_CRITERIA,
+  type TableCriterion,
+  TableRows,
+} from "./tables.js";
 import { long, short } from "./terms.js";
 import type { Written } from "./writes.js";
 
@@ -77,6 +82,10 @@ interface Derived {
   readonly baseUrls: (record: string) => readonly string[];
   /** The organizations the documents a record's revisions come from name, with those currently the same as them. */
   readonly organizations: (record: string) => ReadonlySet<string>;
+  /** The records whose current versions carry a note type, with those versions. */
+  readonly notesOfType: (
+    type: string,
+  ) => readonly { record: string; version: string }[];
 }
 
 /** A URL's host, its scheme, path and port left off (R14). */
@@ -360,6 +369,73 @@ function noteText(said: Map<string, Said[]>): string | undefined {
   return text.length >= 200 ? text : undefined;
 }
 
+/** A note as R19 reads it: its text as trimmed lines when it holds 200 characters, and its date. */
+interface Grown {
+  readonly text: string;
+  readonly date: Said | undefined;
+}
+
+function grown(said: Map<string, Said[]>): Grown | undefined {
+  const written = said.get("cascade:narrativeText")?.[0]?.object;
+  if (written === undefined) return undefined;
+  const text = trimmedLines(written);
+  return text.length >= 200
+    ? { text, date: one(said, "cascade:noteOrDocumentDate") }
+    : undefined;
+}
+
+/**
+ * Whether `longer` grew from `shorter` (R19): it begins or ends with the shorter's lines whole, or begins with the
+ * shorter's first lines, at most 20, and ends with the rest of them, whole lines between.
+ */
+function grewFrom(longer: string, shorter: string): boolean {
+  if (longer.length <= shorter.length) return false;
+  const line = "\n";
+  if (longer.startsWith(shorter + line) || longer.endsWith(line + shorter))
+    return true;
+  const lines = shorter.split(line);
+  for (let header = 1; header <= 20 && header < lines.length; header++) {
+    const head = lines.slice(0, header).join(line) + line;
+    const rest = lines.slice(header).join(line);
+    if (longer.startsWith(head) && longer.endsWith(line + rest)) return true;
+  }
+  return false;
+}
+
+/** Whether a note is dated no earlier than another, by instant when both are comparable times, else by day. */
+function noEarlier(
+  later: Said | undefined,
+  earlier: Said | undefined,
+): boolean {
+  if (later === undefined || earlier === undefined) return true;
+  const zoned = (date: Said) => /(Z|[+-]\d\d:\d\d)$/.test(date.object);
+  if (
+    later.datatype === "xsd:dateTime" &&
+    earlier.datatype === "xsd:dateTime" &&
+    zoned(later) === zoned(earlier)
+  ) {
+    const at = (date: Said) =>
+      Date.parse(zoned(date) ? date.object : `${date.object}Z`);
+    const [a, b] = [at(later), at(earlier)];
+    if (!Number.isNaN(a) && !Number.isNaN(b)) return a >= b;
+  }
+  if (later.datatype === "xsd:date" && earlier.datatype === "xsd:date")
+    return later.object >= earlier.object;
+  return later.object.slice(0, 10) >= earlier.object.slice(0, 10);
+}
+
+/** Two of R19's notes, `longer` grown from `shorter` and dated no earlier. */
+const grownInto = (longer: Grown, shorter: Grown): boolean =>
+  grewFrom(longer.text, shorter.text) && noEarlier(longer.date, shorter.date);
+
+/** Whether two records' documents name one organization, or two currently the same (R18, R19). */
+function oneOrganization(derived: Derived, a: string, b: string): boolean {
+  const ours = derived.organizations(a);
+  return [...derived.organizations(b)].some((organization) =>
+    ours.has(organization),
+  );
+}
+
 /** No code, RxNorm or NDC, that two medications share (R10), or no NDC (R11). */
 const share = (
   said: (version: string) => Map<string, Said[]>,
@@ -465,6 +541,40 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
   "matcher/same-note-or-document-master-identifier.rq": {
     properties: ["cascade:noteOrDocumentMasterIdentifier"],
     key: "typed",
+  },
+  "matcher/same-note-type-and-text-grown-within-one-organization.rq": {
+    properties: [
+      "cascade:noteOrDocumentTypeCode",
+      "cascade:noteOrDocumentTypeCodeInOtherSystem",
+    ],
+    key: "term",
+    acrossProperties: true,
+    alike: ({ record, other, version, otherVersion }, said, derived) => {
+      const [mine, theirs] = [said(version), said(otherVersion)];
+      const types = noteTypes(mine);
+      if (!noteTypes(theirs).some((type) => types.includes(type))) return false;
+      const [a, b] = [grown(mine), grown(theirs)];
+      if (a === undefined || b === undefined) return false;
+      const [longer, shorter, shorterRecord] =
+        a.text.length > b.text.length ? [a, b, other] : [b, a, record];
+      if (!grownInto(longer, shorter)) return false;
+      if (!oneOrganization(derived, record, other)) return false;
+      // Growth is a chain: another note of the type, of the shorter one's organization, grown from the shorter one,
+      // that neither holds the longer one nor is held by it, is a second visit from one template, and joins neither.
+      return !types.some((type) =>
+        derived.notesOfType(type).some((witness) => {
+          const seen = grown(said(witness.version));
+          return (
+            seen !== undefined &&
+            seen.text !== longer.text &&
+            grownInto(seen, shorter) &&
+            !grewFrom(longer.text, seen.text) &&
+            !grewFrom(seen.text, longer.text) &&
+            oneOrganization(derived, witness.record, shorterRecord)
+          );
+        }),
+      );
+    },
   },
   "matcher/same-note-type-and-text.rq": {
     properties: [
@@ -585,6 +695,18 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
  * Not yet here: the recheck (M7); a reference version's description (M8); the version a pod names, or a story's
  * default, as a table's current version (M10); R19, a note grown within one organization.
  */
+/** What one run of the matcher has read from the store, so that it reads each once. */
+class RunMemo {
+  readonly arrival = new Map<string, string>();
+  readonly members = new Map<string, readonly string[]>();
+  readonly sames = new Map<string, readonly string[]>();
+  readonly touched = new Set<string>();
+  /** The files the run wrote, by path, not yet loaded. */
+  readonly pending = new Map<string, Triple[]>();
+  /** `record other` for each taken record and each a counting Different names with it. */
+  readonly different = new Set<string>();
+}
+
 export class PodMatcher {
   readonly #entries;
   readonly #taken;
@@ -599,6 +721,13 @@ export class PodMatcher {
   readonly #membersOf;
   readonly #different;
   readonly #baseUrls;
+  readonly #current;
+  readonly #putNear;
+  readonly #notesOfType;
+  readonly #nearSames;
+  readonly #nearArrivals;
+  /** What one run has looked up, kept for the run: a later record sees the Sames an earlier one filed (M5). */
+  #run = new RunMemo();
 
   constructor(
     readonly store: PodStore,
@@ -607,6 +736,8 @@ export class PodMatcher {
       readonly version: string;
       readonly rules: readonly MatcherRule[];
     },
+    /** The index of the tables the run reads (their references.ttl), whose descriptions a run writes the pod (M8). */
+    readonly tables?: { readonly index: readonly Triple[] },
   ) {
     const { db } = store;
     this.#entries = new Entries(db);
@@ -658,17 +789,45 @@ export class PodMatcher {
     this.#membersOf = db.prepare(
       "SELECT member FROM judgment_member WHERE judgment = ?",
     );
+    // Every taken record and what a counting Different names with it, in one query for the run: a run files only Sames.
     this.#different = db.prepare(
-      `SELECT 1 FROM judgment_member mine
-       JOIN counting_judgment judgment ON judgment.iri = mine.judgment AND judgment.verdict = 'cascade:Different'
-       JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member = ?
-       WHERE mine.member = ?`,
+      `SELECT DISTINCT mine.member AS record, theirs.member AS other
+       FROM temp.matcher_taken taken
+       JOIN judgment_member mine ON mine.member = taken.record
+       JOIN judgment ON judgment.iri = mine.judgment AND judgment.verdict = 'cascade:Different'
+       JOIN counting_judgment counting ON counting.iri = judgment.iri
+       JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member <> mine.member`,
     );
     this.#baseUrls = db.prepare(
       "SELECT base_url FROM record_base_url WHERE record = ?",
     );
     this.#exposure = db.prepare(
       "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
+    );
+    this.#current = db.prepare("SELECT version FROM current WHERE record = ?");
+    this.#notesOfType = db.prepare(
+      `SELECT DISTINCT current.record, current.version FROM other
+       JOIN current ON current.version = other.subject
+       WHERE other.predicate IN ('cascade:noteOrDocumentTypeCode', 'cascade:noteOrDocumentTypeCodeInOtherSystem')
+         AND other.object = ?`,
+    );
+    db.exec(
+      "CREATE TEMP TABLE IF NOT EXISTS matcher_near (record TEXT PRIMARY KEY) WITHOUT ROWID",
+    );
+    this.#putNear = db.prepare(
+      "INSERT OR IGNORE INTO temp.matcher_near (record) VALUES (?)",
+    );
+    // For the records near a run, in one query each: the counting Sames naming them with all their members, and when
+    // each record (theirs and those members) first arrived.
+    this.#nearSames = db.prepare(
+      `SELECT DISTINCT judgment.iri AS same, near.record, other.member FROM temp.matcher_near near
+       JOIN judgment_member member ON member.member = near.record
+       JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       JOIN judgment_member other ON other.judgment = judgment.iri`,
+    );
+    this.#nearArrivals = db.prepare(
+      `SELECT near.record, min(revision.generated_at_instant) AS arrived FROM temp.matcher_near near
+       LEFT JOIN revision ON revision.record = near.record GROUP BY near.record`,
     );
   }
 
@@ -693,11 +852,21 @@ export class PodMatcher {
         matched.set(record, byRule);
       }
     const written: Written[] = [];
+    this.#run = new RunMemo();
+    this.#rows.forget();
+    for (const row of this.#different.all())
+      this.#run.different.add(
+        `${String(row["record"])} ${String(row["other"])}`,
+      );
+    this.#readNear(
+      taken.map(({ record }) => record),
+      matched,
+    );
     for (const { record } of taken)
       for (const rule of this.ruleList.rules)
         for (const [origin, others] of matched.get(record)?.get(rule.term) ??
           []) {
-          // A table's rows join only from its current version (M10): here, the version no other revises.
+          // A table's rows join only from its current version (M10).
           if (origin !== "" && !this.#rows.current(origin)) continue;
           if (rule.finding === true)
             for (const other of others)
@@ -705,6 +874,201 @@ export class PodMatcher {
           else
             written.push(...(await this.#file(record, rule, others, origin)));
         }
+    // The entries of every record a filed judgment names, worked out once for the run, not once a judgment.
+    this.#flush();
+    if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
+    this.#run = new RunMemo();
+    // After every judgment, so a run stopped between them finishes when run again (W1).
+    written.push(...this.#describe());
+    this.#flush();
+    return written;
+  }
+
+  /**
+   * A recheck (M7): each matcher Same the pod counts is filed again, under the current versions, when it used a table
+   * version the tables revise whose current version does not join its members, or when the current rule list's row
+   * for its rule carries a query hash no rule list version it is asserted under carries; and the rule is run again for
+   * its latest-arriving member when a Different has split its star. A Same whose rule the current rule list lacks, or
+   * whose rule reads a table and used no version of that table's kind, is left as it is.
+   */
+  async recheck(): Promise<Written[]> {
+    const { db } = this.store;
+    const sames = db
+      .prepare(
+        `SELECT judgment.iri, judgment.matcher_rule AS rule FROM counting_judgment judgment
+         WHERE judgment.attributed_to = 'cascade:CascadeMatcher' AND judgment.verdict = 'cascade:Same'
+         ORDER BY judgment.iri`,
+      )
+      .all()
+      .map((row) => ({ iri: String(row["iri"]), rule: String(row["rule"]) }));
+    const used = db.prepare(
+      "SELECT source FROM judgment_derived_from WHERE judgment = ?",
+    );
+    const hashes = db.prepare(
+      `SELECT DISTINCT hash.object AS hash FROM matcher_assertion assertion
+       JOIN other row ON row.predicate = 'cascade:rowOfRuleListVersion' AND row.object = assertion.rule_list_version
+       JOIN other rule ON rule.subject = row.subject AND rule.predicate = 'cascade:matcherRule' AND rule.object = ?
+       JOIN other hash ON hash.subject = row.subject AND hash.predicate = 'cascade:queryHash'
+       WHERE assertion.judgment = ?
+         AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri)`,
+    );
+    const assertedUnder = db.prepare(
+      `SELECT 1 FROM matcher_assertion assertion WHERE assertion.judgment = ? AND assertion.rule_list_version = ?
+         AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri)`,
+    );
+    const entryOf = db.prepare(
+      "SELECT entry FROM entry_member WHERE record = ?",
+    );
+    this.#rows.forget();
+    this.#run = new RunMemo();
+    const written: Written[] = [];
+    for (const same of sames) {
+      const rule = this.ruleList.rules.find(
+        (each) => short(each.term) === same.rule,
+      );
+      if (rule === undefined) continue;
+      const query = rule.query.slice(rule.query.lastIndexOf("matcher/"));
+      const table = TABLE_CRITERIA[query];
+      const kindVersions = new Set(
+        table === undefined ? [] : this.#rows.origins(table.table),
+      );
+      const origins = used
+        .all(same.iri)
+        .map((row) => String(row["source"]))
+        .filter((source) => kindVersions.has(source));
+      if (table !== undefined && origins.length === 0) continue;
+      const members = this.#membersOf
+        .all(same.iri)
+        .map((row) => String(row["member"]));
+      // Asserted under the current rule list itself, its rule runs the query it ran.
+      const queryChanged =
+        assertedUnder.get(same.iri, short(this.ruleList.version)) ===
+          undefined &&
+        !hashes
+          .all(same.rule, same.iri)
+          .some((row) => String(row["hash"]) === short(rule.hash));
+      const revised = origins.some((origin) => !this.#rows.current(origin));
+      // What the rule matches each member with now, among the members, at a current version.
+      this.#take(members);
+      for (const row of this.#different.all())
+        this.#run.different.add(
+          `${String(row["record"])} ${String(row["other"])}`,
+        );
+      const now = new Map<string, Map<string, string[]>>();
+      for (const [record, byOrigin] of this.#matching(rule))
+        for (const [origin, others] of byOrigin) {
+          if (origin !== "" && !this.#rows.current(origin)) continue;
+          const among = others.filter((other) => members.includes(other));
+          if (among.length === 0) continue;
+          const mine = now.get(record) ?? new Map<string, string[]>();
+          mine.set(origin, among);
+          now.set(record, mine);
+        }
+      const arrival = (record: string) =>
+        String(this.#arrived.get(record)?.["arrived"] ?? "");
+      const latestFirst = [...members].sort(
+        (a, b) =>
+          byCodePoint(arrival(b), arrival(a)) || byCodePoint(long(b), long(a)),
+      );
+      if (queryChanged || revised) {
+        const joined = [...now.values()].some((byOrigin) =>
+          [...byOrigin.values()].some(
+            (others) => others.length === members.length - 1,
+          ),
+        );
+        if (revised && !queryChanged && joined) continue;
+        const record = latestFirst.find((member) => now.has(member));
+        if (record === undefined) continue;
+        for (const [origin, others] of now.get(record) ?? [])
+          written.push(...(await this.#file(record, rule, others, origin)));
+        continue;
+      }
+      // A star a Different split: the latest member matches one it is not judged different from in another entry.
+      const [latest] = latestFirst;
+      if (latest === undefined) continue;
+      this.#take([latest]);
+      const entry = entryOf.get(latest)?.["entry"];
+      for (const [origin, others] of this.#matching(rule).get(latest) ?? []) {
+        if (origin !== "" && !this.#rows.current(origin)) continue;
+        const split = others.some(
+          (other) =>
+            !this.#run.different.has(`${latest} ${other}`) &&
+            entryOf.get(other)?.["entry"] !== entry,
+        );
+        if (split)
+          written.push(...(await this.#file(latest, rule, others, origin)));
+      }
+    }
+    this.#flush();
+    if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
+    this.#run = new RunMemo();
+    written.push(...this.#describe());
+    this.#flush();
+    return written;
+  }
+
+  /**
+   * What the pod lacks of the descriptions of the references a run uses (M8): the rule list's version and its series,
+   * and the current version of each series of a table kind its rules read, and that series. A rule list version's
+   * description also describes each of its rows, `<version>#<the local name of its rule>`, by its rule and query hash.
+   */
+  #describe(): Written[] {
+    const index = this.tables?.index;
+    if (index === undefined) return [];
+    const seriesOf = (version: string) =>
+      index.find(
+        ([subject, predicate]) =>
+          subject.value === version &&
+          predicate.value === `${PROV}specializationOf`,
+      )?.[2].value;
+    const kinds = new Set(
+      this.ruleList.rules.flatMap((rule) => {
+        const table =
+          TABLE_CRITERIA[rule.query.slice(rule.query.lastIndexOf("matcher/"))];
+        return table === undefined ? [] : [table.table];
+      }),
+    );
+    const versions = [
+      this.ruleList.version,
+      ...[...kinds].flatMap((kind) =>
+        this.#rows
+          .origins(kind)
+          .filter((origin) => this.#rows.current(origin))
+          .map(long),
+      ),
+    ];
+    const iri = (value: string) => ({ termType: "NamedNode", value }) as const;
+    const place = this.layout.place(`${CASCADE}ReferenceSeries`);
+    const written: Written[] = [];
+    for (const version of versions) {
+      const series = seriesOf(version);
+      for (const thing of series === undefined
+        ? [version]
+        : [series, version]) {
+        const path =
+          thing === version
+            ? this.layout.version(place, thing)
+            : place.path(thing);
+        if (this.#holds(path) || written.some((each) => each.path === path))
+          continue;
+        const triples: Triple[] = index.filter(
+          ([subject, predicate]) =>
+            subject.value === thing &&
+            predicate.value !== `${CASCADE}defaultTableVersion`,
+        );
+        if (thing === this.ruleList.version)
+          for (const rule of this.ruleList.rules) {
+            const row = iri(`${thing}#${rule.term.replace(/^.*[#/]/, "")}`);
+            triples.push(
+              [row, iri(`${CASCADE}rowOfRuleListVersion`), iri(thing)],
+              [row, iri(`${CASCADE}matcherRule`), iri(rule.term)],
+              [row, iri(`${CASCADE}queryHash`), iri(rule.hash)],
+            );
+          }
+        if (triples.length > 0)
+          written.push(this.#write(thing, path, triples, []));
+      }
+    }
     return written;
   }
 
@@ -766,7 +1130,19 @@ export class PodMatcher {
       return kept;
     };
     const organizations = new Map<string, ReadonlySet<string>>();
+    const notes = new Map<string, { record: string; version: string }[]>();
     const derived: Derived = {
+      notesOfType: (type) => {
+        let found = notes.get(type);
+        if (found === undefined) {
+          found = this.#notesOfType.all(type).map((row) => ({
+            record: String(row["record"]),
+            version: String(row["version"]),
+          }));
+          notes.set(type, found);
+        }
+        return found;
+      },
       baseUrls: (record) =>
         this.#baseUrls.all(record).map((row) => String(row["base_url"])),
       organizations: (record) => {
@@ -828,62 +1204,110 @@ export class PodMatcher {
     classes: readonly string[],
     said: (version: string) => Map<string, Said[]>,
   ): Pair[] {
+    const { db } = this.store;
     const kinds = classes.map(() => "?").join(", ");
-    const taken = this.store.db
+    const taken = db
       .prepare(
         `SELECT taken.record, record.kind, current.version FROM temp.matcher_taken taken
          JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
          JOIN current ON current.record = taken.record`,
       )
-      .all(...classes);
-    const properties = table.properties.map(() => "?").join(", ");
-    const carrying = this.store.db.prepare(
-      `SELECT DISTINCT current.record, current.version FROM other
-       JOIN current ON current.version = other.subject
-       JOIN record ON record.iri = current.record AND record.kind = ?
-       WHERE other.predicate IN (${properties}) AND other.object = ?`,
+      .all(...classes)
+      .map((row) => ({
+        record: String(row["record"]),
+        kind: String(row["kind"]),
+        version: String(row["version"]),
+      }));
+    const origins = this.#rows.origins(table.table);
+    // What each version finds in each version of the table, worked out once for the run.
+    const found = new Map<string, readonly Found[]>();
+    const keysOf = (origin: string, version: string): readonly Found[] => {
+      const at = `${origin} ${version}`;
+      let keys = found.get(at);
+      if (keys === undefined) {
+        keys = table.keys(this.#rows, origin, said(version));
+        found.set(at, keys);
+      }
+      return keys;
+    };
+    // Every code that may find a key a taken record found, and what it would join: then one query for every current
+    // version of a kind that carries any of them, through a temporary table of the codes.
+    const wanted: {
+      record: string;
+      kind: string;
+      version: string;
+      origin: string;
+      key: string;
+      code: string;
+      otherCode: string;
+    }[] = [];
+    for (const row of taken)
+      for (const origin of origins)
+        for (const { key, code } of keysOf(origin, row.version))
+          for (const otherCode of table.codes(this.#rows, origin, key))
+            if (!table.differentCodes || otherCode !== code)
+              wanted.push({ ...row, origin, key, code, otherCode });
+    if (wanted.length === 0) return [];
+    db.exec(
+      "CREATE TEMP TABLE IF NOT EXISTS matcher_code (code TEXT PRIMARY KEY) WITHOUT ROWID",
     );
-    const pairs: Pair[] = [];
-    for (const row of taken) {
-      const [record, kind, version] = [
-        String(row["record"]),
-        String(row["kind"]),
-        String(row["version"]),
-      ];
-      for (const origin of this.#rows.origins(table.table))
-        for (const { key, code } of table.keys(
-          this.#rows,
-          origin,
-          said(version),
-        ))
-          for (const otherCode of table.codes(this.#rows, origin, key)) {
-            if (table.differentCodes && otherCode === code) continue;
-            for (const other of carrying.all(
-              kind,
-              ...table.properties,
-              otherCode,
-            )) {
-              const them = String(other["record"]);
-              const otherVersion = String(other["version"]);
-              if (them === record) continue;
-              const theirs = table.keys(this.#rows, origin, said(otherVersion));
-              if (
-                theirs.some(
-                  (found) =>
-                    found.key === key &&
-                    (!table.differentCodes || found.code !== code),
-                )
-              )
-                pairs.push({
-                  record,
-                  other: them,
-                  version,
-                  otherVersion,
-                  origin,
-                });
-            }
-          }
+    db.exec("DELETE FROM temp.matcher_code");
+    const put = db.prepare(
+      "INSERT OR IGNORE INTO temp.matcher_code (code) VALUES (?)",
+    );
+    db.transaction(() => {
+      for (const { otherCode } of wanted) put.run(otherCode);
+    });
+    const properties = table.properties.map(() => "?").join(", ");
+    const carriers = new Map<
+      string,
+      { record: string; version: string; kind: string }[]
+    >();
+    for (const row of db
+      .prepare(
+        `SELECT DISTINCT wanted.code, current.record, current.version, record.kind FROM temp.matcher_code wanted
+         JOIN other ON other.object = wanted.code AND other.predicate IN (${properties})
+         JOIN current ON current.version = other.subject
+         JOIN record ON record.iri = current.record AND record.kind IN (${kinds})`,
+      )
+      .all(...table.properties, ...classes)) {
+      const code = String(row["code"]);
+      carriers.set(code, [
+        ...(carriers.get(code) ?? []),
+        {
+          record: String(row["record"]),
+          version: String(row["version"]),
+          kind: String(row["kind"]),
+        },
+      ]);
     }
+    const pairs: Pair[] = [];
+    for (const {
+      record,
+      kind,
+      version,
+      origin,
+      key,
+      code,
+      otherCode,
+    } of wanted)
+      for (const other of carriers.get(otherCode) ?? []) {
+        if (other.record === record || other.kind !== kind) continue;
+        if (
+          keysOf(origin, other.version).some(
+            (theirs) =>
+              theirs.key === key &&
+              (!table.differentCodes || theirs.code !== code),
+          )
+        )
+          pairs.push({
+            record,
+            other: other.record,
+            version,
+            otherVersion: other.version,
+            origin,
+          });
+      }
     return pairs;
   }
 
@@ -950,7 +1374,7 @@ export class PodMatcher {
     ];
     const name = await findingName(content(THIS_FINDING));
     const path = this.layout.place(`${CASCADE}FindingForReview`).path(name);
-    if (this.#held.get(path) !== undefined) return [];
+    if (this.#holds(path)) return [];
     return [
       this.#write(
         name,
@@ -968,14 +1392,30 @@ export class PodMatcher {
    * holds the record or a record that arrived after it, so a run again over the same records reaches the same star.
    */
   #star(record: string, others: readonly string[]): string[] {
-    const arrival = (name: string) =>
-      String(this.#arrived.get(name)?.["arrived"] ?? "");
+    const memo = this.#run;
+    const arrival = (name: string): string => {
+      let at = memo.arrival.get(name);
+      if (at === undefined) {
+        at = String(this.#arrived.get(name)?.["arrived"] ?? "");
+        memo.arrival.set(name, at);
+      }
+      return at;
+    };
+    const membersOf = (judgment: string): readonly string[] => {
+      let members = memo.members.get(judgment);
+      if (members === undefined) {
+        members = this.#membersOf
+          .all(judgment)
+          .map((row) => String(row["member"]));
+        memo.members.set(judgment, members);
+      }
+      return members;
+    };
     const mine = arrival(record);
     const allowed = (judgment: string) =>
-      this.#membersOf
-        .all(judgment)
-        .map((row) => String(row["member"]))
-        .every((member) => member !== record && arrival(member) <= mine);
+      membersOf(judgment).every(
+        (member) => member !== record && arrival(member) <= mine,
+      );
     const groupOf = new Map<string, number>();
     let groups = 0;
     for (const start of others) {
@@ -985,11 +1425,9 @@ export class PodMatcher {
       groupOf.set(start, group);
       while (queue.length > 0) {
         const at = queue.pop() as string;
-        for (const row of this.#samesOf.all(at)) {
-          const judgment = String(row["iri"]);
+        for (const judgment of this.#samesOf_(at)) {
           if (!allowed(judgment)) continue;
-          for (const member of this.#membersOf.all(judgment)) {
-            const name = String(member["member"]);
+          for (const name of membersOf(judgment)) {
             if (groupOf.has(name)) continue;
             groupOf.set(name, group);
             queue.push(name);
@@ -1006,11 +1444,70 @@ export class PodMatcher {
       const sorted = group.map(long).sort(byCodePoint);
       return (
         sorted.find(
-          (other) => this.#different.get(record, short(other)) === undefined,
+          (other) => !memo.different.has(`${record} ${short(other)}`),
         ) ?? (sorted[0] as string)
       );
     });
     return [long(record), ...chosen].sort(byCodePoint);
+  }
+
+  /**
+   * Reads ahead, in one query each, what the stars of a run look up: the Sames naming the taken records and what they
+   * matched, those Sames' members, and when each of them arrived. A star that reaches further reads the rest one by one.
+   */
+  #readNear(
+    taken: readonly string[],
+    matched: ReadonlyMap<
+      string,
+      ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>
+    >,
+  ): void {
+    const memo = this.#run;
+    const near = new Set(taken);
+    for (const byRule of matched.values())
+      for (const byOrigin of byRule.values())
+        for (const others of byOrigin.values())
+          for (const other of others) near.add(other);
+    const members = new Map<string, Set<string>>();
+    this.#near(near);
+    for (const record of near) memo.sames.set(record, []);
+    for (const row of this.#nearSames.all()) {
+      const [same, record, member] = [
+        String(row["same"]),
+        String(row["record"]),
+        String(row["member"]),
+      ];
+      const sames = memo.sames.get(record) as string[];
+      if (!sames.includes(same)) sames.push(same);
+      const of = members.get(same) ?? new Set<string>();
+      of.add(member);
+      members.set(same, of);
+    }
+    for (const [same, of] of members) memo.members.set(same, [...of]);
+    const arrivals = new Set(near);
+    for (const of of members.values())
+      for (const member of of) arrivals.add(member);
+    this.#near(arrivals);
+    for (const row of this.#nearArrivals.all())
+      memo.arrival.set(String(row["record"]), String(row["arrived"] ?? ""));
+  }
+
+  #near(records: Iterable<string>): void {
+    const { db } = this.store;
+    db.exec("DELETE FROM temp.matcher_near");
+    db.transaction(() => {
+      for (const record of records) this.#putNear.run(record);
+    });
+  }
+
+  /** The counting Sames naming a record, as the run has them: those the store holds and those the run filed since. */
+  #samesOf_(record: string): readonly string[] {
+    let sames = this.#run.sames.get(record);
+    if (sames === undefined) {
+      sames = this.#samesOf.all(record).map((row) => String(row["iri"]));
+      this.#run.sames.set(record, sames);
+    }
+    return sames;
   }
 
   async #file(
@@ -1020,9 +1517,7 @@ export class PodMatcher {
     origin = "",
   ): Promise<Written[]> {
     const members = this.#star(record, others);
-    const current = this.store.db.prepare(
-      "SELECT version FROM current WHERE record = ?",
-    );
+    const current = this.#current;
     const used = members
       .map((member) =>
         long(
@@ -1050,7 +1545,7 @@ export class PodMatcher {
     const matcher = iri(MATCHER);
     const files: Written[] = [];
     const judgmentPath = this.layout.place(`${CASCADE}Judgment`).path(name);
-    if (this.#held.get(judgmentPath) === undefined)
+    if (!this.#holds(judgmentPath))
       files.push(
         this.#write(
           name,
@@ -1089,7 +1584,7 @@ export class PodMatcher {
     const assertionPath = this.layout
       .place(`${CASCADE}MatcherJudgmentAssertion`)
       .path(assertion);
-    if (this.#held.get(assertionPath) === undefined)
+    if (!this.#holds(assertionPath))
       files.push(
         this.#write(
           assertion,
@@ -1110,8 +1605,33 @@ export class PodMatcher {
           members,
         ),
       );
-    if (files.length > 0) this.#entries.workOut(members.map(short));
+    if (files.length > 0) {
+      // The judgment counts now its assertion is in: a later record of the run sees it.
+      const named = members.map(short);
+      this.#run.members.set(short(name), named);
+      for (const member of named) {
+        this.#run.touched.add(member);
+        const sames = this.#run.sames.get(member);
+        if (sames !== undefined && !sames.includes(short(name)))
+          this.#run.sames.set(member, [...sames, short(name)]);
+      }
+    }
     return files;
+  }
+
+  /** Whether the pod holds a file at the path, or the run has written one there. */
+  #holds(path: string): boolean {
+    return this.#run.pending.has(path) || this.#held.get(path) !== undefined;
+  }
+
+  /** Loads what the run wrote. */
+  #flush(): void {
+    const { pending } = this.#run;
+    if (pending.size === 0) return;
+    this.store.db.transaction(() => {
+      for (const [path, triples] of pending) this.store.load(path, triples);
+    });
+    pending.clear();
   }
 
   #write(
@@ -1120,7 +1640,8 @@ export class PodMatcher {
     triples: Triple[],
     members: readonly string[],
   ): Written {
-    this.store.load(path, triples);
+    // Loaded when the run ends, all in one transaction; until then the run holds what it wrote itself.
+    this.#run.pending.set(path, triples);
     return {
       iri: name,
       path,
