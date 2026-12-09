@@ -10,6 +10,7 @@ import { Entries } from "./entries.js";
 import { EntryRows } from "./entry-rows.js";
 import { Facts } from "./facts.js";
 import { StoreHeld } from "./held.js";
+import { Medications } from "./medications.js";
 import { Reads } from "./reads.js";
 import type { PodStore } from "./index.js";
 
@@ -37,6 +38,7 @@ export class PodIndex {
   readonly #current: CurrentRevisions;
   readonly #entries: Entries;
   readonly #rows: EntryRows;
+  readonly #medications: Medications;
   readonly #parser = new OxigraphStore();
 
   constructor(
@@ -53,6 +55,7 @@ export class PodIndex {
     this.#current = new CurrentRevisions(store.db);
     this.#entries = new Entries(store.db);
     this.#rows = new EntryRows(store.db);
+    this.#medications = new Medications(store.db);
   }
 
   /**
@@ -103,6 +106,8 @@ export class PodIndex {
     const before = this.#rows.entriesOf(records);
     this.#current.workOut(records);
     this.#entries.workOut(records);
+    // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).
+    this.#medications.workOut(records);
     const after = this.#rows.entriesOf([
       ...records,
       ...db
@@ -131,6 +136,7 @@ export class PodIndex {
   workOutAll(): void {
     this.#current.workOutAll();
     this.#entries.workOutAll();
+    this.#medications.workOutAll();
     this.#rows.workOutAll();
   }
 }

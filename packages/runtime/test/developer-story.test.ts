@@ -234,29 +234,20 @@ describe("The developer story's scripts, run from a fresh folder · developer-st
       );
     });
 
-    // The store lists the two lisinopril records as two entries, not joined as P2 says: a store gap of #1124.
-    it(
-      "prints lisinopril once, from two sources",
-      { todo: "the store does not join P2's lisinopril yet (#1124)" },
-      () => {
-        assert.deepEqual(
-          printed
-            .filter((row) => row.medication === LISINOPRIL.medication)
-            .map(medication),
-          [LISINOPRIL],
-        );
-      },
-    );
+    it("prints lisinopril once, from two sources", () => {
+      assert.deepEqual(
+        printed
+          .filter((row) => row.medication === LISINOPRIL.medication)
+          .map(medication),
+        [LISINOPRIL],
+      );
+    });
 
-    it(
-      "prints amlodipine once, from one source, and no other medication",
-      { todo: "the store does not join P2's lisinopril yet (#1124)" },
-      () => {
-        assert.deepEqual(
-          multiset(printed.map(medication)),
-          multiset([LISINOPRIL, AMLODIPINE]),
-        );
-      },
-    );
+    it("prints amlodipine once, from one source, and no other medication", () => {
+      assert.deepEqual(
+        multiset(printed.map(medication)),
+        multiset([LISINOPRIL, AMLODIPINE]),
+      );
+    });
   });
 });
