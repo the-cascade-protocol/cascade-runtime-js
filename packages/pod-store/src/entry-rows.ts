@@ -188,7 +188,8 @@ export class EntryRows {
   readonly #entriesOf;
 
   constructor(readonly db: Database) {
-    // The entries a pass works out, in a table of their own, so that each step reads all of them in one query.
+    // The entries a pass works out, in a table of their own, so that each step reads all of them in one query. Each query
+    // goes from that table out by the indexes (CROSS JOIN keeps the order), so that one entry costs one entry's reads.
     db.exec(
       "CREATE TEMP TABLE IF NOT EXISTS entry_rows_at (entry TEXT PRIMARY KEY) WITHOUT ROWID",
     );
@@ -206,18 +207,18 @@ export class EntryRows {
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments
        FROM temp.entry_rows_at at
-       JOIN entry_member member ON member.entry = at.entry
-       JOIN record ON record.iri = member.record
-       JOIN record_kind ON record_kind.class = record.kind
-       JOIN current ON current.record = member.record
-       JOIN revision ON revision.iri = current.revision`,
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN record ON record.iri = member.record
+       CROSS JOIN record_kind ON record_kind.class = record.kind
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN revision ON revision.iri = current.revision`,
     );
     this.#befores = db.prepare(
       `SELECT DISTINCT member.entry, judgment.earlier_member AS earlier, placed.member AS later
        FROM temp.entry_rows_at at
-       JOIN entry_member member ON member.entry = at.entry
-       JOIN current ON current.record = member.record
-       JOIN persons_judgment judgment ON judgment.earlier_member = current.revision
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN persons_judgment judgment ON judgment.earlier_member = current.revision
          AND judgment.verdict = 'cascade:Before'
        JOIN judgment_member placed ON placed.judgment = judgment.iri AND placed.member <> judgment.earlier_member
        JOIN revision later ON later.iri = placed.member
@@ -227,9 +228,9 @@ export class EntryRows {
     this.#said = db.prepare(
       `SELECT other.subject AS version, other.predicate, other.object
        FROM temp.entry_rows_at at
-       JOIN entry_member member ON member.entry = at.entry
-       JOIN current ON current.record = member.record
-       JOIN other ON other.subject = current.version`,
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN other ON other.subject = current.version`,
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(

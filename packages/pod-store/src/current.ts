@@ -50,32 +50,32 @@ export class CurrentRevisions {
     this.#revisions = db.prepare(
       `SELECT revision.record, revision.iri, revision.version, revision.source_changed_instant AS changed,
               revision.observed_as_of_instant AS observed
-       FROM temp.current_at at JOIN revision ON revision.record = at.record`,
+       FROM temp.current_at at CROSS JOIN revision ON revision.record = at.record`,
     );
-    // Judgments are few: each is read once for every record of the pass, from the judgments' side.
+    // Each read goes from the records of the pass to their revisions and the judgments naming those, by their indexes, so
+    // that one record costs one record's reads however many judgments the pod holds (CROSS JOIN keeps that order).
     this.#erroneous = db.prepare(
       `SELECT DISTINCT revision.record, member.member AS revision
-       FROM persons_judgment judgment JOIN judgment_member member ON member.judgment = judgment.iri
-       JOIN revision ON revision.iri = member.member
-       JOIN temp.current_at at ON at.record = revision.record
-       WHERE judgment.verdict = 'cascade:Erroneous'`,
+       FROM temp.current_at at
+       CROSS JOIN revision ON revision.record = at.record
+       CROSS JOIN judgment_member member ON member.member = revision.iri
+       CROSS JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'`,
     );
     this.#befores = db.prepare(
       `SELECT DISTINCT earlier.record, judgment.earlier_member AS earlier, member.member AS later
-       FROM persons_judgment judgment
-       JOIN revision earlier ON earlier.iri = judgment.earlier_member
-       JOIN temp.current_at at ON at.record = earlier.record
-       JOIN judgment_member member ON member.judgment = judgment.iri AND member.member <> judgment.earlier_member
-       JOIN revision later ON later.iri = member.member AND later.record = earlier.record
-       WHERE judgment.verdict = 'cascade:Before'`,
+       FROM temp.current_at at
+       CROSS JOIN revision earlier ON earlier.record = at.record
+       CROSS JOIN persons_judgment judgment ON judgment.earlier_member = earlier.iri AND judgment.verdict = 'cascade:Before'
+       CROSS JOIN judgment_member member ON member.judgment = judgment.iri AND member.member <> judgment.earlier_member
+       CROSS JOIN revision later ON later.iri = member.member AND later.record = earlier.record`,
     );
     this.#discounted = db.prepare(
       `SELECT DISTINCT revision.record, made.revision
-       FROM persons_judgment judgment JOIN judgment_member member ON member.judgment = judgment.iri
-       JOIN revision_activity made ON made.activity = member.member
-       JOIN revision ON revision.iri = made.revision
-       JOIN temp.current_at at ON at.record = revision.record
-       WHERE judgment.verdict = 'cascade:ClockDiscounted'`,
+       FROM temp.current_at at
+       CROSS JOIN revision ON revision.record = at.record
+       CROSS JOIN revision_activity made ON made.revision = revision.iri
+       CROSS JOIN judgment_member member ON member.member = made.activity
+       CROSS JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:ClockDiscounted'`,
     );
     this.#documents = db.prepare(
       `SELECT read.document,
