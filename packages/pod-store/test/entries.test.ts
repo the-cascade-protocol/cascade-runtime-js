@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Entries, named } from "../src/node.js";
+import { entries, entryOf, fixtureStore, loadTurtle } from "./derived.js";
+import { newPodStore } from "../src/node.js";
+
+// Each fact of the entry derivations on the fixture made for it; the groups are those its manifest expects.
+
+test("records joined through a third are one entry, named from the least of them", async () => {
+  const store = await fixtureStore("joined-through-a-third-record");
+  assert.deepEqual(entries(store), ["a b c"]);
+  assert.equal(entryOf(store, "urn:x:c"), named("urn:x:a"));
+  assert.equal(
+    named("urn:x:a"),
+    "urn:cascade:entry:e8cda6a64d052138dd3afeccd925bbd16d8ac0be8ce46a3fba054b5432fad7a1",
+  );
+});
+
+test("records of two kinds are never joined", async () => {
+  const store = await fixtureStore("kinds-never-join");
+  assert.deepEqual(entries(store), ["allergy", "condition"]);
+});
+
+test("a Same with a pair judged different still joins that pair through its other members", async () => {
+  const store = await fixtureStore(
+    "a-same-with-a-different-pair-keeps-its-other-pairs",
+  );
+  assert.deepEqual(entries(store), ["a1 a2 a3"]);
+});
+
+test("a counting matcher judgment joins its members", async () => {
+  const store = await fixtureStore(
+    "a-matcher-judgment-joins-its-members-to-the-least",
+  );
+  assert.deepEqual(entries(store), ["a1 a2 a3", "b1 b2"]);
+});
+
+test("a Same withdrawn is worked out from one member, and splits the entry", async () => {
+  const store = await fixtureStore("joined-through-a-third-record");
+  await loadTurtle(
+    store,
+    "withdrawal.ttl",
+    `:withdrawal a prov:Activity ; prov:invalidated :sameBC .`,
+  );
+  new Entries(store.db).workOut(["urn:x:b"]);
+  assert.deepEqual(entries(store), ["a b", "c"]);
+  assert.equal(entryOf(store, "urn:x:c"), named("urn:x:c"));
+});
+
+test("one Same of 600 lab results makes one entry", async () => {
+  const store = newPodStore();
+  const members = Array.from(
+    { length: 600 },
+    (_, n) => `:r${String(n).padStart(3, "0")}`,
+  );
+  await loadTurtle(
+    store,
+    "records.ttl",
+    members
+      .map(
+        (r) =>
+          `${r} a cascade:LaboratoryTestResult . ${r}Revision a cascade:Revision ; cascade:revisionOf ${r} .`,
+      )
+      .join("\n") +
+      `\n:person a prov:Person . :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo :person ;
+        prov:hadMember ${members.join(", ")} .`,
+  );
+  new Entries(store.db).workOut(["urn:x:r300"]);
+  assert.equal(entries(store).length, 1);
+  assert.equal(entryOf(store, "urn:x:r599"), named("urn:x:r000"));
+});
