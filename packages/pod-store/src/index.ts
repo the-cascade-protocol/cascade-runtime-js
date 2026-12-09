@@ -1,0 +1,605 @@
+import {
+  type Database,
+  instantKey,
+  type Statement,
+  type Term,
+  type Triple,
+} from "@cascade-runtime/runtime";
+import { type Column, layoutOf, type Repeating, type Table } from "./layout.js";
+import { kept, long, short, thing } from "./terms.js";
+
+export * from "./diagram.js";
+export * from "./layout.js";
+export * from "./terms.js";
+
+const TYPE = "rdf:type";
+/** `kind` of a literal, as the runtime's SQL functions number a term's. */
+const LITERAL = 3;
+const WHOLE_NUMBER = /^(0|-?[1-9][0-9]{0,14})$/;
+
+type Cell = string | number | null;
+type ValueColumn = Extract<Column, { holds: "value" }>;
+
+/** What a statement says of its subject, as `other` keeps it: a thing's kept name, or a literal's text. */
+interface Said {
+  readonly property: string;
+  readonly object: string;
+  /** '' when the object is an IRI or a blank node. */
+  readonly datatype: string;
+  readonly lang: string;
+}
+
+/** Whether a column, or a repeating property's table, holds this object as it is written. */
+function fits(
+  said: Said,
+  {
+    datatype,
+    anyLiteral,
+    integer,
+  }: { datatype?: string; anyLiteral?: true; integer: boolean },
+): boolean {
+  if (said.datatype === "")
+    return datatype === undefined && anyLiteral !== true;
+  return (
+    said.lang === "" &&
+    (anyLiteral === true || said.datatype === datatype) &&
+    (!integer || WHOLE_NUMBER.test(said.object))
+  );
+}
+
+function cell(said: Said, integer: boolean): string | number {
+  return integer ? Number(said.object) : said.object;
+}
+
+function term(value: Cell, datatype: string | undefined): Term {
+  if (datatype === undefined) return thing(String(value));
+  return {
+    termType: "Literal",
+    value: String(value),
+    language: "",
+    datatype: { termType: "NamedNode", value: long(datatype) },
+  };
+}
+
+function instantOf(value: Cell, datatype: string | undefined): Cell {
+  return datatype === undefined || value === null
+    ? null
+    : instantKey({
+        kind: LITERAL,
+        value: String(value),
+        datatype: long(datatype),
+      });
+}
+
+interface Filled {
+  readonly table: Table;
+  /** The properties its columns and repeating tables hold. */
+  readonly properties: ReadonlySet<string>;
+  readonly insert: Statement;
+  readonly row: Statement;
+  readonly repeating: ReadonlyMap<
+    Repeating,
+    { readonly add: Statement; readonly has: Statement }
+  >;
+  /** Each way a row of another table names a subject into this one, with whether a row already does. */
+  readonly namedIn: readonly {
+    readonly property: string;
+    readonly table: string;
+    readonly named: Statement;
+  }[];
+}
+
+/**
+ * A pod's files as rows of the tables a layout describes (sql/layout.sql). `load` puts one file's statements in:
+ * each in the column that holds it, or in `other` when none does. `statements` gives every file's statements back.
+ */
+export class PodStore {
+  readonly #tables: Filled[];
+  readonly #byName: ReadonlyMap<string, Filled>;
+  readonly #newFile: Statement;
+  readonly #isA: Statement;
+  readonly #classes: Statement;
+  readonly #restated: Statement;
+  readonly #other: Statement;
+  readonly #othersOf: Statement;
+  readonly #unother: Statement;
+
+  /** Over a database the layout has been run in. */
+  constructor(
+    readonly db: Database,
+    readonly layout: readonly Table[],
+  ) {
+    const holding = (table: Table, property: string): string | undefined => {
+      const column = table.columns.find(
+        (each) => each.holds === "value" && each.property === property,
+      );
+      if (column !== undefined)
+        return `SELECT 1 FROM ${table.name} WHERE ${column.name} = ? LIMIT 1`;
+      const each = table.repeating.find((one) => one.property === property);
+      return each === undefined
+        ? undefined
+        : `SELECT 1 FROM ${each.name} WHERE ${each.object} = ? LIMIT 1`;
+    };
+    this.#tables = layout.map((table) => ({
+      table,
+      properties: new Set([
+        ...table.columns.flatMap((column) =>
+          column.holds === "value" ? [column.property] : [],
+        ),
+        ...table.repeating.map((each) => each.property),
+      ]),
+      insert: db.prepare(
+        `INSERT INTO ${table.name} (iri, file${table.columns.map(({ name }) => `, ${name}`).join("")}) VALUES (?, ?${", ?".repeat(table.columns.length)})`,
+      ),
+      row: db.prepare(`SELECT * FROM ${table.name} WHERE iri = ?`),
+      repeating: new Map(
+        table.repeating.map((each) => [
+          each,
+          {
+            add: db.prepare(
+              `INSERT INTO ${each.name} (${each.subject}, ${each.object}${each.instant === undefined ? "" : `, ${each.instant}`}) VALUES (?, ?${each.instant === undefined ? "" : ", ?"})`,
+            ),
+            has: db.prepare(
+              `SELECT 1 FROM ${each.name} WHERE ${each.subject} = ? AND ${each.object} = ?`,
+            ),
+          },
+        ]),
+      ),
+      namedIn: table.namedBy.map(({ property, table: by }) => {
+        const owner = layout.find((each) => each.name === by);
+        const sql = owner === undefined ? undefined : holding(owner, property);
+        if (sql === undefined)
+          throw new Error(
+            `layout: ${table.name} is named by nothing ${by} holds`,
+          );
+        return { property, table: by, named: db.prepare(sql) };
+      }),
+    }));
+    this.#byName = new Map(this.#tables.map((each) => [each.table.name, each]));
+    this.#newFile = db.prepare(
+      "INSERT INTO file (path) VALUES (?) RETURNING id",
+    );
+    this.#isA = db.prepare(
+      "INSERT OR IGNORE INTO is_a (subject, class, file) VALUES (?, ?, ?)",
+    );
+    this.#classes = db.prepare("SELECT class FROM is_a WHERE subject = ?");
+    this.#restated = db.prepare(
+      "INSERT OR IGNORE INTO restated (subject, tbl, property, object, file) VALUES (?, ?, ?, ?, ?)",
+    );
+    this.#other = db.prepare(
+      "INSERT INTO other (subject, predicate, object, datatype, lang, file) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    this.#othersOf = db.prepare(
+      "SELECT predicate, object, datatype, lang, file FROM other WHERE subject = ? ORDER BY file",
+    );
+    this.#unother = db.prepare(
+      "DELETE FROM other WHERE subject = ? AND predicate = ? AND object = ? AND datatype = ? AND lang = ? AND file = ?",
+    );
+  }
+
+  /** A new store: the layout's SQL run in an empty database. */
+  static made(db: Database, layoutSql: string): PodStore {
+    db.exec(layoutSql);
+    return new PodStore(
+      db,
+      layoutOf(layoutSql).map((table) =>
+        table.classesIn === undefined
+          ? table
+          : {
+              ...table,
+              classes: db
+                .prepare(`SELECT class FROM ${table.classesIn.name}`)
+                .all()
+                .map((row) => String(row["class"])),
+            },
+      ),
+    );
+  }
+
+  /**
+   * Puts the statements of the file at `path` in. A path is loaded once: a second file at it is refused. Load a
+   * pod's files in a fixed order, so which file each row came from is fixed too.
+   */
+  load(path: string, triples: Iterable<Triple>): void {
+    this.db.transaction(() => {
+      const file = Number(this.#newFile.get(path)?.["id"]);
+      const bySubject = new Map<string, Said[]>();
+      for (const [subject, predicate, object] of triples) {
+        const named = kept(subject, file);
+        const said: Said =
+          object.termType === "Literal"
+            ? {
+                property: short(predicate.value),
+                object: object.value,
+                datatype: short(object.datatype.value),
+                lang: object.language,
+              }
+            : {
+                property: short(predicate.value),
+                object: kept(object, file),
+                datatype: "",
+                lang: "",
+              };
+        const each = bySubject.get(named);
+        if (each === undefined) bySubject.set(named, [said]);
+        else each.push(said);
+      }
+      const tables = this.#tablesOf(bySubject);
+      for (const [subject, said] of bySubject)
+        this.#place(subject, said, file, tables.get(subject) ?? []);
+      this.#placeNamedElsewhere(bySubject, tables);
+    });
+  }
+
+  /**
+   * The tables each subject of a file has a row in: by its classes, by what it states, and by what names it, in
+   * this file or in a row already loaded. A subject named into a table may name others into tables in turn, so this
+   * goes round until nothing more is found.
+   */
+  #tablesOf(
+    bySubject: ReadonlyMap<string, readonly Said[]>,
+  ): Map<string, Filled[]> {
+    const found = new Map<string, Set<Filled>>();
+    const add = (subject: string, filled: Filled): boolean => {
+      const set = found.get(subject) ?? new Set();
+      found.set(subject, set);
+      if (set.has(filled)) return false;
+      set.add(filled);
+      return true;
+    };
+    for (const [subject, said] of bySubject) {
+      const classes = said.flatMap((each) =>
+        each.property === TYPE && each.datatype === "" ? [each.object] : [],
+      );
+      for (const filled of this.#tables) {
+        const { classes: of, stating } = filled.table;
+        if (
+          of.some((each) => classes.includes(each)) ||
+          stating.some((each) => said.some((s) => s.property === each)) ||
+          filled.namedIn.some(({ named }) => named.get(subject) !== undefined)
+        )
+          add(subject, filled);
+      }
+    }
+    for (let more = true; more;) {
+      more = false;
+      for (const filled of this.#tables)
+        for (const { property, table } of filled.namedIn) {
+          const by = this.#filled(table);
+          for (const [subject, said] of bySubject)
+            if (found.get(subject)?.has(by) === true)
+              for (const each of said)
+                if (
+                  each.property === property &&
+                  each.datatype === "" &&
+                  bySubject.has(each.object) &&
+                  add(each.object, filled)
+                )
+                  more = true;
+        }
+    }
+    return new Map(
+      [...found].map(([subject, set]) => [
+        subject,
+        this.#tables.filter((each) => set.has(each)),
+      ]),
+    );
+  }
+
+  #filled(name: string): Filled {
+    const filled = this.#byName.get(name);
+    if (filled === undefined) throw new Error(`layout: no table ${name}`);
+    return filled;
+  }
+
+  /**
+   * Puts what a subject says in one file into its rows. Each property goes to the first of the subject's tables
+   * that holds it. A row another file made stays that file's: a statement of the same value is noted as restated,
+   * and any other is kept whole in `other`.
+   */
+  #place(
+    subject: string,
+    said: readonly Said[],
+    file: number,
+    tables: readonly Filled[],
+  ): void {
+    const held = new Set<Said>();
+    for (const each of said)
+      if (each.property === TYPE && each.datatype === "") {
+        if (this.#isA.run(subject, each.object, file).changes === 0)
+          this.#restated.run(subject, "is_a", TYPE, each.object, file);
+        held.add(each);
+      }
+
+    const claimed = new Set<string>();
+    for (const filled of tables) {
+      const mine = new Set(
+        [...filled.properties].filter((each) => !claimed.has(each)),
+      );
+      for (const each of mine) claimed.add(each);
+      for (const each of this.#fill(subject, said, file, filled, mine))
+        held.add(each);
+    }
+
+    for (const each of said)
+      if (!held.has(each))
+        this.#other.run(
+          subject,
+          each.property,
+          each.object,
+          each.datatype,
+          each.lang,
+          file,
+        );
+  }
+
+  /** Fills, or restates, one table's row for a subject from the properties given it; gives what it held. */
+  #fill(
+    subject: string,
+    said: readonly Said[],
+    file: number,
+    { table, insert, row, repeating }: Filled,
+    properties: ReadonlySet<string>,
+  ): Said[] {
+    const held: Said[] = [];
+    const existing = row.get(subject) as Record<string, Cell> | undefined;
+    const values = table.columns.filter(
+      (column): column is ValueColumn =>
+        column.holds === "value" && properties.has(column.property),
+    );
+    const single = (column: ValueColumn): Said | undefined => {
+      const same = said.filter((each) => each.property === column.property);
+      const [only] = same;
+      return same.length === 1 && only !== undefined && fits(only, column)
+        ? only
+        : undefined;
+    };
+
+    if (existing === undefined) {
+      const cells = new Map<string, Said>();
+      for (const column of values) {
+        const only = single(column);
+        if (only === undefined) continue;
+        cells.set(column.name, only);
+        held.push(only);
+      }
+      insert.run(
+        subject,
+        file,
+        ...table.columns.map((column): Cell => {
+          if (column.holds === "class") return this.#classOf(subject, table);
+          if (column.holds === "value") {
+            const only = cells.get(column.name);
+            return only === undefined ? null : cell(only, column.integer);
+          }
+          const only = cells.get(column.of);
+          if (column.holds === "datatype") return only?.datatype ?? null;
+          return only === undefined
+            ? null
+            : instantOf(only.object, only.datatype);
+        }),
+      );
+      for (const [each, { add }] of repeating)
+        if (properties.has(each.property))
+          for (const value of said)
+            if (value.property === each.property && fits(value, each)) {
+              const at = cell(value, each.integer);
+              if (each.instant === undefined) add.run(subject, at);
+              else add.run(subject, at, instantOf(at, each.datatype));
+              held.push(value);
+            }
+      return held;
+    }
+
+    for (const column of values) {
+      const only = single(column);
+      if (only === undefined) continue;
+      const datatype = table.columns.find(
+        (each) => each.holds === "datatype" && each.of === column.name,
+      );
+      if (
+        existing[column.name] === cell(only, column.integer) &&
+        (datatype === undefined || existing[datatype.name] === only.datatype)
+      ) {
+        this.#restated.run(subject, table.name, column.property, "", file);
+        held.push(only);
+      }
+    }
+    for (const [each, { has }] of repeating)
+      if (properties.has(each.property))
+        for (const value of said)
+          if (
+            value.property === each.property &&
+            fits(value, each) &&
+            has.get(subject, cell(value, each.integer)) !== undefined
+          ) {
+            this.#restated.run(
+              subject,
+              each.name,
+              each.property,
+              value.object,
+              file,
+            );
+            held.push(value);
+          }
+    return held;
+  }
+
+  /** Which of a table's classes a subject is, the first in text order where it is several. */
+  #classOf(subject: string, table: Table): Cell {
+    const classes = this.#classes
+      .all(subject)
+      .map((each) => String(each["class"]));
+    return (
+      table.classes.filter((each) => classes.includes(each)).sort()[0] ?? null
+    );
+  }
+
+  /**
+   * A row of this file may name, into a table, a subject only earlier files describe: what they said of it is in
+   * `other`, and goes into its new row now.
+   */
+  #placeNamedElsewhere(
+    bySubject: ReadonlyMap<string, readonly Said[]>,
+    tables: ReadonlyMap<string, readonly Filled[]>,
+  ): void {
+    for (const filled of this.#tables)
+      for (const { property, table } of filled.namedIn) {
+        const by = this.#filled(table);
+        for (const [subject, said] of bySubject)
+          if (tables.get(subject)?.includes(by) === true)
+            for (const each of said)
+              if (
+                each.property === property &&
+                each.datatype === "" &&
+                !bySubject.has(each.object) &&
+                filled.row.get(each.object) === undefined
+              )
+                this.#placeAgain(each.object, filled);
+      }
+  }
+
+  /** Puts what earlier files said of a subject, kept whole in `other`, into its row of one more table. */
+  #placeAgain(subject: string, filled: Filled): void {
+    const byFile = new Map<number, Said[]>();
+    for (const row of this.#othersOf.all(subject)) {
+      const file = Number(row["file"]);
+      const said: Said = {
+        property: String(row["predicate"]),
+        object: String(row["object"]),
+        datatype: String(row["datatype"]),
+        lang: String(row["lang"]),
+      };
+      const each = byFile.get(file);
+      if (each === undefined) byFile.set(file, [said]);
+      else each.push(said);
+    }
+    if (byFile.size === 0) return;
+    // What a table before it, which the subject already has a row in, holds stays there.
+    const before = new Set(
+      this.#tables
+        .slice(0, this.#tables.indexOf(filled))
+        .filter((each) => each.row.get(subject) !== undefined)
+        .flatMap((each) => [...each.properties]),
+    );
+    const mine = new Set(
+      [...filled.properties].filter((each) => !before.has(each)),
+    );
+    for (const [file, said] of byFile)
+      for (const each of this.#fill(subject, said, file, filled, mine))
+        this.#unother.run(
+          subject,
+          each.property,
+          each.object,
+          each.datatype,
+          each.lang,
+          file,
+        );
+  }
+
+  /** Every statement the loaded files made, each with the path of its file. */
+  *statements(): IterableIterator<readonly [path: string, Triple]> {
+    const rows = (sql: string): IterableIterator<Record<string, Cell>> =>
+      this.db.prepare(sql).iterate() as IterableIterator<Record<string, Cell>>;
+    const named = (name: string): Term & { termType: "NamedNode" } => ({
+      termType: "NamedNode",
+      value: long(name),
+    });
+    const subjectOf = (value: Cell): Triple[0] =>
+      thing(String(value)) as Triple[0];
+
+    for (const row of rows(
+      `SELECT subject, class, file.path AS file_path FROM is_a JOIN file ON file.id = is_a.file
+       UNION ALL
+       SELECT subject, object, file.path FROM restated JOIN file ON file.id = restated.file WHERE tbl = 'is_a'`,
+    ))
+      yield [
+        String(row["file_path"]),
+        [
+          subjectOf(row["subject"] ?? null),
+          named(TYPE),
+          named(String(row["class"])),
+        ],
+      ];
+
+    for (const table of this.layout) {
+      const values = table.columns.filter(
+        (column): column is ValueColumn => column.holds === "value",
+      );
+      const datatypeOf = (
+        column: ValueColumn,
+        row: Record<string, Cell>,
+      ): string | undefined => {
+        if (column.anyLiteral !== true) return column.datatype;
+        const each = table.columns.find(
+          (one) => one.holds === "datatype" && one.of === column.name,
+        );
+        return each === undefined ? undefined : String(row[each.name]);
+      };
+      for (const row of rows(
+        `SELECT t.*, file.path AS file_path FROM ${table.name} t JOIN file ON file.id = t.file`,
+      ))
+        for (const column of values) {
+          const value = row[column.name] ?? null;
+          if (value !== null)
+            yield [
+              String(row["file_path"]),
+              [
+                subjectOf(row["iri"] ?? null),
+                named(column.property),
+                term(value, datatypeOf(column, row)),
+              ],
+            ];
+        }
+      for (const row of rows(
+        `SELECT t.*, r.property AS restated_property, file.path AS file_path FROM restated r
+         JOIN ${table.name} t ON t.iri = r.subject JOIN file ON file.id = r.file WHERE r.tbl = '${table.name}'`,
+      ))
+        for (const column of values)
+          if (column.property === row["restated_property"])
+            yield [
+              String(row["file_path"]),
+              [
+                subjectOf(row["iri"] ?? null),
+                named(column.property),
+                term(row[column.name] ?? null, datatypeOf(column, row)),
+              ],
+            ];
+      for (const each of table.repeating)
+        for (const row of rows(
+          `SELECT r.${each.subject} AS subject, r.${each.object} AS object, file.path AS file_path FROM ${each.name} r JOIN ${table.name} t ON t.iri = r.${each.subject} JOIN file ON file.id = t.file
+           UNION ALL
+           SELECT subject, object, file.path FROM restated JOIN file ON file.id = restated.file WHERE tbl = '${each.name}'`,
+        ))
+          yield [
+            String(row["file_path"]),
+            [
+              subjectOf(row["subject"] ?? null),
+              named(each.property),
+              term(row["object"] ?? null, each.datatype),
+            ],
+          ];
+    }
+
+    for (const row of rows(
+      "SELECT subject, predicate, object, datatype, lang, file.path AS file_path FROM other JOIN file ON file.id = other.file",
+    )) {
+      const datatype = String(row["datatype"]);
+      yield [
+        String(row["file_path"]),
+        [
+          subjectOf(row["subject"] ?? null),
+          named(String(row["predicate"])),
+          datatype === ""
+            ? thing(String(row["object"]))
+            : {
+                termType: "Literal",
+                value: String(row["object"]),
+                language: String(row["lang"]),
+                datatype: { termType: "NamedNode", value: long(datatype) },
+              },
+        ],
+      ];
+    }
+  }
+}
