@@ -170,3 +170,23 @@ export function instantKey(value: string, datatype: string): string | null {
   if (year < 1n || year > 9999n) return null;
   return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}T${pad(seconds / 3600n, 2)}:${pad((seconds / 60n) % 60n, 2)}:${pad(seconds % 60n, 2)}.${pad(fraction, 18)}`;
 }
+
+const YEAR_MONTH = /^(-?\d{4,})-(\d\d)(Z|[+-]\d\d:\d\d)?$/;
+const YEAR = /^(-?\d{4,})(Z|[+-]\d\d:\d\d)?$/;
+
+/**
+ * A date as written, as a key that orders by time: its start in UTC as `instantKey` writes it, an xsd:gYear or
+ * xsd:gYearMonth read as its first day; none for a value that is none of these.
+ */
+export function dateKey(value: string): string | null {
+  const text = value.trim();
+  if (text.includes("T")) return instantKey(text, DATE_TIME_TYPE);
+  if (DATE.test(text)) return instantKey(text, DATE_TYPE);
+  const month = YEAR_MONTH.exec(text);
+  if (month !== null)
+    return instantKey(`${month[1]}-${month[2]}-01${month[3] ?? ""}`, DATE_TYPE);
+  const year = YEAR.exec(text);
+  if (year !== null)
+    return instantKey(`${year[1]}-01-01${year[2] ?? ""}`, DATE_TYPE);
+  return null;
+}
