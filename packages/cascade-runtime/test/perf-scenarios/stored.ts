@@ -29,7 +29,6 @@ export const STORED_KINDS = [
   "acts",
   "documents",
   "stored-documents",
-  "views",
   "creation-settings",
   "other",
 ] as const;
@@ -128,7 +127,6 @@ export async function podFiles(
 /** The kind a file's place in the layout gives it; a file of a folder that holds records is `records` until its statements say more. */
 function kindOfPlace(layout: Layout, path: string): StoredKind {
   if (layout.inStoredBytes(path)) return "stored-documents";
-  if (path.startsWith(layout.viewsFolder)) return "views";
   if (layout.placements.some(({ file }) => file === path))
     return "creation-settings";
   const found = layout.placements
@@ -159,8 +157,6 @@ function kindOfPlace(layout: Layout, path: string): StoredKind {
       return "references";
     case `${CASCADE}FindingForReview`:
       return "findings";
-    case `${CASCADE}View`:
-      return "views";
     default:
       return "other";
   }

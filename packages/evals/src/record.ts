@@ -455,7 +455,11 @@ export async function finish(given: string, log: (line: string) => void) {
     });
     const provenanceOf = await podProvenance(join(prepared.pods, prepared.pod));
     const pod = await askerOf(prepared);
-    const provenance = async (cited: string) => provenanceOf(cited);
+    const provenance = async (cited: string) =>
+      provenanceOf(
+        cited,
+        (await pod.facts()).filter((row) => row.entry === cited),
+      );
     try {
       for (const job of plan.jobs.filter(
         (it) => it.role === "subject" && it.case === caseId,

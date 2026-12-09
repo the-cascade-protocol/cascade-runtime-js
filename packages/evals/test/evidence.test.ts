@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import type { Prepared } from "../src/cases.js";
-import { passageOf, podProvenance, unescaped } from "../src/evidence.js";
+import {
+  type EntryRow,
+  passageOf,
+  podProvenance,
+  unescaped,
+} from "../src/evidence.js";
 import { evidenceOf } from "../src/record.js";
 import {
   type EntryProvenance,
@@ -197,9 +202,16 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
   });
 
   describe("podProvenance(pod)", () => {
-    const entryIri =
-      "pod://b77cda3b-c4b6-44c1-98ff-e433d2aed4b8/clinical/medications.ttl#4c38f471e928531aabdcd1375340f94c1357810bc3cd98d2912d20e99a8615e3";
-    let resolve: (entry: string) => EntryProvenance | undefined;
+    const entryIri = "urn:cascade:entry:medication";
+    const RECORD = "urn:uuid:2850a0da-6ac5-8a57-be08-e8f159b88223";
+    const rows: readonly EntryRow[] = [
+      { field: "drugName", value: "Jardiance 10 mg tablet", record: RECORD },
+      { field: "workflowStatus", value: "active", record: RECORD },
+    ];
+    let resolve: (
+      entry: string,
+      rows: readonly EntryRow[],
+    ) => EntryProvenance | undefined;
     let entry: EntryProvenance | undefined;
 
     before(async () => {
@@ -208,14 +220,17 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
           new URL("../../test/fixtures/pod-provenance", import.meta.url),
         ),
       );
-      entry = resolve(entryIri);
+      entry = resolve(entryIri, rows);
     });
 
-    it("returns the view entry's type", () => {
-      assert.equal(entry?.type, "PrescribedOrReportedMedication");
+    it("returns the entry's fields as its store rows give them", () => {
+      assert.deepEqual(entry?.fields, [
+        ["drugName", "Jardiance 10 mg tablet"],
+        ["workflowStatus", "active"],
+      ]);
     });
 
-    it("returns each record of the view entry with its id at its source and its address there", () => {
+    it("returns each record the entry's rows came from, with its id at its source and its address there", () => {
       const [member] = entry!.members;
       assert.equal(member?.sourceId, "story-stopped-medrx-2");
       assert.equal(
@@ -246,13 +261,8 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
       );
     });
 
-    it("returns undefined for a view entry the pod does not hold", () => {
-      assert.equal(
-        resolve(
-          "pod://b77cda3b-c4b6-44c1-98ff-e433d2aed4b8/clinical/medications.ttl#none",
-        ),
-        undefined,
-      );
+    it("returns undefined for an entry the store gives no rows of", () => {
+      assert.equal(resolve("urn:cascade:entry:none", []), undefined);
     });
   });
 

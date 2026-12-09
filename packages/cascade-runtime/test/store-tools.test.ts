@@ -15,6 +15,7 @@ const STORE = {
     id === "urn:x:a" ? { id, options } : undefined,
   counts: () => [{ kind: "allergy", records: 1, current: 1, entries: 1 }],
   review: () => [],
+  leftOut: () => [],
   imports: (options: object) => (asked.push(options), { items: [] }),
   import: () => undefined,
   activity: (options: object) => (asked.push(options), { items: [] }),

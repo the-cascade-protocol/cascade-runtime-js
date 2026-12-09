@@ -74,6 +74,7 @@ export const INPUT_SCHEMAS = {
   record: input({ pod: string, record: string, history: boolean }),
   counts: input({ pod: string }),
   review: input({ pod: string }),
+  leftOut: input({ pod: string }),
   imports: input({
     pod: string,
     since: string,

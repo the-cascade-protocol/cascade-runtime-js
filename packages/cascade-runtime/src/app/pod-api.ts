@@ -208,6 +208,7 @@ export const INPUTS: Readonly<
   record: { pod: string, record: string, history: boolean },
   counts: { pod: string },
   review: { pod: string },
+  leftOut: { pod: string },
   imports: {
     pod: string,
     since: string,
@@ -572,6 +573,9 @@ export function podApi(
     },
     async review({ pod }: Input<"review">) {
       return STORE_READS.review(await storeOf(pod));
+    },
+    async leftOut({ pod }: Input<"leftOut">) {
+      return STORE_READS.leftOut(await storeOf(pod));
     },
     async imports({ pod, ...asked }: Input<"imports">) {
       return STORE_READS.imports(await storeOf(pod), asked);

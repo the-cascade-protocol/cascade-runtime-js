@@ -28,6 +28,7 @@ export const STORE_READS = {
     found(store.record(String(id ?? ""), { history }), "record", id),
   counts: (store: StoreCalls) => ({ kinds: store.counts() }),
   review: (store: StoreCalls) => ({ items: store.review() }),
+  leftOut: (store: StoreCalls) => ({ items: store.leftOut() }),
   imports: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
     store.imports({
       ...pick(asked, "since", "cursor"),
@@ -166,6 +167,13 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
     {},
     [],
     (store) => STORE_READS.review(store),
+  ),
+  tool(
+    "left_out",
+    "The records no view holds, each with the reason it is left out and the judgment or patient profile that reason rests on.",
+    {},
+    [],
+    (store) => STORE_READS.leftOut(store),
   ),
   tool(
     "list_imports",

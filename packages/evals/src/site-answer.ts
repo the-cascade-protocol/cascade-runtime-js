@@ -369,9 +369,7 @@ function podGraph(t: Turn, item: Item): Graph {
         label:
           (pointsAtEntry(f)
             ? citationOf(t, item.n, i)?.filled?.label
-            : f.name) ??
-          prov?.type ??
-          "Pod entry",
+            : f.name) ?? "Pod entry",
         sub:
           prov === null
             ? "no such record in the pod"

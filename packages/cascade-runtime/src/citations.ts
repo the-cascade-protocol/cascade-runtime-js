@@ -1294,7 +1294,6 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   clinicalStatus: ["status"],
   verificationStatus: ["status"],
   workflowStatus: ["status"],
-  lifecycle: ["status"],
   prescribedOrReported: ["status"],
   testCode: ["code"],
   conditionCode: ["code"],
@@ -1372,10 +1371,7 @@ export function entryHeld(
   for (const row of rows) {
     const name = (row.field ?? "").split(/[#/:]/).pop() ?? "";
     if (row.value === undefined) continue;
-    const value =
-      name === "lifecycle"
-        ? (row.value.split("#").pop() ?? "").replace(/^Medication/, "")
-        : row.value;
+    const value = row.value;
     const by =
       row.from === undefined || row.from === "" ? {} : { record: row.from };
     const shownAs = {
