@@ -206,14 +206,16 @@ export class StoreHeld implements HeldState {
        WHERE made.activity = ? AND version.patient IS NOT NULL AND substr(version.patient, 1, 2) <> '_:'
        ORDER BY version.patient`,
     );
-    // The documents the subject's records' revisions came from: the server each names, and of one that names none,
-    // who it is attributed to, by that agent's label or the name a version of its record states.
+    // The documents the subject's records' revisions came from, a record being the subject's when its current version
+    // names a patient the matcher takes (M2: not_the_subjects leaves it out): the server each names, and of one that
+    // names none, who it is attributed to, by that agent's label or the name a version of its record states.
     this.#sources = db.prepare(
       `WITH documents (iri) AS (
-         SELECT DISTINCT document.document FROM other said
-         JOIN revision ON revision.record = said.subject
+         SELECT DISTINCT document.document FROM current
+         JOIN version ON version.iri = current.version AND version.patient IS NOT NULL
+         JOIN revision ON revision.record = current.record
          JOIN revision_document document ON document.revision = revision.iri
-         WHERE said.predicate = 'cascade:subject' AND said.object = ? AND said.datatype = ''),
+         WHERE current.record NOT IN (SELECT record FROM not_the_subjects)),
        unserved (iri) AS (
          SELECT iri FROM documents WHERE NOT EXISTS (SELECT 1 FROM document_base_url url WHERE url.document = documents.iri))
        SELECT url.base_url AS server, NULL AS author FROM documents JOIN document_base_url url ON url.document = documents.iri
@@ -466,10 +468,10 @@ export class StoreHeld implements HeldState {
       .map((row) => long(String(row["patient"])));
   }
 
-  sourcesOf(subject: string): ReturnType<HeldState["sourcesOf"]> {
+  sourcesOf(): ReturnType<HeldState["sourcesOf"]> {
     const servers = new Set<string>();
     const authors = new Set<string>();
-    for (const row of this.#sources.all(short(subject))) {
+    for (const row of this.#sources.all()) {
       const server = text(row["server"]);
       const author = text(row["author"]);
       if (server !== undefined) servers.add(server);
