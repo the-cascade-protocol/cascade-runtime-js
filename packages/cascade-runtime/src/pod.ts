@@ -22,6 +22,8 @@ import {
   exportedNames,
   ExportedFiles,
   type ListColumn,
+  type VocabularyBuild,
+  vocabularyBuild,
   MemoryFiles,
   podRevision,
   type PodKey,
@@ -523,6 +525,22 @@ function tableQueryText(vocabulary: Files, path: string): Promise<string> {
     found = readText(vocabulary, path);
     read.set(path, found);
     found.catch(() => read.delete(path));
+  }
+  return found;
+}
+
+const builds = new WeakMap<Files, Promise<VocabularyBuild>>();
+
+/** The vocabulary's build, which the agreement query's views are made with, made once. */
+function vocabularyBuildOf(
+  vocabulary: Files,
+  layout: Layout,
+): Promise<VocabularyBuild> {
+  let found = builds.get(vocabulary);
+  if (found === undefined) {
+    found = vocabularyBuild(vocabulary, layout);
+    builds.set(vocabulary, found);
+    found.catch(() => builds.delete(vocabulary));
   }
   return found;
 }
@@ -1271,9 +1289,19 @@ class OpenPod implements Pod {
       const kept = await answers.rows(lens, AGREEMENT, key);
       if (kept !== undefined) return kept as TextRow[];
     }
+    // The query reads the entries of the views, which the store does not yet answer it from: they are built here.
+    const build = await vocabularyBuildOf(vocabulary, this.#parts.layout);
     const { rows } = await this.#core.selectWithRows(
       text,
       `${CASCADE}VariantClassifications`,
+      async (union, samesStillJoined) => {
+        await build.derivations.derive(union, lens, samesStillJoined);
+        await build.files(union, {
+          address: this.address,
+          at: new Date().toISOString(),
+          title: undefined,
+        });
+      },
     );
     const verdicts = rows.map((row) =>
       Object.fromEntries([...row].map(([name, term]) => [name, term.value])),

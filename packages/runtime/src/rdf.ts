@@ -112,8 +112,9 @@ function writtenAnew(term: Term): string {
 export function ntriples(
   triples: Iterable<Triple>,
   kept?: KeptLines,
+  counting = true,
 ): Uint8Array {
-  return lines(triples, written, kept);
+  return lines(triples, written, kept, counting);
 }
 
 /**
@@ -207,6 +208,7 @@ function lines(
   triples: Iterable<Triple>,
   write: (term: Term) => string,
   kept?: KeptLines,
+  counting = true,
 ): Uint8Array {
   const memo = kept?.memo;
   const found = new Set<string>();
@@ -222,20 +224,22 @@ function lines(
     }
     found.add(line);
   }
-  counted("built.lines.total", found.size);
-  counted("built.lines.written", serialised);
+  if (counting) {
+    counted("built.lines.total", found.size);
+    counted("built.lines.written", serialised);
+  }
   let sorted: readonly string[];
   const before = kept?.held;
   if (kept?.sorted !== undefined && before !== undefined) {
     const added = [...found].filter((line) => !before.has(line)).sort();
-    counted("built.lines.sorted", added.length);
+    if (counting) counted("built.lines.sorted", added.length);
     const still =
       before.size + added.length === found.size
         ? kept.sorted
         : kept.sorted.filter((line) => found.has(line));
     sorted = added.length === 0 ? still : merged(still, added);
   } else {
-    counted("built.lines.sorted", found.size);
+    if (counting) counted("built.lines.sorted", found.size);
     sorted = [...found].sort();
   }
   if (kept !== undefined) {

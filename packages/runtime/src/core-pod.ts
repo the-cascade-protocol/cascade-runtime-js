@@ -10,7 +10,7 @@ import {
 } from "./arrivals.js";
 import { counted, countedQuery, timed, timedAside } from "./probe.js";
 import type { AdaptersOf, ConvertOptions } from "./adapter.js";
-import { builtFileBytes, manifest, typeIndex } from "./pod-files.js";
+import { manifest, typeIndex } from "./pod-files.js";
 import { addLayout, podFiles, podStated } from "./dataset.js";
 import type { SamesStillJoined } from "./derive.js";
 import { Unopened } from "./encryption.js";
@@ -43,7 +43,7 @@ import {
   snapshotName,
 } from "./names.js";
 import { type Act, type ListedFiles, same, StepWrites } from "./pod.js";
-import { iri, literal, RDF, type Triple, XSD } from "./rdf.js";
+import { iri, literal, ntriples, RDF, type Triple, XSD } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
 import { Shapes } from "./shapes.js";
 import { matcherJudgmentTouched } from "./shown.js";
@@ -67,6 +67,12 @@ const NOT_TAKEN =
 const REVISION = "revision";
 const KEPT = "kept";
 const STATED = "stated";
+
+/** What a read adds to a union holding the pod's files: derived state, and the files made from it. */
+export type DeriveInto = (
+  union: Union,
+  samesStillJoined: SamesStillJoined,
+) => Promise<void>;
 
 export interface CorePodOptions {
   /** The pod's files, named by its address. */
@@ -530,16 +536,18 @@ export class CorePod {
     return this.#head;
   }
 
-  /** The union with the pod's files, the type index and manifest, and the layout. */
-  async #filled(union: Union): Promise<Union> {
+  /** The union with the pod's files, the type index and manifest or what `derive` adds in their place, and the layout. */
+  async #filled(union: Union, derive?: DeriveInto): Promise<Union> {
     const { pod, layout, address } = this.#options;
     await timedAside("core-pod.filled.podFiles", () =>
       podFiles(pod, layout, address, union),
     );
-    for (const path of layout.rebuilt.filter((path) => layout.loads(path))) {
-      const bytes = await pod.read(path);
-      if (bytes !== undefined) await union.loadTurtle(bytes, address + path);
-    }
+    if (derive !== undefined) await derive(union, this.#samesStillJoined());
+    else
+      for (const path of layout.rebuilt.filter((path) => layout.loads(path))) {
+        const bytes = await pod.read(path);
+        if (bytes !== undefined) await union.loadTurtle(bytes, address + path);
+      }
     await addLayout(union, layout, address);
     return union;
   }
@@ -583,11 +591,12 @@ export class CorePod {
         manifest(address + layout.manifest, title, at, this.#head?.snapshot),
       ],
     ];
+    // Written whole after every step, so not counted among the lines a step builds.
     await writeAll(
       pod,
       files.map(
         ([path, triples]) =>
-          [path, builtFileBytes(layout, address, path, triples)] as const,
+          [path, ntriples(triples, undefined, false)] as const,
       ),
     );
   }
@@ -1209,15 +1218,19 @@ export class CorePod {
   }
 
   /**
-   * The query's rows over a dataset of its own, the pod's files and the layout, with the current version of each series of the kind added as the matcher adds it: the rows
+   * The query's rows over a dataset of its own, the pod's files, what `derive` adds and the layout, with the current version of each series of the kind added as the matcher adds it: the rows
    * the pod's codes find and the descriptions. It writes nothing, and no row reaches a held dataset, a question's
    * dataset or an answer.
    */
-  async selectWithRows(query: string, kind: string): Promise<Rows> {
+  async selectWithRows(
+    query: string,
+    kind: string,
+    derive?: DeriveInto,
+  ): Promise<Rows> {
     await this.#askedWhatIsOwed(true);
     const { vocabulary, newStore } = this.#options;
     const [union, references, terms] = await Promise.all([
-      this.#filled(new Union(newStore())),
+      this.#filled(new Union(newStore()), derive),
       this.#tables(),
       tableTerms(vocabulary, newStore),
     ]);
