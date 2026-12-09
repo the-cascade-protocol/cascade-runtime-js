@@ -10,7 +10,12 @@ import {
 } from "@cascade-runtime/runtime";
 import { Entries } from "./entries.js";
 import type { PodStore } from "./index.js";
-import { TABLE_CRITERIA, type TableCriterion, TableRows } from "./tables.js";
+import {
+  type Found,
+  TABLE_CRITERIA,
+  type TableCriterion,
+  TableRows,
+} from "./tables.js";
 import { long, short } from "./terms.js";
 import type { Written } from "./writes.js";
 
@@ -878,62 +883,110 @@ export class PodMatcher {
     classes: readonly string[],
     said: (version: string) => Map<string, Said[]>,
   ): Pair[] {
+    const { db } = this.store;
     const kinds = classes.map(() => "?").join(", ");
-    const taken = this.store.db
+    const taken = db
       .prepare(
         `SELECT taken.record, record.kind, current.version FROM temp.matcher_taken taken
          JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
          JOIN current ON current.record = taken.record`,
       )
-      .all(...classes);
-    const properties = table.properties.map(() => "?").join(", ");
-    const carrying = this.store.db.prepare(
-      `SELECT DISTINCT current.record, current.version FROM other
-       JOIN current ON current.version = other.subject
-       JOIN record ON record.iri = current.record AND record.kind = ?
-       WHERE other.predicate IN (${properties}) AND other.object = ?`,
+      .all(...classes)
+      .map((row) => ({
+        record: String(row["record"]),
+        kind: String(row["kind"]),
+        version: String(row["version"]),
+      }));
+    const origins = this.#rows.origins(table.table);
+    // What each version finds in each version of the table, worked out once for the run.
+    const found = new Map<string, readonly Found[]>();
+    const keysOf = (origin: string, version: string): readonly Found[] => {
+      const at = `${origin} ${version}`;
+      let keys = found.get(at);
+      if (keys === undefined) {
+        keys = table.keys(this.#rows, origin, said(version));
+        found.set(at, keys);
+      }
+      return keys;
+    };
+    // Every code that may find a key a taken record found, and what it would join: then one query for every current
+    // version of a kind that carries any of them, through a temporary table of the codes.
+    const wanted: {
+      record: string;
+      kind: string;
+      version: string;
+      origin: string;
+      key: string;
+      code: string;
+      otherCode: string;
+    }[] = [];
+    for (const row of taken)
+      for (const origin of origins)
+        for (const { key, code } of keysOf(origin, row.version))
+          for (const otherCode of table.codes(this.#rows, origin, key))
+            if (!table.differentCodes || otherCode !== code)
+              wanted.push({ ...row, origin, key, code, otherCode });
+    if (wanted.length === 0) return [];
+    db.exec(
+      "CREATE TEMP TABLE IF NOT EXISTS matcher_code (code TEXT PRIMARY KEY) WITHOUT ROWID",
     );
-    const pairs: Pair[] = [];
-    for (const row of taken) {
-      const [record, kind, version] = [
-        String(row["record"]),
-        String(row["kind"]),
-        String(row["version"]),
-      ];
-      for (const origin of this.#rows.origins(table.table))
-        for (const { key, code } of table.keys(
-          this.#rows,
-          origin,
-          said(version),
-        ))
-          for (const otherCode of table.codes(this.#rows, origin, key)) {
-            if (table.differentCodes && otherCode === code) continue;
-            for (const other of carrying.all(
-              kind,
-              ...table.properties,
-              otherCode,
-            )) {
-              const them = String(other["record"]);
-              const otherVersion = String(other["version"]);
-              if (them === record) continue;
-              const theirs = table.keys(this.#rows, origin, said(otherVersion));
-              if (
-                theirs.some(
-                  (found) =>
-                    found.key === key &&
-                    (!table.differentCodes || found.code !== code),
-                )
-              )
-                pairs.push({
-                  record,
-                  other: them,
-                  version,
-                  otherVersion,
-                  origin,
-                });
-            }
-          }
+    db.exec("DELETE FROM temp.matcher_code");
+    const put = db.prepare(
+      "INSERT OR IGNORE INTO temp.matcher_code (code) VALUES (?)",
+    );
+    db.transaction(() => {
+      for (const { otherCode } of wanted) put.run(otherCode);
+    });
+    const properties = table.properties.map(() => "?").join(", ");
+    const carriers = new Map<
+      string,
+      { record: string; version: string; kind: string }[]
+    >();
+    for (const row of db
+      .prepare(
+        `SELECT DISTINCT wanted.code, current.record, current.version, record.kind FROM temp.matcher_code wanted
+         JOIN other ON other.object = wanted.code AND other.predicate IN (${properties})
+         JOIN current ON current.version = other.subject
+         JOIN record ON record.iri = current.record AND record.kind IN (${kinds})`,
+      )
+      .all(...table.properties, ...classes)) {
+      const code = String(row["code"]);
+      carriers.set(code, [
+        ...(carriers.get(code) ?? []),
+        {
+          record: String(row["record"]),
+          version: String(row["version"]),
+          kind: String(row["kind"]),
+        },
+      ]);
     }
+    const pairs: Pair[] = [];
+    for (const {
+      record,
+      kind,
+      version,
+      origin,
+      key,
+      code,
+      otherCode,
+    } of wanted)
+      for (const other of carriers.get(otherCode) ?? []) {
+        if (other.record === record || other.kind !== kind) continue;
+        if (
+          keysOf(origin, other.version).some(
+            (theirs) =>
+              theirs.key === key &&
+              (!table.differentCodes || theirs.code !== code),
+          )
+        )
+          pairs.push({
+            record,
+            other: other.record,
+            version,
+            otherVersion: other.version,
+            origin,
+          });
+      }
     return pairs;
   }
 
