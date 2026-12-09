@@ -49,6 +49,12 @@ export interface StoreReads {
   medicationHistory?(): readonly EntryFacts[];
   /** Each entry and a reference table version that joined its records. */
   joinedBy?(): readonly { readonly entry: string; readonly used: string }[];
+  /** The name each code has in the current version of a names table the store holds, with that version. */
+  codeNames?(codes: readonly string[]): readonly {
+    readonly code: string;
+    readonly label: string;
+    readonly origin: string;
+  }[];
 }
 
 const id = (what: string) =>

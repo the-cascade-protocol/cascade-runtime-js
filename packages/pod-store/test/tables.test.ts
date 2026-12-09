@@ -184,3 +184,35 @@ test("a store that can ask for what codes find takes in only the current version
       1,
     );
 });
+
+test("a code's name is its skos:prefLabel in the current version of a names table, with that version (M10)", async () => {
+  const store = newPodStore();
+  const names = `
+:names a cascade:ReferenceSeries ; cascade:tableKind cascade:CodeNames ; cascade:defaultTableVersion <${V1}> .
+<${V1}> a prov:Entity ; prov:specializationOf :names ; pav:version "1" .
+<${V2}> a prov:Entity ; prov:specializationOf :names ; pav:version "2" ; prov:wasRevisionOf <${V1}> .`;
+  const named = (version: string, label: string) =>
+    parsed(
+      `${PREFIXES}@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+       <urn:code:83367> skos:prefLabel "${label}" .`,
+      "rows.ttl",
+    );
+  const rows: Record<string, string> = {
+    [V1]: "atorvastatin 20 MG Oral Tablet",
+    [V2]: "atorvastatin 20 MG Oral Tablet [renamed]",
+  };
+  await takeTables(store, {
+    index: await parsed(PREFIXES + names, "references.ttl"),
+    rows: (version) => named(version, rows[version]!),
+  });
+  assert.deepEqual(
+    new TableRows(store.db).codeNames(["urn:code:83367", "urn:code:none"]),
+    [
+      {
+        code: "urn:code:83367",
+        label: "atorvastatin 20 MG Oral Tablet",
+        origin: V1,
+      },
+    ],
+  );
+});
