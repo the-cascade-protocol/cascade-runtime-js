@@ -100,6 +100,34 @@ console.log(
   `taken into the store: ${ms(since)} (parse ${took.parse.toFixed(1)}, load ${took.load.toFixed(1)}, derive ${took.derive.toFixed(1)} ms) for ${took.records} records`,
 );
 
+// The same records pulled again a day later, in a Bundle stamped anew: the document is new, every record in it is held,
+// so the import reads each record's revisions from the store, in one batch, and writes no revision.
+const again = new MemoryFiles("https://export.example/");
+for (const [name, bytes] of pullFiles(
+  {
+    fhirBase: FHIR_BASE,
+    patient,
+    source: "Synthea",
+    retrievedAt: "2026-11-02T09:00:00Z",
+    bundle: { ...bundle, timestamp: "2026-11-02T08:59:00Z" },
+  },
+  "pull",
+))
+  await again.write(name, bytes);
+time.begin("2026-11-02T09:05:00Z");
+taken.length = 0;
+since = performance.now();
+const repeated = await pod.import(again, "pull", () =>
+  Promise.resolve(adapters),
+);
+if (repeated.refused !== undefined) throw new Error(repeated.refused);
+console.log(
+  `the same records pulled again, what the pod holds read from the store: ${ms(since)}, ${repeated.wrote.length} files`,
+);
+since = performance.now();
+await index.take(taken);
+console.log(`  taken into the store: ${ms(since)}`);
+
 const allergies = timed("GET /entries?kind=allergy", () =>
   index.calls.entries({ kind: "allergy" }),
 );
