@@ -19,6 +19,19 @@ import {
 import { long, short } from "./terms.js";
 import type { Written } from "./writes.js";
 
+/**
+ * Whether the matcher takes the record `name` gives, as SQL (M2): a clinical record of the subject's that has a current
+ * version, or a server's record that has a version. A record the run is given or a comparison reaches that is neither
+ * is never taken nor compared.
+ */
+export const takeable = (name: string): string =>
+  `(EXISTS (SELECT 1 FROM record JOIN record_kind ON record_kind.class = record.kind
+            WHERE record.iri = ${name} AND record_kind.clinical = 1
+              AND EXISTS (SELECT 1 FROM current WHERE current.record = ${name})
+              AND NOT EXISTS (SELECT 1 FROM not_the_subjects WHERE not_the_subjects.record = ${name}))
+    OR EXISTS (SELECT 1 FROM record WHERE record.iri = ${name} AND record.kind = 'cascade:Server'
+               AND EXISTS (SELECT 1 FROM version WHERE version.record = ${name})))`;
+
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -757,15 +770,6 @@ export class PodMatcher {
        WHERE (record_kind.clinical = 1 AND EXISTS (SELECT 1 FROM current WHERE current.record = taken.record))
           OR (record.kind = 'cascade:Server' AND EXISTS (SELECT 1 FROM version WHERE version.record = taken.record))`,
     );
-    // What the matcher takes (M2): the subject's clinical records that have a current version, and the servers' records
-    // that have a version; a record the run is given or a comparison reaches that is neither is never taken nor compared.
-    const takeable = (name: string) =>
-      `(EXISTS (SELECT 1 FROM record JOIN record_kind ON record_kind.class = record.kind
-                WHERE record.iri = ${name} AND record_kind.clinical = 1
-                  AND EXISTS (SELECT 1 FROM current WHERE current.record = ${name})
-                  AND NOT EXISTS (SELECT 1 FROM not_the_subjects WHERE not_the_subjects.record = ${name}))
-        OR EXISTS (SELECT 1 FROM record WHERE record.iri = ${name} AND record.kind = 'cascade:Server'
-                   AND EXISTS (SELECT 1 FROM version WHERE version.record = ${name})))`;
     this.#takeable = db.prepare(
       `WITH asked (name) AS (SELECT ?) SELECT ${takeable("asked.name")} AS yes FROM asked`,
     );

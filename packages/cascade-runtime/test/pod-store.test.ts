@@ -161,3 +161,36 @@ describe("a pod in a folder that keeps a store", () => {
     assert.deepEqual(made, [true, false]);
   });
 });
+
+describe("a pod reopened after an import whose matcher run never came", () => {
+  let folder: string;
+  before(async () => {
+    folder = join(await mkdtemp(join(tmpdir(), "owed-pod-")), "priya");
+  });
+  after(() => rm(join(folder, ".."), { recursive: true, force: true }));
+
+  it("matches the import at the open", async () => {
+    const first = await openPod(folder, { store: keptStore });
+    const imported = await first.import(
+      join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+      { match: false, claimProfiles: (named) => named },
+    );
+    assert.equal(imported.refused, undefined, imported.refused);
+    await first.close();
+
+    const again = await openPod(folder, { store: keptStore });
+    try {
+      const opened = await again.opened;
+      assert.equal(opened?.refused, undefined, opened?.refused);
+      const runs = again.store
+        .activity()
+        .items.filter(({ kind }) => kind === "matcher");
+      assert.deepEqual(
+        runs.flatMap(({ cause }) => (cause === null ? [] : [cause])),
+        [imported.activity],
+      );
+    } finally {
+      await again.close();
+    }
+  });
+});
