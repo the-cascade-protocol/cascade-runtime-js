@@ -48,7 +48,6 @@ import { Answers } from "../src/answers.js";
 import {
   answersBeside,
   appSettings,
-  databaseBeside,
   partsOf,
   type ResolvedParts,
 } from "../src/node/resolved.js";
@@ -2867,7 +2866,6 @@ cascade:NdcDrugs cascade:readByAppPages true .
         const beside = {
           ...parts,
           answers: { runtime: "test", at: answersBeside },
-          databaseBeside,
         };
         await tablesOver(first, store).check();
         const made = await openPodWith(
@@ -3001,7 +2999,6 @@ cascade:NdcDrugs cascade:readByAppPages true .
         const beside = {
           ...parts,
           answers: { runtime: "test", at: answersBeside },
-          databaseBeside,
         };
         await tablesOver(first, store).check();
         const made = await openPodWith(

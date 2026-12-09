@@ -149,7 +149,6 @@ describe("pod.test.ts", { skip: "legacy: replaced by #1124" }, () => {
     kept = {
       ...(await resolved()),
       answers: { runtime: "test", at: answersBeside },
-      databaseBeside: undefined,
     };
   });
 
@@ -3940,42 +3939,42 @@ PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
           string,
           string,
           number,
-          [boolean, boolean, string | undefined, boolean],
+          [boolean, boolean, string | undefined],
         ][] = [
           [
             "packed and committed",
             "0.0.0-commit-abc123",
             COMMIT,
             0,
-            [true, true, undefined, true],
+            [true, true, undefined],
           ],
           [
             "a checkout at a commit",
             "0.0.0",
             COMMIT,
             0,
-            [false, true, "built", true],
+            [false, true, "built"],
           ],
           [
             "a checkout with changes",
             "0.0.0",
             `${COMMIT}#uncommitted`,
             0,
-            [false, false, undefined, false],
+            [false, false, undefined],
           ],
           [
             "a checkout no commit names",
             "0.0.0",
             "https://github.com/the-cascade-protocol/cascade-runtime-js#unidentified",
             0,
-            [false, false, undefined, false],
+            [false, false, undefined],
           ],
           [
             "components with changes",
             "0.0.0",
             COMMIT,
             2,
-            [false, false, undefined, false],
+            [false, false, undefined],
           ],
         ];
         const found = [];
@@ -3991,7 +3990,6 @@ PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
               parts.answers !== undefined,
               (parts.answers?.at ?? parts.builtBeside) !== undefined,
               parts.builtCode,
-              parts.databaseBeside !== undefined,
             ],
           ]);
         }

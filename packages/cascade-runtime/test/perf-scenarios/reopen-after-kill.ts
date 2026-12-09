@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { type Context } from "../perf-context.js";
 import { type Job, type Measured, nameOf } from "../perf-job.js";
-import { countRow, outputRow, type Row } from "../perf-rows.js";
+import { countRow, type Row } from "../perf-rows.js";
 import { measureFresh } from "./fresh-first-screen.js";
 import { type Stored } from "./stored.js";
 
@@ -21,16 +21,11 @@ export async function measureKilled(job: Job): Promise<Measured> {
   throw new Error("the process outlived its own SIGKILL");
 }
 
-/** What a reopen of the killed pod is told besides its times: what it had to read, and that there was no database to start from. */
-export function killedRows(
-  ctx: Context,
-  stored: Stored,
-  databaseFound: boolean,
-): Row[] {
+/** What a reopen of the killed pod is told besides its times: what it had to read. */
+export function killedRows(ctx: Context, stored: Stored): Row[] {
   const name = nameOf("reopen-after-kill", ctx.dataset, ctx.encrypted);
   const loaded = stored.loaded;
   return [
-    outputRow(`${name}/count/database-found`, databaseFound ? 1 : 0, ctx.about),
     ...(loaded === undefined
       ? []
       : [

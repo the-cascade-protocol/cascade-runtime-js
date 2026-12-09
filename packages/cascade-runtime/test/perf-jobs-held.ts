@@ -94,7 +94,6 @@ export const rowsOfJobs = (dataset = "synthea-10y"): Row[] => {
     clock(`reopen-after-kill-${dataset}/first-read`, 0.2),
     count(`reopen-after-kill-${dataset}/count/files-read`, 1712),
     count(`reopen-after-kill-${dataset}/count/statements-read`, 19636),
-    count(`reopen-after-kill-${dataset}/count/database-found`, 0),
     clock(`question-after-update-${dataset}/total`, 0.6),
     clock(`question-after-update-${dataset}/open`, 0.5),
     clock(`question-after-update-${dataset}/first-read`, 0.1),

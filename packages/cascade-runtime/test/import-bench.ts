@@ -4,11 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openPod, type Pod, pullFiles, tablesBeside } from "cascade-runtime";
-import {
-  answersBeside,
-  databaseBeside,
-  resolved,
-} from "../src/node/resolved.js";
+import { answersBeside, resolved } from "../src/node/resolved.js";
 import { openPodWith } from "../src/pod.js";
 import { probing, type Seen, timed } from "@cascade-runtime/runtime/probe";
 
@@ -484,7 +480,6 @@ async function openPacked(folder: string): Promise<Pod> {
     {
       ...(await resolved()),
       answers: { runtime: "bench", at: answersBeside },
-      databaseBeside,
       tables: await tablesBeside(dirname(folder)),
     },
     folder,

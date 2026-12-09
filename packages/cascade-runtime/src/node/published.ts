@@ -94,7 +94,6 @@ export async function answersToPublish(
   const opened = await openPodWith(
     {
       ...parts,
-      databaseBeside: undefined,
       storeBeside: undefined,
       folder: (_path, iri) => ({
         files: iri === undefined ? files : files.at(iri),

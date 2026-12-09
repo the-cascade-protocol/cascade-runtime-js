@@ -55,18 +55,7 @@ import {
   fileDigest,
   snapshotName,
 } from "./names.js";
-import {
-  type BuildChange,
-  type Change,
-  KeptBuild,
-  type Rebuilding,
-} from "./incremental.js";
-import {
-  type BesideDatabase,
-  type DatabaseAnswer,
-  type PageAsked,
-  PodDatabase,
-} from "./pod-database.js";
+import { type Change, KeptBuild, type Rebuilding } from "./incremental.js";
 import { type Act, type ListedFiles, same, StepWrites } from "./pod.js";
 import {
   iri,
@@ -157,12 +146,6 @@ export interface CorePodOptions {
    */
   readonly besidePod?: Files;
   /**
-   * The database kept beside the pod, `pod.db`, by its path. Given, with `besidePod` and a build kept across steps, it is
-   * built whole from the build at `keepBuild` when it is absent or its ledger names another hash than the build's, and
-   * kept current after each step, once the step's files are written; a failure only leaves it to be built whole.
-   */
-  readonly database?: BesideDatabase;
-  /**
    * What the code that runs is, by its bytes, where `runtime` does not name it exactly, as for a runtime run from a
    * checkout, whose built code is not committed; the hash of what a build read names it too.
    */
@@ -219,13 +202,6 @@ export interface PodBuildOption {
   readonly verify?: boolean;
   /** The quads the matcher's views may remove from the kept build's store and add again before it is renewed. */
   readonly renewAfterMoved?: number;
-}
-
-/** What the next rebuild changes of the kept build, recorded for the database beside the pod that holds it. */
-interface DatabaseRecording {
-  readonly built: KeptBuild;
-  readonly database: PodDatabase;
-  readonly changes: BuildChange[];
 }
 
 /** A writer's last snapshot: its name and its set hash, and what it keeps of the set it hashed. */
@@ -696,27 +672,8 @@ export class CorePod {
    * was built from and the digest of each file the build wrote.
    */
   #besideKept: string | undefined;
-  /** The database beside the pod, opened when first needed; none where it is not kept or does not open. */
-  #database: Promise<PodDatabase | undefined> | undefined;
-  #databaseOpened: PodDatabase | undefined;
-  /** The kept build the database beside the pod holds as it stands, under `#builtHash`; none when it may hold another. */
-  #databaseHolds: KeptBuild | undefined;
-  /** The kept build a build of the database was last tried for outside `keepBuild`, so that a question that finds none tries it once per build. */
-  #databaseTriedFor: KeptBuild | undefined;
-  /** The build of the database that `keepDatabaseAfterAnswer` started and has not ended; it never rejects. */
-  #databaseBuilding: Promise<void> | undefined;
-  /**
-   * The database beside the pod when it holds the pod as the last step left it, or as it was opened: its ledger names
-   * the hash of what a build of the pod as it stands reads (S10). Found before the first step or question that needs
-   * it, and then set at the end of each step, so it never changes while a step runs; none where it holds another.
-   */
-  #databaseAnswers: Promise<PodDatabase | undefined> | undefined;
-  /** The text of the question for the arrivals no matcher run is informed by, and of its `.sql`, read once. */
-  #notTaken:
-    | Promise<{ readonly query: string; readonly sql: string | undefined }>
-    | undefined;
-  /** Whether `close` has run, after which the database beside the pod is never opened again. */
-  #databaseClosed = false;
+  /** The text of the question for the arrivals no matcher run is informed by, read once. */
+  #notTaken: Promise<string> | undefined;
   /** The hash of what a build of the pod reads, by the paths it was found for, kept until the pod is next written. */
   #inputsHashed:
     | {
@@ -844,19 +801,15 @@ export class CorePod {
    * Sets the title the pod's manifest takes, and writes the manifest again with it, as a build writes it. The manifest
    * is a rebuilt file, outside the set hash, and the revision hashes it but for its title, so no revision, set hash or
    * kept answer changes. What is kept is dropped, since it holds the old title, but for the build kept across steps,
-   * which takes the manifest in place of its own. The database beside the pod takes the manifest by a keyed write, as
-   * after a step, so it answers as it did.
+   * which takes the manifest in place of its own.
    */
   async retitle(title: string): Promise<void> {
-    await this.#databaseBuilding;
     await this.#settle();
     this.#options = { ...this.#options, title };
     const { pod, layout, address, build, time } = this.#options;
     this.#release();
-    const database = await this.#openDatabase();
     if (build === undefined) {
       this.#dropBuilt();
-      database?.forget();
       return;
     }
     const store = this.#options.newStore();
@@ -881,8 +834,6 @@ export class CorePod {
       );
     } catch (error) {
       this.#dropBuilt();
-      this.#databaseAnswers = Promise.resolve(undefined);
-      database?.forget();
       throw error;
     }
     const built = this.#built;
@@ -896,12 +847,6 @@ export class CorePod {
       } catch {
         this.#dropBuilt();
       }
-    try {
-      database?.replaced(graph, triples);
-    } catch {
-      this.#databaseAnswers = Promise.resolve(undefined);
-      database?.forget();
-    }
   }
 
   /**
@@ -923,7 +868,6 @@ export class CorePod {
    * opened.
    */
   async keepBuild(): Promise<void> {
-    await this.#databaseBuilding;
     await this.#settle();
     await this.#putBackMatcherView();
     await this.#withBuilt();
@@ -938,284 +882,6 @@ export class CorePod {
       );
       if (this.#built === built) this.#toKeep = undefined;
     }
-    await timedAside("core-pod.keepDatabase", () =>
-      this.#keepDatabase(built, dumped),
-    );
-  }
-
-  /** Whether a database is kept beside the pod, whatever it holds. */
-  get keepsDatabase(): boolean {
-    const { database, besidePod, build } = this.#options;
-    return (
-      database !== undefined &&
-      besidePod !== undefined &&
-      build?.incremental !== undefined
-    );
-  }
-
-  /**
-   * A question's rows by its `.sql`, from the database beside the pod, as `PodDatabase.answer` gives them: the pod as
-   * the last step left it, without waiting for a step that runs, whose rows it gives once that step ends. None under
-   * any lens but the build's, which is the one the database is built for, and none where the database holds another
-   * pod than the one the last step left, or none is kept; the question is then asked of the store.
-   */
-  async answered(
-    lens: string,
-    sql: string,
-    page?: PageAsked,
-  ): Promise<DatabaseAnswer | undefined> {
-    if (lens !== this.#options.build?.lens) return undefined;
-    const database = await this.#answering();
-    return database?.answer(sql, page);
-  }
-
-  #answering(): Promise<PodDatabase | undefined> {
-    if (this.#databaseClosed) return Promise.resolve(undefined);
-    this.#databaseAnswers ??= this.#databaseHoldsPod().catch(() => undefined);
-    return this.#databaseAnswers;
-  }
-
-  /** The database beside the pod when its ledger names the hash of what a build of the pod as it stands reads. */
-  async #databaseHoldsPod(): Promise<PodDatabase | undefined> {
-    const { build } = this.#options;
-    if (!this.keepsDatabase || build?.incremental === undefined)
-      return undefined;
-    const { incremental } = build;
-    return timedAside("core-pod.databaseAnswers", async () => {
-      const hashing = this.#readPaths().then((paths) =>
-        this.#inputsHash(build, incremental, paths),
-      );
-      hashing.catch(() => undefined);
-      const database = await this.#openDatabase();
-      const fingerprint = database?.fingerprint;
-      if (fingerprint === undefined) return undefined;
-      return (await hashing) === fingerprint ? database : undefined;
-    });
-  }
-
-  /**
-   * The database beside the pod, opened once; none where none is kept, where it does not open, or once closed. Only a
-   * whole build (`make`) makes one that is not there: one never built holds no fingerprint to answer by or keep current,
-   * and a connection to it would hold the folder beside the pod while the pod stays open.
-   */
-  async #openDatabase(make = false): Promise<PodDatabase | undefined> {
-    const { database } = this.#options;
-    if (this.#database === undefined && !make && database !== undefined) {
-      const there = await database.exists().catch(() => false);
-      if (!there) return undefined;
-    }
-    return this.#openedDatabase();
-  }
-
-  #openedDatabase(): Promise<PodDatabase | undefined> {
-    const { database, besidePod, vocabulary } = this.#options;
-    if (
-      database === undefined ||
-      besidePod === undefined ||
-      this.#databaseClosed
-    )
-      return Promise.resolve(undefined);
-    if (this.#database === undefined) {
-      const opening = PodDatabase.opened(database, besidePod, vocabulary).then(
-        (opened) => {
-          if (this.#databaseClosed) {
-            opened.close();
-            return undefined;
-          }
-          return (this.#databaseOpened = opened);
-        },
-        () => {
-          if (this.#database === opening) this.#database = undefined;
-          return undefined;
-        },
-      );
-      this.#database = opening;
-    }
-    return this.#database;
-  }
-
-  /**
-   * Builds the database beside the pod whole from the kept build, when its ledger names another hash than the build's
-   * or it was never built; a failure leaves it to be built whole the next time.
-   */
-  async #keepDatabase(
-    built: KeptBuild,
-    dumped: () => Promise<Uint8Array>,
-    graphs: ReadonlySet<string> = built.union.graphs,
-  ): Promise<PodDatabase | undefined> {
-    const hash = this.#builtHash;
-    if (hash === undefined || this.#built !== built) return undefined;
-    const database = await this.#openDatabase(true);
-    if (database === undefined) {
-      if (this.keepsDatabase && !this.#databaseClosed)
-        await timedAside("core-pod.keepDatabase.failed", () =>
-          Promise.resolve(),
-        );
-      return undefined;
-    }
-    if (database.fingerprint !== hash) {
-      this.#databaseHolds = undefined;
-      try {
-        const dump = await dumped();
-        await timedAside("core-pod.keepDatabase.whole", () =>
-          database.builtWhole(dump, graphs, hash),
-        );
-      } catch {
-        await timedAside("core-pod.keepDatabase.failed", () =>
-          Promise.resolve(),
-        );
-        return undefined;
-      }
-    }
-    this.#databaseHolds = built;
-    return database;
-  }
-
-  /**
-   * Builds the database beside the pod whole from the build as it stands, when its ledger names another hash than the
-   * build's or it was never built, and answers by it from then on: for where the pod's content is settled (the end of
-   * an import that matches, of `match`), so that the questions asked next are answered from it rather than from a store,
-   * and `keepBuild` at close has none to build. A failure leaves it to be built whole at `keepBuild`, and the
-   * questions to the store. Whether the database answers now.
-   */
-  async keptDatabase(): Promise<boolean> {
-    await this.#databaseBuilding;
-    await this.#settle();
-    if (!this.keepsDatabase || this.#databaseClosed) return false;
-    await this.#putBackMatcherView();
-    await this.#withBuilt();
-    const built = this.#built;
-    if (built === undefined) return false;
-    this.#databaseTriedFor = built;
-    const database = await timedAside("core-pod.keepDatabase", () =>
-      this.#keepDatabase(built, () => built.union.store.dump()),
-    );
-    if (database === undefined) return false;
-    this.#databaseAnswers = Promise.resolve(database);
-    return true;
-  }
-
-  /**
-   * Whether `keepDatabaseAfterAnswer` has a database to build for a question asked under the lens: one is kept beside
-   * the pod, none is being built, and none was tried for the build as it stands.
-   */
-  wantsDatabaseAfterAnswer(lens: string): boolean {
-    return (
-      lens === this.#options.build?.lens &&
-      this.keepsDatabase &&
-      !this.#databaseClosed &&
-      this.#databaseBuilding === undefined &&
-      (this.#built === undefined || this.#databaseTriedFor !== this.#built)
-    );
-  }
-
-  /**
-   * For the first question that found no database holding the pod, a pod imported into without matching and never
-   * matched, or opened with none or a stale one, and was answered from the store: starts the build of the database from
-   * the kept build and returns without waiting for it, so the questions asked meanwhile are answered from the store
-   * and, once it has built, from the database. At most once for each kept build, so a build that failed is not tried at
-   * every question. Only where the questions are asked in order with the steps, as the build is changed by neither: a
-   * step, `retitle`, `keptDatabase` and `keepBuild` wait for the build under way, and `keepBuild` builds none again.
-   */
-  async keepDatabaseAfterAnswer(lens: string): Promise<void> {
-    if (!this.wantsDatabaseAfterAnswer(lens)) return;
-    await this.#settle();
-    // A pod opened and not yet stepped holds no build: the kept one is read back, else the pod is built, as the store would.
-    if (this.#built === undefined)
-      await this.#readBack().catch(() => undefined);
-    if (this.#built === undefined) await this.dataset(lens);
-    const built = this.#built;
-    if (
-      built === undefined ||
-      this.#databaseTriedFor === built ||
-      this.#databaseBuilding !== undefined
-    )
-      return;
-    await this.#putBackMatcherView();
-    await this.#withBuilt();
-    if (this.#built !== built || this.#databaseClosed) return;
-    this.#databaseTriedFor = built;
-    // The build is read here, inside the queued call, before any await: `dump` runs to its end without one, and `graphs`
-    // is copied. The detached part reads only these, so a read that changes the kept build in place while the database
-    // is being opened and built (`unheldTableVersions`) cannot reach the database.
-    const dump = built.union.store.dump();
-    dump.catch(() => undefined);
-    const graphs = new Set(built.union.graphs);
-    const building: Promise<void> = timedAside("core-pod.keepDatabase", () =>
-      this.#keepDatabase(built, () => dump, graphs),
-    )
-      .then(
-        (database) => {
-          if (
-            database !== undefined &&
-            this.#built === built &&
-            !this.#databaseClosed
-          )
-            this.#databaseAnswers = Promise.resolve(database);
-        },
-        () => undefined,
-      )
-      .finally(() => {
-        if (this.#databaseBuilding === building)
-          this.#databaseBuilding = undefined;
-      });
-    this.#databaseBuilding = building;
-  }
-
-  /**
-   * The database beside the pod and the record of what the next rebuild changes of the kept build, when the database
-   * holds that build as it stands: its ledger names the build's hash. None where it does not, or where finding out
-   * fails, so the step goes on and the database is built whole when next kept.
-   */
-  async #recordingForDatabase(): Promise<DatabaseRecording | undefined> {
-    try {
-      return await this.#recordingFor();
-    } catch {
-      this.#databaseHolds = undefined;
-      return undefined;
-    }
-  }
-
-  async #recordingFor(): Promise<DatabaseRecording | undefined> {
-    const built = this.#built;
-    const hash = this.#builtHash;
-    if (built === undefined || hash === undefined) return undefined;
-    const database = await this.#openDatabase();
-    if (database === undefined) return undefined;
-    if (this.#databaseHolds !== built) {
-      if (database.fingerprint !== hash) return undefined;
-      this.#databaseHolds = built;
-    }
-    const changes: BuildChange[] = [];
-    built.recording = changes;
-    return { built, database, changes };
-  }
-
-  /**
-   * After the rebuild, whose files are written, the database beside the pod kept current by keyed writes of what it
-   * changed, in one transaction with its ledger; where the build was made whole instead, or the write fails, the
-   * ledger still names the hash before the step and the database is built whole when next kept.
-   */
-  async #databaseKeptCurrent(
-    recorded: DatabaseRecording | undefined,
-  ): Promise<PodDatabase | undefined> {
-    if (recorded === undefined) return undefined;
-    const { built, database, changes } = recorded;
-    built.recording = undefined;
-    const hash = this.#builtHash;
-    if (this.#built !== built || hash === undefined) {
-      this.#databaseHolds = undefined;
-      return undefined;
-    }
-    try {
-      await timedAside("core-pod.step.database", () =>
-        database.applied(changes, built.unionAsItStands, hash),
-      );
-    } catch {
-      this.#databaseHolds = undefined;
-      return undefined;
-    }
-    return database;
   }
 
   /**
@@ -1228,11 +894,6 @@ export class CorePod {
     this.#pending = undefined;
     this.#release();
     this.#dropBuilt();
-    this.#databaseClosed = true;
-    this.#databaseOpened?.close();
-    this.#databaseOpened = undefined;
-    this.#database = undefined;
-    this.#databaseAnswers = undefined;
   }
 
   /**
@@ -1283,8 +944,7 @@ export class CorePod {
   }
 
   /**
-   * The build rebuilt after a step, or after the steps that left it; then, its files written, the database beside the
-   * pod kept current with it.
+   * The build rebuilt after a step, or after the steps that left it.
    */
   async #rebuilt(
     kind: string,
@@ -1294,28 +954,21 @@ export class CorePod {
   ): Promise<void> {
     const { build } = this.#options;
     if (build === undefined) return;
-    await this.#databaseBuilding;
     if (this.#built === undefined && change.written.length === 0)
       await timedAside("core-pod.step.readBack", () =>
         this.#readBack().catch(() => undefined),
       );
-    const recorded = await this.#recordingForDatabase();
     try {
       await timedAside(`core-pod.step.rebuild:${kind}`, () =>
         this.#rebuild(build, at, change),
       );
     } catch (error) {
       this.#dropBuilt();
-      this.#databaseAnswers = Promise.resolve(undefined);
       if (error instanceof Unopened) throw error;
       throw new BuildFailure(performed, error);
     } finally {
       this.#builtBefore = undefined;
-      if (recorded !== undefined) recorded.built.recording = undefined;
     }
-    this.#databaseAnswers = Promise.resolve(
-      await this.#databaseKeptCurrent(recorded),
-    );
   }
 
   /** Each built file's lines by the triple each writes, kept while the build is: a step's rebuild hands back the triples that did not change as they were. */
@@ -1330,7 +983,6 @@ export class CorePod {
     this.#builtDigests = new Map();
     this.#toKeep = undefined;
     this.#movedInBuilt = 0;
-    this.#databaseHolds = undefined;
   }
 
   /**
@@ -1618,7 +1270,7 @@ export class CorePod {
 
   /**
    * The arrivals no matcher run is informed by, oldest first, as `pod/Which arrivals has the matcher not taken` gives
-   * them: from the database beside the pod when it holds the pod as it stands, else from the build kept across steps.
+   * them, from the build kept across steps.
    * Nothing is written, and no matcher is made.
    */
   async arrivalsNotTaken(): Promise<string[]> {
@@ -1631,11 +1283,9 @@ export class CorePod {
    * run a read of the pod's dataset triggered, which builds the pod as that read does.
    */
   async #arrivalsNotTaken(forRead = false): Promise<string[]> {
-    const { query } = await this.#notTakenAsked();
-    const answered = await this.#arrivalsFromDatabase();
-    if (answered !== undefined) return answered;
+    const query = await this.#notTakenAsked();
     const { build, besidePod } = this.#options;
-    // The first read of a pod builds it as a read does, which keeps the build beside the pod as it keeps the database.
+    // The first read of a pod builds it as a read does, which keeps the build beside the pod.
     if (
       forRead &&
       this.#built === undefined &&
@@ -1650,27 +1300,16 @@ export class CorePod {
     return rows.flatMap((row) => row.get("arrival")?.value ?? []);
   }
 
-  /** The question of the arrivals not taken, as a query and, where the vocabulary has one, as SQL. */
-  async #notTakenAsked(): Promise<{ query: string; sql: string | undefined }> {
-    const { vocabulary } = this.#options;
-    const asking = (this.#notTaken ??= Promise.all([
-      readText(vocabulary, `${NOT_TAKEN}.rq`),
-      readText(vocabulary, `${NOT_TAKEN}.sql`).catch(() => undefined),
-    ]).then(([query, sql]) => ({ query, sql })));
+  /** The question of the arrivals not taken, read once. */
+  #notTakenAsked(): Promise<string> {
+    const asking = (this.#notTaken ??= readText(
+      this.#options.vocabulary,
+      `${NOT_TAKEN}.rq`,
+    ));
     asking.catch(() => {
       if (this.#notTaken === asking) this.#notTaken = undefined;
     });
     return asking;
-  }
-
-  /** The arrivals not taken as the database beside the pod answers them, with no build; none where it cannot. */
-  async #arrivalsFromDatabase(): Promise<string[] | undefined> {
-    if (!this.keepsDatabase || this.#options.build?.lens !== MATCHER_LENS)
-      return undefined;
-    const { sql } = await this.#notTakenAsked();
-    if (sql === undefined) return undefined;
-    const answer = await this.answered(MATCHER_LENS, sql);
-    return answer?.rows.flatMap(({ arrival }) => arrival ?? []);
   }
 
   /**
@@ -1685,19 +1324,12 @@ export class CorePod {
   }
 
   /**
-   * The arrivals the database beside the pod names as owed, where it holds the pod as it stands, with no build; none
-   * where it cannot say, which leaves the check to the pod's next step or first read of its build.
+   * The arrivals owed that can be named with no build: none, which leaves the check to the pod's next step or first read
+   * of its build.
    */
-  async arrivalsOwedWithoutABuild(): Promise<string[] | undefined> {
-    let arrivals: string[] | undefined;
-    try {
-      arrivals = await this.#arrivalsFromDatabase();
-    } catch (error) {
-      this.#owedLeft = true;
-      throw error;
-    }
-    if (arrivals === undefined) this.#owedLeft = true;
-    return arrivals;
+  arrivalsOwedWithoutABuild(): Promise<string[] | undefined> {
+    this.#owedLeft = true;
+    return Promise.resolve(undefined);
   }
 
   /**
@@ -2256,7 +1888,6 @@ export class CorePod {
       -readonly [K in keyof CorePodOptions]: CorePodOptions[K];
     } = { ...this.#options };
     delete options.besidePod;
-    delete options.database;
     const fork = new CorePod({
       ...options,
       pod: await copied(this.#options.pod),
@@ -2280,7 +1911,6 @@ export class CorePod {
       pod: await copied(this.#options.pod),
       head: undefined,
       keepHead: undefined,
-      database: undefined,
     });
     writer.#references = this.#references;
     writer.#hashed = this.#hashed?.copy();
@@ -2366,9 +1996,7 @@ export class CorePod {
     if (asking) await this.#askedWhatIsOwed();
     const options = this.#options;
     const deferred = this.#deferring > 0 && DEFERRABLE.has(kind);
-    await this.#databaseBuilding;
     if (!deferred) await this.#settle();
-    if (this.keepsDatabase) await this.#answering();
     const at = options.build === undefined ? undefined : options.time.now();
     const writes = new StepWrites();
     let performed: Performed;
@@ -2452,7 +2080,6 @@ export class CorePod {
       if (change === undefined) {
         this.#dropBuilt();
         this.#builtBefore = undefined;
-        this.#databaseAnswers = Promise.resolve(undefined);
       } else {
         const filesOf =
           writes.committed.length === 0
