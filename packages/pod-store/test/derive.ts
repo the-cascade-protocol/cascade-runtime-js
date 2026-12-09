@@ -1,9 +1,16 @@
-import { parseCrate } from "./crate.js";
+// The vocabulary's derivations run over a union, as the runtime ran them before the store: the oracle the store's
+// SPARQL reads are tested against.
+import {
+  type Files,
+  parseCrate,
+  readText,
+  type Triple,
+  under,
+  type Union,
+  written,
+} from "@cascade-runtime/runtime";
+import { counted, timedAside } from "@cascade-runtime/runtime/probe";
 import { answersQuery, entries } from "./entries.js";
-import { type Files, readText, under } from "./files.js";
-import { counted, timedAside } from "./probe.js";
-import { type Triple, written } from "./rdf.js";
-import type { Union } from "./store.js";
 
 export const DERIVED = "urn:cascade:derived:";
 export const QUERIES = "queries/";

@@ -19,8 +19,7 @@ from the pod's files, and made again from them whenever it is missing or out of 
 - **`src/reads.ts`** is `Reads`, the read calls that do not list entries: a
   record with its heads, current version, entry, history and judgments; counts of each kind; the clinical folder; the imports, a page at a time, and one import with what it did not
   carry; the subject and the profiles counted as theirs; and what waits on the person.
-- **`src/writes.ts`** is `PodWrites`: a person's judgment, its withdrawal and a note, each checked with point queries,
-  filed where the pod layout files it, loaded at once, and the current revision and entry of each record it touches worked out again.
+- **`src/writes.ts`** holds the types a write is described by: the verdicts a person gives, and the file a write made.
 - **`src/index.ts`** is `PodStore`. `load` puts one file's statements in: each in the column that holds it, or in
   `other` when none does. `statements` gives every file's statements back.
 

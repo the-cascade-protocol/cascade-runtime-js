@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  derivationsOf,
   OxigraphStore,
   readText,
   type Term,
@@ -9,6 +8,7 @@ import {
   Union,
 } from "@cascade-runtime/runtime";
 import { KINDS, long, type PodStore } from "../src/index.js";
+import { derivationsOf } from "./derive.js";
 import { PodMatcher } from "../src/matcher.js";
 import { EntryRows } from "../src/node.js";
 import { fixtureStore, reads } from "./derived.js";

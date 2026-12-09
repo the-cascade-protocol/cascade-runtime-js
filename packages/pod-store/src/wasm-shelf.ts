@@ -31,21 +31,26 @@ export function wasmShelf(
     async open(place, by, revision) {
       const image = await images.read(place);
       if (image === undefined) return undefined;
+      let store: PodStore | undefined;
       try {
-        const store = made(image);
+        store = made(image);
         if (keptBy(store, by, revision)) return store;
-        store.db.close();
       } catch {
         // An image that is no store this runtime kept is made again.
       }
+      store?.db.close();
       await images.remove(place);
       return undefined;
     },
     make: () => made(),
     async keep(store, place, by, revision) {
-      noteKept(store, by, revision);
-      const image = (store.db as unknown as { image(): Uint8Array }).image();
-      store.db.close();
+      let image: Uint8Array;
+      try {
+        noteKept(store, by, revision);
+        image = (store.db as unknown as { image(): Uint8Array }).image();
+      } finally {
+        store.db.close();
+      }
       await images.write(place, image);
     },
     async save(store, place, by, revision) {

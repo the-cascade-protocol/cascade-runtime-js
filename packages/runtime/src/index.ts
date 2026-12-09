@@ -9,7 +9,6 @@ export type { KeptSet } from "./kept-set.js";
 export * from "./database.js";
 export * from "./dataset.js";
 export * from "./features.js";
-export * from "./derive.js";
 export * from "./encryption.js";
 export * from "./files.js";
 export * from "./filings.js";
