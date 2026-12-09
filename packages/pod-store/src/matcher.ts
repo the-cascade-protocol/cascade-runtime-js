@@ -10,6 +10,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { Entries } from "./entries.js";
 import type { PodStore } from "./index.js";
+import { TABLE_CRITERIA, type TableCriterion, TableRows } from "./tables.js";
 import { long, short } from "./terms.js";
 import type { Written } from "./writes.js";
 
@@ -35,6 +36,8 @@ interface Pair {
   readonly other: string;
   readonly version: string;
   readonly otherVersion: string;
+  /** The version of a table whose rows joined the two, for a rule that reads a table. */
+  readonly origin?: string;
 }
 
 /**
@@ -50,6 +53,11 @@ interface Criterion {
    * xsd:string, as an identifier typed by its system is.
    */
   readonly key?: "iri" | "term" | "typed";
+  /**
+   * A query of its own for the candidate pairs, in place of a shared code: it reads `temp.matcher_taken` and gives
+   * `record`, `other`, `version` and `otherVersion`.
+   */
+  readonly pairs?: string;
   /** The other record may carry the key under any of the properties, not only the one this record does. */
   readonly acrossProperties?: boolean;
   readonly alike?: (
@@ -65,8 +73,18 @@ interface Derived {
   readonly exposure: (
     record: string,
   ) => { from: string; to: string } | undefined;
+  /** The base URLs a server's record is named by. */
+  readonly baseUrls: (record: string) => readonly string[];
   /** The organizations the documents a record's revisions come from name, with those currently the same as them. */
   readonly organizations: (record: string) => ReadonlySet<string>;
+}
+
+/** A URL's host, its scheme, path and port left off (R14). */
+function host(url: string): string {
+  return (`${url.split("://")[1] ?? ""}/`.split("/")[0] ?? "").replace(
+    /:[0-9]*$/,
+    "",
+  );
 }
 
 /** A result's time as R18 compares it: a moment, a local time as written, a day alone, or none. */
@@ -342,8 +360,81 @@ function noteText(said: Map<string, Said[]>): string | undefined {
   return text.length >= 200 ? text : undefined;
 }
 
+/** No code, RxNorm or NDC, that two medications share (R10), or no NDC (R11). */
+const share = (
+  said: (version: string) => Map<string, Said[]>,
+  { version, otherVersion }: Pair,
+  properties: readonly string[],
+): boolean => {
+  const codes = new Set(
+    properties.flatMap((property) =>
+      (said(version).get(property) ?? []).map(({ object }) => object),
+    ),
+  );
+  return properties.some((property) =>
+    (said(otherVersion).get(property) ?? []).some(({ object }) =>
+      codes.has(object),
+    ),
+  );
+};
+
+/** What a rule that reads a table compares beyond the key its rows give, by the query its row names. */
+const TABLE_ALIKE: Readonly<Record<string, NonNullable<Criterion["alike"]>>> = {
+  "matcher/same-vaccine-group-and-day-or-exact-time-key-joined-first.rq": (
+    { version, otherVersion },
+    said,
+  ) => {
+    const [a, b] = [exactDate(said(version)), exactDate(said(otherVersion))];
+    return (
+      a !== undefined &&
+      b !== undefined &&
+      a.object === b.object &&
+      a.datatype === b.datatype
+    );
+  },
+  "matcher/same-brand-generic-and-overlapping-exposure-periods.rq": (
+    pair,
+    said,
+    derived,
+  ) =>
+    !share(said, pair, ["cascade:rxNormCode", "cascade:ndcCode"]) &&
+    exposuresOverlap(pair, derived),
+  "matcher/same-product-code-in-current-tables-and-overlapping-exposure-periods.rq":
+    (pair, said, derived) =>
+      !share(said, pair, ["cascade:ndcCode"]) &&
+      exposuresOverlap(pair, derived),
+  "matcher/same-variation-through-current-tables-key-joined-first.rq": (
+    pair,
+    said,
+  ) => !share(said, pair, ["cascade:clinvarVariationId"]),
+};
+
 /** The comparisons answered here, by the query a rule's row names. A rule whose query is not here is not run. */
 export const CRITERIA: Readonly<Record<string, Criterion>> = {
+  "matcher/same-self-asserted-base-url-and-authorization-endpoint-on-one-host.rq":
+    {
+      properties: [],
+      pairs: `SELECT DISTINCT taken.record, theirs.record AS other, mine.iri AS version, theirs.iri AS otherVersion
+        FROM temp.matcher_taken taken
+        JOIN record ON record.iri = taken.record AND record.kind = 'cascade:Server'
+        JOIN version mine ON mine.record = taken.record
+        JOIN other client ON client.subject = mine.iri AND client.predicate = 'cascade:connectClientId'
+        JOIN other base ON base.subject = mine.iri AND base.predicate = 'cascade:selfAssertedBaseUrl'
+        JOIN other endpoint ON endpoint.subject = mine.iri AND endpoint.predicate = 'cascade:authorizationEndpoint'
+        JOIN other theirClient ON theirClient.predicate = client.predicate AND theirClient.object = client.object
+                               AND theirClient.datatype = client.datatype AND theirClient.subject <> mine.iri
+        JOIN version theirs ON theirs.iri = theirClient.subject AND theirs.record <> taken.record
+        JOIN record them ON them.iri = theirs.record AND them.kind = 'cascade:Server'
+        JOIN other theirBase ON theirBase.subject = theirs.iri AND theirBase.predicate = base.predicate
+                             AND theirBase.object = base.object AND theirBase.datatype = base.datatype
+        JOIN other theirEndpoint ON theirEndpoint.subject = theirs.iri AND theirEndpoint.predicate = endpoint.predicate
+                                 AND theirEndpoint.object = endpoint.object AND theirEndpoint.datatype = endpoint.datatype
+`,
+      alike: ({ record, other }, _said, derived) => {
+        const hosts = new Set(derived.baseUrls(record).map(host));
+        return derived.baseUrls(other).some((url) => hosts.has(host(url)));
+      },
+    },
   "matcher/same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq":
     {
       properties: ["dct:identifier"],
@@ -488,18 +579,26 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
  * worked out again after each, so a later record sees what an earlier one joined. The matcher reads no person's Same
  * or Different (M6), save through the entries.
  *
- * Not yet here: rules that read a reference table (R with a table kind), the findings of lab results, variants, notes and
- * servers; the recheck (M7); the rule list version's description (M8); a judgment's star leaving out what a
- * Different splits (M5).
+ * A rule that reads a table joins by each version's rows (src/tables.ts) and files a judgment per version, citing it
+ * (M13); a run files only from the current version of each series, here the one no version revises.
+ *
+ * Not yet here: the recheck (M7); a reference version's description (M8); the version a pod names, or a story's
+ * default, as a table's current version (M10); R19, a note grown within one organization.
  */
 export class PodMatcher {
   readonly #entries;
   readonly #taken;
   readonly #said;
-  readonly #entryOf;
   readonly #held;
   readonly #exposure;
   readonly #organizations;
+  readonly #anyVersion;
+  readonly #rows;
+  readonly #arrived;
+  readonly #samesOf;
+  readonly #membersOf;
+  readonly #different;
+  readonly #baseUrls;
 
   constructor(
     readonly store: PodStore,
@@ -518,14 +617,12 @@ export class PodMatcher {
       `SELECT taken.record,
               (SELECT min(generated_at_instant) FROM revision WHERE revision.record = taken.record) AS arrived
        FROM matcher_taken taken JOIN record ON record.iri = taken.record
-       JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
-       JOIN current ON current.record = taken.record`,
+       JOIN record_kind ON record_kind.class = record.kind
+       WHERE (record_kind.clinical = 1 AND EXISTS (SELECT 1 FROM current WHERE current.record = taken.record))
+          OR (record.kind = 'cascade:Server' AND EXISTS (SELECT 1 FROM version WHERE version.record = taken.record))`,
     );
     this.#said = db.prepare(
       "SELECT predicate, object, datatype FROM other WHERE subject = ?",
-    );
-    this.#entryOf = db.prepare(
-      "SELECT entry FROM entry_member WHERE record = ?",
     );
     this.#held = db.prepare("SELECT 1 FROM file WHERE path = ?");
     const organization = (name: string) =>
@@ -545,6 +642,31 @@ export class PodMatcher {
          WHERE ${organization("other.member")})
        SELECT organization FROM named`,
     );
+    // A server's version, for a server no revision has a current version of: the least named.
+    this.#anyVersion = db.prepare(
+      "SELECT iri FROM version WHERE record = ? ORDER BY iri LIMIT 1",
+    );
+    this.#rows = new TableRows(db);
+    this.#arrived = db.prepare(
+      "SELECT min(generated_at_instant) AS arrived FROM revision WHERE record = ?",
+    );
+    this.#samesOf = db.prepare(
+      `SELECT DISTINCT judgment.iri FROM judgment_member member
+       JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       WHERE member.member = ?`,
+    );
+    this.#membersOf = db.prepare(
+      "SELECT member FROM judgment_member WHERE judgment = ?",
+    );
+    this.#different = db.prepare(
+      `SELECT 1 FROM judgment_member mine
+       JOIN counting_judgment judgment ON judgment.iri = mine.judgment AND judgment.verdict = 'cascade:Different'
+       JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member = ?
+       WHERE mine.member = ?`,
+    );
+    this.#baseUrls = db.prepare(
+      "SELECT base_url FROM record_base_url WHERE record = ?",
+    );
     this.#exposure = db.prepare(
       "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
     );
@@ -563,31 +685,43 @@ export class PodMatcher {
         byCodePoint(a.arrived ?? "", b.arrived ?? "") ||
         byCodePoint(long(a.record), long(b.record)),
     );
-    const matched = new Map<string, Map<string, string[]>>();
+    const matched = new Map<string, Map<string, Map<string, string[]>>>();
     for (const rule of this.ruleList.rules)
-      for (const [record, others] of this.#matching(rule)) {
-        const byRule = matched.get(record) ?? new Map<string, string[]>();
-        byRule.set(rule.term, others);
+      for (const [record, byOrigin] of this.#matching(rule)) {
+        const byRule = matched.get(record) ?? new Map();
+        byRule.set(rule.term, byOrigin);
         matched.set(record, byRule);
       }
     const written: Written[] = [];
     for (const { record } of taken)
-      for (const rule of this.ruleList.rules) {
-        const others = matched.get(record)?.get(rule.term);
-        if (others === undefined) continue;
-        if (rule.finding === true)
-          for (const other of others)
-            written.push(...(await this.#finding(record, other, rule)));
-        else written.push(...(await this.#file(record, rule, others)));
-      }
+      for (const rule of this.ruleList.rules)
+        for (const [origin, others] of matched.get(record)?.get(rule.term) ??
+          []) {
+          // A table's rows join only from its current version (M10): here, the version no other revises.
+          if (origin !== "" && !this.#rows.current(origin)) continue;
+          if (rule.finding === true)
+            for (const other of others)
+              written.push(...(await this.#finding(record, other, rule)));
+          else
+            written.push(...(await this.#file(record, rule, others, origin)));
+        }
     return written;
   }
 
-  /** What a rule's comparison matches each of the records named with, as `record other` rows, `<>` written. */
-  matches(rule: MatcherRule, records: Iterable<string>): [string, string][] {
+  /**
+   * What a rule's comparison matches each of the records named with, as `record other` rows, and the table version
+   * whose rows joined them after, for a rule that reads a table, `<>` written.
+   */
+  matches(rule: MatcherRule, records: Iterable<string>): string[][] {
     this.#take(records);
-    return [...this.#matching(rule)].flatMap(([record, others]) =>
-      others.map((other): [string, string] => [long(record), long(other)]),
+    return [...this.#matching(rule)].flatMap(([record, byOrigin]) =>
+      [...byOrigin].flatMap(([origin, others]) =>
+        others.map((other) => [
+          long(record),
+          long(other),
+          ...(origin === "" ? [] : [long(origin)]),
+        ]),
+      ),
     );
   }
 
@@ -603,10 +737,15 @@ export class PodMatcher {
   }
 
   /** For each taken record a rule's comparison matches anything with, what it matches; none for a rule not here. */
-  #matching(rule: MatcherRule): Map<string, string[]> {
-    const criterion =
-      CRITERIA[rule.query.slice(rule.query.lastIndexOf("matcher/"))];
-    const found = new Map<string, string[]>();
+  #matching(rule: MatcherRule): Map<string, Map<string, string[]>> {
+    const query = rule.query.slice(rule.query.lastIndexOf("matcher/"));
+    const table = TABLE_CRITERIA[query];
+    const criterion: Criterion | undefined =
+      CRITERIA[query] ??
+      (table === undefined
+        ? undefined
+        : { properties: table.properties, alike: TABLE_ALIKE[query] });
+    const found = new Map<string, Map<string, string[]>>();
     if (criterion === undefined) return found;
     const cache = new Map<string, Map<string, Said[]>>();
     const said = (version: string): Map<string, Said[]> => {
@@ -628,6 +767,8 @@ export class PodMatcher {
     };
     const organizations = new Map<string, ReadonlySet<string>>();
     const derived: Derived = {
+      baseUrls: (record) =>
+        this.#baseUrls.all(record).map((row) => String(row["base_url"])),
       organizations: (record) => {
         let found = organizations.get(record);
         if (found === undefined) {
@@ -657,16 +798,93 @@ export class PodMatcher {
       },
     };
     const classes = [...rule.appliesTo].map(short);
-    for (const pair of this.#candidates(criterion, classes))
+    const pairs =
+      table !== undefined
+        ? this.#tablePairs(table, classes, said)
+        : criterion.pairs === undefined
+          ? this.#candidates(criterion, classes)
+          : (this.store.db.prepare(criterion.pairs).all() as unknown as Pair[]);
+    for (const pair of pairs)
       if (
         criterion.alike === undefined ||
         criterion.alike(pair, said, derived)
       ) {
-        const others = found.get(pair.record) ?? [];
+        const byOrigin = found.get(pair.record) ?? new Map<string, string[]>();
+        const others = byOrigin.get(pair.origin ?? "") ?? [];
         if (!others.includes(pair.other)) others.push(pair.other);
-        found.set(pair.record, others);
+        byOrigin.set(pair.origin ?? "", others);
+        found.set(pair.record, byOrigin);
       }
     return found;
+  }
+
+  /**
+   * The pairs a table's rows join: for each taken record of a rule's class, the keys its current version finds in each
+   * version of the table, the codes that find those keys there, and the current versions of the other records of its
+   * kind that carry one and find the key too, by another code where the rule maps codes.
+   */
+  #tablePairs(
+    table: TableCriterion,
+    classes: readonly string[],
+    said: (version: string) => Map<string, Said[]>,
+  ): Pair[] {
+    const kinds = classes.map(() => "?").join(", ");
+    const taken = this.store.db
+      .prepare(
+        `SELECT taken.record, record.kind, current.version FROM temp.matcher_taken taken
+         JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
+         JOIN current ON current.record = taken.record`,
+      )
+      .all(...classes);
+    const properties = table.properties.map(() => "?").join(", ");
+    const carrying = this.store.db.prepare(
+      `SELECT DISTINCT current.record, current.version FROM other
+       JOIN current ON current.version = other.subject
+       JOIN record ON record.iri = current.record AND record.kind = ?
+       WHERE other.predicate IN (${properties}) AND other.object = ?`,
+    );
+    const pairs: Pair[] = [];
+    for (const row of taken) {
+      const [record, kind, version] = [
+        String(row["record"]),
+        String(row["kind"]),
+        String(row["version"]),
+      ];
+      for (const origin of this.#rows.origins(table.table))
+        for (const { key, code } of table.keys(
+          this.#rows,
+          origin,
+          said(version),
+        ))
+          for (const otherCode of table.codes(this.#rows, origin, key)) {
+            if (table.differentCodes && otherCode === code) continue;
+            for (const other of carrying.all(
+              kind,
+              ...table.properties,
+              otherCode,
+            )) {
+              const them = String(other["record"]);
+              const otherVersion = String(other["version"]);
+              if (them === record) continue;
+              const theirs = table.keys(this.#rows, origin, said(otherVersion));
+              if (
+                theirs.some(
+                  (found) =>
+                    found.key === key &&
+                    (!table.differentCodes || found.code !== code),
+                )
+              )
+                pairs.push({
+                  record,
+                  other: them,
+                  version,
+                  otherVersion,
+                  origin,
+                });
+            }
+          }
+    }
+    return pairs;
   }
 
   /** The pairs sharing one of the criterion's codes: a taken record of a rule's class and another of its kind. */
@@ -744,24 +962,77 @@ export class PodMatcher {
   }
 
   /** One matcher judgment of a rule for a record and what it matched, and its assertion, each unless the pod holds it. */
+  /**
+   * A record and, of each entry among what it matched, the least it is not judged different from, or the least of them
+   * all when it is judged different from each (M5). The entries are those the counting Sames make without any Same that
+   * holds the record or a record that arrived after it, so a run again over the same records reaches the same star.
+   */
+  #star(record: string, others: readonly string[]): string[] {
+    const arrival = (name: string) =>
+      String(this.#arrived.get(name)?.["arrived"] ?? "");
+    const mine = arrival(record);
+    const allowed = (judgment: string) =>
+      this.#membersOf
+        .all(judgment)
+        .map((row) => String(row["member"]))
+        .every((member) => member !== record && arrival(member) <= mine);
+    const groupOf = new Map<string, number>();
+    let groups = 0;
+    for (const start of others) {
+      if (groupOf.has(start)) continue;
+      const group = groups++;
+      const queue = [start];
+      groupOf.set(start, group);
+      while (queue.length > 0) {
+        const at = queue.pop() as string;
+        for (const row of this.#samesOf.all(at)) {
+          const judgment = String(row["iri"]);
+          if (!allowed(judgment)) continue;
+          for (const member of this.#membersOf.all(judgment)) {
+            const name = String(member["member"]);
+            if (groupOf.has(name)) continue;
+            groupOf.set(name, group);
+            queue.push(name);
+          }
+        }
+      }
+    }
+    const byGroup = new Map<number, string[]>();
+    for (const other of others) {
+      const group = groupOf.get(other) as number;
+      byGroup.set(group, [...(byGroup.get(group) ?? []), other]);
+    }
+    const chosen = [...byGroup.values()].map((group) => {
+      const sorted = group.map(long).sort(byCodePoint);
+      return (
+        sorted.find(
+          (other) => this.#different.get(record, short(other)) === undefined,
+        ) ?? (sorted[0] as string)
+      );
+    });
+    return [long(record), ...chosen].sort(byCodePoint);
+  }
+
   async #file(
     record: string,
     rule: MatcherRule,
     others: readonly string[],
+    origin = "",
   ): Promise<Written[]> {
-    const least = new Map<string, string>();
-    for (const other of others) {
-      const entry = String(this.#entryOf.get(other)?.["entry"] ?? other);
-      const now = least.get(entry);
-      if (now === undefined || byCodePoint(long(other), long(now)) < 0)
-        least.set(entry, other);
-    }
-    const members = [record, ...least.values()].map(long).sort(byCodePoint);
+    const members = this.#star(record, others);
     const current = this.store.db.prepare(
       "SELECT version FROM current WHERE record = ?",
     );
     const used = members
-      .map((member) => long(String(current.get(short(member))?.["version"])))
+      .map((member) =>
+        long(
+          String(
+            current.get(short(member))?.["version"] ??
+              this.#anyVersion.get(short(member))?.["iri"],
+          ),
+        ),
+      )
+      .concat(origin === "" ? [] : [long(origin)])
       .sort(byCodePoint);
     const name = await matcherJudgmentName({
       maker: MATCHER,

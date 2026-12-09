@@ -23,7 +23,6 @@ CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 CREATE TABLE IF NOT EXISTS medication (
   record         TEXT PRIMARY KEY,
   lifecycle      TEXT NOT NULL,
-  lifecycle_step INTEGER NOT NULL,
   exposure_start TEXT,
   exposure_end   TEXT,
   ongoing        INTEGER NOT NULL
