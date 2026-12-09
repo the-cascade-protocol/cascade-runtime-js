@@ -134,19 +134,12 @@ export function usedByNoActivity(
   ].map((subject) => `<${subject}> has prov:used and is no prov:Activity`);
 }
 
-/** Check 2: every RDF file but those that name things only to label them, read together with the vocabulary's terms, and prov:used only on a prov:Activity or a subclass the vocabulary declares. */
+/** Check 2: every RDF file, read together with the vocabulary's terms, and prov:used only on a prov:Activity or a subclass the vocabulary declares. */
 export async function shapeFaults(
   run: KitRun,
   pod: ReadonlyMap<string, Triple[]>,
 ): Promise<string[]> {
-  const labelled = new Set(
-    run.layout.built
-      .filter(({ kind }) => kind === undefined)
-      .map(({ file }) => file),
-  );
-  const triples = [...pod]
-    .filter(([path]) => !labelled.has(path))
-    .flatMap(([, held]) => held);
+  const triples = [...pod].flatMap(([, held]) => held);
   return [
     ...(await run.shapes.resultLines(triples)),
     ...usedByNoActivity(run.shapes.terms, triples),

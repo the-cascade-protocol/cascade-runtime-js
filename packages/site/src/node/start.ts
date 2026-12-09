@@ -1,5 +1,5 @@
 import type { Layout } from "@cascade-runtime/runtime";
-import { type Start, viewTitles } from "../front-page.js";
+import { type Start, kindTitles } from "../front-page.js";
 
 const APP = "my-app";
 const COMMAND = "create-cascade-app";
@@ -42,7 +42,7 @@ export function startOf(
     command: startLine(starterAddress(starterCommit), APP),
     app: APP,
     prompt: agentPrompt(APP),
-    kinds: viewTitles(layout),
+    kinds: kindTitles(layout),
     example,
   };
 }

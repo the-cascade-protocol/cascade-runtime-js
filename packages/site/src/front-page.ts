@@ -223,13 +223,9 @@ export interface Start {
   readonly example: string;
 }
 
-/** The title of each view of the layout, in its order. */
-export function viewTitles(layout: Layout): string[] {
-  return layout.views.map(({ kind, title }) => {
-    if (title === undefined)
-      throw new Error(`the layout gives the view of ${kind ?? ""} no title`);
-    return title;
-  });
+/** The title of each kind of record the layout files, in its order. */
+export function kindTitles(layout: Layout): string[] {
+  return layout.kinds.flatMap(({ title }) => title ?? []);
 }
 
 const entry = ({ href, label, about, also }: Row): Content =>

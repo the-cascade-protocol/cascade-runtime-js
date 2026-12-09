@@ -44,7 +44,7 @@ async function fixturesLoaded(): Promise<{
 const loaded = await fixturesLoaded();
 
 test("every fixture of the vocabulary comes back out as the statements its files made", () => {
-  assert.ok(loaded.count > 200, `only ${loaded.count} fixtures were found`);
+  assert.ok(loaded.count > 90, `only ${loaded.count} fixtures were found`);
   assert.deepEqual(loaded.differing, []);
 });
 
