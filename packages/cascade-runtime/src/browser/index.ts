@@ -1008,8 +1008,9 @@ export async function openPod(
       );
     if (store !== true)
       return new BrowserPod(open, databases, encrypted, pod, lookups);
-    // A plain pod keeping a store opens its store from its files now, before the engine loads, so that the store
-    // answers from the first call; the engine's open takes the same store. An encrypted one opens with the engine.
+    // A plain pod keeping a store opens its store now, before the engine loads where the store was kept at this
+    // revision, so that it answers from the first call; the engine's open takes the same store. An encrypted one opens
+    // with the engine.
     if (encrypted)
       return new BrowserPod(
         await open(),
@@ -1019,10 +1020,16 @@ export async function openPod(
         lookups,
       );
     const files = database.at(pod.address);
-    const early = await keptStore(files, pod.address, {
-      path: name,
-      revision: () => podRevision(files, read.layout, pod.address),
-    });
+    // A store kept at the pod's revision opens without the engine; one made again waits for the engine's parser.
+    const early = await keptStore(
+      files,
+      pod.address,
+      {
+        path: name,
+        revision: () => podRevision(files, read.layout, pod.address),
+      },
+      resolved,
+    );
     keeping = { keepStore: () => Promise.resolve(early) };
     return new BrowserPod(open, databases, encrypted, pod, lookups, early);
   } catch (error) {
