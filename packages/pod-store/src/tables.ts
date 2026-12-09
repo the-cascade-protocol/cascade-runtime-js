@@ -5,7 +5,7 @@ import {
   type Triple,
 } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
-import { kept, short } from "./terms.js";
+import { kept, long, short } from "./terms.js";
 
 // The rows of reference tables, each version's rows kept apart by the version they are in (the vocabulary's
 // runtime/matcher.feature, M4b), and the comparisons of the rules that read them (R3, R4, R7, R10, R11, R13).
@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS reference_row (
   PRIMARY KEY (origin, subject, predicate, object, datatype)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS reference_row_value ON reference_row (origin, predicate, object);
+-- The values of the pod a version's rows were taken in for, when a store takes only what its codes find: a later
+-- record's new code takes in the rows it finds, and no value is read for twice.
+CREATE TABLE IF NOT EXISTS reference_value_taken (
+  origin  TEXT NOT NULL,
+  value   TEXT NOT NULL,
+  literal INTEGER NOT NULL,
+  PRIMARY KEY (origin, value, literal)
+) STRICT, WITHOUT ROWID;
 -- The version of each series the pod names (M10): of the versions the pod's own files describe, the one no version
 -- they describe revises. A tables folder's index, kept under tables/references.ttl, names none.
 CREATE VIEW IF NOT EXISTS pod_described_version AS
@@ -51,6 +59,15 @@ export function loadTableRows(
   origin: string,
   rows: readonly Triple[],
 ): void {
+  putTableRows(db, origin, rows, true);
+}
+
+function putTableRows(
+  db: Database,
+  origin: string,
+  rows: readonly Triple[],
+  replace: boolean,
+): void {
   db.exec(SCHEMA);
   const name = short(origin);
   const drop = db.prepare("DELETE FROM reference_row WHERE origin = ?");
@@ -58,7 +75,7 @@ export function loadTableRows(
     "INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES (?, ?, ?, ?, ?)",
   );
   db.transaction(() => {
-    drop.run(name);
+    if (replace) drop.run(name);
     for (const [subject, predicate, object] of rows)
       put.run(
         name,
@@ -127,10 +144,62 @@ export async function takeTables(
       .filter(([, predicate]) => predicate.value === `${PROV}specializationOf`)
       .map(([version]) => version.value),
   );
+  if (tables.rowsAbout !== undefined) {
+    await takeWhatCodesFind(db, versions, tables.rowsAbout.bind(tables));
+    return;
+  }
   for (const version of versions) {
     if (held.get(short(version)) !== undefined) continue;
     const rows = await tables.rows(version);
     if (rows !== undefined) loadTableRows(db, version, rows);
+  }
+}
+
+/**
+ * Takes in, of the current version of each series (M10), the rows the values of the records' current versions find
+ * and that no earlier take read for: the rules compare records by what their codes find, so no other row is read.
+ */
+async function takeWhatCodesFind(
+  db: Database,
+  versions: ReadonlySet<string>,
+  rowsAbout: NonNullable<StoreTables["rowsAbout"]>,
+): Promise<void> {
+  const tableRows = new TableRows(db);
+  const values = db
+    .prepare(
+      `SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal
+       FROM current JOIN other ON other.subject = current.version
+       WHERE other.datatype = '' OR other.datatype = 'xsd:string' OR other.datatype LIKE '%#string'`,
+    )
+    .all()
+    .map((row) => ({
+      value: String(row["value"]),
+      literal: Number(row["literal"]),
+    }));
+  const taken = db.prepare(
+    "SELECT 1 FROM reference_value_taken WHERE origin = ? AND value = ? AND literal = ?",
+  );
+  const take = db.prepare(
+    "INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES (?, ?, ?)",
+  );
+  for (const version of versions) {
+    if (!tableRows.current(short(version))) continue;
+    const origin = short(version);
+    const fresh = values.filter(
+      ({ value, literal }) => taken.get(origin, value, literal) === undefined,
+    );
+    if (fresh.length === 0) continue;
+    const iris = new Set<string>();
+    const literals = new Set<string>();
+    for (const { value, literal } of fresh)
+      if (literal === 1) literals.add(value);
+      else if (!value.startsWith("_:")) iris.add(long(value));
+    const rows = await rowsAbout(version, { iris, literals });
+    if (rows === undefined) continue;
+    putTableRows(db, version, rows, false);
+    db.transaction(() => {
+      for (const { value, literal } of fresh) take.run(origin, value, literal);
+    });
   }
 }
 
