@@ -99,12 +99,12 @@ export function besideFolder(path: string): string {
   return join(dirname(folder), ".answers", basename(folder));
 }
 
-/** The answers of the pod in the folder: a folder of their own, `.answers/<name>`, beside the pod's. */
-export function answersBeside(path: string): FolderFiles {
+/** The files kept beside the pod in the folder, its `pod.json`: a folder of their own, `.answers/<name>`, beside the pod's. */
+export function filesBeside(path: string): FolderFiles {
   return new FolderFiles(besideFolder(path), undefined, { refuseLinks: true });
 }
 
-/** The file the store of the pod in the folder is kept in between sessions (#1124), beside the pod's answers. */
+/** The file the store of the pod in the folder is kept in between sessions (#1124), beside its `pod.json`. */
 export function storeBeside(path: string): string {
   return join(besideFolder(path), "store.db");
 }
@@ -145,29 +145,7 @@ async function resolve(): Promise<ResolvedParts> {
       ...configured,
     },
   });
-  const { version } = JSON.parse(
-    await readFile(join(PACKAGE, "package.json"), "utf8"),
-  ) as { version: string };
-  return keptBeside(parts, version);
-}
-
-/**
- * The parts with what a pod in a folder keeps beside it: its answers, when a packed build of the runtime at a commit
- * computes them and no change lies outside a commit, and its database always.
- */
-export function keptBeside<
-  P extends {
-    readonly local: { readonly resolved: { readonly uncommitted?: number } };
-  },
->(parts: P, version: string): P & Pick<Parts, "answers" | "storeBeside"> {
-  return parts.local.resolved.uncommitted === 0 &&
-    /-commit-[0-9a-f]+$/.test(version)
-    ? {
-        ...parts,
-        answers: { runtime: version, at: answersBeside },
-        storeBeside,
-      }
-    : { ...parts, storeBeside };
+  return { ...parts, beside: filesBeside, storeBeside };
 }
 
 /** What a pod is opened with over the components, folders on disk; nothing is kept. */

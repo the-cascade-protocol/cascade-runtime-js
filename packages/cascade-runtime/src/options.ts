@@ -13,7 +13,7 @@ const RENAMED: Readonly<
     claim: { to: CLAIM_PROFILES.to },
   },
   samplesToPublish: { look: LOOKUPS },
-  answersToPublish: { look: LOOKUPS },
+  besideToPublish: { look: LOOKUPS },
 };
 
 /**

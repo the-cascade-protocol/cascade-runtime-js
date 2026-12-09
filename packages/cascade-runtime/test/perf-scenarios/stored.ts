@@ -83,7 +83,7 @@ export interface Stored {
     readonly bytes: number;
     readonly blocks: number;
   };
-  /** What is kept beside the pod: its kept build and its kept answers. */
+  /** What is kept beside the pod: its kept build, its store and its `pod.json`. */
   readonly beside: { readonly files: number; readonly bytes: number };
   /** The files the layout says the pod loads (what a whole build of it reads), and the statements they hold. */
   readonly loaded?: { readonly files: number; readonly statements: number };

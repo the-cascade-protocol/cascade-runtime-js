@@ -59,7 +59,7 @@ export async function podNames(folder: string): Promise<string[]> {
   }
 }
 
-/** The folder the runtime keeps the pod's answers in. */
+/** The folder the runtime keeps beside the pod: its `pod.json` and its store. */
 export function answersFolder(name: string, folder: string): string {
   return join(folder, ".answers", name);
 }
@@ -100,7 +100,7 @@ export async function titleInManifest(
   }
 }
 
-/** Removes the pod and its answers. */
+/** Removes the pod and what is kept beside it. */
 export async function deletePod(name: string, folder: string): Promise<void> {
   await rm(join(folder, name), { recursive: true, force: true });
   await rm(answersFolder(name, folder), { recursive: true, force: true });

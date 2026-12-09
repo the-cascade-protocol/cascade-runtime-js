@@ -12,7 +12,7 @@ import { terms } from "../src/terms.js";
 /**
  * A bundler that honours the `browser` condition gives a web page its own build of the package, the browser entry
  * point, with the same calls as in Node. A page also relies on that build's types, on its `terms`, and on the version
- * it files kept answers under, `browserBuildVersion()`, which answers published from Node must carry to be read in the
+ * it records lookups under, `browserBuildVersion()`, which lookups published from Node must carry to be read in the
  * page. A Vite app serves that build beside its bundle with `cascadeRuntime()` from `cascade-runtime/vite`.
  */
 describe("Importing the package in a web page · browserBuildVersion(), cascadeRuntime()", () => {

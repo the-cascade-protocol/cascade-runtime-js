@@ -20,7 +20,7 @@ import { kitStory, replayKit } from "cascade-runtime/fixtures";
 import { loadSample } from "cascade-runtime/samples";
 import { podReads } from "cascade-runtime/tools/node";
 import { popupSignIn } from "../src/browser/sign-in.js";
-import { answersToPublish, samplesToPublish } from "../src/node/published.js";
+import { besideToPublish, samplesToPublish } from "../src/node/published.js";
 import "./offline.js";
 
 const tool: Tool = {
@@ -84,8 +84,8 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
         (options) => toolRegistry().register(tool, options),
       ],
       [
-        "answersToPublish",
-        (options) => answersToPublish({} as never, new Map(), options),
+        "besideToPublish",
+        (options) => besideToPublish({} as never, new Map(), options),
       ],
     ];
 
@@ -114,10 +114,10 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
       );
     });
 
-    it("names `lookups` and the build that renamed it, for `look` of `samplesToPublish()` and `answersToPublish()`", async () => {
+    it("names `lookups` and the build that renamed it, for `look` of `samplesToPublish()` and `besideToPublish()`", async () => {
       for (const call of [
         (options: never) => samplesToPublish(options),
-        (options: never) => answersToPublish({} as never, new Map(), options),
+        (options: never) => besideToPublish({} as never, new Map(), options),
       ])
         assert.match(
           await refusedWith(() => call({ look: () => undefined } as never)),
