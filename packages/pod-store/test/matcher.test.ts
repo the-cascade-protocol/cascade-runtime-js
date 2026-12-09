@@ -26,7 +26,11 @@ async function rules(): Promise<MatcherRule[]> {
     .filter((row) => row.has(`${CASCADE}queryPath`))
     .map((row) => ({
       term: row.get(`${CASCADE}matcherRule`)?.[0] ?? "",
-      justification: row.get(`${CASCADE}justifiedAs`)?.[0] ?? "",
+      justification:
+        row.get(`${CASCADE}justifiedAs`)?.[0] ??
+        row.get(`${CASCADE}findingKind`)?.[0] ??
+        "",
+      finding: row.has(`${CASCADE}findingKind`),
       appliesTo: new Set(row.get(`${CASCADE}appliesToClass`)),
       query: `queries/${row.get(`${CASCADE}queryPath`)?.[0] ?? ""}`,
       hash: row.get(`${CASCADE}queryHash`)?.[0] ?? "",
@@ -151,6 +155,41 @@ test("notes match on one master identifier typed by its system, never an untyped
 
 test("notes match on one type and one text of 200 characters or more, white space aside (R20)", () =>
   check("matcher-same-note-type-and-text", "same-note-type-and-text.rq"));
+
+const VALUES =
+  "same-code-instant-to-the-second-different-values-others-by-code-and-instant.rq";
+
+test("lab results of one code and instant whose values differ in one unit give a finding, texts never compared (R16, M21)", () =>
+  check("matcher-same-result-by-value-and-unit", VALUES));
+
+test("lab results of one code and instant whose units differ give a finding of their own (R17, M21)", () =>
+  check(
+    "matcher-same-result-by-value-and-unit",
+    "same-code-instant-to-the-second-different-units-others-by-code-and-instant.rq",
+  ));
+
+test("a run files a finding for review of each pair once, naming the two records and their versions, and no judgment (R16, M21)", async () => {
+  const store = await fixtureStore("matcher-same-result-by-value-and-unit");
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule(VALUES)],
+  });
+  const written = await matcher.run(["urn:x:titreOther", "urn:x:titreA"]);
+  assert.deepEqual(
+    written.map(({ path, touched }) => [path.split("/")[0], touched]),
+    [
+      ["findings", ["urn:x:titreA", "urn:x:titreOther"]],
+      ["findings", ["urn:x:titreB", "urn:x:titreOther"]],
+    ],
+  );
+  assert.equal(
+    store.db
+      .prepare("SELECT count(*) AS n FROM judgment WHERE attributed_to = ?")
+      .get("cascade:CascadeMatcher")?.["n"],
+    0,
+  );
+  assert.deepEqual(await matcher.run(["urn:x:titreOther", "urn:x:titreA"]), []);
+});
 
 const SAME_CODE = `
 :a1 a cascade:AllergyOrIntolerance . :a1v prov:specializationOf :a1 ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .

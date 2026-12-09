@@ -1,5 +1,6 @@
 import {
   byCodePoint,
+  findingName,
   type Layout,
   type MatcherRule,
   matcherJudgmentAssertionName,
@@ -18,6 +19,9 @@ const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 const MATCHER = `${CASCADE}CascadeMatcher`;
+const OA = "http://www.w3.org/ns/oa#";
+/** The name a finding's triples are hashed under before it has its own (cascade:FindingNamingRule). */
+const THIS_FINDING = "urn:cascade:this-finding";
 
 /** One value a version states, as the store keeps it. */
 interface Said {
@@ -219,6 +223,60 @@ function sameValue(a: Value | undefined, b: Value | undefined): boolean {
   );
 }
 
+/** The stem of a code's IRI, its code system. */
+const stem = (code: string): string =>
+  code.slice(0, Math.max(code.lastIndexOf("/"), code.lastIndexOf("#")) + 1);
+
+/** Two values of one kind other than text and coded, a number in one place of both, in units that differ (R17). */
+function unitsDiffer(a: Value | undefined, b: Value | undefined): boolean {
+  if (a === undefined || b === undefined || a.kind !== b.kind) return false;
+  if (a.kind === "cascade:CodedResultValue") return false;
+  return (["first", "second"] as const).some((at) => {
+    const [mine, theirs] = [a[at], b[at]];
+    return (
+      mine !== undefined && theirs !== undefined && mine.unit !== theirs.unit
+    );
+  });
+}
+
+/**
+ * Two values that differ (R16): of two kinds, text included; of one kind other than text in one unit, a number, a
+ * comparator, a part or a bound apart; or coded, sharing no code, two of their codes of one code system.
+ */
+function valuesDiffer(
+  said: (subject: string) => Map<string, Said[]>,
+  version: string,
+  otherVersion: string,
+): boolean {
+  const kinds = [version, otherVersion].map(
+    (each) => one(said(each), "cascade:resultValueKind")?.object,
+  );
+  if (kinds[0] === undefined || kinds[1] === undefined) return false;
+  if (kinds[0] !== kinds[1]) return true;
+  if (kinds[0] === "cascade:TextResultValue") return false;
+  const [a, b] = [valueOf(said, version), valueOf(said, otherVersion)];
+  if (a === undefined || b === undefined) return false;
+  if (a.kind === "cascade:CodedResultValue")
+    return (
+      !a.codes.some((code) => b.codes.includes(code)) &&
+      a.codes.some((code) =>
+        b.codes.some((other) => stem(other) === stem(code)),
+      )
+    );
+  if (unitsDiffer(a, b)) return false;
+  return !(samePlace(a.first, b.first) && samePlace(a.second, b.second));
+}
+
+/** Two results of one code at one instant, as R6, R16 and R17 compare them. */
+function oneInstant(
+  said: (subject: string) => Map<string, Said[]>,
+  version: string,
+  otherVersion: string,
+): boolean {
+  const [a, b] = [resultTime(said(version)), resultTime(said(otherVersion))];
+  return a?.instant !== undefined && a.instant === b?.instant;
+}
+
 /** A result's time: as an instant (a time to the second, compared as a moment when zoned), or as a day alone. */
 function resultTime(
   said: Map<string, Said[]>,
@@ -340,6 +398,20 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
         );
       },
     },
+  "matcher/same-code-instant-to-the-second-different-values-others-by-code-and-instant.rq":
+    {
+      properties: ["cascade:testCode"],
+      alike: ({ version, otherVersion }, said) =>
+        oneInstant(said, version, otherVersion) &&
+        valuesDiffer(said, version, otherVersion),
+    },
+  "matcher/same-code-instant-to-the-second-different-units-others-by-code-and-instant.rq":
+    {
+      properties: ["cascade:testCode"],
+      alike: ({ version, otherVersion }, said) =>
+        oneInstant(said, version, otherVersion) &&
+        unitsDiffer(valueOf(said, version), valueOf(said, otherVersion)),
+    },
   "matcher/same-code-day-or-padded-time-value-and-unit-others-by-code-and-day.rq":
     {
       properties: ["cascade:testCode"],
@@ -448,8 +520,11 @@ export class PodMatcher {
     for (const { record } of taken)
       for (const rule of this.ruleList.rules) {
         const others = matched.get(record)?.get(rule.term);
-        if (others !== undefined)
-          written.push(...(await this.#file(record, rule, others)));
+        if (others === undefined) continue;
+        if (rule.finding === true)
+          for (const other of others)
+            written.push(...(await this.#finding(record, other, rule)));
+        else written.push(...(await this.#file(record, rule, others)));
       }
     return written;
   }
@@ -560,6 +635,45 @@ export class PodMatcher {
       ...starts.flatMap(([property, start]) => [property, start.length, start]),
     ];
     return this.store.db.prepare(sql).all(...parameters) as unknown as Pair[];
+  }
+
+  /**
+   * A finding for review of a rule that files findings (R16, R17): its kind, the two records and their current
+   * versions, named by its triples, unless the pod holds it (M21).
+   */
+  async #finding(
+    record: string,
+    other: string,
+    rule: MatcherRule,
+  ): Promise<Written[]> {
+    const current = this.store.db.prepare(
+      "SELECT version FROM current WHERE record = ?",
+    );
+    const iri = (value: string) => ({ termType: "NamedNode", value }) as const;
+    const content = (subject: string): Triple[] => [
+      [iri(subject), iri(`${RDF}type`), iri(`${CASCADE}FindingForReview`)],
+      [iri(subject), iri(`${OA}hasBody`), iri(rule.justification)],
+      [iri(subject), iri(`${OA}motivatedBy`), iri(`${OA}classifying`)],
+      ...[record, other].flatMap((member): Triple[] => [
+        [iri(subject), iri(`${OA}hasTarget`), iri(long(member))],
+        [
+          iri(subject),
+          iri(`${PROV}wasDerivedFrom`),
+          iri(long(String(current.get(member)?.["version"]))),
+        ],
+      ]),
+    ];
+    const name = await findingName(content(THIS_FINDING));
+    const path = this.layout.place(`${CASCADE}FindingForReview`).path(name);
+    if (this.#held.get(path) !== undefined) return [];
+    return [
+      this.#write(
+        name,
+        path,
+        content(name),
+        [long(record), long(other)].sort(byCodePoint),
+      ),
+    ];
   }
 
   /** One matcher judgment of a rule for a record and what it matched, and its assertion, each unless the pod holds it. */
