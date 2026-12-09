@@ -30,7 +30,20 @@ CREATE TABLE IF NOT EXISTS reference_row (
   datatype  TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (origin, subject, predicate, object, datatype)
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS reference_row_value ON reference_row (origin, predicate, object);`;
+CREATE INDEX IF NOT EXISTS reference_row_value ON reference_row (origin, predicate, object);
+-- The version of each series the pod names (M10): of the versions the pod's own files describe, the one no version
+-- they describe revises. A tables folder's index, kept under tables/references.ttl, names none.
+CREATE VIEW IF NOT EXISTS pod_described_version AS
+SELECT version.iri AS version, version.record AS series FROM version
+WHERE version.record IS NOT NULL
+  AND (EXISTS (SELECT 1 FROM file WHERE file.id = version.file AND file.path NOT LIKE 'tables/references.ttl%')
+       OR EXISTS (SELECT 1 FROM restated JOIN file ON file.id = restated.file
+                  WHERE restated.subject = version.iri AND restated.tbl = 'version'
+                    AND file.path NOT LIKE 'tables/references.ttl%'));
+CREATE VIEW IF NOT EXISTS pod_named_version AS
+SELECT described.series, described.version FROM pod_described_version described
+WHERE NOT EXISTS (SELECT 1 FROM other later JOIN pod_described_version newer ON newer.version = later.subject
+                  WHERE later.predicate = 'prov:wasRevisionOf' AND later.object = described.version);`;
 
 /** Keeps the rows of one version of a table, the graph named `origin`, in place of any it held. */
 export function loadTableRows(
@@ -159,11 +172,12 @@ export class TableRows {
       `SELECT DISTINCT version.iri FROM version
        JOIN other kind ON kind.subject = version.record AND kind.predicate = 'cascade:tableKind' AND kind.object = ?`,
     );
-    // M10: the version the pod names current, else its series' default, else (an app's) the end of its line.
+    // M10: the version the pod names current (`pod_named_version`), else its series' default, else (an app's) the end
+    // of its line.
     this.#current = db.prepare(
       `SELECT
-         (SELECT group_concat(named.object, ' ') FROM other named
-          WHERE named.subject = version.record AND named.predicate = 'pav:hasCurrentVersion') AS named,
+         (SELECT group_concat(named.version, ' ') FROM pod_named_version named
+          WHERE named.series = version.record) AS named,
          (SELECT shipped.object FROM other shipped
           WHERE shipped.subject = version.record AND shipped.predicate = 'cascade:defaultTableVersion' LIMIT 1) AS shipped,
          EXISTS (SELECT 1 FROM other later WHERE later.predicate = 'prov:wasRevisionOf' AND later.object = version.iri)

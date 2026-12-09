@@ -142,22 +142,6 @@ async function unstated(
 
 export type Outcome = "passed" | "failed" | "inapplicable" | "untested";
 
-/**
- * The examples whose answer the store does not give yet (#1124), by name, each with why: each is untested. A matcher
- * Same whose table version a newer one revised lapses (M7) only when its recheck reads the revised version's rows, and
- * the store's recheck reads only the current version's.
- */
-export const STORE_GAPS: ReadonlyMap<string, string> = new Map([
-  [
-    "a recheck writes nothing when fewer than two members still match under the current table, and the Same lapses",
-    "the store's recheck does not yet find a Same lapsed whose table version a newer one revised (#1124)",
-  ],
-  [
-    "a Same of three whose current version joins only two of them is filed again for those two, and lapses",
-    "the store's recheck does not yet find a Same lapsed whose table version a newer one revised (#1124)",
-  ],
-]);
-
 export interface Assertion {
   /** The test's IRI. */
   readonly test: string;
@@ -683,14 +667,6 @@ class Run {
 
   async outcome(planned: Planned): Promise<Assertion> {
     const { example, compiled, path } = planned;
-    const gap = STORE_GAPS.get(example.name);
-    if (gap !== undefined)
-      return {
-        test: example.iri,
-        name: example.name,
-        outcome: "untested",
-        why: gap,
-      };
     const at = compiled.at ?? {
       index: compiled.steps.length - 1,
       lens: "everyday",
