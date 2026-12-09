@@ -1,4 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { dispenseStatus, medicationStatus } from "./medication-status.js";
 import { long } from "./terms.js";
 
 /**
@@ -13,7 +14,16 @@ export interface KindContent {
   readonly verification?: string;
   readonly criticality?: string;
   readonly date?: string;
+  /** The status as the API gives it, from the status as written: a medication's by L1, a dispense's by L2. */
+  readonly classify?: (stated: string | null) => string;
 }
+
+/** A kind that says what happened, when, and its workflow status. */
+const happened = (name: string, date: string): KindContent => ({
+  name,
+  status: "cascade:workflowStatus",
+  date,
+});
 
 export const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   [
@@ -35,10 +45,55 @@ export const CONTENT: ReadonlyMap<string, KindContent> = new Map([
       date: "cascade:onsetDate",
     },
   ],
-  ["cascade:PrescribedOrReportedMedication", { name: "cascade:drugName" }],
+  [
+    "cascade:PrescribedOrReportedMedication",
+    {
+      ...happened("cascade:drugName", "cascade:medicationUseStartDate"),
+      classify: medicationStatus,
+    },
+  ],
+  [
+    "cascade:MedicationDispense",
+    {
+      ...happened("cascade:drugName", "cascade:dispenseHandedOverTime"),
+      classify: dispenseStatus,
+    },
+  ],
   [
     "cascade:LaboratoryTestResult",
-    { name: "cascade:testName", date: "cascade:resultClinicallyRelevantTime" },
+    happened("cascade:testName", "cascade:resultClinicallyRelevantTime"),
+  ],
+  [
+    "cascade:Observation",
+    happened("cascade:testName", "cascade:resultClinicallyRelevantTime"),
+  ],
+  [
+    "cascade:Vaccination",
+    happened("cascade:vaccineName", "cascade:vaccinationOccurrenceTime"),
+  ],
+  [
+    "cascade:MedicalProcedure",
+    happened("cascade:procedureName", "cascade:procedureDate"),
+  ],
+  [
+    "cascade:DiagnosticReport",
+    happened("cascade:reportName", "cascade:reportEffectiveTime"),
+  ],
+  [
+    "cascade:ClinicalNoteOrDocument",
+    {
+      name: "cascade:noteOrDocumentTitle",
+      status: "cascade:noteOrDocumentContentStatus",
+      date: "cascade:noteOrDocumentDate",
+    },
+  ],
+  ["cascade:GeneticVariantFinding", { name: "cascade:geneSymbol" }],
+  [
+    "cascade:VariantInterpretation",
+    {
+      name: "cascade:acmgClassification",
+      date: "cascade:variantInterpretationDate",
+    },
   ],
 ]);
 
@@ -69,7 +124,10 @@ export function valuesReader(
       property === undefined ? null : (said.get(property) ?? null);
     return {
       name: of(content.name),
-      status: of(content.status),
+      status:
+        content.classify === undefined
+          ? of(content.status)
+          : content.classify(of(content.status)),
       verification: of(content.verification),
       criticality: of(content.criticality),
       date: of(content.date),
