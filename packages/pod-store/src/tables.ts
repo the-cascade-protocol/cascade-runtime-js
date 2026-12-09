@@ -286,6 +286,31 @@ export class TableRows {
     return at;
   }
 
+  /**
+   * The name each code has in the current version of a names table (`cascade:CodeNames`, M10): its `skos:prefLabel`,
+   * with the version that gives it. A code no current names table names is left out; of two that do, the first kept.
+   */
+  codeNames(
+    codes: readonly string[],
+  ): {
+    readonly code: string;
+    readonly label: string;
+    readonly origin: string;
+  }[] {
+    const origins = this.origins("cascade:CodeNames").filter((origin) =>
+      this.current(origin),
+    );
+    const named: { code: string; label: string; origin: string }[] = [];
+    for (const code of new Set(codes))
+      for (const origin of origins) {
+        const [label] = this.objects(origin, short(code), "skos:prefLabel");
+        if (label === undefined) continue;
+        named.push({ code, label, origin: long(origin) });
+        break;
+      }
+    return named;
+  }
+
   subjects(origin: string, predicate: string, object: string): string[] {
     return this.#subjects
       .all(origin, predicate, object)

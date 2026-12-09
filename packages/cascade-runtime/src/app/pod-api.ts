@@ -790,6 +790,7 @@ export function podApi(
       variantClassification: (variant) => tables.variantClassification(variant),
       agreement: () => pod.agreement(),
       ...storeRows(pod),
+      names: (codes) => pod.store?.codeNames?.(codes) ?? [],
     };
   }
 
