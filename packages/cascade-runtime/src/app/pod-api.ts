@@ -143,6 +143,11 @@ const object: Check = [
   (value) =>
     value !== null && typeof value === "object" && !Array.isArray(value),
 ];
+const strings: Check = [
+  "a list of strings",
+  (value) =>
+    Array.isArray(value) && value.every((each) => typeof each === "string"),
+];
 const waitFor: Check = [
   'true or "change"',
   (value) => value === true || value === "change",
@@ -197,6 +202,8 @@ export const INPUTS: Readonly<
   imports: { pod: string, limit: positiveInteger, cursor: string },
   import: { pod: string, import: string },
   subject: { pod: string },
+  codes: { pod: string, codes: strings },
+  agreement: { pod: string },
 };
 
 /** The operations a client may call, which is every member of `podApi(host)` but `close`. */
@@ -580,6 +587,40 @@ export function podApi(
     },
     async subject({ pod }: Input<"subject">) {
       return { subject: (await storeOf(pod)).subject() ?? null };
+    },
+    /**
+     * What the pod's tables say of each code: its name in the current names tables, and whether a current retired codes
+     * table retires it, with its replacements; each with the version that says it.
+     */
+    async codes({ pod, codes = [] }: Input<"codes">) {
+      const store = await storeOf(pod);
+      const asked = codes as readonly string[];
+      const names = new Map(
+        (store.codeNames?.(asked) ?? []).map((each) => [each.code, each]),
+      );
+      const retired = new Map(
+        (store.retiredCodes?.(asked) ?? []).map((each) => [each.code, each]),
+      );
+      return {
+        codes: [...new Set(asked)].map((code) => {
+          const name = names.get(code);
+          const gone = retired.get(code);
+          return {
+            code,
+            ...(name !== undefined && {
+              name: name.label,
+              nameFrom: name.origin,
+            }),
+            ...(gone !== undefined && {
+              retired: { replacedBy: gone.replacedBy, from: gone.origin },
+            }),
+          };
+        }),
+      };
+    },
+    /** How each report that states an ACMG classification stands to the ClinVar row its variant finds (`Pod.agreement`). */
+    async agreement({ pod }: Input<"agreement">) {
+      return { rows: await (await podNamed(await known(pod))).agreement() };
     },
   };
 

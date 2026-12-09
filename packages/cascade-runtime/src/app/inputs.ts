@@ -75,6 +75,11 @@ export const INPUT_SCHEMAS = {
   imports: input({ pod: string, limit: positiveInteger, cursor: string }),
   import: input({ pod: string, import: string }),
   subject: input({ pod: string }),
+  codes: input({
+    pod: string,
+    codes: z.array(string, { error: "a list of strings" }),
+  }),
+  agreement: input({ pod: string }),
 };
 
 export type Operation = keyof typeof INPUT_SCHEMAS;

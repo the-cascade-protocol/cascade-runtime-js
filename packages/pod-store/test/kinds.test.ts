@@ -39,6 +39,18 @@ describe("each kind imported into the store, listed by the entry calls", () => {
     ]);
   });
 
+  it("gives its potassium the LOINC code the document states, as a table finds it", () => {
+    const [potassium] = priya.index.calls.entries({
+      kind: "lab-result",
+    }).entries;
+    assert.deepEqual(potassium?.codes, ["http://loinc.org/rdf/2823-3"]);
+  });
+
+  it("gives its problem the SNOMED CT code the document states", () => {
+    const [problem] = priya.index.calls.entries({ kind: "condition" }).entries;
+    assert.deepEqual(problem?.codes, ["http://snomed.info/id/59621000"]);
+  });
+
   it("gives every kind the word KINDS gives it", () => {
     assert.ok(priya.index.calls.kinds().includes("lab-result"));
     assert.ok(priya.index.calls.kinds().includes("note"));

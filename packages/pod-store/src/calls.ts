@@ -29,6 +29,11 @@ export interface EntryListed {
   readonly date: string | null;
   /** How many records, one per source's copy, the entry joins. */
   readonly sources: number;
+  /**
+   * The codes its members' current versions state by their kind's code property (`CODES`), the lead's first, each once.
+   * A variant's ClinVar VariationID and HGVS expression are given as the IRIs a table finds them by.
+   */
+  readonly codes: readonly string[];
 }
 
 export interface EntriesPage {
@@ -71,6 +76,31 @@ export interface EntryShown extends EntryListed {
   readonly fields: readonly EntryFact[];
 }
 
+/** The property each kind states its codes by. */
+const CODES: Readonly<Record<string, readonly string[]>> = {
+  "cascade:AllergyOrIntolerance": ["cascade:allergenCode"],
+  "cascade:ProblemOrDiagnosis": ["cascade:conditionCode"],
+  "cascade:PrescribedOrReportedMedication": ["cascade:rxNormCode"],
+  "cascade:MedicationDispense": ["cascade:rxNormCode"],
+  "cascade:LaboratoryTestResult": ["cascade:testCode"],
+  "cascade:Observation": ["cascade:testCode"],
+  "cascade:Vaccination": ["cascade:vaccineCode"],
+  "cascade:MedicalProcedure": ["cascade:procedureCode"],
+  "cascade:DiagnosticReport": ["cascade:reportCode"],
+  "cascade:ClinicalNoteOrDocument": ["cascade:noteOrDocumentTypeCode"],
+  "cascade:GeneticVariantFinding": [
+    "cascade:clinvarVariationId",
+    "cascade:hgvsCodingDnaExpression",
+  ],
+};
+
+/** The IRI a table finds a variant's literal code by (R13). */
+const LITERAL_CODES: Readonly<Record<string, string>> = {
+  "cascade:clinvarVariationId": "https://identifiers.org/clinvar:",
+  "cascade:hgvsCodingDnaExpression":
+    "https://ns.cascadeprotocol.org/codes/hgvs/",
+};
+
 const LIMIT = 50;
 const MOST = 500;
 
@@ -101,7 +131,18 @@ export class EntryCalls {
       "SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object",
     );
     this.#ids = db.prepare("SELECT iri FROM entry ORDER BY iri");
+    this.#codes = db.prepare(
+      `SELECT other.predicate, other.object
+       FROM entry
+       JOIN entry_member member ON member.entry = entry.iri
+       JOIN current ON current.record = member.record
+       JOIN other ON other.subject = current.version
+       WHERE entry.iri = ?
+       ORDER BY member.record = entry.lead DESC, member.record, other.predicate, other.object`,
+    );
   }
+
+  readonly #codes;
 
   readonly #statements;
   readonly #ids;
@@ -265,6 +306,30 @@ export class EntryCalls {
     };
   }
 
+  #codesOf(entry: string, kind: string): string[] {
+    const properties = CODES[kind] ?? [];
+    if (properties.length === 0) return [];
+    const said = this.#codes
+      .all(entry)
+      .filter((row) => properties.includes(String(row["predicate"])))
+      .sort(
+        (a, b) =>
+          properties.indexOf(String(a["predicate"])) -
+          properties.indexOf(String(b["predicate"])),
+      );
+    return [
+      ...new Set(
+        said.map((row) => {
+          const literal = LITERAL_CODES[String(row["predicate"])];
+          const object = String(row["object"]);
+          return literal === undefined
+            ? long(object)
+            : `${literal}${encodeURIComponent(object)}`;
+        }),
+      ),
+    ];
+  }
+
   #listed(row: Record<string, unknown>): EntryListed {
     const text = (value: unknown): string | null =>
       value === null || value === undefined ? null : String(value);
@@ -276,6 +341,7 @@ export class EntryCalls {
       criticality: text(row["criticality"]),
       date: text(row["date"]),
       sources: Number(row["sources"]),
+      codes: this.#codesOf(String(row["iri"]), String(row["kind"])),
     };
   }
 }

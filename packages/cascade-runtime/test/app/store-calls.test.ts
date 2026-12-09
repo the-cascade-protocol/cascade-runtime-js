@@ -114,6 +114,16 @@ describe("the app's API over a pod that keeps a store", () => {
     assert.equal(items.length, 2);
   });
 
+  it("gives each code asked once, with no name and no retirement for a code no table holds", async () => {
+    assert.deepEqual(
+      await api.codes({
+        pod: "priya",
+        codes: ["urn:code:none", "urn:code:none"],
+      }),
+      { codes: [{ code: "urn:code:none" }] },
+    );
+  });
+
   it("refuses an entry the pod does not hold", async () => {
     await assert.rejects(
       api.entry({ pod: "priya", entry: "urn:uuid:not-there" }),
