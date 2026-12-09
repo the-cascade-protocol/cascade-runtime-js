@@ -94,22 +94,28 @@ export function openWasmDatabase(
     // Nested work runs in a savepoint, as better-sqlite3's transactions nest on Node.
     transaction<T>(work: () => T): T {
       const savepoint = `nested_${depth}`;
-      db.exec(depth === 0 ? "BEGIN" : `SAVEPOINT ${savepoint}`);
+      const outer = depth === 0;
+      db.exec(outer ? "BEGIN" : `SAVEPOINT ${savepoint}`);
       depth += 1;
+      let done: T;
       try {
-        const done = work();
-        depth -= 1;
-        db.exec(depth === 0 ? "COMMIT" : `RELEASE ${savepoint}`);
-        return done;
+        done = work();
       } catch (error) {
         depth -= 1;
         db.exec(
-          depth === 0
-            ? "ROLLBACK"
-            : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`,
+          outer ? "ROLLBACK" : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`,
         );
         throw error;
       }
+      depth -= 1;
+      try {
+        db.exec(outer ? "COMMIT" : `RELEASE ${savepoint}`);
+      } catch (error) {
+        // A commit that fails leaves the transaction open: take it back, so the next one starts clean.
+        if (outer) db.exec("ROLLBACK");
+        throw error;
+      }
+      return done;
     },
     close() {
       for (const statements of idle.values())

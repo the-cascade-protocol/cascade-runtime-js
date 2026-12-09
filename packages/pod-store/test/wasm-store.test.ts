@@ -12,7 +12,7 @@ import { priyasPod } from "./priyas-pod.js";
 // store on the native binding answers, and kept as its database file it opens again as it was kept.
 
 const ADDRESS = "https://pod.example/";
-const SQL = { layout: layoutSql(), derived: derivedSql() };
+const SQL = { layout: layoutSql(), derived: derivedSql(), build: "test" };
 
 /** Images kept in a map, as a browser keeps them in IndexedDB. */
 function inMemory(): StoreImages & { readonly held: Map<string, Uint8Array> } {
@@ -143,5 +143,25 @@ test("work nested in a transaction is kept with it, or undone with it when it th
   ]);
   assert.equal(insert.run(4).changes, 1);
   assert.deepEqual(db.prepare("SELECT n FROM t ORDER BY n").columns(), ["n"]);
+  db.close();
+});
+
+test("a transaction whose commit fails is taken back, and the next one, nested work and all, runs as the first did", async () => {
+  const db = openWasmDatabase(await sqlite());
+  db.exec("PRAGMA foreign_keys = ON");
+  db.exec("CREATE TABLE parent (id INTEGER PRIMARY KEY)");
+  db.exec(
+    "CREATE TABLE child (parent INTEGER REFERENCES parent DEFERRABLE INITIALLY DEFERRED)",
+  );
+  assert.throws(() =>
+    db.transaction(() => db.prepare("INSERT INTO child VALUES (7)").run()),
+  );
+  db.transaction(() => {
+    db.prepare("INSERT INTO parent VALUES (1)").run();
+    db.transaction(() => db.prepare("INSERT INTO child VALUES (1)").run());
+  });
+  assert.deepEqual(db.prepare("SELECT parent FROM child").all(), [
+    { parent: 1 },
+  ]);
   db.close();
 });

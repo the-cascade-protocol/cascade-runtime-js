@@ -192,14 +192,17 @@ export class Medications {
   }
 
   workOutAll(): void {
-    this.db.exec("DELETE FROM medication");
-    this.workOut(
-      this.db
-        .prepare(
-          "SELECT iri FROM record WHERE kind = 'cascade:PrescribedOrReportedMedication'",
-        )
-        .all()
-        .map((row) => String(row["iri"])),
-    );
+    // The delete and the refill in one transaction: a refill that throws leaves the rows as they were.
+    this.db.transaction(() => {
+      this.db.exec("DELETE FROM medication");
+      this.workOut(
+        this.db
+          .prepare(
+            "SELECT iri FROM record WHERE kind = 'cascade:PrescribedOrReportedMedication'",
+          )
+          .all()
+          .map((row) => String(row["iri"])),
+      );
+    });
   }
 }

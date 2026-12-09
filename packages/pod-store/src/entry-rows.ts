@@ -288,13 +288,16 @@ export class EntryRows {
 
   /** Works out every entry's row again. */
   workOutAll(): void {
-    this.db.exec("DELETE FROM entry");
-    this.workOut(
-      this.db
-        .prepare("SELECT DISTINCT entry FROM entry_member")
-        .all()
-        .map((row) => String(row["entry"])),
-    );
+    // The delete and the refill in one transaction: a refill that throws leaves the rows as they were.
+    this.db.transaction(() => {
+      this.db.exec("DELETE FROM entry");
+      this.workOut(
+        this.db
+          .prepare("SELECT DISTINCT entry FROM entry_member")
+          .all()
+          .map((row) => String(row["entry"])),
+      );
+    });
   }
 
   /** The entry's row, or undefined when no member of it has a current version. */

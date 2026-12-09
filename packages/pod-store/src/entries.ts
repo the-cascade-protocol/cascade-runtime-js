@@ -187,13 +187,16 @@ export class Entries {
 
   /** Works out every entry again. */
   workOutAll(): void {
-    this.db.exec(`DELETE FROM ${this.lens.members}`);
-    this.workOut(
-      this.db
-        .prepare("SELECT iri FROM record")
-        .all()
-        .map((row) => String(row["iri"])),
-    );
+    // The delete and the refill in one transaction: a refill that throws leaves the rows as they were.
+    this.db.transaction(() => {
+      this.db.exec(`DELETE FROM ${this.lens.members}`);
+      this.workOut(
+        this.db
+          .prepare("SELECT iri FROM record")
+          .all()
+          .map((row) => String(row["iri"])),
+      );
+    });
   }
 
   /** Puts the records named, and only those, in the table each step reads. */
