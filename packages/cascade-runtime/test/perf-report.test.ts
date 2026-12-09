@@ -18,21 +18,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { unpack } from "@cascade-runtime/runtime/node";
 import { type Plan } from "./perf-plan.js";
 import { explain, readGlossary } from "./perf-glossary.js";
-import { resolved } from "../src/node/resolved.js";
 import { loadPlainly } from "./perf-floor.js";
 import { rowsOfHeld } from "./perf-held.js";
 import { rowsOfJobs } from "./perf-jobs-held.js";
-import { profileOf, syntheticPull } from "./import-bench.js";
 import {
   changedBundle,
   CHANGED_ENTRIES,
   clockRow,
   commits,
   folderFingerprint,
-  openedAt,
   countRow,
   envOf,
   fileOpsAt,
@@ -46,13 +42,10 @@ import {
   RUNTIME_ROOT,
   SCENARIOS,
   windowsScanner,
-  storedIn,
   STORED_KINDS,
   type Scanner,
   type ScannerSettings,
   type Row,
-  type Stored,
-  type StoredKind,
 } from "./perf-report.js";
 
 const stacked = (await import(
@@ -721,105 +714,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
       for (const used of [hiddenList, empty, listing]) noChange(used.scripts);
       await rm(base, { recursive: true });
     });
-  });
-
-  describe("given the files of a pod, counted by what the pod's layout says they are", () => {
-    it(
-      "counts a real pod's files, statements and bytes as the folder holds them, whichever kinds they are in",
-      { skip: "legacy: replaced by #1124" },
-      async () => {
-        const claimProfiles = await profileOf("first");
-        const folder = await mkdtemp(join(tmpdir(), "stored-plain-"));
-        scratch.push(folder);
-        const pod = await openedAt(join(folder, "pod"), false);
-        await pod.import(syntheticPull(20), { claimProfiles });
-        await pod.close();
-        const stored = await storedIn(join(folder, "pod"), false);
-        // The oracle: the pod's files unpacked loose and the folder walked, with no notion of kinds.
-        const found: { path: string; bytes: Buffer }[] = [];
-        const walk = async (
-          at: string,
-          root: string,
-          into: { path: string; bytes: Buffer }[],
-        ): Promise<void> => {
-          for (const entry of await readdir(at, { withFileTypes: true }))
-            if (entry.isDirectory())
-              await walk(join(at, entry.name), root, into);
-            else
-              into.push({
-                path: join(at, entry.name)
-                  .slice(root.length + 1)
-                  .replaceAll("\\", "/"),
-                bytes: await readFile(join(at, entry.name)),
-              });
-        };
-        const loose = join(folder, "loose");
-        await unpack(join(folder, "pod"), loose, (await resolved()).layout);
-        await walk(loose, loose, found);
-        const sum = (pick: (each: Stored["kinds"][StoredKind]) => number) =>
-          STORED_KINDS.reduce(
-            (total, kind) => total + pick(stored.kinds[kind]),
-            0,
-          );
-        assert.equal(
-          sum((each) => each.files),
-          found.length,
-        );
-        assert.equal(
-          sum((each) => each.bytes),
-          found.reduce((total, { bytes }) => total + bytes.length, 0),
-        );
-        assert.equal(
-          sum((each) => each.statements),
-          found
-            .filter(({ path }) => !path.startsWith("attachments/"))
-            .reduce(
-              (total, { bytes }) =>
-                total +
-                bytes.toString("utf8").split("\n").filter(Boolean).length,
-              0,
-            ),
-        );
-        const onDisk: { path: string; bytes: Buffer }[] = [];
-        await walk(join(folder, "pod"), join(folder, "pod"), onDisk);
-        assert.deepEqual(stored.onDisk.files, onDisk.length);
-        assert.ok(
-          onDisk.length < found.length / 2,
-          `the folder holds ${onDisk.length} files for the pod's ${found.length}`,
-        );
-        assert.equal(
-          stored.kinds.other.files,
-          0,
-          "every file of a plain pod is placed",
-        );
-        for (const kind of [
-          "records",
-          "versions",
-          "revisions",
-          "acts",
-          "views",
-          "creation-settings",
-        ] as const)
-          assert.ok(stored.kinds[kind].files > 0, kind);
-        assert.equal(stored.kinds["stored-documents"].files, 1);
-        assert.equal(stored.kinds["stored-documents"].statements, 0);
-        assert.equal(
-          stored.versionLinks,
-          stored.kinds.versions.files,
-          "a version file states one link to its record",
-        );
-        assert.ok(stored.podRecords >= stored.kinds.records.files);
-        assert.ok(
-          stored.podRecords <=
-            stored.kinds.records.files + stored.kinds.servers.files,
-          "a pod record is a record's file, a server's included",
-        );
-        assert.equal(
-          Object.values(stored.predicates).reduce((a, b) => a + b, 0),
-          sum((each) => each.statements),
-        );
-      },
-    );
   });
 
   describe("given the counts of a pod written as rows", () => {
