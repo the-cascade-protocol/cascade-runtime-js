@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { pullFiles } from "@cascade-runtime/fhir-pull";
 import {
@@ -14,7 +16,13 @@ import {
   thisRuntime,
 } from "@cascade-runtime/runtime/node";
 import { CurrentRevisions } from "../src/index.js";
-import { Entries, EntryRows, newPodStore, PodIndex } from "../src/node.js";
+import {
+  Entries,
+  EntryRows,
+  keptStore,
+  newPodStore,
+  PodIndex,
+} from "../src/node.js";
 import { vocabulary } from "./fixtures.js";
 
 /**
@@ -175,6 +183,30 @@ timed("one record after a write: current revision, entries, entry rows", () => {
 console.log(
   `heap used: ${(process.memoryUsage().heapUsed / 1e6).toFixed(0)} MB, resident: ${(process.memoryUsage().rss / 1e6).toFixed(0)} MB`,
 );
+
+// The pod opened keeping its store in a file between sessions: the first open makes it from the pod's files, the next
+// opens it as it was kept.
+const folder = mkdtempSync(join(tmpdir(), "time-kept-"));
+const beside = {
+  path: join(folder, "store.db"),
+  revision: () => Promise.resolve("kept"),
+};
+since = performance.now();
+const made = await keptStore(files, ADDRESS, beside);
+console.log(`open, the store made from the pod's files: ${ms(since)}`);
+since = performance.now();
+await made.close?.();
+console.log(`  close, the store kept: ${ms(since)}`);
+since = performance.now();
+const reopened = await keptStore(files, ADDRESS, beside);
+console.log(
+  `open again, the store as it was kept: ${ms(since)} (made again: ${String(reopened.made)})`,
+);
+timed("  GET /entries?kind=allergy", () =>
+  reopened.reads.entries({ kind: "allergy" }),
+);
+await reopened.close?.();
+rmSync(folder, { recursive: true, force: true });
 process.exit(0);
 
 /**

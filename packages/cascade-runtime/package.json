@@ -87,6 +87,7 @@
   ],
   "dependencies": {
     "@cascade-runtime/fhir-pull": "0.0.0",
+    "@cascade-runtime/pod-store": "0.0.0",
     "@cascade-runtime/runtime": "0.0.0",
     "ajv": "8.20.0",
     "oxigraph": "0.5.11",
@@ -105,7 +106,6 @@
     }
   },
   "devDependencies": {
-    "@cascade-runtime/pod-store": "0.0.0",
     "esbuild": "0.28.2",
     "vite": "8.3.3"
   }
