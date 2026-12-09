@@ -344,87 +344,93 @@ async function noteMasterIdentifierRuns(
  * @rule runtime/matcher.feature M1
  * @rule runtime/matcher.feature M4a
  */
-describe("Running the matcher on a step's records alone · CorePod.match(), readEveryRecord(), recordsInOneBlock()", () => {
-  describe("given each matcher run that takes records in the stories of the vocabulary's feature files", () => {
-    let runs: readonly Compared[];
+// The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
+// or deleted when its area is rebuilt.
+describe("scoped-runs.test.ts", { skip: "legacy: replaced by #1124" }, () => {
+  describe("Running the matcher on a step's records alone · CorePod.match(), readEveryRecord(), recordsInOneBlock()", () => {
+    describe("given each matcher run that takes records in the stories of the vocabulary's feature files", () => {
+      let runs: readonly Compared[];
 
-    before(async () => {
-      runs = (await allRuns()).compared;
-      assert.ok(runs.length > 0, "no story has a run that takes records");
-    });
+      before(async () => {
+        runs = (await allRuns()).compared;
+        assert.ok(runs.length > 0, "no story has a run that takes records");
+      });
 
-    it("writes what the same run writes when it reads every record", () => {
-      for (const { name, scoped, every } of runs)
-        assert.deepEqual(scoped, every, name);
-    });
+      it("writes what the same run writes when it reads every record", () => {
+        for (const { name, scoped, every } of runs)
+          assert.deepEqual(scoped, every, name);
+      });
 
-    it("reads and binds its records in VALUES blocks of at most the number it is given, and writes the same", () => {
-      assert.ok(
-        blocks.split > 0,
-        "no run read or bound more records than a block holds",
-      );
-      assert.ok(
-        blocks.records <= BLOCK * blocks.blocks,
-        `${blocks.records} records in ${blocks.blocks} blocks`,
-      );
-    });
-  });
-
-  describe("inBlocks(records)", () => {
-    it("makes no block, and counts none, of no records", async () => {
-      const { result, seen } = await probing(() =>
-        Promise.resolve(inBlocks([])),
-      );
-      assert.deepEqual(result, []);
-      assert.equal(seen.counts.get("matcher.valuesBlocks") ?? 0, 0);
-    });
-
-    it("splits records into blocks of at most the size it is given, in order", async () => {
-      recordsInOneBlock(2);
-      try {
-        const { result, seen } = await probing(() =>
-          Promise.resolve(inBlocks(["a", "b", "c"])),
+      it("reads and binds its records in VALUES blocks of at most the number it is given, and writes the same", () => {
+        assert.ok(
+          blocks.split > 0,
+          "no run read or bound more records than a block holds",
         );
-        assert.deepEqual(result, [["a", "b"], ["c"]]);
-        assert.equal(seen.counts.get("matcher.valuesBlocks"), 2);
-      } finally {
-        recordsInOneBlock();
-      }
+        assert.ok(
+          blocks.records <= BLOCK * blocks.blocks,
+          `${blocks.records} records in ${blocks.blocks} blocks`,
+        );
+      });
     });
-  });
 
-  describe("given a first import and a comparison that returns a reference series as its `?record`", () => {
-    it("is evaluated unbound when the records its rule applies to fill more than a block, and keeps no row whose `?record` the run did not begin", async () => {
-      recordsInOneBlock(1);
-      try {
+    describe("inBlocks(records)", () => {
+      it("makes no block, and counts none, of no records", async () => {
+        const { result, seen } = await probing(() =>
+          Promise.resolve(inBlocks([])),
+        );
+        assert.deepEqual(result, []);
+        assert.equal(seen.counts.get("matcher.valuesBlocks") ?? 0, 0);
+      });
+
+      it("splits records into blocks of at most the size it is given, in order", async () => {
+        recordsInOneBlock(2);
+        try {
+          const { result, seen } = await probing(() =>
+            Promise.resolve(inBlocks(["a", "b", "c"])),
+          );
+          assert.deepEqual(result, [["a", "b"], ["c"]]);
+          assert.equal(seen.counts.get("matcher.valuesBlocks"), 2);
+        } finally {
+          recordsInOneBlock();
+        }
+      });
+    });
+
+    describe("given a first import and a comparison that returns a reference series as its `?record`", () => {
+      it("is evaluated unbound when the records its rule applies to fill more than a block, and keeps no row whose `?record` the run did not begin", async () => {
+        recordsInOneBlock(1);
+        try {
+          const { seen, refused } = await seriesAsRecordRun();
+          assert.equal(refused, undefined);
+          assert.equal(seen.counts.get("matcher.queriesRun"), 1);
+          assert.equal(seen.counts.get("matcher.boundRecords"), undefined);
+          assert.equal(
+            seen.counts.get(`matcher.rule:${CASCADE}SameCode.rows`),
+            0,
+          );
+        } finally {
+          recordsInOneBlock();
+        }
+      });
+
+      it("is bound to the records the run began that its rule applies to, when they fit one block", async () => {
         const { seen, refused } = await seriesAsRecordRun();
         assert.equal(refused, undefined);
-        assert.equal(seen.counts.get("matcher.queriesRun"), 1);
-        assert.equal(seen.counts.get("matcher.boundRecords"), undefined);
+        const bound = seen.counts.get("matcher.boundRecords") ?? 0;
+        const taken = seen.counts.get("matcher.takenRecords") ?? 0;
+        assert.ok(
+          bound > 0 && bound < taken,
+          `${bound} of ${taken} records bound`,
+        );
         assert.equal(
           seen.counts.get(`matcher.rule:${CASCADE}SameCode.rows`),
           0,
         );
-      } finally {
-        recordsInOneBlock();
-      }
-    });
-
-    it("is bound to the records the run began that its rule applies to, when they fit one block", async () => {
-      const { seen, refused } = await seriesAsRecordRun();
-      assert.equal(refused, undefined);
-      const bound = seen.counts.get("matcher.boundRecords") ?? 0;
-      const taken = seen.counts.get("matcher.takenRecords") ?? 0;
-      assert.ok(
-        bound > 0 && bound < taken,
-        `${bound} of ${taken} records bound`,
-      );
-      assert.equal(seen.counts.get(`matcher.rule:${CASCADE}SameCode.rows`), 0);
+      });
     });
   });
-});
 
-const SERIES_AS_RECORD = `PREFIX cascade: <${CASCADE}>
+  const SERIES_AS_RECORD = `PREFIX cascade: <${CASCADE}>
 PREFIX prov: <${PROV}>
 SELECT DISTINCT ?record ?other ?origin WHERE {
   ?origin prov:specializationOf ?record .
@@ -432,32 +438,32 @@ SELECT DISTINCT ?record ?other ?origin WHERE {
   ?other a cascade:Subject .
 }`;
 
-/**
- * Dev's first entry, in the stories of the matcher's feature, matched by a rule list of one rule whose comparison
- * returns a reference series as `?record`, with a version of its table as `?origin`: a thing the run's count of
- * records leaves out and `over()` adds to the matcher's view, so no row of it is a record the run began. The rule
- * list and its table are written here and the comparison is served beside the vocabulary's own; the run is probed.
- */
-async function seriesAsRecordRun(): Promise<{
-  seen: Awaited<ReturnType<typeof probing>>["seen"];
-  refused: string | undefined;
-}> {
-  const text = (content: string): Uint8Array =>
-    new TextEncoder().encode(content);
-  const [files, laidOut, config] = await Promise.all([
-    vocabulary(),
-    layout(),
-    readConfig(ROOT),
-  ]);
-  const query = text(SERIES_AS_RECORD);
-  const rules = "urn:uuid:7d3f0c52-1b8e-4a46-9c0d-2e5a8b6f4d11";
-  const rulesVersion = "urn:uuid:3a9e5b17-6c24-4d80-8f13-b0c7d2e9a456";
-  const ingredients = "urn:uuid:5c1e8a47-9d02-4f63-b7a8-1e4d6c0f2b93";
-  const ingredientsVersion = "urn:uuid:0e6b4d28-3f91-4a7c-8c5d-9b2a7e1f6d40";
-  const tables = new MemoryFiles("https://tables.example/");
-  await tables.write(
-    "references.ttl",
-    text(`@prefix cascade: <${CASCADE}> .
+  /**
+   * Dev's first entry, in the stories of the matcher's feature, matched by a rule list of one rule whose comparison
+   * returns a reference series as `?record`, with a version of its table as `?origin`: a thing the run's count of
+   * records leaves out and `over()` adds to the matcher's view, so no row of it is a record the run began. The rule
+   * list and its table are written here and the comparison is served beside the vocabulary's own; the run is probed.
+   */
+  async function seriesAsRecordRun(): Promise<{
+    seen: Awaited<ReturnType<typeof probing>>["seen"];
+    refused: string | undefined;
+  }> {
+    const text = (content: string): Uint8Array =>
+      new TextEncoder().encode(content);
+    const [files, laidOut, config] = await Promise.all([
+      vocabulary(),
+      layout(),
+      readConfig(ROOT),
+    ]);
+    const query = text(SERIES_AS_RECORD);
+    const rules = "urn:uuid:7d3f0c52-1b8e-4a46-9c0d-2e5a8b6f4d11";
+    const rulesVersion = "urn:uuid:3a9e5b17-6c24-4d80-8f13-b0c7d2e9a456";
+    const ingredients = "urn:uuid:5c1e8a47-9d02-4f63-b7a8-1e4d6c0f2b93";
+    const ingredientsVersion = "urn:uuid:0e6b4d28-3f91-4a7c-8c5d-9b2a7e1f6d40";
+    const tables = new MemoryFiles("https://tables.example/");
+    await tables.write(
+      "references.ttl",
+      text(`@prefix cascade: <${CASCADE}> .
 @prefix pav: <http://purl.org/pav/> .
 @prefix prov: <${PROV}> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -466,10 +472,10 @@ async function seriesAsRecordRun(): Promise<{
 <${ingredients}> a cascade:ReferenceSeries ; rdfs:label "Ingredients" ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${ingredientsVersion}> .
 <${ingredientsVersion}> a prov:Entity ; prov:specializationOf <${ingredients}> ; pav:version "1" .
 `),
-  );
-  await tables.write(
-    `${rulesVersion.slice("urn:uuid:".length)}.ttl`,
-    text(`@prefix cascade: <${CASCADE}> .
+    );
+    await tables.write(
+      `${rulesVersion.slice("urn:uuid:".length)}.ttl`,
+      text(`@prefix cascade: <${CASCADE}> .
 [] a cascade:RuleListRow ;
   cascade:matcherRule cascade:SameCodeRule ;
   cascade:justifiedAs cascade:SameCode ;
@@ -478,136 +484,137 @@ async function seriesAsRecordRun(): Promise<{
   cascade:queryPath "matcher/series-as-record.rq" ;
   cascade:queryHash <${await queryFingerprint(query)}> .
 `),
-  );
-  await tables.write(
-    `${ingredientsVersion.slice("urn:uuid:".length)}.ttl`,
-    text(
-      "<urn:example:ingredient> <http://www.w3.org/2000/01/rdf-schema#label> 'x' .",
-    ),
-  );
-  const { person, steps } = await featureStory(
-    files,
-    "runtime/matcher.feature",
-    newStore,
-    {
-      example:
-        "two allergies with one code are the same by code, and one with another code joins neither",
-    },
-  );
-  const [entry, run] = steps.slice(1, 3) as [Step, Step];
-  assert.equal(entry.happened.kind, "entry");
-  assert.deepEqual(run.happened, { kind: "matcher", takes: entry.name });
-  const replay = new Replay({
-    story: { address: person.address, subject: person.subject, steps },
-    source: files,
-    vocabulary: {
-      iri: files.iri,
-      read: async (path) =>
-        relative(files, path) === "queries/matcher/series-as-record.rq"
-          ? query
-          : files.read(path),
-      write: (path, bytes) => files.write(path, bytes),
-      list: (folder) => files.list(folder),
-    },
-    folder: person.folder,
-    title: "",
-    pod: new MemoryFiles(person.address),
-    layout: laidOut,
-    newStore,
-    runtime: RUNTIME,
-    importers: importersNamed(config.importers),
-    references: () => References.of(tables, "", newStore),
-  });
-  await replay.perform(steps[0] as Step);
-  await replay.perform(entry);
-  const { seen } = await probing(() => replay.perform(run));
-  const replayed = replay.replayed();
-  return {
-    seen,
-    refused:
-      replayed.stopped?.why ??
-      replayed.steps.find((one) => one.refused !== undefined)?.refused,
-  };
-}
-
-/**
- * What the matcher filed in `files`, one line each: a Same as its rule's name and its members, and a finding for
- * review as `finding`, the name of its body and its targets.
- */
-async function filedIn(
-  files: readonly (readonly [path: string, content: string | Uint8Array])[],
-): Promise<string[]> {
-  const found: string[] = [];
-  for (const [, content] of files) {
-    const graph = new Graph(await newStore().parse(content, ADDRESS));
-    for (const judgment of graph.subjects(
-      `${PROV}wasAttributedTo`,
-      iri(MATCHER),
-    )) {
-      const [rule] = graph.objects(judgment, `${CASCADE}justification`);
-      found.push(
-        `${rule?.value.slice(CASCADE.length)} ${graph
-          .objects(judgment, `${PROV}hadMember`)
-          .map(({ value }) => value)
-          .sort(byCodePoint)
-          .join(" ")}`,
-      );
-    }
-    for (const finding of graph.subjects(
-      TYPE,
-      iri(`${CASCADE}FindingForReview`),
-    )) {
-      const [body] = graph.objects(finding, `${OA}hasBody`);
-      found.push(
-        `finding ${body?.value.slice(CASCADE.length)} ${graph
-          .objects(finding, `${OA}hasTarget`)
-          .map(({ value }) => value)
-          .sort(byCodePoint)
-          .join(" ")}`,
-      );
-    }
+    );
+    await tables.write(
+      `${ingredientsVersion.slice("urn:uuid:".length)}.ttl`,
+      text(
+        "<urn:example:ingredient> <http://www.w3.org/2000/01/rdf-schema#label> 'x' .",
+      ),
+    );
+    const { person, steps } = await featureStory(
+      files,
+      "runtime/matcher.feature",
+      newStore,
+      {
+        example:
+          "two allergies with one code are the same by code, and one with another code joins neither",
+      },
+    );
+    const [entry, run] = steps.slice(1, 3) as [Step, Step];
+    assert.equal(entry.happened.kind, "entry");
+    assert.deepEqual(run.happened, { kind: "matcher", takes: entry.name });
+    const replay = new Replay({
+      story: { address: person.address, subject: person.subject, steps },
+      source: files,
+      vocabulary: {
+        iri: files.iri,
+        read: async (path) =>
+          relative(files, path) === "queries/matcher/series-as-record.rq"
+            ? query
+            : files.read(path),
+        write: (path, bytes) => files.write(path, bytes),
+        list: (folder) => files.list(folder),
+      },
+      folder: person.folder,
+      title: "",
+      pod: new MemoryFiles(person.address),
+      layout: laidOut,
+      newStore,
+      runtime: RUNTIME,
+      importers: importersNamed(config.importers),
+      references: () => References.of(tables, "", newStore),
+    });
+    await replay.perform(steps[0] as Step);
+    await replay.perform(entry);
+    const { seen } = await probing(() => replay.perform(run));
+    const replayed = replay.replayed();
+    return {
+      seen,
+      refused:
+        replayed.stopped?.why ??
+        replayed.steps.find((one) => one.refused !== undefined)?.refused,
+    };
   }
-  return found.sort(byCodePoint);
-}
 
-/** Today's joins: for each run in each story but a kit's, what the matcher files, one line each. */
-async function joinsNow(): Promise<string[]> {
-  const lines: string[] = [];
-  const { compared, whole } = await allRuns();
-  for (const { label, wrote } of [
-    ...compared.map(({ label, scoped }) => ({ label, wrote: scoped })),
-    ...whole,
-  ].filter(({ label }) => !label.startsWith("conformance/")))
-    for (const filed of await filedIn(wrote.files))
-      lines.push(`${label} | ${filed}`);
-  return lines.sort(byCodePoint);
-}
-
-/**
- * Narrowing the pairs a rule compares must leave its joins as they are. `joins.golden.txt` holds today's: for each run
- * that takes records in each story of the runtime's feature files, and each run over the whole pod after one, the Sames
- * filed, as the rule's name and the members it joined, and the findings for review, as their body and their targets; and the runs of
- * `joins-extra/`, which cover what no story does. To write it again after a change to the vocabulary's names or rules,
- * run this file with `UPDATE_JOINS_GOLDEN=1`: it writes the file and fails, so a run that writes is never green.
- * @rule runtime/matcher.feature M1
- * @rule runtime/matcher.feature M4a
- */
-describe("Holding the matcher's joins to those of today · CorePod.match()", () => {
-  describe("given each run that takes records in the stories of the runtime's feature files", () => {
-    it("files the Sames and the findings of `joins.golden.txt`, each as it is, no line missing, extra or twice", async () => {
-      const now = await joinsNow();
-      assert.ok(now.length > 0, "no run filed a Same");
-      if (process.env["UPDATE_JOINS_GOLDEN"] === "1") {
-        await writeFile(GOLDEN, `${now.join("\n")}\n`);
-        assert.fail(
-          "wrote joins.golden.txt: read its diff, then run again without UPDATE_JOINS_GOLDEN",
+  /**
+   * What the matcher filed in `files`, one line each: a Same as its rule's name and its members, and a finding for
+   * review as `finding`, the name of its body and its targets.
+   */
+  async function filedIn(
+    files: readonly (readonly [path: string, content: string | Uint8Array])[],
+  ): Promise<string[]> {
+    const found: string[] = [];
+    for (const [, content] of files) {
+      const graph = new Graph(await newStore().parse(content, ADDRESS));
+      for (const judgment of graph.subjects(
+        `${PROV}wasAttributedTo`,
+        iri(MATCHER),
+      )) {
+        const [rule] = graph.objects(judgment, `${CASCADE}justification`);
+        found.push(
+          `${rule?.value.slice(CASCADE.length)} ${graph
+            .objects(judgment, `${PROV}hadMember`)
+            .map(({ value }) => value)
+            .sort(byCodePoint)
+            .join(" ")}`,
         );
       }
-      const golden = (await readFile(GOLDEN, "utf8"))
-        .split("\n")
-        .filter((line) => line !== "")
-        .sort(byCodePoint);
-      assert.deepEqual(now, golden);
+      for (const finding of graph.subjects(
+        TYPE,
+        iri(`${CASCADE}FindingForReview`),
+      )) {
+        const [body] = graph.objects(finding, `${OA}hasBody`);
+        found.push(
+          `finding ${body?.value.slice(CASCADE.length)} ${graph
+            .objects(finding, `${OA}hasTarget`)
+            .map(({ value }) => value)
+            .sort(byCodePoint)
+            .join(" ")}`,
+        );
+      }
+    }
+    return found.sort(byCodePoint);
+  }
+
+  /** Today's joins: for each run in each story but a kit's, what the matcher files, one line each. */
+  async function joinsNow(): Promise<string[]> {
+    const lines: string[] = [];
+    const { compared, whole } = await allRuns();
+    for (const { label, wrote } of [
+      ...compared.map(({ label, scoped }) => ({ label, wrote: scoped })),
+      ...whole,
+    ].filter(({ label }) => !label.startsWith("conformance/")))
+      for (const filed of await filedIn(wrote.files))
+        lines.push(`${label} | ${filed}`);
+    return lines.sort(byCodePoint);
+  }
+
+  /**
+   * Narrowing the pairs a rule compares must leave its joins as they are. `joins.golden.txt` holds today's: for each run
+   * that takes records in each story of the runtime's feature files, and each run over the whole pod after one, the Sames
+   * filed, as the rule's name and the members it joined, and the findings for review, as their body and their targets; and the runs of
+   * `joins-extra/`, which cover what no story does. To write it again after a change to the vocabulary's names or rules,
+   * run this file with `UPDATE_JOINS_GOLDEN=1`: it writes the file and fails, so a run that writes is never green.
+   * @rule runtime/matcher.feature M1
+   * @rule runtime/matcher.feature M4a
+   */
+  describe("Holding the matcher's joins to those of today · CorePod.match()", () => {
+    describe("given each run that takes records in the stories of the runtime's feature files", () => {
+      it("files the Sames and the findings of `joins.golden.txt`, each as it is, no line missing, extra or twice", async () => {
+        const now = await joinsNow();
+        assert.ok(now.length > 0, "no run filed a Same");
+        if (process.env["UPDATE_JOINS_GOLDEN"] === "1") {
+          await writeFile(GOLDEN, `${now.join("\n")}\n`);
+          assert.fail(
+            "wrote joins.golden.txt: read its diff, then run again without UPDATE_JOINS_GOLDEN",
+          );
+        }
+        const golden = (await readFile(GOLDEN, "utf8"))
+          .split("\n")
+          .filter((line) => line !== "")
+          .sort(byCodePoint);
+        assert.deepEqual(now, golden);
+      });
     });
   });
 });

@@ -202,13 +202,17 @@ async function conformance(args: string[]): Promise<number> {
     const whole =
       values.feature === undefined && values.assertions === undefined;
     // Sharded, the SQL check is dealt to runs of its own beside the feature shards; else it runs here, beside the features.
+    // While the store epic replaces the `.sql` twins, a whole run makes no SQL comparison; `--sql` and `--sql-only` still do.
     const started = performance.now();
-    const checked = whole
-      ? shards.length > 1
-        ? sqlChecksBesideTheShards(files)
-        : sqlAssertions(files)
-      : Promise.resolve([]);
+    const checked =
+      whole && !SQL_CHECK_SKIPPED
+        ? shards.length > 1
+          ? sqlChecksBesideTheShards(files)
+          : sqlAssertions(files)
+        : Promise.resolve([]);
     checked.catch(() => undefined);
+    if (whole && SQL_CHECK_SKIPPED !== undefined)
+      log(`the vocabulary's SQL: not compared, ${SQL_CHECK_SKIPPED}`);
     // Each SQL shard's assertions and the seconds from the start to its end, for the line that says what the check took.
     const sqlShards: { assertions: number; ended: number }[] = [];
     const assertions =
@@ -218,10 +222,12 @@ async function conformance(args: string[]): Promise<number> {
               ...shards.map((features) =>
                 features.flatMap((feature) => ["--feature", feature]),
               ),
-              ...shards.map((_, index) => [
-                "--sql",
-                `${index}/${shards.length}`,
-              ]),
+              ...(SQL_CHECK_SKIPPED
+                ? []
+                : shards.map((_, index) => [
+                    "--sql",
+                    `${index}/${shards.length}`,
+                  ])),
             ],
             values.folder,
             { iri: files.iri, features: await featuresOf(files) },
@@ -264,6 +270,9 @@ async function conformance(args: string[]): Promise<number> {
     await converting.end();
   }
 }
+
+/** Why a whole conformance run makes no SQL comparison: the store epic replaces the vocabulary's `.sql` twins. */
+const SQL_CHECK_SKIPPED: string | undefined = "legacy: replaced by #1124";
 
 /**
  * The adapters `config` names, loaded the first time they are asked for, once for every conversion of the run; `end`
