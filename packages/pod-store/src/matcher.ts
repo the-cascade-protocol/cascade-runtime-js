@@ -1161,15 +1161,26 @@ export class PodMatcher {
       .map((row) => long(String(row["iri"])));
     this.#take(all);
     this.#rows.forget();
+    // Only a version the pod names joins a pair for the pod's own rule list: a series it names none of judges every
+    // pair it joins.
+    const podNames = this.store.db.prepare(
+      "SELECT 1 FROM pod_named_version WHERE version = ?",
+    );
     const known = new Set<string>();
     for (const rule of named)
       for (const [record, byOrigin] of this.#matching(rule))
         for (const [origin, others] of byOrigin)
-          if (origin === "" || this.#rows.current(origin))
+          if (origin === "" || podNames.get(origin) !== undefined)
             for (const other of others)
               known.add(`${rule.justification} ${record} ${other}`);
-    // A pair a matcher Same the pod holds joins, whose rule runs the query it is asserted with, is reached already
-    // (M9): nothing is filed of it.
+    const line: Written[] = [];
+    for (const { path, triples } of described)
+      if (!this.#holds(path)) line.push(this.#write(path, path, triples, []));
+    this.#flush();
+    await adopted();
+    this.#rows.forget();
+    // A pair a matcher Same the pod holds joins, whose rule runs the query it is asserted with, and which used the
+    // current version of its rule's table, if it reads one, is reached already (M9): nothing is filed of it.
     const { db } = this.store;
     const hashes = db.prepare(
       `SELECT DISTINCT hash.object AS hash FROM matcher_assertion assertion
@@ -1178,6 +1189,14 @@ export class PodMatcher {
        JOIN other hash ON hash.subject = row.subject AND hash.predicate = 'cascade:queryHash'
        WHERE assertion.judgment = ?
          AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri)`,
+    );
+    const used = db.prepare(
+      "SELECT source FROM judgment_derived_from WHERE judgment = ?",
+    );
+    const tableVersions = new Set(
+      this.ruleList.rules.flatMap((rule) =>
+        rule.kind === undefined ? [] : this.#rows.origins(short(rule.kind)),
+      ),
     );
     const sames = db
       .prepare(
@@ -1199,18 +1218,23 @@ export class PodMatcher {
           .some((row) => String(row["hash"]) === short(rule.hash))
       )
         continue;
+      if (
+        rule.kind !== undefined &&
+        !used
+          .all(String(same["iri"]))
+          .some(
+            (row) =>
+              tableVersions.has(String(row["source"])) &&
+              this.#rows.current(String(row["source"])),
+          )
+      )
+        continue;
       const members = String(same["members"]).split(" ");
       for (const record of members)
         for (const other of members)
           if (record !== other)
             known.add(`${rule.justification} ${record} ${other}`);
     }
-    const line: Written[] = [];
-    for (const { path, triples } of described)
-      if (!this.#holds(path)) line.push(this.#write(path, path, triples, []));
-    this.#flush();
-    await adopted();
-    this.#rows.forget();
     const written = [
       ...(await this.recheck(true, false)),
       ...(await this.run(
