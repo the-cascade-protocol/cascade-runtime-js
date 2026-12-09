@@ -1200,8 +1200,9 @@ export class PodMatcher {
    * whose rows joined them after, for a rule that reads a table, `<>` written.
    */
   matches(rule: MatcherRule, records: Iterable<string>): string[][] {
-    this.#take(records);
-    return [...this.#matching(rule)].flatMap(([record, byOrigin]) =>
+    // The comparison alone (M4): which records the matcher takes (M2) is the run's to say.
+    this.#take(records, false);
+    return [...this.#matching(rule, false)].flatMap(([record, byOrigin]) =>
       [...byOrigin].flatMap(([origin, others]) =>
         others.map((other) => [
           long(record),
@@ -1212,7 +1213,7 @@ export class PodMatcher {
     );
   }
 
-  #take(records: Iterable<string>): void {
+  #take(records: Iterable<string>, takenOnly = true): void {
     const { db } = this.store;
     db.exec("DELETE FROM temp.matcher_taken");
     const put = db.prepare(
@@ -1221,11 +1222,14 @@ export class PodMatcher {
     db.transaction(() => {
       for (const record of records) put.run(short(record));
     });
-    this.#prune.run();
+    if (takenOnly) this.#prune.run();
   }
 
   /** For each taken record a rule's comparison matches anything with, what it matches; none for a rule not here. */
-  #matching(rule: MatcherRule): Map<string, Map<string, string[]>> {
+  #matching(
+    rule: MatcherRule,
+    takenOnly = true,
+  ): Map<string, Map<string, string[]>> {
     const query = rule.query.slice(rule.query.lastIndexOf("matcher/"));
     const table = TABLE_CRITERIA[query];
     const criterion: Criterion | undefined =
@@ -1314,7 +1318,7 @@ export class PodMatcher {
       return yes;
     };
     for (const pair of pairs)
-      if (!taken(pair.other)) continue;
+      if (takenOnly && !taken(pair.other)) continue;
       else if (
         criterion.alike === undefined ||
         criterion.alike(pair, said, derived)
