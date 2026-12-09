@@ -144,15 +144,18 @@ export class CurrentRevisions {
 
   /** Works out again the current revision of every record. */
   workOutAll(): void {
-    this.db.exec("DELETE FROM current");
-    this.workOut(
-      this.db
-        .prepare(
-          "SELECT DISTINCT record FROM revision WHERE record IS NOT NULL",
-        )
-        .all()
-        .map((row) => String(row["record"])),
-    );
+    // The delete and the refill in one transaction: a refill that throws leaves the rows as they were.
+    this.db.transaction(() => {
+      this.db.exec("DELETE FROM current");
+      this.workOut(
+        this.db
+          .prepare(
+            "SELECT DISTINCT record FROM revision WHERE record IS NOT NULL",
+          )
+          .all()
+          .map((row) => String(row["record"])),
+      );
+    });
   }
 
   /** The ladder's pick of the record's revisions, or undefined when none is left. */

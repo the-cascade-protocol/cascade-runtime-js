@@ -213,7 +213,15 @@ export class PodStore {
    * Puts the statements of the file at `path` in. A path is loaded once: a second file at it is refused. Load a
    * pod's files in a fixed order, so which file each row came from is fixed too.
    */
+  /** How many files `load` has taken in since the store opened: a kept store compares it to see what it has not kept. */
+  get loads(): number {
+    return this.#loads;
+  }
+
+  #loads = 0;
+
   load(path: string, triples: Iterable<Triple>): void {
+    this.#loads += 1;
     this.db.transaction(() => {
       const file = Number(this.#newFile.get(path)?.["id"]);
       const bySubject = new Map<string, Said[]>();

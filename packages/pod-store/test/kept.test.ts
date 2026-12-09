@@ -71,3 +71,36 @@ test("a kept store that cannot be removed leaves the file alone, and this open's
   assert.ok(names(store.reads.entries({ kind: "allergy" })).length > 0);
   await store.close?.();
 });
+
+test("a store a step's files failed to land in is not kept at the pod's revision, so the next open makes it again", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "failed-take.db");
+  const beside = { path, revision: () => Promise.resolve("one") };
+
+  await (await keptStore(files, ADDRESS, beside)).close?.();
+  const opened = await keptStore(files, ADDRESS, beside);
+  assert.equal(opened.made, false);
+  await assert.rejects(opened.written([{ path: "records/not-written.ttl" }]));
+  await opened.close?.();
+
+  const next = await keptStore(files, ADDRESS, beside);
+  assert.equal(next.made, true);
+  await next.close?.();
+});
+
+test("a store that took in files no step then gave it, as a matcher run's for a step that failed, is made again", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "flushed.db");
+  const beside = { path, revision: () => Promise.resolve("one") };
+
+  await (await keptStore(files, ADDRESS, beside)).close?.();
+  const opened = await keptStore(files, ADDRESS, beside);
+  opened.index.store.load("judgments/never-committed.ttl", []);
+  await opened.close?.();
+
+  const next = await keptStore(files, ADDRESS, beside);
+  assert.equal(next.made, true);
+  await next.close?.();
+});

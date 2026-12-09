@@ -1,10 +1,13 @@
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Files } from "@cascade-runtime/runtime";
@@ -65,8 +68,35 @@ export function writeClinical(store: PodStore, folder: string): string[] {
   return [...files.keys()];
 }
 
-/** The store's SQL, read once. */
-const sqlOf = (): StoreSql => ({ layout: layoutSql(), derived: derivedSql() });
+/** A digest of the package's compiled files, read once: the build a kept store was made by. */
+let builtBy: string | undefined;
+function build(): string {
+  if (builtBy === undefined) {
+    const folder = dirname(fileURLToPath(import.meta.url));
+    const files = readdirSync(folder)
+      .filter((name) => name.endsWith(".js"))
+      .sort();
+    builtBy = bytesToHex(
+      sha256(
+        utf8ToBytes(
+          files
+            .map(
+              (name) => `${name}|${readFileSync(join(folder, name), "utf8")}`,
+            )
+            .join("|"),
+        ),
+      ),
+    );
+  }
+  return builtBy;
+}
+
+/** The store's SQL and the build that works it out, read once. */
+const sqlOf = (): StoreSql => ({
+  layout: layoutSql(),
+  derived: derivedSql(),
+  build: build(),
+});
 
 /** A store's file and the two a connection in write-ahead mode keeps beside it. */
 const withLogs = (path: string): string[] => [

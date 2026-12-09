@@ -6,21 +6,22 @@ import { PodIndex } from "./pod-index.js";
 import { Reads } from "./reads.js";
 import { TableRows, takeTables } from "./tables.js";
 
-/**
- * Bumped when what the store works out changes without its SQL changing, so that a store kept by an earlier runtime is
- * made again rather than read.
- */
-const DERIVED = "1";
-
 /** The store's SQL, as the package ships it: read from its files on Node, bundled in a browser. */
 export interface StoreSql {
   readonly layout: string;
   readonly derived: string;
+  /**
+   * The build of the code that works the store out: on Node a digest of the package's compiled files, in a browser the
+   * runtime's commit. A store kept by another build is made again, so a change to what it works out needs no bump.
+   */
+  readonly build: string;
 }
 
-/** What made a kept store: its SQL and the version of what it works out. A store made by anything else is made again. */
+/** What made a kept store: its SQL and the build that works it out. A store made by anything else is made again. */
 export function madeBy(sql: StoreSql): string {
-  return bytesToHex(sha256(utf8ToBytes(sql.layout + sql.derived + DERIVED)));
+  return bytesToHex(
+    sha256(utf8ToBytes(`${sql.layout}|${sql.derived}|${sql.build}`)),
+  );
 }
 
 /** Where a platform keeps a store between sessions: a file on Node, an IndexedDB database in a browser. */
@@ -155,34 +156,53 @@ export async function keptOn(
   const made = found === "held" || found === undefined;
   const store = made ? shelf.make(kept?.path) : found;
   const index = new PodIndex(store, pod, address);
+  /** Whether the store holds what the pod does: not after a take that failed. */
+  let matches = true;
+  /** How many files the store had taken in when it last matched the pod. */
+  let synced = 0;
   if (made) {
     // Making the store parses the pod's files, which needs the parser ready: a browser's loads with its engine.
     await making.parsing?.();
     await index.take((await pod.list("")).sort());
     const tables = await making.tables?.();
     if (tables !== undefined) await takeTables(store, tables);
-    // Kept at the revision read before the files were: a step that wrote meanwhile leaves it older, so made again.
-    if (kept !== undefined && revision !== undefined)
-      await shelf.save?.(store, kept.path, by, revision);
   }
+  synced = store.loads;
+  // A store kept in a file is the file itself: until this session keeps it, it says it holds no revision, so a session
+  // that ends without keeping it (a crash, a step the pod never committed) leaves it to be made again.
+  if (kept !== undefined && found !== undefined && found !== "held")
+    noteKept(store, by, "");
+  // Kept at the revision read before the files were: a step that wrote meanwhile leaves it older, so made again.
+  if (made && kept !== undefined && revision !== undefined)
+    await shelf.save?.(store, kept.path, by, revision);
+  /**
+   * The revision to keep the store at: the pod's as it stands, unless the store took in files no successful step gave
+   * it (a matcher run's files for a step that then failed) or a take failed, when none: it is made again at the next open.
+   */
+  const keptAt = async (place: { revision(): Promise<string> }) =>
+    matches && store.loads === synced ? await place.revision() : "";
   const { calls, reads, facts } = index;
   return {
     index,
     made,
     held: index.held,
     async written(files) {
+      matches = false;
       await index.take(files);
+      synced = store.loads;
+      matches = true;
     },
     // A store in memory is copied out after each step, once its manifest is written; any store is kept as the pod
     // closes, after the last file it writes. A session that ends between a step's files and its keep leaves an older
     // revision, and the next open makes the store again.
     async keep() {
-      if (kept !== undefined)
-        await shelf.save?.(store, kept.path, by, await kept.revision());
+      if (kept === undefined || shelf.save === undefined) return;
+      const at = await keptAt(kept);
+      if (at !== "") await shelf.save(store, kept.path, by, at);
     },
     async close() {
       if (kept === undefined) store.db.close();
-      else await shelf.keep(store, kept.path, by, await kept.revision());
+      else await shelf.keep(store, kept.path, by, await keptAt(kept));
     },
     reads: {
       record: (id, options) => reads.record(id, options),
