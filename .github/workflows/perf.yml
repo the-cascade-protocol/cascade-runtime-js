@@ -115,6 +115,10 @@ on:
         type: choice
         options: [auto, plain]
         default: auto
+      store:
+        description: "Instead of the scenarios, time the new store (#1124) on both records: an import with no build taken into it, the entry calls, and what it works out"
+        type: boolean
+        default: false
 
 concurrency:
   group: perf-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -125,9 +129,41 @@ permissions:
 
 jobs:
   # The measurement. It writes nothing to the repository: the file is kept as an artifact for the two jobs after it.
+  # The new store (#1124), timed by hand on both records while it replaces the build: `store` runs this and not the scenarios.
+  store:
+    name: store timing
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.store }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CASCADE_TEST_OFFLINE: "1"
+    defaults:
+      run:
+        working-directory: cascade-runtime-js
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: cascade-runtime-js
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: cascade-runtime-js/package-lock.json
+      - uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main
+        with:
+          checkout-only: "true"
+      - run: npm ci
+      - run: npx tsc -b packages/pod-store
+      - name: the ten-year record
+        run: node packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/syn-c521b4f4b8f5b303.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: the lifetime record
+        run: node --max-old-space-size=6000 packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/synthea-lifetime-a8b18ea4.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
+
   perf:
     name: performance file
     runs-on: ubuntu-latest
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.store) }}
     timeout-minutes: 120
     outputs:
       # The day the files are kept under, decided once so that a run that crosses midnight names one folder.
