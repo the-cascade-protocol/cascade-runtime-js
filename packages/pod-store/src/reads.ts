@@ -349,6 +349,23 @@ export class Reads {
     };
   }
 
+  /**
+   * The clinical folder, regenerated from the store: for each kind, a file `<kind>.json` holding every record of it as
+   * `record` gives it, in IRI order. Derived and never the source of anything; written again whenever asked.
+   */
+  clinical(): Map<string, RecordRead[]> {
+    const files = new Map<string, RecordRead[]>();
+    for (const row of this.db
+      .prepare("SELECT iri FROM record WHERE kind IS NOT NULL ORDER BY iri")
+      .all()) {
+      const read = this.record(String(row["iri"]));
+      if (read === undefined) continue;
+      const name = `${read.kind.replace(/[^a-z0-9-]/gi, "-")}.json`;
+      files.set(name, [...(files.get(name) ?? []), read]);
+    }
+    return files;
+  }
+
   /** `GET /counts`: for each kind the pod holds, its records, those with a current version, and its entries. */
   counts(): KindCount[] {
     return this.db

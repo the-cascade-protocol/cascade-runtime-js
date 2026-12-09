@@ -64,6 +64,17 @@ test("counts give each kind's records, those with a current version, and its ent
   ]);
 });
 
+test("the clinical folder holds a file per kind, each record of it as the record call gives it", async () => {
+  const read = await reads(TWO_ALLERGIES_AND_AN_ENTRY);
+  const files = read.clinical();
+  assert.deepEqual([...files.keys()], ["allergy.json"]);
+  assert.deepEqual(files.get("allergy.json"), [
+    read.record(`${X}a`),
+    read.record(`${X}b`),
+    read.record(`${X}c`),
+  ]);
+});
+
 test("a record asked for without its history leaves the revisions out", async () => {
   const read = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).record(`${X}a`);
   assert.equal(read?.kind, "allergy");
