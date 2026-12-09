@@ -3,7 +3,6 @@ import { Graph } from "./graph.js";
 import {
   blank,
   iri,
-  ntriples,
   RDF,
   type Term,
   type Triple,
@@ -35,28 +34,21 @@ const SOLID = "http://www.w3.org/ns/solid/terms#";
 export async function fileCreation(context: StepContext): Promise<void> {
   const { layout, subject, address, writes } = context;
   const type = iri(`${RDF}type`);
-  writes.add(
-    layout.place(`${CASCADE}Subject`).path(subject),
-    ntriples([[iri(subject), type, iri(`${CASCADE}Subject`)]]),
-  );
+  writes.add(layout.place(`${CASCADE}Subject`).path(subject), [
+    [iri(subject), type, iri(`${CASCADE}Subject`)],
+  ]);
   const owner = iri(`${address}${layout.card}#me`);
   const preferences = iri(address + layout.preferences);
-  writes.add(
-    layout.card,
-    ntriples([
-      [owner, type, iri(`${FOAF}Person`)],
-      [owner, type, iri(`${PROV}Person`)],
-      [owner, iri(`${PIM}storage`), iri(address)],
-      [owner, iri(`${PIM}preferencesFile`), preferences],
-    ]),
-  );
-  writes.add(
-    layout.preferences,
-    ntriples([
-      [preferences, type, iri(`${PIM}ConfigurationFile`)],
-      [owner, iri(`${SOLID}privateTypeIndex`), iri(address + layout.typeIndex)],
-    ]),
-  );
+  writes.add(layout.card, [
+    [owner, type, iri(`${FOAF}Person`)],
+    [owner, type, iri(`${PROV}Person`)],
+    [owner, iri(`${PIM}storage`), iri(address)],
+    [owner, iri(`${PIM}preferencesFile`), preferences],
+  ]);
+  writes.add(layout.preferences, [
+    [preferences, type, iri(`${PIM}ConfigurationFile`)],
+    [owner, iri(`${SOLID}privateTypeIndex`), iri(address + layout.typeIndex)],
+  ]);
 }
 
 /**
@@ -138,10 +130,7 @@ export async function fileJudgment(
     }
     return;
   }
-  context.writes.add(
-    path,
-    filed.changed ? ntriples(filed.triples) : judgment.bytes,
-  );
+  context.writes.add(path, filed.changed ? filed.triples : judgment.bytes);
 }
 
 /**
@@ -244,6 +233,6 @@ export async function fileReference(
       context.layout.place(`${CASCADE}ReferenceSeries`),
       version,
     ),
-    ntriples(await references.podDescription(version)),
+    await references.podDescription(version),
   );
 }

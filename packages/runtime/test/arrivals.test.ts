@@ -23,7 +23,7 @@ import { type Files, MemoryFiles } from "../src/files.js";
 import { same, StepWrites } from "../src/pod.js";
 import { StoryTime } from "../src/ids.js";
 import { Graph, parseGraph } from "../src/graph.js";
-import { iri, RDF, written } from "../src/rdf.js";
+import { iri, ntriples, RDF, written } from "../src/rdf.js";
 import { documentName, enteredRecordName } from "../src/names.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { probing } from "../src/probe.js";
@@ -461,13 +461,14 @@ async function heldAndWritten(run: () => Promise<Replayed>): Promise<Held> {
   const writtenCopies = new Map<string, Uint8Array[]>();
   const add = StepWrites.prototype.add;
   const load = OxigraphStore.prototype.loadTurtle;
-  StepWrites.prototype.add = function (path, bytes, ...rest) {
+  StepWrites.prototype.add = function (path, content, ...rest) {
+    const bytes = content instanceof Uint8Array ? content : ntriples(content);
     written.set(path, [...(written.get(path) ?? []), bytes]);
     writtenCopies.set(path, [
       ...(writtenCopies.get(path) ?? []),
       bytes.slice(),
     ]);
-    return add.call(this, path, bytes, ...rest);
+    return add.call(this, path, content, ...rest);
   };
   OxigraphStore.prototype.loadTurtle = function (turtle, options) {
     if (options.graph.endsWith("#held") && typeof turtle !== "string")

@@ -2,6 +2,7 @@ import {
   type Files,
   OxigraphStore,
   type Triple,
+  type WrittenFile,
 } from "@cascade-runtime/runtime";
 import { EntryCalls } from "./calls.js";
 import { CurrentRevisions } from "./current.js";
@@ -42,12 +43,21 @@ export class PodIndex {
     this.#rows = new EntryRows(store.db);
   }
 
-  /** Loads the files a step wrote, by path, and works out again what they touched. */
-  async take(paths: readonly string[]): Promise<Took> {
+  /**
+   * Loads the files a step wrote, by path, and works out again what they touched. A file given with its statements is
+   * taken as they are; only the others are read from the pod and parsed.
+   */
+  async take(files: readonly (string | WrittenFile)[]): Promise<Took> {
     let started = performance.now();
-    const parsed: [string, Triple[]][] = [];
-    for (const path of paths) {
+    const parsed: [string, readonly Triple[]][] = [];
+    for (const file of files) {
+      const { path, triples } =
+        typeof file === "string" ? { path: file } : file;
       if (!path.endsWith(".ttl")) continue;
+      if (triples !== undefined) {
+        parsed.push([path, triples]);
+        continue;
+      }
       const bytes = await this.pod.read(path);
       if (bytes === undefined) throw new Error(`${path} is not in the pod`);
       parsed.push([

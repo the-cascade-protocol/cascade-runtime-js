@@ -73,11 +73,22 @@ export type FinishAct = (
  */
 export class StepWrites {
   readonly #files = new Map<string, Uint8Array>();
+  readonly #stated = new Map<string, readonly Triple[]>();
   readonly #arrived = new Set<string>();
   readonly #waves = new Map<string, number>();
   readonly #fixed = new Set<string>();
   #act: Act | undefined;
   #committed: readonly string[] = [];
+
+  /** The statements of each file `commit` wrote that was given as triples, the act's among them. */
+  get stated(): ReadonlyMap<string, readonly Triple[]> {
+    const written = new Map<string, readonly Triple[]>();
+    for (const path of this.#committed) {
+      const triples = this.#stated.get(path);
+      if (triples !== undefined) written.set(path, triples);
+    }
+    return written;
+  }
 
   /** Every file `commit` wrote, those that arrived from another writer and the act's among them. */
   get committed(): readonly string[] {
@@ -89,13 +100,17 @@ export class StepWrites {
    * together, each such row only once every file added before it is written (W1); a file with no wave is written in
    * its place, in one `writeAll` with the files with none beside it. A path added again keeps the place and the wave it first had.
    * A file of a family whose name fixes its bytes names it, so the commit does not read it when the pod's listing lacks it.
+   * Given as triples, the file holds them as N-Triples, and `stated` gives them back once it is written.
    */
   add(
     path: string,
-    bytes: Uint8Array,
+    content: Uint8Array | readonly Triple[],
     wave?: number,
     fixedByName?: FixedByName,
   ): void {
+    const bytes = content instanceof Uint8Array ? content : ntriples(content);
+    if (!(content instanceof Uint8Array) && !this.#stated.has(path))
+      this.#stated.set(path, content);
     if (path === this.#act?.path)
       throw new Error(`${path} is the act's file, written last`);
     const held = this.#files.get(path);
@@ -162,7 +177,9 @@ export class StepWrites {
           throw new Error(`${act.path} is in the pod already`);
       });
       const finished = (await finish?.(act, [...fresh], this.#arrived)) ?? [];
-      fresh.push([act.path, ntriples([...act.triples, ...finished])]);
+      const triples = [...act.triples, ...finished];
+      this.#stated.set(act.path, triples);
+      fresh.push([act.path, ntriples(triples)]);
     }
     await this.#write(pod, fresh);
     this.#committed = fresh.map(([path]) => path);
