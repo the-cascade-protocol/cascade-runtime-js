@@ -30,7 +30,7 @@ const STARTED_AT = `${PROV}startedAtTime`;
 export interface Judging {
   readonly core: Pick<
     CorePod,
-    "judge" | "select" | "selectStated" | "vocabularyShapes" | "findingKinds"
+    "judge" | "shownFrom" | "selectStated" | "vocabularyShapes" | "findingKinds"
   >;
   readonly newStore: StoreFactory;
   /** The pod's address, which the judgment's Turtle is parsed against. */
