@@ -1,13 +1,6 @@
 import type { CorePod } from "./core-pod.js";
 import { Graph } from "./graph.js";
-import {
-  blank,
-  iri,
-  RDF,
-  type Term,
-  type Triple,
-  written,
-} from "./rdf.js";
+import { blank, iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
 import type { Shapes } from "./shapes.js";
 import { judgmentFiled } from "./shown.js";
