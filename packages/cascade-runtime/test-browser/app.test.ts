@@ -76,7 +76,7 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
     );
     server = await serving(await published());
     browser = await chromium.launch();
-    page = await browser.newPage();
+    page = await (await browser.newContext()).newPage();
     const { port } = server.address() as AddressInfo;
     await page.goto(`http://127.0.0.1:${port}/`);
   });
@@ -143,6 +143,38 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
         reopened: ["Latex", "Penicillin", "Sulfamethoxazole"],
         counted: true,
       });
+    });
+
+    it("lists her active allergies from the store while the engine is held back", async () => {
+      // A second page of the same browser, which shares its IndexedDB, opens the pod the case above copied and kept.
+      const held = await page.context().newPage();
+      try {
+        await held.route("**/web_bg.wasm", () => undefined);
+        await held.goto(page.url());
+        const active = await held.evaluate(async (person) => {
+          const url = "/dist/browser/app.js";
+          const { browserHost, podApi } = (await import(url)) as AppBuild;
+          const api = podApi(
+            browserHost({
+              samples: {
+                names: [person],
+                at: new URL("/", location.href).href,
+              },
+              store: true,
+            }),
+            { sections: [] },
+          );
+          const { entries } = await api.entries({
+            pod: person,
+            kind: "allergy",
+            status: "active",
+          });
+          return entries.map(({ name }) => String(name)).sort();
+        }, PERSON);
+        assert.deepEqual(active, ["Latex", "Penicillin", "Sulfamethoxazole"]);
+      } finally {
+        await held.close();
+      }
     });
 
     it("throws the `Refusal` it exports, the one the package's root build exports, for a pod it has not", async () => {
