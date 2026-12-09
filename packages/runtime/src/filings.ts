@@ -1,3 +1,4 @@
+import type { CorePod } from "./core-pod.js";
 import { Graph } from "./graph.js";
 import { blank, iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
@@ -6,7 +7,6 @@ import { judgmentFiled } from "./shown.js";
 import {
   parseStepFile,
   CASCADE,
-  type HeldState,
   recorderIri,
   Refusal,
   type StepContext,
@@ -53,7 +53,7 @@ export async function fileCreation(context: StepContext): Promise<void> {
 export async function fileJudgment(
   context: StepContext,
   judgment: StepFile,
-  store: Pick<HeldState, "shownFrom">,
+  store: Pick<CorePod, "shownFrom">,
   shapes: () => Promise<Shapes>,
   recorder: string,
 ): Promise<void> {
@@ -83,7 +83,7 @@ export async function fileJudgment(
           graph.match(one).map(([, p]) => p.value),
         );
   const kept = await judgmentFiled(
-    { shownFrom: (members) => Promise.resolve(store.shownFrom(members)) },
+    store,
     graph.triples,
     context.address + context.layout.viewsFolder,
     { select: (query) => context.selectStated(query) },

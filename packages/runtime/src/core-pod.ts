@@ -747,11 +747,12 @@ export class CorePod {
     recorder: string = this.#options.subject,
   ): Promise<Performed> {
     return this.#step(
-      async (context) =>
+      (context) =>
         fileJudgment(
           context,
           judgment,
-          await this.#heldState(),
+          // The store is read only for a judgment that names the documents its members were shown from.
+          { shownFrom: (members) => this.shownFrom(members) },
           () => this.#shapes(),
           recorder,
         ),
