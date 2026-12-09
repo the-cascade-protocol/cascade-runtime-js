@@ -10,7 +10,7 @@ import {
 } from "./adapter.js";
 import { Graph, parseGraph } from "./graph.js";
 import type { ExportDocument } from "./importer.js";
-import { LAYOUT_GRAPH, type Layout, type Placement } from "./layout.js";
+import type { Layout, Placement } from "./layout.js";
 import {
   canonical,
   contentName,
@@ -522,7 +522,6 @@ export class Revisions {
       | "vocabulary"
       | "address"
       | "lastSnapshot"
-      | "keptDataset"
       | "held"
     >,
     batched = false,
@@ -531,35 +530,13 @@ export class Revisions {
     if (batched && context.held !== undefined)
       return new Revisions(layout, context, context.held);
     const folders = layout.recordPlacements.map(({ folder }) => folder ?? "");
-    const kept = await context.keptDataset();
-    let dataset: Dataset;
-    let base: string;
-    let inRecords = "";
-    if (kept === undefined) {
-      const union = new Union(context.newStore());
-      const listed = await Promise.all(
-        folders.map((folder) => pod.list(folder)),
-      );
-      await timedAside("arrivals.records.podFiles", () =>
-        podFiles(pod, layout, pod.iri, union, listed.flat()),
-      );
-      dataset = union;
-      base = pod.iri;
-    } else {
-      dataset = kept;
-      base = context.address;
-      const under = folders.map(
-        (folder) =>
-          `STRSTARTS(STR(?file), "${base}${folder === "" || folder.endsWith("/") ? folder : `${folder}/`}")`,
-      );
-      const outside = [
-        ...layout.rebuilt.map((path) => base + path),
-        LAYOUT_GRAPH,
-      ]
-        .map((graph) => `<${graph}>`)
-        .join(", ");
-      inRecords = `FILTER ((${under.join(" || ")}) && ?file NOT IN (${outside}))`;
-    }
+    const union = new Union(context.newStore());
+    const listed = await Promise.all(folders.map((folder) => pod.list(folder)));
+    await timedAside("arrivals.records.podFiles", () =>
+      podFiles(pod, layout, pod.iri, union, listed.flat()),
+    );
+    const dataset: Dataset = union;
+    const base = pod.iri;
     const [{ rows }, { rows: files }] = await Promise.all([
       dataset.select(`
         PREFIX cascade: <${CASCADE}>
@@ -574,17 +551,15 @@ export class Revisions {
             OPTIONAL { ?revision cascade:observedAsOf ?observed }
             OPTIONAL { ?revision prov:wasDerivedFrom ?document }
           }
-          ${inRecords}
         }`),
       dataset.select(`
         PREFIX cascade: <${CASCADE}>
         SELECT DISTINCT ?record ?file ?kind WHERE {
           ?revision cascade:revisionOf ?record .
           { GRAPH ?file { ?revision cascade:revisionOf ?record } } UNION { GRAPH ?file { ?record a ?kind } }
-          ${inRecords}
         }`),
     ]);
-    if (kept === undefined) freed(dataset as Union);
+    freed(union);
     const revisions = new Revisions(layout, context);
     for (const row of files) {
       const [record, file] = ["record", "file"].map(

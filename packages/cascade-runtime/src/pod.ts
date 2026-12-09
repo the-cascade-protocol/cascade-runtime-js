@@ -757,7 +757,6 @@ class OpenPod implements Pod {
     options: ImportOptions = {},
   ): Promise<Imported> {
     acceptImportOptions(options);
-    this.#writing();
     return this.#next(() => this.#import(exported, options));
   }
 
@@ -766,7 +765,6 @@ class OpenPod implements Pod {
     options: { match?: boolean } = {},
   ): Promise<Done> {
     acceptOptions("pod.connect", options, { match: true });
-    this.#writing();
     return this.#next(async () => {
       let names: string[];
       try {
@@ -801,7 +799,6 @@ class OpenPod implements Pod {
     options: { match?: boolean; recorder?: string } = {},
   ): Promise<Done> {
     acceptOptions("pod.enter", options, { match: true, recorder: true });
-    this.#writing();
     return this.#next(async () => {
       const entered = await this.#core.enter(
         {
@@ -837,7 +834,6 @@ class OpenPod implements Pod {
 
   judge(turtle: string, options: { recorder?: string } = {}): Promise<Done> {
     acceptOptions("pod.judge", options, { recorder: true });
-    this.#writing();
     return this.#next(() => this.#judge(turtle, options.recorder));
   }
 
@@ -857,7 +853,6 @@ class OpenPod implements Pod {
   }
 
   match(activity?: string): Promise<Done> {
-    this.#writing();
     return this.#next(async () => {
       return this.#core.matchWithTheOwed(activity);
     });
@@ -902,12 +897,6 @@ class OpenPod implements Pod {
       if (loaded !== undefined) await (await loaded).close();
     });
   }
-
-  /**
-   * The call of a write, from the moment it is made: the rows kept before the open's step are those of the pod before
-   * it, and a question asked after the write is to see it, which it queues behind.
-   */
-  #writing(): void {}
 
   /** The call, once every call made before it has finished. */
   #next<T>(call: () => Promise<T>): Promise<T> {

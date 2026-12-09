@@ -139,8 +139,6 @@ const refusal = (why: RegExp) => (error: Error) =>
  * to that call.
  * @rule runtime/consent.feature Y2
  */
-// The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
-// or deleted when its area is rebuilt.
 /** The record a condition entry of the pod named "p" shows `name` from, read from its store. */
 async function recordNamed(
   reads: ReturnType<typeof podReads>,

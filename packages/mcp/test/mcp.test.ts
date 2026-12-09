@@ -91,8 +91,6 @@ function endsWith(args: string[], inFolder?: string): Promise<Ended> {
 const USAGE = "usage: cascade-mcp --pods <folder> [--check-tables]";
 const RUNNER = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
 
-// The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
-// or deleted when its area is rebuilt.
 describe("mcp.test.ts", () => {
   before(
     async () => {

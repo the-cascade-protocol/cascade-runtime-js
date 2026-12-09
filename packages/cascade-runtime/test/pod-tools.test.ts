@@ -289,8 +289,6 @@ interface TableChecks {
  * Schema for its input and a `run`. A tool reaches the pods only through the functions its host gives it (`PodReads`),
  * so one set of tools serves Node and a web page, and its rows name their view entries, which is what a reply cites.
  */
-// The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
-// or deleted when its area is rebuilt.
 describe("pod-tools.test.ts", () => {
   describe("Tools a model reads a pod with · TOOLS", () => {
     describe("TOOLS", () => {

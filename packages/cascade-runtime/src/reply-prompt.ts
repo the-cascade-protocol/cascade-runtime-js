@@ -100,12 +100,12 @@ export interface ReplyParts {
 
 /** A reply about a pod: a fact names an entry, and an absence names the tool call that looked. */
 export const podReplyParts: ReplyParts = {
-  cite: `    {"entry": "<the entry's handle in a compact answer (its id), or the entry IRI a row names>"};`,
+  cite: `    {"entry": "<the entry's id, as list_entries and get_entry give it>"};`,
   absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}`,
   example: `{"answer": "…", "short": "…",
   "items": [{"n": 1, "says": "…", "why": "…", "confidence": "high",
-  "facts": [{"says": "…", "cite": {"entry": "L…"}, "field": "value", "source": "S3"}, {"says": "…", "cite": {"entry": "N…"}, "field": "text", "quote": "…"}],
-  "absences": [{"what": "…", "match": {"codes": ["…"], "terms": ["…"], "after": "2025-11-05"}, "coverage": "…", "query": {"tool": "ask", "input": {…}, "call": 3}}],
+  "facts": [{"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "value", "source": "S3"}, {"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "text", "quote": "…"}],
+  "absences": [{"what": "…", "match": {"codes": ["…"], "terms": ["…"], "after": "2025-11-05"}, "coverage": "…", "query": {"tool": "list_entries", "input": {…}, "call": 3}}],
   "knowledge": {"says": "…", "guideline": "…"},
   "links": [{"from": 0, "to": 1, "says": "…"}]}]}`,
 };

@@ -90,7 +90,6 @@ export {
   type FilledFact,
   type PodFacts,
   podFactsOf,
-  podEntryNamed,
   podEntryRows,
   podPersonRows,
   type PodReplyFact,

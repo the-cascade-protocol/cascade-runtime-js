@@ -136,8 +136,6 @@ async function call(
  * (MCP elicitation), and asks the person with each call: a write happens only on a yes, to that call.
  * @rule runtime/consent.feature Y2
  */
-// The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
-// or deleted when its area is rebuilt.
 describe("elicitation.test.ts", () => {
   describe("Asking the person before a write · elicitation", () => {
     describe("when a client declares no elicitation capability", () => {

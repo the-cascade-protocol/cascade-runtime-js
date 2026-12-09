@@ -52,7 +52,6 @@ import {
   heldValues,
 } from "./held.js";
 import { type Row, type TextRow } from "./pod.js";
-import { entryOfHandle, HANDLE } from "./pod-tools.js";
 import {
   FACT_FIELDS,
   recordsReplySchema,
@@ -291,36 +290,11 @@ function podEntryAsked(pod: PodFacts) {
     (all ??= pod.facts().then((facts) => facts.map(factRow) as TextRow[]));
 }
 
-/**
- * The entry a cite names: its IRI as given, or the entry a handle names, looked up among the entries the store's facts
- * give and the records merged into each (`entryOfHandle`).
- */
-export function podEntryNamed(
-  pod: PodFacts,
-  entryRows: () => Promise<
-    readonly Readonly<Record<string, string>>[]
-  > = podEntryAsked(pod),
-) {
-  return async (cited: string) => {
-    if (!HANDLE.test(cited)) return cited;
-    return entryOfHandle(
-      cited,
-      (await entryRows()).flatMap(({ entry, from }) =>
-        entry === undefined
-          ? []
-          : [{ entry, ...(from === undefined ? {} : { record: from }) }],
-      ),
-    );
-  };
-}
-
 /** The store's facts of the entry a cite names, as rows: each field, its value and the record it is from. */
 export function podEntryRows(pod: PodFacts) {
   const entryRows = podEntryAsked(pod);
-  const named = podEntryNamed(pod, entryRows);
   return async (cited: string) => {
-    const entry = await named(cited);
-    const rows = (await entryRows()).filter((row) => row.entry === entry);
+    const rows = (await entryRows()).filter((row) => row.entry === cited);
     return rows.length === 0 ? undefined : rows;
   };
 }
@@ -410,7 +384,7 @@ export interface FilledFact {
    * it, with the sources that state exactly this. `heldInWords` words an item for a person.
    */
   readonly held: readonly HeldItem[];
-  /** The sources they are from, each by its short name in a whole compact read and who wrote it: "S3 Fernhill Family Clinic". */
+  /** The sources they are from, each by its short name and who wrote it: "S3 Fernhill Family Clinic". */
   readonly sources: readonly string[];
 }
 
