@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newPodStore } from "../src/node.js";
-import { loadReferences, TableRows } from "../src/tables.js";
+import { loadReferences, TableRows, takeTables } from "../src/tables.js";
 import { short } from "../src/terms.js";
 import { loadTurtle, PREFIXES } from "./derived.js";
 import { parsed } from "./fixtures.js";
@@ -79,4 +79,34 @@ test("a tables folder's index is loaded with the rows of each version it lists, 
       ),
       ["urn:x:row"],
     );
+});
+
+test("a store takes a version's rows in once, and an index it holds already not again", async () => {
+  const store = newPodStore();
+  const series = "urn:uuid:3c0f1a2b-4d5e-4f60-8a71-92b3c4d5e6f7";
+  const one = "urn:uuid:3c0f1a2b-4d5e-4f60-8a71-92b3c4d5e6f1";
+  const index = await parsed(
+    `${PREFIXES}<${series}> a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${one}> .
+<${one}> a prov:Entity ; prov:specializationOf <${series}> .`,
+    "references.ttl",
+  );
+  const asked: string[] = [];
+  const tables = {
+    index,
+    rows: async (version: string) => {
+      asked.push(version);
+      return parsed(
+        `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> .
+         :row a owl:Axiom ; owl:annotatedSource <urn:code:1> .`,
+        "rows.ttl",
+      );
+    },
+  };
+  await takeTables(store, tables);
+  await takeTables(store, tables);
+  assert.deepEqual(asked, [one]);
+  assert.deepEqual(
+    new TableRows(store.db).origins("cascade:ProductIngredients"),
+    [one],
+  );
 });

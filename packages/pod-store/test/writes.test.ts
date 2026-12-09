@@ -21,9 +21,9 @@ async function pod(...queue: string[]) {
     "records.ttl",
     await parsed(
       `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix prov: <http://www.w3.org/ns/prov#> . @prefix : <urn:x:> .
-      :ana a prov:Person .
-      :a a cascade:AllergyOrIntolerance . :aV prov:specializationOf :a . :aR a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV ; cascade:observedAsOf "2026-01-02T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
-      :b a cascade:AllergyOrIntolerance . :bV prov:specializationOf :b . :bR a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV ; cascade:observedAsOf "2026-01-02T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .`,
+      :ana a prov:Person . :subject a cascade:Subject .
+      :a a cascade:AllergyOrIntolerance . :aV prov:specializationOf :a ; cascade:patient :subject . :aR a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV ; cascade:observedAsOf "2026-01-02T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+      :b a cascade:AllergyOrIntolerance . :bV prov:specializationOf :b ; cascade:patient :subject . :bR a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV ; cascade:observedAsOf "2026-01-02T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .`,
       "records.ttl",
     ),
   );

@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { keptStore } from "@cascade-runtime/pod-store/node";
-import { openPod, type Pod } from "cascade-runtime";
+import { type KeepStore, openPod, type Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import type { PodReads } from "cascade-runtime/tools";
 import { STORE_TOOLS } from "cascade-runtime/tools/propose";
 
 // A pod opened keeping a store (#1124) answers the store's calls, and the model's tools read them; a pod opened without
 // keeps none. Priya's kit: Kestrel Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each
-// active; with no matcher run, the two stay two entries.
+// active; Priya claims the profiles each names, and with no matcher run, the two stay two entries.
 
 const KIT = "priya-natarajan";
 
@@ -22,7 +23,10 @@ describe("a pod that keeps a store", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, { match: false });
+      const imported = await pod.import(download, {
+        match: false,
+        claimProfiles: (named) => named,
+      });
       assert.equal(imported.refused, undefined, imported.refused);
     }
   });
@@ -75,7 +79,9 @@ describe("a pod that keeps a store and matches what it imports", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download);
+      const imported = await pod.import(download, {
+        claimProfiles: (named) => named,
+      });
       assert.equal(imported.refused, undefined, imported.refused);
     }
   });
@@ -114,6 +120,54 @@ describe("a pod that keeps a store and matches what it imports", () => {
       page.entries.map(({ name, sources }) => ({ name, sources })),
       [{ name: "Aspirin", sources: 2 }],
     );
+  });
+
+  it("keeps the aspirin Same through a recheck over the store, whose rule list and tables are unchanged (M7)", async () => {
+    const rechecked = await pod.match();
+    assert.equal(rechecked.refused, undefined, rechecked.refused);
+    const page = pod.store?.entries?.({ kind: "allergy", q: "aspirin" }) as {
+      entries: { sources: number }[];
+    };
+    assert.deepEqual(
+      page.entries.map(({ sources }) => sources),
+      [2],
+    );
+  });
+});
+
+describe("a pod in a folder that keeps a store", () => {
+  // The store is kept in a file beside the pod between sessions: the next open reads it as it was kept, and takes in
+  // none of the pod's files.
+  let folder: string;
+  /** Whether each open made its store from the pod's files. */
+  const made: boolean[] = [];
+  const keeping: KeepStore = async (...args) => {
+    const kept = await keptStore(...args);
+    made.push(kept.made);
+    return kept;
+  };
+  before(async () => {
+    folder = join(await mkdtemp(join(tmpdir(), "kept-store-pod-")), "priya");
+  });
+  after(() => rm(join(folder, ".."), { recursive: true, force: true }));
+
+  it("is opened as it was kept, after an import, by the next session", async () => {
+    const first = await openPod(folder, { store: keeping });
+    const imported = await first.import(
+      join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+      { match: false },
+    );
+    assert.equal(imported.refused, undefined, imported.refused);
+    const listed = first.store?.entries?.({ kind: "allergy" });
+    await first.close();
+
+    const again = await openPod(folder, { store: keeping });
+    try {
+      assert.deepEqual(again.store?.entries?.({ kind: "allergy" }), listed);
+    } finally {
+      await again.close();
+    }
+    assert.deepEqual(made, [true, false]);
   });
 });
 

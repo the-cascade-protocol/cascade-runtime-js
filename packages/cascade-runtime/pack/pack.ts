@@ -341,7 +341,7 @@ async function packCode(own: Manifest): Promise<{
       recursive: true,
       filter: compiled,
     });
-    // The store reads its tables' SQL from beside its code.
+    // The store's SQL, which it reads beside its code (#1124).
     if (existsSync(join(workspace, "sql")))
       await cp(join(workspace, "sql"), join(to, "sql"), { recursive: true });
     await writeJson(join(to, "package.json"), kept(manifest, KEPT_BY_BUNDLED));

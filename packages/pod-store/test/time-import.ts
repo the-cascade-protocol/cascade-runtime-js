@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { pullFiles } from "@cascade-runtime/fhir-pull";
 import {
@@ -14,8 +16,35 @@ import {
   thisRuntime,
 } from "@cascade-runtime/runtime/node";
 import { CurrentRevisions } from "../src/index.js";
-import { Entries, EntryRows, newPodStore, PodIndex } from "../src/node.js";
+import {
+  Entries,
+  EntryRows,
+  keptStore,
+  newPodStore,
+  PodIndex,
+} from "../src/node.js";
+import { probing, type Seen } from "@cascade-runtime/runtime/probe";
+import { ownerAbout } from "./claims.js";
 import { vocabulary } from "./fixtures.js";
+
+const SUBJECT = "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70";
+
+/**
+ * With `CASCADE_SPANS` set, an import is probed, which runs its concurrent work one piece at a time, and its own spans
+ * that took a twentieth of its time or more are told, longest first. Unset, nothing is probed, so the times are as an
+ * app sees them.
+ */
+const bySpan = process.env["CASCADE_SPANS"] !== undefined;
+const imported = <T>(run: () => Promise<T>) =>
+  bySpan ? probing(run) : run().then((result) => ({ result, seen: undefined }));
+
+function spans(seen: Seen | undefined, total: number): void {
+  if (seen === undefined) return;
+  for (const [name, { calls, wallMs }] of [...seen.spans]
+    .filter(([, { wallMs }]) => wallMs >= total / 20)
+    .sort(([, a], [, b]) => b.wallMs - a.wallMs))
+    console.log(`  ${name}: ${wallMs.toFixed(1)} ms (${String(calls)} calls)`);
+}
 
 /**
  * `node dist/test/time-import.js <Bundle .json.gz>`, a tool, not a test: a FHIR Bundle pulled into a new pod with no
@@ -71,7 +100,7 @@ const pod = new CorePod({
   runtime: await thisRuntime(),
   pod: files,
   address: ADDRESS,
-  subject: "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70",
+  subject: SUBJECT,
   title: "",
   vocabulary: vocabulary.files,
   layout: vocabulary.layout,
@@ -87,13 +116,21 @@ const pod = new CorePod({
 });
 const adapters = await adaptersOfCheckouts();
 let since = performance.now();
-const done = await pod.import(exported, "pull", () =>
-  Promise.resolve(adapters),
+const { result: done, seen: firstSeen } = await imported(() =>
+  pod.import(exported, "pull", () => Promise.resolve(adapters)),
 );
 if (done.refused !== undefined) throw new Error(done.refused);
 console.log(
   `import, the files written (no build): ${ms(since)}, ${done.wrote.length} files`,
 );
+spans(firstSeen, performance.now() - since);
+// The person says the profiles the import names are theirs, as an app files it: until then no record is in an entry.
+for (const profile of done.profilesNamed ?? []) {
+  const about = await pod.judge(
+    ownerAbout(SUBJECT, profile, "2026-11-01T09:05:00Z", ADDRESS),
+  );
+  if (about.refused !== undefined) throw new Error(about.refused);
+}
 since = performance.now();
 const took = await index.take(taken);
 console.log(
@@ -117,13 +154,14 @@ for (const [name, bytes] of pullFiles(
 time.begin("2026-11-02T09:05:00Z");
 taken.length = 0;
 since = performance.now();
-const repeated = await pod.import(again, "pull", () =>
-  Promise.resolve(adapters),
+const { result: repeated, seen: secondSeen } = await imported(() =>
+  pod.import(again, "pull", () => Promise.resolve(adapters)),
 );
 if (repeated.refused !== undefined) throw new Error(repeated.refused);
 console.log(
   `the same records pulled again, what the pod holds read from the store: ${ms(since)}, ${repeated.wrote.length} files`,
 );
+spans(secondSeen, performance.now() - since);
 since = performance.now();
 await index.take(taken);
 console.log(`  taken into the store: ${ms(since)}`);
@@ -175,6 +213,30 @@ timed("one record after a write: current revision, entries, entry rows", () => {
 console.log(
   `heap used: ${(process.memoryUsage().heapUsed / 1e6).toFixed(0)} MB, resident: ${(process.memoryUsage().rss / 1e6).toFixed(0)} MB`,
 );
+
+// The pod opened keeping its store in a file between sessions: the first open makes it from the pod's files, the next
+// opens it as it was kept.
+const folder = mkdtempSync(join(tmpdir(), "time-kept-"));
+const beside = {
+  path: join(folder, "store.db"),
+  revision: () => Promise.resolve("kept"),
+};
+since = performance.now();
+const made = await keptStore(files, ADDRESS, beside);
+console.log(`open, the store made from the pod's files: ${ms(since)}`);
+since = performance.now();
+await made.close?.();
+console.log(`  close, the store kept: ${ms(since)}`);
+since = performance.now();
+const reopened = await keptStore(files, ADDRESS, beside);
+console.log(
+  `open again, the store as it was kept: ${ms(since)} (made again: ${String(reopened.made)})`,
+);
+timed("  GET /entries?kind=allergy", () =>
+  reopened.reads.entries({ kind: "allergy" }),
+);
+await reopened.close?.();
+rmSync(folder, { recursive: true, force: true });
 process.exit(0);
 
 /**

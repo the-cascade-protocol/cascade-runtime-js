@@ -1,12 +1,21 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Files, KeptStore } from "@cascade-runtime/runtime";
 import { openDatabase } from "@cascade-runtime/runtime/node";
 import { PodStore, Reads } from "./index.js";
+import { type EntriesRead, entriesRead } from "./conformance.js";
 import { PodIndex } from "./pod-index.js";
 
 export * from "./calls.js";
+export * from "./conformance.js";
 export * from "./entries.js";
 export * from "./entry-rows.js";
 export * from "./pod-index.js";
@@ -49,24 +58,103 @@ export function writeClinical(store: PodStore, folder: string): string[] {
 }
 
 /**
- * A store kept beside a pod, in memory, for `openPod`'s `store` option: every RDF file the pod holds taken in when it
- * opens, then every file a step writes as the step writes it; read for what the pod holds of the records a step names,
- * and by the store's calls.
+ * Bumped when what the store works out changes without its SQL changing, so that a store kept by an earlier runtime is
+ * made again rather than read.
+ */
+const DERIVED = "1";
+
+/** What made a kept store: its SQL and the version of what it works out. A store made by anything else is made again. */
+function madeBy(): string {
+  return createHash("sha256")
+    .update(layoutSql())
+    .update(derivedSql())
+    .update(DERIVED)
+    .digest("hex");
+}
+
+/**
+ * The store kept at `path` when it was kept by this runtime at the pod's revision `revision`; else none, and the file
+ * is removed so that it is made again.
+ */
+function keptAt(path: string, revision: string): PodStore | undefined {
+  if (!existsSync(path)) return undefined;
+  try {
+    const db = openDatabase(path);
+    const kept = db.prepare("SELECT made_by, revision FROM kept").get() as
+      { made_by: string; revision: string } | undefined;
+    if (kept?.made_by === madeBy() && kept.revision === revision) {
+      db.exec("PRAGMA synchronous=OFF");
+      const store = PodStore.reopened(db, layoutSql());
+      reopened.add(store);
+      return store;
+    }
+    db.close();
+  } catch {
+    // A file that is no store this runtime kept is made again.
+  }
+  for (const each of [path, `${path}-wal`, `${path}-shm`])
+    rmSync(each, { force: true });
+  return undefined;
+}
+
+/** Notes in the store the pod's revision it now holds. */
+function noteKept(store: PodStore, revision: string): void {
+  store.db.exec(
+    "CREATE TABLE IF NOT EXISTS kept (made_by TEXT NOT NULL, revision TEXT NOT NULL)",
+  );
+  store.db.transaction(() => {
+    store.db.exec("DELETE FROM kept");
+    store.db
+      .prepare("INSERT INTO kept (made_by, revision) VALUES (?, ?)")
+      .run(madeBy(), revision);
+  });
+}
+
+/**
+ * A store kept beside a pod, for `openPod`'s `store` option: every RDF file the pod holds taken in when it opens, then
+ * every file a step writes as the step writes it; read for what the pod holds of the records a step names, and by the
+ * store's calls. Given `beside`, the store is kept in its file between sessions: one kept at the pod's revision now is
+ * opened as it is, and any other is made again from the pod's files. Without it the store is in memory.
  */
 export async function keptStore(
   pod: Pick<Files, "read" | "list">,
   address: string,
+  beside?: { readonly path: string; revision(): Promise<string> },
 ): Promise<
-  KeptStore & { readonly index: PodIndex; readonly reads: StoreCalls }
+  KeptStore & {
+    readonly index: PodIndex;
+    readonly reads: StoreCalls;
+    /** Whether the store was made from the pod's files at this open, rather than opened as it was kept. */
+    readonly made: boolean;
+  }
 > {
-  const index = new PodIndex(newPodStore(), pod, address);
-  await index.take((await pod.list("")).sort());
+  let store =
+    beside === undefined
+      ? undefined
+      : keptAt(beside.path, await beside.revision());
+  const index = new PodIndex(
+    store ?? (store = madeFor(beside?.path)),
+    pod,
+    address,
+  );
+  const made = !reopened.has(store);
+  if (made) {
+    await index.take((await pod.list("")).sort());
+  }
   const { calls, reads } = index;
+  const held = store;
   return {
     index,
+    made,
     held: index.held,
     async written(files) {
       await index.take(files);
+    },
+    // The pod's revision is noted as the pod closes, after the last file it writes: a session that ends without
+    // closing it leaves the revision of its open, and the next open makes the store again.
+    async close() {
+      if (beside !== undefined) noteKept(held, await beside.revision());
+      held.db.close();
     },
     reads: {
       record: (id, options) => reads.record(id, options),
@@ -81,6 +169,18 @@ export async function keptStore(
   };
 }
 
+/** The stores opened as they were kept, which take nothing in when they open. */
+const reopened = new WeakSet<PodStore>();
+
+/** A new store in the file at `path`, its folder made, or in memory with none. */
+function madeFor(path: string | undefined): PodStore {
+  if (path === undefined) return newPodStore();
+  mkdirSync(dirname(path), { recursive: true });
+  const store = newPodStore(path);
+  store.db.exec("PRAGMA synchronous=OFF");
+  return store;
+}
+
 /** The store's read calls, as the model's tools call them. */
 export interface StoreCalls {
   record: Reads["record"];
@@ -91,4 +191,14 @@ export interface StoreCalls {
   subject: Reads["subject"];
   entries: PodIndex["calls"]["entries"];
   entry: PodIndex["calls"]["entry"];
+}
+
+/** The conformance command's reading of a replayed pod's entries, from a store in memory (#1124). */
+export function conformanceEntries(
+  pod: Pick<Files, "read">,
+  address: string,
+  paths: readonly string[],
+  lens?: Parameters<typeof entriesRead>[4],
+): Promise<EntriesRead> {
+  return entriesRead(() => newPodStore(), pod, address, paths, lens);
 }

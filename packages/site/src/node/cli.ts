@@ -11,6 +11,7 @@ import {
   kitsOf,
   OxigraphStore,
   podDataset,
+  podStated,
   questions,
   repositoryName,
   treeIri,
@@ -33,6 +34,7 @@ import {
   siblingsOf,
   archivedFiles,
 } from "@cascade-runtime/runtime/node";
+import { keptStore } from "@cascade-runtime/pod-store/node";
 import type * as Published from "cascade-runtime/published";
 import {
   type Example,
@@ -46,6 +48,7 @@ import type { Chrome } from "../html.js";
 import { EXPLORER_BUDGET, EXPLORER_FILE } from "../explorer.js";
 import { buildTree } from "../sections.js";
 import { Site, type SiteOptions } from "../site.js";
+import { storePages } from "../store-pages.js";
 import { readSpecReport, type SpecReport, specPages } from "../spec.js";
 import { COPY } from "../terms.js";
 import { FINISHERS, SECTIONS } from "./hub/index.js";
@@ -158,10 +161,13 @@ async function buildExampleSite(
       pod: { type: "string" },
       out: { type: "string" },
       lens: { type: "string" },
+      store: { type: "boolean" },
     },
   });
   const found = target(positionals[0], values.pod);
   const vocabulary = await localVocabulary(ROOT, log);
+  if (values.store === true)
+    return writeStoreSite(vocabulary, found, values.out, chromeOf(values));
   return writeSite(vocabulary, found, values.out, values.lens, {
     chrome: chromeOf(values),
     ...hub,
@@ -206,6 +212,33 @@ async function writeSite(
   if (outFolder === undefined) await rm(out, { recursive: true, force: true });
   const folder = new FolderFiles(out);
   for (const [path, bytes] of files) await folder.write(path, bytes);
+  console.error(`${files.size} files written to ${out}`);
+  return 0;
+}
+
+/**
+ * Writes a kit's pages from the store's calls (#1124): the pod's files taken into a store, and every page read from it.
+ * `--store` asks for it; the question-built site stays the default until the switch.
+ */
+async function writeStoreSite(
+  vocabulary: LocalVocabulary,
+  { name, pod }: Target,
+  outFolder: string | undefined,
+  chrome: Chrome,
+): Promise<number> {
+  const out = absolute(outFolder ?? join(ROOT, "build", name, "site"));
+  const { address } = await podStated(
+    pod,
+    vocabulary.layout,
+    new OxigraphStore(),
+  );
+  const { reads } = await keptStore(pod, address);
+  const files = storePages(reads, chrome);
+  if (outFolder === undefined) await rm(out, { recursive: true, force: true });
+  const folder = new FolderFiles(out);
+  const encoder = new TextEncoder();
+  for (const [path, text] of files)
+    await folder.write(path, encoder.encode(text));
   console.error(`${files.size} files written to ${out}`);
   return 0;
 }

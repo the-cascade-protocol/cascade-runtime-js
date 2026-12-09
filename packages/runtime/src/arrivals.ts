@@ -299,10 +299,6 @@ function statedOnRevision(
   )?.[2].value;
 }
 
-function key(triple: Triple): string {
-  return triple.map(written).join(" ");
-}
-
 function renamed(
   triples: Iterable<Triple>,
   from: Term,
@@ -1179,9 +1175,10 @@ export class Revisions {
 function refuseUnaccounted(graph: Graph, document: NamedNode, where: string) {
   if (graph.match(document, TYPE, iri(`${PROV}Entity`)).length === 0)
     throw new Refusal(`${where}'s graph does not describe its document`);
-  const accounted = new Set<string>();
+  // Each triple a graph gives is one of its own `triples`, so a triple is told by itself.
+  const accounted = new Set<Triple>();
   const add = (triples: Iterable<Triple>): void => {
-    for (const triple of triples) accounted.add(key(triple));
+    for (const triple of triples) accounted.add(triple);
   };
   add(graph.closure(document));
   for (const activity of graph.subjects(USED, document))
@@ -1198,7 +1195,7 @@ function refuseUnaccounted(graph: Graph, document: NamedNode, where: string) {
       add(graph.match(record));
   }
   scanned(graph.triples.length);
-  if (graph.triples.some((triple) => !accounted.has(key(triple))))
+  if (graph.triples.some((triple) => !accounted.has(triple)))
     throw new Refusal(
       `${where}'s graph holds a statement about no record, version, arrival, document or import`,
     );

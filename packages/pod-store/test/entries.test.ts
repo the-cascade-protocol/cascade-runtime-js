@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CurrentRevisions } from "../src/index.js";
 import { Entries, named } from "../src/node.js";
 import { entries, entryOf, fixtureStore, loadTurtle } from "./derived.js";
 import { newPodStore } from "../src/node.js";
@@ -59,12 +60,15 @@ test("one Same of 600 lab results makes one entry", async () => {
     members
       .map(
         (r) =>
-          `${r} a cascade:LaboratoryTestResult . ${r}Revision a cascade:Revision ; cascade:revisionOf ${r} .`,
+          `${r} a cascade:LaboratoryTestResult . ${r}V prov:specializationOf ${r} ; cascade:patient :subject .
+           ${r}Revision a cascade:Revision ; cascade:revisionOf ${r} ; cascade:version ${r}V .`,
       )
       .join("\n") +
-      `\n:person a prov:Person . :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo :person ;
+      `\n:subject a cascade:Subject . :person a prov:Person .
+        :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo :person ;
         prov:hadMember ${members.join(", ")} .`,
   );
+  new CurrentRevisions(store.db).workOutAll();
   new Entries(store.db).workOut(["urn:x:r300"]);
   assert.equal(entries(store).length, 1);
   assert.equal(entryOf(store, "urn:x:r599"), named("urn:x:r000"));

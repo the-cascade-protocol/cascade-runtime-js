@@ -16,6 +16,7 @@ import { writeViews } from "../dataset.js";
 import { archivedFiles } from "../archives.js";
 import {
   type Assertion,
+  type ConformanceOptions,
   earl,
   type OfferedTool,
   runConformance,
@@ -521,8 +522,30 @@ async function conformed(
     shapes: await Shapes.read(files, () => new OxigraphStore()),
     tools: await toolsOffered(),
     proposer: await proposerOf(),
+    entriesOf: await storeEntries(),
     ...(features === undefined ? {} : { features }),
   });
+}
+
+/** The pod store's reading of a replayed pod's entries, which the examples read in place of the view files (#1124). */
+async function storeEntries(): Promise<
+  NonNullable<ConformanceOptions["entriesOf"]>
+> {
+  const name = "@cascade-runtime/pod-store/node";
+  let built: { conformanceEntries?: ConformanceOptions["entriesOf"] };
+  try {
+    built = (await import(name)) as typeof built;
+  } catch (error) {
+    throw new Error(
+      `${name} answers the examples' entries, and did not load (tsc -b packages/cascade-runtime builds it)`,
+      { cause: error },
+    );
+  }
+  if (built.conformanceEntries === undefined)
+    throw new Error(
+      `${name} loaded but has no \`conformanceEntries\`: its build is stale (tsc -b packages/cascade-runtime builds it)`,
+    );
+  return built.conformanceEntries;
 }
 
 async function reported(

@@ -85,6 +85,58 @@ export interface Reading {
   /** The feature file's folder. */
   readonly folder: string;
   readonly layout: Layout;
+  /** The pod's entries as its store answers them, when the run reads entries from the store (#1124); views otherwise. */
+  readonly entries?: EntriesRead;
+}
+
+/** What a run reads of a replayed pod's entries from the pod's store (#1124), in place of the view files. */
+export interface EntriesRead {
+  /** Each entry of the kind, named as the API names kinds (`allergy`), as its members' IRIs. */
+  of(kind: string): Promise<readonly (readonly string[])[]>;
+  /** The entry holding the record, or undefined when none does. */
+  holding(record: string): Promise<string | undefined>;
+}
+
+/** The kind, as the store's API names it, whose entries a view of the old build listed. */
+const VIEW_KINDS: Readonly<Record<string, string>> = {
+  allergies: "allergy",
+  conditions: "condition",
+  immunizations: "immunization",
+  procedures: "procedure",
+  medications: "medication",
+  "lab-results": "lab-result",
+  observations: "observation",
+  "patient-profile": "patient-profile",
+  variants: "variant",
+  "variant-interpretations": "variant-interpretation",
+};
+
+/** Each entry the view lists, as its members: from the store when the run reads it, else from the view's graph. */
+async function viewEntries(
+  reading: Reading,
+  view: unknown,
+): Promise<(readonly string[])[]> {
+  if (reading.entries !== undefined)
+    return [...(await reading.entries.of(VIEW_KINDS[String(view)] ?? ""))];
+  const entries = new Map<string, string[]>();
+  for (const [entry, member] of await selected(
+    reading.store,
+    `SELECT ?entry ?member WHERE { GRAPH <${viewGraph(reading, view)}> { ?entry <${ENTRY_MEMBER}> ?member } }`,
+  ))
+    entries.set(entry ?? "", [
+      ...(entries.get(entry ?? "") ?? []),
+      member ?? "",
+    ]);
+  return [...entries.values()];
+}
+
+/** Whether an entry holds the record: in the store when the run reads it, else in any view. */
+async function inAnEntry(reading: Reading, record: string): Promise<boolean> {
+  if (reading.entries !== undefined)
+    return (await reading.entries.holding(record)) !== undefined;
+  return reading.store.ask(
+    `ASK { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${record}> } }`,
+  );
 }
 
 /** Why the pod does not read as the step says, or undefined when it does. */
@@ -1772,18 +1824,9 @@ const DEFINITIONS: Definition[] = [
             .join(", "),
         );
       }
-      const entries = new Map<string, string[]>();
-      for (const [entry, member] of await selected(
-        reading.store,
-        `SELECT ?entry ?member WHERE { GRAPH <${viewGraph(reading, view)}> { ?entry <${ENTRY_MEMBER}> ?member } }`,
-      ))
-        entries.set(entry ?? "", [
-          ...(entries.get(entry ?? "") ?? []),
-          member ?? "",
-        ]);
       return compared(
         expected,
-        [...entries.values()]
+        (await viewEntries(reading, view))
           .filter((members) => members.some((member) => held.has(member)))
           .map((members) =>
             members
@@ -1798,9 +1841,7 @@ const DEFINITIONS: Definition[] = [
     "the {view} view has no entry",
     ([view]) =>
       async (reading) =>
-        (await reading.store.ask(
-          `ASK { GRAPH <${viewGraph(reading, view)}> { ?entry <${ENTRY_MEMBER}> ?member } }`,
-        ))
+        (await viewEntries(reading, view)).length > 0
           ? "it has an entry"
           : undefined,
   ),
@@ -1810,12 +1851,7 @@ const DEFINITIONS: Definition[] = [
     const shown: string[] = [];
     for (const thing of listed(words as string)) {
       const name = await reading.words.thing(thing);
-      if (
-        await reading.store.ask(
-          `ASK { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${name}> } }`,
-        )
-      )
-        shown.push(thing);
+      if (await inAnEntry(reading, name)) shown.push(thing);
     }
     return shown.length === 0 ? undefined : `in a view: ${shown.join(", ")}`;
   }),
@@ -1830,11 +1866,7 @@ const DEFINITIONS: Definition[] = [
         );
       for (const words of new Set(rows.map((row) => row.record ?? ""))) {
         const record = await reading.words.record(words);
-        if (
-          await reading.store.ask(
-            `ASK { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${record}> } }`,
-          )
-        )
+        if (await inAnEntry(reading, record))
           found.push(`${words} is in a view`);
         for (const [why, because] of await selected(
           reading.store,

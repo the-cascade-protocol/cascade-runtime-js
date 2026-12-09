@@ -15,7 +15,13 @@ import {
 import { counted, timed, timedAside } from "./probe.js";
 import { codeIri, iri, literal, ntriples, RDF, type Triple } from "./rdf.js";
 import { type References, tableTerms, type TableTerms } from "./references.js";
-import { CASCADE, Refusal, type StepContext } from "./step.js";
+import {
+  CASCADE,
+  Refusal,
+  type StepContext,
+  type StoreRuleList,
+  type StoreTables,
+} from "./step.js";
 import { type Dataset, type Row, Union } from "./store.js";
 
 const PROV = "http://www.w3.org/ns/prov#";
@@ -1892,6 +1898,35 @@ async function runInformedBy(
 }
 
 /**
+ * What a store's matcher reads of the tables: the current rule list version with its rules, none where the tables name
+ * none, and the tables as the store takes them in, a version the tables hold no rows for giving none.
+ */
+export function storeMatcherInputs(
+  references: References,
+  vocabulary: Files,
+): {
+  readonly ruleList: () => Promise<StoreRuleList | undefined>;
+  readonly tables: StoreTables;
+} {
+  return {
+    ruleList: async () => {
+      const version = references.current(await references.ruleList(), []);
+      if (version === undefined) return undefined;
+      const found = await matcherRules(
+        new Graph(await references.rows(version)),
+        vocabulary,
+      );
+      return { version, rules: found.map(({ rule }) => rule) };
+    },
+    tables: {
+      index: references.index.triples,
+      rows: (version: string) =>
+        references.rows(version).catch(() => undefined),
+    },
+  };
+}
+
+/**
  * A matcher run: the records the import, entry session or connect it takes made, or those a sync brought, or, taking none, a
  * recheck. Gives the run's act, if it wrote one.
  */
@@ -1901,26 +1936,27 @@ export async function runMatcher(
   activity?: string,
 ): Promise<string | undefined> {
   const store = context.held;
+  const { ruleList, tables } = storeMatcherInputs(
+    references,
+    context.vocabulary,
+  );
   if (activity !== undefined && store?.match !== undefined) {
     // The store kept beside the pod answers the run for the records the act made, reading no view of the pod.
     const run = await timedAside("matcher.store", () =>
-      store.match!(
-        activity,
-        async () => {
-          const version = references.current(await references.ruleList(), []);
-          if (version === undefined) return undefined;
-          const found = await matcherRules(
-            new Graph(await references.rows(version)),
-            context.vocabulary,
-          );
-          return { version, rules: found.map(({ rule }) => rule) };
-        },
-        context.layout,
-      ),
+      store.match!(activity, ruleList, context.layout, tables),
     );
     for (const { path, triples } of run.files)
       context.writes.add(path, triples);
     return actOfRun(context, activity, run.informed);
+  }
+  if (activity === undefined && store?.recheck !== undefined) {
+    // A recheck over the store (M7), reading no view of the pod.
+    const run = await timedAside("matcher.store.recheck", () =>
+      store.recheck!(ruleList, context.layout, tables),
+    );
+    for (const { path, triples } of run.files)
+      context.writes.add(path, triples);
+    return actOfRun(context, activity, false);
   }
   const takes =
     activity === undefined

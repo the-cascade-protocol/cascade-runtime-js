@@ -168,7 +168,17 @@ export function acceptAskOptions(options: { lens?: string }): void {
 export type KeepStore = (
   pod: Pick<Files, "read" | "list">,
   address: string,
+  beside?: StoreBeside,
 ) => Promise<KeptStore & { readonly reads: StoreReads }>;
+
+/**
+ * Where a store may be kept between sessions, for a pod in a folder that is not encrypted: a file beside the pod's
+ * database, and the pod's revision, which the store compares with the one it was kept at to tell whether it is current.
+ */
+export interface StoreBeside {
+  readonly path: string;
+  revision(): Promise<string>;
+}
 
 export interface Pod {
   /** The pod's naming base, ending in a slash. */
@@ -571,6 +581,8 @@ export interface Parts {
   loadAdapters(): Promise<LoadedAdapters>;
   /** Makes the store a pod keeps beside it; none keeps none, the default. */
   readonly keepStore?: KeepStore;
+  /** The file the store of a pod in the folder is kept in between sessions; none keeps it in memory. */
+  readonly storeBeside?: (folder: string) => string;
 }
 
 /** An export or a download as the importers are given it: the files it is in, and its name there. */
@@ -846,6 +858,7 @@ function newBase(): string {
 
 class OpenPod implements Pod {
   store?: StoreReads;
+  #kept: KeptStore | undefined;
   readonly #parts: Parts;
   readonly #core: CorePod;
   readonly #answers: Answers | undefined;
@@ -1297,6 +1310,12 @@ class OpenPod implements Pod {
     return this.#unheldBefore?.catch(queued) ?? queued();
   }
 
+  /** Keeps the store beside the pod: its calls are the pod's `store`, and it is let go of as the pod closes. */
+  keep(kept: KeptStore & { readonly reads: StoreReads }): void {
+    this.store = kept.reads;
+    this.#kept = kept;
+  }
+
   close(): Promise<void> {
     this.#waiting?.start();
     this.#closing = true;
@@ -1304,6 +1323,7 @@ class OpenPod implements Pod {
       this.#closed = true;
       await this.#core.keepBuild().catch(() => undefined);
       this.#core.close();
+      await this.#kept?.close?.();
       const loaded = this.#adapters;
       this.#adapters = undefined;
       if (loaded !== undefined) await (await loaded).close();
@@ -2030,7 +2050,11 @@ export async function openPodWith(
       folder === undefined
         ? new MemoryFiles(address)
         : parts.folder(folder, address).files;
-    const kept = await parts.keepStore?.(files, address);
+    const kept = await parts.keepStore?.(
+      files,
+      address,
+      storeBeside(parts, folder, files, address, encrypted),
+    );
     const core = coreOver(
       parts,
       references,
@@ -2064,7 +2088,7 @@ export async function openPodWith(
       encrypted,
       title !== undefined,
     );
-    if (kept !== undefined) pod.store = kept.reads;
+    if (kept !== undefined) pod.keep(kept);
     return pod;
   }
   const store = parts.newStore();
@@ -2088,7 +2112,11 @@ export async function openPodWith(
     titled: title !== undefined,
   });
   const files = parts.folder(folder, address).files;
-  const kept = await parts.keepStore?.(files, address);
+  const kept = await parts.keepStore?.(
+    files,
+    address,
+    storeBeside(parts, folder, files, address, encrypted),
+  );
   const core = coreOver(
     parts,
     references,
@@ -2114,8 +2142,24 @@ export async function openPodWith(
       ? undefined
       : await tablesChanged(parts.tables, references, core, address, disk.name),
   );
-  if (kept !== undefined) pod.store = kept.reads;
+  if (kept !== undefined) pod.keep(kept);
   return pod;
+}
+
+/** Where the store of a pod in a folder is kept between sessions: beside the pod, unless the pod is encrypted. */
+function storeBeside(
+  parts: Parts,
+  folder: string | undefined,
+  files: Files,
+  address: string,
+  encrypted: boolean,
+): StoreBeside | undefined {
+  const path = folder === undefined ? undefined : parts.storeBeside?.(folder);
+  if (path === undefined || encrypted) return undefined;
+  return {
+    path,
+    revision: () => podRevision(files, parts.layout, address),
+  };
 }
 
 /**

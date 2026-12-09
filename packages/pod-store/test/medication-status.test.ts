@@ -20,6 +20,10 @@ async function statuses(
   );
   for (const [, record] of turtle.matchAll(/^<(urn:cascade:output-\d+)> a /gm))
     turtle += `<${record}-revision> a <https://ns.cascadeprotocol.org/cascade#Revision> ; <https://ns.cascadeprotocol.org/cascade#revisionOf> <${record}> ; <https://ns.cascadeprotocol.org/cascade#version> <${record}-version> .\n`;
+  // The patient the entries name is Ben, the pod's subject.
+  for (const [, patient] of new Set(turtle.matchAll(/#patient> <([^>]+)>/g)))
+    turtle += `<${patient}> a <https://ns.cascadeprotocol.org/cascade#Subject> .
+`;
   const store = newPodStore();
   store.load(file, await parsed(turtle, file));
   workOutAll(store);

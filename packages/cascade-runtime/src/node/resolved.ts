@@ -115,6 +115,11 @@ export function databaseBeside(
   return databaseAt(join(besideFolder(path), ...name.split("/")));
 }
 
+/** The file the store of the pod in the folder is kept in between sessions (#1124), beside its database. */
+export function storeBeside(path: string): string {
+  return join(besideFolder(path), "store.db");
+}
+
 const PACKAGE = fileURLToPath(new URL("../../../", import.meta.url));
 const STARTER = join(PACKAGE, "components", "tables");
 
@@ -174,7 +179,11 @@ export async function keptBeside<
   version: string,
   code: () => Promise<string>,
 ): Promise<
-  P & Pick<Parts, "answers" | "builtBeside" | "builtCode" | "databaseBeside">
+  P &
+    Pick<
+      Parts,
+      "answers" | "builtBeside" | "builtCode" | "databaseBeside" | "storeBeside"
+    >
 > {
   const clean = parts.local.resolved.uncommitted === 0;
   if (clean && /-commit-[0-9a-f]+$/.test(version))
@@ -182,6 +191,7 @@ export async function keptBeside<
       ...parts,
       answers: { runtime: version, at: answersBeside },
       databaseBeside,
+      storeBeside,
     };
   return clean && !parts.performer.includes("#")
     ? {
@@ -189,8 +199,9 @@ export async function keptBeside<
         builtBeside: answersBeside,
         builtCode: await code(),
         databaseBeside,
+        storeBeside,
       }
-    : parts;
+    : { ...parts, storeBeside };
 }
 
 /**

@@ -48,8 +48,12 @@ WHERE EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attributed_to AND clas
                     AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = replaces.judgment));
 
 -- A judgment that counts under the everyday lens: a person's that stands, or the matcher's that stands and that an
--- assertion nothing invalidated asserts. Not yet here: the lens's checks that the assertion's rule runs the query it
--- was asserted with, and that the reference versions the judgment used are current (M7); they come with the matcher.
+-- assertion nothing invalidated asserts, and which no recheck found stale (M7, `matcher_stale`).
+--
+-- The everyday lens's M7 check, worked out by a recheck just before it (src/matcher.ts): a matcher Same is stale when
+-- the current rule list has no row for its rule with the query hash it was asserted with, or when it used a table
+-- version the tables revise whose current version does not join its members.
+CREATE TABLE IF NOT EXISTS matcher_stale (judgment TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 CREATE VIEW IF NOT EXISTS counting_judgment AS
 SELECT judgment.* FROM judgment
 WHERE NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = judgment.iri)
@@ -59,7 +63,8 @@ WHERE NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = judgment.iri)
        OR (judgment.attributed_to = 'cascade:CascadeMatcher'
            AND EXISTS (SELECT 1 FROM matcher_assertion assertion
                        WHERE assertion.judgment = judgment.iri
-                         AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri))));
+                         AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri))
+           AND NOT EXISTS (SELECT 1 FROM matcher_stale WHERE matcher_stale.judgment = judgment.iri)));
 
 -- What the matcher looks up (src/matcher.ts): a version's statements, the versions that state one code, and the record
 -- a current version is of.
@@ -88,3 +93,45 @@ CREATE TABLE IF NOT EXISTS entry (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, name, iri);
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, date, iri);
+
+-- A record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts in none:
+-- one with no current version; one whose current version its source marks entered in error (an allergy also refuted);
+-- one a counting Erroneous names, or whose current revision an import brought that a counting Erroneous names; and one
+-- whose current version names no patient known to be the subject: neither a subject itself nor a profile a counting
+-- About ties to a subject with no counting NotAbout over it for them.
+CREATE VIEW IF NOT EXISTS left_out AS
+SELECT record.iri AS record, 'cascade:NoCurrentVersion' AS reason FROM record
+WHERE NOT EXISTS (SELECT 1 FROM current WHERE current.record = record.iri)
+UNION ALL
+SELECT current.record, 'cascade:EnteredInErrorAtSource' FROM current
+JOIN record ON record.iri = current.record
+JOIN record_kind ON record_kind.class = record.kind
+JOIN other said ON said.subject = current.version
+WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-in-error')
+   OR (said.predicate = 'cascade:verificationStatus' AND said.object = 'refuted' AND record_kind.kind_word = 'Allergy')
+   OR (said.predicate = 'cascade:workflowStatus' AND said.object = 'entered-in-error'
+       AND record_kind.kind_word IN ('Immunization', 'Lab result', 'Procedure', 'Variant', 'Variant interpretation',
+                                     'Report', 'Note or document', 'Medication dispense'))
+   OR (said.predicate = 'cascade:noteOrDocumentContentStatus' AND said.object = 'entered-in-error'
+       AND record_kind.kind_word = 'Note or document')
+UNION ALL
+SELECT member.member, 'cascade:JudgedErroneous' FROM judgment_member member
+JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
+UNION ALL
+SELECT current.record, 'cascade:ImportJudgedErroneous' FROM current
+JOIN revision_activity brought ON brought.revision = current.revision
+JOIN judgment_member member ON member.member = brought.activity
+JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
+UNION ALL
+SELECT current.record, 'cascade:NotTheSubjects' FROM current
+JOIN version ON version.iri = current.version
+WHERE NOT EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient AND is_a.class = 'cascade:Subject')
+  AND NOT EXISTS (
+    SELECT 1 FROM judgment_member member
+    JOIN counting_judgment about ON about.iri = member.judgment AND about.verdict = 'cascade:About'
+    WHERE member.member = version.patient
+      AND NOT EXISTS (
+        SELECT 1 FROM judgment_member denied
+        JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
+        WHERE denied.member = version.patient AND not_about.about IS about.about));
+CREATE INDEX IF NOT EXISTS version_patient ON version (patient);
