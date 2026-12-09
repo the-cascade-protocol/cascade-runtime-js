@@ -67,3 +67,23 @@ WHERE NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = judgment.iri)
 CREATE INDEX IF NOT EXISTS other_subject ON other (subject, predicate);
 CREATE INDEX IF NOT EXISTS other_value ON other (predicate, object);
 CREATE INDEX IF NOT EXISTS current_version ON current (version);
+
+-- What a list shows of each entry, worked out again for the entries whose members a write touched
+-- (src/entry-rows.ts). The lead is a member the person entered when the entry holds one, else the member whose current
+-- revision ranks first (C6); the status comes from the member that ranks first of those whose current version states
+-- one, never from one the person entered for a kind whose status comes only from documents. Ranking: the latest
+-- source change time, with those carrying none; then the greatest observation time; then the least IRI. Not yet here:
+-- a Before between members, and ClockDiscounted, in the ranking.
+CREATE TABLE IF NOT EXISTS entry (
+  iri         TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL,
+  lead        TEXT NOT NULL,
+  name        TEXT,
+  status      TEXT,
+  criticality TEXT,
+  -- The date the entry sorts by: the lead's current version's onset, for an allergy.
+  date        TEXT,
+  sources     INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, name, iri);
+CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, date, iri);

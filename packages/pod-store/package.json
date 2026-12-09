@@ -10,6 +10,7 @@
     "./node": "./dist/src/node.js"
   },
   "dependencies": {
+    "@cascade-runtime/fhir-pull": "0.0.0",
     "@cascade-runtime/runtime": "0.0.0"
   }
 }
