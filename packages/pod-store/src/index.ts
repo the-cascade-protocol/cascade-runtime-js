@@ -115,6 +115,8 @@ export class PodStore {
    * first use, and kept as rows are added: so whether a row names a subject is looked up in memory, not asked per file.
    */
   readonly #names = new Map<string, Set<string> | undefined>();
+  /** `#statements`' reads, by their SQL: a few for each table, of every subject or of those asked, prepared once. */
+  readonly #reads = new Map<string, Statement>();
 
   /** Over a database the layout has been run in. */
   constructor(
@@ -568,7 +570,11 @@ export class PodStore {
         ? ""
         : ` AND ${column} IN (SELECT value FROM json_each(?))`;
     const rows = (sql: string): IterableIterator<Record<string, Cell>> => {
-      const statement = this.db.prepare(sql);
+      let statement = this.#reads.get(sql);
+      if (statement === undefined) {
+        statement = this.db.prepare(sql);
+        this.#reads.set(sql, statement);
+      }
       const times = (sql.match(/json_each\(\?\)/g) ?? []).length;
       return statement.iterate(
         ...Array<string>(times).fill(asked ?? ""),
