@@ -15,52 +15,62 @@ import { long } from "./terms.js";
  * Not yet here: a record left out of every view (the vocabulary's excluded-* derivations) is still in an entry.
  */
 export class Entries {
-  readonly #samesOf;
-  readonly #membersOf;
-  readonly #differentsAmong;
-  readonly #personsSamesOf;
-  readonly #kindOf;
-  readonly #matesOf;
   readonly #person;
+  readonly #personsSame;
+  readonly #put;
+  readonly #mates;
+  readonly #sames;
+  readonly #differents;
+  readonly #kinds;
   readonly #drop;
   readonly #keep;
 
   constructor(readonly db: Database) {
-    this.#samesOf = db.prepare(
-      `SELECT DISTINCT judgment.iri FROM judgment_member member
+    // The records a step reads about, put in a table of their own so that each step is one query for all of them.
+    db.exec(
+      "CREATE TEMP TABLE IF NOT EXISTS entries_at (record TEXT PRIMARY KEY) WITHOUT ROWID",
+    );
+    this.#put = db.prepare(
+      "INSERT OR IGNORE INTO temp.entries_at (record) VALUES (?)",
+    );
+    this.#mates = db.prepare(
+      `SELECT DISTINCT mate.record FROM temp.entries_at at
+       JOIN entry_member member ON member.record = at.record
+       JOIN entry_member mate ON mate.entry = member.entry`,
+    );
+    this.#sames = db.prepare(
+      `SELECT DISTINCT judgment.iri AS same, other.member FROM temp.entries_at at
+       JOIN judgment_member member ON member.member = at.record
        JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
-       WHERE member.member = ?`,
+       JOIN judgment_member other ON other.judgment = judgment.iri`,
     );
-    this.#membersOf = db.prepare(
-      "SELECT member FROM judgment_member WHERE judgment = ?",
-    );
-    this.#differentsAmong = db.prepare(
-      `SELECT DISTINCT judgment.iri, judgment.attributed_to AS maker, other.member AS other
-       FROM judgment_member member
+    this.#differents = db.prepare(
+      `SELECT DISTINCT member.member, other.member AS other, judgment.attributed_to AS maker
+       FROM temp.entries_at at
+       JOIN judgment_member member ON member.member = at.record
        JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Different'
-       JOIN judgment_member other ON other.judgment = judgment.iri AND other.member <> member.member
-       WHERE member.member = ?`,
+       JOIN judgment_member other ON other.judgment = judgment.iri AND other.member <> member.member`,
     );
-    this.#personsSamesOf = db.prepare(
-      `SELECT DISTINCT judgment.iri FROM judgment_member member
-       JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
-       WHERE member.member = ? AND EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attributed_to AND class = 'prov:Person')
-         AND EXISTS (SELECT 1 FROM judgment_member both WHERE both.judgment = judgment.iri AND both.member = ?)`,
-    );
-    this.#kindOf = db.prepare(
-      `SELECT record.kind FROM record JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
-       WHERE record.iri = ?
-         AND (EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
-              OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri))`,
-    );
-    this.#matesOf = db.prepare(
-      `SELECT mate.record FROM entry_member member JOIN entry_member mate ON mate.entry = member.entry
-       WHERE member.record = ?`,
+    this.#kinds = db.prepare(
+      `SELECT record.iri, record.kind FROM temp.entries_at at
+       JOIN record ON record.iri = at.record
+       JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+       WHERE EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
+          OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri)`,
     );
     this.#person = db.prepare(
       "SELECT 1 FROM is_a WHERE subject = ? AND class = 'prov:Person'",
     );
-    this.#drop = db.prepare("DELETE FROM entry_member WHERE record = ?");
+    this.#personsSame = db.prepare(
+      `SELECT 1 FROM judgment_member member
+       JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       WHERE member.member = ? AND EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attributed_to AND class = 'prov:Person')
+         AND EXISTS (SELECT 1 FROM judgment_member both WHERE both.judgment = judgment.iri AND both.member = ?)
+       LIMIT 1`,
+    );
+    this.#drop = db.prepare(
+      "DELETE FROM entry_member WHERE record IN (SELECT record FROM temp.entries_at)",
+    );
     this.#keep = db.prepare(
       "INSERT INTO entry_member (record, entry) VALUES (?, ?)",
     );
@@ -69,7 +79,7 @@ export class Entries {
   /** Works out again the entries of the records named and of every record a Same joins to them, or joined before. */
   workOut(records: Iterable<string>): void {
     this.db.transaction(() => {
-      const group = this.#reached(records);
+      const { reached, sames } = this.#reached(records);
       const parent = new Map<string, string>();
       const find = (at: string): string => {
         let root = at;
@@ -86,36 +96,35 @@ export class Entries {
         const [ra, rb] = [find(a), find(b)];
         if (ra !== rb) parent.set(ra, rb);
       };
-      for (const same of group.sames) {
-        const members = this.#strings(this.#membersOf, [same], "member");
-        const apart = members.flatMap((member) =>
-          this.#differentFrom(member)
-            .filter((other) => members.includes(other))
-            .map((other) => [member, other] as const),
+      this.#fill(reached);
+      const apart = this.#apart();
+      for (const members of sames.values()) {
+        const split = members.some((member) =>
+          members.some((other) => apart.has(`${member} ${other}`)),
         );
-        if (apart.length === 0) {
+        if (!split) {
           for (const member of members.slice(1))
             join(members[0] ?? member, member);
           continue;
         }
-        const differ = new Set(apart.map(([a, b]) => `${a} ${b}`));
         for (const a of members)
           for (const b of members)
-            if (a < b && !differ.has(`${a} ${b}`) && !differ.has(`${b} ${a}`))
+            if (a < b && !apart.has(`${a} ${b}`) && !apart.has(`${b} ${a}`))
               join(a, b);
       }
+      const kinds = new Map(
+        this.#kinds
+          .all()
+          .map((row) => [String(row["iri"]), String(row["kind"])] as const),
+      );
       const least = new Map<string, string>();
-      const kinds = new Map<string, string>();
-      for (const record of group.records) {
-        const kind = this.#kindOf.get(record)?.["kind"];
-        if (typeof kind !== "string") continue;
-        kinds.set(record, kind);
+      for (const [record, kind] of kinds) {
         const key = `${find(record)} ${kind}`;
         const now = least.get(key);
         if (now === undefined || long(record) < long(now))
           least.set(key, record);
       }
-      for (const record of group.records) this.#drop.run(record);
+      this.#drop.run();
       for (const [record, kind] of kinds)
         this.#keep.run(
           record,
@@ -135,57 +144,61 @@ export class Entries {
     );
   }
 
-  /** The members currently different from `member`. */
-  #differentFrom(member: string): string[] {
-    const rows = this.#differentsAmong.all(member) as {
-      maker: string | null;
-      other: string;
-    }[];
-    return rows
-      .filter(
-        ({ maker, other }) =>
-          this.#isPerson(maker) ||
-          this.#personsSamesOf.all(member, other).length === 0,
-      )
-      .map(({ other }) => other);
+  /** Puts the records named, and only those, in the table each step reads. */
+  #fill(records: Iterable<string>): void {
+    this.db.exec("DELETE FROM temp.entries_at");
+    for (const record of records) this.#put.run(record);
   }
 
-  #isPerson(agent: string | null): boolean {
-    return agent !== null && this.#person.get(agent) !== undefined;
+  /**
+   * The pairs of the records in the step's table that are currently different, as `a b` both ways round: a counting
+   * Different names both, unless no person made it and a person's counting Same names both.
+   */
+  #apart(): Set<string> {
+    const apart = new Set<string>();
+    for (const row of this.#differents.all()) {
+      const [member, other] = [String(row["member"]), String(row["other"])];
+      const maker = row["maker"];
+      const person =
+        typeof maker === "string" && this.#person.get(maker) !== undefined;
+      if (!person && this.#personsSame.get(member, other) !== undefined)
+        continue;
+      apart.add(`${member} ${other}`);
+      apart.add(`${other} ${member}`);
+    }
+    return apart;
   }
 
   /**
    * The records the named ones reach through counting Sames, and those that shared an entry with any of them, until
-   * nothing more is reached; and the Sames that join them.
+   * nothing more is reached; and the members of each Same that joins them. Read in waves: each wave is one query for
+   * every record it newly reached, so the cost follows the records reached, not one query each.
    */
   #reached(records: Iterable<string>): {
-    records: Set<string>;
-    sames: Set<string>;
+    reached: Set<string>;
+    sames: Map<string, string[]>;
   } {
     const reached = new Set<string>();
-    const sames = new Set<string>();
-    const next = [...records];
-    for (let at = next.pop(); at !== undefined; at = next.pop()) {
-      if (reached.has(at)) continue;
-      reached.add(at);
-      for (const mate of this.#strings(this.#matesOf, [at], "record"))
-        if (!reached.has(mate)) next.push(mate);
-      for (const same of this.#strings(this.#samesOf, [at], "iri")) {
-        if (sames.has(same)) continue;
-        sames.add(same);
-        for (const member of this.#strings(this.#membersOf, [same], "member"))
-          if (!reached.has(member)) next.push(member);
+    const sames = new Map<string, string[]>();
+    let wave = [...new Set(records)];
+    while (wave.length > 0) {
+      for (const record of wave) reached.add(record);
+      this.#fill(wave);
+      const next = new Set<string>();
+      for (const row of this.#mates.all()) {
+        const mate = String(row["record"]);
+        if (!reached.has(mate)) next.add(mate);
       }
+      for (const row of this.#sames.all()) {
+        const [same, member] = [String(row["same"]), String(row["member"])];
+        const members = sames.get(same) ?? [];
+        if (!members.includes(member)) members.push(member);
+        sames.set(same, members);
+        if (!reached.has(member)) next.add(member);
+      }
+      wave = [...next];
     }
-    return { records: reached, sames };
-  }
-
-  #strings(
-    statement: ReturnType<Database["prepare"]>,
-    parameters: readonly string[],
-    column: string,
-  ): string[] {
-    return statement.all(...parameters).map((row) => String(row[column]));
+    return { reached, sames };
   }
 }
 

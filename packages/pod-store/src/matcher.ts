@@ -585,6 +585,16 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
  * Not yet here: the recheck (M7); a reference version's description (M8); the version a pod names, or a story's
  * default, as a table's current version (M10); R19, a note grown within one organization.
  */
+/** What one run of the matcher has read from the store, so that it reads each once. */
+class RunMemo {
+  readonly arrival = new Map<string, string>();
+  readonly members = new Map<string, readonly string[]>();
+  readonly sames = new Map<string, readonly string[]>();
+  readonly touched = new Set<string>();
+  /** `record other` for each taken record and each a counting Different names with it. */
+  readonly different = new Set<string>();
+}
+
 export class PodMatcher {
   readonly #entries;
   readonly #taken;
@@ -599,6 +609,12 @@ export class PodMatcher {
   readonly #membersOf;
   readonly #different;
   readonly #baseUrls;
+  readonly #current;
+  readonly #putNear;
+  readonly #nearSames;
+  readonly #nearArrivals;
+  /** What one run has looked up, kept for the run: a later record sees the Sames an earlier one filed (M5). */
+  #run = new RunMemo();
 
   constructor(
     readonly store: PodStore,
@@ -658,17 +674,39 @@ export class PodMatcher {
     this.#membersOf = db.prepare(
       "SELECT member FROM judgment_member WHERE judgment = ?",
     );
+    // Every taken record and what a counting Different names with it, in one query for the run: a run files only Sames.
     this.#different = db.prepare(
-      `SELECT 1 FROM judgment_member mine
-       JOIN counting_judgment judgment ON judgment.iri = mine.judgment AND judgment.verdict = 'cascade:Different'
-       JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member = ?
-       WHERE mine.member = ?`,
+      `SELECT DISTINCT mine.member AS record, theirs.member AS other
+       FROM temp.matcher_taken taken
+       JOIN judgment_member mine ON mine.member = taken.record
+       JOIN judgment ON judgment.iri = mine.judgment AND judgment.verdict = 'cascade:Different'
+       JOIN counting_judgment counting ON counting.iri = judgment.iri
+       JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member <> mine.member`,
     );
     this.#baseUrls = db.prepare(
       "SELECT base_url FROM record_base_url WHERE record = ?",
     );
     this.#exposure = db.prepare(
       "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
+    );
+    this.#current = db.prepare("SELECT version FROM current WHERE record = ?");
+    db.exec(
+      "CREATE TEMP TABLE IF NOT EXISTS matcher_near (record TEXT PRIMARY KEY) WITHOUT ROWID",
+    );
+    this.#putNear = db.prepare(
+      "INSERT OR IGNORE INTO temp.matcher_near (record) VALUES (?)",
+    );
+    // For the records near a run, in one query each: the counting Sames naming them with all their members, and when
+    // each record (theirs and those members) first arrived.
+    this.#nearSames = db.prepare(
+      `SELECT DISTINCT judgment.iri AS same, near.record, other.member FROM temp.matcher_near near
+       JOIN judgment_member member ON member.member = near.record
+       JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       JOIN judgment_member other ON other.judgment = judgment.iri`,
+    );
+    this.#nearArrivals = db.prepare(
+      `SELECT near.record, min(revision.generated_at_instant) AS arrived FROM temp.matcher_near near
+       LEFT JOIN revision ON revision.record = near.record GROUP BY near.record`,
     );
   }
 
@@ -693,6 +731,15 @@ export class PodMatcher {
         matched.set(record, byRule);
       }
     const written: Written[] = [];
+    this.#run = new RunMemo();
+    for (const row of this.#different.all())
+      this.#run.different.add(
+        `${String(row["record"])} ${String(row["other"])}`,
+      );
+    this.#readNear(
+      taken.map(({ record }) => record),
+      matched,
+    );
     for (const { record } of taken)
       for (const rule of this.ruleList.rules)
         for (const [origin, others] of matched.get(record)?.get(rule.term) ??
@@ -705,6 +752,9 @@ export class PodMatcher {
           else
             written.push(...(await this.#file(record, rule, others, origin)));
         }
+    // The entries of every record a filed judgment names, worked out once for the run, not once a judgment.
+    if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
+    this.#run = new RunMemo();
     return written;
   }
 
@@ -968,14 +1018,30 @@ export class PodMatcher {
    * holds the record or a record that arrived after it, so a run again over the same records reaches the same star.
    */
   #star(record: string, others: readonly string[]): string[] {
-    const arrival = (name: string) =>
-      String(this.#arrived.get(name)?.["arrived"] ?? "");
+    const memo = this.#run;
+    const arrival = (name: string): string => {
+      let at = memo.arrival.get(name);
+      if (at === undefined) {
+        at = String(this.#arrived.get(name)?.["arrived"] ?? "");
+        memo.arrival.set(name, at);
+      }
+      return at;
+    };
+    const membersOf = (judgment: string): readonly string[] => {
+      let members = memo.members.get(judgment);
+      if (members === undefined) {
+        members = this.#membersOf
+          .all(judgment)
+          .map((row) => String(row["member"]));
+        memo.members.set(judgment, members);
+      }
+      return members;
+    };
     const mine = arrival(record);
     const allowed = (judgment: string) =>
-      this.#membersOf
-        .all(judgment)
-        .map((row) => String(row["member"]))
-        .every((member) => member !== record && arrival(member) <= mine);
+      membersOf(judgment).every(
+        (member) => member !== record && arrival(member) <= mine,
+      );
     const groupOf = new Map<string, number>();
     let groups = 0;
     for (const start of others) {
@@ -985,11 +1051,9 @@ export class PodMatcher {
       groupOf.set(start, group);
       while (queue.length > 0) {
         const at = queue.pop() as string;
-        for (const row of this.#samesOf.all(at)) {
-          const judgment = String(row["iri"]);
+        for (const judgment of this.#samesOf_(at)) {
           if (!allowed(judgment)) continue;
-          for (const member of this.#membersOf.all(judgment)) {
-            const name = String(member["member"]);
+          for (const name of membersOf(judgment)) {
             if (groupOf.has(name)) continue;
             groupOf.set(name, group);
             queue.push(name);
@@ -1006,11 +1070,70 @@ export class PodMatcher {
       const sorted = group.map(long).sort(byCodePoint);
       return (
         sorted.find(
-          (other) => this.#different.get(record, short(other)) === undefined,
+          (other) => !memo.different.has(`${record} ${short(other)}`),
         ) ?? (sorted[0] as string)
       );
     });
     return [long(record), ...chosen].sort(byCodePoint);
+  }
+
+  /**
+   * Reads ahead, in one query each, what the stars of a run look up: the Sames naming the taken records and what they
+   * matched, those Sames' members, and when each of them arrived. A star that reaches further reads the rest one by one.
+   */
+  #readNear(
+    taken: readonly string[],
+    matched: ReadonlyMap<
+      string,
+      ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>
+    >,
+  ): void {
+    const memo = this.#run;
+    const near = new Set(taken);
+    for (const byRule of matched.values())
+      for (const byOrigin of byRule.values())
+        for (const others of byOrigin.values())
+          for (const other of others) near.add(other);
+    const members = new Map<string, Set<string>>();
+    this.#near(near);
+    for (const record of near) memo.sames.set(record, []);
+    for (const row of this.#nearSames.all()) {
+      const [same, record, member] = [
+        String(row["same"]),
+        String(row["record"]),
+        String(row["member"]),
+      ];
+      const sames = memo.sames.get(record) as string[];
+      if (!sames.includes(same)) sames.push(same);
+      const of = members.get(same) ?? new Set<string>();
+      of.add(member);
+      members.set(same, of);
+    }
+    for (const [same, of] of members) memo.members.set(same, [...of]);
+    const arrivals = new Set(near);
+    for (const of of members.values())
+      for (const member of of) arrivals.add(member);
+    this.#near(arrivals);
+    for (const row of this.#nearArrivals.all())
+      memo.arrival.set(String(row["record"]), String(row["arrived"] ?? ""));
+  }
+
+  #near(records: Iterable<string>): void {
+    const { db } = this.store;
+    db.exec("DELETE FROM temp.matcher_near");
+    db.transaction(() => {
+      for (const record of records) this.#putNear.run(record);
+    });
+  }
+
+  /** The counting Sames naming a record, as the run has them: those the store holds and those the run filed since. */
+  #samesOf_(record: string): readonly string[] {
+    let sames = this.#run.sames.get(record);
+    if (sames === undefined) {
+      sames = this.#samesOf.all(record).map((row) => String(row["iri"]));
+      this.#run.sames.set(record, sames);
+    }
+    return sames;
   }
 
   async #file(
@@ -1020,9 +1143,7 @@ export class PodMatcher {
     origin = "",
   ): Promise<Written[]> {
     const members = this.#star(record, others);
-    const current = this.store.db.prepare(
-      "SELECT version FROM current WHERE record = ?",
-    );
+    const current = this.#current;
     const used = members
       .map((member) =>
         long(
@@ -1110,7 +1231,17 @@ export class PodMatcher {
           members,
         ),
       );
-    if (files.length > 0) this.#entries.workOut(members.map(short));
+    if (files.length > 0) {
+      // The judgment counts now its assertion is in: a later record of the run sees it.
+      const named = members.map(short);
+      this.#run.members.set(short(name), named);
+      for (const member of named) {
+        this.#run.touched.add(member);
+        const sames = this.#run.sames.get(member);
+        if (sames !== undefined && !sames.includes(short(name)))
+          this.#run.sames.set(member, [...sames, short(name)]);
+      }
+    }
     return files;
   }
 
