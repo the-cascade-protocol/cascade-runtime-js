@@ -10,7 +10,7 @@ import {
   type LabChange,
 } from "./changes.js";
 import { checkInput, type InputSchema } from "./check.js";
-import { type Row, textRow } from "./row-text.js";
+import type { Row } from "./row-text.js";
 import { STORE_DECLARED, type StoreReads } from "./store-tools.js";
 import type {
   Answer,
@@ -20,11 +20,9 @@ import type {
   Written,
 } from "./proposals.js";
 import {
-  HISTORY_QUESTION,
   medicationsNotChecked,
   medicationsSharingAnIngredient,
   reportsDifferingFromClinVar,
-  VARIANTS_QUESTION,
   variantsAsked,
   variantsNotChecked,
   type MedicationNotChecked,
@@ -45,15 +43,10 @@ export type {
   Written,
 } from "./proposals.js";
 
-// ---- The compact read's names: its handles and its shapes. The read itself is Node's (`compact-read.ts`, behind `podReads`). ----
+// ---- Handles and shapes. ----
 
 /** The question whose rows name each entry's records and the documents they came from. */
 export const PROVENANCE_QUESTION = "entry/Where it came from";
-const NOT_CARRIED_QUESTION =
-  "pod/What each document holds that was not carried";
-
-/** The most characters one answer of the compact read holds as JSON: under the 30,000 a shell's output is cut at. */
-export const PAGE_CHARACTERS = 24_000;
 
 /** A handle: a letter of the entry's view, then the start of the entry's fragment, at least 8 of its 64 hex digits. */
 export const HANDLE = /^([A-Z])([0-9a-f]{8,64})$/;
@@ -150,76 +143,6 @@ export interface CompactAnswer {
   readonly views: readonly CompactView[];
   readonly next?: Readonly<Record<string, unknown>>;
 }
-
-/** What the compact read is asked: its questions in order, where a page starts and the entries it is cut to. */
-export interface CompactInput {
-  readonly questions: readonly string[];
-  /** The views it leaves out, each with the reason. */
-  readonly leftOut?: Readonly<Record<string, string>>;
-  readonly offset?: number;
-  readonly entries?: readonly string[];
-  /** The input a page's `next` repeats, beside its offset. */
-  readonly again: Readonly<Record<string, unknown>>;
-}
-
-/** The entries `wanted` names, each by its IRI or its handle among `members`. @throws Refusal for one that names none. */
-export async function entriesNamed(
-  wanted: readonly string[],
-  members: readonly Row[],
-): Promise<Set<string>> {
-  const pairs = members
-    .map(textRow)
-    .flatMap(({ entry, record }) =>
-      entry === undefined
-        ? []
-        : [{ entry, ...(record === undefined ? {} : { record }) }],
-    );
-  const found = new Set<string>();
-  for (const each of wanted) {
-    const entry = HANDLE.test(each) ? await entryOfHandle(each, pairs) : each;
-    if (entry === undefined)
-      throw new Refusal(`no entry of the pod has the handle ${each}`);
-    found.add(entry);
-  }
-  return found;
-}
-
-/** The questions `ask` offers: the person's own records, what their reports and notes say, who they are, where an entry came from, every field of an entry and what needs review. Never free SPARQL. */
-export const QUESTIONS = [
-  "pod/My active allergies",
-  "pod/My active conditions",
-  "pod/My condition history",
-  "pod/My active medications",
-  HISTORY_QUESTION,
-  "pod/My lab results",
-  "pod/My observations",
-  "pod/My immunizations",
-  "pod/My procedures",
-  VARIANTS_QUESTION,
-  "pod/My reports, notes and documents",
-  "pod/The person this pod is about",
-  NOT_CARRIED_QUESTION,
-  "entry/Where it came from",
-  "entry/What it shows",
-  "entry/What needs review",
-];
-/** The views the compact read leaves out, each with the reason. */
-export const LEFT_OUT_OF_THE_COMPACT_READ: Readonly<Record<string, string>> = {
-  "pod/My active conditions": "every entry is in pod/My condition history",
-  "pod/My active medications": `every entry is in ${HISTORY_QUESTION}`,
-  [NOT_CARRIED_QUESTION]:
-    "its rows describe documents, not the person's records",
-};
-/** What the compact read holds, in order: the person's own records and who they are, then what needs review. */
-export const COMPACT_QUESTIONS: readonly string[] = QUESTIONS.filter(
-  (question) =>
-    (question.startsWith("pod/") &&
-      !Object.hasOwn(LEFT_OUT_OF_THE_COMPACT_READ, question)) ||
-    question === "entry/What needs review",
-);
-/** How many rows `ask` gives unless asked for more: a pod's lab results run to thousands of tokens. */
-export const DEFAULT_ROWS = 50;
-export const MAXIMUM_ROWS = 500;
 
 /** A lab change as `find_changes` gives it: compact, with the entry of its medication kept so it can be cited. */
 export type CitedLabChange = CompactLabChange & {

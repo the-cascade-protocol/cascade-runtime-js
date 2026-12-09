@@ -30,8 +30,15 @@ import {
   type Tie,
   type Verdict,
 } from "./citations.js";
-import type { CompactSources } from "./compact-read.js";
 import type { StoreFact, StoreReads } from "./store-tools.js";
+
+/** The sources of a pod's records: each record's source and who wrote it. */
+interface CompactSources {
+  /** The short name of the source a record is from; undefined for a record of no document named. */
+  of(record: string): string | undefined;
+  /** Who wrote a source's documents, by its short name. */
+  writtenBy(source: string): string | undefined;
+}
 
 /** A source is named by the record that states a value, its IRI as the store's `entry` gives its members. */
 const STORE_SOURCES: CompactSources = {

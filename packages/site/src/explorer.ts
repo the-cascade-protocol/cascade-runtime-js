@@ -9,7 +9,6 @@ import {
   comparison,
   type Files,
   type Layout,
-  QUERIES,
   RDF,
   RULE_LIST,
   readText,
@@ -24,6 +23,9 @@ import {
 import type { EntryListed, StoreCalls } from "@cascade-runtime/pod-store/node";
 import { numberOf } from "./spec.js";
 import { expanded, PREFIXES, prefixed } from "./terms.js";
+
+/** The vocabulary folder its queries are under. */
+const QUERIES = "queries/";
 
 /** The data object of a pod's explorer, written beside the pod's page. */
 export const EXPLORER_FILE = "explorer.json";

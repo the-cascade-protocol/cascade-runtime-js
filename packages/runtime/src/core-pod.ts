@@ -557,7 +557,7 @@ export class CorePod {
   async #writeManifest(at: string): Promise<void> {
     const { pod, layout, address, title } = this.#options;
     const files: [string, readonly Triple[]][] = [
-      [layout.typeIndex, typeIndex(address, layout, new Set())],
+      [layout.typeIndex, typeIndex(address, layout)],
       [
         layout.manifest,
         manifest(address + layout.manifest, title, at, this.#head?.snapshot),

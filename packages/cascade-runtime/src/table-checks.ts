@@ -7,10 +7,6 @@ import { terms } from "./terms.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 
-export const VARIANTS_QUESTION = "pod/My genetic variants";
-export const REPORTS_QUESTION = "pod/What each report says of a variant";
-export const HISTORY_QUESTION = "pod/My medication history";
-
 /**
  * What the tables' `variantClassification` answers of one variant, as these checks read it (`WhatClinVarSays`, and
  * the starter's own type of it, satisfy it).
