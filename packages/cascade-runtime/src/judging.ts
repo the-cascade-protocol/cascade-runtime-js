@@ -30,7 +30,7 @@ const STARTED_AT = `${PROV}startedAtTime`;
 export interface Judging {
   readonly core: Pick<
     CorePod,
-    "judge" | "shownFrom" | "selectStated" | "vocabularyShapes" | "findingKinds"
+    "judge" | "shownFrom" | "statedOf" | "vocabularyShapes" | "findingKinds"
   >;
   readonly newStore: StoreFactory;
   /** The pod's address, which the judgment's Turtle is parsed against. */
@@ -172,9 +172,7 @@ async function prepared(
   const filed = await judgmentFiled(
     core,
     named,
-    {
-      select: (query) => core.selectStated(query),
-    },
+    { statedOf: (subjects) => core.statedOf(subjects) },
     () => core.vocabularyShapes(),
     () => core.findingKinds(),
   );

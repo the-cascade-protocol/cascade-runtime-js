@@ -55,6 +55,10 @@ export class StoreHeld implements HeldState {
   readonly #informed: Statement;
   readonly #notTaken: Statement;
   readonly #namedOverUsed: Statement;
+  readonly #standing: Statement;
+  readonly #patients: Statement;
+  readonly #filedUnanswered: Statement;
+  readonly #sources: Statement;
   readonly #store: PodStore;
   /** The rule list version and tables the store's lens check was last worked out under. */
   #lensBasis: string | undefined;
@@ -164,6 +168,64 @@ export class StoreHeld implements HeldState {
          AND EXISTS (SELECT 1 FROM matcher_assertion asserted WHERE asserted.judgment = same.iri
                      AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = asserted.iri))
        ORDER BY named.version`,
+    );
+    // The matcher's judgments under the rules asked, and each assertion of one that no act invalidates.
+    this.#standing = db.prepare(
+      `SELECT DISTINCT assertion.iri AS assertion, judgment.matcher_rule AS rule, assertion.rule_list_version AS version
+       FROM judgment JOIN matcher_assertion assertion ON assertion.judgment = judgment.iri
+       WHERE judgment.attributed_to = 'cascade:CascadeMatcher'
+         AND judgment.matcher_rule IN (SELECT value FROM json_each(?))
+         AND assertion.rule_list_version IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = assertion.iri)
+       ORDER BY assertion.iri`,
+    );
+    // A judgment stands when no act invalidates it and no judgment replaces it that no act invalidates.
+    this.#filedUnanswered = db.prepare(
+      `WITH RECURSIVE line (snapshot) AS (
+         SELECT ? UNION SELECT snapshot.first_parent FROM line JOIN snapshot ON snapshot.iri = line.snapshot
+         WHERE snapshot.first_parent IS NOT NULL)
+       SELECT 1 FROM line
+       JOIN snapshot ON snapshot.iri = line.snapshot
+       JOIN snapshot_file added ON added.snapshot = snapshot.iri AND added.path IN (SELECT value FROM json_each(?))
+       WHERE NOT EXISTS (
+         SELECT 1 FROM judgment_member named JOIN judgment answer ON answer.iri = named.judgment
+         JOIN is_a person ON person.subject = answer.attributed_to AND person.class = 'prov:Person'
+         WHERE named.member = snapshot.activity
+           AND ((answer.verdict = 'cascade:Acknowledged' AND answer.answers_warning_of_kind = 'cascade:ClockBehind')
+                OR answer.verdict = 'cascade:ClockDiscounted')
+           AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = answer.iri)
+           AND NOT EXISTS (
+             SELECT 1 FROM judgment_replaces replacing WHERE replacing.replaced = answer.iri
+               AND NOT EXISTS (SELECT 1 FROM activity_invalidated undone WHERE undone.thing = replacing.judgment)))
+       LIMIT 1`,
+    );
+    this.#patients = db.prepare(
+      `SELECT DISTINCT version.patient FROM revision_activity made
+       JOIN revision ON revision.iri = made.revision
+       JOIN version ON version.iri = revision.version
+       WHERE made.activity = ? AND version.patient IS NOT NULL AND substr(version.patient, 1, 2) <> '_:'
+       ORDER BY version.patient`,
+    );
+    // The documents the subject's records' revisions came from: the server each names, and of one that names none,
+    // who it is attributed to, by that agent's label or the name a version of its record states.
+    this.#sources = db.prepare(
+      `WITH documents (iri) AS (
+         SELECT DISTINCT document.document FROM other said
+         JOIN revision ON revision.record = said.subject
+         JOIN revision_document document ON document.revision = revision.iri
+         WHERE said.predicate = 'cascade:subject' AND said.object = ? AND said.datatype = ''),
+       unserved (iri) AS (
+         SELECT iri FROM documents WHERE NOT EXISTS (SELECT 1 FROM document_base_url url WHERE url.document = documents.iri))
+       SELECT url.base_url AS server, NULL AS author FROM documents JOIN document_base_url url ON url.document = documents.iri
+       UNION
+       SELECT NULL, agent.label FROM unserved
+         JOIN document_attributed_to by ON by.document = unserved.iri JOIN agent ON agent.iri = by.agent
+         WHERE agent.label IS NOT NULL
+       UNION
+       SELECT NULL, name.object FROM unserved
+         JOIN document_attributed_to by ON by.document = unserved.iri
+         JOIN version ON version.record = by.agent
+         JOIN other name ON name.subject = version.iri AND name.predicate = 'foaf:name' AND name.datatype <> ''`,
     );
     // Of a reference series, which a record is not.
     this.#named = db.prepare(
@@ -371,6 +433,45 @@ export class StoreHeld implements HeldState {
 
   namedOverUsed(): readonly string[] {
     return this.#namedOverUsed.all().map((row) => long(String(row["version"])));
+  }
+
+  statedOf(subjects: readonly string[]): readonly Triple[] {
+    return [...this.#store.statementsOf(subjects)].map(([, triple]) => triple);
+  }
+
+  standingAssertions(
+    rules: readonly string[],
+  ): ReturnType<HeldState["standingAssertions"]> {
+    return this.#standing.all(JSON.stringify(rules.map(short))).map((row) => ({
+      assertion: long(String(row["assertion"])),
+      rule: long(String(row["rule"])),
+      version: long(String(row["version"])),
+    }));
+  }
+
+  filedUnanswered(head: string, paths: readonly string[]): boolean {
+    return (
+      this.#filedUnanswered.get(short(head), JSON.stringify(paths)) !==
+      undefined
+    );
+  }
+
+  patientsNamedBy(activity: string): readonly string[] {
+    return this.#patients
+      .all(short(activity))
+      .map((row) => long(String(row["patient"])));
+  }
+
+  sourcesOf(subject: string): ReturnType<HeldState["sourcesOf"]> {
+    const servers = new Set<string>();
+    const authors = new Set<string>();
+    for (const row of this.#sources.all(short(subject))) {
+      const server = text(row["server"]);
+      const author = text(row["author"]);
+      if (server !== undefined) servers.add(server);
+      if (author !== undefined) authors.add(author);
+    }
+    return { servers: [...servers], authors: [...authors] };
   }
 
   currentOf(records: readonly string[]): ReadonlyMap<string, string> {

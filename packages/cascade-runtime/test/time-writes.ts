@@ -15,7 +15,8 @@ import { openedAt } from "./perf-job.js";
 /**
  * `node --import ./dist/test/offline.js dist/test/time-writes.js <small|synthea-10y|synthea-lifetime>`, a tool, not a
  * test: a folder pod holding one record, imported as an app imports it, then a note, a judgment, an entry session and a
- * small import, each timed as an app sees it and then once more probed, with the spans that took a tenth of it or more.
+ * small import, each timed as an app sees it and then once more probed, with the time spent parsing pod files into
+ * Oxigraph and the spans that took a tenth of it or more.
  * `small` is the ten-year record's patient and its first 30 other resources.
  */
 const [, , size] = process.argv;
@@ -111,7 +112,8 @@ const writes: Record<string, () => Promise<{ refused?: string }>> = {
   },
 };
 
-const SPAN = "core-pod.selectStated.podFiles";
+/** Pod files parsed into Oxigraph, which a write should spend only on the files it writes or touches. */
+const SPAN = "union.loadFiles";
 function told(seen: Seen, total: number): string {
   return [...seen.spans]
     .filter(([name, { wallMs }]) => name === SPAN || wallMs >= total / 10)

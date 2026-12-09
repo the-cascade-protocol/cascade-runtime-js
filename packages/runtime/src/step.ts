@@ -5,8 +5,8 @@ import type { Layout } from "./layout.js";
 import type { StepWrites } from "./pod.js";
 import { Refusal } from "./refusal.js";
 import type { MatcherRule } from "./matcher.js";
-import type { Triple } from "./rdf.js";
-import type { Rows, StoreFactory } from "./store.js";
+import { RDF, type Triple } from "./rdf.js";
+import type { StoreFactory } from "./store.js";
 
 export { Refusal };
 
@@ -40,8 +40,8 @@ export interface StepContext {
   readonly vocabulary: Files;
   /** The writer's last snapshot, which its next act's snapshot names as its first parent; none for a new writer. */
   readonly lastSnapshot?: string;
-  /** The query's rows over the pod's RDF files as they stand before the step, but those the build writes, with nothing derived. */
-  selectStated(query: string): Promise<Rows>;
+  /** What the pod's files state of these subjects, IRIs, as they stand before the step (`HeldState.statedOf`). */
+  statedOf(subjects: readonly string[]): Promise<readonly Triple[]>;
   /**
    * What the pod holds of the records named, read in one batch from a store kept beside the pod; when the pod keeps
    * none, an import reads its records' files instead.
@@ -81,6 +81,33 @@ export interface HeldRevision {
 
 /** What the pod holds of some records, read in one batch each. */
 export interface HeldState {
+  /** Every statement the pod's files make whose subject is one of these IRIs, read by its key. */
+  statedOf(subjects: readonly string[]): readonly Triple[];
+  /**
+   * Each assertion of a matcher judgment under one of the rules that no act invalidates, with the rule and the rule
+   * list version it was asserted under (N15).
+   */
+  standingAssertions(rules: readonly string[]): readonly {
+    readonly assertion: string;
+    readonly rule: string;
+    readonly version: string;
+  }[];
+  /**
+   * Whether an act in the first-parent ancestry of the snapshot `head` added one of the files at `paths` (findings it
+   * filed) that no person's judgment answers: neither an Acknowledged of the kind ClockBehind nor a ClockDiscounted
+   * naming the act stands, one that no act invalidates and no judgment that stands replaces.
+   */
+  filedUnanswered(head: string, paths: readonly string[]): boolean;
+  /** The patient profiles, IRIs, the versions of the revisions the act generated name. */
+  patientsNamedBy(activity: string): readonly string[];
+  /**
+   * Of the documents the subject's records' revisions came from, the server base URLs they name, and for those that
+   * name none, the label of who each is attributed to, or the name a version of that agent's record states.
+   */
+  sourcesOf(subject: string): {
+    readonly servers: readonly string[];
+    readonly authors: readonly string[];
+  };
   /** The records' revisions, the pod's files holding each record and its revisions, and the types its files give it. */
   revisionsOf(records: readonly string[]): {
     readonly revisions: readonly HeldRevision[];
@@ -209,12 +236,12 @@ export function recorderIri(recorder: string): string {
 
 /** Whether the pod's files type `agent`, as the pod keeps them. */
 export async function typedInPod(
-  context: Pick<StepContext, "selectStated">,
+  context: Pick<StepContext, "statedOf">,
   agent: string,
 ): Promise<boolean> {
-  const typed = `SELECT ?type WHERE { <${agent}> a ?type } LIMIT 1`;
-  const { rows } = await context.selectStated(typed);
-  return rows.length > 0;
+  return (await context.statedOf([agent])).some(
+    ([, p]) => p.value === `${RDF}type`,
+  );
 }
 
 /** A file a step is given: an entry's or a person's judgment's Turtle. */
