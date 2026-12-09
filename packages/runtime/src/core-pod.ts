@@ -10,20 +10,8 @@ import {
 } from "./arrivals.js";
 import { counted, countedQuery, timed, timedAside } from "./probe.js";
 import type { AdaptersOf, ConvertOptions } from "./adapter.js";
-import {
-  builtFileBytes,
-  type Derive,
-  manifest,
-  type PodState,
-  type VocabularyBuild,
-} from "./build.js";
-import {
-  addLayout,
-  built,
-  podFiles,
-  podStated,
-  type PodStated,
-} from "./dataset.js";
+import { manifest, typeIndex } from "./pod-files.js";
+import { addLayout, podFiles, podStated } from "./dataset.js";
 import type { SamesStillJoined } from "./derive.js";
 import { Unopened } from "./encryption.js";
 import {
@@ -37,11 +25,10 @@ import {
 import { fileCreation, fileJudgment, fileReference } from "./filings.js";
 import type { IdsAndTime } from "./ids.js";
 import type { ExportDocument, Importer } from "./importer.js";
-import { comparisons, type Kept, KeptMatcherJudgments } from "./kept.js";
+import { type Kept, KeptMatcherJudgments } from "./kept.js";
 import { HashedSet, type KeptSet } from "./kept-set.js";
-import { LAYOUT_GRAPH, type Layout, SYNC } from "./layout.js";
+import { type Layout, SYNC } from "./layout.js";
 import {
-  MATCHER_LENS,
   matcherView,
   migrateRuleListVersions,
   openWithTables,
@@ -55,17 +42,8 @@ import {
   fileDigest,
   snapshotName,
 } from "./names.js";
-import { type Change, KeptBuild, type Rebuilding } from "./incremental.js";
 import { type Act, type ListedFiles, same, StepWrites } from "./pod.js";
-import {
-  iri,
-  KeptFiles,
-  literal,
-  RDF,
-  type Triple,
-  written,
-  XSD,
-} from "./rdf.js";
+import { iri, literal, ntriples, RDF, type Triple, XSD } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
 import { Shapes } from "./shapes.js";
 import { matcherJudgmentTouched } from "./shown.js";
@@ -77,30 +55,24 @@ import {
   type StepContext,
   type StepFile,
 } from "./step.js";
-import {
-  RestorableUnion,
-  type Rows,
-  type Store,
-  type StoreFactory,
-  Union,
-} from "./store.js";
+import { type Rows, type StoreFactory, Union } from "./store.js";
 
 const PROV = "http://www.w3.org/ns/prov#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const TYPE = `${RDF}type`;
-const DATASET = "dataset:";
 const MATCHER_VIEW = "matcher view";
 /** The vocabulary's question for the arrivals no matcher run is informed by, less its suffix. */
 const NOT_TAKEN =
   "queries/questions/pod/Which arrivals has the matcher not taken";
-/**
- * The quads the matcher's views and the steps' rebuilds may remove from the kept build's store and add again before the
- * build moves to a store of its own.
- */
-const COMPACT_AFTER_MOVED = 100_000;
 const REVISION = "revision";
 const KEPT = "kept";
 const STATED = "stated";
+
+/** What a read adds to a union holding the pod's files: derived state, and the files made from it. */
+export type DeriveInto = (
+  union: Union,
+  samesStillJoined: SamesStillJoined,
+) => Promise<void>;
 
 export interface CorePodOptions {
   /** The pod's files, named by its address. */
@@ -109,7 +81,7 @@ export interface CorePodOptions {
   readonly subject: string;
   /** What the pod's manifest takes as its title; none for a pod that was never titled, whose manifest holds no title. */
   readonly title: string | undefined;
-  /** The vocabulary, whose queries the matcher and the build run. */
+  /** The vocabulary, whose queries the matcher runs. */
   readonly vocabulary: Files;
   readonly layout: Layout;
   readonly newStore: StoreFactory;
@@ -134,74 +106,6 @@ export interface CorePodOptions {
   readonly written?: (files: readonly WrittenFile[]) => Promise<void>;
   /** What the pod holds of the records a step names, read from a store kept beside the pod (`StepContext.held`). */
   readonly held?: HeldState;
-  /**
-   * When given, the files the build writes are rebuilt under the lens after every step and written to the pod: with
-   * `incremental`, the build `derive` makes, kept across steps and rebuilt only where a step reached.
-   */
-  readonly build?: PodBuildOption;
-  /**
-   * Where the runtime keeps what it built of the pod beside it, never in it. Given, with a build kept across steps, the manifest
-   * names the hash of what the build read, `keepBuild` keeps the lens's derived state there, and a pod opened again reads
-   * its build back instead of building it whole when the hash is still the pod's (C8).
-   */
-  readonly besidePod?: Files;
-  /**
-   * What the code that runs is, by its bytes, where `runtime` does not name it exactly, as for a runtime run from a
-   * checkout, whose built code is not committed; the hash of what a build read names it too.
-   */
-  readonly builtCode?: string;
-}
-
-/**
- * Where the build's working copy is kept beside the pod: one name whatever the pod or its lens, as a sealed pod's names
- * say nothing of what it holds.
- */
-const BUILT_BESIDE = "build.trig";
-/** Where an earlier runtime kept the build's derived state alone, removed once a working copy is kept. */
-const DERIVED_BESIDE = "build.nt";
-
-/**
- * Of the files a build makes, those it writes into the pod: the type index and the manifest. The views the layout's
- * queries make are held in memory and written only when asked for (`CorePod.writeViews`), never into the pod (#1124).
- */
-function writtenInPod<T>(
-  layout: Layout,
-  files: Iterable<readonly [string, T]>,
-): (readonly [string, T])[] {
-  const made = new Set(layout.built.flatMap(({ file }) => file ?? []));
-  return [...files].filter(([path]) => !made.has(path));
-}
-
-/** What a working copy is kept under: the hash of what its build read and the digest of each file the build wrote. */
-function keptUnder(
-  inputsHash: string,
-  digests: Iterable<readonly [string, string]>,
-): string {
-  return JSON.stringify([
-    inputsHash,
-    [...digests].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-  ]);
-}
-
-function hex(bytes: Uint8Array): string {
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-/** The lens a pod's files are built under after every step, how, and the build to keep across steps. */
-export interface PodBuildOption {
-  readonly lens: string;
-  readonly derive: Derive;
-  readonly incremental?: VocabularyBuild;
-  /**
-   * For tests: after each step rebuilt in part, builds the pod whole too, and throws where it differs from the build in
-   * part, or where a file written from the kept lines is not the bytes of one written from the same triples with nothing
-   * kept, or from the build read back from what the step wrote and the derived state as it is kept beside the pod. The
-   * file check compares only bytes of the same triples, so it cannot catch a write closure gone stale: one that reads
-   * what changed between rebuilds, which a fresh write would not carry over.
-   */
-  readonly verify?: boolean;
-  /** The quads the matcher's views may remove from the kept build's store and add again before it is renewed. */
-  readonly renewAfterMoved?: number;
 }
 
 /** A writer's last snapshot: its name and its set hash, and what it keeps of the set it hashed. */
@@ -231,43 +135,6 @@ export interface Performed {
   readonly notCarried?: readonly NotCarried[];
   /** Each thing a document an import brought breaks of its format's schema, where the import asked for that check. */
   readonly schemaRulesBroken?: readonly SchemaRuleBroken[];
-}
-
-/** The steps whose perform reads none of what the build writes, so that within `deferring` they leave their rebuild to the next read. */
-const DEFERRABLE = new Set(["import", "judge"]);
-
-/** The files each record was written in by either of two steps. */
-function filesTogether(
-  first: ReadonlyMap<string, readonly string[]> | undefined,
-  second: ReadonlyMap<string, readonly string[]>,
-): Map<string, readonly string[]> {
-  const together = new Map(first);
-  for (const [record, paths] of second)
-    together.set(record, [...(together.get(record) ?? []), ...paths]);
-  return together;
-}
-
-/** The rebuild of the steps `deferring` has not yet rebuilt after: what they changed, when the last began, and what they did. */
-interface Pending {
-  readonly kinds: readonly string[];
-  readonly at: string;
-  readonly change: Change;
-  readonly performed: Performed;
-}
-
-/** The build after a step failed: the step itself is in the pod, as `performed` says. */
-export class BuildFailure extends Error {
-  override readonly name = "BuildFailure";
-
-  constructor(
-    readonly performed: Performed,
-    cause: unknown,
-  ) {
-    super(
-      `the build after the step failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-  }
 }
 
 /**
@@ -620,12 +487,11 @@ async function copied(pod: Files): Promise<Files> {
 
 /**
  * A pod over the four interfaces, performing each step of the rules with its inputs: a step writes all it writes or,
- * refused, no file of the person's, and with a build the views and the other files the build writes are rebuilt after it.
+ * refused, no file; the manifest and type index are written again after any other.
  */
 export class CorePod {
   #options: CorePodOptions;
   /** The pod's files as given, read past what `HeldFiles` holds of them. */
-  readonly #unheld: Files;
   #references: Promise<References> | undefined;
   #readShapes: Promise<Shapes> | undefined;
   /** What is built of the pod as it stands, by what it is; a step drops it all. */
@@ -637,16 +503,6 @@ export class CorePod {
   #hashed: HashedSet | undefined;
   /** The answers M7 gives across table versions, kept across steps: what decides each never changes. */
   #keptMatcherJudgments: KeptMatcherJudgments;
-  /** The build kept across steps, when the build is incremental and the last rebuild held. */
-  #built: KeptBuild | undefined;
-  /** The files of the build made whole for the step in progress before it wrote, written with the step's rebuild. */
-  #builtBefore: ReadonlyMap<string, readonly Triple[]> | undefined;
-  /** The hash of what the kept build read (C8), when it was read back or built under one. */
-  #builtHash: string | undefined;
-  /** The SHA-256, in hex, of each file the kept build wrote, as written or as read back. */
-  #builtDigests = new Map<string, string>();
-  /** The hash of what every build of the pod reads whatever its files: the runtime, the lens, the address and the vocabulary's texts, its comparisons among them. */
-  #builtWith: Promise<string> | undefined;
   /** What each act file of the pod read or written so far holds of the chain, by path. */
   readonly #chain = new Map<string, ActFile>();
   /** What the act files the step in progress writes hold of the chain, by path, learnt once they are written. */
@@ -659,33 +515,11 @@ export class CorePod {
   #owedFailedAtRead = false;
   /** The check and the matches it finds, while a step or read triggered them: a trigger that comes meanwhile waits for it. It never rejects. */
   #owedRun: Promise<void> | undefined;
-  /** The quads the matcher's views lent from the kept build's store have had it remove and add again. */
-  #movedInBuilt = 0;
-  /** How many `deferring` calls are running, which let the steps of `DEFERRABLE` leave their rebuild. */
-  #deferring = 0;
-  /** What the steps that left their rebuild changed, rebuilt before anything reads what the build writes. */
-  #pending: Pending | undefined;
-  /** The hash of what the kept build read, when it was rebuilt since its working copy was last kept beside the pod. */
-  #toKeep: string | undefined;
-  /**
-   * What the working copy beside the pod was kept under, once this session read it back or kept it: the hash of what it
-   * was built from and the digest of each file the build wrote.
-   */
-  #besideKept: string | undefined;
   /** The text of the question for the arrivals no matcher run is informed by, read once. */
   #notTaken: Promise<string> | undefined;
-  /** The hash of what a build of the pod reads, by the paths it was found for, kept until the pod is next written. */
-  #inputsHashed:
-    | {
-        readonly writes: number;
-        readonly paths: string;
-        readonly hash: Promise<string | undefined>;
-      }
-    | undefined;
 
   constructor(options: CorePodOptions) {
     this.#options = { ...options, pod: new HeldFiles(options.pod) };
-    this.#unheld = options.pod;
     this.#keptMatcherJudgments = new KeptMatcherJudgments(options);
     this.#head = options.head;
   }
@@ -702,95 +536,24 @@ export class CorePod {
     return this.#head;
   }
 
-  /**
-   * The pod as an ask reads it under the lens: its files but those the build writes, the files the build writes, the
-   * lens's derived state and the layout, each a graph of a store of its own. The union is valid only until the next
-   * step, `select` or `close`: a step or `close` frees it or moves it to a store of its own, and a `select` lends it to
-   * the matcher's view.
-   */
-  async dataset(lens: string): Promise<Union> {
-    await this.#askedWhatIsOwed(true);
-    return this.#datasetAsItStands(lens);
-  }
-
-  async #datasetAsItStands(lens: string): Promise<Union> {
-    await this.#settle();
-    await this.#putBackMatcherView();
-    await this.#withBuilt();
-    return this.#held(`${DATASET}${lens}`, () =>
-      this.#filled(new Union(this.#options.newStore()), lens),
-    );
-  }
-
-  /** The union with the pod's files, the lens's derived state, the files the build writes and the layout. */
-  async #filled(union: Union, lens: string): Promise<Union> {
-    const { pod, layout, address, title, time, build } = this.#options;
-    if (
-      this.#options.besidePod !== undefined &&
-      build?.incremental !== undefined &&
-      lens === build.lens &&
-      this.#built === undefined
-    ) {
-      const stated = await podStated(pod, layout, union.store);
-      union.store.free?.();
-      const state = {
-        address,
-        at: stated.at ?? time.now(),
-        title,
-        ...(stated.snapshot === undefined ? {} : { snapshot: stated.snapshot }),
-      };
-      const paths = await this.#readPaths();
-      const { inputsHash, back } = await this.#writtenBuild(
-        build,
-        build.incremental,
-        stated.inputsHash === undefined
-          ? state
-          : { ...state, inputsHash: stated.inputsHash },
-        stated.inputsHash,
-        paths,
-      );
-      if (back !== undefined) {
-        this.#built = back.kept;
-        this.#builtDigests = back.digests;
-        this.#builtHash = inputsHash;
-        return back.kept.union;
-      }
-      return this.#builtForRead(
-        build,
-        build.incremental,
-        state,
-        stated,
-        paths,
-        inputsHash,
-      );
-    }
+  /** The union with the pod's files, the type index and manifest or what `derive` adds in their place, and the layout. */
+  async #filled(union: Union, derive?: DeriveInto): Promise<Union> {
+    const { pod, layout, address } = this.#options;
     await timedAside("core-pod.filled.podFiles", () =>
       podFiles(pod, layout, address, union),
     );
-    if (build === undefined) {
+    if (derive !== undefined) await derive(union, this.#samesStillJoined());
+    else
       for (const path of layout.rebuilt.filter((path) => layout.loads(path))) {
         const bytes = await pod.read(path);
         if (bytes !== undefined) await union.loadTurtle(bytes, address + path);
       }
-    } else {
-      const at = (await podStated(pod, layout, union.store)).at ?? time.now();
-      await build.derive(
-        union,
-        lens,
-        { address, at, title },
-        this.#samesStillJoined(),
-      );
-    }
     await addLayout(union, layout, address);
     return union;
   }
 
-  /**
-   * The pod's revision, as `podRevision` names it. Any step that writes changes it, and so does a refused one, whose
-   * build writes the manifest again.
-   */
+  /** The pod's revision, as `podRevision` names it. Any step that writes changes it. */
   async revision(): Promise<string> {
-    await this.#settle();
     return this.#held(REVISION, () => {
       const { pod, layout, address } = this.#options;
       return podRevision(pod, layout, address);
@@ -798,191 +561,49 @@ export class CorePod {
   }
 
   /**
-   * Sets the title the pod's manifest takes, and writes the manifest again with it, as a build writes it. The manifest
-   * is a rebuilt file, outside the set hash, and the revision hashes it but for its title, so no revision, set hash or
-   * kept answer changes. What is kept is dropped, since it holds the old title, but for the build kept across steps,
-   * which takes the manifest in place of its own.
+   * Sets the title the pod's manifest takes, and writes the manifest again with it. The manifest is outside the set
+   * hash, and the revision hashes it but for its title, so no revision or set hash changes.
    */
   async retitle(title: string): Promise<void> {
-    await this.#settle();
     this.#options = { ...this.#options, title };
-    const { pod, layout, address, build, time } = this.#options;
+    const { pod, layout, time } = this.#options;
     this.#release();
-    if (build === undefined) {
-      this.#dropBuilt();
-      return;
-    }
     const store = this.#options.newStore();
-    let stated: Awaited<ReturnType<typeof podStated>>;
+    let at: string | undefined;
     try {
-      stated = await podStated(pod, layout, store);
+      at = (await podStated(pod, layout, store)).at;
     } finally {
       store.free?.();
     }
-    const graph = address + layout.manifest;
-    const triples = manifest(
-      graph,
-      title,
-      stated.at ?? time.now(),
-      this.#head?.snapshot,
-      stated.inputsHash,
-    );
-    try {
-      await pod.write(
+    await this.#writeManifest(at ?? time.now());
+  }
+
+  /**
+   * Writes the pod's manifest and type index (A13, A15): the title, when the pod was written last and by which act,
+   * and a type index registering nothing, since no view is written into the pod.
+   */
+  async #writeManifest(at: string): Promise<void> {
+    const { pod, layout, address, title } = this.#options;
+    const files: [string, readonly Triple[]][] = [
+      [layout.typeIndex, typeIndex(address, layout, new Set())],
+      [
         layout.manifest,
-        builtFileBytes(layout, address, layout.manifest, triples),
-      );
-    } catch (error) {
-      this.#dropBuilt();
-      throw error;
-    }
-    const built = this.#built;
-    if (built !== undefined)
-      try {
-        await built.manifestReplaced(triples);
-        this.#kept.set(
-          DATASET + build.lens,
-          Promise.resolve(built.unionAsItStands),
-        );
-      } catch {
-        this.#dropBuilt();
-      }
-  }
-
-  /**
-   * The hash of what a build of the pod as it stands reads (C8), which the manifest names once the pod is built; none
-   * when the pod keeps no build beside it.
-   */
-  async buildInputsHash(): Promise<string | undefined> {
-    await this.#settle();
-    const { build } = this.#options;
-    return build?.incremental === undefined
-      ? undefined
-      : this.#inputsHash(build, build.incremental, await this.#readPaths());
-  }
-
-  /**
-   * Keeps the build's derived state beside the pod, when it was rebuilt since it was last kept, so the pod opened again
-   * reads its build back (C8): once, before `close`, rather than at every step. Left unkept, as when the process stops
-   * first, the manifest names a hash the derived state beside the pod does not, and the pod is built whole when next
-   * opened.
-   */
-  async keepBuild(): Promise<void> {
-    await this.#settle();
-    await this.#putBackMatcherView();
-    await this.#withBuilt();
-    const inputsHash = this.#toKeep;
-    const built = this.#built;
-    if (built === undefined) return;
-    let dumping: Promise<Uint8Array> | undefined;
-    const dumped = () => (dumping ??= built.union.store.dump());
-    if (inputsHash !== undefined) {
-      await timedAside("core-pod.keepBuild", () =>
-        this.#keepBeside(inputsHash, built, dumped),
-      );
-      if (this.#built === built) this.#toKeep = undefined;
-    }
-  }
-
-  /**
-   * Drops what is kept, and frees it; the pod builds again when next read. Inside `deferring` it throws and drops
-   * nothing, since the steps it left would be lost with their rebuild undone.
-   */
-  close(): void {
-    if (this.#deferring > 0)
-      throw new Error("close() inside deferring() would drop its rebuild");
-    this.#pending = undefined;
-    this.#release();
-    this.#dropBuilt();
-  }
-
-  /**
-   * Runs `run`, in which an import's step and the judgments filed after it leave their rebuild until something reads what
-   * the build writes, or `run` ends, and are then rebuilt once for all of them: the rebuild of what several steps wrote
-   * is the one the last would make, since a rebuild reads the files as they stand. A step that reads it (the matcher's
-   * run, which reads each record's current version and subject) first rebuilds what was left. When `run` fails, what was
-   * left is rebuilt before the failure is thrown, and when that rebuild fails too, an AggregateError of what `run`
-   * threw and the rebuild's failure, in that order, is thrown; what `run` threw is not touched. A rebuild that
-   * fails comes after the judgments were filed, since the steps it follows are all done by then: where each step
-   * rebuilt on its own, the import's rebuild failed before any judgment was filed.
-   */
-  async deferring<T>(run: () => Promise<T>): Promise<T> {
-    this.#deferring += 1;
-    let result: T;
-    try {
-      result = await run();
-    } catch (error) {
-      this.#deferring -= 1;
-      if (this.#deferring === 0)
-        try {
-          await this.#settle();
-        } catch (failure) {
-          throw new AggregateError(
-            [error, failure],
-            `the rebuild failed after the run failed: ${error instanceof Error ? error.message : String(error)}`,
-            { cause: failure },
-          );
-        }
-      throw error;
-    }
-    this.#deferring -= 1;
-    if (this.#deferring === 0) await this.#settle();
-    return result;
-  }
-
-  /** Rebuilds after the steps that left their rebuild, if any did, as the last of them would have. */
-  async #settle(): Promise<void> {
-    const pending = this.#pending;
-    if (pending === undefined) return;
-    this.#pending = undefined;
-    await this.#rebuilt(
-      pending.kinds.join("+"),
-      pending.at,
-      pending.change,
-      pending.performed,
+        manifest(address + layout.manifest, title, at, this.#head?.snapshot),
+      ],
+    ];
+    // Written whole after every step, so not counted among the lines a step builds.
+    await writeAll(
+      pod,
+      files.map(
+        ([path, triples]) =>
+          [path, ntriples(triples, undefined, false)] as const,
+      ),
     );
   }
 
-  /**
-   * The build rebuilt after a step, or after the steps that left it.
-   */
-  async #rebuilt(
-    kind: string,
-    at: string | undefined,
-    change: Change,
-    performed: Performed,
-  ): Promise<void> {
-    const { build } = this.#options;
-    if (build === undefined) return;
-    if (this.#built === undefined && change.written.length === 0)
-      await timedAside("core-pod.step.readBack", () =>
-        this.#readBack().catch(() => undefined),
-      );
-    try {
-      await timedAside(`core-pod.step.rebuild:${kind}`, () =>
-        this.#rebuild(build, at, change),
-      );
-    } catch (error) {
-      this.#dropBuilt();
-      if (error instanceof Unopened) throw error;
-      throw new BuildFailure(performed, error);
-    } finally {
-      this.#builtBefore = undefined;
-    }
-  }
-
-  /** Each built file's lines by the triple each writes, kept while the build is: a step's rebuild hands back the triples that did not change as they were. */
-  #lines = new KeptFiles();
-
-  /** Frees the build kept across steps; the next step builds whole. */
-  #dropBuilt(): void {
-    this.#lines = new KeptFiles();
-    this.#built?.free();
-    this.#built = undefined;
-    this.#builtHash = undefined;
-    this.#builtDigests = new Map();
-    this.#toKeep = undefined;
-    this.#movedInBuilt = 0;
+  /** Drops what is kept, and frees it. */
+  close(): void {
+    this.#release();
   }
 
   /**
@@ -992,12 +613,10 @@ export class CorePod {
   #release(): void {
     const kept = this.#kept;
     this.#kept = new Map();
-    const owned = this.#built?.store;
     for (const held of kept.values())
       held.then(
         (union) => {
-          if (union instanceof Union && union.store !== owned)
-            union.store.free?.();
+          if (union instanceof Union) union.store.free?.();
         },
         () => undefined,
       );
@@ -1026,50 +645,43 @@ export class CorePod {
     let changeTimesDropped: readonly ChangeTimeDropped[] = [];
     let notCarried: readonly NotCarried[] = [];
     let schemaRulesBroken: readonly SchemaRuleBroken[] = [];
-    let filesOf: ReadonlyMap<string, readonly string[]> | undefined;
-    const performed = await this.#step(
-      async (context) => {
-        let documents: readonly ExportDocument[] | undefined;
-        for (const importer of importers) {
-          try {
-            documents = await timedAside("core-pod.import.documents", () =>
-              importer.documents(exported, folder),
-            );
-          } catch (error) {
-            throw new Refusal(
-              `${folder}: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-          if (documents !== undefined) break;
-        }
-        if (documents === undefined)
-          throw new Refusal(
-            `no importer of ${importers.map((importer) => importer.name).join(", ") || "none"} reads ${folder}`,
+    const performed = await this.#step(async (context) => {
+      let documents: readonly ExportDocument[] | undefined;
+      for (const importer of importers) {
+        try {
+          documents = await timedAside("core-pod.import.documents", () =>
+            importer.documents(exported, folder),
           );
-        const filed = await timedAside("arrivals.fileExport", () =>
-          fileExport(
-            context,
-            documents,
-            async () => {
-              await onProgress?.({ part: "loading the adapter" });
-              return timedAside("core-pod.import.adapters", adapters);
-            },
-            onProgress,
-            asked,
-          ),
+        } catch (error) {
+          throw new Refusal(
+            `${folder}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        if (documents !== undefined) break;
+      }
+      if (documents === undefined)
+        throw new Refusal(
+          `no importer of ${importers.map((importer) => importer.name).join(", ") || "none"} reads ${folder}`,
         );
-        profilesNamed = filed.patients;
-        changeTimesDropped = filed.changeTimesDropped;
-        notCarried = filed.notCarried;
-        schemaRulesBroken = filed.schemaRulesBroken;
-        filesOf = filed.filesOf;
-        await onProgress?.({ part: "saving" });
-        return filed.activity;
-      },
-      false,
-      "import",
-      () => filesOf,
-    );
+      const filed = await timedAside("arrivals.fileExport", () =>
+        fileExport(
+          context,
+          documents,
+          async () => {
+            await onProgress?.({ part: "loading the adapter" });
+            return timedAside("core-pod.import.adapters", adapters);
+          },
+          onProgress,
+          asked,
+        ),
+      );
+      profilesNamed = filed.patients;
+      changeTimesDropped = filed.changeTimesDropped;
+      notCarried = filed.notCarried;
+      schemaRulesBroken = filed.schemaRulesBroken;
+      await onProgress?.({ part: "saving" });
+      return filed.activity;
+    }, "import");
     return performed.refused === undefined
       ? {
           ...performed,
@@ -1139,9 +751,7 @@ export class CorePod {
           () => this.#shapes(),
           recorder,
         ),
-      false,
       "judge",
-      () => new Map(),
     );
   }
 
@@ -1207,7 +817,7 @@ export class CorePod {
       }
   }
 
-  /** A step refused before the pod is given its inputs: it writes nothing, and the build is rebuilt as after any step. */
+  /** A step refused before the pod is given its inputs: it writes nothing. */
   refuse(why: string): Promise<Performed> {
     return this.#step(() => Promise.reject(new Refusal(why)));
   }
@@ -1232,7 +842,7 @@ export class CorePod {
       unheld = opened.unheld;
       this.#references = Promise.resolve(tables);
       return opened.activity;
-    }, true);
+    });
     return {
       ...performed,
       wrote: [...(migrated?.wrote ?? []), ...performed.wrote],
@@ -1258,9 +868,7 @@ export class CorePod {
     const migrated = await this.#migrated(tables, false, asking);
     const performed = await this.#step(
       (context) => runMatcher(context, tables, activity),
-      false,
       "match",
-      undefined,
       asking,
     );
     return migrated === undefined
@@ -1270,7 +878,7 @@ export class CorePod {
 
   /**
    * The arrivals no matcher run is informed by, oldest first, as `pod/Which arrivals has the matcher not taken` gives
-   * them, from the build kept across steps.
+   * them.
    * Nothing is written, and no matcher is made.
    */
   async arrivalsNotTaken(): Promise<string[]> {
@@ -1279,24 +887,11 @@ export class CorePod {
   }
 
   /**
-   * `arrivalsNotTaken`, which does not first ask what is owed: the run of what is owed asks it so. `forRead` is for the
-   * run a read of the pod's dataset triggered, which builds the pod as that read does.
+   * `arrivalsNotTaken`, which does not first ask what is owed: the run of what is owed asks it so.
    */
-  async #arrivalsNotTaken(forRead = false): Promise<string[]> {
+  async #arrivalsNotTaken(): Promise<string[]> {
     const query = await this.#notTakenAsked();
-    const { build, besidePod } = this.#options;
-    // The first read of a pod builds it as a read does, which keeps the build beside the pod.
-    if (
-      forRead &&
-      this.#built === undefined &&
-      build?.lens === MATCHER_LENS &&
-      besidePod !== undefined &&
-      build.incremental !== undefined
-    )
-      await this.#datasetAsItStands(build.lens);
-    const { rows } = await (build?.lens === MATCHER_LENS
-      ? this.#selectedKept(query)
-      : this.selectWithoutTheOwed(query));
+    const { rows } = await this.selectWithoutTheOwed(query);
     return rows.flatMap((row) => row.get("arrival")?.value ?? []);
   }
 
@@ -1367,11 +962,7 @@ export class CorePod {
   /** The matches the pod is owed, made without asking again; a failure leaves the check for the next trigger. */
   async #matchedWhatIsOwed(forRead: boolean): Promise<void> {
     try {
-      await this.#matchedEach(
-        await this.#arrivalsNotTaken(forRead),
-        undefined,
-        false,
-      );
+      await this.#matchedEach(await this.#arrivalsNotTaken(), undefined, false);
     } catch {
       this.#owedLeft = true;
       if (forRead) this.#owedFailedAtRead = true;
@@ -1577,14 +1168,12 @@ export class CorePod {
     if (retractions.length === 0) return undefined;
     return this.#step(
       async (context) => migrateRuleListVersions(context, retractions),
-      true,
       "other",
-      undefined,
       asking,
     );
   }
 
-  /** The query's rows over the pod as the matcher reads it: its RDF files but those the build writes, and the everyday lens's derived state. */
+  /** The query's rows over the pod as the matcher reads it: its RDF files but the manifest and type index, and the everyday lens's derived state. */
   async select(query: string): Promise<Rows> {
     await this.#askedWhatIsOwed(true);
     return this.selectWithoutTheOwed(query);
@@ -1605,28 +1194,7 @@ export class CorePod {
   }
 
   /**
-   * `select`, read from the build kept across steps, which a pod just opened has none of and is built whole for it: so
-   * the step after, an import's, continues from that build and does not read and derive the pod again. Where the build
-   * is not kept across steps this is `select`.
-   */
-  async selectKept(query: string): Promise<Rows> {
-    await this.#askedWhatIsOwed(true);
-    return this.#selectedKept(query);
-  }
-
-  async #selectedKept(query: string): Promise<Rows> {
-    await this.#settle();
-    const { build, time } = this.#options;
-    const kept = await this.#keptOrBuiltWhole(
-      build === undefined ? undefined : time.now(),
-    );
-    if (kept === undefined) return this.selectWithoutTheOwed(query);
-    countedQuery("core-pod.matcherSelect", query);
-    return timed("core-pod.matcherSelect", () => kept.select(query));
-  }
-
-  /**
-   * The query's rows over the pod's RDF files but those the build writes, with nothing derived: the vocabulary is not
+   * The query's rows over the pod's RDF files but the manifest and type index, with nothing derived: the vocabulary is not
    * read. The files are read into a store once, kept until the next step, which may change them.
    */
   async selectStated(query: string): Promise<Rows> {
@@ -1650,17 +1218,19 @@ export class CorePod {
   }
 
   /**
-   * The query's rows over a dataset of its own, built as `dataset` builds one (the pod's views among it, which the
-   * matcher's view lacks), with the current version of each series of the kind added as the matcher adds it: the rows
+   * The query's rows over a dataset of its own, the pod's files, what `derive` adds and the layout, with the current version of each series of the kind added as the matcher adds it: the rows
    * the pod's codes find and the descriptions. It writes nothing, and no row reaches a held dataset, a question's
    * dataset or an answer.
    */
-  async selectWithRows(query: string, kind: string): Promise<Rows> {
+  async selectWithRows(
+    query: string,
+    kind: string,
+    derive?: DeriveInto,
+  ): Promise<Rows> {
     await this.#askedWhatIsOwed(true);
-    await this.#settle();
-    const { vocabulary, newStore, build } = this.#options;
+    const { vocabulary, newStore } = this.#options;
     const [union, references, terms] = await Promise.all([
-      this.#filled(new Union(newStore()), build?.lens ?? ""),
+      this.#filled(new Union(newStore()), derive),
       this.#tables(),
       tableTerms(vocabulary, newStore),
     ]);
@@ -1680,192 +1250,21 @@ export class CorePod {
     }
   }
 
-  /**
-   * The dataset kept under the build's lens, which holds the pod's files and their derived state, if any; put back
-   * first, when the matcher's view is lent from it.
-   */
-  async #keptDataset(): Promise<Union | undefined> {
-    await this.#settle();
-    await this.#putBackMatcherView();
-    return this.#keptUnderLens();
-  }
-
-  #keptUnderLens(): Promise<Union | undefined> | undefined {
-    const lens = this.#options.build?.lens;
-    const kept =
-      lens === undefined
-        ? undefined
-        : (this.#kept.get(DATASET + lens) as Promise<Union> | undefined);
-    return kept?.catch(() => undefined);
-  }
-
-  /**
-   * The matcher's view: the dataset kept under the matcher's lens, which holds the same files and derived state, without
-   * the files the build writes and the layout. That dataset is changed in place and lent until the view is released or
-   * the dataset is read, when it is put back as it was; but during a step a dataset the build does not keep across
-   * steps is taken from what the pod keeps, which builds it again after. Else read and derived.
-   */
+  /** The matcher's view: the pod's files and the matcher lens's derived state, read and derived, kept until a step. */
   async #matcherView(): Promise<Union> {
-    await this.#settle();
-    return this.#held(MATCHER_VIEW, () => this.#lendMatcherView());
-  }
-
-  async #lendMatcherView(): Promise<Union> {
-    return timed("core-pod.matcherView", async () => {
-      const { build, address, layout } = this.#options;
-      const dataset =
-        build?.lens === MATCHER_LENS
-          ? ((await this.#keptUnderLens()) ?? (await this.#readBack()))
-          : undefined;
-      if (dataset === undefined)
-        return matcherView(this.#options, this.#samesStillJoined());
-      const built = this.#built;
-      const lent = built !== undefined && dataset === built.unionAsItStands;
-      if (lent) this.#movedInBuilt += await built.withoutBuilt();
-      const rebuilt = new Set(layout.rebuilt.map((path) => address + path));
-      const left = [...dataset.graphs].filter(
-        (graph) => graph === LAYOUT_GRAPH || rebuilt.has(graph),
-      );
-      if (this.#performing && !lent) {
-        this.#kept.delete(DATASET + MATCHER_LENS);
-        for (const graph of left) await dataset.drop(graph);
-        return dataset;
-      }
-      const view = new RestorableUnion(dataset.store, dataset.graphs);
-      for (const graph of left) await view.drop(graph);
-      return view;
-    });
-  }
-
-  /**
-   * The build kept beside the pod read back, when nothing is built and it holds (C8), kept as the build the next step
-   * continues from; else none.
-   */
-  async #readBack(): Promise<Union | undefined> {
-    const { build, besidePod, time } = this.#options;
-    const incremental = build?.incremental;
-    if (
-      build === undefined ||
-      incremental === undefined ||
-      besidePod === undefined ||
-      this.#built !== undefined
-    )
-      return undefined;
-    const { inputsHash, back } = await this.#writtenBuild(
-      build,
-      incremental,
-      this.#state(time.now()),
-      await this.#namedHash(),
-      await this.#readPaths(),
+    return this.#held(MATCHER_VIEW, () =>
+      timed("core-pod.matcherView", () =>
+        matcherView(this.#options, this.#samesStillJoined()),
+      ),
     );
-    if (back === undefined) return undefined;
-    this.#built = back.kept;
-    this.#builtHash = inputsHash;
-    this.#builtDigests = back.digests;
-    if (this.#performing) this.#builtBefore = back.files;
-    this.#kept.set(DATASET + build.lens, Promise.resolve(back.kept.union));
-    return back.kept.union;
   }
 
-  /** Puts back the dataset the matcher's view is lent from, if it is, so that whatever reads it next reads all of it. */
-  async #putBackMatcherView(): Promise<void> {
-    const held = this.#kept.get(MATCHER_VIEW) as Promise<Union> | undefined;
-    if (held === undefined) return;
-    const view = await held.catch(() => undefined);
-    if (
-      view instanceof RestorableUnion &&
-      this.#kept.get(MATCHER_VIEW) === held
-    )
-      await this.#releaseMatcherView();
-  }
-
-  /**
-   * Puts the files the build writes and the layout back in the build kept across steps, if they were lent out to the
-   * matcher's view: they stay out across steps, which rebuild them beside the union, until a read needs the whole pod.
-   */
-  async #withBuilt(): Promise<void> {
-    const built = this.#built;
-    if (built === undefined) return;
-    this.#movedInBuilt += await built.withBuilt();
-  }
-
-  /** Takes the matcher's view out of what the pod keeps: puts back the dataset it was made in, or frees its store. */
+  /** Takes the matcher's view out of what the pod keeps and frees its store. */
   async #releaseMatcherView(): Promise<void> {
     const held = this.#kept.get(MATCHER_VIEW) as Promise<Union> | undefined;
     if (held === undefined) return;
     this.#kept.delete(MATCHER_VIEW);
-    const view = await held.catch(() => undefined);
-    if (!(view instanceof RestorableUnion)) {
-      view?.store.free?.();
-      return;
-    }
-    try {
-      await view.restore();
-    } catch (error) {
-      this.#dropDatasets(view.store);
-      throw error;
-    }
-    if (view.store !== this.#built?.store) return;
-    this.#movedInBuilt += view.moved;
-    await this.#compactedIfMoved();
-  }
-
-  /** Moves the kept build to a store of its own once the quads removed from its store and added again are enough. */
-  async #compactedIfMoved(): Promise<void> {
-    if (
-      this.#movedInBuilt >=
-      (this.#options.build?.renewAfterMoved ?? COMPACT_AFTER_MOVED)
-    )
-      await this.#compactBuilt();
-  }
-
-  /**
-   * Forgets every dataset the pod keeps, freeing each, and the build kept across steps: a store a view was not put back
-   * in whole is read again by nothing.
-   */
-  #dropDatasets(store: Store): void {
-    const built = this.#built?.store;
-    for (const [key, held] of [...this.#kept])
-      if (key.startsWith(DATASET)) {
-        this.#kept.delete(key);
-        held.then(
-          (union) => {
-            if (
-              union instanceof Union &&
-              union.store !== built &&
-              union.store !== store
-            )
-              union.store.free?.();
-          },
-          () => undefined,
-        );
-      }
-    if (store === built) this.#dropBuilt();
-    else store.free?.();
-  }
-
-  /**
-   * Moves the kept build to a store of its own, which every dataset kept as its union then reads; when that fails, the
-   * old store may be freed already, and the build is dropped, so the next read or step builds the pod whole.
-   */
-  async #compactBuilt(): Promise<void> {
-    const built = this.#built;
-    if (built === undefined) return;
-    counted("core-pod.compactions");
-    const was = built.unionAsItStands;
-    try {
-      await timedAside("core-pod.compact", () => built.compact());
-    } catch (error) {
-      this.#dropDatasets(was.store);
-      throw error;
-    }
-    this.#movedInBuilt = 0;
-    for (const [key, held] of [...this.#kept])
-      if (
-        key.startsWith(DATASET) &&
-        (await held.catch(() => undefined)) === was
-      )
-        this.#kept.set(key, Promise.resolve(built.unionAsItStands));
+    (await held.catch(() => undefined))?.store.free?.();
   }
 
   /** What is kept under the key, or what `make` builds, kept until a step unless it fails. */
@@ -1883,11 +1282,9 @@ export class CorePod {
 
   /** A pod that stands where this one does, over a copy of its files, with its own time, keeping nothing beside the pod. */
   async fork(time: IdsAndTime): Promise<CorePod> {
-    await this.#settle();
     const options: {
       -readonly [K in keyof CorePodOptions]: CorePodOptions[K];
     } = { ...this.#options };
-    delete options.besidePod;
     const fork = new CorePod({
       ...options,
       pod: await copied(this.#options.pod),
@@ -1905,7 +1302,6 @@ export class CorePod {
 
   /** A second writer of the pod: over a copy of its files, with no snapshot of its own, a new writer (N14). */
   async newWriter(): Promise<CorePod> {
-    await this.#settle();
     const writer = new CorePod({
       ...this.#options,
       pod: await copied(this.#options.pod),
@@ -1940,23 +1336,13 @@ export class CorePod {
   /**
    * The current table versions the pod names that its tables do not hold, of each series a matcher Same used another
    * version of: the Same counts on where a device holds the version and its rows join the members, and not here (M7).
-   * Read over the dataset kept under the build's lens when there is one, rather than the matcher's view of it.
+   * Read over the matcher's view.
    */
   async unheldTableVersions(): Promise<readonly string[]> {
     let kept = this.#kept.get(KEPT) as Promise<Kept> | undefined;
     if (kept === undefined) {
-      const dataset = await this.#keptDataset();
-      if (dataset !== undefined) {
-        // KeptMatcherJudgments adds a version's rows to the union it reads and drops them after, in place on the kept
-        // dataset. The steps, `retitle` and `close` wait for the database build; the build itself reads a dump and a copy
-        // of the graphs taken in `keepDatabaseAfterAnswer`, before it awaits, so this change cannot reach the database.
-        kept = this.#held(KEPT, () =>
-          this.#keptMatcherJudgments.of(dataset, () => this.#tables()),
-        );
-      } else {
-        await this.#matcherView();
-        kept = this.#kept.get(KEPT) as Promise<Kept> | undefined;
-      }
+      await this.#matcherView();
+      kept = this.#kept.get(KEPT) as Promise<Kept> | undefined;
     }
     return (await kept)?.unheld ?? [];
   }
@@ -1986,32 +1372,17 @@ export class CorePod {
 
   async #step(
     perform: (context: StepContext) => Promise<string | void>,
-    everything = false,
     kind = "other",
-    /** The records of the files of the clinical kinds the step wrote, for the steps that know them. */
-    filesWritten?: () => ReadonlyMap<string, readonly string[]> | undefined,
     /** Whether to first make the matches the pod is owed, which the step that makes them does not. */
     asking = true,
   ): Promise<Performed> {
     if (asking) await this.#askedWhatIsOwed();
     const options = this.#options;
-    const deferred = this.#deferring > 0 && DEFERRABLE.has(kind);
-    if (!deferred) await this.#settle();
-    const at = options.build === undefined ? undefined : options.time.now();
+    const at = options.time.now();
     const writes = new StepWrites();
     let performed: Performed;
-    let change: Change | undefined = { written: [], everything };
     try {
       this.#performing = true;
-      if (
-        !deferred &&
-        !everything &&
-        this.#built === undefined &&
-        this.#head !== undefined
-      )
-        await timedAside("core-pod.step.readBack", () =>
-          this.#readBack().catch(() => undefined),
-        );
       const activity = await timedAside("core-pod.step.perform", () =>
         perform({
           address: options.address,
@@ -2027,7 +1398,7 @@ export class CorePod {
             : { lastSnapshot: this.#head.snapshot }),
           matcherView: () => this.#matcherView(),
           releaseMatcherView: () => this.#releaseMatcherView(),
-          keptDataset: () => this.#keptOrBuiltWhole(at),
+          keptDataset: () => Promise.resolve(undefined),
           selectStated: (query) => this.selectStated(query),
           ...(options.held === undefined ? {} : { held: options.held }),
         }),
@@ -2069,139 +1440,22 @@ export class CorePod {
       performed =
         typeof activity === "string" ? { wrote, activity } : { wrote };
     } catch (error) {
-      if (!(error instanceof Refusal) || error instanceof Unopened) {
-        change = undefined;
-        throw error;
-      }
+      if (!(error instanceof Refusal) || error instanceof Unopened) throw error;
       performed = { wrote: [], refused: error.message };
     } finally {
       this.#release();
       this.#writing = new Map();
-      if (change === undefined) {
-        this.#dropBuilt();
-        this.#builtBefore = undefined;
-      } else {
-        const filesOf =
-          writes.committed.length === 0
-            ? new Map<string, readonly string[]>()
-            : filesWritten?.();
-        change = {
-          ...change,
-          written: writes.committed,
-          ...(filesOf === undefined ? {} : { filesOf }),
-        };
-      }
     }
-    if (options.build === undefined) return performed;
-    // An import of documents the pod keeps already changed nothing, so there is nothing to rebuild.
+    // A refused step, and an import of documents the pod keeps already, changed nothing, so the manifest stays as it is.
     if (
-      kind === "import" &&
-      performed.refused === undefined &&
-      change.written.length === 0
+      performed.refused !== undefined ||
+      (kind === "import" && writes.committed.length === 0)
     )
       return performed;
-    if (deferred && at !== undefined) {
-      const before = this.#pending;
-      this.#pending = {
-        kinds: before?.kinds.includes(kind)
-          ? before.kinds
-          : [...(before?.kinds ?? []), kind],
-        at,
-        change: {
-          written: [...(before?.change.written ?? []), ...change.written],
-          ...(before?.change.everything === true || change.everything === true
-            ? { everything: true }
-            : {}),
-          ...(change.filesOf !== undefined &&
-          (before === undefined || before.change.filesOf !== undefined)
-            ? {
-                filesOf: filesTogether(before?.change.filesOf, change.filesOf),
-              }
-            : {}),
-        },
-        performed: {
-          ...performed,
-          wrote: [...(before?.performed.wrote ?? []), ...performed.wrote],
-          ...(performed.activity === undefined &&
-          before?.performed.activity !== undefined
-            ? { activity: before.performed.activity }
-            : {}),
-        },
-      };
-      return performed;
-    }
-    await this.#rebuilt(kind, at, change, performed);
+    await timedAside(`core-pod.step.manifest:${kind}`, () =>
+      this.#writeManifest(at),
+    );
     return performed;
-  }
-
-  /**
-   * The dataset kept under the build's lens; when none is, as after a reopen, and the build is kept across steps, the
-   * pod built whole as it stands before the step, kept as the build the step's rebuild continues from. So the pod's
-   * files are read and parsed once for the step and its rebuild, rather than once for each.
-   */
-  async #keptOrBuiltWhole(at: string | undefined): Promise<Union | undefined> {
-    const kept = await this.#keptDataset();
-    const build = this.#options.build;
-    const incremental = build?.incremental;
-    if (
-      kept !== undefined ||
-      build === undefined ||
-      incremental === undefined ||
-      at === undefined ||
-      this.#built !== undefined
-    )
-      return kept;
-    return this.#held(DATASET + build.lens, async () => {
-      const paths = await this.#readPaths();
-      const { inputsHash, back } = await this.#writtenBuild(
-        build,
-        incremental,
-        this.#state(at),
-        await this.#namedHash(),
-        paths,
-      );
-      const whole =
-        back ??
-        (await timedAside("kept.whole", () =>
-          KeptBuild.whole(
-            this.#rebuilding(build, incremental),
-            this.#state(at),
-            paths,
-          ),
-        ));
-      this.#built = whole.kept;
-      this.#builtHash = inputsHash;
-      this.#builtDigests = back?.digests ?? new Map<string, string>();
-      this.#builtBefore = whole.files;
-      return whole.kept.union;
-    });
-  }
-
-  /** What a kept build reads the pod with. */
-  #rebuilding(build: PodBuildOption, incremental: VocabularyBuild) {
-    const { pod, layout, address, newStore } = this.#options;
-    return {
-      pod,
-      layout,
-      address,
-      newStore,
-      build: incremental,
-      lens: build.lens,
-      samesStillJoined: async (union: Union) =>
-        (await this.#keptMatcherJudgments.of(union, () => this.#tables()))
-          .triples,
-    };
-  }
-
-  /** The pod's state for a build at the time. */
-  #state(at: string): PodState {
-    const { address, title } = this.#options;
-    return {
-      address,
-      at,
-      title,
-      ...(this.#head === undefined ? {} : { snapshot: this.#head.snapshot }),
-    };
   }
 
   /**
@@ -2360,570 +1614,5 @@ export class CorePod {
     const bytes = written.get(path) ?? (await this.#options.pod.read(path));
     if (bytes === undefined) throw new Error(`${path} is listed but not held`);
     return fileDigest(bytes);
-  }
-
-  /** The paths of the pod's files a build reads: every RDF file but those the build writes. */
-  async #readPaths(): Promise<string[]> {
-    const { pod, layout } = this.#options;
-    const rebuilt = new Set(layout.rebuilt);
-    return (await pod.list("")).filter(
-      (path) => layout.loads(path) && !rebuilt.has(path),
-    );
-  }
-
-  /**
-   * The hash of everything a build of the pod's files at the paths reads (C8): the runtime, the lens, the pod's address,
-   * the texts of the lens's derivations, the layout, the build's queries and the matcher's comparisons; each path; the
-   * bytes of each file outside the snapshot set, which may change in place, as the card, the settings or a file placed by
-   * hand; and what the tables' index states of each version the pod files and of its series, as its kind, but the version
-   * the series ships with. A file of the set is named by what it holds (N9), so its path stands for its bytes; a
-   * version's rows never change, and a series' current version is read from the pod's files, not the tables. None
-   * without a place beside the pod to keep the build in.
-   */
-  #inputsHash(
-    build: PodBuildOption,
-    incremental: VocabularyBuild,
-    read: readonly string[],
-  ): Promise<string | undefined> {
-    const { pod } = this.#options;
-    const writes = pod instanceof HeldFiles ? pod.written : Number.NaN;
-    const paths = JSON.stringify([build.lens, read]);
-    const kept = this.#inputsHashed;
-    if (kept !== undefined && kept.writes === writes && kept.paths === paths)
-      return kept.hash;
-    const hash = this.#hashOfInputs(build, incremental, read);
-    const hashed = { writes, paths, hash };
-    this.#inputsHashed = hashed;
-    hash.catch(() => {
-      if (this.#inputsHashed === hashed) this.#inputsHashed = undefined;
-    });
-    return hash;
-  }
-
-  async #hashOfInputs(
-    build: PodBuildOption,
-    incremental: VocabularyBuild,
-    read: readonly string[],
-  ): Promise<string | undefined> {
-    const { pod, layout, address, runtime, builtCode, besidePod, vocabulary } =
-      this.#options;
-    if (besidePod === undefined) return undefined;
-    return timedAside("core-pod.inputsHash", async () => {
-      this.#builtWith ??= comparisons(vocabulary).then((compared) =>
-        fileDigest(
-          new TextEncoder().encode(
-            JSON.stringify([
-              runtime,
-              builtCode ?? null,
-              build.lens,
-              address,
-              incremental.derivations.for(build.lens).map(({ query }) => query),
-              layout.turtle,
-              incremental.queries,
-              [...compared].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-            ]),
-          ),
-        ).then(hex),
-      );
-      const paths = [...read].sort();
-      const inPlace: string[] = [];
-      for (const path of paths)
-        if (!layout.inSnapshotSet(path)) {
-          const bytes = await pod.read(path);
-          inPlace.push(
-            path,
-            bytes === undefined ? "" : hex(await fileDigest(bytes)),
-          );
-        }
-      const references = await this.#tables();
-      const { index } = references;
-      const listed = new Set(paths);
-      const series = layout.place(`${CASCADE}ReferenceSeries`);
-      const described = new Set<string>();
-      for (const [version] of index.match(
-        undefined,
-        `${PROV}specializationOf`,
-      )) {
-        let path: string;
-        try {
-          path = layout.version(series, version.value);
-        } catch {
-          continue;
-        }
-        if (!listed.has(path)) continue;
-        described.add(version.value);
-        const of = references.seriesOf(version.value);
-        if (of !== undefined) described.add(of);
-      }
-      const tables = [...described]
-        .flatMap((thing) => references.description(thing))
-        .map((triple) => triple.map(written).join(" "))
-        .sort();
-      const all = JSON.stringify([
-        await this.#builtWith,
-        paths,
-        inPlace,
-        tables,
-      ]);
-      return hex(await fileDigest(new TextEncoder().encode(all)));
-    });
-  }
-
-  /**
-   * The build the pod's files and what is kept beside it hold, read back, when the manifest names the hash of what a
-   * build of the pod as it stands reads, and the derived state kept beside it was kept under that hash with every file
-   * it names still holding the bytes it was kept with; otherwise none, and the pod is built. Beside it, the hash it was
-   * compared with; none when the manifest names none, which is not hashed, so the tables are read only when needed.
-   */
-  async #writtenBuild(
-    build: PodBuildOption,
-    incremental: VocabularyBuild,
-    state: PodState,
-    named: string | undefined,
-    paths: readonly string[],
-  ): Promise<{
-    inputsHash: string | undefined;
-    back:
-      | {
-          kept: KeptBuild;
-          files: ReadonlyMap<string, readonly Triple[]>;
-          digests: Map<string, string>;
-        }
-      | undefined;
-  }> {
-    const { besidePod } = this.#options;
-    if (besidePod === undefined || named === undefined)
-      return { inputsHash: undefined, back: undefined };
-    const inputsHash = await this.#inputsHash(build, incremental, paths);
-    return {
-      inputsHash,
-      back:
-        named === inputsHash
-          ? await this.#keptBack(build, incremental, state, inputsHash, paths)
-          : undefined,
-    };
-  }
-
-  /** The build kept beside the pod under the hash, read back, when it holds; otherwise none. */
-  async #keptBack(
-    build: PodBuildOption,
-    incremental: VocabularyBuild,
-    state: PodState,
-    inputsHash: string,
-    paths: readonly string[],
-  ): Promise<
-    | {
-        kept: KeptBuild;
-        files: ReadonlyMap<string, readonly Triple[]>;
-        digests: Map<string, string>;
-      }
-    | undefined
-  > {
-    const { pod, besidePod } = this.#options;
-    if (besidePod === undefined) return undefined;
-    const kept = await besidePod.read(BUILT_BESIDE).catch(() => undefined);
-    if (kept === undefined) return undefined;
-    const end = kept.indexOf(0x0a);
-    if (end < 0) return undefined;
-    let header: {
-      inputsHash?: unknown;
-      built?: unknown;
-      graphs?: unknown;
-      sha256?: unknown;
-    };
-    try {
-      header = JSON.parse(
-        new TextDecoder().decode(kept.subarray(2, end)),
-      ) as typeof header;
-    } catch {
-      return undefined;
-    }
-    if (
-      header.inputsHash !== inputsHash ||
-      typeof header.built !== "object" ||
-      header.built === null ||
-      Array.isArray(header.built)
-    )
-      return undefined;
-    const { graphs, sha256 } = header;
-    if (
-      !Array.isArray(graphs) ||
-      !graphs.every((graph) => typeof graph === "string") ||
-      typeof sha256 !== "string"
-    )
-      return undefined;
-    const digests = new Map<string, string>();
-    const held = await timedAside("core-pod.builtDigests", async () => {
-      for (const [path, digest] of Object.entries(header.built as object)) {
-        const bytes = await pod.read(path);
-        if (bytes === undefined || hex(await fileDigest(bytes)) !== digest)
-          return false;
-        digests.set(path, digest as string);
-      }
-      return true;
-    });
-    if (!held) return undefined;
-    const store = kept.subarray(end + 1);
-    const digest = await timedAside("core-pod.besideDigest", () =>
-      fileDigest(store),
-    );
-    if (hex(digest) !== sha256) return undefined;
-    const back = await KeptBuild.readBack(
-      this.#rebuilding(build, incremental),
-      state,
-      { store, graphs: graphs as string[], read: [...digests.keys()], paths },
-    ).catch(() => undefined);
-    if (back === undefined) return undefined;
-    if (!(await this.#hashCovers(back.kept.union, paths))) {
-      back.kept.free();
-      return undefined;
-    }
-    this.#besideKept = keptUnder(inputsHash, digests);
-    return { ...back, digests };
-  }
-
-  /**
-   * Whether the inputs hash over the paths covers what a build of them read of the tables: it hashes the tables' index
-   * of each version filed where the layout gives it, and a build reads the tables for each current version of a series
-   * the union names, which a file elsewhere may state.
-   */
-  async #hashCovers(union: Union, paths: readonly string[]): Promise<boolean> {
-    const { layout } = this.#options;
-    const listed = new Set(paths);
-    const series = layout.place(`${CASCADE}ReferenceSeries`);
-    const { rows } = await union.select(
-      `SELECT DISTINCT ?version WHERE { ?series a <${CASCADE}ReferenceSeries> ; <http://purl.org/pav/hasCurrentVersion> ?version }`,
-    );
-    return rows.every((row) => {
-      try {
-        return listed.has(
-          layout.version(series, row.get("version")?.value ?? ""),
-        );
-      } catch {
-        return false;
-      }
-    });
-  }
-
-  /** The hash the manifest names, read before anything is hashed: a pod built before builds were kept names none. */
-  async #namedHash(): Promise<string | undefined> {
-    const { pod, layout, newStore } = this.#options;
-    const store = newStore();
-    try {
-      return (await podStated(pod, layout, store)).inputsHash;
-    } finally {
-      store.free?.();
-    }
-  }
-
-  /**
-   * The pod built whole for a read, kept as the build the next step continues from and, once the pod closes, beside the
-   * pod (C8), so the next session reads it back. The read writes each file the build writes whose bytes the pod does not
-   * hold, the manifest last, as a step would: all of them when the manifest names another hash than the build's, as
-   * after an upgrade, and when it names the build's, those a crash or a sync left holding other bytes. The manifest is
-   * the one the pod held but for the hash, so the pod's revision stays as it was; it writes no file a step does not
-   * write, and a write that fails, as to a pod on a read-only disk, keeps nothing and answers all the same.
-   */
-  async #builtForRead(
-    build: PodBuildOption,
-    incremental: VocabularyBuild,
-    pod: PodState,
-    stated: PodStated,
-    paths: readonly string[],
-    hashed?: string,
-  ): Promise<Union> {
-    const { layout, address } = this.#options;
-    const inputsHash =
-      hashed ?? (await this.#inputsHash(build, incremental, paths));
-    const state = {
-      ...pod,
-      ...(inputsHash === undefined ? {} : { inputsHash }),
-    };
-    const whole = await timedAside("kept.whole", () =>
-      KeptBuild.whole(this.#rebuilding(build, incremental), state, paths),
-    );
-    this.#built = whole.kept;
-    this.#builtHash = inputsHash;
-    this.#lines = new KeptFiles();
-    const bytes = writtenInPod(layout, whole.files)
-      .map(
-        ([path, triples]) =>
-          [
-            path,
-            builtFileBytes(
-              layout,
-              address,
-              path,
-              path === layout.manifest
-                ? manifest(
-                    address + layout.manifest,
-                    stated.title,
-                    pod.at,
-                    stated.snapshot,
-                    inputsHash,
-                  )
-                : triples,
-            ),
-          ] as const,
-      )
-      .sort(
-        ([a], [b]) =>
-          Number(a === layout.manifest) - Number(b === layout.manifest),
-      );
-    const files = this.#options.pod;
-    const differing: (readonly [string, Uint8Array])[] = [];
-    for (const [path, made] of bytes) {
-      const held = await files.read(path);
-      if (held === undefined || !same(held, made)) differing.push([path, made]);
-    }
-    const written =
-      differing.length === 0 ||
-      ((await this.#unchangedSince(paths)) &&
-        (await writeAll(files, differing).then(
-          () => true,
-          () => false,
-        )));
-    if (written) {
-      this.#builtDigests = new Map();
-      for (const [path, made] of bytes)
-        this.#builtDigests.set(path, hex(await fileDigest(made)));
-      this.#toKeep = inputsHash;
-    }
-    return whole.kept.union;
-  }
-
-  /**
-   * Whether the pod, read past what is held of it, still holds the manifest the read was built under and lists the paths
-   * it read: no other session's step landed since, whose files and manifest a read's write would go over. No lock is
-   * taken, so this narrows the race rather than closing it.
-   */
-  async #unchangedSince(paths: readonly string[]): Promise<boolean> {
-    const { pod, layout } = this.#options;
-    const held = await pod.read(layout.manifest);
-    const now = await this.#unheld.read(layout.manifest);
-    if (
-      held === undefined
-        ? now !== undefined
-        : now === undefined || !same(held, now)
-    )
-      return false;
-    const rebuilt = new Set(layout.rebuilt);
-    const listed = (await this.#unheld.list("")).filter(
-      (path) => layout.loads(path) && !rebuilt.has(path),
-    );
-    const read = new Set(paths);
-    return (
-      listed.length === read.size && listed.every((path) => read.has(path))
-    );
-  }
-
-  /**
-   * Keeps the build's working copy beside the pod, its store as `Store.dump` writes it, under the hash of what it read,
-   * naming each file of the pod its queries wrote with the SHA-256 of the bytes written there, the SHA-256 of the store's
-   * bytes, and the union's graphs; a failure keeps nothing, and so does a build that does not know those bytes, and the
-   * pod is built whole when next opened.
-   */
-  async #keepBeside(
-    inputsHash: string,
-    built: KeptBuild,
-    dumped: () => Promise<Uint8Array>,
-  ): Promise<void> {
-    const { besidePod, layout } = this.#options;
-    if (besidePod === undefined) return;
-    const digests: Record<string, string> = {};
-    for (const file of [layout.typeIndex, layout.manifest]) {
-      const digest = this.#builtDigests.get(file);
-      if (digest === undefined) return;
-      digests[file] = digest;
-    }
-    const kept = keptUnder(inputsHash, Object.entries(digests));
-    if (kept === this.#besideKept) return;
-    let store: Uint8Array;
-    try {
-      store = await timedAside("core-pod.keepBuild.dump", dumped);
-    } catch {
-      return;
-    }
-    const sha256 = hex(await fileDigest(store));
-    const graphs = [...built.union.graphs];
-    const header = new TextEncoder().encode(
-      `# ${JSON.stringify({ inputsHash, built: digests, sha256, graphs })}\n`,
-    );
-    const bytes = new Uint8Array(header.length + store.length);
-    bytes.set(header);
-    bytes.set(store, header.length);
-    const written = await timedAside("core-pod.keepBuild.write", () =>
-      besidePod.write(BUILT_BESIDE, bytes),
-    ).then(
-      () => true,
-      () => false,
-    );
-    if (!written) return;
-    this.#besideKept = kept;
-    await besidePod.remove?.([DERIVED_BESIDE]).catch(() => undefined);
-  }
-
-  /** Throws where the build in part, or the build read back from what it wrote and kept, differs from a build whole. */
-  async #verified(
-    rebuilding: Rebuilding,
-    state: PodState,
-    built: KeptBuild,
-  ): Promise<void> {
-    const { pod, layout } = this.#options;
-    const read: string[] = [];
-    for (const file of [layout.typeIndex, layout.manifest])
-      if ((await pod.read(file)) !== undefined) read.push(file);
-    const whole = await KeptBuild.whole(rebuilding, state);
-    const union = await built.unionWhole();
-    const back = await KeptBuild.readBack(rebuilding, state, {
-      store: await union.store.dump(),
-      graphs: [...union.graphs],
-      read,
-      paths: [...built.paths],
-    });
-    try {
-      await built.verify(whole);
-      await back.kept.verify(whole, { everyGraph: true });
-    } finally {
-      back.kept.free();
-      whole.kept.free();
-    }
-  }
-
-  async #rebuild(
-    build: PodBuildOption,
-    at: string | undefined,
-    change: Change,
-  ): Promise<void> {
-    const { pod, layout, address, title, newStore } = this.#options;
-    if (build.incremental !== undefined && at !== undefined) {
-      const { incremental } = build;
-      const stated = async (paths: readonly string[]) => {
-        const inputsHash = await this.#inputsHash(build, incremental, paths);
-        return {
-          ...this.#state(at),
-          ...(inputsHash === undefined ? {} : { inputsHash }),
-        };
-      };
-      const rebuilding = this.#rebuilding(build, incremental);
-      let built = this.#built;
-      let state: PodState | undefined;
-      let files: ReadonlyMap<string, readonly Triple[]> | undefined;
-      if (built !== undefined) {
-        const rebuilt = new Set(layout.rebuilt);
-        const read = new Set(built.paths);
-        for (const path of change.written)
-          if (layout.loads(path) && !rebuilt.has(path)) read.add(path);
-        const given = (state = await stated([...read]));
-        const stepping = built;
-        // A step for every record that wrote nothing, as an open given tables the build was made with, changed none.
-        const changed =
-          change.everything === true &&
-          change.written.length === 0 &&
-          given.inputsHash !== undefined &&
-          given.inputsHash === this.#builtHash &&
-          (await this.#hashCovers(await stepping.unionWhole(), [...read]))
-            ? { written: [] }
-            : change;
-        files = await timedAside("kept.step", () =>
-          stepping.step(changed, given),
-        );
-      }
-      if (files !== undefined && this.#builtBefore !== undefined)
-        files = new Map([...this.#builtBefore, ...files]);
-      const verifying =
-        built !== undefined && files !== undefined && build.verify === true
-          ? built
-          : undefined;
-      if (built === undefined || files === undefined || state === undefined) {
-        this.#dropBuilt();
-        const paths = await this.#readPaths();
-        const given = (state = await stated(paths));
-        const whole = await timedAside("kept.whole", () =>
-          KeptBuild.whole(rebuilding, given, paths),
-        );
-        built = this.#built = whole.kept;
-        files = whole.files;
-      }
-      const { inputsHash } = state;
-      const made = new Map(writtenInPod(layout, files));
-      this.#lines.keepOnly(new Set(made.keys()));
-      const bytes = await timedAside("core-pod.rebuild.bytes", async () =>
-        [...made]
-          .map(
-            ([path, triples]) =>
-              [
-                path,
-                builtFileBytes(
-                  layout,
-                  address,
-                  path,
-                  triples,
-                  this.#lines.of(path),
-                ),
-              ] as const,
-          )
-          .sort(
-            ([a], [b]) =>
-              Number(a === layout.manifest) - Number(b === layout.manifest),
-          ),
-      );
-      await timedAside("core-pod.rebuild.writeAll", () => writeAll(pod, bytes));
-      for (const [path, written] of bytes)
-        this.#builtDigests.set(path, hex(await fileDigest(written)));
-      if (build.verify === true)
-        for (const [path, written] of bytes) {
-          const fresh = builtFileBytes(
-            layout,
-            address,
-            path,
-            made.get(path) ?? [],
-          );
-          if (
-            fresh.length !== written.length ||
-            fresh.some((byte, at) => byte !== written[at])
-          )
-            throw new Error(
-              `${path} as written from the kept lines differs from it written afresh`,
-            );
-        }
-      if (verifying !== undefined)
-        await this.#verified(rebuilding, state, verifying);
-      if (built === this.#built) {
-        this.#movedInBuilt += built.moved();
-        await this.#compactedIfMoved();
-      }
-      this.#kept.set(
-        DATASET + build.lens,
-        Promise.resolve(built.unionAsItStands),
-      );
-      this.#builtHash = inputsHash;
-      this.#toKeep = inputsHash;
-      return;
-    }
-    const rebuilt = new Set(layout.rebuilt);
-    const files = (await pod.list("")).filter((path) => !rebuilt.has(path));
-    const union = new Union(newStore());
-    const made = await built(
-      pod,
-      layout,
-      address,
-      files,
-      at,
-      title,
-      build.lens,
-      union,
-      build.derive,
-      this.#samesStillJoined(),
-    );
-    await writeAll(
-      pod,
-      writtenInPod(layout, made).map(
-        ([path, triples]) =>
-          [path, builtFileBytes(layout, address, path, triples)] as const,
-      ),
-    );
-    await addLayout(union, layout, address);
-    this.#kept.set(DATASET + build.lens, Promise.resolve(union));
   }
 }

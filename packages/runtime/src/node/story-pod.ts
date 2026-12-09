@@ -12,7 +12,6 @@ import {
   replay,
   titleOf,
 } from "../replay.js";
-import { deriveWith, vocabularyBuild } from "../build.js";
 import { importersNamed } from "../importers.js";
 import type { References } from "../references.js";
 import { checkouts } from "./components.js";
@@ -43,8 +42,7 @@ export function adaptersOfCheckouts(): Promise<AdaptersOf> {
 
 /**
  * The steps of a feature file of the vocabulary replayed into the pod through the step named, all of them when none
- * is: its background's, a kit's story, or those of the example named. The files the build writes are rebuilt under
- * the runtime's lens after every step. Given `tables`, the pod is given those instead of the story's own, and the
+ * is: its background's, a kit's story, or those of the example named. Given `tables`, the pod is given those instead of the story's own, and the
  * story's `reference` and `open` steps, which name the story's own versions, are left out. An import step whose folder
  * under `bridge/` saves no converted output is converted by the `adapters` given, or else by those the checkouts name, loaded when a step
  * first needs them.
@@ -57,20 +55,17 @@ export async function featurePod(
     readonly example?: string;
     readonly through?: string;
     readonly tables?: () => Promise<References>;
-    /** Builds the pod whole after each step too, and stops where the build in part differs. */
-    readonly verify?: boolean;
     readonly adapters?: () => Promise<AdaptersOf>;
   } = {},
 ): Promise<Replayed> {
   const newStore = () => new OxigraphStore();
-  const { tables, verify, adapters, ...which } = options;
+  const { tables, adapters, ...which } = options;
   const { feature, person, steps } = await featureStory(
     vocabulary.files,
     path,
     newStore,
     which,
   );
-  const build = await vocabularyBuild(vocabulary.files, vocabulary.layout);
   const replayed = await replay({
     story: {
       address: person.address,
@@ -97,12 +92,6 @@ export async function featurePod(
       import: importing(adapters ?? adaptersOfCheckouts),
     },
     ...(tables === undefined ? {} : { references: tables }),
-    build: {
-      lens: vocabulary.config.lens,
-      derive: deriveWith(build),
-      incremental: build,
-      ...(verify === true ? { verify } : {}),
-    },
   });
   if (replayed.stopped !== undefined)
     throw new Error(

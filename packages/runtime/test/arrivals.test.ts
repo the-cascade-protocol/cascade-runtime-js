@@ -440,7 +440,8 @@ async function leftInPod(
     hash
       .update(`${path}\n`)
       .update(createHash("sha256").update(bytes).digest());
-    if (pod.isRdf(path))
+    // The manifest and type index are written whole after every step, and the line builder does not count them.
+    if (pod.isRdf(path) && !pod.rebuilt.includes(path))
       lines += new TextDecoder().decode(bytes).split("\n").length - 1;
   }
   return { sha256: hash.digest("hex"), files: paths.length, lines };

@@ -694,11 +694,10 @@ describe("Reading what ClinVar says of a variant · tables.variantClassification
         { name: "martin", runtime: "published" },
       ))
         await answers.write(path, bytes);
-      const { vocabulary, build, lens, layout } = parts;
+      const { vocabulary, lens, layout } = parts;
       const read = await keptPod(
         {
           vocabulary,
-          build,
           lens,
           tables: app,
           layout: Layout.of(
