@@ -952,51 +952,74 @@ export class Reads {
    * orders (C4), and each pick the source's change time did not decide, the state shown first (C5, C7).
    */
   review(): ReviewItem[] {
-    const findings = (body: string) =>
-      this.db
-        .prepare(
-          `SELECT f.subject, t.object AS target FROM other f
-           JOIN other t ON t.subject = f.subject AND t.predicate = 'oa:hasTarget'
-           WHERE f.predicate = 'oa:hasBody' AND f.object = ? ORDER BY f.subject, t.object`,
-        )
-        .all(body);
-    const answeredBy = (kind: string, member: string, alsoDiscount: boolean) =>
+    const clockAnswered = (act: string) =>
       this.db
         .prepare(
           `SELECT 1 FROM judgment j JOIN judgment_member m ON m.judgment = j.iri
            WHERE m.member = ? AND ${IS_PERSON("j.attributed_to")} AND ${STANDS("j.iri")}
-             AND ((j.verdict = 'cascade:Acknowledged' AND j.answers_warning_of_kind = ?)
-                  OR (? AND j.verdict = 'cascade:ClockDiscounted'))`,
+             AND ((j.verdict = 'cascade:Acknowledged' AND j.answers_warning_of_kind = 'cascade:ClockBehind')
+                  OR j.verdict = 'cascade:ClockDiscounted')`,
         )
-        .get(member, kind, alsoDiscount ? 1 : 0) !== undefined;
+        .get(act) !== undefined;
     const items: ReviewItem[] = [];
     // A19: each revision the finding names, until a person acknowledges the act that wrote it, or discounts it.
-    for (const row of findings("cascade:ClockBehind")) {
+    for (const row of this.db
+      .prepare(
+        `SELECT f.subject, t.object AS target FROM other f
+         JOIN other t ON t.subject = f.subject AND t.predicate = 'oa:hasTarget'
+         WHERE f.predicate = 'oa:hasBody' AND f.object = 'cascade:ClockBehind' ORDER BY f.subject, t.object`,
+      )
+      .all()) {
       const revision = String(row["target"]);
       const acts = this.db
         .prepare("SELECT activity FROM revision_activity WHERE revision = ?")
         .all(revision)
         .map((each) => String(each["activity"]));
-      if (acts.some((act) => answeredBy("cascade:ClockBehind", act, true)))
-        continue;
+      if (acts.some(clockAnswered)) continue;
       items.push({
         kind: "clock-behind",
         about: long(String(row["subject"])),
         names: [long(revision)],
       });
     }
-    // A18: one line per finding, naming each record it names that no acknowledgement naming the record answers.
+    // A18, C7: one line per finding, naming the record of each older revision it names, until a person files a Before
+    // between that revision and one the finding contradicts, or one person's acknowledgement names the record, a
+    // document of the older revision and the document of every revision of the record the finding contradicts.
     const wentBack = new Map<string, string[]>();
-    for (const row of findings("cascade:SourceReportedOlderStates")) {
-      const record = this.db
-        .prepare("SELECT record FROM revision WHERE iri = ?")
-        .get(String(row["target"]));
-      if (record === undefined) continue;
-      const name = String(record["record"]);
-      if (answeredBy("cascade:SourceReportedOlderStates", name, false))
-        continue;
-      const finding = String(row["subject"]);
-      wentBack.set(finding, [...(wentBack.get(finding) ?? []), long(name)]);
+    for (const row of this.db
+      .prepare(
+        `SELECT f.subject AS finding, r.record FROM other f
+         JOIN other t ON t.subject = f.subject AND t.predicate = 'oa:hasTarget'
+         JOIN revision r ON r.iri = t.object
+         WHERE f.predicate = 'oa:hasBody' AND f.object = 'cascade:SourceReportedOlderStates' AND r.record IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM other c
+             JOIN persons_judgment b ON b.verdict = 'cascade:Before' AND b.earlier_member IN (t.object, c.object)
+             JOIN judgment_member bt ON bt.judgment = b.iri AND bt.member = t.object
+             JOIN judgment_member bc ON bc.judgment = b.iri AND bc.member = c.object
+             WHERE c.subject = f.subject AND c.predicate = 'cascade:contradictedEarlierRevision'
+               AND c.object <> t.object)
+           AND NOT EXISTS (
+             SELECT 1 FROM counting_judgment a
+             JOIN judgment_member ar ON ar.judgment = a.iri AND ar.member = r.record
+             JOIN revision_document od ON od.revision = t.object
+             JOIN judgment_member ad ON ad.judgment = a.iri AND ad.member = od.document
+             WHERE a.verdict = 'cascade:Acknowledged' AND a.answers_warning_of_kind = 'cascade:SourceReportedOlderStates'
+               AND ${IS_PERSON("a.attributed_to")}
+               AND NOT EXISTS (
+                 SELECT 1 FROM other c
+                 JOIN revision cr ON cr.iri = c.object AND cr.record = r.record
+                 JOIN revision_document cd ON cd.revision = c.object
+                 WHERE c.subject = f.subject AND c.predicate = 'cascade:contradictedEarlierRevision'
+                   AND NOT EXISTS (SELECT 1 FROM judgment_member x WHERE x.judgment = a.iri AND x.member = cd.document)))
+         ORDER BY f.subject, t.object`,
+      )
+      .all()) {
+      const finding = String(row["finding"]);
+      wentBack.set(finding, [
+        ...(wentBack.get(finding) ?? []),
+        long(String(row["record"])),
+      ]);
     }
     for (const [finding, records] of wentBack)
       items.push({
@@ -1004,15 +1027,17 @@ export class Reads {
         about: long(finding),
         names: records,
       });
-    // A person's judgment that someone else withdrew, or replaced with a judgment no act retracted (N10).
+    // A person's judgment withdrawn by an act whose author, the agent in a patient's or related person's part, is
+    // someone else, or replaced with a judgment no act retracted (N10). A recorder or a proposing model is no author.
     for (const row of this.db
       .prepare(
         `SELECT j.iri, 'withdrawn-by-another' AS kind FROM judgment j
          JOIN activity_invalidated i ON i.thing = j.iri
-         JOIN (SELECT activity, agent FROM activity_agent
-               UNION SELECT aa.activity, s.agent FROM activity_association aa
-               JOIN association s ON s.iri = aa.association) g ON g.activity = i.activity
-         WHERE ${IS_PERSON("j.attributed_to")} AND g.agent != j.attributed_to
+         JOIN activity_association aa ON aa.activity = i.activity
+         JOIN association s ON s.iri = aa.association
+         JOIN association_role part ON part.association = s.iri
+           AND part.role IN ('cascade:PatientRole', 'cascade:RelatedPersonRole')
+         WHERE ${IS_PERSON("j.attributed_to")} AND s.agent != j.attributed_to
          UNION
          SELECT j.iri, 'replaced-by-another' FROM judgment j
          JOIN judgment_replaces r ON r.replaced = j.iri JOIN judgment later ON later.iri = r.judgment
@@ -1134,8 +1159,9 @@ export class Reads {
         records: Number(naming.get(String(row["profile"]))?.["records"] ?? 0),
       });
     }
-    // M19: each pair of records of a matcher Same that no longer counts, now in two entries, not judged different and
-    // not acknowledged as no longer reached, with the Same of least IRI that names it.
+    // M19, O1: each pair of records of a lapsed matcher Same, one the M7 check found stale that nothing took back, now in
+    // two entries, not judged different and not acknowledged as no longer reached, with the Same of least IRI that names
+    // it. A Same whose assertions a release retracted is never stale, so its pair is not offered back (N15).
     const listed = new Set<string>();
     for (const row of this.db
       .prepare(
@@ -1143,8 +1169,8 @@ export class Reads {
            SELECT j.iri AS judgment, ma.member AS a, mb.member AS b FROM judgment j
            JOIN judgment_member ma ON ma.judgment = j.iri
            JOIN judgment_member mb ON mb.judgment = j.iri AND mb.member > ma.member
-           WHERE j.attributed_to = 'cascade:CascadeMatcher' AND j.verdict = 'cascade:Same' AND ${STANDS("j.iri")}
-             AND NOT EXISTS (SELECT 1 FROM counting_judgment c WHERE c.iri = j.iri)) pair
+           JOIN matcher_stale stale ON stale.judgment = j.iri
+           WHERE j.verdict = 'cascade:Same' AND ${STANDS("j.iri")}) pair
          JOIN entry_member ea ON ea.record = pair.a
          JOIN entry_member eb ON eb.record = pair.b
          WHERE ea.entry <> eb.entry
