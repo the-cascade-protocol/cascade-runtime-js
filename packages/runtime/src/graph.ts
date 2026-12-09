@@ -10,11 +10,15 @@ export class Graph {
   /** The triples by their subject, as `written` gives it. */
   readonly #bySubject = new Map<string, Triple[]>();
 
-  constructor(triples: Iterable<Triple>) {
-    const unique = new Map<string, Triple>();
-    for (const triple of triples)
-      unique.set(triple.map(written).join(" "), triple);
-    this.triples = [...unique.values()];
+  /** `unique` says the triples are each once already, as `readNTriples` gives them. */
+  constructor(triples: Iterable<Triple>, unique = false) {
+    if (unique) this.triples = [...triples];
+    else {
+      const once = new Map<string, Triple>();
+      for (const triple of triples)
+        once.set(triple.map(written).join(" "), triple);
+      this.triples = [...once.values()];
+    }
     for (const triple of this.triples) {
       const subject = written(triple[0]);
       const held = this.#bySubject.get(subject);
@@ -96,9 +100,10 @@ export async function parseGraph(
   base: string,
   newStore: StoreFactory,
 ): Promise<Graph> {
-  return new Graph(
-    readNTriples(turtle) ?? (await newStore().parse(turtle, base)),
-  );
+  const read = readNTriples(turtle);
+  return read === undefined
+    ? new Graph(await newStore().parse(turtle, base))
+    : new Graph(read, true);
 }
 
 class NotNTriples extends Error {}
@@ -144,8 +149,8 @@ const AT = 64;
 const DOT = 46;
 
 /**
- * The triples of a document written as N-Triples, a statement to a line and each term as N-Triples writes it, with
- * every term written alike made once; or none for anything else, such as Turtle's prefixes, abbreviations and relative
+ * The triples of a document written as N-Triples, a statement to a line and each term as N-Triples writes it, each
+ * once, with every term written alike made once; or none for anything else, such as Turtle's prefixes, abbreviations and relative
  * IRIs, which a store reads instead.
  */
 export function readNTriples(bytes: Uint8Array): Triple[] | undefined {
@@ -153,6 +158,7 @@ export function readNTriples(bytes: Uint8Array): Triple[] | undefined {
   const end = text.length;
   const terms = new Map<string, Term>();
   const triples: Triple[] = [];
+  const held = new Map<Term, Map<Term, Set<Term>>>();
   let at = 0;
   const space = (): void => {
     let next = text.charCodeAt(at);
@@ -229,6 +235,15 @@ export function readNTriples(bytes: Uint8Array): Triple[] | undefined {
         throw new NotNTriples();
       if (subject.termType === "Literal" || predicate.termType !== "NamedNode")
         throw new NotNTriples();
+      // Its terms are made once each, so a triple is told by the three of them.
+      let byPredicate = held.get(subject);
+      if (byPredicate === undefined)
+        held.set(subject, (byPredicate = new Map()));
+      let objects = byPredicate.get(predicate);
+      if (objects === undefined)
+        byPredicate.set(predicate, (objects = new Set()));
+      if (objects.has(object)) continue;
+      objects.add(object);
       triples.push([subject, predicate, object]);
     }
   } catch (error) {

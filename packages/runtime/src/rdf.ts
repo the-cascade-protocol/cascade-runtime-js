@@ -242,5 +242,7 @@ function lines(
     kept.sorted = sorted;
     kept.held = found;
   }
-  return new TextEncoder().encode(sorted.join(""));
+  return ENCODER.encode(sorted.join(""));
 }
+
+const ENCODER = new TextEncoder();
