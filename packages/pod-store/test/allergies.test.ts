@@ -145,10 +145,9 @@ describe("allergies imported into the store, read by the entry calls", () => {
     );
     const severities = priya.index.store.db
       .prepare(
-        `SELECT allergy.severity, current.version IS NOT NULL AS current
-         FROM allergy JOIN version ON version.iri = allergy.iri
-         LEFT JOIN current ON current.version = allergy.iri
-         WHERE allergy.severity IS NOT NULL ORDER BY allergy.severity`,
+        `SELECT severity.object AS severity, current.version IS NOT NULL AS current
+         FROM other severity LEFT JOIN current ON current.version = severity.subject
+         WHERE severity.predicate = 'cascade:allergySeverity' ORDER BY severity.object`,
       )
       .all()
       .map((row) => [row["severity"], Number(row["current"])]);

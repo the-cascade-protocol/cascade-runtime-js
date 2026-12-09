@@ -2,11 +2,11 @@ import type { Database } from "@cascade-runtime/runtime";
 import { long } from "./terms.js";
 
 /**
- * What a kind's version says that a list shows: the table that holds it and the column of each field. A kind not
- * listed here has entries with no name, status, criticality or date until its table is added.
+ * What a kind's version says that a list shows, by the property that says it. A kind not listed here has entries with
+ * no name, status, criticality or date until it is. The store keeps these statements in `other` for now, as the
+ * matcher reads them.
  */
 export interface KindContent {
-  readonly table: string;
   readonly name: string;
   readonly status?: string;
   /** A verification status whose `refuted` states the status `refuted`. */
@@ -19,15 +19,63 @@ export const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   [
     "cascade:AllergyOrIntolerance",
     {
-      table: "allergy",
-      name: "allergen_name",
-      status: "clinical_status",
-      verification: "verification_status",
-      criticality: "criticality",
-      date: "onset",
+      name: "cascade:allergenName",
+      status: "cascade:clinicalStatus",
+      verification: "cascade:verificationStatus",
+      criticality: "cascade:allergyCriticality",
+      date: "cascade:onsetDate",
     },
   ],
+  [
+    "cascade:ProblemOrDiagnosis",
+    {
+      name: "cascade:conditionName",
+      status: "cascade:clinicalStatus",
+      verification: "cascade:verificationStatus",
+      date: "cascade:onsetDate",
+    },
+  ],
+  ["cascade:PrescribedOrReportedMedication", { name: "cascade:drugName" }],
+  [
+    "cascade:LaboratoryTestResult",
+    { name: "cascade:testName", date: "cascade:resultClinicallyRelevantTime" },
+  ],
 ]);
+
+/** What a version of a kind says a list shows. */
+export interface Values {
+  readonly name: string | null;
+  readonly status: string | null;
+  readonly verification: string | null;
+  readonly criticality: string | null;
+  readonly date: string | null;
+}
+
+/** Reads what a version of a kind says a list shows; undefined for a kind `CONTENT` does not list. */
+export function valuesReader(
+  db: Database,
+): (kind: string, version: string) => Values | undefined {
+  const statements = db.prepare(
+    "SELECT predicate, object FROM other WHERE subject = ?",
+  );
+  return (kind, version) => {
+    const content = CONTENT.get(kind);
+    if (content === undefined) return undefined;
+    const said = new Map<string, string>();
+    for (const row of statements.all(version))
+      if (!said.has(String(row["predicate"])))
+        said.set(String(row["predicate"]), String(row["object"]));
+    const of = (property: string | undefined): string | null =>
+      property === undefined ? null : (said.get(property) ?? null);
+    return {
+      name: of(content.name),
+      status: of(content.status),
+      verification: of(content.verification),
+      criticality: of(content.criticality),
+      date: of(content.date),
+    };
+  };
+}
 
 /** An entry's fields worked out from its members' current versions. */
 export interface EntryRow {
@@ -52,14 +100,6 @@ interface Member {
   readonly statusOnlyFromDocuments: number;
 }
 
-interface Values {
-  readonly name: string | null;
-  readonly status: string | null;
-  readonly verification: string | null;
-  readonly criticality: string | null;
-  readonly date: string | null;
-}
-
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
@@ -69,7 +109,7 @@ const CRITICALITY = ["high", "low", "unable-to-assess"];
  */
 export class EntryRows {
   readonly #members;
-  readonly #values = new Map<string, ReturnType<Database["prepare"]>>();
+  readonly #values;
   readonly #drop;
   readonly #keep;
   readonly #entriesOf;
@@ -87,18 +127,7 @@ export class EntryRows {
        JOIN revision ON revision.iri = current.revision
        WHERE member.entry = ?`,
     );
-    for (const [kind, content] of CONTENT) {
-      const column = (name: string | undefined): string => name ?? "NULL";
-      this.#values.set(
-        kind,
-        db.prepare(
-          `SELECT ${content.name} AS name, ${column(content.status)} AS status,
-                  ${column(content.verification)} AS verification, ${column(content.criticality)} AS criticality,
-                  ${column(content.date)} AS date
-           FROM ${content.table} WHERE iri = ?`,
-        ),
-      );
-    }
+    this.#values = valuesReader(db);
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
       `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, sources)
@@ -197,8 +226,7 @@ export class EntryRows {
   }
 
   #valuesOf(member: Member): Values | undefined {
-    return this.#values.get(member.kind)?.get(member.version) as
-      Values | undefined;
+    return this.#values(member.kind, member.version);
   }
 }
 

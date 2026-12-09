@@ -188,30 +188,6 @@ erDiagram
     TEXT record "prov:specializationOf"
     TEXT patient "cascade:patient"
   }
-  allergy {
-    TEXT iri PK
-    TEXT allergen_name "cascade:allergenName, xsd:string"
-    TEXT clinical_status "cascade:clinicalStatus, xsd:string"
-    TEXT verification_status "cascade:verificationStatus, xsd:string"
-    TEXT allergy_type "cascade:allergyType, xsd:string"
-    TEXT category "cascade:allergyCategory, xsd:string"
-    TEXT criticality "cascade:allergyCriticality, xsd:string"
-    TEXT severity "cascade:allergySeverity, xsd:string"
-    TEXT onset "cascade:onsetDate, a literal"
-    TEXT onset_datatype "the datatype of onset"
-  }
-  allergy_code {
-    TEXT allergy PK
-    TEXT code PK "cascade:allergenCode"
-  }
-  allergy_reaction {
-    TEXT allergy PK
-    TEXT reaction PK "cascade:reactionManifestationText, xsd:string"
-  }
-  allergy_reaction_code {
-    TEXT allergy PK
-    TEXT code PK "cascade:reactionManifestationCode"
-  }
   record }o--|| record_kind : kind
   record ||--o{ record_base_url : "cascade:serverBaseUrl"
   revision ||--o{ revision_document : "prov:wasDerivedFrom"
@@ -270,7 +246,4 @@ erDiagram
   document ||--o{ document_answers_for : "cascade:answersForRecordClass"
   document ||--o{ document_refused_for : "cascade:refusedForRecordClass"
   version }o--o| record : record
-  allergy ||--o{ allergy_code : "cascade:allergenCode"
-  allergy ||--o{ allergy_reaction : "cascade:reactionManifestationText"
-  allergy ||--o{ allergy_reaction_code : "cascade:reactionManifestationCode"
 ```

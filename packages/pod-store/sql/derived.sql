@@ -24,24 +24,37 @@ UNION
 SELECT replaces.replaced FROM judgment_replaces replaces
 WHERE NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = replaces.judgment);
 
+-- The two views below say "taken back" again inline, and each is one SELECT rather than a UNION, so that a query
+-- joining one by a judgment's name looks that judgment up by its key instead of working out the view for every
+-- judgment the pod holds.
+
 -- A person's judgment that stands, which every lens counts.
 CREATE VIEW IF NOT EXISTS persons_judgment AS
 SELECT judgment.* FROM judgment
 WHERE EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attributed_to AND class = 'prov:Person')
-  AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = judgment.iri);
+  AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = judgment.iri)
+  AND NOT EXISTS (SELECT 1 FROM judgment_replaces replaces WHERE replaces.replaced = judgment.iri
+                    AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = replaces.judgment));
 
 -- A judgment that counts under the everyday lens: a person's that stands, or the matcher's that stands and that an
 -- assertion nothing invalidated asserts. Not yet here: the lens's checks that the assertion's rule runs the query it
 -- was asserted with, and that the reference versions the judgment used are current (M7); they come with the matcher.
 CREATE VIEW IF NOT EXISTS counting_judgment AS
-SELECT * FROM persons_judgment
-UNION ALL
 SELECT judgment.* FROM judgment
-WHERE judgment.attributed_to = 'cascade:CascadeMatcher'
-  AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = judgment.iri)
-  AND EXISTS (SELECT 1 FROM matcher_assertion assertion
-              WHERE assertion.judgment = judgment.iri
-                AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri));
+WHERE NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = judgment.iri)
+  AND NOT EXISTS (SELECT 1 FROM judgment_replaces replaces WHERE replaces.replaced = judgment.iri
+                    AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = replaces.judgment))
+  AND (EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attributed_to AND class = 'prov:Person')
+       OR (judgment.attributed_to = 'cascade:CascadeMatcher'
+           AND EXISTS (SELECT 1 FROM matcher_assertion assertion
+                       WHERE assertion.judgment = judgment.iri
+                         AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri))));
+
+-- What the matcher looks up (src/matcher.ts): a version's statements, the versions that state one code, and the record
+-- a current version is of.
+CREATE INDEX IF NOT EXISTS other_subject ON other (subject, predicate);
+CREATE INDEX IF NOT EXISTS other_value ON other (predicate, object);
+CREATE INDEX IF NOT EXISTS current_version ON current (version);
 
 -- What a list shows of each entry, worked out again for the entries whose members a write touched
 -- (src/entry-rows.ts). The lead is a member the person entered when the entry holds one, else the member whose current

@@ -1,6 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { CONTENT } from "./entry-rows.js";
-import { type MemberRead, Reads } from "./reads.js";
+import { valuesReader } from "./entry-rows.js";
+import { KINDS, type MemberRead, Reads } from "./reads.js";
 
 /** `GET /entries`: which entries, in what order, and which page. */
 export interface EntriesAsked {
@@ -51,43 +51,29 @@ export interface EntryShown extends EntryListed {
 const LIMIT = 50;
 const MOST = 500;
 
-/** A kind's class as a word for the API: "Lab result" is `lab-result`. */
-function word(kindWord: string): string {
-  return kindWord.toLowerCase().replace(/ /g, "-");
-}
-
 /** The calls that read entries, over a store whose entries are worked out. */
 export class EntryCalls {
   readonly #classOf: ReadonlyMap<string, string>;
   readonly #wordOf: ReadonlyMap<string, string>;
   readonly #reads: Reads;
   readonly #row;
-  readonly #values = new Map<string, ReturnType<Database["prepare"]>>();
+  readonly #values;
   readonly #kindOf;
 
   constructor(readonly db: Database) {
-    const kinds = db
-      .prepare(
-        "SELECT class, kind_word FROM record_kind WHERE clinical = 1 ORDER BY class",
-      )
-      .all()
-      .map((row) => [String(row["class"]), word(String(row["kind_word"]))]);
-    this.#wordOf = new Map(
-      kinds.map(([kind, each]) => [kind ?? "", each ?? ""]),
+    const clinical = new Set(
+      db
+        .prepare("SELECT class FROM record_kind WHERE clinical = 1")
+        .all()
+        .map((row) => String(row["class"])),
     );
-    this.#classOf = new Map(
-      kinds.map(([kind, each]) => [each ?? "", kind ?? ""]),
-    );
+    const kinds = Object.entries(KINDS).filter(([kind]) => clinical.has(kind));
+    this.#wordOf = new Map(kinds);
+    this.#classOf = new Map(kinds.map(([kind, each]) => [each, kind]));
     this.#reads = new Reads(db);
     this.#row = db.prepare("SELECT * FROM entry WHERE iri = ?");
     this.#kindOf = db.prepare("SELECT kind FROM record WHERE iri = ?");
-    for (const [kind, content] of CONTENT)
-      this.#values.set(
-        kind,
-        db.prepare(
-          `SELECT ${content.name} AS name, ${content.status ?? "NULL"} AS status FROM ${content.table} WHERE iri = ?`,
-        ),
-      );
+    this.#values = valuesReader(db);
   }
 
   /** The kinds' words, as `kind` takes them. */
@@ -155,18 +141,18 @@ export class EntryCalls {
     if (row === undefined) return undefined;
     const lead = String(row["lead"]);
     const members = this.#reads
-      .entry(id)
+      .membersOf(id)
       .map((member): MemberShown => {
         const kind = this.#kindOf.get(member.record)?.["kind"];
         const said =
           member.version === null || typeof kind !== "string"
             ? undefined
-            : this.#values.get(kind)?.get(member.version);
+            : this.#values(kind, member.version);
         return {
           ...member,
           lead: member.record === lead,
-          name: said?.["name"] == null ? null : String(said["name"]),
-          status: said?.["status"] == null ? null : String(said["status"]),
+          name: said?.name ?? null,
+          status: said?.status ?? null,
         };
       })
       .sort((a, b) => Number(b.lead) - Number(a.lead));
