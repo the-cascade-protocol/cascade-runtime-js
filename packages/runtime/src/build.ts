@@ -127,8 +127,8 @@ function marked(
 }
 
 /**
- * The type index of a pod at `address`: a registration for each view written, by default each the layout lists, and
- * one for the views' folder, each named for the file or folder it registers, with its class, its file or folder, and
+ * The type index of a pod at `address`: a registration for each view written, by default each the layout lists, and,
+ * when any is, one for the views' folder, each named for the file or folder it registers, with its class, its file or folder, and
  * its title.
  */
 export function typeIndex(
@@ -140,20 +140,24 @@ export function typeIndex(
 ): Triple[] {
   const index = address + layout.typeIndex;
   const folder = layout.viewsPlacement;
-  const registered = [
-    ...layout.views
-      .filter(({ file }) => written.has(file ?? ""))
-      .map((view) => ({
-        placement: view,
-        listing: `${SOLID}instance`,
-        path: view.file ?? "",
-      })),
-    {
-      placement: folder,
-      listing: `${SOLID}instanceContainer`,
-      path: folder.folder ?? "",
-    },
-  ];
+  const views = layout.views
+    .filter(({ file }) => written.has(file ?? ""))
+    .map((view) => ({
+      placement: view,
+      listing: `${SOLID}instance`,
+      path: view.file ?? "",
+    }));
+  const registered =
+    views.length === 0
+      ? []
+      : [
+          ...views,
+          {
+            placement: folder,
+            listing: `${SOLID}instanceContainer`,
+            path: folder.folder ?? "",
+          },
+        ];
   return [
     [iri(index), iri(TYPE), iri(`${SOLID}TypeIndex`)],
     [iri(index), iri(TYPE), iri(`${SOLID}UnlistedDocument`)],
@@ -263,16 +267,15 @@ export async function vocabularyBuild(
   for (const { writtenBy } of layout.built) await read(QUERIES + writtenBy);
   const query = (path: string): string => queries.get(path) ?? "";
   const views = layout.views.map(({ file }) => file);
-  const groups = [
-    layout.built.filter(({ file }) => views.includes(file)),
-    layout.built.filter(({ file }) => !views.includes(file)),
-  ].map((group) =>
-    group
-      .map(({ file, writtenBy }) => ({
-        file: file ?? "",
-        query: QUERIES + (writtenBy ?? ""),
-      }))
-      .sort((a, b) => (a.file < b.file ? -1 : 1)),
+  // The views only: the labels are not worked out (#1124). Each view is held in the union, and no file is written.
+  const groups = [layout.built.filter(({ file }) => views.includes(file))].map(
+    (group) =>
+      group
+        .map(({ file, writtenBy }) => ({
+          file: file ?? "",
+          query: QUERIES + (writtenBy ?? ""),
+        }))
+        .sort((a, b) => (a.file < b.file ? -1 : 1)),
   );
 
   const viewsHeld = async (
@@ -350,12 +353,10 @@ export async function vocabularyBuild(
       return { files, held };
     });
 
-  const closing = (
-    pod: PodState,
-    held: ReadonlySet<string>,
-  ): ReadonlyMap<string, readonly Triple[]> =>
+  const closing = (pod: PodState): ReadonlyMap<string, readonly Triple[]> =>
     new Map([
-      [layout.typeIndex, typeIndex(pod.address, layout, held)],
+      // No view file is written into the pod (#1124), so the type index registers none.
+      [layout.typeIndex, typeIndex(pod.address, layout, new Set())],
       [
         layout.manifest,
         manifest(
@@ -372,9 +373,9 @@ export async function vocabularyBuild(
     union: Union,
     pod: PodState,
   ): Promise<ReadonlyMap<string, readonly Triple[]>> => {
-    const { files, held } = await queried(union, pod.address);
+    const { files } = await queried(union, pod.address);
     const all = new Map(files);
-    for (const [path, triples] of closing(pod, held)) {
+    for (const [path, triples] of closing(pod)) {
       all.set(path, triples);
       await union.add(triples, pod.address + path);
     }

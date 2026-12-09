@@ -168,6 +168,18 @@ const BUILT_BESIDE = "build.trig";
 /** Where an earlier runtime kept the build's derived state alone, removed once a working copy is kept. */
 const DERIVED_BESIDE = "build.nt";
 
+/**
+ * Of the files a build makes, those it writes into the pod: the type index and the manifest. The views the layout's
+ * queries make are held in memory and written only when asked for (`CorePod.writeViews`), never into the pod (#1124).
+ */
+function writtenInPod<T>(
+  layout: Layout,
+  files: Iterable<readonly [string, T]>,
+): (readonly [string, T])[] {
+  const made = new Set(layout.built.flatMap(({ file }) => file ?? []));
+  return [...files].filter(([path]) => !made.has(path));
+}
+
 /** What a working copy is kept under: the hash of what its build read and the digest of each file the build wrote. */
 function keptUnder(
   inputsHash: string,
@@ -2987,7 +2999,7 @@ export class CorePod {
     this.#built = whole.kept;
     this.#builtHash = inputsHash;
     this.#lines = new KeptFiles();
-    const bytes = [...whole.files]
+    const bytes = writtenInPod(layout, whole.files)
       .map(
         ([path, triples]) =>
           [
@@ -3072,14 +3084,12 @@ export class CorePod {
   ): Promise<void> {
     const { besidePod, layout } = this.#options;
     if (besidePod === undefined) return;
-    const views = new Set(layout.views.map(({ file }) => file));
     const digests: Record<string, string> = {};
-    for (const file of layout.built.flatMap(({ file }) => file ?? []))
-      if (!views.has(file) || built.held.has(file)) {
-        const digest = this.#builtDigests.get(file);
-        if (digest === undefined) return;
-        digests[file] = digest;
-      }
+    for (const file of [layout.typeIndex, layout.manifest]) {
+      const digest = this.#builtDigests.get(file);
+      if (digest === undefined) return;
+      digests[file] = digest;
+    }
     const kept = keptUnder(inputsHash, Object.entries(digests));
     if (kept === this.#besideKept) return;
     let store: Uint8Array;
@@ -3114,14 +3124,9 @@ export class CorePod {
     built: KeptBuild,
   ): Promise<void> {
     const { pod, layout } = this.#options;
-    const views = new Set(layout.views.map(({ file }) => file));
     const read: string[] = [];
-    for (const file of layout.built.flatMap(({ file }) => file ?? []))
-      if (
-        (!views.has(file) || built.held.has(file)) &&
-        (await pod.read(file)) !== undefined
-      )
-        read.push(file);
+    for (const file of [layout.typeIndex, layout.manifest])
+      if ((await pod.read(file)) !== undefined) read.push(file);
     const whole = await KeptBuild.whole(rebuilding, state);
     const union = await built.unionWhole();
     const back = await KeptBuild.readBack(rebuilding, state, {
@@ -3195,7 +3200,7 @@ export class CorePod {
         files = whole.files;
       }
       const { inputsHash } = state;
-      const made = files;
+      const made = new Map(writtenInPod(layout, files));
       this.#lines.keepOnly(new Set(made.keys()));
       const bytes = await timedAside("core-pod.rebuild.bytes", async () =>
         [...made]
@@ -3267,7 +3272,7 @@ export class CorePod {
     );
     await writeAll(
       pod,
-      [...made].map(
+      writtenInPod(layout, made).map(
         ([path, triples]) =>
           [path, builtFileBytes(layout, address, path, triples)] as const,
       ),

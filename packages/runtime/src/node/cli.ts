@@ -2,10 +2,18 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { promisify } from "node:util";
-import { dirname, join, resolve as absolute } from "node:path";
+import {
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve as absolute,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { vocabularyDerive } from "../build.js";
+import { writeViews } from "../dataset.js";
+import { archivedFiles } from "../archives.js";
 import {
   type Assertion,
   earl,
@@ -613,8 +621,43 @@ async function unpackCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+/**
+ * Writes the view files of the pod in a folder into another folder, as a build makes them under the runtime's lens. A
+ * build writes none into the pod (#1124); this writes them when someone wants to look at them or hand them on.
+ */
+async function viewsCommand(args: string[]): Promise<number> {
+  const [from, to] = args;
+  if (from === undefined || to === undefined)
+    throw new Error(
+      "usage: views <pod folder> <folder to write the views into>",
+    );
+  const inside = relative(absolute(from), absolute(to));
+  if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)))
+    throw new Error(
+      `${to} is inside ${from}: views are never written into the pod`,
+    );
+  const root = findRoot(dirname(fileURLToPath(import.meta.url)));
+  const { layout, build, config } = await localVocabulary(root, log);
+  const written = await writeViews(
+    archivedFiles(
+      new FolderFiles(from, undefined, { refuseLinks: true }),
+      layout,
+      () => new OxigraphStore(),
+    ),
+    layout,
+    build,
+    config.lens,
+    new OxigraphStore(),
+    new FolderFiles(to),
+    { title: "", at: new Date().toISOString() },
+  );
+  console.error(`${written.length} view files written to ${to}`);
+  return 0;
+}
+
 const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   cat,
+  views: viewsCommand,
   unpack: unpackCommand,
   conformance,
   adapters: adaptersCommand,
