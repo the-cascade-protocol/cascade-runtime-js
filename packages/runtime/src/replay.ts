@@ -7,7 +7,8 @@ import type { Layout } from "./layout.js";
 import { References } from "./references.js";
 import { savedOutputAdapter, stemsOf } from "./saved-output-adapter.js";
 import { CASCADE, type StepFile } from "./step.js";
-import type { StoreFactory } from "./store.js";
+import { type Rows, type StoreFactory, Union } from "./store.js";
+import { podFiles } from "./dataset.js";
 import type { ProposalAnswer, Step, StepKind, Story } from "./story.js";
 import { PROV } from "./words.js";
 
@@ -103,6 +104,7 @@ const SETTING = /<urn:cascade:revision-setting:([^>]+)>/g;
  * story's mistake, and throws.
  */
 async function revisionsNamed(
+  story: Pick<StorySide, "layout" | "newStore">,
   pod: CorePod,
   bytes: Uint8Array,
 ): Promise<Uint8Array> {
@@ -110,7 +112,9 @@ async function revisionsNamed(
   const named = new Map<string, string>();
   for (const [placeholder, version = ""] of text.matchAll(SETTING)) {
     if (named.has(placeholder)) continue;
-    const { rows } = await pod.selectStated(
+    const { rows } = await selectedOver(
+      story,
+      pod,
       `SELECT DISTINCT ?revision WHERE { ?revision <https://ns.cascadeprotocol.org/cascade#version> <${version}> }`,
     );
     const [only] = rows;
@@ -127,6 +131,27 @@ async function revisionsNamed(
       (placeholder) => named.get(placeholder) ?? placeholder,
     ),
   );
+}
+
+/**
+ * The query's rows over every file of the writer's pod: a story names what it judges by what the pod holds, so it reads
+ * the pod whole, as no app does.
+ */
+async function selectedOver(
+  {
+    layout,
+    newStore,
+  }: { readonly layout: Layout; readonly newStore: StoreFactory },
+  pod: CorePod,
+  query: string,
+): Promise<Rows> {
+  const union = new Union(newStore());
+  try {
+    await podFiles(pod.files, layout, pod.files.iri, union);
+    return await union.select(query);
+  } finally {
+    union.store.free?.();
+  }
 }
 
 const ACT_OF_STEP = /<urn:cascade:act-of-step:([^>]+)>/g;
@@ -259,6 +284,7 @@ export const PERFORMERS: Performers = {
       const named = {
         ...judgment,
         bytes: await revisionsNamed(
+          story,
           pod,
           actsNamed(story, judgment.bytes, happened.steps),
         ),
@@ -567,7 +593,9 @@ export class Replay {
   /** The subject when no name is given, else the related person whose record's current version has the name. */
   async #personNamed(pod: CorePod, name: string | undefined): Promise<string> {
     if (name === undefined) return this.#options.story.subject;
-    const { rows } = await pod.selectStated(
+    const { rows } = await selectedOver(
+      this.#options,
+      pod,
       `SELECT DISTINCT ?person ?version WHERE { ?person a <${CASCADE}RelatedPerson> . ?version <${PROV}specializationOf> ?person ; <${FOAF}name> ${JSON.stringify(name)} }`,
     );
     const named = rows.map((row) => [

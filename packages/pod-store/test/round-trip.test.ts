@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Triple } from "@cascade-runtime/runtime";
+import type { PodStore } from "../src/index.js";
 import { newPodStore } from "../src/node.js";
 import { differences } from "./came-back.js";
 import { fixtureFiles, fixtureNames, parsed, vocabulary } from "./fixtures.js";
@@ -14,17 +16,52 @@ const ROWLESS = `
   UNION ALL
   SELECT 'document', iri FROM documents WHERE iri IN described AND iri NOT IN (SELECT iri FROM document)`;
 
+/** How `statementsOf` each half of the files' IRI subjects differs from `statements` kept to those subjects. */
+function keyedDifferences(
+  store: PodStore,
+  files: ReadonlyMap<string, readonly Triple[]>,
+): string[] {
+  const subjects = [
+    ...new Set(
+      [...files.values()].flatMap((triples) =>
+        triples.flatMap(([s]) => (s.termType === "NamedNode" ? [s.value] : [])),
+      ),
+    ),
+  ].sort();
+  const said = ([path, [s, p, o]]: readonly [string, Triple]): string =>
+    JSON.stringify([path, s, p, o]);
+  const found: string[] = [];
+  for (const asked of [
+    subjects.filter((_, at) => at % 2 === 0),
+    subjects.filter((_, at) => at % 2 === 1),
+  ]) {
+    const wanted = new Set(asked);
+    const all = [...store.statements()]
+      .filter(([, [s]]) => wanted.has(s.value) && s.termType === "NamedNode")
+      .map(said)
+      .sort();
+    const keyedOnes = [...store.statementsOf(asked)].map(said).sort();
+    if (JSON.stringify(all) !== JSON.stringify(keyedOnes))
+      found.push(
+        `${String(keyedOnes.length)} statements of ${String(asked.length)} subjects, not ${String(all.length)}`,
+      );
+  }
+  return found;
+}
+
 /** Every fixture loaded once: how what came back out differs from its files, and what its files should not say. */
 async function fixturesLoaded(): Promise<{
   count: number;
   differing: string[];
   mismatched: string[];
   rowless: string[];
+  keyed: string[];
 }> {
   const names = await fixtureNames(vocabulary.files);
   const differing: string[] = [];
   const mismatched: string[] = [];
   const rowless: string[] = [];
+  const keyed: string[] = [];
   for (const name of names) {
     const files = await fixtureFiles(vocabulary.files, name);
     const store = newPodStore();
@@ -35,17 +72,23 @@ async function fixturesLoaded(): Promise<{
       .prepare("SELECT revision FROM revision_of_another_record")
       .all())
       mismatched.push(`${name}: ${String(row["revision"])}`);
+    for (const each of keyedDifferences(store, files))
+      keyed.push(`${name}: ${each}`);
     for (const row of store.db.prepare(ROWLESS).all())
       rowless.push(`${name}: ${String(row["what"])} ${String(row["iri"])}`);
     store.db.close();
   }
-  return { count: names.length, differing, mismatched, rowless };
+  return { count: names.length, differing, mismatched, rowless, keyed };
 }
 const loaded = await fixturesLoaded();
 
 test("every fixture of the vocabulary comes back out as the statements its files made", () => {
   assert.ok(loaded.count > 90, `only ${loaded.count} fixtures were found`);
   assert.deepEqual(loaded.differing, []);
+});
+
+test("what the store gives of some subjects is every statement it gives whose subject is one of them, in every fixture", () => {
+  assert.deepEqual(loaded.keyed, []);
 });
 
 test("every agent and document a fixture names and describes has its row", () => {

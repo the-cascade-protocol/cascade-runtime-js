@@ -35,10 +35,7 @@ import {
   type Triple,
   Union,
 } from "@cascade-runtime/runtime";
-import type {
-  ReviewItem as StoreReviewItem,
-  Subject as StoreSubject,
-} from "@cascade-runtime/pod-store";
+import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
 import { storeRows } from "./pod-tools.js";
 import { textRow } from "./row-text.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
@@ -54,9 +51,7 @@ import { ofKinds, shipped, type Tables } from "./tables.js";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
 const PAV = "http://purl.org/pav/";
-const BRIDGE = "https://ns.cascadeprotocol.org/bridge/v1-draft#";
 const TYPE = `${RDF}type`;
-const PREFIXES = `PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}> PREFIX pav: <${PAV}> PREFIX bridge: <${BRIDGE}>`;
 const UUID = "urn:uuid:";
 
 /** A name as a person reads it, its runs of white space one space. */
@@ -881,27 +876,12 @@ class OpenPod implements Pod {
     }
     if (entries === undefined)
       throw new Error(`no importer of ${this.#importerNames()} reads ${shown}`);
-    const { rows } = await this.#core.selectStated(`${PREFIXES}
-      SELECT DISTINCT ?server ?author WHERE {
-        ?record cascade:subject <${this.subject}> .
-        ?revision cascade:revisionOf ?record ; prov:wasDerivedFrom ?document .
-        OPTIONAL { ?document cascade:serverBaseUrl ?server }
-        OPTIONAL {
-          FILTER NOT EXISTS { ?document cascade:serverBaseUrl ?anyServer }
-          ?document prov:wasAttributedTo/(<http://www.w3.org/2000/01/rdf-schema#label>|^prov:specializationOf/<http://xmlns.com/foaf/0.1/name>) ?author .
-        }
-      }`);
+    const { servers, authors } = this.#kept.held.sourcesOf(this.subject);
     const serversHoldingSubjectsRecords = new Set(
-      rows.flatMap((row) => {
-        const server = row.get("server")?.value;
-        return server === undefined ? [] : [normalised(server)];
-      }),
+      servers.map((server) => normalised(server)),
     );
     const authorsHoldingSubjectsRecords = new Set(
-      rows.flatMap((row) => {
-        const author = row.get("author")?.value;
-        return author === undefined ? [] : [spaced(author)];
-      }),
+      authors.map((author) => spaced(author)),
     );
     const sources = new Map<
       string,
@@ -1066,21 +1046,12 @@ class OpenPod implements Pod {
     >
   > {
     return timed("pod.unclaimedProfiles", async () => {
-      const named = await this.#core.selectStated(`${PREFIXES}
-        SELECT DISTINCT ?profile WHERE {
-          ?revision prov:wasGeneratedBy <${activity}> ; cascade:version ?version .
-          ?version cascade:patient ?profile .
-          FILTER (isIRI(?profile) && ?profile != <${this.subject}>)
-        }`);
+      const named = this.#kept.held
+        .patientsNamedBy(activity)
+        .filter((profile) => profile !== this.subject);
       const answered = this.#profilesAnswered();
-      const held = new Set(
-        this.#review()
-          .filter(({ kind }) => kind === "profile-held-back")
-          .map(({ about }) => about),
-      );
-      const profiles = named.rows
-        .flatMap((row) => row.get("profile")?.value ?? [])
-        .sort(compared);
+      const held = new Set(this.#kept.held.heldBackProfiles());
+      const profiles = [...named].sort(compared);
       return {
         unclaimedProfiles: profiles.filter((profile) => !answered.has(profile)),
         disclaimedProfiles: profiles.filter(
@@ -1103,11 +1074,6 @@ class OpenPod implements Pod {
       if (counted) by.set(id, "About");
       else if (judgments.some(({ stands }) => stands)) by.set(id, "NotAbout");
     return by;
-  }
-
-  /** What waits on the person, as the store's review call gives it. */
-  #review(): readonly StoreReviewItem[] {
-    return this.store.review() as readonly StoreReviewItem[];
   }
 
   #judge(turtle: string, recorder?: string): Promise<Done> {

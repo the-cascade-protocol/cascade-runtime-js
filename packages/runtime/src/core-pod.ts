@@ -11,7 +11,7 @@ import {
 import { counted, timedAside } from "./probe.js";
 import type { AdaptersOf, ConvertOptions } from "./adapter.js";
 import { manifest, typeIndex } from "./pod-files.js";
-import { podFiles, podStated } from "./dataset.js";
+import { podStated } from "./dataset.js";
 import { Unopened } from "./encryption.js";
 import {
   type Files,
@@ -51,13 +51,12 @@ import {
   type StepContext,
   type StepFile,
 } from "./step.js";
-import { type Rows, type StoreFactory, Union } from "./store.js";
+import { type StoreFactory } from "./store.js";
 
 const PROV = "http://www.w3.org/ns/prov#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const TYPE = `${RDF}type`;
 const REVISION = "revision";
-const STATED = "stated";
 
 export interface CorePodOptions {
   /** The pod's files, named by its address. */
@@ -570,20 +569,9 @@ export class CorePod {
     this.#release();
   }
 
-  /**
-   * Drops what is kept, freeing each union once it is made: the pod owns every union it keeps, and a union `dataset`
-   * gave is read only until the next step or `close`.
-   */
+  /** Drops what is kept. */
   #release(): void {
-    const kept = this.#kept;
     this.#kept = new Map();
-    for (const held of kept.values())
-      held.then(
-        (union) => {
-          if (union instanceof Union) union.store.free?.();
-        },
-        () => undefined,
-      );
   }
 
   /** The pod's creation (A13). */
@@ -755,7 +743,9 @@ export class CorePod {
         ),
       ),
     );
-    const read = { select: (query: string) => this.selectStated(query) };
+    const read = {
+      statedOf: (subjects: readonly string[]) => this.statedOf(subjects),
+    };
     for (const [at, triples] of parsed.entries())
       for (const subject of new Set(
         triples.flatMap(([s, p]) =>
@@ -1108,7 +1098,6 @@ export class CorePod {
   ): Promise<Performed | undefined> {
     const retractions = await releaseRetractions(
       () => this.#heldState(),
-      { select: (query) => this.selectStated(query) },
       tables,
       opening,
     );
@@ -1126,28 +1115,9 @@ export class CorePod {
     return (await tableTerms(vocabulary, newStore)).findingKinds;
   }
 
-  /**
-   * The query's rows over the pod's RDF files but the manifest and type index, with nothing derived: the vocabulary is not
-   * read. The files are read into a store once, kept until the next step, which may change them.
-   */
-  async selectStated(query: string): Promise<Rows> {
-    for (;;) {
-      const held = this.#held(STATED, async () => {
-        const { pod, layout, address, newStore } = this.#options;
-        const union = new Union(newStore());
-        try {
-          await timedAside("core-pod.selectStated.podFiles", () =>
-            podFiles(pod, layout, address, union),
-          );
-        } catch (error) {
-          union.store.free?.();
-          throw error;
-        }
-        return union;
-      });
-      const union = await held;
-      if (this.#kept.get(STATED) === held) return union.select(query);
-    }
+  /** What the pod's files state of these subjects, IRIs, as the store kept beside the pod holds them. */
+  async statedOf(subjects: readonly string[]): Promise<readonly Triple[]> {
+    return (await this.#heldState()).statedOf(subjects);
   }
 
   /** What is kept under the key, or what `make` builds, kept until a step unless it fails. */
@@ -1309,7 +1279,7 @@ export class CorePod {
           ...(this.#head === undefined
             ? {}
             : { lastSnapshot: this.#head.snapshot }),
-          selectStated: (query) => this.selectStated(query),
+          statedOf: (subjects) => this.statedOf(subjects),
           ...(held === undefined ? {} : { held }),
         }),
       ).finally(() => {

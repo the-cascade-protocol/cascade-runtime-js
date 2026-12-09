@@ -355,8 +355,7 @@ export interface ReleaseRetraction {
  * or when the pod's current version is not one the tables can name.
  */
 export async function releaseRetractions(
-  held: () => Promise<Pick<HeldState, "namedVersions">>,
-  stated: Pick<Dataset, "select">,
+  held: () => Promise<Pick<HeldState, "namedVersions" | "standingAssertions">>,
   references: References,
   opening: boolean,
 ): Promise<ReleaseRetraction[]> {
@@ -394,29 +393,11 @@ export async function releaseRetractions(
   }
   if (releases.length === 0) return [];
   const rules = [...new Set(releases.flatMap(({ wrong }) => [...wrong]))];
-  const asserted = await column(
-    stated,
-    `SELECT DISTINCT ?assertion ?rule ?version WHERE {
-      VALUES ?rule { ${rules.map((rule) => `<${rule}>`).join(" ")} }
-      ?matcherJudgment prov:wasAttributedTo <${MATCHER}> ; cascade:matcherRule ?rule .
-      ?assertion cascade:assertedJudgment ?matcherJudgment ; cascade:assertedUnderRuleListVersion ?version .
-      FILTER NOT EXISTS { ?retraction prov:invalidated ?assertion }
-    }`,
-    "assertion",
-    "rule",
-    "version",
-  );
+  const asserted = (await held()).standingAssertions(rules);
   const taken = new Map<string, ReleaseRetraction>();
   for (const { release, wrong, revises } of releases)
-    for (const [assertion, rule, version] of asserted) {
-      if (
-        assertion === undefined ||
-        rule === undefined ||
-        version === undefined ||
-        taken.has(assertion) ||
-        !wrong.has(rule) ||
-        !revises.has(version)
-      )
+    for (const { assertion, rule, version } of asserted) {
+      if (taken.has(assertion) || !wrong.has(rule) || !revises.has(version))
         continue;
       const name = await releaseRetractionName(release, assertion, rule);
       const retraction = iri(name);

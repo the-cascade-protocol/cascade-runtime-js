@@ -16,6 +16,7 @@ import { OxigraphStore } from "../src/oxigraph-store.js";
 import { PERFORMERS } from "../src/replay.js";
 import { Shapes } from "../src/shapes.js";
 import { Union } from "../src/store.js";
+import { storeKept } from "../src/node/store-kept.js";
 import { layout, RUNTIME, ROOT, vocabulary } from "./vocabulary.js";
 
 const EARL = "http://www.w3.org/ns/earl#";
@@ -79,6 +80,7 @@ async function inMemory(
     newStore,
     newPod: (address) => new MemoryFiles(address),
     layout: await layout(),
+    keptStore: await storeKept(),
     performers,
     ...(withShapes ? { shapes: await Shapes.read(files, newStore) } : {}),
     ...(tools === undefined ? {} : { tools }),

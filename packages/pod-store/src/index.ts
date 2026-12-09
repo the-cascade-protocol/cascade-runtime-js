@@ -545,9 +545,35 @@ export class PodStore {
   }
 
   /** Every statement the loaded files made, each with the path of its file. */
-  *statements(): IterableIterator<readonly [path: string, Triple]> {
-    const rows = (sql: string): IterableIterator<Record<string, Cell>> =>
-      this.db.prepare(sql).iterate() as IterableIterator<Record<string, Cell>>;
+  statements(): IterableIterator<readonly [path: string, Triple]> {
+    return this.#statements(undefined);
+  }
+
+  /**
+   * The statements the loaded files made of these subjects, IRIs, each with the path of its file: read by each table's
+   * key, so their cost follows how much is said of them, not the pod's size.
+   */
+  statementsOf(
+    subjects: readonly string[],
+  ): IterableIterator<readonly [path: string, Triple]> {
+    return this.#statements(JSON.stringify(subjects.map(short)));
+  }
+
+  /** The statements of the subjects `asked`, a JSON array of kept names, or of every subject when it is undefined. */
+  *#statements(
+    asked: string | undefined,
+  ): IterableIterator<readonly [path: string, Triple]> {
+    const of = (column: string): string =>
+      asked === undefined
+        ? ""
+        : ` AND ${column} IN (SELECT value FROM json_each(?))`;
+    const rows = (sql: string): IterableIterator<Record<string, Cell>> => {
+      const statement = this.db.prepare(sql);
+      const times = (sql.match(/json_each\(\?\)/g) ?? []).length;
+      return statement.iterate(
+        ...Array<string>(times).fill(asked ?? ""),
+      ) as IterableIterator<Record<string, Cell>>;
+    };
     const named = (name: string): Term & { termType: "NamedNode" } => ({
       termType: "NamedNode",
       value: long(name),
@@ -556,9 +582,10 @@ export class PodStore {
       thing(String(value)) as Triple[0];
 
     for (const row of rows(
-      `SELECT subject, class, file.path AS file_path FROM is_a JOIN file ON file.id = is_a.file
+      `SELECT subject, class, file.path AS file_path FROM is_a JOIN file ON file.id = is_a.file WHERE 1${of("subject")}
        UNION ALL
-       SELECT subject, object, file.path FROM restated JOIN file ON file.id = restated.file WHERE tbl = 'is_a'`,
+       SELECT subject, object, file.path FROM restated JOIN file ON file.id = restated.file
+       WHERE tbl = 'is_a'${of("subject")}`,
     ))
       yield [
         String(row["file_path"]),
@@ -584,7 +611,7 @@ export class PodStore {
         return each === undefined ? undefined : String(row[each.name]);
       };
       for (const row of rows(
-        `SELECT t.*, file.path AS file_path FROM ${table.name} t JOIN file ON file.id = t.file`,
+        `SELECT t.*, file.path AS file_path FROM ${table.name} t JOIN file ON file.id = t.file WHERE 1${of("t.iri")}`,
       ))
         for (const column of values) {
           const value = row[column.name] ?? null;
@@ -600,7 +627,8 @@ export class PodStore {
         }
       for (const row of rows(
         `SELECT t.*, r.property AS restated_property, file.path AS file_path FROM restated r
-         JOIN ${table.name} t ON t.iri = r.subject JOIN file ON file.id = r.file WHERE r.tbl = '${table.name}'`,
+         JOIN ${table.name} t ON t.iri = r.subject JOIN file ON file.id = r.file
+         WHERE r.tbl = '${table.name}'${of("r.subject")}`,
       ))
         for (const column of values)
           if (column.property === row["restated_property"])
@@ -615,8 +643,10 @@ export class PodStore {
       for (const each of table.repeating)
         for (const row of rows(
           `SELECT r.${each.subject} AS subject, r.${each.object} AS object, file.path AS file_path FROM ${each.name} r JOIN ${table.name} t ON t.iri = r.${each.subject} JOIN file ON file.id = t.file
+           WHERE 1${of(`r.${each.subject}`)}
            UNION ALL
-           SELECT subject, object, file.path FROM restated JOIN file ON file.id = restated.file WHERE tbl = '${each.name}'`,
+           SELECT subject, object, file.path FROM restated JOIN file ON file.id = restated.file
+           WHERE tbl = '${each.name}'${of("subject")}`,
         ))
           yield [
             String(row["file_path"]),
@@ -629,7 +659,8 @@ export class PodStore {
     }
 
     for (const row of rows(
-      "SELECT subject, predicate, object, datatype, lang, file.path AS file_path FROM other JOIN file ON file.id = other.file",
+      `SELECT subject, predicate, object, datatype, lang, file.path AS file_path FROM other
+       JOIN file ON file.id = other.file WHERE 1${of("subject")}`,
     )) {
       const datatype = String(row["datatype"]);
       yield [

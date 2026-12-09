@@ -317,6 +317,41 @@ export interface MemberRead {
   readonly documents: readonly string[];
 }
 
+/**
+ * M2a: a profile a record's current version names, other than the subject, that no counting About or NotAbout names
+ * (`profile-unanswered`); and one held back (`profile-held-back`), a counting NotAbout and a person's standing About
+ * against it, unless a counting NotAbout of that About's maker was made after it. Its rows' `profile` and `kind`.
+ */
+export function profilesToReview(
+  db: Database,
+): readonly Record<string, unknown>[] {
+  return db
+    .prepare(
+      `SELECT profile, kind FROM (
+           SELECT DISTINCT version.patient AS profile, 'profile-unanswered' AS kind FROM current
+           JOIN version ON version.iri = current.version
+           WHERE version.patient IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM is_a WHERE subject = version.patient AND class = 'cascade:Subject')
+             AND NOT EXISTS (SELECT 1 FROM counting_judgment j JOIN judgment_member m ON m.judgment = j.iri
+                             WHERE m.member = version.patient AND j.verdict IN ('cascade:About', 'cascade:NotAbout'))
+           UNION
+           SELECT DISTINCT m.member, 'profile-held-back' FROM counting_judgment n
+           JOIN judgment_member m ON m.judgment = n.iri
+           WHERE n.verdict = 'cascade:NotAbout'
+             AND EXISTS (SELECT 1 FROM current JOIN version ON version.iri = current.version WHERE version.patient = m.member)
+             AND EXISTS (
+               SELECT 1 FROM persons_judgment a JOIN judgment_member am ON am.judgment = a.iri AND am.member = m.member
+               WHERE a.verdict = 'cascade:About' AND a.about IS n.about
+                 AND NOT EXISTS (SELECT 1 FROM counting_judgment later
+                                 JOIN judgment_member lm ON lm.judgment = later.iri AND lm.member = m.member
+                                 WHERE later.verdict = 'cascade:NotAbout' AND later.attributed_to = a.attributed_to
+                                   AND later.about IS a.about
+                                   AND later.generated_at_instant > a.generated_at_instant)))
+         ORDER BY profile, kind`,
+    )
+    .all();
+}
+
 export class Reads {
   readonly #revisionRows;
   readonly #members;
@@ -1089,34 +1124,8 @@ export class Reads {
       `SELECT count(*) AS records FROM current JOIN version ON version.iri = current.version
        WHERE version.patient = ?`,
     );
-    // M2a: a profile a record's current version names, other than the subject, that no counting About or NotAbout
-    // names; and one held back, a counting NotAbout and a person's standing About against it, unless a counting
-    // NotAbout of that About's maker was made after it.
-    for (const row of this.db
-      .prepare(
-        `SELECT profile, kind FROM (
-           SELECT DISTINCT version.patient AS profile, 'profile-unanswered' AS kind FROM current
-           JOIN version ON version.iri = current.version
-           WHERE version.patient IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM is_a WHERE subject = version.patient AND class = 'cascade:Subject')
-             AND NOT EXISTS (SELECT 1 FROM counting_judgment j JOIN judgment_member m ON m.judgment = j.iri
-                             WHERE m.member = version.patient AND j.verdict IN ('cascade:About', 'cascade:NotAbout'))
-           UNION
-           SELECT DISTINCT m.member, 'profile-held-back' FROM counting_judgment n
-           JOIN judgment_member m ON m.judgment = n.iri
-           WHERE n.verdict = 'cascade:NotAbout'
-             AND EXISTS (SELECT 1 FROM current JOIN version ON version.iri = current.version WHERE version.patient = m.member)
-             AND EXISTS (
-               SELECT 1 FROM persons_judgment a JOIN judgment_member am ON am.judgment = a.iri AND am.member = m.member
-               WHERE a.verdict = 'cascade:About' AND a.about IS n.about
-                 AND NOT EXISTS (SELECT 1 FROM counting_judgment later
-                                 JOIN judgment_member lm ON lm.judgment = later.iri AND lm.member = m.member
-                                 WHERE later.verdict = 'cascade:NotAbout' AND later.attributed_to = a.attributed_to
-                                   AND later.about IS a.about
-                                   AND later.generated_at_instant > a.generated_at_instant)))
-         ORDER BY profile, kind`,
-      )
-      .all()) {
+    // M2a (profilesToReview).
+    for (const row of profilesToReview(this.db)) {
       const profile = long(String(row["profile"]));
       items.push({
         kind: String(row["kind"]) as ReviewItem["kind"],
