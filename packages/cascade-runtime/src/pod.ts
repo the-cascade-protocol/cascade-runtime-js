@@ -1252,26 +1252,38 @@ class OpenPod implements Pod {
       const kept = await answers.rows(lens, AGREEMENT, key);
       if (kept !== undefined) return kept as TextRow[];
     }
-    // Each report with an ACMG value, against the one row the tables' current version gives its variant.
+    // Each report with an ACMG value, against the one row its variant finds over the current version of every series
+    // (`tables/agreement.rq`): a variant that finds none, or two or more distinct rows, gets no verdict; one row gets a
+    // verdict from each version that holds it.
     const { variants, reports } = storeRows(this);
     const asked = variantsAsked(variants());
-    const says = new Map<string, WhatClinVarSays>();
+    const found = new Map<
+      string,
+      Awaited<ReturnType<Tables["variantRowsFound"]>>
+    >();
     for (const [variant, each] of asked)
-      says.set(variant, await this.#parts.tables.variantClassification(each));
+      found.set(variant, await this.#parts.tables.variantRowsFound(each));
     const verdicts: TextRow[] = [];
     for (const { report, variant, classification } of reports().map(textRow)) {
-      const said = says.get(variant!);
-      const [row] = said?.found === "rows" ? said.rows : [];
-      if (classification === undefined || row === undefined) continue;
-      verdicts.push({
-        report: report!,
-        row: row.variation,
-        origin: (said as { version: string }).version,
-        verdict: agreementOf(
-          classification,
-          row.classification.map(({ iri }) => iri),
-        ),
-      });
+      if (classification === undefined) continue;
+      const versions = found.get(variant!) ?? [];
+      const subjects = new Set(
+        versions.flatMap(({ rows }) => rows.map(({ variation }) => variation)),
+      );
+      if (subjects.size !== 1) continue;
+      for (const { version, rows } of versions) {
+        const [row] = rows;
+        if (row === undefined) continue;
+        verdicts.push({
+          report: report!,
+          row: row.variation,
+          origin: version,
+          verdict: agreementOf(
+            classification,
+            row.classification.map(({ iri }) => iri),
+          ),
+        });
+      }
     }
     if (answers !== undefined && key !== undefined)
       await answers.keep(lens, AGREEMENT, key, verdicts);
