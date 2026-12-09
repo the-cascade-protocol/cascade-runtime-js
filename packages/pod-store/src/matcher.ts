@@ -872,8 +872,12 @@ export class PodMatcher {
   async run(
     records: Iterable<string>,
     /** Whether the run files the pair the rule joins; every pair, given none. */
-    files: (rule: MatcherRule, record: string, other: string) => boolean = () =>
-      true,
+    files: (
+      rule: MatcherRule,
+      record: string,
+      other: string,
+      origin: string,
+    ) => boolean = () => true,
   ): Promise<Written[]> {
     this.#take(records);
     const taken = (
@@ -912,7 +916,8 @@ export class PodMatcher {
         for (const [origin, all] of matched.get(record)?.get(rule.term) ?? []) {
           const others = all.filter(
             (other) =>
-              (place.get(other) ?? -1) < at && files(rule, record, other),
+              (place.get(other) ?? -1) < at &&
+              files(rule, record, other, origin),
           );
           if (others.length === 0) continue;
           // A table's rows join only from its current version (M10).
@@ -1172,7 +1177,9 @@ export class PodMatcher {
         for (const [origin, others] of byOrigin)
           if (origin === "" || podNames.get(origin) !== undefined)
             for (const other of others)
-              known.add(`${rule.justification} ${record} ${other}`);
+              known.add(
+                `${rule.justification} ${this.#rows.series(origin)} ${record} ${other}`,
+              );
     const line: Written[] = [];
     for (const { path, triples } of described)
       if (!this.#holds(path)) line.push(this.#write(path, path, triples, []));
@@ -1230,18 +1237,29 @@ export class PodMatcher {
       )
         continue;
       const members = String(same["members"]).split(" ");
-      for (const record of members)
-        for (const other of members)
-          if (record !== other)
-            known.add(`${rule.justification} ${record} ${other}`);
+      const series =
+        rule.kind === undefined
+          ? [""]
+          : used
+              .all(String(same["iri"]))
+              .map((row) => String(row["source"]))
+              .filter((source) => tableVersions.has(source))
+              .map((source) => this.#rows.series(source));
+      for (const each of series)
+        for (const record of members)
+          for (const other of members)
+            if (record !== other)
+              known.add(`${rule.justification} ${each} ${record} ${other}`);
     }
     const written = [
       ...(await this.recheck(true, false)),
       ...(await this.run(
         all,
-        (rule, record, other) =>
+        (rule, record, other, origin) =>
           rule.finding === true ||
-          !known.has(`${rule.justification} ${record} ${other}`),
+          !known.has(
+            `${rule.justification} ${this.#rows.series(origin)} ${record} ${other}`,
+          ),
       )),
       ...(await this.#noLongerReached()),
     ];

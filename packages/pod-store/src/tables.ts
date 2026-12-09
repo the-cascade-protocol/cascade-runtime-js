@@ -222,6 +222,7 @@ export class TableRows {
   readonly #origins;
   readonly #current;
   readonly #holds;
+  readonly #series;
   /** What `current` found, kept: a run reads the same versions many times. */
   readonly #known = new Map<string, boolean>();
 
@@ -232,6 +233,9 @@ export class TableRows {
     );
     this.#objects = db.prepare(
       "SELECT object FROM reference_row WHERE origin = ? AND subject = ? AND predicate = ?",
+    );
+    this.#series = db.prepare(
+      "SELECT record AS series FROM version WHERE iri = ?",
     );
     this.#holds = db.prepare(
       "SELECT 1 FROM reference_row WHERE origin = ? AND subject = ? LIMIT 1",
@@ -258,6 +262,12 @@ export class TableRows {
   /** Forgets what `current` found, for a run after the pod may have named another version. */
   forget(): void {
     this.#known.clear();
+  }
+
+  /** The series a version is of; "" for none, as for a rule reading no table. */
+  series(origin: string): string {
+    if (origin === "") return "";
+    return String(this.#series.get(origin)?.["series"] ?? "");
   }
 
   /** The versions of every series of a table kind. */

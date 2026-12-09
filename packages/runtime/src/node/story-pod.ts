@@ -17,6 +17,7 @@ import type { References } from "../references.js";
 import { checkouts } from "./components.js";
 import { type LocalVocabulary, findRoot, thisRuntime } from "./runtime.js";
 import { loadSharedAdapters } from "./adapters.js";
+import { type KeptStore, storeKept } from "./store-kept.js";
 
 let checkedOut: Promise<AdaptersOf> | undefined;
 
@@ -56,10 +57,12 @@ export async function featurePod(
     readonly through?: string;
     readonly tables?: () => Promise<References>;
     readonly adapters?: () => Promise<AdaptersOf>;
+    /** The store kept beside the pod, which the matcher runs over; the pod store's own when none is given. */
+    readonly keptStore?: KeptStore;
   } = {},
 ): Promise<Replayed> {
   const newStore = () => new OxigraphStore();
-  const { tables, adapters, ...which } = options;
+  const { tables, adapters, keptStore, ...which } = options;
   const { feature, person, steps } = await featureStory(
     vocabulary.files,
     path,
@@ -92,6 +95,7 @@ export async function featurePod(
       import: importing(adapters ?? adaptersOfCheckouts),
     },
     ...(tables === undefined ? {} : { references: tables }),
+    keptStore: keptStore ?? (await storeKept()),
   });
   if (replayed.stopped !== undefined)
     throw new Error(
