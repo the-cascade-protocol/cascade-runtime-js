@@ -66,14 +66,6 @@ function firsts(rows: readonly string[]): string[] {
   return [...new Set(rows.map((row) => row.split(" | ")[0] ?? ""))];
 }
 
-/** The review's kinds the vocabulary's review.rq leaves to their rules: M14's, and the ladder's (C4, C5, C7). */
-const RULE_ONLY = new Set([
-  "dates-cannot-tell",
-  "befores-form-a-cycle",
-  "observed-later",
-  "no-basis",
-]);
-
 /** Each row of one read, its cells joined, as the store's calls give it. */
 const CALLS: Record<string, (store: PodStore) => string[][]> = {
   record: (store) =>
@@ -146,11 +138,9 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
       String(profile.counted),
     ]);
   },
-  // review.rq writes every kind but the four its comment leaves to their rules; review.test.ts tells those.
   review: (store) =>
     reads(store)
       .review()
-      .filter(({ kind }) => !RULE_ONLY.has(kind))
       .flatMap((item) =>
         item.names.map((name) => [item.kind, item.about, name]),
       ),
