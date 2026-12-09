@@ -60,7 +60,7 @@ export function citedLabChange(change: LabChange): CitedLabChange {
   };
 }
 
-/** What the tools read: the pods there are, a question's rows, and a change tool's answer. */
+/** What the tools read: the pods there are, and a change tool's answer. */
 export interface PodReads {
   pods(input?: object): Promise<{ pods: readonly { name: string }[] }>;
   tool(input: {

@@ -46,7 +46,7 @@ export interface LabChange {
   left: { unparsed: number; otherUnit: number; undated: number };
   /** 0 when there are not enough results. */
   score: number;
-  /** The pod's lab rows, as `ask` gave them. */
+  /** The pod's lab result rows, as the store gave them. */
   rows: { before: Row[]; after: Row[]; left: Row[] };
 }
 
