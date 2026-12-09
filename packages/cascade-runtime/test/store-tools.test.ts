@@ -14,6 +14,7 @@ const STORE: StoreReads = {
   record: (id, options) => (id === "urn:x:a" ? { id, options } : undefined),
   counts: () => [{ kind: "allergy", records: 1, current: 1, entries: 1 }],
   review: () => [],
+  leftOut: () => [],
   imports: (options) => (asked.push(options), { items: [] }),
   import: () => undefined,
   activity: (options) => (asked.push(options), { items: [] }),

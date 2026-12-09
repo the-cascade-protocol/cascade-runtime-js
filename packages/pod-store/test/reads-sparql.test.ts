@@ -9,6 +9,7 @@ import {
   Union,
 } from "@cascade-runtime/runtime";
 import { KINDS, long, type PodStore } from "../src/index.js";
+import { PodMatcher } from "../src/matcher.js";
 import { EntryRows } from "../src/node.js";
 import { fixtureStore, reads } from "./derived.js";
 import { ADDRESS, fixtureNames, vocabulary } from "./fixtures.js";
@@ -50,14 +51,28 @@ async function derivedOver(store: PodStore): Promise<Union> {
   return union;
 }
 
+/** The read's rows, each its cells joined, in the order the query gives them. */
 async function sparqlRows(union: Union, read: string): Promise<string[]> {
   const { variables, rows } = await union.select(
     await readText(vocabulary.files, `${READS}${read}.rq`),
   );
-  return rows
-    .map((row) => variables.map((name) => cell(row.get(name))).join(" | "))
-    .sort();
+  return rows.map((row) =>
+    variables.map((name) => cell(row.get(name))).join(" | "),
+  );
 }
+
+/** Each value of the rows' first column, once, in the order the rows first give it. */
+function firsts(rows: readonly string[]): string[] {
+  return [...new Set(rows.map((row) => row.split(" | ")[0] ?? ""))];
+}
+
+/** The review's kinds the vocabulary's review.rq leaves to their rules: M14's, and the ladder's (C4, C5, C7). */
+const RULE_ONLY = new Set([
+  "dates-cannot-tell",
+  "befores-form-a-cycle",
+  "observed-later",
+  "no-basis",
+]);
 
 /** Each row of one read, its cells joined, as the store's calls give it. */
 const CALLS: Record<string, (store: PodStore) => string[][]> = {
@@ -93,13 +108,14 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
     ),
   entries: (store) =>
     store.db
-      .prepare("SELECT iri, lead, name, status, criticality FROM entry")
+      .prepare("SELECT iri, lead, name, status, criticality, date FROM entry")
       .all()
       .map((row) =>
-        ["iri", "lead", "name", "status", "criticality"].map((column) =>
-          column === "iri" || column === "lead"
-            ? long(String(row[column]))
-            : String(row[column] ?? ""),
+        ["iri", "lead", "name", "status", "criticality", "date"].map(
+          (column) =>
+            column === "iri" || column === "lead"
+              ? long(String(row[column]))
+              : String(row[column] ?? ""),
         ),
       ),
   counts: (store) => {
@@ -130,12 +146,18 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
       String(profile.counted),
     ]);
   },
+  // review.rq writes every kind but the four its comment leaves to their rules; review.test.ts tells those.
   review: (store) =>
     reads(store)
       .review()
+      .filter(({ kind }) => !RULE_ONLY.has(kind))
       .flatMap((item) =>
         item.names.map((name) => [item.kind, item.about, name]),
       ),
+  "left-out": (store) =>
+    reads(store)
+      .leftOut()
+      .map((one) => [one.record, one.reason, one.because ?? ""]),
   import: (store) =>
     imports(store).flatMap((one) =>
       one.records.map((record) => [
@@ -212,6 +234,39 @@ function sqlRows(store: PodStore, read: string): string[] {
     .sort();
 }
 
+/**
+ * The rule list the fixture's pod holds as current, the version of it no other revises, each row with the query hash it
+ * names: the runtime's own list is what a running store checks its matcher's Sames against (M7), and a fixture's pod
+ * says which one the vocabulary's lens reads. Undefined when the pod holds none.
+ */
+function ruleListOf(store: PodStore) {
+  const [version, ...others] = each(
+    store,
+    `SELECT DISTINCT row.object AS version FROM other row
+     WHERE row.predicate = 'cascade:rowOfRuleListVersion'
+       AND NOT EXISTS (SELECT 1 FROM other later
+                       WHERE later.predicate = 'prov:wasRevisionOf' AND later.object = row.object)`,
+    "version",
+  );
+  if (version === undefined || others.length > 0) return undefined;
+  const rules = store.db
+    .prepare(
+      `SELECT rule.object AS term, hash.object AS hash FROM other row
+       JOIN other rule ON rule.subject = row.subject AND rule.predicate = 'cascade:matcherRule'
+       JOIN other hash ON hash.subject = row.subject AND hash.predicate = 'cascade:queryHash'
+       WHERE row.predicate = 'cascade:rowOfRuleListVersion' AND row.object = ?`,
+    )
+    .all(version)
+    .map((row) => ({
+      term: long(String(row["term"])),
+      hash: long(String(row["hash"])),
+      justification: "",
+      appliesTo: new Set<string>(),
+      query: "",
+    }));
+  return { version: long(version), rules };
+}
+
 const listed = await fixturesWithReads();
 
 test("the vocabulary lists reads on fixtures", () => {
@@ -221,12 +276,22 @@ test("the vocabulary lists reads on fixtures", () => {
 for (const [name, named] of listed)
   test(`${name}: the vocabulary's reads give the store's rows`, async () => {
     const store = await fixtureStore(name);
+    const rules = ruleListOf(store);
+    if (rules !== undefined)
+      await new PodMatcher(store, vocabulary.layout, rules).recheck(false);
     new EntryRows(store.db).workOutAll();
     const union = await derivedOver(store);
-    for (const read of named)
-      assert.deepEqual(
-        sqlRows(store, read),
-        await sparqlRows(union, read),
-        read,
-      );
+    for (const read of named) {
+      const rows = await sparqlRows(union, read);
+      assert.deepEqual(sqlRows(store, read), [...rows].sort(), read);
+      // activity.rq orders its acts as GET /activity pages them, oldest first.
+      if (read === "activity")
+        assert.deepEqual(
+          firsts(
+            CALLS.activity?.(store).map((cells) => cells.join(" | ")) ?? [],
+          ),
+          firsts(rows),
+          "the order of the acts",
+        );
+    }
   });

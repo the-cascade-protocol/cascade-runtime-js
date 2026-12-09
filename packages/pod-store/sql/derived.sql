@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS entry (
   name        TEXT,
   status      TEXT,
   criticality TEXT,
-  -- The date the entry sorts by: the lead's current version's onset, for an allergy.
+  -- The date the entry sorts by: the one stated by the member the ladder ranks first among those that state one (C7).
   date        TEXT,
   -- The member the status comes from, and its abatement date, for a condition.
   status_from TEXT,
@@ -147,6 +147,7 @@ WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-
 UNION ALL
 SELECT member.member, 'cascade:JudgedErroneous', judgment.iri FROM judgment_member member
 JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
+JOIN current ON current.record = member.member
 UNION ALL
 SELECT current.record, 'cascade:ImportJudgedErroneous', judgment.iri FROM current
 JOIN revision_activity brought ON brought.revision = current.revision
