@@ -1000,8 +1000,8 @@ export class Reads {
         ),
       });
     }
-    items.push(...this.#reviewedLater(), ...this.#picks());
-    return items;
+    // Joined, not spread into push: a lifetime record has more picks than a call takes arguments.
+    return items.concat(this.#reviewedLater(), this.#picks());
   }
 
   /** C4, C5, C7: what the ladder could not settle by the Befores, the change time or ancestry. */
@@ -1213,8 +1213,7 @@ export class Reads {
         names: [long(String(row["a"])), long(String(row["b"]))],
       });
     }
-    items.push(...this.#entriesToReview());
-    return items;
+    return items.concat(this.#entriesToReview());
   }
 
   /**
