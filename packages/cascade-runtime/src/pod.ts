@@ -864,7 +864,7 @@ class OpenPod implements Pod {
     }
     if (entries === undefined)
       throw new Error(`no importer of ${this.#importerNames()} reads ${shown}`);
-    const { servers, authors } = this.#kept.held.sourcesOf(this.subject);
+    const { servers, authors } = this.#kept.held.sourcesOf();
     const serversHoldingSubjectsRecords = new Set(
       servers.map((server) => normalised(server)),
     );

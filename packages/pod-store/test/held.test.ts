@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { StoreHeld } from "../src/held.js";
 import { newPodStore } from "../src/node.js";
-import { loadTurtle, PREFIXES, workOutAll } from "./derived.js";
+import { fixtureStore, loadTurtle, PREFIXES, workOutAll } from "./derived.js";
 import { parsed } from "./fixtures.js";
 
 // A pod of one allergy with two revisions, the later from a document and the earlier from another, one condition entered
@@ -147,5 +147,112 @@ describe("the versions a pod names over those its matcher's Sames used", () => {
     await loadTurtle(store, "used.ttl", USED);
     workOutAll(store);
     assert.deepEqual(new StoreHeld(store).namedOverUsed(), ["urn:x:table2"]);
+  });
+});
+
+// N15: the matcher's judgments under a rule, each assertion of one that no act invalidates, with its rule list version.
+const ASSERTED = `
+:same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ;
+  cascade:matcherRule :r1 .
+:standing a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :same ; cascade:assertedUnderRuleListVersion :list2 .
+:retracted a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :same ; cascade:assertedUnderRuleListVersion :list1 .
+:release a prov:Activity ; prov:invalidated :retracted .
+:other a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ;
+  cascade:matcherRule :r2 .
+:otherAsserted a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :other ; cascade:assertedUnderRuleListVersion :list2 .
+`;
+
+describe("the standing assertions of the matcher's judgments under some rules", () => {
+  it("gives each assertion no act invalidates of a judgment under a rule asked, with its rule and rule list version (N15)", async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "judgments.ttl", ASSERTED);
+    workOutAll(store);
+    assert.deepEqual(new StoreHeld(store).standingAssertions(["urn:x:r1"]), [
+      { assertion: "urn:x:standing", rule: "urn:x:r1", version: "urn:x:list2" },
+    ]);
+  });
+});
+
+describe("whether an act in a snapshot's ancestry filed findings no person answered", () => {
+  it("is true of the findings of a pull whose clock was behind, and false of those the person acknowledged", async () => {
+    const held = new StoreHeld(await fixtureStore("a-clock-found-behind"));
+    assert.deepEqual(
+      [
+        "provenance/imports/sk/skewed-pull.ttl",
+        "provenance/imports/ea/earlier-skewed-pull.ttl",
+      ].map((path) => held.filedUnanswered("urn:x:skewedPullSnapshot", [path])),
+      [true, false],
+    );
+  });
+});
+
+describe("the profiles held back", () => {
+  it("are those a person's About stands against a counting NotAbout of no later NotAbout of that person (M2a)", async () => {
+    const held = new StoreHeld(
+      await fixtureStore(
+        "a-profile-judged-both-about-and-not-about-is-held-back",
+      ),
+    );
+    assert.deepEqual(held.heldBackProfiles(), [
+      "urn:x:claimedAgain",
+      "urn:x:threePeople",
+      "urn:x:twoParents",
+    ]);
+  });
+});
+
+describe("the patient profiles an act named", () => {
+  it("are the patients the versions of the revisions it generated name, and not another act's", async () => {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "records.ttl",
+      `:a a cascade:AllergyRecord . :aV prov:specializationOf :a ; cascade:patient :p1 .
+:aR a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV ; prov:wasGeneratedBy :import .
+:b a cascade:AllergyRecord . :bV prov:specializationOf :b ; cascade:patient :p2 .
+:bR a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV ; prov:wasGeneratedBy :import .
+:c a cascade:AllergyRecord . :cV prov:specializationOf :c ; cascade:patient :p3 .
+:cR a cascade:Revision ; cascade:revisionOf :c ; cascade:version :cV ; prov:wasGeneratedBy :later .`,
+    );
+    workOutAll(store);
+    assert.deepEqual(new StoreHeld(store).patientsNamedBy("urn:x:import"), [
+      "urn:x:p1",
+      "urn:x:p2",
+    ]);
+  });
+});
+
+describe("the sources of the subject's records", () => {
+  it("names the server a document names, else who it is attributed to by label or by the name its record states (M2)", async () => {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "records.ttl",
+      `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix foaf: <http://xmlns.com/foaf/0.1/> .
+:me a cascade:Subject .
+:a a cascade:AllergyRecord . :aV prov:specializationOf :a ; cascade:patient :me .
+:aR a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV ; prov:wasDerivedFrom :pulled .
+:b a cascade:AllergyRecord . :bV prov:specializationOf :b ; cascade:patient :me .
+:bR a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV ; prov:wasDerivedFrom :report .
+:c a cascade:AllergyRecord . :cV prov:specializationOf :c ; cascade:patient :me .
+:cR a cascade:Revision ; cascade:revisionOf :c ; cascade:version :cV ; prov:wasDerivedFrom :letter .
+:d a cascade:AllergyRecord . :dV prov:specializationOf :d ; cascade:patient :stranger .
+:dR a cascade:Revision ; cascade:revisionOf :d ; cascade:version :dV ; prov:wasDerivedFrom :elsewhere .
+:pulled a prov:Entity ; cascade:serverBaseUrl "https://fhir.example/r4" .
+:report a prov:Entity ; prov:wasAttributedTo :lab .
+:lab a prov:Organization ; rdfs:label "Northwind Genetics" .
+:letter a prov:Entity ; prov:wasAttributedTo :clinic .
+:clinicV prov:specializationOf :clinic ; foaf:name "Harbor Clinic" .
+:elsewhere a prov:Entity ; cascade:serverBaseUrl "https://other.example/r4" .`,
+    );
+    workOutAll(store);
+    const { servers, authors } = new StoreHeld(store).sourcesOf();
+    assert.deepEqual(
+      { servers, authors: [...authors].sort() },
+      {
+        servers: ["https://fhir.example/r4"],
+        authors: ["Harbor Clinic", "Northwind Genetics"],
+      },
+    );
   });
 });

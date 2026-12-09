@@ -98,10 +98,11 @@ export interface HeldState {
   /** The patient profiles, IRIs, the versions of the revisions the act generated name. */
   patientsNamedBy(activity: string): readonly string[];
   /**
-   * Of the documents the subject's records' revisions came from, the server base URLs they name, and for those that
-   * name none, the label of who each is attributed to, or the name a version of that agent's record states.
+   * Of the documents the subject's records' revisions came from (the records the matcher takes, M2), the server base
+   * URLs they name, and for those that name none, the label of who each is attributed to, or the name a version of that
+   * agent's record states.
    */
-  sourcesOf(subject: string): {
+  sourcesOf(): {
     readonly servers: readonly string[];
     readonly authors: readonly string[];
   };
