@@ -22,7 +22,8 @@ export class Entries {
   readonly #sames;
   readonly #differents;
   readonly #kinds;
-  readonly #drop;
+  readonly #was;
+  readonly #dropOne;
   readonly #keep;
 
   constructor(readonly db: Database) {
@@ -68,9 +69,11 @@ export class Entries {
          AND EXISTS (SELECT 1 FROM judgment_member both WHERE both.judgment = judgment.iri AND both.member = ?)
        LIMIT 1`,
     );
-    this.#drop = db.prepare(
-      "DELETE FROM entry_member WHERE record IN (SELECT record FROM temp.entries_at)",
+    this.#was = db.prepare(
+      `SELECT member.record, member.entry FROM temp.entries_at at
+       JOIN entry_member member ON member.record = at.record`,
     );
+    this.#dropOne = db.prepare("DELETE FROM entry_member WHERE record = ?");
     this.#keep = db.prepare(
       "INSERT INTO entry_member (record, entry) VALUES (?, ?)",
     );
@@ -124,12 +127,28 @@ export class Entries {
         if (now === undefined || long(record) < long(now))
           least.set(key, record);
       }
-      this.#drop.run();
-      for (const [record, kind] of kinds)
-        this.#keep.run(
-          record,
-          named(least.get(`${find(record)} ${kind}`) ?? record),
-        );
+      // Only the rows that change are written: a record whose entry is as it was is left alone.
+      const was = new Map(
+        this.#was
+          .all()
+          .map((row) => [String(row["record"]), String(row["entry"])] as const),
+      );
+      const names = new Map<string, string>();
+      for (const [record, kind] of kinds) {
+        const lead = least.get(`${find(record)} ${kind}`) ?? record;
+        let entry = names.get(lead);
+        if (entry === undefined) {
+          entry = named(lead);
+          names.set(lead, entry);
+        }
+        if (was.get(record) === entry) {
+          was.delete(record);
+          continue;
+        }
+        if (was.delete(record)) this.#dropOne.run(record);
+        this.#keep.run(record, entry);
+      }
+      for (const record of was.keys()) this.#dropOne.run(record);
     });
   }
 

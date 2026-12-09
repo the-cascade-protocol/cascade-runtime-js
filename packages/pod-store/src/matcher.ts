@@ -701,6 +701,8 @@ class RunMemo {
   readonly members = new Map<string, readonly string[]>();
   readonly sames = new Map<string, readonly string[]>();
   readonly touched = new Set<string>();
+  /** The files the run wrote, by path, not yet loaded. */
+  readonly pending = new Map<string, Triple[]>();
   /** `record other` for each taken record and each a counting Different names with it. */
   readonly different = new Set<string>();
 }
@@ -873,10 +875,12 @@ export class PodMatcher {
             written.push(...(await this.#file(record, rule, others, origin)));
         }
     // The entries of every record a filed judgment names, worked out once for the run, not once a judgment.
+    this.#flush();
     if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
     this.#run = new RunMemo();
     // After every judgment, so a run stopped between them finishes when run again (W1).
     written.push(...this.#describe());
+    this.#flush();
     return written;
   }
 
@@ -995,9 +999,11 @@ export class PodMatcher {
           written.push(...(await this.#file(latest, rule, others, origin)));
       }
     }
+    this.#flush();
     if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
     this.#run = new RunMemo();
     written.push(...this.#describe());
+    this.#flush();
     return written;
   }
 
@@ -1043,10 +1049,7 @@ export class PodMatcher {
           thing === version
             ? this.layout.version(place, thing)
             : place.path(thing);
-        if (
-          this.#held.get(path) !== undefined ||
-          written.some((each) => each.path === path)
-        )
+        if (this.#holds(path) || written.some((each) => each.path === path))
           continue;
         const triples: Triple[] = index.filter(
           ([subject, predicate]) =>
@@ -1371,7 +1374,7 @@ export class PodMatcher {
     ];
     const name = await findingName(content(THIS_FINDING));
     const path = this.layout.place(`${CASCADE}FindingForReview`).path(name);
-    if (this.#held.get(path) !== undefined) return [];
+    if (this.#holds(path)) return [];
     return [
       this.#write(
         name,
@@ -1542,7 +1545,7 @@ export class PodMatcher {
     const matcher = iri(MATCHER);
     const files: Written[] = [];
     const judgmentPath = this.layout.place(`${CASCADE}Judgment`).path(name);
-    if (this.#held.get(judgmentPath) === undefined)
+    if (!this.#holds(judgmentPath))
       files.push(
         this.#write(
           name,
@@ -1581,7 +1584,7 @@ export class PodMatcher {
     const assertionPath = this.layout
       .place(`${CASCADE}MatcherJudgmentAssertion`)
       .path(assertion);
-    if (this.#held.get(assertionPath) === undefined)
+    if (!this.#holds(assertionPath))
       files.push(
         this.#write(
           assertion,
@@ -1616,13 +1619,29 @@ export class PodMatcher {
     return files;
   }
 
+  /** Whether the pod holds a file at the path, or the run has written one there. */
+  #holds(path: string): boolean {
+    return this.#run.pending.has(path) || this.#held.get(path) !== undefined;
+  }
+
+  /** Loads what the run wrote. */
+  #flush(): void {
+    const { pending } = this.#run;
+    if (pending.size === 0) return;
+    this.store.db.transaction(() => {
+      for (const [path, triples] of pending) this.store.load(path, triples);
+    });
+    pending.clear();
+  }
+
   #write(
     name: string,
     path: string,
     triples: Triple[],
     members: readonly string[],
   ): Written {
-    this.store.load(path, triples);
+    // Loaded when the run ends, all in one transaction; until then the run holds what it wrote itself.
+    this.#run.pending.set(path, triples);
     return {
       iri: name,
       path,
