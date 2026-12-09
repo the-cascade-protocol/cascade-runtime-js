@@ -149,6 +149,10 @@ export interface EntryRow {
 
 interface Member {
   readonly record: string;
+  /** Its current revision. */
+  readonly revision: string;
+  /** Whether a person's ClockDiscounted names the act that generated its current revision (C7). */
+  readonly discounted: number;
   readonly kind: string;
   readonly version: string;
   readonly changed: string | null;
@@ -167,6 +171,7 @@ const CRITICALITY = ["high", "low", "unable-to-assess"];
  */
 export class EntryRows {
   readonly #members;
+  readonly #befores;
   readonly #values;
   readonly #drop;
   readonly #keep;
@@ -174,7 +179,12 @@ export class EntryRows {
 
   constructor(readonly db: Database) {
     this.#members = db.prepare(
-      `SELECT member.record, record.kind, current.version,
+      `SELECT member.record, record.kind, current.version, current.revision,
+              EXISTS (SELECT 1 FROM revision_activity made
+                      JOIN judgment_member discount ON discount.member = made.activity
+                      JOIN persons_judgment judgment ON judgment.iri = discount.judgment
+                        AND judgment.verdict = 'cascade:ClockDiscounted'
+                      WHERE made.revision = current.revision) AS discounted,
               revision.source_changed_instant AS changed, revision.observed_as_of_instant AS observed,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments
@@ -183,6 +193,18 @@ export class EntryRows {
        JOIN record_kind ON record_kind.class = record.kind
        JOIN current ON current.record = member.record
        JOIN revision ON revision.iri = current.revision
+       WHERE member.entry = ?`,
+    );
+    this.#befores = db.prepare(
+      `SELECT DISTINCT judgment.earlier_member AS earlier, placed.member AS later
+       FROM entry_member member
+       JOIN current ON current.record = member.record
+       JOIN persons_judgment judgment ON judgment.earlier_member = current.revision
+         AND judgment.verdict = 'cascade:Before'
+       JOIN judgment_member placed ON placed.judgment = judgment.iri AND placed.member <> judgment.earlier_member
+       JOIN revision later ON later.iri = placed.member
+       JOIN current shown ON shown.record = later.record AND shown.revision = later.iri
+       JOIN entry_member other ON other.record = later.record AND other.entry = member.entry
        WHERE member.entry = ?`,
     );
     this.#values = valuesReader(db);
@@ -247,8 +269,12 @@ export class EntryRows {
       members.map((member) => [member.record, this.#valuesOf(member)]),
     );
     const ranked = ranking(members);
+    const out = placedBefore(this.#befores.all(entry) as unknown as Before[]);
     const lead =
-      ranked.find((member) => member.documented === 0) ?? ranked[0] ?? first;
+      ranked.find((member) => member.documented === 0) ??
+      ranked.find((member) => !out.has(member.revision)) ??
+      ranked[0] ??
+      first;
     const stating = ranked.find((member) => {
       const said = values.get(member.record);
       return (
@@ -293,9 +319,39 @@ function rank(criticality: string): number {
   return at === -1 ? CRITICALITY.length : at;
 }
 
+interface Before {
+  readonly earlier: string;
+  readonly later: string;
+}
+
+/**
+ * The revisions a person's Before places before another still shown, unless that one is placed before it in turn,
+ * directly or through others (C4).
+ */
+function placedBefore(befores: readonly Before[]): Set<string> {
+  const reaches = (from: string, to: string): boolean => {
+    const seen = new Set<string>();
+    const next = [from];
+    for (let at = next.pop(); at !== undefined; at = next.pop())
+      for (const { earlier, later } of befores)
+        if (earlier === at && !seen.has(later)) {
+          if (later === to) return true;
+          seen.add(later);
+          next.push(later);
+        }
+    return false;
+  };
+  return new Set(
+    befores
+      .filter(({ earlier, later }) => !reaches(later, earlier))
+      .map(({ earlier }) => earlier),
+  );
+}
+
 /**
  * Members as the ladder's last steps rank their current revisions: those at the latest source change time, with those
- * carrying none, first; then the greatest observation time; then the least IRI.
+ * carrying none, first; then the greatest observation time, a member whose act's clock a person discounted standing
+ * beside it (C7); then the least IRI.
  */
 function ranking(members: readonly Member[]): Member[] {
   const latest = members.reduce(
@@ -305,10 +361,19 @@ function ranking(members: readonly Member[]): Member[] {
   );
   const atLatest = (member: Member): number =>
     member.changed === null || member.changed === latest ? 0 : 1;
+  const latestSeen = members.reduce(
+    (most, { observed, discounted }) =>
+      discounted === 0 && observed !== null && observed > most
+        ? observed
+        : most,
+    "",
+  );
+  const seen = (member: Member): string =>
+    member.discounted === 1 ? latestSeen : (member.observed ?? "");
   return [...members].sort(
     (a, b) =>
       atLatest(a) - atLatest(b) ||
-      (b.observed ?? "").localeCompare(a.observed ?? "") ||
+      seen(b).localeCompare(seen(a)) ||
       (long(a.record) < long(b.record) ? -1 : 1),
   );
 }

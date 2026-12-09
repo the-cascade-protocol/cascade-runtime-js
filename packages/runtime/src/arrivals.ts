@@ -24,7 +24,7 @@ import {
   THIS_REVISION,
   THIS_VERSION,
 } from "./names.js";
-import type { StepWrites } from "./pod.js";
+import type { Stated, StepWrites } from "./pod.js";
 import {
   blank,
   type BlankNode,
@@ -40,6 +40,8 @@ import {
   XSD,
 } from "./rdf.js";
 import {
+  type HeldRevision,
+  type HeldState,
   type OnProgress,
   parseStepFile,
   CASCADE,
@@ -429,6 +431,16 @@ function freed(union: Union): void {
   (union.store as { free?: () => void }).free?.();
 }
 
+/** `{ [name]: value }`, or nothing where there is no value. */
+function optional<K extends string>(
+  name: K,
+  value: string | undefined,
+): { [key in K]?: string } {
+  return value === undefined
+    ? {}
+    : ({ [name]: value } as { [key in K]: string });
+}
+
 /** What an arrival is told apart by: its version, its source version and its source change time. */
 function held(version: string, source?: string, changed?: string): string {
   return [version, source ?? "", changed ?? ""].join("\u0000");
@@ -467,7 +479,7 @@ export class Revisions {
   readonly #recordFiles = new Map<string, Set<string>>();
   /** The types the pod's record files give each record. */
   readonly #kinds = new Map<string, Set<string>>();
-  readonly #files: [string, Uint8Array][] = [];
+  readonly #files: [string, Stated][] = [];
   /** The files the step holds for each record it revised, until `write`: the record's and its new revisions'. */
   readonly #pending = new Map<string, [string, Uint8Array][]>();
   /** Each record's current version as the ladder picks it, read when an arrival needs it; dropped once the record is revised. */
@@ -475,13 +487,21 @@ export class Revisions {
   /** The judgments, acts and documents every reading of the ladder reads, loaded once a step needs them. */
   #shared: Promise<Union> | undefined;
 
+  /** The store kept beside the pod that what it holds is read from, record by record as arrivals name them; none reads every record's files at once. */
+  readonly #store: HeldState | undefined;
+  /** The records read from the store so far. */
+  readonly #loaded = new Set<string>();
+
   private constructor(
     readonly layout: Layout,
     readonly context: Pick<
       StepContext,
       "pod" | "newStore" | "layout" | "vocabulary" | "address" | "lastSnapshot"
     >,
-  ) {}
+    store?: HeldState,
+  ) {
+    this.#store = store;
+  }
 
   /**
    * Read from the records' files in the dataset the pod keeps, which names each file by the pod's address plus its
@@ -497,9 +517,13 @@ export class Revisions {
       | "address"
       | "lastSnapshot"
       | "keptDataset"
+      | "held"
     >,
+    batched = false,
   ): Promise<Revisions> {
     const { pod, layout } = context;
+    if (batched && context.held !== undefined)
+      return new Revisions(layout, context, context.held);
     const folders = layout.recordPlacements.map(({ folder }) => folder ?? "");
     const kept = await context.keptDataset();
     let dataset: Dataset;
@@ -570,32 +594,63 @@ export class Revisions {
           (revisions.#kinds.get(record) ?? new Set()).add(kind),
         );
     }
-    const revised = new Set(rows.map((row) => row.get("previous")?.value));
+    const byRevision = new Map<string, HeldRevision>();
     for (const row of rows) {
       const [record, revision, version] = ["record", "revision", "version"].map(
         (name) => row.get(name)?.value ?? "",
       ) as [string, string, string];
-      const changed = row.get("changed")?.value;
-      const observed = row.get("observed")?.value;
-      const document = row.get("document")?.value;
-      if (document !== undefined) revisions.#documents.set(revision, document);
-      revisions.#add(
+      const one = byRevision.get(revision) ?? {
+        revision,
         record,
         version,
-        row.get("sourceVersion")?.value,
-        changed,
-        revision,
-      );
-      const before = revisions.#before.get(record) ?? [];
-      if (!before.some((one) => one.revision === revision))
-        revisions.#before.set(record, [
+        previous: [],
+        documents: [],
+        ...optional("sourceVersion", row.get("sourceVersion")?.value),
+        ...optional("changed", row.get("changed")?.value),
+        ...optional("observed", row.get("observed")?.value),
+      };
+      const previous = row.get("previous")?.value;
+      const document = row.get("document")?.value;
+      byRevision.set(revision, {
+        ...one,
+        previous:
+          previous === undefined || one.previous.includes(previous)
+            ? one.previous
+            : [...one.previous, previous],
+        documents:
+          document === undefined || one.documents.includes(document)
+            ? one.documents
+            : [...one.documents, document],
+      });
+    }
+    revisions.#take([...byRevision.values()]);
+    return revisions;
+  }
+
+  /** Takes the revisions the pod held before the step, every revision of each of their records among them. */
+  #take(held: readonly HeldRevision[]): void {
+    const revised = new Set(held.flatMap(({ previous }) => previous));
+    for (const {
+      record,
+      revision,
+      version,
+      changed,
+      observed,
+      ...one
+    } of held) {
+      for (const document of one.documents)
+        this.#documents.set(revision, document);
+      this.#add(record, version, one.sourceVersion, changed, revision);
+      const before = this.#before.get(record) ?? [];
+      if (!before.some((each) => each.revision === revision))
+        this.#before.set(record, [
           ...before,
           { revision, ...(changed === undefined ? {} : { changed }) },
         ]);
       if (revised.has(revision)) continue;
-      const heads = revisions.#heads.get(record) ?? [];
+      const heads = this.#heads.get(record) ?? [];
       if (!heads.some((head) => head.revision === revision))
-        revisions.#heads.set(record, [
+        this.#heads.set(record, [
           ...heads,
           {
             revision,
@@ -604,7 +659,25 @@ export class Revisions {
           },
         ]);
     }
-    return revisions;
+  }
+
+  /** Reads, in one batch from the store kept beside the pod, what it holds of the records not read yet. */
+  #load(records: readonly string[]): void {
+    const store = this.#store;
+    if (store === undefined) return;
+    const unread = [...new Set(records)].filter(
+      (record) => !this.#loaded.has(record),
+    );
+    if (unread.length === 0) return;
+    const held = timedSync("arrivals.held.store", () =>
+      store.revisionsOf(unread),
+    );
+    for (const record of unread) this.#loaded.add(record);
+    for (const [record, files] of held.files)
+      this.#recordFiles.set(record, new Set(files));
+    for (const [record, kinds] of held.kinds)
+      this.#kinds.set(record, new Set(kinds));
+    this.#take(held.revisions);
   }
 
   /** The record's heads and the files that hold its revisions and its type, as read before the step. */
@@ -737,7 +810,19 @@ export class Revisions {
    * queries/derivations/current-revisions.rq, which runs before any lens: over the judgments, acts and documents, the
    * pod's files holding the records and their revisions, and the revisions the step holds for them.
    */
-  async #readCurrent(records: readonly string[]): Promise<void> {
+  async #readCurrent(asked: readonly string[]): Promise<void> {
+    let records = asked;
+    const store = this.#store;
+    if (store !== undefined) {
+      // The store holds the pod as it stood before the step: a record the step revised is read from its files.
+      const stored = records.filter((record) => !this.#pending.has(record));
+      const current = timedSync("arrivals.current.store", () =>
+        store.currentOf(stored),
+      );
+      for (const record of stored)
+        this.#current.set(record, current.get(record));
+      records = records.filter((record) => this.#pending.has(record));
+    }
     if (records.length === 0) return;
     const { context } = this;
     const union = await this.#sharedFiles();
@@ -796,6 +881,7 @@ export class Revisions {
 
   /** Reads the ladder once for every record among the arrivals that `repeats` will read it for. */
   async prepare(arrivals: readonly Arrival[]): Promise<void> {
+    this.#load(arrivals.map(({ record }) => record.value));
     await this.#readCurrent([
       ...new Set(
         arrivals
@@ -838,10 +924,10 @@ export class Revisions {
         ? [[arrival.place.path(record), ntriples(arrival.recordTriples)]]
         : [];
     for (const [path, bytes] of recordFiles)
-      writes.add(path, bytes, CONTENT_WAVE);
+      writes.add(path, { bytes, triples: arrival.recordTriples }, CONTENT_WAVE);
     writes.add(
       this.layout.version(arrival.place, arrival.version.value),
-      ntriples(arrival.versionTriples),
+      arrival.versionTriples,
       CONTENT_WAVE,
       "version",
     );
@@ -868,11 +954,12 @@ export class Revisions {
       ]),
     ];
     const { value: name } = await named(triples, `the revision of ${record}`);
+    const stated = renamedWithin(triples, THIS_REVISION, name);
     const revision: [string, Uint8Array] = [
       this.layout.revision(arrival.place, name),
-      ntriples(renamedWithin(triples, THIS_REVISION, name)),
+      ntriples(stated),
     ];
-    this.#files.push(revision);
+    this.#files.push([revision[0], { bytes: revision[1], triples: stated }]);
     const paths = this.filesOf.get(record) ?? [];
     paths.push(
       arrival.place.path(record),
@@ -1002,7 +1089,7 @@ export class Revisions {
     const name = await findingName(content(iri(THIS_FINDING)));
     writes.add(
       this.layout.place(FINDING).path(name),
-      ntriples(content(iri(name))),
+      content(iri(name)),
       FINDING_WAVE,
       "finding",
     );
@@ -1079,8 +1166,8 @@ export class Revisions {
     writes: StepWrites,
     wentBack: readonly WentBack[] = [],
   ): Promise<void> {
-    for (const [path, bytes] of this.#files)
-      writes.add(path, bytes, REVISION_WAVE, "revision");
+    for (const [path, triples] of this.#files)
+      writes.add(path, triples, REVISION_WAVE, "revision");
     await this.#fileFindings(writes, wentBack);
     const shared = this.#shared;
     this.#shared = undefined;
@@ -1404,7 +1491,7 @@ export async function fileExport(
       });
     })();
     const held = (revisions ??= await timedAside("arrivals.revisionsOf", () =>
-      Revisions.of(context),
+      Revisions.of(context, true),
     ));
     const graph = await timedAside("arrivals.parseGraph", () =>
       parseGraph(conversion.graph, documentIri, newStore),
@@ -1457,14 +1544,14 @@ export async function fileExport(
     );
     writes.add(
       layout.place(`${PROV}Entity`).path(documentIri),
-      ntriples([
+      [
         ...graph.closure(subject),
         ...notCarriedStatements(
           subject,
           rows,
           found.mediaType.includes("json"),
         ),
-      ]),
+      ],
       CONTENT_WAVE,
     );
     kept.set(documentIri, importDescription(graph, subject, name, found.path));
@@ -1475,7 +1562,7 @@ export async function fileExport(
       if (server !== undefined)
         writes.add(
           server.place.path(server.record.value),
-          ntriples(server.triples),
+          server.triples,
           CONTENT_WAVE,
           "serverRecord",
         );

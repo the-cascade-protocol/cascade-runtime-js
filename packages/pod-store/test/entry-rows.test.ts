@@ -31,3 +31,16 @@ test("an allergy entry takes its status only from a member read from a document"
   assert.equal(row("urn:x:allergyEntered")?.status, "active");
   assert.equal(row("urn:x:allergyEnteredAlone")?.status, null);
 });
+
+test("the lead is the member a person's Before does not place before another member's current revision", async () => {
+  const row = await rowOf("the-lead-member");
+  assert.equal(row("urn:x:clocksFirst")?.lead, "urn:x:shownFirst");
+});
+
+test("a member whose act's clock a person discounted stands beside the one observed last, and the least IRI leads", async () => {
+  const row = await rowOf("an-act-whose-clock-is-discounted");
+  assert.equal(
+    row("urn:x:migrainePulledByThemLater")?.lead,
+    "urn:x:migraineNotedOnTheSkewedClock",
+  );
+});
