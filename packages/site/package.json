@@ -9,6 +9,7 @@
     ".": "./dist/src/index.js"
   },
   "dependencies": {
+    "@cascade-runtime/pod-store": "0.0.0",
     "@cascade-runtime/runtime": "0.0.0",
     "marked": "18.1.1",
     "yaml": "2.9.1"
@@ -17,6 +18,7 @@
     "@modelcontextprotocol/client": "2.3.1",
     "@modelcontextprotocol/server": "2.3.1",
     "cascade-mcp": "0.0.0",
+    "cascade-runtime": "0.0.0",
     "playwright": "1.63.0"
   }
 }
