@@ -6,7 +6,6 @@ import { after, before, describe, it } from "node:test";
 import { openPod } from "cascade-runtime";
 import { nodeHost, podApi } from "cascade-runtime/app";
 import { kitDownload } from "cascade-runtime/fixtures";
-import { keptStore } from "cascade-runtime/store";
 
 // The app's API answers the store's calls (#1124) over a pod its host opens keeping a store. Priya's kit: Kestrel
 // Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each active; Priya claims the
@@ -21,7 +20,7 @@ describe("the app's API over a pod that keeps a store", () => {
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), "store-calls-"));
     // Imported keeping a store, so that its matcher files the Same.
-    const pod = await openPod(join(folder, "priya"), { store: keptStore });
+    const pod = await openPod(join(folder, "priya"));
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
@@ -32,7 +31,7 @@ describe("the app's API over a pod that keeps a store", () => {
       assert.equal(imported.refused, undefined, imported.refused);
     }
     await pod.close();
-    api = podApi(nodeHost({ folder, store: keptStore }));
+    api = podApi(nodeHost({ folder }));
   });
   after(async () => {
     await api.close();

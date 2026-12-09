@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { keptStore } from "./store.js";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve as absolute } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -208,6 +209,7 @@ export async function partsOf(
     });
   return {
     local,
+    keepStore: keptStore,
     performer: await thisRuntime(),
     vocabulary: files,
     layout,
