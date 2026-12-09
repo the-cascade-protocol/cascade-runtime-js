@@ -40,13 +40,8 @@ export interface StepContext {
   readonly vocabulary: Files;
   /** The writer's last snapshot, which its next act's snapshot names as its first parent; none for a new writer. */
   readonly lastSnapshot?: string;
-  /** What the pod's files state of these subjects, IRIs, as they stand before the step (`HeldState.statedOf`). */
-  statedOf(subjects: readonly string[]): Promise<readonly Triple[]>;
-  /**
-   * What the pod holds of the records named, read in one batch from a store kept beside the pod; when the pod keeps
-   * none, an import reads its records' files instead.
-   */
-  readonly held?: HeldState;
+  /** What the store kept beside the pod holds, as it stands before the step. */
+  readonly held: HeldState;
 }
 
 /** A file a step wrote, with its statements where the runtime wrote it from triples. */
@@ -149,7 +144,7 @@ export interface HeldState {
    * A matcher run over the store for the records the act made (M1), under the rule list given, its files for the step
    * to write; and whether the pod holds a run informed by the act already. None where the store matches nothing.
    */
-  match?(
+  match(
     activity: string,
     ruleList: () => Promise<StoreRuleList | undefined>,
     layout: Layout,
@@ -165,7 +160,7 @@ export interface HeldState {
    * A recheck over the store (M7) under the rule list given, the tables taken in first: its files for the step to
    * write. None where the store has no rule list to recheck under.
    */
-  recheck?(
+  recheck(
     ruleList: () => Promise<StoreRuleList | undefined>,
     layout: Layout,
     tables: StoreTables,
@@ -179,7 +174,7 @@ export interface HeldState {
    * The pod opened with the tables over the store (O1), adopting the versions whose descriptions are given, the rules
    * of the rule list the pod names given (none when it names none or M11 refuses it): its files for the step to write.
    */
-  open?(
+  open(
     described: readonly {
       readonly path: string;
       readonly triples: readonly Triple[];
@@ -238,12 +233,12 @@ export function recorderIri(recorder: string): string {
 
 /** Whether the pod's files type `agent`, as the pod keeps them. */
 export async function typedInPod(
-  context: Pick<StepContext, "statedOf">,
+  context: Pick<StepContext, "held">,
   agent: string,
 ): Promise<boolean> {
-  return (await context.statedOf([agent])).some(
-    ([, p]) => p.value === `${RDF}type`,
-  );
+  return context.held
+    .statedOf([agent])
+    .some(([, p]) => p.value === `${RDF}type`);
 }
 
 /** A file a step is given: an entry's or a person's judgment's Turtle. */

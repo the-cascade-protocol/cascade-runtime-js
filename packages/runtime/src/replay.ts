@@ -401,8 +401,8 @@ export interface ReplayOptions {
   readonly proposer?: Proposer;
   /** The runtime performing its acts, as N7 names it. */
   readonly runtime: string;
-  /** A store kept beside each writer's pod, made over its files: given, the matcher runs over it (`CorePodOptions.keptStore`). */
-  readonly keptStore?: CorePodOptions["keptStore"];
+  /** A store kept beside each writer's pod, made over its files, which the matcher runs over (`CorePodOptions.keptStore`). */
+  readonly keptStore: CorePodOptions["keptStore"];
   /** The tables the pod is given, instead of the story's own `references/`. */
   readonly references?: () => Promise<References>;
 }
@@ -460,9 +460,7 @@ export class Replay {
       time: this.#time,
       importers: options.importers ?? [],
       runtime: options.runtime,
-      ...(options.keptStore === undefined
-        ? {}
-        : { keptStore: options.keptStore }),
+      keptStore: options.keptStore,
       references:
         options.references ??
         (() =>
