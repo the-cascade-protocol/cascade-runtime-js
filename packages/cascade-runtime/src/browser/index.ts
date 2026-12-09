@@ -25,6 +25,7 @@ import {
   type VocabularyBuild,
   vocabularyBuild,
   withTables,
+  podRevision,
 } from "@cascade-runtime/runtime";
 import {
   absent,
@@ -47,6 +48,7 @@ import {
   type ExportSource,
   type Imported,
   type ImportOptions,
+  type KeepStore,
   type KeptPod,
   type Opened,
   keptPod,
@@ -60,7 +62,7 @@ import {
 } from "../pod.js";
 import { IN_THIS_THREAD, type RowsWork } from "../rows.js";
 import { ANSWERS_DATABASE, DATABASE, STORE_DATABASE } from "./databases.js";
-import { keptStore } from "@cascade-runtime/pod-store/browser";
+import { type Kept, keptStore } from "@cascade-runtime/pod-store/browser";
 import type { RowsAnswer, RowsCall } from "./tables-worker.js";
 import { type Checked, Tables } from "../tables.js";
 
@@ -556,6 +558,8 @@ class BrowserPod implements Pod {
       }
     | undefined;
   #closed = false;
+  /** The store opened from the pod's files before the engine, which the engine's open takes over. */
+  readonly #early: Kept | undefined;
 
   constructor(
     open: Pod | (() => Promise<Pod>),
@@ -564,7 +568,9 @@ class BrowserPod implements Pod {
     kept?: KeptPod,
     lookups: () => Promise<Lookups | undefined> = () =>
       Promise.resolve(undefined),
+    early?: Kept,
   ) {
+    this.#early = early;
     if (typeof open === "function") this.#open = once(open);
     else {
       this.#opened = open;
@@ -577,7 +583,7 @@ class BrowserPod implements Pod {
 
   /** The store's calls, where the pod was opened keeping a store (#1124). */
   get store(): Pod["store"] {
-    return this.#opened?.store;
+    return this.#opened?.store ?? this.#early?.reads;
   }
 
   /** The lookups published with the pod it was copied from, if it was. */
@@ -771,6 +777,7 @@ class BrowserPod implements Pod {
     try {
       const opened =
         this.#opened ?? (await this.#opening?.catch(() => undefined));
+      if (opened === undefined) await this.#early?.close?.();
       await opened?.close();
     } finally {
       for (const database of this.#databases) database.close();
@@ -886,7 +893,8 @@ export async function openPod(
       `openPod options.store is true or false, not ${String(store)}`,
     );
   // A store kept beside the pod (#1124): in memory while it is open, and in `cascade-store:<name>` between sessions.
-  const keeping = store === true ? { keepStore: keptStore } : {};
+  let keeping: { keepStore?: KeepStore } =
+    store === true ? { keepStore: keptStore } : {};
   const secret = givenSecret({ secret: words, key: appKey });
   if (secret !== undefined && from !== undefined)
     throw new Refusal(
@@ -990,10 +998,33 @@ export async function openPod(
               read.runtime,
             ),
           );
-    // A pod keeping a store opens with the engine now, so that its store answers from the first call.
-    return pod === undefined || store === true
-      ? new BrowserPod(await open(), databases, encrypted, undefined, lookups)
-      : new BrowserPod(open, databases, encrypted, pod, lookups);
+    if (pod === undefined)
+      return new BrowserPod(
+        await open(),
+        databases,
+        encrypted,
+        undefined,
+        lookups,
+      );
+    if (store !== true)
+      return new BrowserPod(open, databases, encrypted, pod, lookups);
+    // A plain pod keeping a store opens its store from its files now, before the engine loads, so that the store
+    // answers from the first call; the engine's open takes the same store. An encrypted one opens with the engine.
+    if (encrypted)
+      return new BrowserPod(
+        await open(),
+        databases,
+        encrypted,
+        undefined,
+        lookups,
+      );
+    const files = database.at(pod.address);
+    const early = await keptStore(files, pod.address, {
+      path: name,
+      revision: () => podRevision(files, read.layout, pod.address),
+    });
+    keeping = { keepStore: () => Promise.resolve(early) };
+    return new BrowserPod(open, databases, encrypted, pod, lookups, early);
   } catch (error) {
     const empty =
       copying &&
