@@ -131,7 +131,7 @@ jobs:
     name: store timing
     if: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.store || inputs.scenario == '' || inputs.scenario == 'all') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CASCADE_TEST_OFFLINE: "1"
     defaults:
@@ -160,6 +160,17 @@ jobs:
         env:
           CASCADE_SPANS: "1"
         run: node --max-old-space-size=6000 packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/synthea-lifetime-a8b18ea4.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
+      # A note, a judgment, an entry session and a small import into a pod that holds a small, the ten-year and the lifetime record.
+      - run: npx tsc -b packages/cascade-runtime && node packages/runtime/dist/src/node/cli.js adapters
+      - name: writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          for size in small synthea-10y synthea-lifetime; do
+            node --max-old-space-size=6000 --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/time-writes.js "$size" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
   perf:
     name: performance file
