@@ -124,9 +124,13 @@ test("a revision carrying no observation time is kept, ranked below every one th
   await loadTurtle(
     store,
     "records.ttl",
-    `:unclocked a cascade:Record . :unclockedB cascade:revisionOf :unclocked . :unclockedA cascade:revisionOf :unclocked .
-     :mixed a cascade:Record . :mixedUnclocked cascade:revisionOf :mixed .
-     :mixedClocked cascade:revisionOf :mixed ; cascade:observedAsOf "2026-01-02T10:00:00Z"^^xsd:dateTime .`,
+    `:unclocked a cascade:AllergyOrIntolerance .
+     :unclockedB a cascade:Revision ; cascade:revisionOf :unclocked ; cascade:version :unclockedBVersion .
+     :unclockedA a cascade:Revision ; cascade:revisionOf :unclocked ; cascade:version :unclockedAVersion .
+     :mixed a cascade:AllergyOrIntolerance .
+     :mixedUnclocked a cascade:Revision ; cascade:revisionOf :mixed ; cascade:version :mixedUnclockedVersion .
+     :mixedClocked a cascade:Revision ; cascade:revisionOf :mixed ; cascade:version :mixedClockedVersion ;
+       cascade:observedAsOf "2026-01-02T10:00:00Z"^^xsd:dateTime .`,
   );
   workOutAll(store);
   assert.deepEqual(currentRevisions(store), [
