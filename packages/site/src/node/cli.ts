@@ -412,8 +412,10 @@ function pagesContext(
         if (built !== 0) throw new Error(`the site of ${name} was not built`);
         const folder = new FolderFiles(join(ROOT, "build", name, "site"));
         const site = new Map<string, Uint8Array>();
+        // The pod's own files come from the sample; the views, which no build writes into a pod (#1124), from the
+        // site's copy, which writes them for the pages to link.
         for (const path of await folder.list(""))
-          if (!path.startsWith(COPY)) {
+          if (!path.startsWith(COPY) || !sample.has(path)) {
             const bytes = await folder.read(path);
             if (bytes !== undefined) site.set(path, bytes);
           }

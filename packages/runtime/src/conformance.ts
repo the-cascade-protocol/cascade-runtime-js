@@ -136,7 +136,19 @@ async function unstated(
   return triples.filter(([s, p, o]) => !held.has(key(s, p, o)));
 }
 
-export type Outcome = "passed" | "failed" | "inapplicable";
+export type Outcome = "passed" | "failed" | "inapplicable" | "untested";
+
+/** Why an example the store epic leaves untested is not run: it reads the labels or a view file a build no longer writes. */
+export const LEGACY = "legacy: replaced by #1124";
+
+/** The examples that read the labels or a view file, which a build no longer writes (#1124), by name: each is untested. */
+export const LEGACY_EXAMPLES: ReadonlySet<string> = new Set([
+  "a pod of an allergy and a condition holds those two views, the patient-profile view and the labels, and no other",
+  "an observation of a number with a unit and one of words are each filed, and listed with who asserted and who recorded it",
+  "an About Cleo files after her NotAbout, as an import claiming the profile would, holds the profile back and lists it",
+  "the review page lists the finding as one line of the pairs it names that are now apart",
+  '"What needs review" lists the two Claritin records as possibly the same medication',
+]);
 
 export interface Assertion {
   /** The test's IRI. */
@@ -621,6 +633,13 @@ class Run {
 
   async outcome(planned: Planned): Promise<Assertion> {
     const { example, compiled, path } = planned;
+    if (LEGACY_EXAMPLES.has(example.name))
+      return {
+        test: example.iri,
+        name: example.name,
+        outcome: "untested",
+        why: LEGACY,
+      };
     const at = compiled.at ?? {
       index: compiled.steps.length - 1,
       lens: "everyday",

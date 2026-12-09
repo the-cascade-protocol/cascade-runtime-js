@@ -1,4 +1,4 @@
-import type { Derive, VocabularyBuild } from "./build.js";
+import { builtFileBytes, type Derive, type VocabularyBuild } from "./build.js";
 import type { DerivedStep, SamesStillJoined } from "./derive.js";
 import type { Files } from "./files.js";
 import { type Layout, LAYOUT_GRAPH } from "./layout.js";
@@ -302,4 +302,36 @@ export async function podDataset(
     derived,
     built,
   };
+}
+
+/**
+ * Writes the view files of the pod into `to`, each at the path the layout gives it, as the build makes them: a build
+ * writes none into the pod (#1124), so they are written only when asked for, as an export or to look at. Returns the
+ * paths written, in order.
+ */
+export async function writeViews(
+  pod: Files,
+  layout: Layout,
+  build: VocabularyBuild,
+  lens: string,
+  store: Store,
+  to: Pick<Files, "write">,
+  otherwise: { readonly title: string; readonly at: string },
+): Promise<string[]> {
+  const { address, built } = await podDataset(
+    pod,
+    layout,
+    build,
+    lens,
+    store,
+    otherwise,
+  );
+  const views = new Set(layout.views.flatMap(({ file }) => file ?? []));
+  const written = [...built.keys()].filter((path) => views.has(path)).sort();
+  for (const path of written)
+    await to.write(
+      path,
+      builtFileBytes(layout, address, path, built.get(path) ?? []),
+    );
+  return written;
 }

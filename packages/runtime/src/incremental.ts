@@ -403,8 +403,8 @@ export class KeptBuild {
 
   /**
    * The build as a store it was held in kept it (C8): the pod's files, the layout, the lens's derived state and the files
-   * the build's queries wrote, restored rather than read from the pod's files, derived and built; `read` the paths of
-   * the files the build wrote, the views among them those written. What a step rebuilds in part from is found from them
+   * the build's queries made, restored rather than read from the pod's files, derived and built; `read` the paths of
+   * the files the build wrote, and the views held those whose graphs the union holds, since no view is written. What a step rebuilds in part from is found from them
    * only when the first step comes, so a read pays nothing for it; the files to write are the type index and the
    * manifest alone. A store that cannot be restored throws, and nothing is kept.
    */
@@ -432,7 +432,14 @@ export class KeptBuild {
         pod,
         async () => ({
           read: kept.read,
-          held: new Set(kept.read.filter((path) => views.has(path))),
+          held: new Set(
+            [...views].flatMap((file) =>
+              file !== undefined &&
+              kept.graphs.includes(rebuilding.address + file)
+                ? [file]
+                : [],
+            ),
+          ),
         }),
         kept.paths,
         kept,
