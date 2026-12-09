@@ -149,7 +149,12 @@ export interface ReviewItem {
     | "no-longer-joined"
     | "possibly-same-medication"
     | "different-result-values"
-    | "different-result-units";
+    | "different-result-units"
+    | "criticality-disagrees"
+    | "two-kinds-of-sameness"
+    | "judged-different-still-joined"
+    | "dates-cannot-tell"
+    | "joined-on-one-day";
   /** The finding or judgment it is about. */
   readonly about: string;
   /** The records or revisions it names. */
@@ -181,6 +186,71 @@ function keyOf(cursor: string): [string, string] {
   )
     throw new Error(`not a cursor: ${cursor}`);
   return [key[0] as string, key[1] as string];
+}
+
+/** The matcher's justifications that are exact identity of a medication product (R5, R11): one kind together. */
+const ONE_MEDICATION = new Set([
+  "cascade:SameMedicationCode",
+  "cascade:SameProductCode",
+]);
+
+/** The justifications that say the members are one note (R19, R20, R21): one kind together. */
+const ONE_NOTE = new Set([
+  "cascade:SameNoteTypeAndTextGrownWithinOneOrganization",
+  "cascade:SameNoteTypeAndText",
+  "cascade:SameNoteOrDocumentMasterIdentifier",
+]);
+
+/** A value a version states, with its datatype (`''` for an IRI). */
+interface Said {
+  readonly object: string;
+  readonly datatype: string;
+}
+
+/** A condition's period, as the matcher's rule R8 reads it, and whether its end is unknown. */
+interface Period {
+  readonly from: string;
+  readonly to: string;
+  readonly open: boolean;
+}
+
+/** The days a date covers: a year or a month as its first and last day, else its day. */
+function daysOf({ object, datatype }: Said): [string, string] {
+  if (datatype === "xsd:gYear")
+    return [`${object.slice(0, 4)}-01-01`, `${object.slice(0, 4)}-12-31`];
+  if (datatype === "xsd:gYearMonth")
+    return [`${object.slice(0, 7)}-01`, `${object.slice(0, 7)}-31`];
+  return [object.slice(0, 10), object.slice(0, 10)];
+}
+
+/**
+ * A condition's period from its onset, abatement and clinical status, or none without an onset: it ends at its
+ * abatement when that is a date ending on or after its onset begins; else it keeps going when its status is active,
+ * recurrence or relapse; else its end is unknown, and it is taken to end with its onset.
+ */
+function conditionPeriod(
+  said: Readonly<Record<string, Said>>,
+): Period | undefined {
+  const onset = said["cascade:onsetDate"];
+  if (onset === undefined) return undefined;
+  const [from, onsetTo] = daysOf(onset);
+  const end = said["cascade:abatementDate"];
+  const endTo =
+    end !== undefined &&
+    ["xsd:date", "xsd:dateTime", "xsd:gYearMonth", "xsd:gYear"].includes(
+      end.datatype,
+    )
+      ? daysOf(end)[1]
+      : "";
+  const ends = endTo !== "" && endTo >= from;
+  const keepsGoing = ["active", "recurrence", "relapse"].includes(
+    said["cascade:clinicalStatus"]?.object ?? "",
+  );
+  return {
+    from,
+    to: ends ? endTo : keepsGoing ? "9999-12-31" : onsetTo,
+    open: !ends && !keepsGoing,
+  };
 }
 
 /** Whether a judgment stands: neither withdrawn nor replaced by a judgment that stands (the derived `taken_back`). */
@@ -805,6 +875,196 @@ export class Reads {
             : "different-result-values",
         about: long(String(row["finding"])),
         names: [long(String(row["a"])), long(String(row["b"]))],
+      });
+    }
+    items.push(...this.#entriesToReview());
+    return items;
+  }
+
+  /**
+   * What `review` lists of the entries themselves, from the rules the vocabulary's entry review question follows: an
+   * entry whose members disagree on an allergy's criticality; one the matcher joined through two kinds of sameness; two
+   * records judged different and still joined; two conditions in two entries of one code whose dates cannot tell
+   * whether they are one; and a Same of two results on one day (R15).
+   */
+  #entriesToReview(): ReviewItem[] {
+    const { db } = this;
+    const items: ReviewItem[] = [];
+    const membersOfEntry = db.prepare(
+      "SELECT record FROM entry_member WHERE entry = ? ORDER BY record",
+    );
+    const members = (entry: string): string[] =>
+      list(membersOfEntry.all(entry), "record").map(long);
+    for (const row of db
+      .prepare(
+        `SELECT em.entry FROM entry_member em
+         JOIN current c ON c.record = em.record
+         JOIN other o ON o.subject = c.version AND o.predicate = 'cascade:allergyCriticality'
+         GROUP BY em.entry HAVING COUNT(DISTINCT o.object) > 1 ORDER BY em.entry`,
+      )
+      .all()) {
+      const entry = String(row["entry"]);
+      items.push({
+        kind: "criticality-disagrees",
+        about: long(entry),
+        names: members(entry),
+      });
+    }
+    // Two kinds of sameness: two justifications among the machine's counting Sames of an entry, unless all are exact
+    // identity of a medication (R5, R11) or all say the members are one note (R19, R20, R21); a shared business
+    // identifier within one organization (R18) is certain and adds no kind.
+    const kinds = new Map<string, Set<string>>();
+    for (const row of db
+      .prepare(
+        `SELECT DISTINCT em.entry, j.justification FROM counting_judgment j
+         JOIN judgment_member m ON m.judgment = j.iri
+         JOIN entry_member em ON em.record = m.member
+         WHERE j.verdict = 'cascade:Same' AND j.justification IS NOT NULL
+           AND j.justification <> 'cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganization'
+           AND (j.attributed_to = 'cascade:CascadeMatcher'
+                OR EXISTS (SELECT 1 FROM is_a WHERE subject = j.attributed_to AND class = 'prov:SoftwareAgent'))`,
+      )
+      .all()) {
+      const entry = String(row["entry"]);
+      const why = kinds.get(entry) ?? new Set<string>();
+      why.add(String(row["justification"]));
+      kinds.set(entry, why);
+    }
+    for (const [entry, why] of [...kinds].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
+      const all = [...why];
+      if (
+        all.length > 1 &&
+        all.some((each) => !ONE_MEDICATION.has(each)) &&
+        all.some((each) => !ONE_NOTE.has(each))
+      )
+        items.push({
+          kind: "two-kinds-of-sameness",
+          about: long(entry),
+          names: members(entry),
+        });
+    }
+    // Two records currently different (a counting Different names both, unless no person made it and a person's
+    // counting Same names both), each pair once, with the Different of least IRI.
+    const different = new Map<string, string>();
+    for (const row of db
+      .prepare(
+        `SELECT ma.member AS a, mb.member AS b, MIN(j.iri) AS judgment FROM counting_judgment j
+         JOIN judgment_member ma ON ma.judgment = j.iri
+         JOIN judgment_member mb ON mb.judgment = j.iri AND mb.member > ma.member
+         WHERE j.verdict = 'cascade:Different'
+           AND (${IS_PERSON("j.attributed_to")} OR NOT EXISTS (
+             SELECT 1 FROM counting_judgment s
+             JOIN judgment_member sa ON sa.judgment = s.iri AND sa.member = ma.member
+             JOIN judgment_member sb ON sb.judgment = s.iri AND sb.member = mb.member
+             WHERE s.verdict = 'cascade:Same' AND ${IS_PERSON("s.attributed_to")}))
+         GROUP BY ma.member, mb.member`,
+      )
+      .all())
+      different.set(
+        `${String(row["a"])} ${String(row["b"])}`,
+        String(row["judgment"]),
+      );
+    const entryOf = db.prepare(
+      "SELECT entry FROM entry_member WHERE record = ?",
+    );
+    const inEntry = (record: string): string | undefined => {
+      const entry = entryOf.get(record)?.["entry"];
+      return entry === undefined ? undefined : String(entry);
+    };
+    for (const [pair, judgment] of [...different].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
+      const [a = "", b = ""] = pair.split(" ");
+      const entry = inEntry(a);
+      if (entry === undefined || entry !== inEntry(b)) continue;
+      items.push({
+        kind: "judged-different-still-joined",
+        about: long(judgment),
+        names: [long(a), long(b)],
+      });
+    }
+    // Two conditions in two entries of one code whose dates cannot tell whether they are one: either has no onset, or
+    // one has an unknown end and began on or before the other's end, the dates read as the days they cover.
+    const conditions = new Map<
+      string,
+      { codes: Set<string>; said: Record<string, Said> }
+    >();
+    for (const row of db
+      .prepare(
+        `SELECT c.record, o.predicate, o.object, o.datatype FROM current c
+         JOIN record r ON r.iri = c.record AND r.kind = 'cascade:ProblemOrDiagnosis'
+         JOIN entry_member em ON em.record = c.record
+         JOIN other o ON o.subject = c.version AND o.predicate IN
+           ('cascade:conditionCode', 'cascade:onsetDate', 'cascade:abatementDate', 'cascade:clinicalStatus')`,
+      )
+      .all()) {
+      const record = String(row["record"]);
+      const held = conditions.get(record) ?? { codes: new Set(), said: {} };
+      const object = String(row["object"]);
+      const predicate = String(row["predicate"]);
+      if (predicate === "cascade:conditionCode") held.codes.add(object);
+      else held.said[predicate] = { object, datatype: String(row["datatype"]) };
+      conditions.set(record, held);
+    }
+    const periods = new Map(
+      [...conditions].map(([record, { said }]) => [
+        record,
+        conditionPeriod(said),
+      ]),
+    );
+    const byCode = new Map<string, string[]>();
+    for (const [record, { codes }] of conditions)
+      for (const code of codes)
+        byCode.set(code, [...(byCode.get(code) ?? []), record]);
+    const pairs = new Set<string>();
+    for (const records of byCode.values())
+      for (const a of records)
+        for (const b of records) {
+          if (
+            !(a < b) ||
+            inEntry(a) === inEntry(b) ||
+            different.has(`${a} ${b}`)
+          )
+            continue;
+          const [one, other] = [periods.get(a), periods.get(b)];
+          if (
+            one === undefined ||
+            other === undefined ||
+            (one.open && one.from <= other.to) ||
+            (other.open && other.from <= one.to)
+          )
+            pairs.add(`${a} ${b}`);
+        }
+    for (const pair of [...pairs].sort()) {
+      const [a = "", b = ""] = pair.split(" ");
+      items.push({
+        kind: "dates-cannot-tell",
+        about: long(a),
+        names: [long(a), long(b)],
+      });
+    }
+    // R15: a Same of one result on one day, listed with each entry it joins.
+    for (const row of db
+      .prepare(
+        `SELECT DISTINCT j.iri FROM counting_judgment j
+         WHERE j.verdict = 'cascade:Same' AND j.justification = 'cascade:SameResultOnOneDay'
+         ORDER BY j.iri`,
+      )
+      .all()) {
+      const judgment = String(row["iri"]);
+      items.push({
+        kind: "joined-on-one-day",
+        about: long(judgment),
+        names: list(
+          db
+            .prepare(
+              "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
+            )
+            .all(judgment),
+          "member",
+        ).map(long),
       });
     }
     return items;
