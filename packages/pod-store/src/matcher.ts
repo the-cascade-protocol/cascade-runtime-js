@@ -747,7 +747,7 @@ export class PodMatcher {
     this.#taken = db.prepare(
       `SELECT taken.record,
               (SELECT min(generated_at_instant) FROM revision WHERE revision.record = taken.record) AS arrived
-       FROM matcher_taken taken JOIN record ON record.iri = taken.record
+       FROM matcher_taken taken CROSS JOIN record ON record.iri = taken.record
        JOIN record_kind ON record_kind.class = record.kind
        WHERE (record_kind.clinical = 1 AND EXISTS (SELECT 1 FROM current WHERE current.record = taken.record))
           OR (record.kind = 'cascade:Server' AND EXISTS (SELECT 1 FROM version WHERE version.record = taken.record))`,
@@ -821,9 +821,9 @@ export class PodMatcher {
     // each record (theirs and those members) first arrived.
     this.#nearSames = db.prepare(
       `SELECT DISTINCT judgment.iri AS same, near.record, other.member FROM temp.matcher_near near
-       JOIN judgment_member member ON member.member = near.record
-       JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
-       JOIN judgment_member other ON other.judgment = judgment.iri`,
+       CROSS JOIN judgment_member member ON member.member = near.record
+       CROSS JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       CROSS JOIN judgment_member other ON other.judgment = judgment.iri`,
     );
     this.#nearArrivals = db.prepare(
       `SELECT near.record, min(revision.generated_at_instant) AS arrived FROM temp.matcher_near near
@@ -1285,7 +1285,7 @@ export class PodMatcher {
     const taken = db
       .prepare(
         `SELECT taken.record, record.kind, current.version FROM temp.matcher_taken taken
-         JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
+         CROSS JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
          JOIN current ON current.record = taken.record`,
       )
       .all(...classes)
