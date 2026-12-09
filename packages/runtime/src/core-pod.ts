@@ -1317,7 +1317,6 @@ export class CorePod {
           ...(this.#head === undefined
             ? {}
             : { lastSnapshot: this.#head.snapshot }),
-          keptDataset: () => Promise.resolve(undefined),
           selectStated: (query) => this.selectStated(query),
           ...(held === undefined ? {} : { held }),
         }),

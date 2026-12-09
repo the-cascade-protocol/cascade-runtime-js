@@ -4,12 +4,7 @@
 import { existsSync } from "node:fs";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  callsFor,
-  numberedReply,
-  podEntryNamed,
-  type Reply,
-} from "cascade-runtime";
+import { callsFor, numberedReply, type Reply } from "cascade-runtime";
 import { checkAnswer, judgeViolations } from "./checks.js";
 import { passageOf, podProvenance } from "./evidence.js";
 import { instancesOf } from "./instances.js";
@@ -460,11 +455,7 @@ export async function finish(given: string, log: (line: string) => void) {
     });
     const provenanceOf = await podProvenance(join(prepared.pods, prepared.pod));
     const pod = await askerOf(prepared);
-    const named = podEntryNamed(pod);
-    const provenance = async (cited: string) => {
-      const entry = await named(cited);
-      return entry === undefined ? undefined : provenanceOf(entry);
-    };
+    const provenance = async (cited: string) => provenanceOf(cited);
     try {
       for (const job of plan.jobs.filter(
         (it) => it.role === "subject" && it.case === caseId,

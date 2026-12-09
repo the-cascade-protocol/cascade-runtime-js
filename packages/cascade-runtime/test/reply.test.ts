@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -111,8 +110,8 @@ const priya = read("priya.pod.json") as Record<
 >;
 const askPriya = async (question: string) => priya[question] ?? [];
 const POD = "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical";
-const HBA1C = "Lcd05f84f";
-const NOTE = "Nfcb7c333";
+const HBA1C = `${POD}/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712`;
+const NOTE = `${POD}/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20`;
 const PERSON = "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3";
 
 /** The reply of one item resting on the facts. */
@@ -332,47 +331,6 @@ describe("Checking a model's reply against a person's records · checkReply(), r
     });
   });
 
-  describe("given a fact that cites by handle", () => {
-    const sha = (text: string) =>
-      createHash("sha256").update(text).digest("hex");
-    const [first, later] = [1, 2].map(
-      (n) => `urn:uuid:00000000-0000-4000-8000-00000000000${n}`,
-    );
-    const joined = `pod://p/clinical/lab-results.ttl#${sha(first!)}`;
-    const askJoined = async (question: string) =>
-      question === "entry/What it shows"
-        ? [first, later].map((from) => ({
-            entry: joined,
-            from: from!,
-            field: `${NS}testName`,
-            value: "LDL cholesterol",
-          }))
-        : [];
-
-    it("finds the view entry whose name the handle begins", async () => {
-      const [result] = await pointed(fact(HBA1C, "value"));
-      assert.match(
-        result!.filled!.entry,
-        /\/lab-results\.ttl#cd05f84f[0-9a-f]{56}$/,
-      );
-    });
-
-    it("finds, for a handle made before another record joined the view entry, the view entry that record is in now", async () => {
-      const [named] = await pointedIn(
-        askJoined,
-        fact(`L${sha(later!).slice(0, 12)}`, "name"),
-      );
-      assert.deepEqual(reasons([named!]), ["ok"]);
-      assert.equal(named!.filled?.entry, joined);
-    });
-
-    it("returns `no such record`, with nothing in `filled`, for a handle no view entry has", async () => {
-      const [none] = await pointed(fact("Lffffffff", "value"));
-      assert.deepEqual(reasons([none!]), ["no such record: entry Lffffffff"]);
-      assert.equal(none!.filled, undefined);
-    });
-  });
-
   describe("given a fact the pod does not bear out", () => {
     it("returns `no such field` when the view entry holds no value of the field", async () => {
       const [lacking] = await pointed(fact(HBA1C, "end"));
@@ -415,8 +373,8 @@ describe("Checking a model's reply against a person's records · checkReply(), r
       );
       const [whole, part] = await pointedIn(
         askSeen,
-        fact("R5ee00001", "text", { quote: "Not seen" }),
-        fact("R5ee00001", "text", { quote: "seen" }),
+        fact(seen, "text", { quote: "Not seen" }),
+        fact(seen, "text", { quote: "seen" }),
       );
       assert.deepEqual(reasons([long!]), ["ok"], "three words or more");
       assert.deepEqual(
@@ -532,7 +490,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
       says: "…",
       why: "…",
       confidence: "high",
-      facts: [{ says: "…", cite: { entry: "Lcd05f84f" }, field: "value" }],
+      facts: [{ says: "…", cite: { entry: HBA1C }, field: "value" }],
     });
     const linked = (link: unknown) => ({
       answer: "x",
@@ -631,7 +589,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
             {
               says: "D-dimer was raised.",
               provider: "Cascade North Demo Hospital",
-              cite: { entry: "L41e35923" },
+              cite: { entry: LAB },
               name: "D-dimer",
             },
           ],
@@ -682,7 +640,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         replyOf({
           says: "D-dimer was raised.",
           provider: "Cascade North Demo Hospital",
-          cite: { entry: "L41e35923" },
+          cite: { entry: LAB },
           name: "D-dimer",
         }),
         { files, ran },
@@ -719,7 +677,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
               {
                 says: "D-dimer was raised.",
                 provider: "Cascade North Demo Hospital",
-                cite: { entry: "L41e35923" },
+                cite: { entry: LAB },
                 name: "D-dimer",
               },
             ],

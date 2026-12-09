@@ -6,7 +6,7 @@ import type { StepWrites } from "./pod.js";
 import { Refusal } from "./refusal.js";
 import type { MatcherRule } from "./matcher.js";
 import type { Triple } from "./rdf.js";
-import type { Dataset, Rows, StoreFactory } from "./store.js";
+import type { Rows, StoreFactory } from "./store.js";
 
 export { Refusal };
 
@@ -40,12 +40,6 @@ export interface StepContext {
   readonly vocabulary: Files;
   /** The writer's last snapshot, which its next act's snapshot names as its first parent; none for a new writer. */
   readonly lastSnapshot?: string;
-  /**
-   * The dataset the pod keeps as it stands before the step, when it keeps one: every file of it a graph named by the
-   * pod's address plus its path, beside the derived state; the files the build writes and the layout may be out of it,
-   * lent to the matcher's view. Read only.
-   */
-  keptDataset(): Promise<Dataset | undefined>;
   /** The query's rows over the pod's RDF files as they stand before the step, but those the build writes, with nothing derived. */
   selectStated(query: string): Promise<Rows>;
   /**
@@ -215,12 +209,11 @@ export function recorderIri(recorder: string): string {
 
 /** Whether the pod's files type `agent`, as the pod keeps them. */
 export async function typedInPod(
-  context: Pick<StepContext, "keptDataset" | "selectStated">,
+  context: Pick<StepContext, "selectStated">,
   agent: string,
 ): Promise<boolean> {
   const typed = `SELECT ?type WHERE { <${agent}> a ?type } LIMIT 1`;
-  const kept = await context.keptDataset();
-  const { rows } = await (kept?.select(typed) ?? context.selectStated(typed));
+  const { rows } = await context.selectStated(typed);
   return rows.length > 0;
 }
 

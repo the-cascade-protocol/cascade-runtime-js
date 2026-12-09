@@ -1,5 +1,4 @@
 export * from "./arrivals.js";
-export { boundTo } from "./bound-records.js";
 export * from "./adapter.js";
 export * from "./compare.js";
 export * from "./config.js";
