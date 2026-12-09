@@ -10,7 +10,7 @@ import type {
 } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { CurrentRevisions } from "./current.js";
-import { PodMatcher } from "./matcher.js";
+import { PodMatcher, takeable } from "./matcher.js";
 import { SCHEMA as TABLES, takeTables } from "./tables.js";
 import { profilesToReview } from "./reads.js";
 import { long, short } from "./terms.js";
@@ -109,8 +109,7 @@ export class StoreHeld implements HeldState {
        JOIN revision_activity made ON made.activity = brought.act
        JOIN revision ON revision.iri = made.revision
        WHERE arrival.started_at IS NOT NULL
-         AND (EXISTS (SELECT 1 FROM other WHERE other.subject = revision.record AND other.predicate = 'cascade:subject')
-              OR EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = revision.record AND is_a.class = 'cascade:Server'))
+         AND ${takeable("revision.record")}
          AND NOT EXISTS (SELECT 1 FROM activity_informed_by run
                          JOIN is_a ran ON ran.subject = run.activity AND ran.class = 'cascade:MatcherRun'
                          WHERE run.earlier = arrival.iri)

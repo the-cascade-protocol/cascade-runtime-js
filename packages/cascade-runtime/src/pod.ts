@@ -187,14 +187,8 @@ export interface Pod {
    * by (`pod/Which arrivals has the matcher not taken`), an import, entry session, connect or sync a stop left
    * unmatched. Settled to undefined, by the time the first call made on the pod returns, when the tables had not changed
    * and the store kept beside the pod names no arrival owed: that is one read of it, made before any call is
-   * answered, which every read waits for as it waits for the store. Where no store is kept at the pod's revision
-   * nothing is asked at the open, and the arrivals are
-   * matched by the pod's next write or the first call that reads its build but `look`, which waits for them: then
-   * `opened` is undefined and their files are not in it. A match that fails there is made again by the next write or
-   * `pod.match()`, never by a read: the reads after it are answered over the pod as it stands. A run the rules refuse is
-   * made no more by a read and does not stop the other arrivals owed; a later run of the matcher (`pod.match()`, or an
-   * import, connect or entry that matches: `match: false` tells nothing) tells of it as its `refused` only if the rules
-   * refuse it again, so a session that only reads is not told.
+   * answered, which every read waits for as it waits for the store. A run the rules refuse does not stop the other
+   * arrivals owed, and is `refused`; the arrival stays owed for the next open or run of the matcher.
    * Otherwise it runs after `openPod` returns, as the pod's first step, and `opened` settles once the step and the
    * rebuild after it have run, with the files the step wrote, and rejects as a step that fails rejects its call. The
    * step starts once the pod has no call queued or running at a turn of the timers, so the calls made as `openPod`
@@ -221,8 +215,7 @@ export interface Pod {
   readonly head: Head | undefined;
   /**
    * The export or download at the path, or the files the app holds of one. It reads the pod's records of the servers and
-   * authors it holds and writes nothing: the matches the pod is owed (`opened`) cannot change its answer, so they are
-   * not made for it.
+   * authors it holds and writes nothing.
    */
   look(exported: string | Exported): Promise<readonly ExportSource[]>;
   import(
@@ -259,18 +252,15 @@ export interface Pod {
    * A matcher run taking the import, entry session or connect `activity` made, or, with none, a recheck of the pod's
    * joins (M7), which takes no record an arrival brought by itself. Before either, the pod matches each arrival no run
    * took, as a step of its own, so a stop between an arrival and its run is made good here, as at the next open; an
-   * older run the rules refuse is the call's refusal. A refusal of the match a read of the pod's build made for it
-   * (`opened`) is kept nowhere: this call asks again, and tells it only if the rules refuse the run again; a session that
-   * only reads is not told.
+   * older run the rules refuse is the call's refusal.
    */
   match(activity?: string): Promise<Done>;
   /**
    * How each report of a variant stands to the row of the variant classifications table the app holds that the variant
    * finds (`tables/agreement.rq`): the report's entry (`report`), the row (`row`), the version (`origin`) and the
-   * `verdict`. It is answered over the app's current version of the table, kept as an answer is. It writes nothing but,
-   * where it is the first read of the build of a pod with no database, the matches the pod is owed (`opened`). Where a
-   * database holds the pod and an arrival is owed, a call made before the open's step starts (at the next timer turn)
-   * runs before it, over the pod as it was.
+   * `verdict`. It is answered over the app's current version of the table, kept as an answer is, and writes nothing.
+   * Where an arrival is owed, a call made before the open's step starts (at the next timer turn) runs before it, over
+   * the pod as it was.
    */
   agreement(): Promise<TextRow[]>;
   /**
@@ -591,7 +581,7 @@ class OpenPod implements Pod {
       // The check for what is owed is the first call: every call after it waits for it, so that `opened` is settled
       // when the first read returns, where nothing is owed.
       const checking = adopting.owed().then(
-        (arrivals) => arrivals === undefined || arrivals.length === 0,
+        (arrivals) => arrivals.length === 0,
         () => false,
       );
       this.#next(() => checking).catch(() => undefined);
@@ -1433,9 +1423,8 @@ function storeBeside(
  * The pod's first step, which runs after `openPod` returns: when the app's tables changed since the pod was last
  * opened, or it never was, the open that gives it them (O1, O2), with the versions of a kind it was last opened with;
  * and, whichever the tables, a matcher run for each
- * arrival no run is informed by, which a stop between an arrival and its run leaves. With nothing to adopt the step is
- * no build made or read back: what is owed is asked at the pod's next step or the first time a question needs the
- * build, so a session that only looks, checks an entry or retitles never pays for it.
+ * arrival no run is informed by, which a stop between an arrival and its run leaves, as the store kept beside the pod
+ * names them.
  */
 async function tablesChanged(
   tables: Tables,
@@ -1458,7 +1447,7 @@ async function tablesChanged(
       !changed || before === undefined
         ? undefined
         : ofKinds(references, before),
-    owed: () => core.arrivalsOwedWithoutABuild(),
+    owed: () => core.arrivalsNotTaken(),
     open: async (closing) => {
       let opened: Opened | undefined;
       if (changed) {
@@ -1469,9 +1458,7 @@ async function tablesChanged(
       }
       // A pod closed before its first step ran is not matched at its close: the next open finds the arrivals still owed.
       if (closing || opened?.refused !== undefined) return opened;
-      const owed = changed
-        ? await core.matchTheOwed()
-        : await core.matchTheOwedWithoutABuild();
+      const owed = await core.matchTheOwed();
       if (owed.wrote.length === 0 && owed.refused === undefined) return opened;
       return {
         unheld: [],
@@ -1505,11 +1492,8 @@ interface Adopting {
   readonly changed: boolean;
   /** The versions of a kind the pod was last opened with; none for a pod no app's tables record, or whose tables did not change. */
   readonly before: readonly string[] | undefined;
-  /**
-   * The arrivals named as owed before any call, for a pod whose tables did not change: none, which leaves them to the
-   * pod's next step or first read of its build.
-   */
-  readonly owed: () => Promise<readonly string[] | undefined>;
+  /** The arrivals no matcher run is informed by, asked before any call for a pod whose tables did not change. */
+  readonly owed: () => Promise<readonly string[]>;
   /** Runs the step, which asks for nothing owed when `closing`; none when the tables had not changed and nothing was owed. */
   readonly open: (closing: boolean) => Promise<Opened | undefined>;
 }
