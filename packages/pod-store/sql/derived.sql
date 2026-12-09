@@ -66,6 +66,8 @@ WHERE NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = judgment.iri)
 CREATE INDEX IF NOT EXISTS other_subject ON other (subject, predicate);
 CREATE INDEX IF NOT EXISTS other_value ON other (predicate, object);
 CREATE INDEX IF NOT EXISTS current_version ON current (version);
+-- What an entry's row looks up (src/entry-rows.ts): the Befores that place a member's current revision before another.
+CREATE INDEX IF NOT EXISTS judgment_earlier_member ON judgment (earlier_member);
 
 -- What a list shows of each entry, worked out again for the entries whose members a write touched
 -- (src/entry-rows.ts). The lead is a member the person entered when the entry holds one, else the member whose current
