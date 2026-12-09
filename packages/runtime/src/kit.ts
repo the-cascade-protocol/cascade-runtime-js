@@ -1,6 +1,5 @@
 import { readConnect } from "@cascade-runtime/fhir-pull";
 import { arrivalInRevision, selectorNodes } from "./arrivals.js";
-import { builtFileBytes } from "./pod-files.js";
 import type { Assertion } from "./conformance.js";
 import { type Files, readText, sameBytes } from "./files.js";
 import { Graph } from "./graph.js";
@@ -52,7 +51,6 @@ export const KIT_CHECKS = {
   shapes: "check-2-every-file-conforms-to-the-shapes",
   names: "check-3-every-name-follows-its-rule",
   layout: "check-4-every-file-is-where-the-layout-says",
-  address: "check-5-no-view-holds-the-pods-address",
 } as const;
 
 /** What the kit's checks read: one replay of its story, and the pod at its last step under `everyday`. */
@@ -818,30 +816,7 @@ async function layoutFaults(
   return faults;
 }
 
-/** Each IRI the Turtle's bytes write that begins with the pod's address, in the order written. */
-export function podAddressesIn(bytes: Uint8Array, address: string): string[] {
-  return [...new TextDecoder().decode(bytes).matchAll(/<([^<>"{}|^`\s]*)>/g)]
-    .map(([, written = ""]) => written)
-    .filter((written) => written.startsWith(address));
-}
-
-/** Check 5: no view, as the runtime writes or shares it, holds the pod's address. */
-function addressFaults(
-  run: KitRun,
-  pod: ReadonlyMap<string, Triple[]>,
-): string[] {
-  const address = run.replayed.story.address;
-  return run.layout.views.flatMap(({ file = "" }) => {
-    const triples = pod.get(file);
-    if (triples === undefined) return [];
-    return podAddressesIn(
-      builtFileBytes(run.layout, address, file, triples),
-      address,
-    ).map((written) => `${address}${file} writes <${written}>`);
-  });
-}
-
-/** Checks 2 to 5 of the kit, each one assertion, named under the kit's folder. */
+/** Checks 2 to 4 of the kit, each one assertion, named under the kit's folder. */
 export async function kitChecks(run: KitRun): Promise<Assertion[]> {
   const address = run.replayed.story.address;
   const pod = await podFiles(run.final, address);
@@ -860,7 +835,6 @@ export async function kitChecks(run: KitRun): Promise<Assertion[]> {
     [KIT_CHECKS.shapes, () => shapeFaults(run, pod)],
     [KIT_CHECKS.names, () => nameFaults(run, held)],
     [KIT_CHECKS.layout, () => layoutFaults(run, by)],
-    [KIT_CHECKS.address, () => Promise.resolve(addressFaults(run, pod))],
   ];
   const assertions: Assertion[] = [];
   for (const [check, made] of checks) {

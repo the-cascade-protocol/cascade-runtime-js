@@ -118,41 +118,6 @@ export function ntriples(
 }
 
 /**
- * The triples as Turtle, a triple to a line, with every IRI that is the file's own or a node inside it written
- * relative to it (`<>`, `<#…>`), and every IRI of one of `siblings` in the file's folder, or a node inside it, as its
- * name in that folder (`<variants.ttl#…>`), so the file holds no address of its own.
- */
-export function relativeTurtle(
-  triples: Iterable<Triple>,
-  file: string,
-  siblings: readonly string[] = [],
-  kept?: KeptLines,
-): Uint8Array {
-  const folder = file.slice(0, file.lastIndexOf("/") + 1);
-  const named = siblings.filter(
-    (sibling) =>
-      sibling !== file &&
-      sibling.startsWith(folder) &&
-      /^[^/:#?]+$/.test(sibling.slice(folder.length)),
-  );
-  return lines(
-    triples,
-    (term) => {
-      if (term.termType !== "NamedNode") return written(term);
-      if (term.value === file || term.value.startsWith(`${file}#`))
-        return `<${term.value.slice(file.length)}>`;
-      const sibling = named.find(
-        (each) => term.value === each || term.value.startsWith(`${each}#`),
-      );
-      return sibling === undefined
-        ? written(term)
-        : `<${term.value.slice(folder.length)}>`;
-    },
-    kept,
-  );
-}
-
-/**
  * What one written file is kept with across a pod's rebuilds: each triple's line by the triple, so
  * a triple written before (the same object, as a kept build hands back what did not change) is not written again; and
  * the lines last written, sorted, so the next writing sorts only the lines it adds and merges them in.
