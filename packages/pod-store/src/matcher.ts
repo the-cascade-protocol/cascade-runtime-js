@@ -1152,6 +1152,8 @@ export class PodMatcher {
   async open(
     described: readonly { readonly path: string; readonly triples: Triple[] }[],
     named: readonly MatcherRule[],
+    /** Takes in the rows of the versions the pod names once the descriptions are in. */
+    adopted: () => Promise<void> = () => Promise.resolve(),
   ): Promise<Written[]> {
     const all = this.store.db
       .prepare("SELECT iri FROM record")
@@ -1166,10 +1168,48 @@ export class PodMatcher {
           if (origin === "" || this.#rows.current(origin))
             for (const other of others)
               known.add(`${rule.justification} ${record} ${other}`);
+    // A pair a matcher Same the pod holds joins, whose rule runs the query it is asserted with, is reached already
+    // (M9): nothing is filed of it.
+    const { db } = this.store;
+    const hashes = db.prepare(
+      `SELECT DISTINCT hash.object AS hash FROM matcher_assertion assertion
+       JOIN other row ON row.predicate = 'cascade:rowOfRuleListVersion' AND row.object = assertion.rule_list_version
+       JOIN other rule ON rule.subject = row.subject AND rule.predicate = 'cascade:matcherRule' AND rule.object = ?
+       JOIN other hash ON hash.subject = row.subject AND hash.predicate = 'cascade:queryHash'
+       WHERE assertion.judgment = ?
+         AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri)`,
+    );
+    const sames = db
+      .prepare(
+        `SELECT judgment.iri, judgment.matcher_rule AS rule, group_concat(member.member, ' ') AS members
+         FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+         WHERE judgment.attributed_to = 'cascade:CascadeMatcher' AND judgment.verdict = 'cascade:Same'
+           AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = judgment.iri)
+         GROUP BY judgment.iri`,
+      )
+      .all();
+    for (const same of sames) {
+      const rule = this.ruleList.rules.find(
+        (each) => short(each.term) === String(same["rule"]),
+      );
+      if (
+        rule === undefined ||
+        !hashes
+          .all(String(same["rule"]), String(same["iri"]))
+          .some((row) => String(row["hash"]) === short(rule.hash))
+      )
+        continue;
+      const members = String(same["members"]).split(" ");
+      for (const record of members)
+        for (const other of members)
+          if (record !== other)
+            known.add(`${rule.justification} ${record} ${other}`);
+    }
     const line: Written[] = [];
     for (const { path, triples } of described)
       if (!this.#holds(path)) line.push(this.#write(path, path, triples, []));
     this.#flush();
+    await adopted();
     this.#rows.forget();
     const written = [
       ...(await this.recheck(true, false)),

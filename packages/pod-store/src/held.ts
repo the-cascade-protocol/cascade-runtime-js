@@ -251,6 +251,7 @@ export class StoreHeld implements HeldState {
     }).open(
       described.map(({ path, triples }) => ({ path, triples: [...triples] })),
       named,
+      () => takeTables(this.#store, tables),
     );
     this.#lensBasis = basis(rules, tables);
     return { files: written.map(({ path, triples }) => ({ path, triples })) };
