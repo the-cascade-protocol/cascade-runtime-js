@@ -89,6 +89,13 @@ export interface Reading {
   readonly entries?: EntriesRead;
 }
 
+/** The pod's store, which every reading of derived state reads (#1124). */
+function entriesOf(reading: Reading): EntriesRead {
+  if (reading.entries === undefined)
+    throw new Error("this run reads no store, so nothing derived can be read");
+  return reading.entries;
+}
+
 /** What a run reads of a replayed pod's entries from the pod's store (#1124), in place of the view files. */
 export interface EntriesRead {
   /** Each entry of the kind, named as the API names kinds (`allergy`), as its members' IRIs. */
@@ -97,6 +104,14 @@ export interface EntriesRead {
   holding(record: string): Promise<string | undefined>;
   /** What the entry holding the record shows, or undefined when none holds it. */
   shows(record: string): Promise<EntryShows | undefined>;
+  /** The record's current version, the ladder's pick (C2), or undefined when it has none. */
+  current(record: string): Promise<string | undefined>;
+  /** Whether the judgment counts under the lens read. */
+  counts(judgment: string): Promise<boolean>;
+  /** Whom the record is about, as its current version's patient makes it known (P8): none when no one is known. */
+  subjects(record: string): Promise<readonly string[]>;
+  /** Whether the matcher judgment has lapsed (M7). */
+  lapsed(judgment: string): Promise<boolean>;
   /** What the store's `review` lists: each item's kind and the records or profiles it names. */
   review(): Promise<readonly ReviewLine[]>;
   /** Why the record is in no entry, each reason with what it is left out because of: none when it is in one. */
@@ -472,6 +487,11 @@ const FIELDS: Readonly<Record<string, Field>> = {
   },
   subject: { predicates: [`${CASCADE}subject`], of: "record", thing: true },
   patient: { predicates: [`${CASCADE}patient`], of: "version", thing: true },
+  "subject variant": {
+    predicates: [`${CASCADE}subjectVariant`],
+    of: "version",
+    thing: true,
+  },
   "influenced by": {
     predicates: [`${PROV}wasInfluencedBy`],
     of: "version",
@@ -1461,10 +1481,25 @@ const DEFINITIONS: Definition[] = [
         const field = recordField(name);
         if (field === undefined)
           throw new Error(`"${name}" is no field of a record`);
-        const subject =
-          field.of === "record"
-            ? `<${record}>`
-            : `<${record}> <${PAV}hasCurrentVersion> ?version . ?version`;
+        if (name === "version") {
+          const version = await entriesOf(reading).current(record);
+          if (version !== undefined)
+            found.push(
+              `${words} | ${name} | ${String((await reading.words.versions(record)).indexOf(version) + 1)}`,
+            );
+          continue;
+        }
+        if (name === "subject") {
+          for (const subject of await entriesOf(reading).subjects(record))
+            found.push(`${words} | ${name} | ${reading.words.shown(subject)}`);
+          continue;
+        }
+        let subject = `<${record}>`;
+        if (field.of !== "record") {
+          const version = await entriesOf(reading).current(record);
+          if (version === undefined) continue;
+          subject = `<${version}>`;
+        }
         const { rows: values } = await reading.store.select(
           `SELECT ?value WHERE { ${subject} ?p ?value VALUES ?p { ${field.predicates.map((p) => `<${p}>`).join(" ")} } }`,
         );
@@ -1891,9 +1926,7 @@ const DEFINITIONS: Definition[] = [
       ([words]) =>
         async (reading) => {
           const judgment = await reading.words.judgment(words as string);
-          const does = await reading.store.ask(
-            `ASK { <${judgment}> <${CASCADE}countsUnderLens> true }`,
-          );
+          const does = await entriesOf(reading).counts(judgment);
           if (does === counts) return undefined;
           return does ? "it counts" : "it does not count";
         },
@@ -1905,9 +1938,7 @@ const DEFINITIONS: Definition[] = [
       ([words]) =>
         async (reading) => {
           const judgment = await reading.words.judgment(words as string);
-          const has = await reading.store.ask(
-            `ASK { <${judgment}> <${CASCADE}lapsed> true }`,
-          );
+          const has = await entriesOf(reading).lapsed(judgment);
           if (has === lapsed) return undefined;
           return has ? "it has lapsed" : "it has not lapsed";
         },
@@ -1951,6 +1982,22 @@ const DEFINITIONS: Definition[] = [
   ),
   then("the entry of {record} shows:", entryShows(false)),
   then("the entry of {record} shows only:", entryShows(true)),
+  then("these entries have these statuses:", (_args, stated) => {
+    const rows = table(stated, ["record", "status"]);
+    return async (reading) => {
+      const expected: string[] = [];
+      const found: string[] = [];
+      for (const row of rows) {
+        const words = row.record ?? "";
+        expected.push(`${words} | ${row.status ?? ""}`);
+        const shows = await entriesOf(reading).shows(
+          await reading.words.record(words),
+        );
+        found.push(`${words} | ${shows?.status ?? "(in no entry)"}`);
+      }
+      return compared(expected, found);
+    };
+  }),
   then("the review lists:", reviewLists("table")),
   then("the review lists nothing", reviewLists("nothing")),
   then("the review lists no {name}", reviewLists("kind")),

@@ -20,6 +20,14 @@ export interface EntriesRead {
   holding(record: string): Promise<string | undefined>;
   /** What the entry holding the record shows, or undefined when none holds it. */
   shows(record: string): Promise<EntryShows | undefined>;
+  /** The record's current version, the ladder's pick (C2), or undefined when it has none. */
+  current(record: string): Promise<string | undefined>;
+  /** Whether the judgment counts under the lens read. */
+  counts(judgment: string): Promise<boolean>;
+  /** Whom the record is about: its current version's patient when that is a subject, else whom a counting About ties it to (P8). */
+  subjects(record: string): Promise<readonly string[]>;
+  /** Whether the matcher judgment has lapsed: nothing took it back, and a newer table or rule list stopped it counting (M7). */
+  lapsed(judgment: string): Promise<boolean>;
   /** What `review` lists: each item's kind and the records or profiles it names. */
   review(): Promise<readonly { kind: string; names: readonly string[] }[]>;
   /** Why the record is in no entry, in the vocabulary's terms, each with what it is left out because of. */
@@ -86,6 +94,28 @@ export async function entriesRead(
   const leftOut = db.prepare(
     "SELECT DISTINCT reason, because FROM left_out WHERE record = ? ORDER BY reason, because",
   );
+  const current = db.prepare("SELECT version FROM current WHERE record = ?");
+  const counting = db.prepare(
+    `SELECT 1 FROM ${under === "export" ? "export_judgment" : "counting_judgment"} WHERE iri = ?`,
+  );
+  const lapsed = db.prepare(
+    `SELECT 1 FROM matcher_stale stale WHERE stale.judgment = ?
+       AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = stale.judgment)`,
+  );
+  const subjects = db.prepare(
+    `SELECT version.patient AS subject FROM current JOIN version ON version.iri = current.version
+     WHERE current.record = ?
+       AND EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient AND is_a.class = 'cascade:Subject')
+     UNION
+     SELECT about.about FROM current JOIN version ON version.iri = current.version
+     JOIN judgment_member member ON member.member = version.patient
+     JOIN counting_judgment about ON about.iri = member.judgment AND about.verdict = 'cascade:About'
+     WHERE current.record = ? AND about.about IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM judgment_member denied
+         JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
+         WHERE denied.member = version.patient AND not_about.about IS about.about)`,
+  );
   const text = (value: unknown): string | null =>
     value === null || value === undefined ? null : String(value);
   const profiles = (): string[] =>
@@ -125,6 +155,25 @@ export async function entriesRead(
         statusFrom: from === null ? null : long(from),
         lead: long(String(shown["lead"])),
       });
+    },
+    current(record) {
+      const version = current.get(short(record))?.["version"];
+      return Promise.resolve(
+        version === undefined ? undefined : long(String(version)),
+      );
+    },
+    counts(judgment) {
+      return Promise.resolve(counting.get(short(judgment)) !== undefined);
+    },
+    subjects(record) {
+      return Promise.resolve(
+        subjects
+          .all(short(record), short(record))
+          .map((row) => long(String(row["subject"]))),
+      );
+    },
+    lapsed(judgment) {
+      return Promise.resolve(lapsed.get(short(judgment)) !== undefined);
     },
     leftOut(record) {
       return Promise.resolve(
