@@ -8,6 +8,9 @@ the runtime calls it yet.
 - **`layout.md`** is the same layout as a diagram, made from that file and checked in. A test fails when it is out of
   date; `node packages/pod-store/dist/test/write-diagram.js` writes it again.
 - **`src/layout.ts`** reads that file. A table or a column that does not say what it holds is refused.
+- **`src/reads.ts`** is `Reads`, the calls of #1124 that need nothing derived beyond what they work out themselves: a
+  record with its heads, history and judgments; the imports, a page at a time, and one import with what it did not
+  carry; the subject and the profiles counted as theirs; and what waits on the person.
 - **`src/index.ts`** is `PodStore`. `load` puts one file's statements in: each in the column that holds it, or in
   `other` when none does. `statements` gives every file's statements back.
 

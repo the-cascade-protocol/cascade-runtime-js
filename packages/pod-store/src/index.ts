@@ -10,6 +10,7 @@ import { kept, long, short, thing } from "./terms.js";
 
 export * from "./diagram.js";
 export * from "./layout.js";
+export * from "./reads.js";
 export * from "./terms.js";
 
 const TYPE = "rdf:type";
