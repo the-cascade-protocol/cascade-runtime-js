@@ -488,15 +488,6 @@ export class CorePod {
   #writing = new Map<string, ActFile>();
   /** The store kept beside the pod that `keptStore` made. */
   #besideStore: Promise<KeptStore> | undefined;
-  /** Whether a step is being performed, after which the pod builds its dataset again. */
-  #performing = false;
-  /** Whether the check for arrivals no run is informed by was left to the pod's next step or first read of its build, and not yet made, or made and failed. */
-  #owedLeft = false;
-  /** Whether a heal made for a read failed: a read makes none after it, so a heal that keeps failing is paid once by the reads of a session. */
-  #owedFailedAtRead = false;
-  /** The check and the matches it finds, while a step or read triggered them: a trigger that comes meanwhile waits for it. It never rejects. */
-  #owedRun: Promise<void> | undefined;
-  /** The text of the question for the arrivals no matcher run is informed by, read once. */
 
   constructor(options: CorePodOptions) {
     this.#options = { ...options, pod: new HeldFiles(options.pod) };
@@ -807,20 +798,11 @@ export class CorePod {
    * revises declares a rule wrong (N15).
    */
   async match(activity?: string): Promise<Performed> {
-    return this.#matched(activity, true);
-  }
-
-  /** `match`, which, when `asking` is false, does not first ask what is owed: the run of what is owed is made so. */
-  async #matched(
-    activity: string | undefined,
-    asking: boolean,
-  ): Promise<Performed> {
     const tables = await this.#tables();
-    const migrated = await this.#migrated(tables, false, asking);
+    const migrated = await this.#migrated(tables, false);
     const performed = await this.#step(
       (context) => runMatcher(context, tables, activity),
       "match",
-      asking,
     );
     return migrated === undefined
       ? performed
@@ -832,14 +814,6 @@ export class CorePod {
    * Nothing is written, and no matcher is made.
    */
   async arrivalsNotTaken(): Promise<string[]> {
-    await this.#askedWhatIsOwed(true);
-    return this.#arrivalsNotTaken();
-  }
-
-  /**
-   * `arrivalsNotTaken`, which does not first ask what is owed: the run of what is owed asks it so.
-   */
-  async #arrivalsNotTaken(): Promise<string[]> {
     return [...(await this.#heldState()).notTaken()];
   }
 
@@ -849,78 +823,16 @@ export class CorePod {
    * the others; the first refusal is given.
    */
   async matchTheOwed(besides?: string): Promise<Performed> {
-    await this.#owedRun;
-    this.#owedLeft = false;
-    return this.#matchedEach(await this.arrivalsNotTaken(), besides);
-  }
-
-  /**
-   * The arrivals owed that can be named with no build: none, which leaves the check to the pod's next step or first read
-   * of its build.
-   */
-  arrivalsOwedWithoutABuild(): Promise<string[] | undefined> {
-    this.#owedLeft = true;
-    return Promise.resolve(undefined);
-  }
-
-  /**
-   * `matchTheOwed` for a pod nothing has built yet: where the database beside the pod holds the pod as it stands, the
-   * arrivals it names are matched now; where it does not, nothing is built for the question, and the pod asks it at
-   * its next step or the first time something reads its build, which it is needed for then.
-   */
-  async matchTheOwedWithoutABuild(): Promise<Performed> {
-    await this.#owedRun;
-    const arrivals = await this.arrivalsOwedWithoutABuild();
-    if (arrivals === undefined) return { wrote: [] };
-    this.#owedLeft = false;
-    return this.#matchedEach(arrivals);
-  }
-
-  /**
-   * Asks what is owed, and matches it, if it was left for the first step or build and none has asked it since, or the
-   * last asking failed: a refusal is not made again by a read or step, and is told by the next run of the matcher, which
-   * asks again, if the rules refuse it again. A failure at a read is made again by a step or `match`, never by a read. A trigger that comes while the matches are made waits for them. What fails here does not fail the step
-   * or read that triggered it, which goes on over the pod as it stands.
-   */
-  async #askedWhatIsOwed(forRead = false): Promise<void> {
-    if (this.#performing) return;
-    if (this.#owedRun === undefined) {
-      if (!this.#owedLeft || (forRead && this.#owedFailedAtRead)) return;
-      this.#owedLeft = false;
-      const run = this.#matchedWhatIsOwed(forRead).finally(() => {
-        if (this.#owedRun === run) this.#owedRun = undefined;
-      });
-      this.#owedRun = run;
-    }
-    await this.#owedRun;
-  }
-
-  /** The matches the pod is owed, made without asking again; a failure leaves the check for the next trigger. */
-  async #matchedWhatIsOwed(forRead: boolean): Promise<void> {
-    try {
-      await this.#matchedEach(await this.#arrivalsNotTaken(), undefined, false);
-    } catch {
-      this.#owedLeft = true;
-      if (forRead) this.#owedFailedAtRead = true;
-    }
-  }
-
-  async #matchedEach(
-    arrivals: readonly string[],
-    besides?: string,
-    asking = true,
-  ): Promise<Performed> {
     const wrote: string[] = [];
     let refused: string | undefined;
-    for (const arrival of new Set(arrivals)) {
+    for (const arrival of new Set(await this.arrivalsNotTaken())) {
       if (arrival === besides) continue;
-      const performed = await this.#matched(arrival, asking);
+      const performed = await this.match(arrival);
       wrote.push(...performed.wrote);
       refused ??= performed.refused;
     }
     return refused === undefined ? { wrote } : { wrote, refused };
   }
-
   /**
    * `match`, after the matcher runs of the arrivals it has not taken but the activity given: as a pod's app has its
    * runs, which are made as a call of its own after each import, entry session and connect, so a stop between the two
@@ -1094,7 +1006,6 @@ export class CorePod {
   async #migrated(
     tables: References,
     opening: boolean,
-    asking = true,
   ): Promise<Performed | undefined> {
     const retractions = await releaseRetractions(
       () => this.#heldState(),
@@ -1105,7 +1016,6 @@ export class CorePod {
     return this.#step(
       async (context) => migrateRuleListVersions(context, retractions),
       "other",
-      asking,
     );
   }
 
@@ -1249,10 +1159,7 @@ export class CorePod {
   async #step(
     perform: (context: StepContext) => Promise<string | void>,
     kind = "other",
-    /** Whether to first make the matches the pod is owed, which the step that makes them does not. */
-    asking = true,
   ): Promise<Performed> {
-    if (asking) await this.#askedWhatIsOwed();
     const options = this.#options;
     const at = options.time.now();
     const kept = await this.#keptStore();
@@ -1265,7 +1172,6 @@ export class CorePod {
     const writes = new StepWrites();
     let performed: Performed;
     try {
-      this.#performing = true;
       const activity = await timedAside("core-pod.step.perform", () =>
         perform({
           address: options.address,
@@ -1282,9 +1188,7 @@ export class CorePod {
           statedOf: (subjects) => this.statedOf(subjects),
           ...(held === undefined ? {} : { held }),
         }),
-      ).finally(() => {
-        this.#performing = false;
-      });
+      );
       let head: Head | undefined;
       let hashed: { readonly set: HashedSet; readonly act: string } | undefined;
       const wrote = await timedAside("core-pod.step.commit", () =>
