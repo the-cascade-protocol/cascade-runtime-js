@@ -157,6 +157,20 @@ test("notes match on one master identifier typed by its system, never an untyped
 test("notes match on one type and one text of 200 characters or more, white space aside (R20)", () =>
   check("matcher-same-note-type-and-text", "same-note-type-and-text.rq"));
 
+const GROWN = "same-note-type-and-text-grown-within-one-organization.rq";
+
+test("notes of one type and organization match when the shorter text, 200 characters or more, begins or ends the longer one dated no earlier, and growth is a chain (R19, M24)", () =>
+  check(
+    "matcher-same-note-type-and-text-grown-within-one-organization",
+    GROWN,
+  ));
+
+test("a note grown newest first, before its earlier lines, or after its header lines, matches the note it grew from (R19, M24)", () =>
+  check(
+    "matcher-same-note-type-and-text-grown-within-one-organization-newest-first",
+    GROWN,
+  ));
+
 const VALUES =
   "same-code-instant-to-the-second-different-values-others-by-code-and-instant.rq";
 

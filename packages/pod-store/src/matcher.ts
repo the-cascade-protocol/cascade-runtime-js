@@ -82,6 +82,10 @@ interface Derived {
   readonly baseUrls: (record: string) => readonly string[];
   /** The organizations the documents a record's revisions come from name, with those currently the same as them. */
   readonly organizations: (record: string) => ReadonlySet<string>;
+  /** The records whose current versions carry a note type, with those versions. */
+  readonly notesOfType: (
+    type: string,
+  ) => readonly { record: string; version: string }[];
 }
 
 /** A URL's host, its scheme, path and port left off (R14). */
@@ -365,6 +369,73 @@ function noteText(said: Map<string, Said[]>): string | undefined {
   return text.length >= 200 ? text : undefined;
 }
 
+/** A note as R19 reads it: its text as trimmed lines when it holds 200 characters, and its date. */
+interface Grown {
+  readonly text: string;
+  readonly date: Said | undefined;
+}
+
+function grown(said: Map<string, Said[]>): Grown | undefined {
+  const written = said.get("cascade:narrativeText")?.[0]?.object;
+  if (written === undefined) return undefined;
+  const text = trimmedLines(written);
+  return text.length >= 200
+    ? { text, date: one(said, "cascade:noteOrDocumentDate") }
+    : undefined;
+}
+
+/**
+ * Whether `longer` grew from `shorter` (R19): it begins or ends with the shorter's lines whole, or begins with the
+ * shorter's first lines, at most 20, and ends with the rest of them, whole lines between.
+ */
+function grewFrom(longer: string, shorter: string): boolean {
+  if (longer.length <= shorter.length) return false;
+  const line = "\n";
+  if (longer.startsWith(shorter + line) || longer.endsWith(line + shorter))
+    return true;
+  const lines = shorter.split(line);
+  for (let header = 1; header <= 20 && header < lines.length; header++) {
+    const head = lines.slice(0, header).join(line) + line;
+    const rest = lines.slice(header).join(line);
+    if (longer.startsWith(head) && longer.endsWith(line + rest)) return true;
+  }
+  return false;
+}
+
+/** Whether a note is dated no earlier than another, by instant when both are comparable times, else by day. */
+function noEarlier(
+  later: Said | undefined,
+  earlier: Said | undefined,
+): boolean {
+  if (later === undefined || earlier === undefined) return true;
+  const zoned = (date: Said) => /(Z|[+-]\d\d:\d\d)$/.test(date.object);
+  if (
+    later.datatype === "xsd:dateTime" &&
+    earlier.datatype === "xsd:dateTime" &&
+    zoned(later) === zoned(earlier)
+  ) {
+    const at = (date: Said) =>
+      Date.parse(zoned(date) ? date.object : `${date.object}Z`);
+    const [a, b] = [at(later), at(earlier)];
+    if (!Number.isNaN(a) && !Number.isNaN(b)) return a >= b;
+  }
+  if (later.datatype === "xsd:date" && earlier.datatype === "xsd:date")
+    return later.object >= earlier.object;
+  return later.object.slice(0, 10) >= earlier.object.slice(0, 10);
+}
+
+/** Two of R19's notes, `longer` grown from `shorter` and dated no earlier. */
+const grownInto = (longer: Grown, shorter: Grown): boolean =>
+  grewFrom(longer.text, shorter.text) && noEarlier(longer.date, shorter.date);
+
+/** Whether two records' documents name one organization, or two currently the same (R18, R19). */
+function oneOrganization(derived: Derived, a: string, b: string): boolean {
+  const ours = derived.organizations(a);
+  return [...derived.organizations(b)].some((organization) =>
+    ours.has(organization),
+  );
+}
+
 /** No code, RxNorm or NDC, that two medications share (R10), or no NDC (R11). */
 const share = (
   said: (version: string) => Map<string, Said[]>,
@@ -470,6 +541,40 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
   "matcher/same-note-or-document-master-identifier.rq": {
     properties: ["cascade:noteOrDocumentMasterIdentifier"],
     key: "typed",
+  },
+  "matcher/same-note-type-and-text-grown-within-one-organization.rq": {
+    properties: [
+      "cascade:noteOrDocumentTypeCode",
+      "cascade:noteOrDocumentTypeCodeInOtherSystem",
+    ],
+    key: "term",
+    acrossProperties: true,
+    alike: ({ record, other, version, otherVersion }, said, derived) => {
+      const [mine, theirs] = [said(version), said(otherVersion)];
+      const types = noteTypes(mine);
+      if (!noteTypes(theirs).some((type) => types.includes(type))) return false;
+      const [a, b] = [grown(mine), grown(theirs)];
+      if (a === undefined || b === undefined) return false;
+      const [longer, shorter, shorterRecord] =
+        a.text.length > b.text.length ? [a, b, other] : [b, a, record];
+      if (!grownInto(longer, shorter)) return false;
+      if (!oneOrganization(derived, record, other)) return false;
+      // Growth is a chain: another note of the type, of the shorter one's organization, grown from the shorter one,
+      // that neither holds the longer one nor is held by it, is a second visit from one template, and joins neither.
+      return !types.some((type) =>
+        derived.notesOfType(type).some((witness) => {
+          const seen = grown(said(witness.version));
+          return (
+            seen !== undefined &&
+            seen.text !== longer.text &&
+            grownInto(seen, shorter) &&
+            !grewFrom(longer.text, seen.text) &&
+            !grewFrom(seen.text, longer.text) &&
+            oneOrganization(derived, witness.record, shorterRecord)
+          );
+        }),
+      );
+    },
   },
   "matcher/same-note-type-and-text.rq": {
     properties: [
@@ -616,6 +721,7 @@ export class PodMatcher {
   readonly #baseUrls;
   readonly #current;
   readonly #putNear;
+  readonly #notesOfType;
   readonly #nearSames;
   readonly #nearArrivals;
   /** What one run has looked up, kept for the run: a later record sees the Sames an earlier one filed (M5). */
@@ -695,6 +801,12 @@ export class PodMatcher {
       "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
     );
     this.#current = db.prepare("SELECT version FROM current WHERE record = ?");
+    this.#notesOfType = db.prepare(
+      `SELECT DISTINCT current.record, current.version FROM other
+       JOIN current ON current.version = other.subject
+       WHERE other.predicate IN ('cascade:noteOrDocumentTypeCode', 'cascade:noteOrDocumentTypeCodeInOtherSystem')
+         AND other.object = ?`,
+    );
     db.exec(
       "CREATE TEMP TABLE IF NOT EXISTS matcher_near (record TEXT PRIMARY KEY) WITHOUT ROWID",
     );
@@ -821,7 +933,19 @@ export class PodMatcher {
       return kept;
     };
     const organizations = new Map<string, ReadonlySet<string>>();
+    const notes = new Map<string, { record: string; version: string }[]>();
     const derived: Derived = {
+      notesOfType: (type) => {
+        let found = notes.get(type);
+        if (found === undefined) {
+          found = this.#notesOfType.all(type).map((row) => ({
+            record: String(row["record"]),
+            version: String(row["version"]),
+          }));
+          notes.set(type, found);
+        }
+        return found;
+      },
       baseUrls: (record) =>
         this.#baseUrls.all(record).map((row) => String(row["base_url"])),
       organizations: (record) => {
