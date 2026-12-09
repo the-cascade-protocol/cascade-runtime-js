@@ -18,7 +18,6 @@ export type {
   KeepStore,
   StoreBeside,
   Opened,
-  Page,
   Pod,
   Row,
   TextRow,

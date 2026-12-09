@@ -39,9 +39,7 @@ import { LOOKUPS, type Lookups, lookupsOf, withLookups } from "../lookups.js";
 import { givenSecret, podKey, secretChecked } from "../encrypted.js";
 import { acceptOptions } from "../options.js";
 import {
-  acceptAskOptions,
   acceptImportOptions,
-  acceptPageOptions,
   adaptersLoaded,
   type Done,
   type Exported,
@@ -53,11 +51,8 @@ import {
   type Opened,
   keptPod,
   openPodWith,
-  type Page,
-  pageOfRows,
   type Parts,
   type Pod,
-  type Row,
   type TextRow,
 } from "../pod.js";
 import { IN_THIS_THREAD, type RowsWork } from "../rows.js";
@@ -74,7 +69,6 @@ export type {
   ImportOptions,
   ImportProgress,
   Opened,
-  Page,
   Pod,
   Row,
   TextRow,
@@ -708,35 +702,6 @@ class BrowserPod implements Pod {
 
   async match(activity?: string): Promise<Done> {
     return (await this.#pod()).match(activity);
-  }
-
-  ask(question: string, options?: { lens?: string }): Promise<Row[]>;
-  ask(
-    question: { query: string },
-    options?: { lens?: string },
-  ): Promise<TextRow[]>;
-  async ask(
-    question: string | { query: string },
-    options: { lens?: string } = {},
-  ): Promise<Row[]> {
-    acceptAskOptions(options);
-    if (this.#closed) throw new Error(`the pod at ${this.address} is closed`);
-    if (this.#opened === undefined && typeof question === "string") {
-      const rows = await this.#kept?.rows(question, options.lens);
-      if (rows !== undefined) return rows;
-    }
-    return (await this.#pod()).ask(question, options);
-  }
-
-  /** A page of the rows `ask` gives: the browser keeps no database to page. */
-  async askPage(
-    question: string,
-    options: { size: number; after?: string; lens?: string },
-  ): Promise<Page> {
-    acceptPageOptions(options);
-    const { size, after, lens } = options;
-    const rows = await this.ask(question, lens === undefined ? {} : { lens });
-    return pageOfRows(question, rows, size, after);
   }
 
   async agreement(): Promise<TextRow[]> {

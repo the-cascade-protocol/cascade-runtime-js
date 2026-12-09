@@ -39,7 +39,6 @@ import {
   Union,
   type VocabularyBuild,
   type VocabularyQuery,
-  withLists,
 } from "@cascade-runtime/runtime";
 import type { StoreReads } from "./store-tools.js";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
@@ -52,7 +51,7 @@ import {
 import { checkJudgment, judged } from "./judging.js";
 import { acceptOptions } from "./options.js";
 import { THIS_JUDGMENT } from "./proposals.js";
-import type { Row, TextRow } from "./row-text.js";
+import type { TextRow } from "./row-text.js";
 import { currentOf, ofKinds, shipped, type Tables } from "./tables.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
@@ -149,11 +148,6 @@ export function acceptImportOptions(options: ImportOptions): void {
     );
 }
 
-/** Throws for an option `pod.ask` does not take; the browser's pod checks before it reads its kept answers. */
-export function acceptAskOptions(options: { lens?: string }): void {
-  acceptOptions("pod.ask", options, { lens: true });
-}
-
 /**
  * A store kept beside a pod (#1124), made from the pod's files when it opens, told of every file a step writes, and
  * read for what the pod holds of the records a step names; its reads are the store's calls. A host that depends on
@@ -188,7 +182,7 @@ export interface Pod {
    * by (`pod/Which arrivals has the matcher not taken`), an import, entry session, connect or sync a stop left
    * unmatched. Settled to undefined, by the time the first call made on the pod returns, when the tables had not changed
    * and the pod's database, where it holds the pod, names no arrival owed: that is one query of it, asked before any
-   * call is answered, which `ask` and `askPage` wait for as they wait for the database. Where no database holds the pod
+   * call is answered, which every read waits for as it waits for the database. Where no database holds the pod
    * (a browser's, or a folder pod whose `pod.db` is missing or stale) nothing is asked at the open, and the arrivals are
    * matched by the pod's next write or the first call that reads its build but `look`, which waits for them: then
    * `opened` is undefined and their files are not in it. A match that fails there is made again by the next write or
@@ -266,36 +260,6 @@ export interface Pod {
    * only reads is not told.
    */
   match(activity?: string): Promise<Done>;
-  /**
-   * The named question's rows. One with a `.sql` beside its `.rq`, under the app's lens, is answered from the database
-   * kept beside a pod in a folder when that holds the pod as it stands, without waiting for a call made before it: its
-   * rows are those of the pod as the last finished step left it, so ask after awaiting a step for the rows it changed.
-   * While the open's matcher run is held, a question without a database answer gets the rows kept before the run until
-   * a write is called, and between the end of the run's rebuild and `pod.opened` settling `ask` still gives those rows
-   * where `askPage` waits for the run's.
-   */
-  ask(question: string, options?: { lens?: string }): Promise<Row[]>;
-  /** A query of your own gives text in every column: the vocabulary declares no list column for it. */
-  ask(
-    question: { query: string },
-    options?: { lens?: string },
-  ): Promise<TextRow[]>;
-  ask(
-    question: string | { query: string },
-    options?: { lens?: string },
-  ): Promise<Row[]>;
-  /**
-   * A page of the named question's rows: those of the first `size` entries after the key `after`, or from the first
-   * entry when none is given, which joined page after page are the rows `ask` gives, in its order; a page never splits
-   * an entry's rows. `next` is the key to ask the next page after, none on the last page. A key holds while the pod is
-   * not changed. Answered as `ask` is: from the pod's database without waiting, where it can be. Throws `Refusal` for a
-   * size that is no whole number above 0, a key of no page's shape, or, where the rows are paged from the store, a key no
-   * page of it gave.
-   */
-  askPage(
-    question: string,
-    options: { size: number; after?: string; lens?: string },
-  ): Promise<Page>;
   /**
    * How each report of a variant stands to the row of the variant classifications table the app holds that the variant
    * finds (`tables/agreement.rq`): the report's entry (`report`), the row (`row`), the version (`origin`) and the
@@ -378,79 +342,6 @@ export interface Done {
   readonly judgment?: string;
   /** The matcher run taking it, with matching on. */
   readonly matched?: Done;
-}
-
-/** A page of a question's rows, and the key to ask the next page after; none on the last page. */
-export interface Page {
-  readonly rows: Row[];
-  readonly next?: string;
-}
-
-/** What starts a key `askPage` gives when it pages the rows `ask` gave, rather than the pod's database: never a sort key's. */
-const ROWS_PAGE = "@";
-
-/** Throws for options `pod.askPage` does not take, and for a size that is no whole number above 0. */
-export function acceptPageOptions(options: {
-  size: number;
-  after?: string;
-  lens?: string;
-}): void {
-  acceptOptions("pod.askPage", options, {
-    size: true,
-    after: true,
-    lens: true,
-  });
-  if (!Number.isSafeInteger(options?.size) || options.size < 1)
-    throw new Refusal(
-      `a page's size is a whole number above 0, not ${String(options?.size)}`,
-    );
-  if (options.after !== undefined && typeof options.after !== "string")
-    throw new Refusal(
-      `a page is asked after a key, not ${String(options.after)}`,
-    );
-}
-
-/** A key that is no key a page of the question gave. */
-const noKey = (question: string, after: string): Refusal =>
-  new Refusal(
-    `${after} is no key a page of ${question} gave, or the pod changed since; ask its first page again`,
-  );
-
-/** The entries before the page a key of the rows `ask` gave names. */
-function entriesBefore(question: string, after: string): number {
-  const counted = after.startsWith(ROWS_PAGE)
-    ? Number(after.slice(ROWS_PAGE.length))
-    : Number.NaN;
-  if (!Number.isSafeInteger(counted) || counted < 0)
-    throw noKey(question, after);
-  return counted;
-}
-
-/**
- * The page of `size` entries of the rows after the key, the rows being those `ask` gave: an entry is a run of rows with
- * one `entry`, and a row with none is an entry of its own. The key counts the entries before the page.
- */
-export function pageOfRows(
-  question: string,
-  rows: readonly Row[],
-  size: number,
-  after?: string,
-): Page {
-  const start = after === undefined ? 0 : entriesBefore(question, after);
-  const entries: Row[][] = [];
-  let entry: unknown;
-  for (const row of rows) {
-    const last = entries.at(-1);
-    if (last !== undefined && row.entry !== undefined && row.entry === entry)
-      last.push(row);
-    else entries.push([row]);
-    entry = row.entry;
-  }
-  const end = start + size;
-  const page = entries.slice(start, end).flat();
-  return end < entries.length
-    ? { rows: page, next: `${ROWS_PAGE}${end}` }
-    : { rows: page };
 }
 
 export interface Opened extends Done {
@@ -586,16 +477,6 @@ function compared(a: string | undefined, b: string | undefined): number {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-/** Whether the query is a SELECT: its first word, after comments and its prologue. */
-function isSelect(query: string): boolean {
-  const code = query.replace(/(^|\s)#[^\n]*/g, "$1");
-  const body = code.replace(
-    /^\s*((BASE\s*<[^>]*>|PREFIX\s+[^\s:]*:\s*<[^>]*>)\s*)*/i,
-    "",
-  );
-  return /^SELECT\b/i.test(body);
-}
-
 const read = new WeakMap<
   Files,
   Promise<{
@@ -624,8 +505,6 @@ function askable(vocabulary: Files) {
   }
   return found;
 }
-
-type Askable = Awaited<ReturnType<typeof askable>>;
 
 /** What the verdicts are kept under, among a pod's answers: not a question of the vocabulary's, a query beside them. */
 export const AGREEMENT = "tables/agreement";
@@ -663,32 +542,6 @@ function agreementText(vocabulary: Files): Promise<string> {
     found.catch(() => agreements.delete(vocabulary));
   }
   return found;
-}
-
-function offeredLens(offered: Askable, lens: string): void {
-  if (!offered.lenses.includes(lens))
-    throw new Refusal(
-      `no lens ${lens}; there are ${offered.lenses.join(", ")}`,
-    );
-}
-
-/** The text of the question the vocabulary offers by the name; none offered throws. */
-function questionText(offered: Askable, question: string): string {
-  const found = offered.questions.get(question);
-  if (found === undefined)
-    throw new Refusal(
-      `no question ${question}; there are ${[...offered.questions.keys()].join(", ")}`,
-    );
-  return found.text;
-}
-
-/** The list columns the vocabulary declares for the question; none offered throws, as `questionText` does. */
-function questionLists(
-  offered: Askable,
-  question: string,
-): readonly ListColumn[] {
-  questionText(offered, question);
-  return offered.questions.get(question)!.lists;
 }
 
 /** The key the answer to the question, of the text given, under the lens is kept under at the revision. */
@@ -734,11 +587,6 @@ export type Reading = Pick<
 /** A pod as its kept answers read it, without the engine. */
 export interface KeptPod extends Described {
   readonly owner: string;
-  /**
-   * The rows kept for the question, by its name, under the lens for the pod as it stands; none when none were. A
-   * question or lens the vocabulary does not offer throws, as the pod opened with the engine would.
-   */
-  rows(question: string, lens?: string): Promise<Row[] | undefined>;
   /** The rows kept for `agreement()` under the lens for the pod as it stands; none when none were. */
   agreement(): Promise<TextRow[] | undefined>;
 }
@@ -757,26 +605,6 @@ export async function keptPod(
   return {
     ...described,
     owner: described.subject,
-    rows: async (question, lens = reading.lens) => {
-      const offered = await askable(vocabulary);
-      offeredLens(offered, lens);
-      const text = questionText(offered, question);
-      revision ??= podRevision(pod, layout, described.address);
-      tables ??= reading.tables.current();
-      return answers.rows(
-        lens,
-        question,
-        await keyOf(build, offered.layout, {
-          runtime: answers.runtime,
-          question,
-          text,
-          lists: questionLists(offered, question),
-          lens,
-          revision: await revision,
-          tables: await tables,
-        }),
-      );
-    },
     agreement: async () => {
       const offered = await askable(vocabulary);
       revision ??= podRevision(pod, layout, described.address);
@@ -839,18 +667,12 @@ class OpenPod implements Pod {
   /** Whether `close` was called, from the moment it is: a question asked after it is refused, as every call is. */
   #closing = false;
   #titled: boolean;
-  /** While the open's step has not settled, the revision and the versions the answers kept before it are keyed by. */
-  #before:
-    | { readonly revision: Promise<string>; readonly tables: readonly string[] }
-    | undefined;
   /** While the open's step has not settled, the unheld versions read over the pod as it was before it. */
   #unheldBefore: Promise<readonly string[]> | undefined;
   /** The calls queued or running. */
   #calls = 0;
   /** While the open's step waits for the queue to go idle. */
   #waiting: Waiting | undefined;
-  /** For a pod whose tables did not change, the check of what the open owes, which settles to whether nothing is to be made at the step; it never rejects. */
-  #checking: Promise<boolean> | undefined;
   readonly opened: Promise<Opened | undefined>;
 
   constructor(
@@ -873,11 +695,6 @@ class OpenPod implements Pod {
       this.opened = Promise.resolve(undefined);
       return;
     }
-    if (adopting.before !== undefined && answers !== undefined) {
-      const revision = this.#next(() => core.revision());
-      revision.catch(() => undefined);
-      this.#before = { revision, tables: adopting.before };
-    }
     let queued: Promise<Opened | undefined>;
     if (adopting.changed) queued = this.#deferred(adopting);
     else {
@@ -887,14 +704,12 @@ class OpenPod implements Pod {
         (arrivals) => arrivals === undefined || arrivals.length === 0,
         () => false,
       );
-      this.#checking = checking;
       this.#next(() => checking).catch(() => undefined);
       queued = checking.then((nothing) =>
         nothing || this.#closing ? undefined : this.#deferred(adopting),
       );
     }
     this.opened = queued.finally(() => {
-      this.#before = undefined;
       this.#unheldBefore = undefined;
     });
     this.opened.catch(() => undefined);
@@ -1074,114 +889,6 @@ class OpenPod implements Pod {
     });
   }
 
-  ask(question: string, options?: { lens?: string }): Promise<Row[]>;
-  ask(
-    question: { query: string },
-    options?: { lens?: string },
-  ): Promise<TextRow[]>;
-  async ask(
-    question: string | { query: string },
-    options: { lens?: string } = {},
-  ): Promise<Row[]> {
-    acceptAskOptions(options);
-    if (typeof question !== "string")
-      return this.#next(() => this.#ask(question, options));
-    return timedAside(
-      () => `question:${question}`,
-      () =>
-        this.#keptFirst(
-          async () =>
-            await this.#keptBefore(question, options).then(
-              (rows) => (rows === undefined ? undefined : { rows }),
-              () => undefined,
-            ),
-          () => this.#ask(question, options),
-          (page) => page.rows,
-        ),
-    );
-  }
-
-  /**
-   * While the open's step has not settled and no write has been called on the pod, the rows kept for the question
-   * before it, if they were.
-   */
-  async #keptBefore(
-    question: string,
-    options: { lens?: string },
-  ): Promise<Row[] | undefined> {
-    const before = this.#before;
-    const answers = this.#answers;
-    if (before === undefined || answers === undefined || this.#closed)
-      return undefined;
-    const revision = await before.revision.catch(() => undefined);
-    if (revision === undefined) return undefined;
-    const lens = options.lens ?? this.#parts.lens;
-    const offered = await askable(this.#parts.vocabulary);
-    offeredLens(offered, lens);
-    const key = await keyOf(this.#parts.build, offered.layout, {
-      runtime: answers.runtime,
-      question,
-      text: questionText(offered, question),
-      lists: questionLists(offered, question),
-      lens,
-      revision,
-      tables: before.tables,
-    });
-    return answers.rows(lens, question, key);
-  }
-
-  async askPage(
-    question: string,
-    options: { size: number; after?: string; lens?: string },
-  ): Promise<Page> {
-    acceptPageOptions(options);
-    const { size, after, lens } = options;
-
-    return timedAside(
-      () => `question.page:${question}`,
-      () =>
-        this.#next(async () =>
-          pageOfRows(
-            question,
-            await this.#askedOfStore(question, lens ?? this.#parts.lens),
-            size,
-            after,
-          ),
-        ),
-    );
-  }
-
-  /**
-   * What the rows kept before the open's step give, without waiting for the calls made before; or, where they give
-   * nothing, what `queued` gives in its place among those calls, which `queued` keeps by taking that place at once. Once
-   * `close` is called, nothing kept is read: the call takes its place after `close`, which refuses it.
-   */
-  async #keptFirst<T>(
-    asked: () => Promise<Page | undefined>,
-    queued: () => Promise<T>,
-    given: (page: Page) => T,
-  ): Promise<T> {
-    if (this.#closing) return this.#next(queued);
-    // The place among the calls is taken in this turn: what is kept is read once the check of what the open owes is made.
-    const answered = (this.#checking ?? Promise.resolve()).then(() =>
-      this.#closing ? undefined : asked(),
-    );
-    let found: Page | undefined;
-    const waiting = this.#next(async () => {
-      const first = await answered.catch(() => undefined);
-      return first === undefined ? queued() : given(first);
-    });
-    try {
-      found = await answered;
-    } catch (error) {
-      waiting.catch(() => undefined);
-      throw error;
-    }
-    if (found === undefined) return waiting;
-    waiting.catch(() => undefined);
-    return given(found);
-  }
-
   agreement(): Promise<TextRow[]> {
     return this.#next(() => this.#agreement());
   }
@@ -1227,9 +934,7 @@ class OpenPod implements Pod {
    * The call of a write, from the moment it is made: the rows kept before the open's step are those of the pod before
    * it, and a question asked after the write is to see it, which it queues behind.
    */
-  #writing(): void {
-    this.#before = undefined;
-  }
+  #writing(): void {}
 
   /** The call, once every call made before it has finished. */
   #next<T>(call: () => Promise<T>): Promise<T> {
@@ -1690,59 +1395,6 @@ class OpenPod implements Pod {
     if (call === undefined)
       throw new Refusal(`this pod keeps no store to answer ${name} from`);
     return call.bind(this.store) as NonNullable<StoreReads[K]>;
-  }
-
-  async #ask(
-    question: string | { query: string },
-    options: { lens?: string },
-  ): Promise<Row[]> {
-    return this.#askedOfStore(question, options.lens ?? this.#parts.lens);
-  }
-
-  /**
-   * The question's rows from the store, or, for a named question, from the answers kept beside the pod.
-   */
-  async #askedOfStore(
-    question: string | { query: string },
-    lens: string,
-  ): Promise<Row[]> {
-    const { vocabulary, build } = this.#parts;
-    const offered = await askable(vocabulary);
-    offeredLens(offered, lens);
-    let query: string;
-    let lists: readonly ListColumn[] = [];
-    let keep: ((rows: Row[]) => Promise<void>) | undefined;
-    if (typeof question === "string") {
-      query = questionText(offered, question);
-      lists = questionLists(offered, question);
-      const answers = this.#answers;
-      if (answers !== undefined) {
-        const key = await keyOf(build, offered.layout, {
-          runtime: answers.runtime,
-          question,
-          text: query,
-          lists,
-          lens,
-          revision: await this.#core.revision(),
-          tables: this.#tables,
-        });
-        const kept = await answers.rows(lens, question, key);
-        if (kept !== undefined) return kept;
-        keep = (rows) => answers.keep(lens, question, key, rows);
-      }
-    } else {
-      if (!isSelect(question.query)) throw new Error("the query is no SELECT");
-      query = question.query;
-    }
-    const store = await this.#core.dataset(lens);
-    const rows = (await store.select(query)).rows.map((row) =>
-      withLists(
-        Object.fromEntries([...row].map(([name, term]) => [name, term.value])),
-        lists,
-      ),
-    );
-    await keep?.(rows);
-    return rows;
   }
 }
 

@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import { openPod, type Pod, pullFiles, tablesBeside } from "cascade-runtime";
 import { answersBeside, resolved } from "../src/node/resolved.js";
 import { openPodWith } from "../src/pod.js";
+import { keptStore } from "../src/node/store.js";
+import { entriesOf, readStore } from "./perf-store.js";
 import { probing, type Seen, timed } from "@cascade-runtime/runtime/probe";
 
 /**
@@ -420,7 +422,7 @@ export interface Opened {
   readonly peakRssMb: number;
 }
 
-const FIRST_READ = "pod/My active conditions";
+const FIRST_READ = entriesOf("condition", "active");
 
 function rss(): number {
   return Math.round(process.memoryUsage().rss / 1048576);
@@ -481,6 +483,7 @@ async function openPacked(folder: string): Promise<Pod> {
       ...(await resolved()),
       answers: { runtime: "bench", at: answersBeside },
       tables: await tablesBeside(dirname(folder)),
+      keepStore: keptStore,
     },
     folder,
   );
@@ -582,7 +585,7 @@ async function measured(
       }
       const done = { wrote, refused };
       const imported = performance.now();
-      if (read) await timed("read.first", () => pod.ask(FIRST_READ));
+      if (read) await timed("read.first", () => readStore(pod, FIRST_READ));
       return { done, imported };
     }),
   );

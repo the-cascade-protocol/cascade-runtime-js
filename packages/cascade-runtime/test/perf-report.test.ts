@@ -39,9 +39,7 @@ import {
   foldersCompared,
   fileOpsOnce,
   FILE_OPS,
-  FIRST_SCREEN,
   IN_FLIGHT,
-  KIT,
   parsed as parsedPlan,
   probedRows,
   refused,
@@ -52,7 +50,6 @@ import {
   STORED_KINDS,
   type Scanner,
   type ScannerSettings,
-  THEN,
   type Row,
   type Stored,
   type StoredKind,
@@ -539,26 +536,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         ],
       };
       assert.ok(validate(produced), JSON.stringify(validate.errors));
-    });
-  });
-
-  describe("given the starter kit's own files, when its checkout is beside this one", () => {
-    it("holds the questions the harness asks as the kit's first screen", async (t) => {
-      let said: string;
-      let api: string;
-      try {
-        said = await readFile(beside(KIT, "app", "said.ts"), "utf8");
-        api = await readFile(beside(KIT, "app", "pod-api.ts"), "utf8");
-      } catch {
-        t.skip(`no ${KIT} beside this checkout`);
-        return;
-      }
-      for (const question of FIRST_SCREEN)
-        assert.ok(
-          said.includes(`"${question}"`),
-          `${question} is not in said.ts`,
-        );
-      assert.ok(api.includes(`"${THEN}"`), `${THEN} is not in pod-api.ts`);
     });
   });
 
