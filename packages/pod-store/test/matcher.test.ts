@@ -287,3 +287,50 @@ test("a run again over the same records writes nothing (M9)", async () => {
   await matcher.run(["urn:x:a2", "urn:x:a1"]);
   assert.deepEqual(await matcher.run(["urn:x:a2", "urn:x:a1"]), []);
 });
+
+const STAR = `
+:p a prov:Person .
+${[1, 2, 3, 4]
+  .map(
+    (
+      n,
+    ) => `:s${n} a cascade:AllergyOrIntolerance . :s${n}v prov:specializationOf :s${n} ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .
+:s${n}r a cascade:Revision ; cascade:revisionOf :s${n} ; cascade:version :s${n}v ; cascade:observedAsOf "2026-01-0${n}T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-01-0${n}T00:00:00Z"^^xsd:dateTime .`,
+  )
+  .join(" ")}
+:same12 a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :s1 , :s2 ; prov:wasAttributedTo :p .
+:different14 a cascade:Judgment ; cascade:verdict cascade:Different ; prov:hadMember :s1 , :s4 ; prov:wasAttributedTo :p .
+`;
+
+test("a judgment's star holds, of each entry, the least the record is not judged different from (M5)", async () => {
+  const store = newPodStore();
+  await loadTurtle(store, "records.ttl", STAR);
+  workOutAll(store);
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule("same-code-key-joined-first.rq")],
+  });
+  await matcher.run(["urn:x:s4"]);
+  const members = store.db
+    .prepare(
+      `SELECT group_concat(member.member, ' ' ORDER BY member.member) AS members
+       FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+       WHERE judgment.attributed_to = 'cascade:CascadeMatcher' GROUP BY judgment.iri`,
+    )
+    .all()
+    .map((row) => String(row["members"]));
+  assert.deepEqual(members, ["urn:x:s2 urn:x:s3 urn:x:s4"]);
+});
+
+test("a run again over records its own judgments joined reaches the same stars and writes nothing (M5, M9)", async () => {
+  const store = newPodStore();
+  await loadTurtle(store, "records.ttl", STAR);
+  workOutAll(store);
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule("same-code-key-joined-first.rq")],
+  });
+  const records = ["urn:x:s1", "urn:x:s2", "urn:x:s3", "urn:x:s4"];
+  assert.notDeepEqual(await matcher.run(records), []);
+  assert.deepEqual(await matcher.run(records), []);
+});

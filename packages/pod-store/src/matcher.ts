@@ -535,11 +535,14 @@ export class PodMatcher {
   readonly #entries;
   readonly #taken;
   readonly #said;
-  readonly #entryOf;
   readonly #held;
   readonly #exposure;
   readonly #organizations;
   readonly #anyVersion;
+  readonly #arrived;
+  readonly #samesOf;
+  readonly #membersOf;
+  readonly #different;
   readonly #baseUrls;
 
   constructor(
@@ -566,9 +569,6 @@ export class PodMatcher {
     this.#said = db.prepare(
       "SELECT predicate, object, datatype FROM other WHERE subject = ?",
     );
-    this.#entryOf = db.prepare(
-      "SELECT entry FROM entry_member WHERE record = ?",
-    );
     this.#held = db.prepare("SELECT 1 FROM file WHERE path = ?");
     const organization = (name: string) =>
       `(EXISTS (SELECT 1 FROM record WHERE iri = ${name} AND kind = 'cascade:Organization')
@@ -590,6 +590,23 @@ export class PodMatcher {
     // A server's version, for a server no revision has a current version of: the least named.
     this.#anyVersion = db.prepare(
       "SELECT iri FROM version WHERE record = ? ORDER BY iri LIMIT 1",
+    );
+    this.#arrived = db.prepare(
+      "SELECT min(generated_at_instant) AS arrived FROM revision WHERE record = ?",
+    );
+    this.#samesOf = db.prepare(
+      `SELECT DISTINCT judgment.iri FROM judgment_member member
+       JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       WHERE member.member = ?`,
+    );
+    this.#membersOf = db.prepare(
+      "SELECT member FROM judgment_member WHERE judgment = ?",
+    );
+    this.#different = db.prepare(
+      `SELECT 1 FROM judgment_member mine
+       JOIN counting_judgment judgment ON judgment.iri = mine.judgment AND judgment.verdict = 'cascade:Different'
+       JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member = ?
+       WHERE mine.member = ?`,
     );
     this.#baseUrls = db.prepare(
       "SELECT base_url FROM record_base_url WHERE record = ?",
@@ -799,19 +816,63 @@ export class PodMatcher {
   }
 
   /** One matcher judgment of a rule for a record and what it matched, and its assertion, each unless the pod holds it. */
+  /**
+   * A record and, of each entry among what it matched, the least it is not judged different from, or the least of them
+   * all when it is judged different from each (M5). The entries are those the counting Sames make without any Same that
+   * holds the record or a record that arrived after it, so a run again over the same records reaches the same star.
+   */
+  #star(record: string, others: readonly string[]): string[] {
+    const arrival = (name: string) =>
+      String(this.#arrived.get(name)?.["arrived"] ?? "");
+    const mine = arrival(record);
+    const allowed = (judgment: string) =>
+      this.#membersOf
+        .all(judgment)
+        .map((row) => String(row["member"]))
+        .every((member) => member !== record && arrival(member) <= mine);
+    const groupOf = new Map<string, number>();
+    let groups = 0;
+    for (const start of others) {
+      if (groupOf.has(start)) continue;
+      const group = groups++;
+      const queue = [start];
+      groupOf.set(start, group);
+      while (queue.length > 0) {
+        const at = queue.pop() as string;
+        for (const row of this.#samesOf.all(at)) {
+          const judgment = String(row["iri"]);
+          if (!allowed(judgment)) continue;
+          for (const member of this.#membersOf.all(judgment)) {
+            const name = String(member["member"]);
+            if (groupOf.has(name)) continue;
+            groupOf.set(name, group);
+            queue.push(name);
+          }
+        }
+      }
+    }
+    const byGroup = new Map<number, string[]>();
+    for (const other of others) {
+      const group = groupOf.get(other) as number;
+      byGroup.set(group, [...(byGroup.get(group) ?? []), other]);
+    }
+    const chosen = [...byGroup.values()].map((group) => {
+      const sorted = group.map(long).sort(byCodePoint);
+      return (
+        sorted.find(
+          (other) => this.#different.get(record, short(other)) === undefined,
+        ) ?? (sorted[0] as string)
+      );
+    });
+    return [long(record), ...chosen].sort(byCodePoint);
+  }
+
   async #file(
     record: string,
     rule: MatcherRule,
     others: readonly string[],
   ): Promise<Written[]> {
-    const least = new Map<string, string>();
-    for (const other of others) {
-      const entry = String(this.#entryOf.get(other)?.["entry"] ?? other);
-      const now = least.get(entry);
-      if (now === undefined || byCodePoint(long(other), long(now)) < 0)
-        least.set(entry, other);
-    }
-    const members = [record, ...least.values()].map(long).sort(byCodePoint);
+    const members = this.#star(record, others);
     const current = this.store.db.prepare(
       "SELECT version FROM current WHERE record = ?",
     );
