@@ -5,14 +5,17 @@ Made from `sql/layout.sql` by `node dist/test/write-diagram.js`. Do not edit it:
 A line from a table to a smaller one is a property that repeats, with one row for each value. A line from a column
 to a table says the thing the column names has its row there. Nothing enforces that: a file may name what no file
 states. Each table's `iri` is its subject, and every table also has a `file` column, left out here, naming the
-file its row came from. Three tables are left out because every table would have a line to them: `file`, `is_a`
-(every class a subject is said to be) and `other` (each statement no column holds).
+file its row came from. A subject may have a row in several tables. Four tables are left out because every table
+would have a line to them: `file`, `is_a` (every class a subject is said to be), `restated` (what a later file
+says again) and `other` (each statement no column holds).
 
 ```mermaid
 erDiagram
   record_kind {
     TEXT class PK
-    TEXT word
+    TEXT kind_word
+    TEXT clinical
+    TEXT status_only_from_documents
   }
   record {
     TEXT iri PK
@@ -20,15 +23,20 @@ erDiagram
     TEXT source_record_id "cascade:sourceRecordId, xsd:string"
     TEXT source_url "cascade:sourceUrl"
   }
+  record_base_url {
+    TEXT record PK
+    TEXT base_url PK "cascade:serverBaseUrl, xsd:string"
+  }
   revision {
     TEXT iri PK
     TEXT record "cascade:revisionOf"
     TEXT version "cascade:version"
     TEXT observed_as_of "cascade:observedAsOf, xsd:dateTime"
-    TEXT observed_utc "the instant of observed_as_of"
+    TEXT observed_as_of_instant "the instant of observed_as_of"
     TEXT generated_at "prov:generatedAtTime, xsd:dateTime"
+    TEXT generated_at_instant "the instant of generated_at"
     TEXT source_changed "pav:lastUpdateOn, xsd:dateTime"
-    TEXT source_changed_utc "the instant of source_changed"
+    TEXT source_changed_instant "the instant of source_changed"
     TEXT source "oa:hasSource"
     TEXT selector "oa:hasSelector"
   }
@@ -54,26 +62,32 @@ erDiagram
     TEXT verdict "cascade:verdict"
     TEXT attributed_to "prov:wasAttributedTo"
     TEXT generated_at "prov:generatedAtTime, xsd:dateTime"
-    TEXT generated_utc "the instant of generated_at"
-    TEXT activity "prov:wasGeneratedBy"
-    TEXT replaces "dct:replaces"
+    TEXT generated_at_instant "the instant of generated_at"
     TEXT earlier_member "cascade:earlierMember"
     TEXT from_member "cascade:fromMember"
-    TEXT subject "cascade:subject"
+    TEXT about "cascade:subject"
     TEXT basis "cascade:basis"
     TEXT matcher_rule "cascade:matcherRule"
     TEXT justification "cascade:justification"
     TEXT answers_warning_of_kind "cascade:answersWarningOfKind"
   }
+  judgment_activity {
+    TEXT judgment PK
+    TEXT activity PK "prov:wasGeneratedBy"
+  }
+  judgment_replaces {
+    TEXT judgment PK
+    TEXT replaced PK "dct:replaces"
+  }
   judgment_member {
     TEXT judgment PK
     TEXT member PK "prov:hadMember"
   }
-  judgment_document {
+  judgment_derived_from {
     TEXT judgment PK
-    TEXT document PK "prov:wasDerivedFrom"
+    TEXT source PK "prov:wasDerivedFrom"
   }
-  assertion {
+  matcher_assertion {
     TEXT iri PK
     TEXT judgment "cascade:assertedJudgment"
     TEXT rule_list_version "cascade:assertedUnderRuleListVersion"
@@ -83,7 +97,10 @@ erDiagram
     TEXT set_hash "cascade:setHash, xsd:string"
     TEXT activity "prov:wasGeneratedBy"
     TEXT first_parent "cascade:firstParentSnapshot"
-    TEXT merged_parent "cascade:mergedParentSnapshot"
+  }
+  snapshot_merged_parent {
+    TEXT snapshot PK
+    TEXT parent PK "cascade:mergedParentSnapshot"
   }
   snapshot_file {
     TEXT snapshot PK
@@ -92,8 +109,9 @@ erDiagram
   activity {
     TEXT iri PK
     TEXT started_at "prov:startedAtTime, xsd:dateTime"
-    TEXT started_utc "the instant of started_at"
-    TEXT label "rdfs:label, xsd:string"
+    TEXT started_at_instant "the instant of started_at"
+    TEXT label "rdfs:label, a literal"
+    TEXT label_datatype "the datatype of label"
   }
   activity_association {
     TEXT activity PK
@@ -111,7 +129,7 @@ erDiagram
     TEXT activity PK
     TEXT earlier PK "prov:wasInformedBy"
   }
-  invalidation {
+  activity_invalidated {
     TEXT activity PK
     TEXT thing PK "prov:invalidated"
   }
@@ -125,28 +143,53 @@ erDiagram
     TEXT association PK
     TEXT role PK "prov:hadRole"
   }
-  agent {
-    TEXT iri PK
-    TEXT label "rdfs:label, xsd:string"
-    TEXT version "pav:version, xsd:string"
-  }
   document {
     TEXT iri PK
-    TEXT retrieved_on "pav:retrievedOn, xsd:dateTime"
-    TEXT retrieved_utc "the instant of retrieved_on"
     TEXT retrieved_from "pav:retrievedFrom"
     TEXT answered_as_of "cascade:answeredAsOf, xsd:dateTime"
-    TEXT activity "prov:wasGeneratedBy"
+    TEXT answered_as_of_instant "the instant of answered_as_of"
+    TEXT authenticated_patient "cascade:authenticatedPatient, xsd:string"
+    TEXT source_format_version "cascade:sourceFormatVersion, xsd:string"
+  }
+  document_retrieved_on {
+    TEXT document PK
+    TEXT retrieved_on PK "pav:retrievedOn, xsd:dateTime"
+    TEXT retrieved_on_instant "the instant of retrieved_on"
+  }
+  document_activity {
+    TEXT document PK
+    TEXT activity PK "prov:wasGeneratedBy"
   }
   document_attributed_to {
     TEXT document PK
     TEXT agent PK "prov:wasAttributedTo"
   }
+  document_base_url {
+    TEXT document PK
+    TEXT base_url PK "cascade:serverBaseUrl, xsd:string"
+  }
+  document_answers_for {
+    TEXT document PK
+    TEXT record_class PK "cascade:answersForRecordClass"
+  }
+  document_refused_for {
+    TEXT document PK
+    TEXT record_class PK "cascade:refusedForRecordClass"
+  }
+  agent {
+    TEXT iri PK
+    TEXT label "rdfs:label, a literal"
+    TEXT label_datatype "the datatype of label"
+    TEXT version "pav:version, a literal"
+    TEXT version_datatype "the datatype of version"
+  }
   version {
     TEXT iri PK
     TEXT record "prov:specializationOf"
+    TEXT patient "cascade:patient"
   }
   record }o--|| record_kind : kind
+  record ||--o{ record_base_url : "cascade:serverBaseUrl"
   revision ||--o{ revision_document : "prov:wasDerivedFrom"
   revision_document }o--o| document : document
   revision ||--o{ revision_activity : "prov:wasGeneratedBy"
@@ -155,30 +198,52 @@ erDiagram
   revision_follows }o--o| revision : earlier
   revision }o--o| record : record
   revision }o--o| version : version
+  revision }o--o| document : source
   revision }o--o| selector : selector
+  judgment ||--o{ judgment_activity : "prov:wasGeneratedBy"
+  judgment_activity }o--o| activity : activity
+  judgment ||--o{ judgment_replaces : "dct:replaces"
+  judgment_replaces }o--o| judgment : replaced
   judgment ||--o{ judgment_member : "prov:hadMember"
-  judgment ||--o{ judgment_document : "prov:wasDerivedFrom"
-  judgment_document }o--o| document : document
+  judgment_member }o--o| record : member
+  judgment_member }o--o| revision : member
+  judgment_member }o--o| activity : member
+  judgment_member }o--o| document : member
+  judgment ||--o{ judgment_derived_from : "prov:wasDerivedFrom"
+  judgment_derived_from }o--o| version : source
   judgment }o--o| agent : attributed_to
-  judgment }o--o| activity : activity
-  judgment }o--o| judgment : replaces
-  assertion }o--o| judgment : judgment
+  judgment }o--o| revision : earlier_member
+  judgment }o--o| record : from_member
+  judgment }o--o| agent : about
+  matcher_assertion }o--o| judgment : judgment
+  matcher_assertion }o--o| version : rule_list_version
+  snapshot ||--o{ snapshot_merged_parent : "cascade:mergedParentSnapshot"
+  snapshot_merged_parent }o--o| snapshot : parent
   snapshot ||--o{ snapshot_file : "cascade:fileAddedToSet"
   snapshot }o--o| activity : activity
   snapshot }o--o| snapshot : first_parent
-  snapshot }o--o| snapshot : merged_parent
   activity ||--o{ activity_association : "prov:qualifiedAssociation"
   activity_association }o--o| association : association
   activity ||--o{ activity_agent : "prov:wasAssociatedWith"
   activity_agent }o--o| agent : agent
   activity ||--o{ activity_used : "prov:used"
+  activity_used }o--o| document : used
+  activity_used }o--o| version : used
   activity ||--o{ activity_informed_by : "prov:wasInformedBy"
   activity_informed_by }o--o| activity : earlier
-  activity ||--o{ invalidation : "prov:invalidated"
+  activity ||--o{ activity_invalidated : "prov:invalidated"
+  activity_invalidated }o--o| judgment : thing
+  activity_invalidated }o--o| matcher_assertion : thing
+  activity_invalidated }o--o| record : thing
   association ||--o{ association_role : "prov:hadRole"
   association }o--o| agent : agent
+  document ||--o{ document_retrieved_on : "pav:retrievedOn"
+  document ||--o{ document_activity : "prov:wasGeneratedBy"
+  document_activity }o--o| activity : activity
   document ||--o{ document_attributed_to : "prov:wasAttributedTo"
   document_attributed_to }o--o| agent : agent
-  document }o--o| activity : activity
+  document ||--o{ document_base_url : "cascade:serverBaseUrl"
+  document ||--o{ document_answers_for : "cascade:answersForRecordClass"
+  document ||--o{ document_refused_for : "cascade:refusedForRecordClass"
   version }o--o| record : record
 ```

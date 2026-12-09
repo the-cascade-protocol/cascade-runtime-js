@@ -22,8 +22,8 @@ export function diagramOf(layout: readonly Table[]): string {
     for (const column of columns)
       lines.push(
         column.holds === "value"
-          ? `    ${column.integer ? "INTEGER" : "TEXT"} ${column.name} ${said(column.datatype === undefined ? column.property : `${column.property}, ${column.datatype}`)}`
-          : `    TEXT ${column.name} ${said(column.holds === "class" ? "the class it is a row for" : `the instant of ${column.of}`)}`,
+          ? `    ${column.integer ? "INTEGER" : "TEXT"} ${column.name} ${said(column.anyLiteral === true ? `${column.property}, a literal` : column.datatype === undefined ? column.property : `${column.property}, ${column.datatype}`)}`
+          : `    TEXT ${column.name} ${said(column.holds === "class" ? "the class it is a row for" : `the ${column.holds} of ${column.of}`)}`,
       );
     lines.push("  }");
     for (const each of repeating)
@@ -31,6 +31,11 @@ export function diagramOf(layout: readonly Table[]): string {
         `  ${each.name} {`,
         `    TEXT ${each.subject} PK`,
         `    ${each.integer ? "INTEGER" : "TEXT"} ${each.object} PK ${said(each.datatype === undefined ? each.property : `${each.property}, ${each.datatype}`)}`,
+        ...(each.instant === undefined
+          ? []
+          : [
+              `    TEXT ${each.instant} ${said(`the instant of ${each.object}`)}`,
+            ]),
         "  }",
       );
   }
@@ -40,12 +45,13 @@ export function diagramOf(layout: readonly Table[]): string {
       lines.push(`  ${name} }o--|| ${classesIn.name} : ${kind.name}`);
     for (const each of repeating) {
       lines.push(`  ${name} ||--o{ ${each.name} : ${said(each.property)}`);
-      if (each.names !== undefined)
-        lines.push(`  ${each.name} }o--o| ${each.names} : ${each.object}`);
+      for (const named of each.names)
+        lines.push(`  ${each.name} }o--o| ${named} : ${each.object}`);
     }
     for (const column of columns)
-      if (column.holds === "value" && column.names !== undefined)
-        lines.push(`  ${name} }o--o| ${column.names} : ${column.name}`);
+      if (column.holds === "value")
+        for (const named of column.names)
+          lines.push(`  ${name} }o--o| ${named} : ${column.name}`);
   }
   return `${lines.join("\n")}\n`;
 }
@@ -59,8 +65,9 @@ Made from \`sql/layout.sql\` by \`node dist/test/write-diagram.js\`. Do not edit
 A line from a table to a smaller one is a property that repeats, with one row for each value. A line from a column
 to a table says the thing the column names has its row there. Nothing enforces that: a file may name what no file
 states. Each table's \`iri\` is its subject, and every table also has a \`file\` column, left out here, naming the
-file its row came from. Three tables are left out because every table would have a line to them: \`file\`, \`is_a\`
-(every class a subject is said to be) and \`other\` (each statement no column holds).
+file its row came from. A subject may have a row in several tables. Four tables are left out because every table
+would have a line to them: \`file\`, \`is_a\` (every class a subject is said to be), \`restated\` (what a later file
+says again) and \`other\` (each statement no column holds).
 
 \`\`\`mermaid
 ${diagramOf(layout)}\`\`\`

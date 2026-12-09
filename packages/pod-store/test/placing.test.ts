@@ -92,7 +92,13 @@ const CASES: readonly {
         file: 2,
         other: 0,
       },
-      { tbl: "judgment", property: "cascade:verdict", object: "", file: 2, other: 0 },
+      {
+        tbl: "judgment",
+        property: "cascade:verdict",
+        object: "",
+        file: 2,
+        other: 0,
+      },
       {
         tbl: "judgment_member",
         property: "prov:hadMember",
@@ -178,7 +184,7 @@ const CASES: readonly {
       "b.ttl": `:j a cascade:Judgment ; prov:wasAttributedTo :earlier .
                 :act prov:qualifiedAssociation [ prov:agent :tool ] ; prov:wasAssociatedWith :helper .
                 :tool rdfs:label "Matcher" . :helper rdfs:label "Helper" .
-                :d pav:retrievedFrom "https://fhir.example/r4" ; prov:wasAttributedTo :sender . :sender rdfs:label "Sender" .`,
+                :d pav:retrievedFrom <https://fhir.example/r4> ; prov:wasAttributedTo :sender . :sender rdfs:label "Sender" .`,
       "c.ttl": `:later rdfs:label "Named earlier" .`,
       "d.ttl": `:j2 a cascade:Judgment ; prov:wasAttributedTo :later .`,
     },
@@ -328,9 +334,10 @@ test("the clinical kinds of record are the ones the vocabulary's list of records
     vocabulary.files,
     "queries/derivations/records.rq",
   );
-  const listed = /VALUES \(\?type \?kind \?statusOnlyFromDocuments\) \{([^}]*)\}/.exec(
-    query,
-  )?.[1];
+  const listed =
+    /VALUES \(\?type \?kind \?statusOnlyFromDocuments\) \{([^}]*)\}/.exec(
+      query,
+    )?.[1];
   assert.ok(listed !== undefined, "records.rq lists no kinds");
   const expected = [
     ...listed.matchAll(/\(cascade:(\w+)\s+"([^"]+)"\s+(true|false)\)/g),
