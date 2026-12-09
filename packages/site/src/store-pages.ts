@@ -90,7 +90,11 @@ ${table(
   ["what", "about", "names"],
   store
     .review()
-    .map((item) => [item.kind, iris([item.about]), iris(item.names)]),
+    .map((item) => [
+      item.kind,
+      iris([item.about]),
+      iris(item.names.map(({ iri }) => iri)),
+    ]),
 )}<h2>Imports</h2>
 ${table(
   ["started", "import", "adapter", "added", "changed"],

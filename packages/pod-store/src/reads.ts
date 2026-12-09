@@ -204,11 +204,20 @@ export interface ReviewItem {
     | "no-basis";
   /** The finding or judgment it is about. */
   readonly about: string;
-  /** The records or revisions it names. */
-  readonly names: readonly string[];
+  /** What it names, each with what it is. */
+  readonly names: readonly ReviewName[];
   /** For a patient profile, how many records' current versions name it. */
   readonly records?: number;
 }
+
+/** A thing a review item names: a record, a revision of one, or a patient profile (of a `profile-*` item). */
+export interface ReviewName {
+  readonly iri: string;
+  readonly is: "record" | "revision" | "profile";
+}
+
+/** A review item as `review` finds it, before each name is said to be what it is. */
+type Listed = Omit<ReviewItem, "names"> & { readonly names: readonly string[] };
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const text = (row: DatabaseRow, column: string): string | null => {
@@ -927,7 +936,7 @@ export class Reads {
                   OR j.verdict = 'cascade:ClockDiscounted')`,
         )
         .get(act) !== undefined;
-    const items: ReviewItem[] = [];
+    const items: Listed[] = [];
     // A19: each revision the finding names, until a person acknowledges the act that wrote it, or discounts it.
     for (const row of this.db
       .prepare(
@@ -1024,18 +1033,18 @@ export class Reads {
       });
     }
     // Joined, not spread into push: a lifetime record has more picks than a call takes arguments.
-    return items.concat(this.#reviewedLater(), this.#picks());
+    return this.#named(items.concat(this.#reviewedLater(), this.#picks()));
   }
 
   /** C4, C5, C7: what the ladder could not settle by the Befores, the change time or ancestry. */
-  #picks(): ReviewItem[] {
+  #picks(): Listed[] {
     const records = this.db
       .prepare(
         "SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1 ORDER BY record",
       )
       .all()
       .map((row) => String(row["record"]));
-    const items: ReviewItem[] = [];
+    const items: Listed[] = [];
     for (const { record, cycles, how, revisions } of new CurrentRevisions(
       this.db,
     ).reviewed(records)) {
@@ -1056,8 +1065,8 @@ export class Reads {
   }
 
   /** What `review` lists after A18, A19 and the judgments someone else took back. */
-  #reviewedLater(): ReviewItem[] {
-    const items: ReviewItem[] = [];
+  #reviewedLater(): Listed[] {
+    const items: Listed[] = [];
     const membersOf = (judgment: string): string[] =>
       list(
         this.db
@@ -1228,9 +1237,9 @@ export class Reads {
    * records judged different and still joined; two conditions in two entries of one code whose dates cannot tell
    * whether they are one; and a Same of two results on one day (R15).
    */
-  #entriesToReview(): ReviewItem[] {
+  #entriesToReview(): Listed[] {
     const { db } = this;
-    const items: ReviewItem[] = [];
+    const items: Listed[] = [];
     const membersOfEntry = db.prepare(
       "SELECT record FROM entry_member WHERE entry = ? ORDER BY record",
     );
@@ -1374,6 +1383,32 @@ export class Reads {
       });
     }
     return items;
+  }
+
+  /** Each item's names, each said to be a profile (of a profile's item), a revision, or else a record. */
+  #named(items: readonly Listed[]): ReviewItem[] {
+    const asked = [...new Set(items.flatMap(({ names }) => names))];
+    const revisions = new Set(
+      list(
+        this.db
+          .prepare(
+            "SELECT iri FROM revision WHERE iri IN (SELECT value FROM json_each(?))",
+          )
+          .all(JSON.stringify(asked.map(short))),
+        "iri",
+      ),
+    );
+    return items.map((item) => ({
+      ...item,
+      names: item.names.map((iri) => ({
+        iri,
+        is: item.kind.startsWith("profile-")
+          ? "profile"
+          : revisions.has(iri)
+            ? "revision"
+            : "record",
+      })),
+    }));
   }
 
   /** Each revision of a record, the current one marked, as the vocabulary's `queries/reads/record.rq` gives them. */

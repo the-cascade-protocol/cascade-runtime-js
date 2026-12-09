@@ -24,6 +24,7 @@ export type {
 } from "./pod.js";
 export { ownerAbout, textRow } from "./pod.js";
 export type { Checked, Tables } from "./tables.js";
+export type { Agreement, AgreementVerdict } from "./table-checks.js";
 export type {
   About,
   ClassificationRow,

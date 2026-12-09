@@ -10,7 +10,7 @@ import {
   type LabChange,
 } from "./changes.js";
 import { checkInput, type InputSchema } from "./check.js";
-import { type Row, type TextRow, textRow } from "./row-text.js";
+import { type Row, textRow } from "./row-text.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { STORE_DECLARED } from "./store-tools.js";
 import type {
@@ -27,6 +27,7 @@ import {
   reportsDifferingFromClinVar,
   variantsAsked,
   variantsNotChecked,
+  type Agreement,
   type MedicationNotChecked,
   type MedicationsSharingAnIngredient,
   type ReportDifferingFromClinVar,
@@ -102,7 +103,7 @@ export interface TableLookups {
   about(codes: readonly string[]): Promise<ReadonlyMap<string, About>>;
   variantClassification(variant: VariantAsked): Promise<WhatClinVarSays>;
   /** `Pod.agreement()`'s rows. */
-  agreement(): Promise<readonly Row[]>;
+  agreement(): Promise<readonly Agreement[]>;
   /** The store's medication entries, as `medicationsSharingAnIngredient` reads them. */
   medications(): readonly Row[];
   /** The store's genetic variant entries, a row for each code each states. */
@@ -142,7 +143,7 @@ export function storeAgreement(
     StoreCalls,
     "medicationHistory" | "variants" | "variantReports" | "variantRows"
   >,
-): TextRow[] {
+): Agreement[] {
   const rows = storeRows({ store });
   const reports = rows.reports();
   const found = new Map(
@@ -151,7 +152,7 @@ export function storeAgreement(
       store.variantRows(each),
     ]),
   );
-  const verdicts: TextRow[] = [];
+  const verdicts: Agreement[] = [];
   for (const { report, variant, classification } of reports.map(textRow)) {
     if (classification === undefined) continue;
     const versions = found.get(variant!) ?? [];

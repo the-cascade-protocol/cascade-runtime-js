@@ -188,9 +188,10 @@ export async function entriesRead(
     },
     review() {
       return Promise.resolve(
-        new Reads(db)
-          .review()
-          .map(({ kind, names }) => ({ kind, names: [...names] })),
+        new Reads(db).review().map(({ kind, names }) => ({
+          kind,
+          names: names.map(({ iri }) => iri),
+        })),
       );
     },
   };
