@@ -98,7 +98,7 @@ on:
         options: [per-build, synthea-10y, synthea-lifetime]
         default: per-build
       large:
-        description: "Also run the large size"
+        description: "Also run the large size through the scenarios (the old build; the store timing always times it)"
         type: boolean
         default: false
       scanner:
@@ -116,7 +116,7 @@ on:
         options: [auto, plain]
         default: auto
       store:
-        description: "Instead of the scenarios, time the new store (#1124) on both records: an import with no build taken into it, the entry calls, and what it works out"
+        description: "Time the new store (#1124) alone, not the scenarios: it runs beside them on a push, the nightly run and a hand-started run of every scenario"
         type: boolean
         default: false
 
@@ -129,12 +129,15 @@ permissions:
 
 jobs:
   # The measurement. It writes nothing to the repository: the file is kept as an artifact for the two jobs after it.
-  # The new store (#1124), timed by hand on both records while it replaces the build: `store` runs this and not the scenarios.
+  # The new store (#1124) on both large records, the ten-year and the lifetime one: an import with no build taken into it,
+  # the entry calls, and what it works out. It runs on a push, every night and on a hand-started run that names no one
+  # scenario, beside the scenarios; `store` runs it alone. The scenarios' old import of the lifetime record ran past the
+  # job's two hours every night (run 48054194875); this one takes about a minute.
   store:
     name: store timing
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.store }}
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.store || inputs.scenario == '' || inputs.scenario == 'all') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       CASCADE_TEST_OFFLINE: "1"
     defaults:
@@ -272,8 +275,8 @@ jobs:
         run: |
           set -euo pipefail
           sizes="synthea-10y"
-          # The lifetime record only when a hand-started run asks for it: while the store epic (#1124) replaces the build, it is
-          # timed when the new store is, not every night.
+          # The lifetime record through the scenarios only when a hand-started run asks for it: the old import ran past the job's
+          # limit every night, and the store timing job times the lifetime record on the new store.
           if [ "$LARGE" = true ]; then sizes="synthea-10y,synthea-lifetime"; fi
           if [ -n "$SIZE" ] && [ "$SIZE" != per-build ]; then sizes="$SIZE"; fi
           args="--size $sizes"
