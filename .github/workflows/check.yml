@@ -1239,6 +1239,18 @@ jobs:
         run: npm run build:package
         env:
           CASCADE_PACK_SIBLINGS: ${{ github.workspace }}
+      # A run started by hand on an epic branch packs the vocabulary's branch of the same name, when it has one, so the
+      # epic's build carries the vocabulary its code is written for; else the head of the default branch, as below.
+      - if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/epic/') }}
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          vocabulary=https://github.com/the-cascade-protocol/cascade-vocabulary
+          if git ls-remote --exit-code --heads "$vocabulary" "$GITHUB_REF_NAME" >/dev/null; then
+            git clone --quiet --depth 1 --branch "$GITHUB_REF_NAME" "$vocabulary" cascade-vocabulary
+            echo "CASCADE_PACK_SIBLINGS=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          fi
       - if: ${{ github.event_name != 'pull_request' }}
         run: npm run build:package
       # The packed browser build opens a pod over IndexedDB in Chromium, retitles it and opens it again, and checks the

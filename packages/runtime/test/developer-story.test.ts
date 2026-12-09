@@ -60,6 +60,8 @@ async function printedBy(
           `--allow-fs-read=${APP}`,
           `--allow-fs-write=${APP}`,
           "--allow-worker",
+          // The store is SQLite, a native addon.
+          "--allow-addons",
         ];
   try {
     const { stdout } = await promisify(execFile)(
