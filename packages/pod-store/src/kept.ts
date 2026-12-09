@@ -119,6 +119,7 @@ export async function keptOn(
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: { readonly path: string; revision(): Promise<string> },
+  parsing?: () => Promise<unknown>,
 ): Promise<Kept> {
   const by = madeBy(sql);
   const found =
@@ -130,7 +131,11 @@ export async function keptOn(
   const made = found === "held" || found === undefined;
   const store = made ? shelf.make(kept?.path) : found;
   const index = new PodIndex(store, pod, address);
-  if (made) await index.take((await pod.list("")).sort());
+  if (made) {
+    // Making the store parses the pod's files, which needs the parser ready: a browser's loads with its engine.
+    await parsing?.();
+    await index.take((await pod.list("")).sort());
+  }
   const { calls, reads, facts } = index;
   return {
     index,

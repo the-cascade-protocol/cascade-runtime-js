@@ -57,6 +57,7 @@ export async function keptStore(
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: { readonly path: string; revision(): Promise<string> },
+  parsing?: () => Promise<unknown>,
 ): Promise<Kept> {
   return keptOn(
     wasmShelf(await sqlite(), SQL, IN_INDEXEDDB),
@@ -64,6 +65,7 @@ export async function keptStore(
     pod,
     address,
     beside,
+    parsing,
   );
 }
 

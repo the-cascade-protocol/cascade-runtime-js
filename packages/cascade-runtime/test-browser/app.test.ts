@@ -177,6 +177,44 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
       }
     });
 
+    it("makes her store again from the pod's files, on a fresh page, when no store was kept", async () => {
+      const fresh = await page.context().newPage();
+      try {
+        await fresh.goto(page.url());
+        const active = await fresh.evaluate(async (person) => {
+          await new Promise((done, failed) => {
+            const deleting = indexedDB.deleteDatabase(
+              `cascade-store:${person}`,
+            );
+            deleting.onsuccess = done;
+            deleting.onerror = failed;
+          });
+          const url = "/dist/browser/app.js";
+          const { browserHost, podApi } = (await import(url)) as AppBuild;
+          const api = podApi(
+            browserHost({
+              samples: {
+                names: [person],
+                at: new URL("/", location.href).href,
+              },
+              store: true,
+            }),
+            { sections: [] },
+          );
+          const { entries } = await api.entries({
+            pod: person,
+            kind: "allergy",
+            status: "active",
+          });
+          await api.close();
+          return entries.map(({ name }) => String(name)).sort();
+        }, PERSON);
+        assert.deepEqual(active, ["Latex", "Penicillin", "Sulfamethoxazole"]);
+      } finally {
+        await fresh.close();
+      }
+    });
+
     it("throws the `Refusal` it exports, the one the package's root build exports, for a pod it has not", async () => {
       const seen = await page.evaluate(async () => {
         const app = "/dist/browser/app.js";
