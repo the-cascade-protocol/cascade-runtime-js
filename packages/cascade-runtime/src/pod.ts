@@ -469,7 +469,7 @@ function compared(a: string | undefined, b: string | undefined): number {
 /** Where the vocabulary keeps its queries. */
 const QUERIES = "queries/";
 
-/** The medicines in a class are asked of the tables the app holds, beside the verdicts: a query beside the questions. */
+/** The medicines in a class are asked of the tables the app holds, beside the verdicts. */
 const CLASSES_QUERY = `${QUERIES}tables/medication-classes-through-precise-ingredients.rq`;
 const RXNORM_CODE = "https://ns.cascadeprotocol.org/cascade#rxNormCode";
 

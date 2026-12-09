@@ -170,7 +170,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "left_out",
-    "The records no view holds, each with the reason it is left out and the judgment or patient profile that reason rests on.",
+    "The records no entry holds, each with the reason it is left out and the judgment or patient profile that reason rests on.",
     {},
     [],
     (store) => STORE_READS.leftOut(store),

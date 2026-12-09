@@ -4,18 +4,18 @@
 import type { DateIs } from "../changes.js";
 import { terms } from "../terms.js";
 
-/** A row of a question as the pod gives it: each variable it binds, as text, or as its values for a declared list column. */
+/** A row as the store gives it: each column, as text, or as its values for a list column. */
 type AnsweredRow = Readonly<Record<string, string | readonly string[]>>;
-/** The text columns of a question's row, which is every column of a question that declares no list column. */
+/** The text columns of a row, which is every column of a row with no list column. */
 export type Row = Readonly<Record<string, string>>;
-/** A row a section shows: a question's row, or one a section builds, with its tags and, for a variant, its reports. */
+/** A row a section shows: a store's row, or one a section builds, with its tags and, for a variant, its reports. */
 type SectionRow = Row & {
   readonly tags?: readonly string[];
   readonly reports?: number;
 };
 /**
  * A row's text columns: a list column is left out, which nothing that reads a row as text reads. A section's own `tags`
- * and `reports`, which a question has no column for, stay.
+ * and `reports`, which a store's row has no column for, stay.
  */
 export const textOf = (row: AnsweredRow | SectionRow): SectionRow =>
   Object.fromEntries(

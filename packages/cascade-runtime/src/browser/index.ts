@@ -510,7 +510,7 @@ function derive(): DeriveKey {
 }
 
 /**
- * Loads the engine and what needs it, once per page, so that they are ready when a pod first computes: a question
+ * Loads the engine and what needs it, once per page, so that they are ready when a pod first computes: a read
  * whose store is not kept, an import, an entry. A pod's kept store is read without them.
  */
 export async function warm(): Promise<void> {

@@ -320,7 +320,7 @@ if (labs.next)
 - `review()`: what waits on the person, one list with a `kind` on each item, the records or revisions it `names` and
   what it is `about`: a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins.
-- `leftOut()`: the records no view holds, each with its `reason` and, when that reason rests on one, the judgment or
+- `leftOut()`: the records no entry holds, each with its `reason` and, when that reason rests on one, the judgment or
   patient profile it is `because` of.
 - `imports({ since, limit, cursor })`: the pod's imports and entry sessions, oldest first, a page at a time: when, by
   which adapter, from which documents, and how many records each began or changed.
