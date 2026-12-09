@@ -29,12 +29,12 @@ const TWO_ALLERGIES_AND_AN_ENTRY = {
 :aR1 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV1 ; prov:wasGeneratedBy :pull ;
   prov:wasDerivedFrom :bundle ; cascade:observedAsOf "2026-03-01T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
 :b a cascade:AllergyOrIntolerance .
-:bR1 a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV1 ; prov:wasGeneratedBy :pull ;
+:bR1 a cascade:Revision ; cascade:revisionOf :b ; cascade:observedAsOf "2026-03-01T09:00:00Z"^^xsd:dateTime ; cascade:version :bV1 ; prov:wasGeneratedBy :pull ;
   prov:wasDerivedFrom :bundle ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
 :aR2 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV2 ; prov:wasGeneratedBy :entered ;
   prov:wasRevisionOf :aR1 ; cascade:observedAsOf "2026-03-02T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .
 :c a cascade:AllergyOrIntolerance .
-:cR1 a cascade:Revision ; cascade:revisionOf :c ; cascade:version :cV1 ; prov:wasGeneratedBy :entered ;
+:cR1 a cascade:Revision ; cascade:revisionOf :c ; cascade:observedAsOf "2026-03-02T09:00:00Z"^^xsd:dateTime ; cascade:version :cV1 ; prov:wasGeneratedBy :entered ;
   prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .`,
 };
 
@@ -56,6 +56,12 @@ test("a record carries the ladder's pick, here the latest observed, with its ver
   const read = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).record(`${X}a`);
   assert.deepEqual(read?.current, { revision: `${X}aR2`, version: `${X}aV2` });
   assert.equal(read?.entry, named(`${X}a`));
+});
+
+test("counts give each kind's records, those with a current version, and its entries", async () => {
+  assert.deepEqual((await reads(TWO_ALLERGIES_AND_AN_ENTRY)).counts(), [
+    { kind: "allergy", records: 3, current: 3, entries: 3 },
+  ]);
 });
 
 test("a record asked for without its history leaves the revisions out", async () => {

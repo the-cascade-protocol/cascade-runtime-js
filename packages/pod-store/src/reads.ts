@@ -125,6 +125,17 @@ export interface Subject {
   readonly profiles: readonly Profile[];
 }
 
+/** How much the pod holds of one kind. */
+export interface KindCount {
+  readonly kind: string;
+  /** Records of the kind. */
+  readonly records: number;
+  /** Of them, those with a current version (C2): a record with nothing left has none. */
+  readonly current: number;
+  /** Entries of the kind; none for a kind that has no entries. */
+  readonly entries: number;
+}
+
 /** One thing that waits on the person, of one kind. */
 export interface ReviewItem {
   readonly kind:
@@ -336,6 +347,26 @@ export class Reads {
       added: Number(row["added"]),
       changed: Number(row["changed"]),
     };
+  }
+
+  /** `GET /counts`: for each kind the pod holds, its records, those with a current version, and its entries. */
+  counts(): KindCount[] {
+    return this.db
+      .prepare(
+        `SELECT record.kind, count(*) AS records, count(current.record) AS current,
+           count(DISTINCT entry_member.entry) AS entries
+         FROM record LEFT JOIN current ON current.record = record.iri
+         LEFT JOIN entry_member ON entry_member.record = record.iri
+         WHERE record.kind IS NOT NULL GROUP BY record.kind`,
+      )
+      .all()
+      .map((row) => ({
+        kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
+        records: Number(row["records"]),
+        current: Number(row["current"]),
+        entries: Number(row["entries"]),
+      }))
+      .sort((a, b) => a.kind.localeCompare(b.kind));
   }
 
   /** `GET /imports`: each import and entry session, oldest first, `limit` at a time. */
