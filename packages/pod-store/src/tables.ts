@@ -290,9 +290,7 @@ export class TableRows {
    * The name each code has in the current version of a names table (`cascade:CodeNames`, M10): its `skos:prefLabel`,
    * with the version that gives it. A code no current names table names is left out; of two that do, the first kept.
    */
-  codeNames(
-    codes: readonly string[],
-  ): {
+  codeNames(codes: readonly string[]): {
     readonly code: string;
     readonly label: string;
     readonly origin: string;

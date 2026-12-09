@@ -284,9 +284,7 @@ export interface TableLookups {
   /** The store's variant interpretations, each with the variant entry it is about. */
   reports(): readonly Row[];
   /** The name each code has in the store's current names tables, with the version that gives it; none without a store. */
-  names?(
-    codes: readonly string[],
-  ): readonly {
+  names?(codes: readonly string[]): readonly {
     readonly code: string;
     readonly label: string;
     readonly origin: string;
