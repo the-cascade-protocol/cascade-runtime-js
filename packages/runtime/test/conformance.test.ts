@@ -5,11 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { before, describe, it } from "node:test";
 import { promisify } from "node:util";
-import {
-  featureStory,
-  runConformance,
-  STORE_GAPS,
-} from "../src/conformance.js";
+import { featureStory, runConformance } from "../src/conformance.js";
 import { featuresOf, readFeature } from "../src/features.js";
 import { MemoryFiles } from "../src/files.js";
 import { KIT_CHECKS, kitsOf } from "../src/kit.js";
@@ -706,16 +702,12 @@ describe("Reporting a conformance run · npm run conformance -- --report <file>"
       for (const [test, found] of outcomes) assert.equal(found.length, 1, test);
     });
 
-    it("reports every example and every kit check as passed, but those the store does not answer yet", () => {
+    it("reports every example and every kit check as passed", () => {
       for (const [iri, name] of tested) {
         const found = outcomes.get(iri);
         assert.deepEqual(
           found?.map(({ outcome, why }) => [outcome, why]),
-          [
-            STORE_GAPS.has(name)
-              ? [`${EARL}untested`, STORE_GAPS.get(name)]
-              : [`${EARL}passed`, undefined],
-          ],
+          [[`${EARL}passed`, undefined]],
           `${name}: ${found?.[0]?.why}`,
         );
       }
