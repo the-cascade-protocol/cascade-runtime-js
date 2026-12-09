@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { keptStore } from "@cascade-runtime/pod-store/node";
+import { openPod, type Pod } from "cascade-runtime";
+import { kitDownload } from "cascade-runtime/fixtures";
+import type { PodReads } from "cascade-runtime/tools";
+import { STORE_TOOLS } from "cascade-runtime/tools/propose";
+
+// A pod opened keeping a store (#1124) answers the store's calls, and the model's tools read them; a pod opened without
+// keeps none. Priya's kit: Kestrel Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each
+// active; with no matcher run, the two stay two entries.
+
+const KIT = "priya-natarajan";
+
+describe("a pod that keeps a store", () => {
+  let pod: Pod;
+  before(async () => {
+    pod = await openPod(undefined, { store: keptStore });
+    for (const download of [
+      join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+      await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
+    ]) {
+      const imported = await pod.import(download, { match: false });
+      assert.equal(imported.refused, undefined, imported.refused);
+    }
+  });
+  after(() => pod.close());
+
+  it("lists the entries its imports wrote, as the store's calls give them", () => {
+    const page = pod.store?.entries?.({ kind: "allergy" }) as {
+      entries: { name: string | null; status: string | null }[];
+    };
+    assert.deepEqual(
+      page.entries.map(({ name, status }) => ({ name, status })),
+      [
+        { name: "Aspirin", status: "active" },
+        { name: "Aspirin", status: "active" },
+      ],
+    );
+  });
+
+  it("answers the model's list_entries and get_entry tools from the store", async () => {
+    const reads = {
+      pods: async () => ({ pods: [{ name: "priya" }] }),
+      store: async () => pod.store,
+    } as unknown as PodReads;
+    const run = (name: string, input: object) =>
+      STORE_TOOLS.find((tool) => tool.name === name)!.run(reads, {
+        pod: "priya",
+        ...input,
+      });
+    const listed = (await run("list_entries", { kind: "allergy" })) as {
+      entries: { id: string }[];
+    };
+    assert.equal(listed.entries.length, 2);
+    const [first] = listed.entries;
+    const entry = (await run("get_entry", { entry: first!.id })) as {
+      id: string;
+      members: unknown[];
+    };
+    assert.equal(entry.id, first!.id);
+    assert.equal(entry.members.length, 1);
+  });
+});
+
+describe("a pod that keeps a store and matches what it imports", () => {
+  // Kestrel Harbor's aspirin is RxNorm 1191 in its FHIR and its C-CDA: the matcher joins them by the same code (M2),
+  // here answered by the store.
+  let pod: Pod;
+  before(async () => {
+    pod = await openPod(undefined, { store: keptStore });
+    for (const download of [
+      join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+      await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
+    ]) {
+      const imported = await pod.import(download);
+      assert.equal(imported.refused, undefined, imported.refused);
+    }
+  });
+  after(() => pod.close());
+
+  it("lists a medication Priya enters by hand as an entry of its own", async () => {
+    // Her loratadine (E7, P15), entered as the kit holds it, with her for the kit's Priya.
+    const typed = (
+      await readFile(
+        join(await kitDownload(KIT, "x-e2"), "../../entries/a1.ttl"),
+        "utf8",
+      )
+    ).replaceAll(
+      "<urn:uuid:1df86788-b7f6-4417-87bc-5e36cd211759>",
+      `<${pod.subject}>`,
+    );
+    const entered = await pod.enter(typed);
+    assert.equal(entered.refused, undefined, entered.refused);
+    const page = pod.store?.entries?.({
+      kind: "medication",
+      q: "loratadine",
+    }) as {
+      entries: { id: string; name: string | null; sources: number }[];
+    };
+    assert.deepEqual(
+      page.entries.map(({ name, sources }) => ({ name, sources })),
+      [{ name: "loratadine 10 MG Oral Tablet", sources: 1 }],
+    );
+  });
+
+  it("lists Kestrel Harbor's two aspirin allergies as one entry of two sources", () => {
+    const page = pod.store?.entries?.({ kind: "allergy", q: "aspirin" }) as {
+      entries: { name: string | null; sources: number }[];
+    };
+    assert.deepEqual(
+      page.entries.map(({ name, sources }) => ({ name, sources })),
+      [{ name: "Aspirin", sources: 2 }],
+    );
+  });
+});
+
+describe("a pod opened without a store", () => {
+  it("keeps none", async () => {
+    const pod = await openPod();
+    try {
+      assert.equal(pod.store, undefined);
+    } finally {
+      await pod.close();
+    }
+  });
+});

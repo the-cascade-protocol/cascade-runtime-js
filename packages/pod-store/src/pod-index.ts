@@ -9,6 +9,7 @@ import { CurrentRevisions } from "./current.js";
 import { Entries } from "./entries.js";
 import { EntryRows } from "./entry-rows.js";
 import { StoreHeld } from "./held.js";
+import { Reads } from "./reads.js";
 import type { PodStore } from "./index.js";
 
 /** How long each part of taking files in took, in milliseconds. */
@@ -26,6 +27,8 @@ export interface Took {
  */
 export class PodIndex {
   readonly calls: EntryCalls;
+  /** The store's other read calls: a record, counts, review, imports, the subject. */
+  readonly reads: Reads;
   /** What the store holds of the records an import names, for the pod's `held` option. */
   readonly held: StoreHeld;
   readonly #current: CurrentRevisions;
@@ -41,7 +44,8 @@ export class PodIndex {
     readonly address: string,
   ) {
     this.calls = new EntryCalls(store.db);
-    this.held = new StoreHeld(store.db);
+    this.reads = new Reads(store.db);
+    this.held = new StoreHeld(store);
     this.#current = new CurrentRevisions(store.db);
     this.#entries = new Entries(store.db);
     this.#rows = new EntryRows(store.db);
@@ -54,10 +58,18 @@ export class PodIndex {
   async take(files: readonly (string | WrittenFile)[]): Promise<Took> {
     let started = performance.now();
     const parsed: [string, readonly Triple[]][] = [];
+    const held = this.store.db.prepare("SELECT id FROM file WHERE path = ?");
+    /** The files the store holds already: those the matcher loaded as it filed them. */
+    const loaded: number[] = [];
     for (const file of files) {
       const { path, triples } =
         typeof file === "string" ? { path: file } : file;
       if (!path.endsWith(".ttl")) continue;
+      const id = held.get(path)?.["id"];
+      if (id !== undefined) {
+        loaded.push(Number(id));
+        continue;
+      }
       if (triples !== undefined) {
         parsed.push([path, triples]);
         continue;
@@ -80,7 +92,7 @@ export class PodIndex {
         ],
       );
       for (const [path, triples] of parsed) this.store.load(path, triples);
-      records = touched(this.store, first);
+      records = touched(this.store, Math.min(first, ...loaded));
     });
     const load = performance.now() - started;
     started = performance.now();
@@ -97,6 +109,11 @@ export class PodIndex {
         .map((row) => String(row["record"])),
     ]);
     this.#rows.workOut(new Set([...before, ...after]));
+    // An entry the matcher joined into another as it filed has no member left, and so no row.
+    if (loaded.length > 0)
+      db.exec(
+        "DELETE FROM entry WHERE NOT EXISTS (SELECT 1 FROM entry_member WHERE entry_member.entry = entry.iri)",
+      );
     return {
       files: parsed.length,
       records: records.length,

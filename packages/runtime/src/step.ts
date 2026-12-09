@@ -4,6 +4,8 @@ import type { IdsAndTime } from "./ids.js";
 import type { Layout } from "./layout.js";
 import type { StepWrites } from "./pod.js";
 import { Refusal } from "./refusal.js";
+import type { MatcherRule } from "./matcher.js";
+import type { Triple } from "./rdf.js";
 import type { Dataset, Rows, StoreFactory, Union } from "./store.js";
 
 export { Refusal };
@@ -63,6 +65,18 @@ export interface StepContext {
   readonly held?: HeldState;
 }
 
+/** A file a step wrote, with its statements where the runtime wrote it from triples. */
+export interface WrittenFile {
+  readonly path: string;
+  readonly triples?: readonly Triple[];
+}
+
+/** A store kept beside a pod: what it holds, read for a step, and told of every file a step writes. */
+export interface KeptStore {
+  readonly held: HeldState;
+  written(files: readonly WrittenFile[]): Promise<void>;
+}
+
 /** A revision the pod holds, as an import reads it to tell what an arrival adds. */
 export interface HeldRevision {
   readonly revision: string;
@@ -87,6 +101,27 @@ export interface HeldState {
   };
   /** Each record's current version, as the vocabulary's derivations pick it; none for one that has none. */
   currentOf(records: readonly string[]): ReadonlyMap<string, string>;
+  /**
+   * A matcher run over the store for the records the act made (M1), under the rule list given, its files for the step
+   * to write; and whether the pod holds a run informed by the act already. None where the store matches nothing.
+   */
+  match?(
+    activity: string,
+    ruleList: () => Promise<StoreRuleList | undefined>,
+    layout: Layout,
+  ): Promise<{
+    readonly files: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[];
+    readonly informed: boolean;
+  }>;
+}
+
+/** A version of the matcher's rule list and the rules it holds. */
+export interface StoreRuleList {
+  readonly version: string;
+  readonly rules: readonly MatcherRule[];
 }
 
 /**
