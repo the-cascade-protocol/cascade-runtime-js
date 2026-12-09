@@ -92,6 +92,8 @@ export class PodIndex {
     started = performance.now();
     const { db } = this.store;
     let records: string[] = [];
+    let load = 0;
+    // One transaction: the files and everything worked out from them land together, or none of it does.
     db.transaction(() => {
       const first = Number(
         db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM file").get()?.[
@@ -100,29 +102,29 @@ export class PodIndex {
       );
       for (const [path, triples] of parsed) this.store.load(path, triples);
       records = touched(this.store, Math.min(first, ...loaded));
+      load = performance.now() - started;
+      started = performance.now();
+      const before = this.#rows.entriesOf(records);
+      this.#current.workOut(records);
+      this.#entries.workOut(records);
+      // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).
+      this.#medications.workOut(records);
+      const after = this.#rows.entriesOf([
+        ...records,
+        ...db
+          .prepare(
+            `SELECT record FROM entry_member WHERE entry IN (SELECT value FROM json_each(?))`,
+          )
+          .all(JSON.stringify([...before]))
+          .map((row) => String(row["record"])),
+      ]);
+      this.#rows.workOut(new Set([...before, ...after]));
+      // An entry the matcher joined into another as it filed has no member left, and so no row.
+      if (loaded.length > 0)
+        db.exec(
+          "DELETE FROM entry WHERE NOT EXISTS (SELECT 1 FROM entry_member WHERE entry_member.entry = entry.iri)",
+        );
     });
-    const load = performance.now() - started;
-    started = performance.now();
-    const before = this.#rows.entriesOf(records);
-    this.#current.workOut(records);
-    this.#entries.workOut(records);
-    // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).
-    this.#medications.workOut(records);
-    const after = this.#rows.entriesOf([
-      ...records,
-      ...db
-        .prepare(
-          `SELECT record FROM entry_member WHERE entry IN (SELECT value FROM json_each(?))`,
-        )
-        .all(JSON.stringify([...before]))
-        .map((row) => String(row["record"])),
-    ]);
-    this.#rows.workOut(new Set([...before, ...after]));
-    // An entry the matcher joined into another as it filed has no member left, and so no row.
-    if (loaded.length > 0)
-      db.exec(
-        "DELETE FROM entry WHERE NOT EXISTS (SELECT 1 FROM entry_member WHERE entry_member.entry = entry.iri)",
-      );
     return {
       files: parsed.length,
       records: records.length,
@@ -132,12 +134,14 @@ export class PodIndex {
     };
   }
 
-  /** Works out everything again, from every row the store holds. */
+  /** Works out everything again, from every row the store holds, in one transaction. */
   workOutAll(): void {
-    this.#current.workOutAll();
-    this.#entries.workOutAll();
-    this.#medications.workOutAll();
-    this.#rows.workOutAll();
+    this.store.db.transaction(() => {
+      this.#current.workOutAll();
+      this.#entries.workOutAll();
+      this.#medications.workOutAll();
+      this.#rows.workOutAll();
+    });
   }
 }
 

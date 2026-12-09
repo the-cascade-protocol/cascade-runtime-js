@@ -14,7 +14,17 @@ export * from "./entry-rows.js";
 export * from "./pod-index.js";
 export type { Kept, StoreCalls } from "./kept.js";
 
-const SQL: StoreSql = { layout, derived };
+/** The runtime's commit, which the browser build defines; a build that defines none makes its store at every open. */
+declare const CASCADE_RUNTIME_COMMIT: string | undefined;
+
+const SQL: StoreSql = {
+  layout,
+  derived,
+  build:
+    typeof CASCADE_RUNTIME_COMMIT === "string"
+      ? CASCADE_RUNTIME_COMMIT
+      : `unbuilt-${Date.now()}`,
+};
 
 /** What names the IndexedDB database a pod's store is kept in, before the place `openPod` gives: the pod's name. */
 export const STORE_DATABASE = "cascade-store:";
