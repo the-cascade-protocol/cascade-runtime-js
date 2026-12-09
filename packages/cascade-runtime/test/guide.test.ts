@@ -14,9 +14,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { after, before, describe, it } from "node:test";
 import {
-  lenses,
   OxigraphStore,
-  questions,
   recordFromServerName,
   Shapes,
   type Triple,
@@ -28,6 +26,7 @@ import {
 } from "@cascade-runtime/runtime/node";
 import { loadHospital } from "@the-cascade-protocol/sandbox/node";
 import { type ExportSource, openPod, type Pod } from "cascade-runtime";
+import { STORE_TOOLS } from "cascade-runtime/tools";
 import { shipped } from "../pack/notes.js";
 import { settled } from "./settled.js";
 
@@ -128,9 +127,7 @@ function sorted(names: Iterable<string>): string[] {
  * @rule conformance/alex-rivera/alex-rivera.feature P24
  * @rule conformance/alex-rivera/alex-rivera.feature P25
  */
-// The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
-// or deleted when its area is rebuilt.
-describe("guide.test.ts", { skip: "legacy: replaced by #1124" }, () => {
+describe("guide.test.ts", () => {
   describe("Building an app from the guide · guide/AGENTS.md", () => {
     let vocabulary: LocalVocabulary;
     let guide: { sections: Map<string, string[]>; blocks: Block[] };
@@ -357,15 +354,11 @@ async function showPerson(shown) {
     });
 
     describe("given the guide's lists", () => {
-      it("lists under Questions, Lenses and What a pod holds exactly the vocabulary's named questions, lenses and views", async () => {
+      it("lists under The model's tools exactly the store's tools, and under What a pod holds exactly the vocabulary's views", () => {
         const { sections } = guide;
         assert.deepEqual(
-          sorted(itemsUnder(sections, "Questions")),
-          sorted((await questions(vocabulary.files)).keys()),
-        );
-        assert.deepEqual(
-          sorted(itemsUnder(sections, "Lenses")),
-          sorted(await lenses(vocabulary.files)),
+          sorted(itemsUnder(sections, "The model's tools")),
+          sorted(STORE_TOOLS.map(({ name }) => name)),
         );
         assert.deepEqual(
           sorted(itemsUnder(sections, "What a pod holds")),
