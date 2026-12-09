@@ -56,6 +56,37 @@ export interface StepContext {
   keptDataset(): Promise<Dataset | undefined>;
   /** The query's rows over the pod's RDF files as they stand before the step, but those the build writes, with nothing derived. */
   selectStated(query: string): Promise<Rows>;
+  /**
+   * What the pod holds of the records named, read in one batch from a store kept beside the pod; when the pod keeps
+   * none, an import reads its records' files instead.
+   */
+  readonly held?: HeldState;
+}
+
+/** A revision the pod holds, as an import reads it to tell what an arrival adds. */
+export interface HeldRevision {
+  readonly revision: string;
+  readonly record: string;
+  readonly version: string;
+  /** The revisions it follows (`prov:wasRevisionOf`). */
+  readonly previous: readonly string[];
+  readonly sourceVersion?: string;
+  /** Its source change time (`pav:lastUpdateOn`). */
+  readonly changed?: string;
+  readonly observed?: string;
+  readonly documents: readonly string[];
+}
+
+/** What the pod holds of some records, read in one batch each. */
+export interface HeldState {
+  /** The records' revisions, the pod's files holding each record and its revisions, and the types its files give it. */
+  revisionsOf(records: readonly string[]): {
+    readonly revisions: readonly HeldRevision[];
+    readonly files: ReadonlyMap<string, readonly string[]>;
+    readonly kinds: ReadonlyMap<string, readonly string[]>;
+  };
+  /** Each record's current version, as the vocabulary's derivations pick it; none for one that has none. */
+  currentOf(records: readonly string[]): ReadonlyMap<string, string>;
 }
 
 /**
