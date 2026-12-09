@@ -1,7 +1,6 @@
 // The tools a page runs itself, with no runtime of its own: six move the app to one of its pages, by the addresses its
 // door gives, and three write once the person has said yes. `TOOLS` in `tools.ts` lists them last.
 import { TIER_OF_KIND, type ToolKind, type ToolTier } from "../pod-tools.js";
-import { entryId, SOURCES } from "./said.js";
 
 /** The view a model can open: the trend of one test, a medication marked. A host registers it with what runs it. */
 const TREND_VIEW = {
@@ -35,7 +34,7 @@ interface PageToolsApi {
     medication?: string;
     named?: boolean;
   }): Promise<unknown>;
-  ask(input: { pod: string; question: string }): Promise<unknown>;
+  entry(input: { pod: string; entry: string }): Promise<unknown>;
   table(input: { id: string }): Promise<unknown>;
   makePod(input: { person: string }): Promise<unknown>;
   checkTables(input: object): Promise<unknown>;
@@ -163,7 +162,7 @@ const PAGE_TOOLS_OF_KIND: readonly Omit<PageTool, "tier">[] = [
         entry: {
           type: "string",
           description:
-            "The entry's IRI or ID, as the entry column of the rows of ask gives it.",
+            "The entry's IRI, as list_entries gives it as an entry's id.",
         },
       },
       required: ["entry"],
@@ -173,12 +172,10 @@ const PAGE_TOOLS_OF_KIND: readonly Omit<PageTool, "tier">[] = [
     ofPod: true,
     opens: true,
     async run(api, { pod = "", entry = "" }, door) {
-      const { rows } = (await api.ask({ pod, question: SOURCES })) as {
-        rows: { entry: string }[];
-      };
-      if (!rows.some((row) => entryId(row.entry) === entryId(entry)))
+      const held = await api.entry({ pod, entry }).catch(() => undefined);
+      if (held === undefined || held === null)
         throw refusal(
-          `the pod ${pod} holds no entry ${entry}; ask's rows give each entry's ID in their entry column`,
+          `the pod ${pod} holds no entry ${entry}; list_entries gives each entry's IRI as its id`,
         );
       return going(door.address.entry(pod, entry), door);
     },

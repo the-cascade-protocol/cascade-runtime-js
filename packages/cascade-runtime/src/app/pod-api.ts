@@ -344,35 +344,17 @@ interface Underway {
 
 /** Each profile no one has said whether it is the subject's, with each hospital whose records name it. */
 async function waitingForAnswer(pod: Pod): Promise<Waiting[]> {
-  // A pod that keeps a store answers from its review (M2a); one that keeps none, as a browser's for now, from the question.
-  if (pod.store !== undefined)
-    return (
-      (await pod.store.review()) as readonly {
-        kind: string;
-        about: string;
-        records?: number;
-      }[]
-    ).flatMap((item) =>
-      item.kind === "profile-unanswered"
-        ? [{ profile: item.about, records: item.records ?? 0 }]
-        : [],
-    );
-  return (await pod.ask("profile/What needs review")).flatMap((row) =>
-    row.saidAbout === undefined &&
-    row.saidNotAbout === undefined &&
-    typeof row.profile === "string"
-      ? [
-          {
-            profile: row.profile,
-            ...(typeof row.profileLabel === "string" && {
-              label: row.profileLabel,
-            }),
-            ...(typeof row.hospital === "string" && {
-              hospital: row.hospital,
-            }),
-            records: Number(row.records),
-          },
-        ]
+  // Every pod keeps a store (#1124): its review lists the profiles no one has answered for (M2a).
+  if (pod.store === undefined) return [];
+  return (
+    (await pod.store.review()) as readonly {
+      kind: string;
+      about: string;
+      records?: number;
+    }[]
+  ).flatMap((item) =>
+    item.kind === "profile-unanswered"
+      ? [{ profile: item.about, records: item.records ?? 0 }]
       : [],
   );
 }

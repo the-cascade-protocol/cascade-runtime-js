@@ -22,7 +22,7 @@ const RUNS: Record<string, [Record<string, unknown>, string[]]> = {
   subject: [{ pod: "p" }, ["subject"]],
   open_pod: [{ pod: "p" }, ["pod"]],
   open_trend: [{ pod: "p", test: "t", medication: "m" }, ["trend"]],
-  open_entry: [{ pod: "p", entry: "e" }, ["ask"]],
+  open_entry: [{ pod: "p", entry: "e" }, ["entry"]],
   open_classes: [{ pod: "p" }, ["pod"]],
   open_panel: [{ pod: "p", panel: "24326-1" }, ["pod"]],
   open_table: [{ table: "t" }, ["table"]],
@@ -39,7 +39,7 @@ const OTHER_KINDS: Record<string, string> = {
 const ANSWERS: Record<string, unknown> = {
   pods: { pods: [{ name: "p" }] },
   tool: { value: [], found: [] },
-  ask: { rows: [{ entry: "e" }] },
+
   entries: { items: [] },
   entry: {},
   record: {},
