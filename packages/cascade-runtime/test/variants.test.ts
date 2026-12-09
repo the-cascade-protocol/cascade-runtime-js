@@ -679,7 +679,7 @@ describe("Reading what ClinVar says of a variant · tables.variantClassification
   });
 
   describe("given the pod's published answers", () => {
-    it("returns each report's `verdict` without the query engine", async () => {
+    it("returns each report's `verdict` without the query engine, though the parts it was published with keep no store", async () => {
       const { folder, app, verdicts } = await martinPod();
       const files = archivedFiles(new FolderFiles(folder), parts.layout);
       const published = new Map<string, Uint8Array>();
@@ -689,7 +689,7 @@ describe("Reading what ClinVar says of a variant · tables.variantClassification
       }
       const answers = new MemoryFiles("urn:test:answers/");
       for (const [path, bytes] of await answersToPublish(
-        withTables(app),
+        { ...withTables(app), keepStore: undefined },
         published,
         { name: "martin", runtime: "published" },
       ))
