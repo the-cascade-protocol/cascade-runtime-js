@@ -186,3 +186,18 @@ WHERE (version.patient IS NULL
         JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
         WHERE denied.member = version.patient AND not_about.about IS about.about));
 CREATE INDEX IF NOT EXISTS version_patient ON version (patient);
+-- A record whose current version names no patient, or a patient not known to be the subject (left_out's last reason,
+-- the vocabulary's queries/derivations/subjects.rq): the matcher takes none of them, nor compares one (M2, M2a).
+CREATE VIEW IF NOT EXISTS not_the_subjects AS
+SELECT current.record FROM current
+JOIN version ON version.iri = current.version
+WHERE (version.patient IS NULL
+       OR NOT EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient AND is_a.class = 'cascade:Subject'))
+  AND NOT EXISTS (
+    SELECT 1 FROM judgment_member member
+    JOIN counting_judgment about ON about.iri = member.judgment AND about.verdict = 'cascade:About'
+    WHERE member.member = version.patient
+      AND NOT EXISTS (
+        SELECT 1 FROM judgment_member denied
+        JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
+        WHERE denied.member = version.patient AND not_about.about IS about.about));
