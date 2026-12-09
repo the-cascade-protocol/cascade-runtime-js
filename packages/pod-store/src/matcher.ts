@@ -1,5 +1,6 @@
 import {
   byCodePoint,
+  findingName,
   type Layout,
   type MatcherRule,
   matcherJudgmentAssertionName,
@@ -18,6 +19,9 @@ const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 const MATCHER = `${CASCADE}CascadeMatcher`;
+const OA = "http://www.w3.org/ns/oa#";
+/** The name a finding's triples are hashed under before it has its own (cascade:FindingNamingRule). */
+const THIS_FINDING = "urn:cascade:this-finding";
 
 /** One value a version states, as the store keeps it. */
 interface Said {
@@ -41,6 +45,13 @@ interface Criterion {
   readonly properties: readonly string[];
   /** Only codes that start with this, for the properties listed here. */
   readonly codeStarts?: Readonly<Record<string, string>>;
+  /**
+   * What the key is: an IRI (the default), any term compared with its datatype, or a literal typed by anything but
+   * xsd:string, as an identifier typed by its system is.
+   */
+  readonly key?: "iri" | "term" | "typed";
+  /** The other record may carry the key under any of the properties, not only the one this record does. */
+  readonly acrossProperties?: boolean;
   readonly alike?: (
     pair: Pair,
     said: (version: string) => Map<string, Said[]>,
@@ -54,6 +65,19 @@ interface Derived {
   readonly exposure: (
     record: string,
   ) => { from: string; to: string } | undefined;
+  /** The organizations the documents a record's revisions come from name, with those currently the same as them. */
+  readonly organizations: (record: string) => ReadonlySet<string>;
+}
+
+/** A result's time as R18 compares it: a moment, a local time as written, a day alone, or none. */
+function moment(said: Map<string, Said[]>): string | undefined {
+  const time = one(said, "cascade:resultClinicallyRelevantTime");
+  if (time === undefined) return undefined;
+  if (time.datatype !== "xsd:dateTime") return `day ${time.object}`;
+  const zoned = /(Z|[+-]\d\d:\d\d)$/.test(time.object);
+  if (!zoned) return `local ${time.object}`;
+  const at = Date.parse(time.object);
+  return Number.isNaN(at) ? `written ${time.object}` : String(at);
 }
 
 /** Two medications whose exposure periods share a day (M15). */
@@ -212,6 +236,60 @@ function sameValue(a: Value | undefined, b: Value | undefined): boolean {
   );
 }
 
+/** The stem of a code's IRI, its code system. */
+const stem = (code: string): string =>
+  code.slice(0, Math.max(code.lastIndexOf("/"), code.lastIndexOf("#")) + 1);
+
+/** Two values of one kind other than text and coded, a number in one place of both, in units that differ (R17). */
+function unitsDiffer(a: Value | undefined, b: Value | undefined): boolean {
+  if (a === undefined || b === undefined || a.kind !== b.kind) return false;
+  if (a.kind === "cascade:CodedResultValue") return false;
+  return (["first", "second"] as const).some((at) => {
+    const [mine, theirs] = [a[at], b[at]];
+    return (
+      mine !== undefined && theirs !== undefined && mine.unit !== theirs.unit
+    );
+  });
+}
+
+/**
+ * Two values that differ (R16): of two kinds, text included; of one kind other than text in one unit, a number, a
+ * comparator, a part or a bound apart; or coded, sharing no code, two of their codes of one code system.
+ */
+function valuesDiffer(
+  said: (subject: string) => Map<string, Said[]>,
+  version: string,
+  otherVersion: string,
+): boolean {
+  const kinds = [version, otherVersion].map(
+    (each) => one(said(each), "cascade:resultValueKind")?.object,
+  );
+  if (kinds[0] === undefined || kinds[1] === undefined) return false;
+  if (kinds[0] !== kinds[1]) return true;
+  if (kinds[0] === "cascade:TextResultValue") return false;
+  const [a, b] = [valueOf(said, version), valueOf(said, otherVersion)];
+  if (a === undefined || b === undefined) return false;
+  if (a.kind === "cascade:CodedResultValue")
+    return (
+      !a.codes.some((code) => b.codes.includes(code)) &&
+      a.codes.some((code) =>
+        b.codes.some((other) => stem(other) === stem(code)),
+      )
+    );
+  if (unitsDiffer(a, b)) return false;
+  return !(samePlace(a.first, b.first) && samePlace(a.second, b.second));
+}
+
+/** Two results of one code at one instant, as R6, R16 and R17 compare them. */
+function oneInstant(
+  said: (subject: string) => Map<string, Said[]>,
+  version: string,
+  otherVersion: string,
+): boolean {
+  const [a, b] = [resultTime(said(version)), resultTime(said(otherVersion))];
+  return a?.instant !== undefined && a.instant === b?.instant;
+}
+
 /** A result's time: as an instant (a time to the second, compared as a moment when zoned), or as a day alone. */
 function resultTime(
   said: Map<string, Said[]>,
@@ -237,8 +315,82 @@ function resultTime(
   };
 }
 
+/** A narrative text as trimmed lines: runs of spaces, tabs and returns one space, each line trimmed, blank lines dropped. */
+export function trimmedLines(text: string): string {
+  return text
+    .replaceAll(/[ \t\r]+/g, " ")
+    .replaceAll(/ ?\n[ \n]*/g, "\n")
+    .replaceAll(/^[ \n]+|[ \n]+$/g, "");
+}
+
+/** A note's type as the note rules read it: its LOINC code, or a code of another system when it has no LOINC code. */
+function noteTypes(said: Map<string, Said[]>): string[] {
+  const loinc = (said.get("cascade:noteOrDocumentTypeCode") ?? []).map(
+    ({ object }) => object,
+  );
+  const others = (said.get("cascade:noteOrDocumentTypeCodeInOtherSystem") ?? [])
+    .filter(({ datatype }) => datatype === "" || loinc.length === 0)
+    .map(({ object }) => object);
+  return [...loinc, ...others];
+}
+
+/** A note's text, its lines joined by a space, when it is long enough to compare (200 characters). */
+function noteText(said: Map<string, Said[]>): string | undefined {
+  const written = said.get("cascade:narrativeText")?.[0]?.object;
+  if (written === undefined) return undefined;
+  const text = trimmedLines(written).replaceAll("\n", " ");
+  return text.length >= 200 ? text : undefined;
+}
+
 /** The comparisons answered here, by the query a rule's row names. A rule whose query is not here is not run. */
 export const CRITERIA: Readonly<Record<string, Criterion>> = {
+  "matcher/same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq":
+    {
+      properties: ["dct:identifier"],
+      key: "typed",
+      alike: ({ record, other, version, otherVersion }, said, derived) => {
+        const [mine, theirs] = [said(version), said(otherVersion)];
+        const codes = (mine.get("cascade:testCode") ?? []).map(
+          ({ object }) => object,
+        );
+        if (
+          !(theirs.get("cascade:testCode") ?? []).some(({ object }) =>
+            codes.includes(object),
+          )
+        )
+          return false;
+        const [a, b] = [moment(mine), moment(theirs)];
+        if (a !== undefined && b !== undefined && a !== b) return false;
+        const ours = derived.organizations(record);
+        return [...derived.organizations(other)].some((organization) =>
+          ours.has(organization),
+        );
+      },
+    },
+  "matcher/same-variation-key-joined-first.rq": {
+    properties: ["cascade:clinvarVariationId"],
+    key: "term",
+  },
+  "matcher/same-note-or-document-master-identifier.rq": {
+    properties: ["cascade:noteOrDocumentMasterIdentifier"],
+    key: "typed",
+  },
+  "matcher/same-note-type-and-text.rq": {
+    properties: [
+      "cascade:noteOrDocumentTypeCode",
+      "cascade:noteOrDocumentTypeCodeInOtherSystem",
+    ],
+    key: "term",
+    acrossProperties: true,
+    alike: ({ version, otherVersion }, said) => {
+      const [mine, theirs] = [said(version), said(otherVersion)];
+      const shared = noteTypes(mine).some((type) =>
+        noteTypes(theirs).includes(type),
+      );
+      const text = noteText(mine);
+      return shared && text !== undefined && text === noteText(theirs);
+    },
+  },
   "matcher/same-ndc-code-and-overlapping-exposure-periods.rq": {
     properties: ["cascade:ndcCode"],
     alike: (pair, _said, derived) => exposuresOverlap(pair, derived),
@@ -281,6 +433,20 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
           sameValue(valueOf(said, version), valueOf(said, otherVersion))
         );
       },
+    },
+  "matcher/same-code-instant-to-the-second-different-values-others-by-code-and-instant.rq":
+    {
+      properties: ["cascade:testCode"],
+      alike: ({ version, otherVersion }, said) =>
+        oneInstant(said, version, otherVersion) &&
+        valuesDiffer(said, version, otherVersion),
+    },
+  "matcher/same-code-instant-to-the-second-different-units-others-by-code-and-instant.rq":
+    {
+      properties: ["cascade:testCode"],
+      alike: ({ version, otherVersion }, said) =>
+        oneInstant(said, version, otherVersion) &&
+        unitsDiffer(valueOf(said, version), valueOf(said, otherVersion)),
     },
   "matcher/same-code-day-or-padded-time-value-and-unit-others-by-code-and-day.rq":
     {
@@ -333,6 +499,7 @@ export class PodMatcher {
   readonly #entryOf;
   readonly #held;
   readonly #exposure;
+  readonly #organizations;
 
   constructor(
     readonly store: PodStore,
@@ -361,6 +528,23 @@ export class PodMatcher {
       "SELECT entry FROM entry_member WHERE record = ?",
     );
     this.#held = db.prepare("SELECT 1 FROM file WHERE path = ?");
+    const organization = (name: string) =>
+      `(EXISTS (SELECT 1 FROM record WHERE iri = ${name} AND kind = 'cascade:Organization')
+        OR EXISTS (SELECT 1 FROM is_a WHERE subject = ${name} AND class = 'cascade:Organization'))`;
+    this.#organizations = db.prepare(
+      `WITH RECURSIVE named (organization) AS (
+         SELECT DISTINCT attributed.agent FROM revision
+         JOIN revision_document read ON read.revision = revision.iri
+         JOIN document_attributed_to attributed ON attributed.document = read.document
+         WHERE revision.record = ? AND ${organization("attributed.agent")}
+         UNION
+         SELECT other.member FROM named
+         JOIN judgment_member member ON member.member = named.organization
+         JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+         JOIN judgment_member other ON other.judgment = judgment.iri
+         WHERE ${organization("other.member")})
+       SELECT organization FROM named`,
+    );
     this.#exposure = db.prepare(
       "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
     );
@@ -390,8 +574,11 @@ export class PodMatcher {
     for (const { record } of taken)
       for (const rule of this.ruleList.rules) {
         const others = matched.get(record)?.get(rule.term);
-        if (others !== undefined)
-          written.push(...(await this.#file(record, rule, others)));
+        if (others === undefined) continue;
+        if (rule.finding === true)
+          for (const other of others)
+            written.push(...(await this.#finding(record, other, rule)));
+        else written.push(...(await this.#file(record, rule, others)));
       }
     return written;
   }
@@ -439,7 +626,20 @@ export class PodMatcher {
       }
       return kept;
     };
+    const organizations = new Map<string, ReadonlySet<string>>();
     const derived: Derived = {
+      organizations: (record) => {
+        let found = organizations.get(record);
+        if (found === undefined) {
+          found = new Set(
+            this.#organizations
+              .all(record)
+              .map((row) => String(row["organization"])),
+          );
+          organizations.set(record, found);
+        }
+        return found;
+      },
       exposure: (record) => {
         const row = this.#exposure.get(record);
         if (row === undefined) return undefined;
@@ -477,21 +677,70 @@ export class PodMatcher {
     const startClause = starts
       .map(() => "AND (code.predicate <> ? OR substr(code.object, 1, ?) = ?)")
       .join(" ");
+    const keyClause = {
+      iri: "AND code.datatype = ''",
+      term: "",
+      typed: "AND code.datatype NOT IN ('', 'xsd:string')",
+    }[criterion.key ?? "iri"];
+    const sameProperty =
+      criterion.acrossProperties === true
+        ? `same.predicate IN (${properties})`
+        : "same.predicate = code.predicate";
     const sql = `SELECT DISTINCT taken.record, theirs.record AS other, mine.version, theirs.version AS otherVersion
       FROM temp.matcher_taken taken
       JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
       JOIN current mine ON mine.record = taken.record
-      JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) AND code.datatype = '' ${startClause}
-      JOIN other same ON same.predicate = code.predicate AND same.object = code.object AND same.datatype = ''
+      JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) ${keyClause} ${startClause}
+      JOIN other same ON ${sameProperty} AND same.object = code.object AND same.datatype = code.datatype
                      AND same.subject <> mine.version
       JOIN current theirs ON theirs.version = same.subject AND theirs.record <> taken.record
       JOIN record them ON them.iri = theirs.record AND them.kind = record.kind`;
     const parameters = [
       ...classes,
       ...criterion.properties,
+      ...(criterion.acrossProperties === true ? criterion.properties : []),
       ...starts.flatMap(([property, start]) => [property, start.length, start]),
     ];
     return this.store.db.prepare(sql).all(...parameters) as unknown as Pair[];
+  }
+
+  /**
+   * A finding for review of a rule that files findings (R16, R17): its kind, the two records and their current
+   * versions, named by its triples, unless the pod holds it (M21).
+   */
+  async #finding(
+    record: string,
+    other: string,
+    rule: MatcherRule,
+  ): Promise<Written[]> {
+    const current = this.store.db.prepare(
+      "SELECT version FROM current WHERE record = ?",
+    );
+    const iri = (value: string) => ({ termType: "NamedNode", value }) as const;
+    const content = (subject: string): Triple[] => [
+      [iri(subject), iri(`${RDF}type`), iri(`${CASCADE}FindingForReview`)],
+      [iri(subject), iri(`${OA}hasBody`), iri(rule.justification)],
+      [iri(subject), iri(`${OA}motivatedBy`), iri(`${OA}classifying`)],
+      ...[record, other].flatMap((member): Triple[] => [
+        [iri(subject), iri(`${OA}hasTarget`), iri(long(member))],
+        [
+          iri(subject),
+          iri(`${PROV}wasDerivedFrom`),
+          iri(long(String(current.get(member)?.["version"]))),
+        ],
+      ]),
+    ];
+    const name = await findingName(content(THIS_FINDING));
+    const path = this.layout.place(`${CASCADE}FindingForReview`).path(name);
+    if (this.#held.get(path) !== undefined) return [];
+    return [
+      this.#write(
+        name,
+        path,
+        content(name),
+        [long(record), long(other)].sort(byCodePoint),
+      ),
+    ];
   }
 
   /** One matcher judgment of a rule for a record and what it matched, and its assertion, each unless the pod holds it. */

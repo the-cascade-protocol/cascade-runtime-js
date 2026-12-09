@@ -26,7 +26,11 @@ async function rules(): Promise<MatcherRule[]> {
     .filter((row) => row.has(`${CASCADE}queryPath`))
     .map((row) => ({
       term: row.get(`${CASCADE}matcherRule`)?.[0] ?? "",
-      justification: row.get(`${CASCADE}justifiedAs`)?.[0] ?? "",
+      justification:
+        row.get(`${CASCADE}justifiedAs`)?.[0] ??
+        row.get(`${CASCADE}findingKind`)?.[0] ??
+        "",
+      finding: row.has(`${CASCADE}findingKind`),
       appliesTo: new Set(row.get(`${CASCADE}appliesToClass`)),
       query: `queries/${row.get(`${CASCADE}queryPath`)?.[0] ?? ""}`,
       hash: row.get(`${CASCADE}queryHash`)?.[0] ?? "",
@@ -135,6 +139,62 @@ test("an end given to the month is read as its first day (M15, M23)", () =>
     "matcher-same-drug-and-overlapping-exposure-periods",
     NDC,
     "partial-end-month.tsv",
+  ));
+
+test("variants match on a shared ClinVar VariationID, whatever transcript each names (R12, M17)", () =>
+  check(
+    "matcher-same-variation-key-joined-first",
+    "same-variation-key-joined-first.rq",
+  ));
+
+test("notes match on one master identifier typed by its system, never an untyped one (R21)", () =>
+  check(
+    "matcher-same-note-or-document-master-identifier",
+    "same-note-or-document-master-identifier.rq",
+  ));
+
+test("notes match on one type and one text of 200 characters or more, white space aside (R20)", () =>
+  check("matcher-same-note-type-and-text", "same-note-type-and-text.rq"));
+
+const VALUES =
+  "same-code-instant-to-the-second-different-values-others-by-code-and-instant.rq";
+
+test("lab results of one code and instant whose values differ in one unit give a finding, texts never compared (R16, M21)", () =>
+  check("matcher-same-result-by-value-and-unit", VALUES));
+
+test("lab results of one code and instant whose units differ give a finding of their own (R17, M21)", () =>
+  check(
+    "matcher-same-result-by-value-and-unit",
+    "same-code-instant-to-the-second-different-units-others-by-code-and-instant.rq",
+  ));
+
+test("a run files a finding for review of each pair once, naming the two records and their versions, and no judgment (R16, M21)", async () => {
+  const store = await fixtureStore("matcher-same-result-by-value-and-unit");
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule(VALUES)],
+  });
+  const written = await matcher.run(["urn:x:titreOther", "urn:x:titreA"]);
+  assert.deepEqual(
+    written.map(({ path, touched }) => [path.split("/")[0], touched]),
+    [
+      ["findings", ["urn:x:titreA", "urn:x:titreOther"]],
+      ["findings", ["urn:x:titreB", "urn:x:titreOther"]],
+    ],
+  );
+  assert.equal(
+    store.db
+      .prepare("SELECT count(*) AS n FROM judgment WHERE attributed_to = ?")
+      .get("cascade:CascadeMatcher")?.["n"],
+    0,
+  );
+  assert.deepEqual(await matcher.run(["urn:x:titreOther", "urn:x:titreA"]), []);
+});
+
+test("lab results of one typed business identifier, code and time, from one organization or two judged one, match (R18, M22)", () =>
+  check(
+    "matcher-same-business-identifier-and-test-code-within-one-organization-bound-per-side",
+    "same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq",
   ));
 
 const SAME_CODE = `
