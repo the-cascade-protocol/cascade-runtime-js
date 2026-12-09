@@ -87,11 +87,14 @@ interface Filled {
     Repeating,
     { readonly add: Statement; readonly has: Statement }
   >;
-  /** Each way a row of another table names a subject into this one, with whether a row already does. */
+  /**
+   * Each way a row of another table names a subject into this one: by the property, in a row of the table, whose
+   * column `held` (`<table>.<column>`) holds the names.
+   */
   readonly namedIn: readonly {
     readonly property: string;
     readonly table: string;
-    readonly named: Statement;
+    readonly held: string;
   }[];
 }
 
@@ -109,6 +112,11 @@ export class PodStore {
   readonly #other: Statement;
   readonly #othersOf: Statement;
   readonly #unother: Statement;
+  /**
+   * The names each column that names subjects into a table holds (`<table>.<column>`), read from the database once, on
+   * first use, and kept as rows are added: so whether a row names a subject is looked up in memory, not asked per file.
+   */
+  readonly #names = new Map<string, Set<string> | undefined>();
 
   /** Over a database the layout has been run in. */
   constructor(
@@ -119,12 +127,9 @@ export class PodStore {
       const column = table.columns.find(
         (each) => each.holds === "value" && each.property === property,
       );
-      if (column !== undefined)
-        return `SELECT 1 FROM ${table.name} WHERE ${column.name} = ? LIMIT 1`;
+      if (column !== undefined) return `${table.name}.${column.name}`;
       const each = table.repeating.find((one) => one.property === property);
-      return each === undefined
-        ? undefined
-        : `SELECT 1 FROM ${each.name} WHERE ${each.object} = ? LIMIT 1`;
+      return each === undefined ? undefined : `${each.name}.${each.object}`;
     };
     this.#tables = layout.map((table) => ({
       table,
@@ -153,12 +158,13 @@ export class PodStore {
       ),
       namedIn: table.namedBy.map(({ property, table: by }) => {
         const owner = layout.find((each) => each.name === by);
-        const sql = owner === undefined ? undefined : holding(owner, property);
-        if (sql === undefined)
+        const held = owner === undefined ? undefined : holding(owner, property);
+        if (held === undefined)
           throw new Error(
             `layout: ${table.name} is named by nothing ${by} holds`,
           );
-        return { property, table: by, named: db.prepare(sql) };
+        this.#names.set(held, undefined);
+        return { property, table: by, held };
       }),
     }));
     this.#byName = new Map(this.#tables.map((each) => [each.table.name, each]));
@@ -267,7 +273,7 @@ export class PodStore {
         if (
           of.some((each) => classes.includes(each)) ||
           stating.some((each) => said.some((s) => s.property === each)) ||
-          filled.namedIn.some(({ named }) => named.get(subject) !== undefined)
+          filled.namedIn.some(({ held }) => this.#namesIn(held).has(subject))
         )
           add(subject, filled);
       }
@@ -295,6 +301,27 @@ export class PodStore {
         this.#tables.filter((each) => set.has(each)),
       ]),
     );
+  }
+
+  /** The names the column holds, `<table>.<column>`. */
+  #namesIn(held: string): Set<string> {
+    let names = this.#names.get(held);
+    if (names === undefined) {
+      const [table, column] = held.split(".") as [string, string];
+      names = new Set(
+        this.db
+          .prepare(`SELECT DISTINCT ${column} AS name FROM ${table}`)
+          .all()
+          .map((row) => String(row["name"])),
+      );
+      this.#names.set(held, names);
+    }
+    return names;
+  }
+
+  /** Notes a name a row now holds in a column that names subjects, when the names are kept in memory. */
+  #named(held: string, name: string | number | null): void {
+    if (name !== null) this.#names.get(held)?.add(String(name));
   }
 
   #filled(name: string): Filled {
@@ -390,6 +417,8 @@ export class PodStore {
             : instantOf(only.object, only.datatype);
         }),
       );
+      for (const [name, only] of cells)
+        this.#named(`${table.name}.${name}`, only.object);
       for (const [each, { add }] of repeating)
         if (properties.has(each.property))
           for (const value of said)
@@ -397,6 +426,7 @@ export class PodStore {
               const at = cell(value, each.integer);
               if (each.instant === undefined) add.run(subject, at);
               else add.run(subject, at, instantOf(at, each.datatype));
+              this.#named(`${each.name}.${each.object}`, at);
               held.push(value);
             }
       return held;
