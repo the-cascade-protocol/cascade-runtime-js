@@ -8,8 +8,10 @@ import {
 import { type Column, layoutOf, type Repeating, type Table } from "./layout.js";
 import { kept, long, short, thing } from "./terms.js";
 
+export * from "./current.js";
 export * from "./diagram.js";
 export * from "./layout.js";
+export * from "./reads.js";
 export * from "./terms.js";
 
 const TYPE = "rdf:type";
