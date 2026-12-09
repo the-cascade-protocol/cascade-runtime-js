@@ -53,6 +53,7 @@ import {
 } from "./step.js";
 import type { Shapes } from "./shapes.js";
 import { podFiles } from "./dataset.js";
+import { DERIVED, derivationsOf, QUERIES } from "./derive.js";
 import { probed, recorded, scanned, timedAside, timedSync } from "./probe.js";
 import { type Dataset, Union } from "./store.js";
 
@@ -71,6 +72,8 @@ const DRAFT = /^urn:cascade:output-(\d+)$/;
 const OBSERVED_AS_OF = `${CASCADE}observedAsOf`;
 const LAST_UPDATE_ON = `${PAV}lastUpdateOn`;
 const DERIVED_FROM = `${PROV}wasDerivedFrom`;
+const CURRENT_REVISIONS = `${QUERIES}derivations/current-revisions.rq`;
+const LADDER_LENS = "everyday";
 /**
  * The waves of an import's files (W1): its content-addressed files, then its revisions, then the findings that name them, then its act.
  * Two revisions of one record in a step, the second naming the first, share a wave and are written in no order, so a crash may leave the second
@@ -476,7 +479,11 @@ export class Revisions {
   /** The files the step holds for each record it revised, until `write`: the record's and its new revisions'. */
   readonly #pending = new Map<
     string,
-    { readonly path: string; readonly triples: readonly Triple[] }[]
+    {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+      readonly bytes: Uint8Array;
+    }[]
   >();
   /** Each record's current version as the ladder picks it, read when an arrival needs it; dropped once the record is revised. */
   readonly #current = new Map<string, string | undefined>();
@@ -809,14 +816,12 @@ export class Revisions {
 
   /**
    * Reads, for each of the records, its current version as the ladder picks it (C2), from the store kept beside the pod:
-   * it holds the pod as it stood before the step, so the files the step holds for a record are taken in beside it.
+   * it holds the pod as it stood before the step, so the files the step holds for a record are taken in beside it. A
+   * pod opened with no store reads it through queries/derivations/current-revisions.rq over its files instead.
    */
   async #readCurrent(asked: readonly string[]): Promise<void> {
     const ladder = this.#store ?? this.context.held;
-    if (ladder === undefined)
-      throw new Error(
-        "the ladder is read from the store kept beside the pod (#1124): open the pod with one",
-      );
+    if (ladder === undefined) return this.#deriveCurrent(asked);
     const pending = asked.flatMap((record) => this.#pending.get(record) ?? []);
     const current = timedSync("arrivals.current.store", () =>
       pending.length === 0
@@ -824,6 +829,43 @@ export class Revisions {
         : ladder.currentWith(asked, pending),
     );
     for (const record of asked) this.#current.set(record, current.get(record));
+  }
+
+  /** `#readCurrent` over the pod's files and the files the step holds, through the vocabulary's derivation. */
+  async #deriveCurrent(records: readonly string[]): Promise<void> {
+    const { context } = this;
+    const union = await this.#sharedFiles();
+    const graphs: string[] = [];
+    const paths = records.flatMap((record) => [
+      ...(this.#recordFiles.get(record) ?? []),
+    ]);
+    await timedAside("arrivals.current.podFiles", () =>
+      podFiles(context.pod, this.layout, context.address, union, paths),
+    );
+    graphs.push(...paths.map((path) => context.address + path));
+    for (const record of records)
+      for (const { path, bytes } of this.#pending.get(record) ?? []) {
+        const graph = `${context.address}${path}#held`;
+        await union.loadTurtle(bytes, graph);
+        graphs.push(graph);
+      }
+    await (
+      await derivationsOf(context.vocabulary)
+    ).derive(union, LADDER_LENS, undefined, CURRENT_REVISIONS);
+    const { rows } = await union.select(
+      `SELECT ?record ?current WHERE {
+        VALUES ?record { ${records.map((record) => `<${record}>`).join(" ")} }
+        ?record <${PAV}hasCurrentVersion> ?current
+      }`,
+    );
+    for (const graph of [...graphs, DERIVED + LADDER_LENS])
+      await union.drop(graph);
+    for (const record of records) this.#current.set(record, undefined);
+    for (const row of rows)
+      this.#current.set(
+        row.get("record")?.value ?? "",
+        row.get("current")?.value ?? "",
+      );
   }
 
   /**
@@ -888,10 +930,16 @@ export class Revisions {
     const record = arrival.record.value;
     const recordFiles =
       arrival.recordTriples.length > 0
-        ? [{ path: arrival.place.path(record), triples: arrival.recordTriples }]
+        ? [
+            {
+              path: arrival.place.path(record),
+              triples: arrival.recordTriples,
+              bytes: ntriples(arrival.recordTriples),
+            },
+          ]
         : [];
-    for (const { path, triples } of recordFiles)
-      writes.add(path, { bytes: ntriples(triples), triples }, CONTENT_WAVE);
+    for (const { path, triples, bytes } of recordFiles)
+      writes.add(path, { bytes, triples }, CONTENT_WAVE);
     writes.add(
       this.layout.version(arrival.place, arrival.version.value),
       arrival.versionTriples,
@@ -944,7 +992,7 @@ export class Revisions {
     const pending = this.#pending.get(record) ?? recordFiles;
     this.#pending.set(record, [
       ...pending,
-      { path: revision[0], triples: stated },
+      { path: revision[0], triples: stated, bytes: revision[1] },
     ]);
     this.#current.delete(record);
     const observed = arrival.observedAsOf.value;
