@@ -1,6 +1,7 @@
 import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
 import { instantKey } from "./instant.js";
+import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
 import { long, short } from "./terms.js";
 import { fromCursor, type Page, pageLimit, toCursor } from "./paging.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
@@ -315,41 +316,6 @@ export interface MemberRead {
   readonly revision: string | null;
   readonly version: string | null;
   readonly documents: readonly string[];
-}
-
-/**
- * M2a: a profile a record's current version names, other than the subject, that no counting About or NotAbout names
- * (`profile-unanswered`); and one held back (`profile-held-back`), a counting NotAbout and a person's standing About
- * against it, unless a counting NotAbout of that About's maker was made after it. Its rows' `profile` and `kind`.
- */
-export function profilesToReview(
-  db: Database,
-): readonly Record<string, unknown>[] {
-  return db
-    .prepare(
-      `SELECT profile, kind FROM (
-           SELECT DISTINCT version.patient AS profile, 'profile-unanswered' AS kind FROM current
-           JOIN version ON version.iri = current.version
-           WHERE version.patient IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM is_a WHERE subject = version.patient AND class = 'cascade:Subject')
-             AND NOT EXISTS (SELECT 1 FROM counting_judgment j JOIN judgment_member m ON m.judgment = j.iri
-                             WHERE m.member = version.patient AND j.verdict IN ('cascade:About', 'cascade:NotAbout'))
-           UNION
-           SELECT DISTINCT m.member, 'profile-held-back' FROM counting_judgment n
-           JOIN judgment_member m ON m.judgment = n.iri
-           WHERE n.verdict = 'cascade:NotAbout'
-             AND EXISTS (SELECT 1 FROM current JOIN version ON version.iri = current.version WHERE version.patient = m.member)
-             AND EXISTS (
-               SELECT 1 FROM persons_judgment a JOIN judgment_member am ON am.judgment = a.iri AND am.member = m.member
-               WHERE a.verdict = 'cascade:About' AND a.about IS n.about
-                 AND NOT EXISTS (SELECT 1 FROM counting_judgment later
-                                 JOIN judgment_member lm ON lm.judgment = later.iri AND lm.member = m.member
-                                 WHERE later.verdict = 'cascade:NotAbout' AND later.attributed_to = a.attributed_to
-                                   AND later.about IS a.about
-                                   AND later.generated_at_instant > a.generated_at_instant)))
-         ORDER BY profile, kind`,
-    )
-    .all();
 }
 
 export class Reads {
@@ -1146,16 +1112,24 @@ export class Reads {
       `SELECT count(*) AS records FROM current JOIN version ON version.iri = current.version
        WHERE version.patient = ?`,
     );
-    // M2a (profilesToReview).
-    for (const row of profilesToReview(this.db)) {
-      const profile = long(String(row["profile"]));
+    // M2a: each profile unanswered or held back, by profile, then kind.
+    const profiles = [
+      ...unansweredProfiles(this.db).map(
+        (profile) => [profile, "profile-unanswered"] as const,
+      ),
+      ...heldBackProfiles(this.db).map(
+        (profile) => [profile, "profile-held-back"] as const,
+      ),
+    ].sort(([a, kindA], [b, kindB]) =>
+      a < b ? -1 : a > b ? 1 : kindA < kindB ? -1 : kindA > kindB ? 1 : 0,
+    );
+    for (const [profile, kind] of profiles)
       items.push({
-        kind: String(row["kind"]) as ReviewItem["kind"],
-        about: profile,
-        names: [profile],
-        records: Number(naming.get(String(row["profile"]))?.["records"] ?? 0),
+        kind,
+        about: long(profile),
+        names: [long(profile)],
+        records: Number(naming.get(profile)?.["records"] ?? 0),
       });
-    }
     // M19, O1: each pair of records of a lapsed matcher Same, one the M7 check found stale that nothing took back, now in
     // two entries, not judged different and not acknowledged as no longer reached, with the Same of least IRI that names
     // it. A Same whose assertions a release retracted is never stale, so its pair is not offered back (N15).

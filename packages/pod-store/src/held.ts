@@ -12,7 +12,7 @@ import type { PodStore } from "./index.js";
 import { CurrentRevisions } from "./current.js";
 import { PodMatcher, takeable } from "./matcher.js";
 import { SCHEMA as TABLES, takeTables } from "./tables.js";
-import { profilesToReview } from "./reads.js";
+import { heldBackProfiles } from "./profiles.js";
 import { long, short } from "./terms.js";
 
 /** Several rows of a query as cells. */
@@ -457,9 +457,7 @@ export class StoreHeld implements HeldState {
   }
 
   heldBackProfiles(): readonly string[] {
-    return profilesToReview(this.#store.db)
-      .filter((row) => row["kind"] === "profile-held-back")
-      .map((row) => long(String(row["profile"])));
+    return heldBackProfiles(this.#store.db).map(long);
   }
 
   patientsNamedBy(activity: string): readonly string[] {
