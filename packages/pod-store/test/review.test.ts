@@ -1,258 +1,176 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readText } from "@cascade-runtime/runtime";
 import { Reads } from "../src/reads.js";
 import { fixtureStore } from "./derived.js";
-import { vocabulary } from "./fixtures.js";
 
-// The review lists each patient profile the vocabulary's review question lists for it (M2a): each fixture made for one
-// gives the profiles and what each needs.
+// GET /review over the vocabulary's fixtures made for one kind of item: each case gives, from the rule its fixture
+// shows, the items of that kind the review lists. A record, profile, judgment or finding is named with `urn:x:` left
+// off, an entry by the hash its name ends in.
 
-/** What each `?needs` the vocabulary's profile question gives is, as the review names it. */
-const NEEDS: Readonly<Record<string, string>> = {
-  "judged both about and not about the subject": "profile-held-back",
-  "no one has said whether it is the subject's": "profile-unanswered",
-};
+type ReviewKind = ReturnType<Reads["review"]>[number]["kind"];
 
-/** A fixture's expected profiles, each as `kind profile`, `urn:x:` left off. */
-async function expected(fixture: string): Promise<string[]> {
-  const [header = "", ...rows] = (
-    await readText(
-      vocabulary.files,
-      `tests/fixtures/${fixture}/what-needs-review.tsv`,
-    )
-  )
-    .replace(/\r/g, "")
-    .split("\n")
-    .filter((row) => row !== "");
-  const columns = header.split("\t");
-  const profile = columns.indexOf("?profile");
-  const needs = columns.indexOf("?needs");
-  const each = rows
-    .map((row) => row.split("\t"))
-    .map(
-      (cells) =>
-        `${NEEDS[(cells[needs] ?? "").replace(/^"|"$/g, "")] ?? cells[needs]} ${(cells[profile] ?? "").replace(/^<urn:x:|>$/g, "")}`,
-    );
-  // The question lists a profile once for each hospital whose records name it; the review lists it once.
-  return [...new Set(each)].sort();
-}
+const bare = (value: string): string =>
+  value.replace(/^urn:cascade:entry:/, "").replace(/^urn:x:/, "");
 
-/** The profiles the store's review lists, each as `kind profile`, `urn:x:` left off. */
-async function listed(fixture: string): Promise<string[]> {
+/** The review's items of the kinds, each as `told` gives it from its kind, what it is about and what it names. */
+async function listed(
+  fixture: string,
+  kinds: readonly ReviewKind[],
+  told: (kind: ReviewKind, about: string, names: string[]) => string,
+): Promise<string[]> {
   const store = await fixtureStore(fixture);
   return new Reads(store.db)
     .review()
-    .filter(({ kind }) => kind.startsWith("profile-"))
-    .map(({ kind, about }) => `${kind} ${about.replace(/^urn:x:/, "")}`)
+    .filter(({ kind }) => kinds.includes(kind))
+    .map(({ kind, about, names }) => told(kind, bare(about), names.map(bare)))
     .sort();
 }
 
-for (const [name, fixture] of [
+const aboutOnly = (kind: ReviewKind, about: string): string =>
+  `${kind} ${about}`;
+
+// M2a: a profile judged both about and not about the subject by people neither of whom outranks the other is held
+// back; one no one has answered for is listed as unanswered; a NotAbout that outranks the About lists nothing.
+for (const [name, fixture, expected] of [
   [
     "a profile judged both about and not about the subject is held back for review",
     "a-profile-judged-both-about-and-not-about-is-held-back",
+    [
+      "profile-held-back claimedAgain",
+      "profile-held-back threePeople",
+      "profile-held-back twoParents",
+    ],
   ],
   [
     "a profile no one has answered for, and one held back, are each listed",
     "profiles-no-one-has-answered",
+    [
+      "profile-held-back heldBack",
+      "profile-unanswered unanswered",
+      "profile-unanswered unclaimedAgain",
+    ],
   ],
   [
     "a profile whose About and NotAbout are for two subjects is held back",
     "a-not-about-for-another-subject-outranks-no-about",
+    ["profile-held-back claimed"],
   ],
   [
     "a NotAbout that outranks its maker's earlier About and a machine's lists no profile",
     "a-not-about-outranks-its-makers-earlier-about-and-a-machines",
+    [],
   ],
   [
     "an About for another subject that stands against no NotAbout lists no profile",
     "an-about-for-another-subject-stands-against-no-not-about",
+    [],
   ],
 ] as const)
   test(name, async () => {
-    assert.deepEqual(await listed(fixture), await expected(fixture));
+    assert.deepEqual(
+      await listed(
+        fixture,
+        ["profile-held-back", "profile-unanswered"],
+        aboutOnly,
+      ),
+      [...expected],
+    );
   });
 
-// The review lists each finding of two results at one instant that the vocabulary's review question lists (R16, R17,
-// M22): each fixture made for one gives the findings it lists.
-
-/** A fixture's listed findings, `urn:x:` left off. */
-async function findingsExpected(fixture: string): Promise<string[]> {
-  const [header = "", ...rows] = (
-    await readText(
-      vocabulary.files,
-      `tests/fixtures/${fixture}/listed-for-review.tsv`,
-    )
-  )
-    .replace(/\r/g, "")
-    .split("\n")
-    .filter((row) => row !== "");
-  const finding = header.split("\t").indexOf("?finding");
-  return [
-    ...new Set(
-      rows
-        .map((row) => row.split("\t")[finding] ?? "")
-        .filter((cell) => cell !== "")
-        .map((cell) => cell.replace(/^<urn:x:|>$/g, "")),
-    ),
-  ].sort();
-}
-
-/** The findings of results the store's review lists, `urn:x:` left off. */
-async function findingsListed(fixture: string): Promise<string[]> {
-  const store = await fixtureStore(fixture);
-  return new Reads(store.db)
-    .review()
-    .filter(({ kind }) => kind.startsWith("different-result-"))
-    .map(({ about }) => about.replace(/^urn:x:/, ""))
-    .sort();
-}
-
-for (const [name, fixture] of [
+// R16, R17, M22: a finding of two results of one test at one instant with different values or units is listed, unless
+// acknowledged, judged, or about a result since changed.
+for (const [name, fixture, expected] of [
   [
     "each finding of different values or units is listed, but one acknowledged, judged, or about a result since changed",
     "lab-results-to-review",
+    ["differentUnits", "differentValues", "unmarkedValue"],
   ],
   [
     "a finding of two results a business identifier joins is listed when only a third result is corrected",
     "a-finding-is-listed-when-only-a-third-result-of-a-business-identifier-join-is-corrected",
+    ["differentValues"],
   ],
   [
     "a finding of two results a business identifier joins is not listed when one of them is amended",
     "a-finding-of-two-results-joined-by-a-shared-business-identifier-is-not-listed-when-one-is-amended",
+    [],
   ],
 ] as const)
   test(name, async () => {
     assert.deepEqual(
-      await findingsListed(fixture),
-      await findingsExpected(fixture),
+      await listed(
+        fixture,
+        ["different-result-values", "different-result-units"],
+        (_, about) => about,
+      ),
+      [...expected],
     );
   });
 
-// The review lists what the vocabulary's entry review question lists of the entries themselves: each fixture made for
-// one of its reasons gives the entries, judgments and records it lists for it.
+/** An entry's own kinds by the entry; two dates by the records; a day's Same by the judgment; else all it names. */
+const entryTold = (kind: ReviewKind, about: string, names: string[]) =>
+  kind === "criticality-disagrees" ||
+  kind === "two-kinds-of-sameness" ||
+  kind === "joined-on-one-day"
+    ? aboutOnly(kind, about)
+    : kind === "dates-cannot-tell"
+      ? `${kind} ${names.join(" ")}`
+      : `${kind} ${[about, ...names].join(" ")}`;
 
-/** What each `?needs` of the entry question is, as the review names it. */
-const ENTRY_NEEDS: Readonly<Record<string, ReviewKind>> = {
-  "members disagree on criticality": "criticality-disagrees",
-  "joined through two kinds of machine sameness": "two-kinds-of-sameness",
-  "judged different, still joined": "judged-different-still-joined",
-  "same code, dates cannot tell": "dates-cannot-tell",
-  "joined on one day, with no time to tell two draws apart":
-    "joined-on-one-day",
-};
-
-type ReviewKind = ReturnType<Reads["review"]>[number]["kind"];
-
-/** A cell without its brackets or quotes, an entry by its name's hash, a record or judgment with `urn:x:` left off. */
-const cell = (value: string): string =>
-  value
-    .replace(/^"|"$/g, "")
-    .replace(/^<.*#([0-9a-f]{64})>$/, "$1")
-    .replace(/^<urn:x:(.*)>$/, "$1");
-
-/** What a row of a kind is told by: an entry by its hash, else the judgment, the record and the other record. */
-const told = (kind: ReviewKind, entry: string, rest: string[]): string =>
-  kind === "criticality-disagrees" || kind === "two-kinds-of-sameness"
-    ? `${kind} ${entry}`
-    : `${kind} ${rest.filter((each) => each !== "").join(" ")}`;
-
-/** A fixture's expected rows of the reason, each as `told` gives it. */
-async function entryRowsExpected(
-  fixture: string,
-  file: string,
-  kind: ReviewKind,
-): Promise<string[]> {
-  const [header = "", ...rows] = (
-    await readText(vocabulary.files, `tests/fixtures/${fixture}/${file}`)
-  )
-    .replace(/\r/g, "")
-    .split("\n")
-    .filter((row) => row !== "");
-  const columns = header.split("\t");
-  const at = (name: string) => columns.indexOf(name);
-  return rows
-    .map((row) => row.split("\t").map((each) => cell(each.trim())))
-    .filter((cells) => ENTRY_NEEDS[cells[at("?needs")] ?? ""] === kind)
-    .map((cells) =>
-      told(
-        kind,
-        cells[at("?entry")] ?? "",
-        ["?judgment", "?record", "?otherRecord"].map(
-          (name) => cells[at(name)] ?? "",
-        ),
-      ),
-    )
-    .sort();
-}
-
-/** The store's review items of the kind, each as `told` gives it. */
-async function entryRowsListed(
-  fixture: string,
-  kind: ReviewKind,
-): Promise<string[]> {
-  const store = await fixtureStore(fixture);
-  const bare = (value: string) =>
-    value.replace(/^urn:cascade:entry:/, "").replace(/^urn:x:/, "");
-  return new Reads(store.db)
-    .review()
-    .filter((item) => item.kind === kind)
-    .map((item) =>
-      told(
-        kind,
-        bare(item.about),
-        kind === "dates-cannot-tell"
-          ? item.names.map(bare)
-          : kind === "joined-on-one-day"
-            ? [bare(item.about)]
-            : [bare(item.about), ...item.names.map(bare)],
-      ),
-    )
-    .sort();
-}
-
-for (const [name, fixture, file, kind] of [
+// The entries themselves: members that disagree on criticality, two kinds of machine sameness (R5, R11, R19-R21), two
+// records judged different still joined, two conditions whose dates cannot tell (R8), and a Same of results on one day
+// (R15).
+for (const [name, fixture, kind, expected] of [
   [
     "an entry whose allergies disagree on criticality is listed",
     "highest-criticality",
-    "members-disagree-on-criticality.tsv",
     "criticality-disagrees",
+    [
+      "criticality-disagrees e5452c492d178903fbccc690f9c5cc145b1a06f8403530fb13c3a2d165b7a0bc",
+    ],
   ],
   [
     "an entry the matcher joined through two kinds of sameness is listed, and one joined as one note is not",
     "two-kinds-of-machine-sameness",
-    "two-kinds-under-everyday.tsv",
     "two-kinds-of-sameness",
+    [
+      "two-kinds-of-sameness 7af9049e119d8e993f4a643d8c4131f4509e9aafefa8ecdd02d0314ad3f62825",
+    ],
   ],
   [
     "an entry of medications joined by a product code and another kind of sameness is listed",
     "medications-possibly-the-same",
-    "listed-for-review.tsv",
     "two-kinds-of-sameness",
+    [
+      "two-kinds-of-sameness 8f2f6ff54835958f20336ccca2c761387cf2c2fcb8fcbe1d36cb19c38d882793",
+    ],
   ],
   [
     "two records judged different and still joined through a third are listed, with the Different",
     "joined-through-a-third-record",
-    "judged-different-still-joined.tsv",
     "judged-different-still-joined",
+    ["judged-different-still-joined differentAC a c"],
   ],
   [
     "two conditions of one code whose dates cannot tell whether they are one are listed, and two episodes are not",
     "conditions-whose-dates-cannot-tell",
-    "listed-for-review.tsv",
     "dates-cannot-tell",
+    [
+      "dates-cannot-tell dualA dualB",
+      "dates-cannot-tell noEndA noEndB",
+      "dates-cannot-tell noOnsetA noOnsetB",
+      "dates-cannot-tell snomedA snomedB",
+    ],
   ],
   [
     "a Same of a result on one day is listed",
     "lab-results-to-review",
-    "listed-for-review.tsv",
     "joined-on-one-day",
+    ["joined-on-one-day onOneDay"],
   ],
 ] as const)
   test(name, async () => {
-    assert.deepEqual(
-      await entryRowsListed(fixture, kind),
-      await entryRowsExpected(fixture, file, kind),
-    );
+    assert.deepEqual(await listed(fixture, [kind], entryTold), [
+      ...expected,
+    ]);
   });

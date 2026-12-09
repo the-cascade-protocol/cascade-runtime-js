@@ -9,11 +9,18 @@ import { vocabulary } from "./fixtures.js";
 // holds.
 
 /** The records a fixture's expected rows list, `urn:x:` left off. */
-async function listed(expected: string): Promise<string[]> {
+async function listed(expected: Expected): Promise<string[]> {
   return [
     ...new Set((await rowsOf(expected)).map(([record]) => record ?? "")),
   ].sort();
 }
+
+/** A fixture's expected rows: the path of a result file of the vocabulary's, or, where the vocabulary has no query for
+ * them, the fixture's name and its rows written here from the rule (M2a), each as record, reason and because. */
+type Expected = string | readonly [string, readonly (readonly string[])[]];
+
+const fixtureOf = (expected: Expected): string =>
+  typeof expected === "string" ? (expected.split("/")[0] ?? "") : expected[0];
 
 /** A cell or a store's value without its angle brackets, `urn:x:`, or the vocabulary's namespace or prefix. */
 const bare = (value: string): string =>
@@ -23,7 +30,9 @@ const bare = (value: string): string =>
     .replace(/^(https:\/\/ns\.cascadeprotocol\.org\/cascade#|cascade:)/, "");
 
 /** A fixture's expected rows, each as its record, reason and because columns. */
-async function rowsOf(expected: string): Promise<string[][]> {
+async function rowsOf(expected: Expected): Promise<string[][]> {
+  if (typeof expected !== "string")
+    return expected[1].map((row) => [...row]).sort();
   const [header = "", ...rows] = (
     await readText(vocabulary.files, `tests/fixtures/${expected}`)
   )
@@ -31,11 +40,8 @@ async function rowsOf(expected: string): Promise<string[][]> {
     .split("\n")
     .filter((row) => row !== "");
   const columns = header.split("\t");
-  // Some fixtures name the reason `?why`.
   const at = ["?record", "?reason", "?because"].map((name) =>
-    name === "?reason" && !columns.includes(name)
-      ? columns.indexOf("?why")
-      : columns.indexOf(name),
+    columns.indexOf(name),
   );
   return rows
     .map((row) => {
@@ -79,7 +85,7 @@ async function inNoEntry(fixture: string): Promise<string[]> {
     .map((row) => String(row["record"]).replace("urn:x:", ""));
 }
 
-const CASES: readonly [string, string][] = [
+const CASES: readonly [string, Expected][] = [
   [
     "a record its source marks entered in error, or an allergy refuted, is in no entry",
     "left-out-at-source/left-out-for-the-status-of-its-current-version.tsv",
@@ -94,18 +100,31 @@ const CASES: readonly [string, string][] = [
   ],
   [
     "a record whose profile is judged both about and not about the subject is in no entry",
-    "a-profile-judged-both-about-and-not-about-is-held-back/why-it-is-in-no-view.tsv",
+    [
+      "a-profile-judged-both-about-and-not-about-is-held-back",
+      [
+        ["egg", "PatientProfileJudgedBothAboutAndNotAbout", "twoParents"],
+        ["fish", "PatientProfileJudgedBothAboutAndNotAbout", "claimedAgain"],
+        ["soy", "PatientProfileJudgedBothAboutAndNotAbout", "threePeople"],
+      ],
+    ],
   ],
   [
     "a record whose profile a counting NotAbout names is in no entry",
-    "a-not-about-outranks-its-makers-earlier-about-and-a-machines/why-it-is-in-no-view.tsv",
+    [
+      "a-not-about-outranks-its-makers-earlier-about-and-a-machines",
+      [
+        ["latex", "PatientProfileJudgedNotAbout", "machineClaimed"],
+        ["peanut", "PatientProfileJudgedNotAbout", "changedMind"],
+      ],
+    ],
   ],
 ];
 
 for (const [name, expected] of CASES)
   test(name, async () => {
     assert.deepEqual(
-      await inNoEntry(expected.split("/")[0] ?? ""),
+      await inNoEntry(fixtureOf(expected)),
       await listed(expected),
     );
   });
@@ -113,7 +132,7 @@ for (const [name, expected] of CASES)
 for (const [name, expected] of CASES)
   test(`${name}, for the reason and because of what its fixture gives`, async () => {
     assert.deepEqual(
-      await leftOut(expected.split("/")[0] ?? ""),
+      await leftOut(fixtureOf(expected)),
       await rowsOf(expected),
     );
   });
