@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -8,16 +7,24 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Files, KeptStore } from "@cascade-runtime/runtime";
+import type { Files } from "@cascade-runtime/runtime";
 import { openDatabase } from "@cascade-runtime/runtime/node";
 import { PodStore, Reads } from "./index.js";
 import { type EntriesRead, entriesRead } from "./conformance.js";
-import { PodIndex } from "./pod-index.js";
+import {
+  type Kept,
+  keptBy,
+  keptOn,
+  noteKept,
+  type StoreShelf,
+  type StoreSql,
+} from "./kept.js";
 
 export * from "./calls.js";
 export * from "./conformance.js";
 export * from "./entries.js";
 export * from "./entry-rows.js";
+export type { Kept, StoreCalls } from "./kept.js";
 export * from "./pod-index.js";
 
 function sql(name: string): string {
@@ -57,69 +64,57 @@ export function writeClinical(store: PodStore, folder: string): string[] {
   return [...files.keys()];
 }
 
-/**
- * Bumped when what the store works out changes without its SQL changing, so that a store kept by an earlier runtime is
- * made again rather than read.
- */
-const DERIVED = "1";
+/** The store's SQL, read once. */
+const sqlOf = (): StoreSql => ({ layout: layoutSql(), derived: derivedSql() });
 
-/** What made a kept store: its SQL and the version of what it works out. A store made by anything else is made again. */
-function madeBy(): string {
-  return createHash("sha256")
-    .update(layoutSql())
-    .update(derivedSql())
-    .update(DERIVED)
-    .digest("hex");
-}
+/** A store's file and the two a connection in write-ahead mode keeps beside it. */
+const withLogs = (path: string): string[] => [
+  path,
+  `${path}-wal`,
+  `${path}-shm`,
+];
 
-/**
- * The store kept at `path` when it was kept by this runtime at the pod's revision `revision`. Any other is removed so that
- * it is made again, and "held" when it cannot be: another open of the pod has the file (Windows refuses to remove an open
- * file), so this open keeps its store in memory and leaves the file to that one.
- */
-function keptAt(path: string, revision: string): PodStore | "held" | undefined {
-  if (!existsSync(path)) return undefined;
-  let db: ReturnType<typeof openDatabase> | undefined;
-  try {
-    db = openDatabase(path);
-    const kept = db.prepare("SELECT made_by, revision FROM kept").get() as
-      { made_by: string; revision: string } | undefined;
-    if (kept?.made_by === madeBy() && kept.revision === revision) {
-      db.exec("PRAGMA synchronous=OFF");
+/** Where Node keeps a store: in a file. */
+const fileShelf: StoreShelf = {
+  async open(path, by, revision) {
+    if (!existsSync(path)) return undefined;
+    let db: ReturnType<typeof openDatabase> | undefined;
+    try {
+      db = openDatabase(path);
       const store = PodStore.reopened(db, layoutSql());
-      reopened.add(store);
-      return store;
+      if (keptBy(store, by, revision)) {
+        db.exec("PRAGMA synchronous=OFF");
+        return store;
+      }
+    } catch {
+      // A file that is no store this runtime kept, or one a session left without closing it, is made again.
     }
-  } catch {
-    // A file that is no store this runtime kept, or one a session left without closing it, is made again.
-  }
-  // Closed before it is removed: a handle left open is what Windows refuses to remove under.
-  try {
-    db?.close();
-  } catch {
-    // Already closed.
-  }
-  try {
-    for (const each of [path, `${path}-wal`, `${path}-shm`])
-      rmSync(each, { force: true });
-  } catch {
-    return "held";
-  }
-  return undefined;
-}
-
-/** Notes in the store the pod's revision it now holds. */
-function noteKept(store: PodStore, revision: string): void {
-  store.db.exec(
-    "CREATE TABLE IF NOT EXISTS kept (made_by TEXT NOT NULL, revision TEXT NOT NULL)",
-  );
-  store.db.transaction(() => {
-    store.db.exec("DELETE FROM kept");
-    store.db
-      .prepare("INSERT INTO kept (made_by, revision) VALUES (?, ?)")
-      .run(madeBy(), revision);
-  });
-}
+    // Closed before it is removed: a handle left open is what Windows refuses to remove under.
+    try {
+      db?.close();
+    } catch {
+      // Already closed.
+    }
+    try {
+      for (const each of withLogs(path)) rmSync(each, { force: true });
+    } catch {
+      // Another open of the pod has the file: Windows refuses to remove an open file.
+      return "held";
+    }
+    return undefined;
+  },
+  make(path) {
+    if (path === undefined) return newPodStore();
+    mkdirSync(dirname(path), { recursive: true });
+    const store = newPodStore(path);
+    store.db.exec("PRAGMA synchronous=OFF");
+    return store;
+  },
+  async keep(store, _path, by, revision) {
+    noteKept(store, by, revision);
+    store.db.close();
+  },
+};
 
 /**
  * A store kept beside a pod, for `openPod`'s `store` option: every RDF file the pod holds taken in when it opens, then
@@ -127,81 +122,12 @@ function noteKept(store: PodStore, revision: string): void {
  * store's calls. Given `beside`, the store is kept in its file between sessions: one kept at the pod's revision now is
  * opened as it is, and any other is made again from the pod's files. Without it the store is in memory.
  */
-export async function keptStore(
+export function keptStore(
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: { readonly path: string; revision(): Promise<string> },
-): Promise<
-  KeptStore & {
-    readonly index: PodIndex;
-    readonly reads: StoreCalls;
-    /** Whether the store was made from the pod's files at this open, rather than opened as it was kept. */
-    readonly made: boolean;
-  }
-> {
-  const found =
-    beside === undefined
-      ? undefined
-      : keptAt(beside.path, await beside.revision());
-  // A file another open holds is left to it: this open's store is in memory and is not kept.
-  const kept = found === "held" ? undefined : beside;
-  const store =
-    found === "held" || found === undefined ? madeFor(kept?.path) : found;
-  const index = new PodIndex(store, pod, address);
-  const made = !reopened.has(store);
-  if (made) {
-    await index.take((await pod.list("")).sort());
-  }
-  const { calls, reads } = index;
-  const held = store;
-  return {
-    index,
-    made,
-    held: index.held,
-    async written(files) {
-      await index.take(files);
-    },
-    // The pod's revision is noted as the pod closes, after the last file it writes: a session that ends without
-    // closing it leaves the revision of its open, and the next open makes the store again.
-    async close() {
-      if (kept !== undefined) noteKept(held, await kept.revision());
-      held.db.close();
-    },
-    reads: {
-      record: (id, options) => reads.record(id, options),
-      counts: () => reads.counts(),
-      review: () => reads.review(),
-      imports: (options) => reads.imports(options),
-      import: (id) => reads.import(id),
-      subject: () => reads.subject(),
-      entries: (options) => calls.entries(options),
-      entry: (id) => calls.entry(id),
-    },
-  };
-}
-
-/** The stores opened as they were kept, which take nothing in when they open. */
-const reopened = new WeakSet<PodStore>();
-
-/** A new store in the file at `path`, its folder made, or in memory with none. */
-function madeFor(path: string | undefined): PodStore {
-  if (path === undefined) return newPodStore();
-  mkdirSync(dirname(path), { recursive: true });
-  const store = newPodStore(path);
-  store.db.exec("PRAGMA synchronous=OFF");
-  return store;
-}
-
-/** The store's read calls, as the model's tools call them. */
-export interface StoreCalls {
-  record: Reads["record"];
-  counts: Reads["counts"];
-  review: Reads["review"];
-  imports: Reads["imports"];
-  import: Reads["import"];
-  subject: Reads["subject"];
-  entries: PodIndex["calls"]["entries"];
-  entry: PodIndex["calls"]["entry"];
+): Promise<Kept> {
+  return keptOn(fileShelf, sqlOf(), pod, address, beside);
 }
 
 /** The conformance command's reading of a replayed pod's entries, from a store in memory (#1124). */

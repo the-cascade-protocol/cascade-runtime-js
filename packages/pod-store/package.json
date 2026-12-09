@@ -7,10 +7,13 @@
   "license": "Apache-2.0",
   "exports": {
     ".": "./dist/src/index.js",
-    "./node": "./dist/src/node.js"
+    "./node": "./dist/src/node.js",
+    "./browser": "./dist/src/browser.js"
   },
   "dependencies": {
     "@cascade-runtime/fhir-pull": "0.0.0",
-    "@cascade-runtime/runtime": "0.0.0"
+    "@cascade-runtime/runtime": "0.0.0",
+    "@noble/hashes": "2.5.0",
+    "@sqlite.org/sqlite-wasm": "3.54.1-build1"
   }
 }

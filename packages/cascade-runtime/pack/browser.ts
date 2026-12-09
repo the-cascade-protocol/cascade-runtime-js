@@ -9,6 +9,7 @@ const WORKSPACE = fileURLToPath(new URL("../../", import.meta.url));
 const ENTRY = join(WORKSPACE, "dist", "src", "browser");
 const WEB = join(WORKSPACE, "..", "runtime", "dist", "src", "web");
 const WASM = "web_bg.wasm";
+const SQLITE_WASM = "@sqlite.org/sqlite-wasm/sqlite3.wasm";
 /** The file beside the entries that lists the files a page loads with each: the Vite plugin preloads them. */
 const PRELOADS = "preloads.json";
 
@@ -18,6 +19,8 @@ const BUNDLED: BuildOptions = {
   platform: "browser",
   target: "es2023",
   logLevel: "warning",
+  // The store's SQL (#1124), which its browser entry imports as text.
+  loader: { ".sql": "text" },
 };
 
 export interface BrowserBuild {
@@ -117,7 +120,7 @@ async function codeOf(): Promise<string> {
 /**
  * Writes the browser build into `out`: the entries a page imports, `cascade-runtime` and `cascade-runtime/app`, bundled
  * with their shared code in chunks, the input checker, the tables' worker and Argon2's, with Oxigraph's module beside
- * them. Gives the build's version, fixed in
+ * them. With SQLite's module beside them, for the store. Gives the build's version, fixed in
  * it here: the commit's package version, or for an uncommitted build that and its code's name, with the components.
  */
 export async function bundleBrowser(
@@ -153,6 +156,11 @@ export async function bundleBrowser(
   await copyFile(
     fileURLToPath(new URL(WASM, import.meta.resolve("oxigraph/web.js"))),
     join(out, WASM),
+  );
+  // SQLite's WebAssembly build, which its module loads from beside the chunk that holds it, for the store (#1124).
+  await copyFile(
+    fileURLToPath(import.meta.resolve(SQLITE_WASM)),
+    join(out, "sqlite3.wasm"),
   );
   return version;
 }

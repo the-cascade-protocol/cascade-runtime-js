@@ -111,9 +111,10 @@ export class EntryCalls {
     const descending = asked.order === "desc";
     const key = `COALESCE(${sort}, '')`;
     if (asked.cursor !== undefined) {
-      const [at, iri] = JSON.parse(
-        Buffer.from(asked.cursor, "base64url").toString("utf8"),
-      ) as [string, string];
+      const [at, iri] = JSON.parse(fromCursor(asked.cursor)) as [
+        string,
+        string,
+      ];
       where.push(`(${key}, iri) ${descending ? "<" : ">"} (?, ?)`);
       values.push(at, iri);
     }
@@ -132,9 +133,9 @@ export class EntryCalls {
       entries: page.map((row) => this.#listed(row)),
       ...(rows.length > limit && last !== undefined
         ? {
-            next: Buffer.from(
+            next: toCursor(
               JSON.stringify([String(last["sort_key"]), String(last["iri"])]),
-            ).toString("base64url"),
+            ),
           }
         : {}),
     };
@@ -185,4 +186,20 @@ export class EntryCalls {
       sources: Number(row["sources"]),
     };
   }
+}
+
+/** A cursor: the text's UTF-8 bytes in unpadded base64url, the same in a browser as on Node. */
+function toCursor(text: string): string {
+  const binary = String.fromCharCode(...new TextEncoder().encode(text));
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+function fromCursor(cursor: string): string {
+  const binary = atob(cursor.replace(/-/g, "+").replace(/_/g, "/"));
+  return new TextDecoder().decode(
+    Uint8Array.from(binary, (char) => char.charCodeAt(0)),
+  );
 }

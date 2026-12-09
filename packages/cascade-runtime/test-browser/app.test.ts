@@ -18,6 +18,7 @@ interface AppBuild {
   Refusal: new (...rest: never[]) => Error;
   browserHost(options?: {
     samples: { names: readonly string[]; at: string };
+    store?: boolean;
   }): object;
   worthALook(
     answers: object,
@@ -39,6 +40,12 @@ interface AppBuild {
     answers(input: { pod: string }): Promise<{
       answers: Record<string, unknown[]>;
     }>;
+    entries(input: {
+      pod: string;
+      kind: string;
+      status?: string;
+    }): Promise<{ entries: { name: string | null }[] }>;
+    counts(input: { pod: string }): Promise<{ kinds: unknown[] }>;
     close(): Promise<void>;
   };
 }
@@ -80,74 +87,59 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
   });
 
   describe("given Alex Rivera's sample published beside the app", () => {
-    it(
-      "copies it into IndexedDB, answers Alex's active allergies and the question of the app's one tile, and says what needs review",
-      { skip: "legacy: replaced by #1124" },
-      async () => {
-        const seen = await page.evaluate(async (person) => {
-          const url = "/dist/browser/app.js";
-          const { browserHost, podApi, worthALook } = (await import(
-            url
-          )) as AppBuild;
-          const allergies = {
-            one: "allergy",
-            question: "pod/My active allergies",
-            field: "allergenName",
-            codes: ["code"],
-            columns: [],
-          };
-          const api = podApi(
-            browserHost({
-              samples: {
-                names: [person],
-                at: new URL("/", location.href).href,
-              },
-            }),
-            { sections: [allergies] },
-          );
-          const made = await api.makePod({ person });
-          const { pods } = await api.pods();
-          const { rows } = await api.ask({
-            pod: person,
-            question: "pod/My active allergies",
+    it("copies it into IndexedDB with a store beside it, which lists Alex's allergies and opens again as it was kept", async (t) => {
+      const seen = await page.evaluate(async (person) => {
+        const url = "/dist/browser/app.js";
+        const { browserHost, podApi } = (await import(url)) as AppBuild;
+        const host = () =>
+          browserHost({
+            samples: { names: [person], at: new URL("/", location.href).href },
+            store: true,
           });
-          const { answers } = await api.answers({ pod: person });
-          await api.close();
-          return {
-            made,
-            pods: pods.map(({ name }) => name),
-            allergens: rows.map((row) => String(row.allergenName)).sort(),
-            drawn: Object.entries(answers)
-              .filter(([, answered]) => answered.length > 0)
-              .map(([question]) => question)
-              .includes("pod/My active allergies"),
-            review: worthALook(answers, undefined, undefined, [allergies]),
-          };
-        }, PERSON);
-        const { review, ...read } = seen;
-        assert.deepEqual(read, {
-          made: { pod: PERSON, loaded: true },
-          pods: [PERSON],
-          allergens: ["Latex", "Peanuts", "Penicillin", "Sulfamethoxazole"],
-          drawn: true,
+        const allergens = (page: { entries: { name: string | null }[] }) =>
+          page.entries.map(({ name }) => String(name)).sort();
+        const first = podApi(host(), { sections: [] });
+        let at = performance.now();
+        const made = await first.makePod({ person });
+        const listed = await first.entries({
+          pod: person,
+          kind: "allergy",
+          status: "active",
         });
-        assert.deepEqual(
-          review.map(({ sentence, tag }) => ({ sentence, tag })),
-          [
-            {
-              sentence:
-                "Influenza, injectable, quadrivalent, preservative free was matched in two different ways.",
-              tag: "Needs review",
-            },
-            {
-              sentence:
-                "Sources disagree on how severe the Sulfamethoxazole allergy is.",
-              tag: "Needs review",
-            },
-          ],
-        );
-      },
-    );
+        const madeMs = performance.now() - at;
+        const { kinds } = await first.counts({ pod: person });
+        await first.close();
+        const again = podApi(host(), { sections: [] });
+        at = performance.now();
+        const reopened = await again.entries({
+          pod: person,
+          kind: "allergy",
+          status: "active",
+        });
+        const reopenMs = performance.now() - at;
+        at = performance.now();
+        await again.entries({ pod: person, kind: "allergy", status: "active" });
+        const listMs = performance.now() - at;
+        await again.close();
+        return {
+          made,
+          allergens: allergens(listed),
+          reopened: allergens(reopened),
+          counted: kinds.length > 0,
+          ms: { madeMs, reopenMs, listMs },
+        };
+      }, PERSON);
+      const { ms, ...read } = seen;
+      t.diagnostic(
+        `copy, open and make the store, then list: ${ms.madeMs.toFixed(0)} ms; open again from the kept store, then list: ${ms.reopenMs.toFixed(0)} ms; list once open: ${ms.listMs.toFixed(1)} ms`,
+      );
+      assert.deepEqual(read, {
+        made: { pod: PERSON, loaded: true },
+        allergens: ["Latex", "Peanuts", "Penicillin", "Sulfamethoxazole"],
+        reopened: ["Latex", "Peanuts", "Penicillin", "Sulfamethoxazole"],
+        counted: true,
+      });
+    });
 
     it("throws the `Refusal` it exports, the one the package's root build exports, for a pod it has not", async () => {
       const seen = await page.evaluate(async () => {
