@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
-import { dirname } from "node:path";
 import { before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
-import { questions } from "@cascade-runtime/runtime";
-import { findRoot, localVocabulary } from "@cascade-runtime/runtime/node";
 import { NEVER, PAGE_TOOLS, TOOLS } from "cascade-runtime/app";
-import {
-  QUESTIONS,
-  TIER_OF_KIND,
-  TOOLS as RUNTIME,
-} from "cascade-runtime/tools";
+import { TIER_OF_KIND, TOOLS as RUNTIME } from "cascade-runtime/tools";
 
 /** What each tool is given, and the PodApi operations it may call. A tool added to `TOOLS` needs a row. */
 const RUNS: Record<string, [Record<string, unknown>, string[]]> = {
@@ -19,8 +11,15 @@ const RUNS: Record<string, [Record<string, unknown>, string[]]> = {
   lab_series: [{ pod: "p", test: "t" }, ["tool"]],
   timeline: [{ pod: "p" }, ["tool"]],
   worth_a_look: [{ pod: "p" }, ["tool"]],
-  ask: [{ pod: "p", question: "pod/My lab results" }, ["ask"]],
   reference_table_checks: [{ pod: "p" }, ["tables"]],
+  list_entries: [{ pod: "p", kind: "allergy" }, ["entries"]],
+  get_entry: [{ pod: "p", entry: "e" }, ["entry"]],
+  get_record: [{ pod: "p", record: "r" }, ["record"]],
+  counts: [{ pod: "p" }, ["counts"]],
+  review: [{ pod: "p" }, ["review"]],
+  list_imports: [{ pod: "p" }, ["imports"]],
+  get_import: [{ pod: "p", import: "i" }, ["import"]],
+  subject: [{ pod: "p" }, ["subject"]],
   open_pod: [{ pod: "p" }, ["pod"]],
   open_trend: [{ pod: "p", test: "t", medication: "m" }, ["trend"]],
   open_entry: [{ pod: "p", entry: "e" }, ["ask"]],
@@ -41,6 +40,14 @@ const ANSWERS: Record<string, unknown> = {
   pods: { pods: [{ name: "p" }] },
   tool: { value: [], found: [] },
   ask: { rows: [{ entry: "e" }] },
+  entries: { items: [] },
+  entry: {},
+  record: {},
+  counts: [],
+  review: [],
+  imports: { items: [] },
+  import: {},
+  subject: {},
   trend: { series: { test: { notation: "t" } }, timeline: [] },
   tables: undefined,
 };
@@ -162,28 +169,6 @@ describe("The tool list a model is offered · TOOLS, NEVER", () => {
           name,
         );
       }
-    });
-
-    it("offers the runtime's questions as the `ask` tool's question", () => {
-      const ask = TOOLS.find((tool) => tool.name === "ask");
-      assert.deepEqual(
-        (ask?.inputSchema.properties?.question as { enum?: string[] }).enum,
-        QUESTIONS,
-      );
-    });
-
-    it("the model can ask every question the vocabulary has about the person's own records", async () => {
-      const vocabulary = await localVocabulary(
-        findRoot(dirname(fileURLToPath(import.meta.url))),
-      );
-      const mine = [...(await questions(vocabulary.files)).keys()].filter(
-        (question) => question.startsWith("pod/My "),
-      );
-      assert.ok(mine.length > 0, "the vocabulary names no pod/My question");
-      assert.deepEqual(
-        mine.filter((question) => !QUESTIONS.includes(question)),
-        [],
-      );
     });
   });
 });

@@ -6,7 +6,6 @@ import { Refusal } from "@cascade-runtime/runtime";
 import type { LabChange } from "../changes.js";
 import type { InputSchema } from "../check.js";
 import {
-  type CompactAnswer,
   type PodReads,
   type PodTool,
   TIER_OF_KIND,
@@ -96,18 +95,24 @@ export const NEVER: readonly {
   { op: "resetAll", kind: "DeletingPods", why: "it removes every pod" },
 ];
 
-/** PodApi as the runtime's tools read it: its operations, the compact read as `ask` with the tool's own input (`again` and the page's offset), and the lookups `reference_table_checks` asks of the tables. */
+/** PodApi as the runtime's tools read it: its operations, the store's calls, and the lookups `reference_table_checks` asks of the tables. */
 const readsOf = (api: PodApi): PodReads => ({
   pods: (input) => api.pods(input),
   ask: (input) => api.ask(input) as ReturnType<PodReads["ask"]>,
-  compact: ({ pod, offset, again }) =>
-    api.ask({
-      ...again,
-      pod,
-      ...(offset === undefined ? {} : { offset }),
-    }) as Promise<CompactAnswer>,
   tool: (input) => api.tool(input as Parameters<PodApi["tool"]>[0]),
   tables: (input) => api.tables(input),
+  store: ({ pod }) =>
+    Promise.resolve({
+      entries: (options) => api.entries({ ...options, pod }),
+      entry: (entry) => api.entry({ pod, entry }),
+      record: (record, options) =>
+        api.record({ pod, record, history: options?.history === true }),
+      counts: () => api.counts({ pod }),
+      review: () => api.review({ pod }),
+      imports: (options) => api.imports({ ...options, pod }),
+      import: (id) => api.import({ pod, import: id }),
+      subject: () => api.subject({ pod }),
+    }),
 });
 
 /** A tool of the runtime's list, which reads over `PodApi`. */

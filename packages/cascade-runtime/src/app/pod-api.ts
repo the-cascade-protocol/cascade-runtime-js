@@ -29,11 +29,7 @@ import {
 import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
 import {
   citedLabChange,
-  type CompactAnswer,
-  type CompactInput,
-  type PodReads,
   type TableLookups,
-  TOOLS as RUNTIME_TOOLS,
   unknownChangeTool,
 } from "../pod-tools.js";
 import { sixWords, typedWords } from "../six-words.js";
@@ -154,8 +150,6 @@ const WORTH_A_LOOK: PodTool = {
     "What a pod's page lists under Worth a look, in its order: each line's sentence, the ID of the entry it is about and its tag. It states what is flagged (an entry that needs review, a report that differs from ClinVar today, medications that share an ingredient), never why; there are none when nothing is.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
-
-const RUNTIME_ASK = RUNTIME_TOOLS.find(({ name }) => name === "ask")!;
 
 /** The tools `tool` runs that the runtime's `cascade-runtime/tools` does not offer, as a model is told of them. */
 export const POD_TOOLS: readonly PodTool[] = [WORTH_A_LOOK];
@@ -310,8 +304,6 @@ export interface PodHost {
   copySample?(name: string): Promise<Pod>;
   /** Loads the kits' pods again, giving their names, on a host that has no samples. */
   restore?(): Promise<string[]>;
-  /** A page of the pod's compact read, `pod` being the open pod `name` names; absent on a host that cannot make it. */
-  compact?(name: string, pod: Pod, input: CompactInput): Promise<CompactAnswer>;
   tables(pod?: Pod): Promise<Tables>;
   checkTables(): Promise<Checked[]>;
   /** Whether an encrypted pod is asked for its words, rather than refused. */
@@ -352,6 +344,19 @@ interface Underway {
 
 /** Each profile no one has said whether it is the subject's, with each hospital whose records name it. */
 async function waitingForAnswer(pod: Pod): Promise<Waiting[]> {
+  // A pod that keeps a store answers from its review (M2a); one that keeps none, as a browser's for now, from the question.
+  if (pod.store !== undefined)
+    return (
+      (await pod.store.review()) as readonly {
+        kind: string;
+        about: string;
+        records?: number;
+      }[]
+    ).flatMap((item) =>
+      item.kind === "profile-unanswered"
+        ? [{ profile: item.about, records: item.records ?? 0 }]
+        : [],
+    );
   return (await pod.ask("profile/What needs review")).flatMap((row) =>
     row.saidAbout === undefined &&
     row.saidNotAbout === undefined &&
@@ -982,28 +987,11 @@ export function podApi(
     };
   }
 
-  /** The runtime's `ask` tool, which makes the compact read's pages and their `next`, run over the host's compact read. */
-  async function askCompact(input: Input<"ask">) {
-    const { compact } = host;
-    const reads = (
-      compact === undefined
-        ? {}
-        : {
-            compact: async ({ pod: given, ...page }) => {
-              const name = await known(given);
-              return compact(name, await podNamed(name), page);
-            },
-          }
-    ) as PodReads;
-    return (await RUNTIME_ASK.run(reads, input)) as CompactAnswer;
-  }
-
   async function ask(input: Input<"ask">) {
-    if (input.format === "compact") return askCompact(input);
     if (input.format !== undefined && input.format !== "rows")
-      throw new Refusal("format must be rows or compact");
+      throw new Refusal("format must be rows");
     if (input.entries !== undefined)
-      throw new Refusal("entries need format compact");
+      throw new Refusal("entries are no longer asked of a question");
     const { pod: given, question = "", limit, offset = 0 } = input;
     const pod = await podNamed(await known(given));
     const rows = await pod.ask(question);

@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { randomId, Refusal, Unopened } from "@cascade-runtime/runtime";
 import { changeTools, findChanges } from "../changes.js";
 import { checkInput } from "../check.js";
-import { compactRead } from "../compact-read.js";
 import { openPod, tablesBeside } from "../index.js";
+import { keptStore } from "./store.js";
 import type { KeepStore, Pod } from "../pod.js";
 import type { Tables } from "../tables.js";
 import {
@@ -31,7 +31,7 @@ export interface PodsHost {
 
 /**
  * The pods of a folder: each folder in it that holds something and is not hidden, as `.answers/` and `.tables/` are.
- * With `options.store`, each pod is opened keeping a store beside it (#1124), which the store's tools read.
+ * Each pod is opened keeping a store beside it (#1124), which the tools read; `options.store` says how it is kept.
  */
 export function podsIn(
   folder: string,
@@ -57,10 +57,7 @@ export function podsIn(
       return names.sort();
     },
     open: (name) =>
-      openPod(
-        join(folder, name),
-        options.store === undefined ? {} : { store: options.store },
-      ),
+      openPod(join(folder, name), { store: options.store ?? keptStore }),
     tables: () => tablesBeside(folder),
   };
 }
@@ -125,10 +122,6 @@ export function podReads(
     },
     async store({ pod }) {
       return (await podNamed(pod)).store;
-    },
-    async compact({ pod, ...input }) {
-      const asked = await podNamed(pod);
-      return compactRead((question) => asked.ask(question), input);
     },
     async tool({ pod: name, tool: called, input = {} }) {
       unknownChangeTool(called);

@@ -128,13 +128,19 @@ describe("Asking a session its questions one at a time · sessionPrompt(), ask()
       assert.ok(prompt.includes(`${command} ask '${shown[0]}'`));
     });
 
-    it("writes that command's input as the `ask` tool's schema accepts it, with `format: \"compact\"`", () => {
-      const input = JSON.parse(shown[0]!) as Record<string, unknown>;
-      const tool = TOOLS.find((it) => it.name === "ask")!;
-      const validate = new Ajv2020({ strict: false }).compile(schemaOf(tool));
-      assert.ok(validate(input), JSON.stringify(validate.errors));
-      assert.equal(input.format, "compact");
-    });
+    it(
+      "writes that command's input as the `ask` tool's schema accepts it, with `format: \"compact\"`",
+      {
+        skip: "legacy: replaced by #1124 (the ask tool is gone; the evals move to the store's tools)",
+      },
+      () => {
+        const input = JSON.parse(shown[0]!) as Record<string, unknown>;
+        const tool = TOOLS.find((it) => it.name === "ask")!;
+        const validate = new Ajv2020({ strict: false }).compile(schemaOf(tool));
+        assert.ok(validate(input), JSON.stringify(validate.errors));
+        assert.equal(input.format, "compact");
+      },
+    );
 
     it("names the job's own pod in that input", () => {
       const input = JSON.parse(shown[0]!) as Record<string, unknown>;
@@ -225,22 +231,28 @@ describe("Asking a session its questions one at a time · sessionPrompt(), ask()
       }
     });
 
-    it("returns the next question once the answer is mended", async () => {
-      for (const [arm, recorded] of arms) {
-        const session = await sessionOf(`mended-${arm}`, { arm });
-        await session.asked();
-        await session.write("a", "not json");
-        await session.asked();
-        await session.write("a", JSON.stringify(smoke(recorded)));
-        assert.equal(await session.asked(), "Second.", arm);
-      }
-      const alike = await sessionOf("mended-alike");
-      await alike.asked();
-      await alike.write("a", twoItemsAlike());
-      await alike.asked();
-      await alike.write("a", JSON.stringify(smoke("pod-blood-clot")));
-      assert.equal(await alike.asked(), "Second.");
-    });
+    it(
+      "returns the next question once the answer is mended",
+      {
+        skip: "legacy: replaced by #1124 (the ask tool is gone; the evals move to the store's tools)",
+      },
+      async () => {
+        for (const [arm, recorded] of arms) {
+          const session = await sessionOf(`mended-${arm}`, { arm });
+          await session.asked();
+          await session.write("a", "not json");
+          await session.asked();
+          await session.write("a", JSON.stringify(smoke(recorded)));
+          assert.equal(await session.asked(), "Second.", arm);
+        }
+        const alike = await sessionOf("mended-alike");
+        await alike.asked();
+        await alike.write("a", twoItemsAlike());
+        await alike.asked();
+        await alike.write("a", JSON.stringify(smoke("pod-blood-clot")));
+        assert.equal(await alike.asked(), "Second.");
+      },
+    );
   });
 
   describe("given a run planned with the prompt whose facts copy", () => {

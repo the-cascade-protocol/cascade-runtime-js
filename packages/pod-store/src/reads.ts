@@ -159,6 +159,8 @@ export interface ReviewItem {
   readonly about: string;
   /** The records or revisions it names. */
   readonly names: readonly string[];
+  /** For a patient profile, how many records' current versions name it. */
+  readonly records?: number;
 }
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
@@ -754,6 +756,10 @@ export class Reads {
         names: membersOf(judgment),
       });
     }
+    const naming = this.db.prepare(
+      `SELECT count(*) AS records FROM current JOIN version ON version.iri = current.version
+       WHERE version.patient = ?`,
+    );
     // M2a: a profile a record's current version names, other than the subject, that no counting About or NotAbout
     // names; and one held back, a counting NotAbout and a person's standing About against it, unless a counting
     // NotAbout of that About's maker was made after it.
@@ -787,6 +793,7 @@ export class Reads {
         kind: String(row["kind"]) as ReviewItem["kind"],
         about: profile,
         names: [profile],
+        records: Number(naming.get(String(row["profile"]))?.["records"] ?? 0),
       });
     }
     // M19: each pair of records of a matcher Same that no longer counts, now in two entries, not judged different and

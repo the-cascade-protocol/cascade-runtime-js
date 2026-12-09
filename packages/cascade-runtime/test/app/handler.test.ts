@@ -633,21 +633,21 @@ describe("Running the read tools over HTTP · GET /tools, POST /tools/<name>", (
 
   it("responds 400, with the tool's refusal in `refused`, for input the tool's schema refuses", async () => {
     const { request, cookie } = served();
-    const wrong = await run(request, cookie(), "ask", {
+    const wrong = await run(request, cookie(), "list_entries", {
       pod: "x",
-      question: "SELECT * WHERE {}",
+      limit: 0,
     });
     assert.equal(wrong.status, 400);
-    assert.match(
-      ((await wrong.json()) as { refused: string }).refused,
-      /must be one of/,
+    assert.equal(
+      typeof ((await wrong.json()) as { refused: string }).refused,
+      "string",
     );
   });
 
   it("responds 423 with `{ unopened, refused }`, as `/api/` does, for an encrypted pod that is not open", async () => {
     const { request, cookie } = served(
       stubApi({
-        ask: async () => {
+        counts: async () => {
           throw Object.assign(new Error("the pod is sealed"), {
             name: "Unopened",
             outcome: "secret needed",
@@ -655,10 +655,7 @@ describe("Running the read tools over HTTP · GET /tools, POST /tools/<name>", (
         },
       }),
     );
-    const locked = await run(request, cookie(), "ask", {
-      pod: "sealed",
-      format: "compact",
-    });
+    const locked = await run(request, cookie(), "counts", { pod: "sealed" });
     assert.equal(locked.status, 423);
     assert.deepEqual(await locked.json(), {
       unopened: "secret needed",

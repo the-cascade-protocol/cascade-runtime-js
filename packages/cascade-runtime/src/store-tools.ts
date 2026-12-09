@@ -1,13 +1,7 @@
-// The model's read tools on the store's calls (#1124), in place of `ask(question)`: each takes what it wants by its
-// parameters, as the calls do. Offered only when a door is started with the store switched on; off, `ask` stays.
+// The model's read tools on the store's calls (#1124): each takes what it wants by its parameters, as the calls do.
+// `TOOLS` in `pod-tools.ts` lists them.
 import { Refusal } from "@cascade-runtime/runtime/refusal";
-import {
-  checked,
-  type DeclaredTool,
-  type PodReads,
-  type PodTool,
-  type ToolInput,
-} from "./pod-tools.js";
+import type { DeclaredTool, PodReads, ToolInput } from "./pod-tools.js";
 import type { InputSchema } from "./check.js";
 
 /**
@@ -76,8 +70,8 @@ const tool = (
   run: async (reads, input) => run(await storeOf(reads, input), input),
 });
 
-/** The read tools on the store's calls. */
-export const STORE_TOOLS: readonly PodTool[] = [
+/** The read tools on the store's calls, as `TOOLS` declares them. */
+export const STORE_DECLARED: readonly DeclaredTool[] = [
   tool(
     "list_entries",
     "A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it. Filter by kind and status, sorted and a page at a time; each names its records.",
@@ -175,10 +169,4 @@ export const STORE_TOOLS: readonly PodTool[] = [
     [],
     (store) => found(store.subject(), "subject", "for the pod"),
   ),
-].map(checked);
-
-/** The tools of `TOOLS` with `ask` replaced by the store's. */
-export const withStoreTools = (tools: readonly PodTool[]): PodTool[] => [
-  ...tools.filter(({ name }) => name !== "ask"),
-  ...STORE_TOOLS,
 ];
