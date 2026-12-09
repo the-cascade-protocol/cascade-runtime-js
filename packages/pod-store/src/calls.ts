@@ -44,6 +44,22 @@ export interface MemberShown extends MemberRead {
   readonly status: string | null;
 }
 
+/**
+ * One value an entry shows: a statement of one member's current version, with the record and version that state it
+ * and whether that record is the entry's lead (C6), whose values come first. A value on a node the version links to (a
+ * dosage, a reference bound, a padded time) carries `part`, the local name of the link that reaches it.
+ */
+export interface EntryFact {
+  readonly entry: string;
+  /** The property, its full IRI. */
+  readonly field: string;
+  readonly value: string;
+  readonly record: string;
+  readonly version: string;
+  readonly lead: boolean;
+  readonly part?: string;
+}
+
 /** `GET /entries/{id}`: the entry as a list shows it, and each member, its lead's first. */
 export interface EntryShown extends EntryListed {
   /** The member the status comes from (C6), or null when no member states one. */
@@ -51,6 +67,8 @@ export interface EntryShown extends EntryListed {
   /** A condition's abatement date, from the member its status comes from. */
   readonly abatement: string | null;
   readonly members: readonly MemberShown[];
+  /** Every value the entry shows, its lead's first (`EntryFact`). */
+  readonly fields: readonly EntryFact[];
 }
 
 const LIMIT = 50;
@@ -79,6 +97,79 @@ export class EntryCalls {
     this.#row = db.prepare("SELECT * FROM entry WHERE iri = ?");
     this.#kindOf = db.prepare("SELECT kind FROM record WHERE iri = ?");
     this.#values = valuesReader(db);
+    this.#statements = db.prepare(
+      "SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object",
+    );
+    this.#ids = db.prepare("SELECT iri FROM entry ORDER BY iri");
+  }
+
+  readonly #statements;
+  readonly #ids;
+
+  /**
+   * Every value an entry shows (`EntryFact`): each statement of each member's current version, the lead's first, and
+   * each statement of a node one of those statements links to, under the link's name. Empty for an entry the pod does
+   * not hold.
+   */
+  facts(entry: string): EntryFact[] {
+    const row = this.#row.get(entry);
+    if (row === undefined) return [];
+    const lead = String(row["lead"]);
+    const facts: EntryFact[] = [];
+    const members = this.#reads
+      .membersOf(entry)
+      .sort(
+        (a, b) =>
+          Number(b.record === lead) - Number(a.record === lead) ||
+          a.record.localeCompare(b.record),
+      );
+    for (const { record, version } of members) {
+      if (version === null) continue;
+      const of = { entry, record, version, lead: record === lead };
+      for (const said of this.#statements.all(version)) {
+        const field = long(String(said["predicate"]));
+        const value = objectOf(said);
+        facts.push({ ...of, field, value });
+        if (value === version || !isNode(said)) continue;
+        const part = field.split(/[#/]/).pop() ?? field;
+        for (const under of this.#statements.all(String(said["object"])))
+          facts.push({
+            ...of,
+            field: long(String(under["predicate"])),
+            value: objectOf(under),
+            part,
+          });
+      }
+    }
+    return facts;
+  }
+
+  /**
+   * What the pod says of whom it is about: each statement of the current version of every profile counted as theirs
+   * (M2, M2a), as `EntryFact`s whose `entry` is the subject. Empty when the pod names no subject.
+   */
+  personFacts(): EntryFact[] {
+    const subject = this.#reads.subject();
+    if (subject === undefined) return [];
+    return subject.profiles
+      .filter(({ counted }) => counted)
+      .flatMap(({ id }) => {
+        const current = this.#reads.record(id)?.current;
+        if (current == null) return [];
+        return this.#statements.all(current.version).map((said): EntryFact => ({
+          entry: subject.id,
+          field: long(String(said["predicate"])),
+          value: objectOf(said),
+          record: id,
+          version: current.version,
+          lead: false,
+        }));
+      });
+  }
+
+  /** `facts` of every entry the pod holds. */
+  allFacts(): EntryFact[] {
+    return this.#ids.all().flatMap((row) => this.facts(String(row["iri"])));
   }
 
   /** The kinds' words, as `kind` takes them. */
@@ -170,6 +261,7 @@ export class EntryCalls {
       statusFrom: from === null ? null : long(from),
       abatement: text(row["abatement"]),
       members,
+      fields: this.facts(id),
     };
   }
 
@@ -187,6 +279,14 @@ export class EntryCalls {
     };
   }
 }
+
+/** Whether a statement's object is an IRI or a blank node, which has neither datatype nor language. */
+const isNode = (said: Record<string, unknown>): boolean =>
+  String(said["datatype"] ?? "") === "" && String(said["lang"] ?? "") === "";
+
+/** A statement's object: an IRI written out in full, a literal as it is. */
+const objectOf = (said: Record<string, unknown>): string =>
+  isNode(said) ? long(String(said["object"])) : String(said["object"]);
 
 /** A cursor: the text's UTF-8 bytes in unpadded base64url, the same in a browser as on Node. */
 function toCursor(text: string): string {

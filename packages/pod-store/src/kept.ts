@@ -87,6 +87,8 @@ export interface StoreCalls {
   subject: Reads["subject"];
   entries: PodIndex["calls"]["entries"];
   entry: PodIndex["calls"]["entry"];
+  allFacts: PodIndex["calls"]["allFacts"];
+  personFacts: PodIndex["calls"]["personFacts"];
   labResults: PodIndex["facts"]["labResults"];
   medicationHistory: PodIndex["facts"]["medicationHistory"];
   joinedBy: PodIndex["facts"]["joinedBy"];
@@ -146,6 +148,8 @@ export async function keptOn(
       subject: () => reads.subject(),
       entries: (options) => calls.entries(options),
       entry: (id) => calls.entry(id),
+      allFacts: () => calls.allFacts(),
+      personFacts: () => calls.personFacts(),
       labResults: (options) => facts.labResults(options),
       medicationHistory: () => facts.medicationHistory(),
       joinedBy: () => facts.joinedBy(),

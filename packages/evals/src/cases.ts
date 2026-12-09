@@ -9,6 +9,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { componentsOf } from "@cascade-runtime/runtime/node";
+import { keptStore } from "cascade-runtime/store";
 import {
   type Citation,
   openPod,
@@ -393,5 +394,5 @@ export async function prepare(
  * that runs (or a test's setup), never here: the runtime refuses it once any pod has opened.
  */
 export async function openPrepared(prepared: Prepared): Promise<Pod> {
-  return openPod(join(prepared.pods, prepared.pod));
+  return openPod(join(prepared.pods, prepared.pod), { store: keptStore });
 }

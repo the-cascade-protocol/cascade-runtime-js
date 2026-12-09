@@ -15,6 +15,17 @@ export interface EntryFacts {
  * The store's reads of one pod, as `@cascade-runtime/pod-store`'s `Reads` gives them; said here by shape, so this
  * package does not depend on the store. `entries` and `entry` are there once the store lists entries.
  */
+/** One value an entry shows, as the store's `entry(id).fields` give them. */
+export interface StoreFact {
+  readonly entry: string;
+  readonly field: string;
+  readonly value: string;
+  readonly record: string;
+  readonly version: string;
+  readonly lead: boolean;
+  readonly part?: string;
+}
+
 export interface StoreReads {
   record(id: string, options?: { history?: boolean }): unknown;
   counts(): unknown;
@@ -28,6 +39,10 @@ export interface StoreReads {
   subject(): unknown;
   entries?(options: Readonly<Record<string, unknown>>): unknown;
   entry?(id: string): unknown;
+  /** Every value each entry shows, each with the record and version that state it. */
+  allFacts?(): readonly StoreFact[];
+  /** What the current versions of the profiles counted as the subject's say, the subject as each fact's `entry`. */
+  personFacts?(): readonly StoreFact[];
   /** Each lab result entry's test, code, value, unit, time and status, the latest first; given a code, that test's. */
   labResults?(options?: { code?: string }): readonly EntryFacts[];
   /** Each medication entry's name, code, status, lifecycle and dates. */
