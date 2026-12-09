@@ -234,6 +234,7 @@ async function buildExampleSite(
           title,
           chrome,
           beside,
+          "The story",
         ),
       ),
     );

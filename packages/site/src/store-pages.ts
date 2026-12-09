@@ -25,6 +25,8 @@ export function storePages(
   named?: string,
 ): Map<string, string> {
   const pages = new Map<string, Html>();
+  /** Each page's heading, which its title leads with. */
+  const headings = new Map<string, string>();
   const counts = (store.counts() as readonly KindCount[]).filter(
     ({ records }) => records > 0,
   );
@@ -103,6 +105,7 @@ ${table(
   );
 
   for (const [kind, entries] of entriesOf) {
+    headings.set(paths.of("kinds", kind), kind);
     pages.set(
       paths.of("kinds", kind),
       markup`<h1>${kind}</h1>
@@ -120,6 +123,10 @@ ${table(
     for (const listed of entries) {
       const entry = store.entry(listed.id);
       if (entry === undefined) continue;
+      headings.set(
+        paths.of("entries", entry.id),
+        entry.name ?? short(entry.id),
+      );
       pages.set(
         paths.of("entries", entry.id),
         markup`<h1>${entry.name ?? short(entry.id)}</h1>
@@ -153,6 +160,12 @@ ${table(
   for (const id of records) {
     const record = store.record(id, { history: true });
     if (record === undefined) continue;
+    headings.set(
+      paths.of("records", id),
+      record.sourceRecordId === null
+        ? record.kind
+        : `${record.kind} ${record.sourceRecordId}`,
+    );
     pages.set(
       paths.of("records", id),
       markup`<h1>${record.kind}${record.sourceRecordId !== null && markup` <code>${record.sourceRecordId}</code>`}</h1>
@@ -195,6 +208,7 @@ ${table(
 
   for (const each of imported) {
     if (each === undefined) continue;
+    headings.set(paths.of("imports", each.id), each.label ?? each.kind);
     pages.set(
       paths.of("imports", each.id),
       markup`<h1>${each.label ?? each.kind}</h1>
@@ -225,7 +239,10 @@ ${table(
 
   const out = new Map<string, string>();
   for (const [path, main] of pages)
-    out.set(path, storePage(path, main, title, chrome, beside));
+    out.set(
+      path,
+      storePage(path, main, title, chrome, beside, headings.get(path)),
+    );
   out.set(STYLESHEET_FILE, STYLESHEET);
   return out;
 }
@@ -237,6 +254,8 @@ export function storePage(
   title: string,
   chrome: Chrome,
   beside: readonly { readonly href: string; readonly label: string }[] = [],
+  /** The page's own heading, which its title leads with; the front page's title is the pod's alone. */
+  heading?: string,
 ): string {
   const up = "../".repeat(path.split("/").length - 1);
   return relinked(
@@ -247,7 +266,7 @@ export function storePage(
           ? title === "The pod"
             ? title
             : ["The pod · ", title]
-          : [title, " · ", path],
+          : [heading ?? path, " · ", title],
       stylesheet: `${up}${STYLESHEET_FILE}`,
       nav: markup`<a href="${up}index.html">${title}</a>${beside.map(({ href, label }) => markup` <a href="${up}${href}">${label}</a>`)}`,
       main,
