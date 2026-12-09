@@ -17,6 +17,17 @@ import { long } from "./terms.js";
 /** Up to how many records reached `Entries` looks up in the `left_out` view one by one. */
 const FEW = 1000;
 
+/** The judgments a lens counts and the table its entries are kept in: everyday, or export (`export.ts`). */
+export interface Lens {
+  readonly judgments: "counting_judgment" | "export_judgment";
+  readonly members: "entry_member" | "export_member";
+}
+
+export const EVERYDAY: Lens = {
+  judgments: "counting_judgment",
+  members: "entry_member",
+};
+
 export class Entries {
   readonly #person;
   readonly #personsSame;
@@ -30,7 +41,11 @@ export class Entries {
   readonly #dropOne;
   readonly #keep;
 
-  constructor(readonly db: Database) {
+  constructor(
+    readonly db: Database,
+    readonly lens: Lens = EVERYDAY,
+  ) {
+    const { judgments, members } = lens;
     // The records a step reads about, put in a table of their own so that each step is one query for all of them. Each
     // query goes from that table out by the indexes (CROSS JOIN keeps the order), so one record costs one record's reads.
     db.exec(
@@ -41,20 +56,20 @@ export class Entries {
     );
     this.#mates = db.prepare(
       `SELECT DISTINCT mate.record FROM temp.entries_at at
-       CROSS JOIN entry_member member ON member.record = at.record
-       CROSS JOIN entry_member mate ON mate.entry = member.entry`,
+       CROSS JOIN ${members} member ON member.record = at.record
+       CROSS JOIN ${members} mate ON mate.entry = member.entry`,
     );
     this.#sames = db.prepare(
       `SELECT DISTINCT judgment.iri AS same, other.member FROM temp.entries_at at
        CROSS JOIN judgment_member member ON member.member = at.record
-       CROSS JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       CROSS JOIN ${judgments} judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
        CROSS JOIN judgment_member other ON other.judgment = judgment.iri`,
     );
     this.#differents = db.prepare(
       `SELECT DISTINCT member.member, other.member AS other, judgment.attributed_to AS maker
        FROM temp.entries_at at
        CROSS JOIN judgment_member member ON member.member = at.record
-       CROSS JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Different'
+       CROSS JOIN ${judgments} judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Different'
        CROSS JOIN judgment_member other ON other.judgment = judgment.iri AND other.member <> member.member`,
     );
     // The clinical records reached, but those left out. For many records SQLite works the view out once; for a few,
@@ -81,18 +96,18 @@ export class Entries {
     );
     this.#personsSame = db.prepare(
       `SELECT 1 FROM judgment_member member
-       JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       JOIN ${judgments} judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
        WHERE member.member = ? AND EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attributed_to AND class = 'prov:Person')
          AND EXISTS (SELECT 1 FROM judgment_member both WHERE both.judgment = judgment.iri AND both.member = ?)
        LIMIT 1`,
     );
     this.#was = db.prepare(
       `SELECT member.record, member.entry FROM temp.entries_at at
-       CROSS JOIN entry_member member ON member.record = at.record`,
+       CROSS JOIN ${members} member ON member.record = at.record`,
     );
-    this.#dropOne = db.prepare("DELETE FROM entry_member WHERE record = ?");
+    this.#dropOne = db.prepare(`DELETE FROM ${members} WHERE record = ?`);
     this.#keep = db.prepare(
-      "INSERT INTO entry_member (record, entry) VALUES (?, ?)",
+      `INSERT INTO ${members} (record, entry) VALUES (?, ?)`,
     );
   }
 
@@ -171,7 +186,7 @@ export class Entries {
 
   /** Works out every entry again. */
   workOutAll(): void {
-    this.db.exec("DELETE FROM entry_member");
+    this.db.exec(`DELETE FROM ${this.lens.members}`);
     this.workOut(
       this.db
         .prepare("SELECT iri FROM record")

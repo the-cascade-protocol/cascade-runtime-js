@@ -199,6 +199,7 @@ export function conformanceEntries(
   address: string,
   paths: readonly string[],
   lens?: Parameters<typeof entriesRead>[4],
+  under?: Parameters<typeof entriesRead>[5],
 ): Promise<EntriesRead> {
-  return entriesRead(() => newPodStore(), pod, address, paths, lens);
+  return entriesRead(() => newPodStore(), pod, address, paths, lens, under);
 }

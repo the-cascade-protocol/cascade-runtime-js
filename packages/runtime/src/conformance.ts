@@ -180,14 +180,15 @@ export interface ConformanceOptions {
   /** The vocabulary's shapes, which a kit's check 2 reads; without them, no kit's checks are run. */
   readonly shapes?: Shapes;
   /**
-   * The pod's entries as its store answers them, for the files a step's writer reads: given, the steps that read the
-   * entries under the everyday lens read them from it, in place of the view files (#1124).
+   * The pod's entries as its store answers them, for the files a step's writer reads, under the lens the example reads
+   * the pod under: given, the steps that read the entries read them from it, in place of the view files (#1124).
    */
   readonly entriesOf?: (
     pod: Pick<Files, "read">,
     address: string,
     paths: readonly string[],
     lens?: EntriesLens,
+    under?: "everyday" | "export",
   ) => Promise<EntriesRead>;
   /** The feature files to run, by their paths; every one of the vocabulary when not given. */
   readonly features?: readonly string[];
@@ -640,7 +641,7 @@ class Run {
     const handled = await handles;
     const { entriesOf } = this.#options;
     const entries =
-      entriesOf === undefined || lens !== "everyday"
+      entriesOf === undefined || (lens !== "everyday" && lens !== "export")
         ? undefined
         : lazyEntries(async () => {
             const tables = await this.#tables(person.folder, replayed);
@@ -654,6 +655,7 @@ class Run {
                     ...storeMatcherInputs(tables, vocabulary),
                     layout: this.layout,
                   },
+              lens,
             );
           });
     return {
