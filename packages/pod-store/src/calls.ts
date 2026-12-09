@@ -6,7 +6,7 @@ import { long } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 
 /** `GET /entries`: which entries, in what order, and which page. */
-export interface EntriesAsked {
+interface EntriesAsked {
   /** A kind's word, as `kinds()` gives them: `allergy`, `lab-result`. Every clinical kind when not given. */
   readonly kind?: string;
   /** Only entries with this status; `all` or not given for every entry. */
@@ -39,10 +39,10 @@ export interface EntryListed {
 }
 
 /** A page of entries. */
-export type EntriesPage = Page<EntryListed>;
+type EntriesPage = Page<EntryListed>;
 
 /** A member of an entry with what its current version says a list shows. */
-export interface MemberShown extends MemberRead {
+interface MemberShown extends MemberRead {
   readonly lead: boolean;
   readonly name: string | null;
   readonly status: string | null;

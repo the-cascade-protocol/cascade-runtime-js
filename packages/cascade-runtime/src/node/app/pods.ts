@@ -3,11 +3,8 @@
 import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { podStated, Refusal, Unopened } from "@cascade-runtime/runtime";
-import { notOpenedHere } from "../../app/pod-api.js";
-import { openPod } from "../../index.js";
+import { podStated } from "@cascade-runtime/runtime";
 import { seconds } from "../../phase.js";
-import type { Pod } from "../../pod.js";
 import { loadSample } from "../../samples.js";
 import { resolved } from "../resolved.js";
 
@@ -19,23 +16,6 @@ export const KITS = [
   "tamsin-vale",
 ];
 export const POD_NAME = /^[a-z0-9][a-z0-9._-]*$/;
-
-/**
- * The pod `name` in `folder`, opened without words, as the scripts and the MCP server do: an encrypted pod is a
- * `Refusal` saying so in one line, since only the app asks for its six words.
- */
-export async function openWithoutWords(
-  name: string,
-  folder: string,
-): Promise<Pod> {
-  try {
-    return await openPod(folder);
-  } catch (error) {
-    if (error instanceof Unopened && error.outcome === "secret needed")
-      throw new Refusal(notOpenedHere(name));
-    throw error;
-  }
-}
 
 /**
  * The pods there are, by name: a folder still empty is none, so reading it never makes a pod, and neither is

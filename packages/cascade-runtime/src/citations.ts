@@ -125,7 +125,7 @@ export interface Tie {
   readonly kind?: RecordKind;
 }
 
-export type RecordKind =
+type RecordKind =
   | "lab"
   | "observation"
   | "immunization"
@@ -150,7 +150,7 @@ const KIND_OF_WORD: Readonly<Record<string, RecordKind>> = {
 };
 
 /** The kind of record a pod tool call answers with, from its input; undefined for one that answers of several kinds. */
-export function kindOfCall(call: Call): RecordKind | undefined {
+function kindOfCall(call: Call): RecordKind | undefined {
   if (call.tool === "lab_series" || call.tool === "find_changes") return "lab";
   if (call.tool === "timeline") return "medication";
   const word = call.input.kind;
@@ -173,7 +173,7 @@ export type Backing =
   | { readonly backed: true }
   | { readonly backed: false; readonly reason: string };
 
-export type Mutable = { -readonly [K in keyof Fields]: string[] };
+type Mutable = { -readonly [K in keyof Fields]: string[] };
 export const fresh = (): Mutable => ({
   value: [],
   unit: [],
@@ -834,7 +834,7 @@ const attribute = (tag: string, name: string) =>
   new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 
 /** A C-CDA entry's fields, its reference ranges left out: value, unit, statusCode, codes, names, ids, times, text. */
-export function ccdaFields(xml: string): Fields {
+function ccdaFields(xml: string): Fields {
   const f = fresh();
   const own = xml.replace(
     /<(\w+:)?referenceRange\b[\s\S]*?<\/(\w+:)?referenceRange>/g,
@@ -924,7 +924,7 @@ const STATUS_WORDS =
  * a unit, is a value; a range is not), its words, the dates it writes (from or started, a start; stopped, discontinued
  * or ended, an end), its status words and its id.
  */
-export function narrativeFields(xml: string): Fields {
+function narrativeFields(xml: string): Fields {
   const f = fresh();
   const text = plain(xml);
   f.text.push(text);
@@ -1340,7 +1340,7 @@ export const quoted = (quote: string, texts: readonly string[]): boolean =>
   quote.trim() !== "" && holds("text", quote, texts);
 
 /** The fewest words a quote shows anything with, unless the text it is found in is shorter. */
-export const QUOTE_WORDS = 3;
+const QUOTE_WORDS = 3;
 const wordsIn = (text: string) => text.match(/\S+/g)?.length ?? 0;
 
 /** Whether a quote found in one of `texts` is three words, or all of a text of fewer. */

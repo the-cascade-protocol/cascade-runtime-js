@@ -134,7 +134,7 @@ export interface EntryShows {
 }
 
 /** One line of the store's review. */
-export interface ReviewLine {
+interface ReviewLine {
   readonly kind: string;
   readonly names: readonly string[];
 }

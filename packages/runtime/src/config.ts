@@ -13,7 +13,7 @@ export interface RuntimeConfig {
 }
 
 /** The reference tables an app reads: the feeds, and the repository whose feed's shape and fixtures they follow. */
-export interface TablesConfig {
+interface TablesConfig {
   readonly repository: Followed;
   /** Each feed's URL, read in this order. */
   readonly feeds: readonly string[];

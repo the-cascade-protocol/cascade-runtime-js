@@ -31,7 +31,7 @@ export interface Feature {
 }
 
 /** The first paragraph of a feature's description as one line, or empty when it has no description. */
-export function introductionOf(description: string | undefined): string {
+function introductionOf(description: string | undefined): string {
   const paragraphs = (description ?? "")
     .split(/\r?\n\s*\r?\n/)
     .map((paragraph) => paragraph.trim().replace(/\s*\r?\n\s*/g, " "))

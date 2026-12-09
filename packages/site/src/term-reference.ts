@@ -128,7 +128,7 @@ function firstSentence(comment: string): string {
 }
 
 /** The longest a class's gloss on the index is, its closing "…" counted. */
-export const GLOSS_LIMIT = 100;
+const GLOSS_LIMIT = 100;
 
 /** A comment's first sentence cut at its first colon or semicolon, or at a word before GLOSS_LIMIT, and closed with "…" when cut. */
 export function gloss(comment: string): string {
@@ -151,7 +151,7 @@ interface Entry {
 }
 
 /** A rule of a feature file whose text writes a query's path. */
-export interface RuleNaming {
+interface RuleNaming {
   readonly path: string;
   readonly number: string;
   readonly name: string;
@@ -203,7 +203,7 @@ export function namedInQuery(text: string): Set<string> {
 }
 
 /** Each IRI prose names: in brackets, as an address, or by a prefix this site knows. */
-export function namedInText(text: string): Set<string> {
+function namedInText(text: string): Set<string> {
   const named = new Set<string>();
   for (const [, iri] of text.matchAll(BRACKETED)) named.add(iri ?? "");
   for (const [address] of text.matchAll(ADDRESS))

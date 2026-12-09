@@ -10,7 +10,7 @@ import { devOptions, under } from "./app/dev-options.js";
 export { DEMO_WORKER, devOptions, under };
 
 /** Where the runtime's files go under the base, as `configureRuntime({ base })` names them. */
-export const RUNTIME_FOLDER = "cascade-runtime/";
+const RUNTIME_FOLDER = "cascade-runtime/";
 
 /** The file of the browser build that lists, for each entry, the files a page loads with it. */
 const PRELOADS = "preloads.json";
@@ -20,7 +20,7 @@ const IMPORTS: Record<string, string> = {
   app: "cascade-runtime/app",
 };
 
-export interface CascadeRuntimeOptions {
+interface CascadeRuntimeOptions {
   /** Whether this is the build that runs the runtime in the page; the plugin does nothing for another. Default true. */
   browser?: boolean;
   /** Where the runtime's files go under the base. Default `RUNTIME_FOLDER`. */

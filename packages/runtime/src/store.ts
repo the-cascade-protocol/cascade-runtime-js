@@ -1,5 +1,5 @@
-import { counted, timedAside } from "./probe.js";
-import { iri, type Term, type Triple, written } from "./rdf.js";
+import { timedAside } from "./probe.js";
+import type { Term, Triple } from "./rdf.js";
 
 export type Row = ReadonlyMap<string, Term>;
 
@@ -185,115 +185,6 @@ export class Union implements Dataset {
     return timedAside("union.holds", () =>
       this.store.holds(triples, this.#graphs),
     );
-  }
-}
-
-/**
- * A union over another's store, changed for a while and then put back: each graph it first drops or changes is read as
- * the store holds it, and `restore` drops every graph changed and adds back what each held. A triple added names its
- * blank node by its label, so each blank node put back is the node it was, where a load would name it afresh. A graph
- * of the union that held nothing is named again, so the store lists the graphs the union does. Once restored, the union
- * is never read or changed again.
- */
-export class RestorableUnion extends Union {
-  readonly #before = new Map<
-    string,
-    { readonly triples: readonly Triple[]; readonly inUnion: boolean }
-  >();
-  #added = 0;
-  #moved = 0;
-  #restored = false;
-
-  /** The quads the store has had removed and added again, or added and removed, by the restores so far. */
-  get moved(): number {
-    return this.#moved;
-  }
-
-  #open(): void {
-    if (this.#restored)
-      throw new Error("the union was restored and is used again");
-  }
-
-  async #keep(graph: string): Promise<void> {
-    this.#open();
-    if (this.#before.has(graph)) return;
-    const triples = await this.store.construct(
-      `CONSTRUCT { ?s ?p ?o } WHERE { GRAPH ${written(iri(graph))} { ?s ?p ?o } }`,
-      new Set(),
-    );
-    counted("view.quadsMoved", triples.length);
-    this.#before.set(graph, { triples, inUnion: this.graphs.has(graph) });
-  }
-
-  override async loadTurtle(
-    turtle: Uint8Array | string,
-    graph: string,
-  ): Promise<void> {
-    await this.#keep(graph);
-    await super.loadTurtle(turtle, graph);
-  }
-
-  override async loadFiles(
-    files: readonly GraphFile[],
-    options?: LoadFilesOptions,
-  ): Promise<void> {
-    for (const { graph } of files) await this.#keep(graph);
-    await super.loadFiles(files, options);
-  }
-
-  override async add(triples: Iterable<Triple>, graph: string): Promise<void> {
-    await this.#keep(graph);
-    const all = [...triples];
-    this.#added += all.length;
-    await super.add(all, graph);
-  }
-
-  override async drop(graph: string): Promise<void> {
-    await this.#keep(graph);
-    await super.drop(graph);
-  }
-
-  override async removeSubjects(
-    graph: string,
-    subjects: Iterable<string>,
-    options?: { count?: boolean },
-  ): Promise<number> {
-    await this.#keep(graph);
-    return super.removeSubjects(graph, subjects, options);
-  }
-
-  override async select(query: string): Promise<Rows> {
-    this.#open();
-    return super.select(query);
-  }
-
-  override async ask(query: string): Promise<boolean> {
-    this.#open();
-    return super.ask(query);
-  }
-
-  override async construct(query: string): Promise<Triple[]> {
-    this.#open();
-    return super.construct(query);
-  }
-
-  override async holds(triples: readonly Triple[]): Promise<boolean[]> {
-    this.#open();
-    return super.holds(triples);
-  }
-
-  /** Puts the store back as it held each graph changed, and retires the union. */
-  async restore(): Promise<void> {
-    this.#open();
-    this.#restored = true;
-    this.#moved += this.#added;
-    for (const [graph, { triples, inUnion }] of this.#before) {
-      await this.store.drop(graph);
-      if (triples.length > 0) await this.store.add(triples, { graph });
-      else if (inUnion) await this.store.loadTurtle("", { graph });
-      this.#moved += triples.length;
-      counted("view.quadsMoved", triples.length);
-    }
   }
 }
 

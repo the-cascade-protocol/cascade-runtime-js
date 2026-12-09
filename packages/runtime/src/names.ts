@@ -181,7 +181,7 @@ export function fileStem(name: string): string {
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 
 /** The IRI of each naming rule, by the rule term's local name less `NamingRule`. */
-export const NAMING_RULES = Object.freeze({
+const NAMING_RULES = Object.freeze({
   RecordFromServer: `${CASCADE}RecordFromServerNamingRule`,
   RecordFromDocument: `${CASCADE}RecordFromDocumentNamingRule`,
   RecordFromCcda: `${CASCADE}RecordFromCcdaNamingRule`,

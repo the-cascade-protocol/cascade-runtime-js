@@ -47,7 +47,7 @@ const BATCH = 32;
 export type Handles = NonNullable<Awaited<ReturnType<typeof Words.handlesOf>>>;
 
 /** A term as `prefix:name` when the site knows its prefix, or else the IRI whole. */
-export type Curie = string;
+type Curie = string;
 
 /**
  * What a file is. A stored document's bytes are `bytes`; every other kind is read from the file's own statements:
@@ -56,7 +56,7 @@ export type Curie = string;
  * assertion), `retraction`, `import`, `session`, `matcherrun`, `act` (any other act's file), `document`, `series`,
  * `subject`, `profile`, `preferences`, `typeindex`, `manifest`; any other is `other`.
  */
-export type FileKind =
+type FileKind =
   | "bytes"
   | "revision"
   | "version"
@@ -79,13 +79,13 @@ export type FileKind =
   | "other";
 
 /** Where a file's writer is: a row of the log, `0` for files no act names (the pod's making). */
-export type Writer = number;
+type Writer = number;
 
 /**
  * Every reference between parts of the object is an index: into `files` (a "file index"), `log` (a "row"), `queries`,
  * `entries` or `matcherRules`. `files` is sorted by path, so an index is stable for one build.
  */
-export interface ExplorerFile {
+interface ExplorerFile {
   readonly path: string;
   readonly bytes: number;
   readonly kind: FileKind;
@@ -130,7 +130,7 @@ export interface Arrival {
 }
 
 /** What the pod states of a note or a question: no verdict, and nothing about whether it counts. */
-export interface ExplorerNote {
+interface ExplorerNote {
   readonly motivation?: Curie;
   /** The record files it is about. */
   readonly about: readonly number[];
@@ -139,7 +139,7 @@ export interface ExplorerNote {
   readonly text?: string;
 }
 
-export interface ExplorerJudgment {
+interface ExplorerJudgment {
   readonly verdict?: Curie;
   /** `matcher` for a judgment the matcher made, `person` for any other. */
   readonly by: "matcher" | "person";
@@ -156,7 +156,7 @@ export interface ExplorerJudgment {
 }
 
 /** What the layout files, by folder or by file. */
-export interface ExplorerPlacement {
+interface ExplorerPlacement {
   readonly folder?: string;
   readonly file?: string;
   readonly class?: Curie;
@@ -198,7 +198,7 @@ export interface ExplorerAct {
   }[];
 }
 
-export interface ExplorerKit {
+interface ExplorerKit {
   readonly name: string;
   readonly feature: string;
   readonly steps: readonly {
@@ -232,7 +232,7 @@ export interface ExplorerKit {
 }
 
 /** An entry as the store gives it (`entries` and `entry`), with its members as files of the pod. */
-export interface ExplorerEntry {
+interface ExplorerEntry {
   readonly id: string;
   /** The kind, as the store names it (`allergy`, `medication`). */
   readonly kind: string;
@@ -249,7 +249,7 @@ export interface ExplorerEntry {
 }
 
 /** A read of the store and the vocabulary's `queries/reads/` query that says the same in SPARQL. */
-export interface ExplorerRead {
+interface ExplorerRead {
   /** The store's call. */
   readonly call: string;
   /** The query's index in `queries`, absent where the vocabulary holds none of the call's name. */
@@ -258,7 +258,7 @@ export interface ExplorerRead {
   readonly rows: readonly (readonly string[])[];
 }
 
-export interface ExplorerQuery {
+interface ExplorerQuery {
   /** The path in the vocabulary, and, under the site's `queries/`, where the query's text is. */
   readonly path: string;
   readonly group: string;
@@ -272,7 +272,7 @@ export interface ExplorerQuery {
 }
 
 /** A rule of a rule-list version a matcher judgment was asserted under, and the query it names. */
-export interface ExplorerMatcherRule {
+interface ExplorerMatcherRule {
   readonly rule: Curie;
   readonly version: string;
   /** The query's index in `queries`, absent where the rule names none the vocabulary holds. */
@@ -284,7 +284,7 @@ export interface ExplorerMatcherRule {
   readonly problem?: string;
 }
 
-export interface ExplorerHop {
+interface ExplorerHop {
   readonly file: number;
   readonly triples: readonly {
     readonly predicate: Curie;
@@ -430,7 +430,7 @@ function partsOf(text: string): {
 }
 
 /** What the explorer is built from: the pod's files, the vocabulary, and the store that reads the pod (#1124). */
-export interface ExplorerSource {
+interface ExplorerSource {
   readonly vocabulary: Files;
   readonly layout: Layout;
   readonly pod: Files;

@@ -12,7 +12,7 @@ const RUNTIME = ["packages", "cascade-runtime", "dist", "src"];
  * a client that can ask the person, each with the schema `schemaOf` gives the server. The package must be built, as `tsc -b`
  * leaves it.
  */
-export async function registeredTools(root: string): Promise<McpTool[]> {
+async function registeredTools(root: string): Promise<McpTool[]> {
   const load = async <T>(file: string) =>
     (await import(pathToFileURL(join(root, ...RUNTIME, file)).href)) as T;
   const { toolsFor } =

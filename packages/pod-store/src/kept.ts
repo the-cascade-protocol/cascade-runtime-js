@@ -18,7 +18,7 @@ export interface StoreSql {
 }
 
 /** What made a kept store: its SQL and the build that works it out. A store made by anything else is made again. */
-export function madeBy(sql: StoreSql): string {
+function madeBy(sql: StoreSql): string {
   return bytesToHex(
     sha256(utf8ToBytes(`${sql.layout}|${sql.derived}|${sql.build}`)),
   );

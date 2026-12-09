@@ -6,7 +6,7 @@ import type { Table } from "./layout.js";
  * rows it names, and from a table to the table that lists its classes. Every table's `file` is left out, as are
  * `file`, `is_a` and `other`, which every table would have a line to.
  */
-export function diagramOf(layout: readonly Table[]): string {
+function diagramOf(layout: readonly Table[]): string {
   const lines = ["erDiagram"];
   const said = (words: string): string => `"${words.replaceAll('"', "'")}"`;
   for (const { name, classesIn, columns, repeating } of layout) {

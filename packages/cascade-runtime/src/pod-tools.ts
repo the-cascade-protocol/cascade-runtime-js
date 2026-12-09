@@ -47,7 +47,7 @@ export type {
 // ---- Shapes. ----
 
 /** A lab change as `find_changes` gives it: compact, with the entry of its medication kept so it can be cited. */
-export type CitedLabChange = CompactLabChange & {
+type CitedLabChange = CompactLabChange & {
   medication: CompactLabChange["medication"] & { entry: string };
 };
 
@@ -151,7 +151,7 @@ export type Checked<T, N> =
       readonly notChecked: readonly N[];
     };
 
-export const TABLES_OFF =
+const TABLES_OFF =
   "The reference tables are off, so nothing is checked against them: cascade-mcp reads them only when started with --check-tables.";
 
 /** `reference_table_checks`' answer: with the tables, each check as `Checked`; without them, that they are off. */

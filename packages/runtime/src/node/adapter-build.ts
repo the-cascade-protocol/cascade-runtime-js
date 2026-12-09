@@ -106,7 +106,7 @@ function runDescription(env: NodeJS.ProcessEnv): string {
   }
 }
 
-export interface Picked {
+interface Picked {
   readonly commit: string;
   /** How the commit was picked, for the run's log. */
   readonly how: string;

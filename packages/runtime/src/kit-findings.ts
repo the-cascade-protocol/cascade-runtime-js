@@ -17,12 +17,10 @@ const SH_VIOLATION = "http://www.w3.org/ns/shacl#Violation";
 export const KIT_FINDINGS_CHECK = "the-documents-of-the-kit-are-converted";
 
 /** The imports, by kit and step, whose export its importer cannot read. */
-export const KNOWN_SKIPPED: readonly string[] = [
-  "conformance/priya-natarajan E11",
-];
+const KNOWN_SKIPPED: readonly string[] = ["conformance/priya-natarajan E11"];
 
 /** What holds a kit's check from passing on nothing: an import skipped that is not known, or no document converted. */
-export function unvouchedFor(
+function unvouchedFor(
   kit: string,
   found: { readonly skipped: readonly string[]; readonly converted: number },
 ): string[] {
@@ -51,7 +49,7 @@ export async function shapeViolations(
 }
 
 /** What the kits' documents fail. */
-export interface KitFindings {
+interface KitFindings {
   /** One line for each failure, with the kit's name first. */
   readonly differ: string[];
   readonly skipped: string[];

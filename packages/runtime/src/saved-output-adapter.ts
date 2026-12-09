@@ -3,7 +3,7 @@ import type { Files } from "./files.js";
 import { documentName } from "./names.js";
 
 /** Where a story's import step keeps what it read and what its adapter made of it. */
-export interface SavedOutput {
+interface SavedOutput {
   /** The folder of the export, whose files are the documents, or the one file downloaded. */
   readonly export: string;
   /** The folder holding, under each document's file stem, `graph.ttl` for a document that is converted. */

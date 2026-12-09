@@ -35,7 +35,7 @@ export interface ResolverOptions {
 }
 
 /** The sibling checkout named `name` in the first of `folders` that holds one. */
-export function siblingIn(
+function siblingIn(
   folders: readonly string[],
   name: string,
 ): string | undefined {
@@ -205,7 +205,7 @@ async function gitFolder(checkout: string): Promise<string> {
  * as this is the same, so a commit, a checkout of another branch or a `git add` is seen; an edit of a file git has not been
  * told of is not, as it moves none of them.
  */
-export async function checkoutStamp(checkout: string): Promise<string> {
+async function checkoutStamp(checkout: string): Promise<string> {
   const dir = await gitFolder(checkout);
   const head = await readFile(join(dir, "HEAD"), "utf8").catch(() => "");
   const ref = /^ref:\s*(\S+)/.exec(head)?.[1];
@@ -223,7 +223,7 @@ export async function checkoutStamp(checkout: string): Promise<string> {
 }
 
 /** The checkout a component is read from on disk, if it is: the sibling first, then the folder handed in. */
-export function localCheckout(
+function localCheckout(
   component: Followed,
   options: ResolverOptions,
 ): string | undefined {

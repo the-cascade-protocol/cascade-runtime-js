@@ -14,7 +14,7 @@ import { DATABASE, STORE_DATABASE } from "../databases.js";
 /** How long a deletion waits before it says the pods are held open in other tabs. */
 const OTHER_TABS_MS = 2000;
 
-export interface BrowserHostOptions {
+interface BrowserHostOptions {
   /**
    * The sample pods the app publishes, by name, and the folder they are published in: a sample `<name>` is copied from
    * `<at>/<name>/pod/`. With none, the app has no samples.

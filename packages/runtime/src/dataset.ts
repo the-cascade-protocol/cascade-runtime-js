@@ -10,7 +10,7 @@ import {
   Union,
 } from "./store.js";
 
-export const STEPS_GRAPH = "urn:cascade:steps";
+const STEPS_GRAPH = "urn:cascade:steps";
 export const STEP = "urn:cascade:step:";
 const GENERATED = "http://www.w3.org/ns/prov#generated";
 const USED = "http://www.w3.org/ns/prov#used";
@@ -22,7 +22,7 @@ const READ_AT_ONCE = 32;
 /** The layout read with each pod's address as its base, as N-Triples, once per address. */
 const writtenLayouts = new WeakMap<Layout, Map<string, Promise<Uint8Array>>>();
 
-export async function addLayout(
+async function addLayout(
   union: Union,
   layout: Layout,
   address: string,
@@ -132,7 +132,7 @@ function valueOf(
 }
 
 /** What a pod's own files say of it: the address its owner's profile names, and its manifest's title, time and snapshot. */
-export interface PodStated {
+interface PodStated {
   readonly address: string;
   readonly title?: string;
   readonly at?: string;
@@ -200,33 +200,4 @@ export async function podFiles(
     });
   }
   return listed;
-}
-
-/**
- * Loads the files as `podFiles` does, those in `parsed` without checking their Turtle again: each was loaded into a
- * store that checked it. Any other file is checked as it loads.
- */
-export async function podFilesParsed(
-  pod: Files,
-  layout: Layout,
-  address: string,
-  union: Union,
-  paths: readonly string[],
-  parsed: ReadonlySet<string>,
-): Promise<void> {
-  await podFiles(
-    pod,
-    layout,
-    address,
-    union,
-    paths.filter((path) => parsed.has(path)),
-    { parsedBefore: true },
-  );
-  await podFiles(
-    pod,
-    layout,
-    address,
-    union,
-    paths.filter((path) => !parsed.has(path)),
-  );
 }

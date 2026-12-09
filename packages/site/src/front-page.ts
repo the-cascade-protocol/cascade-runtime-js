@@ -28,11 +28,11 @@ export const WANTS: Readonly<Record<Want, string>> = {
 export const WANT_ORDER = Object.keys(WANTS) as readonly Want[];
 
 /** The place on the front page that lists every repository, which the contribute row links. */
-export const REPOSITORIES_ANCHOR = "#repositories";
+const REPOSITORIES_ANCHOR = "#repositories";
 
 export const OWNER = "https://github.com/the-cascade-protocol";
 
-export interface Repository {
+interface Repository {
   readonly name: string;
   readonly about: string;
   /** Its own site, when it has one. */
@@ -88,10 +88,10 @@ export const REPOSITORIES: readonly Repository[] = [
 ];
 
 /** The paragraph above the list of Cascade Protocol v1's repositories, as the organization's profile says it. */
-export const V1_INTRO =
+const V1_INTRO =
   "These repositories are Cascade Protocol v1, the protocol's first version. Apps and tools in use today run on them, and they are being upgraded to Cascade Protocol v2, the stack above. Until then they are not kept in step with v2. They stay public.";
 
-export interface V1Repository {
+interface V1Repository {
   readonly name: string;
   /** What it is, a package's name between backticks. */
   readonly about: string;

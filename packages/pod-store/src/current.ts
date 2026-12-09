@@ -24,7 +24,7 @@ interface Revision {
 }
 
 /** Why the ladder picked a record's current revision, where the review lists it (C4, C5, C7). */
-export interface PickReview {
+interface PickReview {
   readonly record: string;
   /** Each person's Before that the record's other Befores order the other way, so it removes nothing (C4). */
   readonly cycles: readonly string[];

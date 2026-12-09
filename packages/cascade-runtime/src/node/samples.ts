@@ -18,7 +18,7 @@ import { partsOf } from "./resolved.js";
 const POD = "pod";
 
 /** What the published samples are made from: the components, the starter copies of the feeds' series, and the version of the browser build that copies them. */
-export interface SampleSource {
+interface SampleSource {
   readonly components: Components;
   readonly starter?: Files;
   readonly runtime: string;

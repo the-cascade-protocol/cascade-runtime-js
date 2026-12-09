@@ -8,7 +8,7 @@ import { dateKey } from "./instant.js";
  * no name, status, criticality or date until it is. The store keeps these statements in `other` for now, as the
  * matcher reads them.
  */
-export interface KindContent {
+interface KindContent {
   readonly name: string;
   readonly status?: string;
   /** A verification status whose `refuted` states the status `refuted`. */
@@ -35,7 +35,7 @@ const happened = (
   ...(dateOtherwise === undefined ? {} : { dateOtherwise }),
 });
 
-export const CONTENT: ReadonlyMap<string, KindContent> = new Map([
+const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   [
     "cascade:AllergyOrIntolerance",
     {
@@ -117,7 +117,7 @@ export const CONTENT: ReadonlyMap<string, KindContent> = new Map([
 ]);
 
 /** What a version of a kind says a list shows. */
-export interface Values {
+interface Values {
   readonly name: string | null;
   readonly status: string | null;
   readonly verification: string | null;

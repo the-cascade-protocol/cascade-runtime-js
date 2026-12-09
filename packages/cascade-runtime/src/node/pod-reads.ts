@@ -23,7 +23,7 @@ import { acceptOptions } from "../options.js";
 export { proposer } from "./proposer.js";
 
 /** Where the pods are: their names, each opened by name, and the reference tables they are opened with. */
-export interface PodsHost {
+interface PodsHost {
   names(): Promise<string[]>;
   open(name: string): Promise<Pod>;
   tables?(): Promise<Pick<Tables, "about" | "variantClassification" | "held">>;

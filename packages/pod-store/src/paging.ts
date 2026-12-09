@@ -9,7 +9,7 @@ export interface Page<T> {
 
 /** How many items a page holds when the call names no limit, and the most it holds. */
 export const LIMIT = 50;
-export const MOST = 500;
+const MOST = 500;
 
 /** The page size a call asked for: 50 when it names none, at most 500; refused when it is no whole number above 0. */
 export function pageLimit(limit: number | undefined): number {

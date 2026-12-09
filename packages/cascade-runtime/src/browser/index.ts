@@ -153,7 +153,7 @@ export function browserBuildVersion(): string {
 /** The folder `configureRuntime` names; undefined for the folder this module is in. */
 let base: URL | undefined;
 
-export interface RuntimeSettings {
+interface RuntimeSettings {
   /**
    * The folder holding the files of the package's `dist/browser/` and its `components/`, ending in a slash and resolved
    * against the page: where an app that bundles this module serves them.

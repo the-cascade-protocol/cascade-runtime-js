@@ -20,7 +20,7 @@ export interface PulledEntry {
  * A C-CDA document a DocumentReference of the pull holds, as the pull read it, or why it could not: the hospital's
  * answer, the limit on bytes, an address on another origin, or an answer that is no C-CDA document.
  */
-export interface PulledDocument {
+interface PulledDocument {
   /** `DocumentReference/<id>`. */
   readonly documentReference: string;
   /** The content's position in the DocumentReference's `content`, from 0. */

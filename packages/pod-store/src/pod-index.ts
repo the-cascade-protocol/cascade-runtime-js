@@ -15,7 +15,7 @@ import { Reads } from "./reads.js";
 import type { PodStore } from "./index.js";
 
 /** How long each part of taking files in took, in milliseconds. */
-export interface Took {
+interface Took {
   readonly files: number;
   readonly records: number;
   readonly parse: number;

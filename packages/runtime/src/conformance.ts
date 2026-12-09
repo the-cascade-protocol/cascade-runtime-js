@@ -363,7 +363,7 @@ function named(
  * What the everyday lens's matcher check (M7) reads beside the pod: the tables the story then holds, as a store's
  * matcher takes them, and the layout.
  */
-export interface EntriesLens {
+interface EntriesLens {
   readonly ruleList: () => Promise<StoreRuleList | undefined>;
   readonly tables: StoreTables;
   readonly layout: Layout;

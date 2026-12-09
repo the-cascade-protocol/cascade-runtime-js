@@ -39,7 +39,7 @@ export interface ResolvedParts extends Parts {
   tablesIn(folder: string): Tables;
 }
 
-export interface PartsOptions {
+interface PartsOptions {
   /** The package's starter copies of the feeds' series. */
   readonly starter?: Files;
   /** What reads the feeds, and what a builder downloads with. */
@@ -49,7 +49,7 @@ export interface PartsOptions {
 }
 
 /** The app's tables settings: its own `cascade-runtime.json` in the folder it runs in, unless that is the package's. */
-export async function appSettings(
+async function appSettings(
   folder: string,
   packageConfig: string,
 ): Promise<TablesSettings> {

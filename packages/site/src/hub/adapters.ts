@@ -15,10 +15,10 @@ import { oneFactView, readOneFact } from "../one-fact.js";
 import type { Section } from "../sections.js";
 import type { AdapterRead, PagesContext } from "./context.js";
 
-export const ADAPTERS_PAGE = `${ADAPTERS_FOLDER}index.html`;
+const ADAPTERS_PAGE = `${ADAPTERS_FOLDER}index.html`;
 
 /** What the section reads of the context. */
-export type AdaptersContext = Pick<
+type AdaptersContext = Pick<
   PagesContext,
   "adapters" | "vocabulary" | "log" | "chrome"
 >;
