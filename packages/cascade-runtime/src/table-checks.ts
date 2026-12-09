@@ -5,6 +5,8 @@ import { type Row, type TextRow, textRow } from "./row-text.js";
 import type { About, Concept, VariantAsked } from "./tables/types.js";
 import { terms } from "./terms.js";
 
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+
 export const VARIANTS_QUESTION = "pod/My genetic variants";
 export const REPORTS_QUESTION = "pod/What each report says of a variant";
 export const HISTORY_QUESTION = "pod/My medication history";
@@ -34,6 +36,33 @@ export interface AgreementVerdict {
   readonly row?: string;
   readonly origin?: string;
   readonly verdict?: string;
+}
+
+/** The five ACMG classifications; sub-tiers such as low penetrance and VUS-high are not among them. */
+const ACMG = [
+  "Pathogenic",
+  "LikelyPathogenic",
+  "UncertainSignificance",
+  "LikelyBenign",
+  "Benign",
+].map((name) => `${CASCADE}${name}`);
+const CONFLICTING = ["ClinVarConflicting", "ClinVarConflictingData"].map(
+  (name) => `${CASCADE}${name}`,
+);
+
+/**
+ * How a report's ACMG classification stands to the classifications a ClinVar row holds: "labs disagree" when the row
+ * holds a conflicting classification; else "agrees" when the report's is among the row's; else "differs" when the row
+ * holds one of the five ACMG values; else "as ClinVar writes it".
+ */
+export function agreementOf(
+  acmg: string,
+  held: readonly string[],
+): "labs disagree" | "agrees" | "differs" | "as ClinVar writes it" {
+  if (held.some((each) => CONFLICTING.includes(each))) return "labs disagree";
+  if (held.includes(acmg)) return "agrees";
+  if (held.some((each) => ACMG.includes(each))) return "differs";
+  return "as ClinVar writes it";
 }
 
 /** A variant entry the ClinVar check could not check: ClinVar has no row for it, does not cover its gene, or the pod gives nothing to ask by. */

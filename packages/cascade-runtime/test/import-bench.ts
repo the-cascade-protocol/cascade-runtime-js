@@ -84,8 +84,6 @@ export const HOT_SPOTS = {
     "arrivals.refuseUnaccounted",
     "arrivals.arrivals",
     "matcher.recordReads",
-    "core-pod.matcherSelect",
-    "core-pod.matcherView",
     "pod.unclaimedProfiles",
     "pod.profilesTied",
     "incremental.boundValues",

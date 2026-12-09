@@ -1,16 +1,15 @@
 import {} from "./bound-records.js";
-import { derivationsOf, type SamesStillJoined, QUERIES } from "./derive.js";
+import { QUERIES } from "./derive.js";
 import type { Files } from "./files.js";
 import { Graph } from "./graph.js";
-import { podFiles } from "./dataset.js";
 import {
   byCodePoint,
   queryFingerprint,
   releaseRetractionName,
 } from "./names.js";
-import { timed, timedAside } from "./probe.js";
+import { timedAside } from "./probe.js";
 import { codeIri, iri, literal, RDF, type Triple } from "./rdf.js";
-import { type References, tableTerms, type TableTerms } from "./references.js";
+import { type References, tableTerms } from "./references.js";
 import {
   CASCADE,
   Refusal,
@@ -19,7 +18,7 @@ import {
   type StoreRuleList,
   type StoreTables,
 } from "./step.js";
-import { type Dataset, type StoreFactory, Union } from "./store.js";
+import type { Dataset, StoreFactory } from "./store.js";
 
 const PROV = "http://www.w3.org/ns/prov#";
 const PAV = "http://purl.org/pav/";
@@ -30,8 +29,6 @@ const TYPE = `${RDF}type`;
 const PREFIXES = `PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}> PREFIX pav: <${PAV}> PREFIX dct: <${DCT}> PREFIX oa: <${OA}> PREFIX xsd: <${XSD}>`;
 
 export const MATCHER = `${CASCADE}CascadeMatcher`;
-export const MATCHER_LENS = "everyday";
-const LENS = MATCHER_LENS;
 const COMPARISONS = `${QUERIES}matcher/`;
 
 export interface MatcherRule {
@@ -148,54 +145,6 @@ function grouped(
     found.set(key, [...(found.get(key) ?? []), value]);
   }
   return found;
-}
-
-/**
- * The matcher's view: each RDF file of the pod but those the build writes, and the everyday lens's derived state, the
- * union of a new store; with `samesStillJoined`, the Sames M7 leaves as they were count on.
- */
-export async function matcherView(
-  context: Pick<
-    StepContext,
-    "layout" | "pod" | "address" | "vocabulary" | "newStore"
-  >,
-  samesStillJoined?: SamesStillJoined,
-): Promise<Union> {
-  return timed("matcher.view", async () => {
-    const union = new Union(context.newStore());
-    await timedAside("matcher.view.podFiles", () =>
-      podFiles(context.pod, context.layout, context.address, union),
-    );
-    await (
-      await derivationsOf(context.vocabulary)
-    ).derive(union, LENS, samesStillJoined);
-    return union;
-  });
-}
-
-/**
- * Every code a current version of the pod's records may join a table by: each IRI it states under a code system's URI
- * space, and each literal it states as the IRI of that code in each URI space.
- */
-export async function podCodes(
-  union: Dataset,
-  { uriSpaces }: TableTerms,
-): Promise<Set<string>> {
-  const { rows } = await union.select(
-    `${PREFIXES} SELECT DISTINCT ?value WHERE { ?record pav:hasCurrentVersion ?version . ?version ?property ?value }`,
-  );
-  const codes = new Set<string>();
-  for (const row of rows) {
-    const value = row.get("value");
-    if (value?.termType === "Literal")
-      for (const space of uriSpaces) codes.add(codeIri(space, value.value));
-    else if (
-      value?.termType === "NamedNode" &&
-      uriSpaces.some((space) => value.value.startsWith(space))
-    )
-      codes.add(value.value);
-  }
-  return codes;
 }
 
 /** The version of each series the pod names as current, by series. */

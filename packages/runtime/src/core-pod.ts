@@ -8,11 +8,10 @@ import {
   fileEntry,
   fileExport,
 } from "./arrivals.js";
-import { counted, countedQuery, timed, timedAside } from "./probe.js";
+import { counted, timedAside } from "./probe.js";
 import type { AdaptersOf, ConvertOptions } from "./adapter.js";
 import { manifest, typeIndex } from "./pod-files.js";
-import { addLayout, podFiles, podStated } from "./dataset.js";
-import type { SamesStillJoined } from "./derive.js";
+import { podFiles, podStated } from "./dataset.js";
 import { Unopened } from "./encryption.js";
 import {
   type Files,
@@ -24,14 +23,11 @@ import {
 import { fileCreation, fileJudgment, fileReference } from "./filings.js";
 import type { IdsAndTime } from "./ids.js";
 import type { ExportDocument, Importer } from "./importer.js";
-import { type Kept, KeptMatcherJudgments } from "./kept.js";
 import { HashedSet, type KeptSet } from "./kept-set.js";
 import { type Layout, SYNC } from "./layout.js";
 import {
-  matcherView,
   migrateRuleListVersions,
   openWithTables,
-  podCodes,
   releaseRetractions,
   runMatcher,
 } from "./matcher.js";
@@ -60,16 +56,8 @@ import { type Rows, type StoreFactory, Union } from "./store.js";
 const PROV = "http://www.w3.org/ns/prov#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const TYPE = `${RDF}type`;
-const MATCHER_VIEW = "matcher view";
 const REVISION = "revision";
-const KEPT = "kept";
 const STATED = "stated";
-
-/** What a read adds to a union holding the pod's files: derived state, and the files made from it. */
-export type DeriveInto = (
-  union: Union,
-  samesStillJoined: SamesStillJoined,
-) => Promise<void>;
 
 export interface CorePodOptions {
   /** The pod's files, named by its address. */
@@ -503,8 +491,6 @@ export class CorePod {
   #headHeld = false;
   /** The set the writer's last act hashed and the files written since, held while no step fails after hashing it. */
   #hashed: HashedSet | undefined;
-  /** The answers M7 gives across table versions, kept across steps: what decides each never changes. */
-  #keptMatcherJudgments: KeptMatcherJudgments;
   /** What each act file of the pod read or written so far holds of the chain, by path. */
   readonly #chain = new Map<string, ActFile>();
   /** What the act files the step in progress writes hold of the chain, by path, learnt once they are written. */
@@ -523,7 +509,6 @@ export class CorePod {
 
   constructor(options: CorePodOptions) {
     this.#options = { ...options, pod: new HeldFiles(options.pod) };
-    this.#keptMatcherJudgments = new KeptMatcherJudgments(options);
     this.#head = options.head;
   }
 
@@ -537,22 +522,6 @@ export class CorePod {
    */
   get head(): Head | undefined {
     return this.#head;
-  }
-
-  /** The union with the pod's files, the type index and manifest or what `derive` adds in their place, and the layout. */
-  async #filled(union: Union, derive?: DeriveInto): Promise<Union> {
-    const { pod, layout, address } = this.#options;
-    await timedAside("core-pod.filled.podFiles", () =>
-      podFiles(pod, layout, address, union),
-    );
-    if (derive !== undefined) await derive(union, this.#samesStillJoined());
-    else
-      for (const path of layout.rebuilt.filter((path) => layout.loads(path))) {
-        const bytes = await pod.read(path);
-        if (bytes !== undefined) await union.loadTurtle(bytes, address + path);
-      }
-    await addLayout(union, layout, address);
-    return union;
   }
 
   /** The pod's revision, as `podRevision` names it. Any step that writes changes it. */
@@ -1159,20 +1128,6 @@ export class CorePod {
     );
   }
 
-  /** The query's rows over the pod as the matcher reads it: its RDF files but the manifest and type index, and the everyday lens's derived state. */
-  async select(query: string): Promise<Rows> {
-    await this.#askedWhatIsOwed(true);
-    return this.selectWithoutTheOwed(query);
-  }
-
-  /** `select`, which does not first make the matches the pod is owed: for a question the matches cannot change. */
-  async selectWithoutTheOwed(query: string): Promise<Rows> {
-    countedQuery("core-pod.matcherSelect", query);
-    return timed("core-pod.matcherSelect", async () =>
-      (await this.#matcherView()).select(query),
-    );
-  }
-
   /** The kinds of finding for review the vocabulary names, which an Acknowledged may answer. */
   async findingKinds(): Promise<ReadonlySet<string>> {
     const { vocabulary, newStore } = this.#options;
@@ -1201,56 +1156,6 @@ export class CorePod {
       const union = await held;
       if (this.#kept.get(STATED) === held) return union.select(query);
     }
-  }
-
-  /**
-   * The query's rows over a dataset of its own, the pod's files, what `derive` adds and the layout, with the current version of each series of the kind added as the matcher adds it: the rows
-   * the pod's codes find and the descriptions. It writes nothing, and no row reaches a held dataset, a question's
-   * dataset or an answer.
-   */
-  async selectWithRows(
-    query: string,
-    kind: string,
-    derive?: DeriveInto,
-  ): Promise<Rows> {
-    await this.#askedWhatIsOwed(true);
-    const { vocabulary, newStore } = this.#options;
-    const [union, references, terms] = await Promise.all([
-      this.#filled(new Union(newStore()), derive),
-      this.#tables(),
-      tableTerms(vocabulary, newStore),
-    ]);
-    const find = { codes: await podCodes(union, terms), terms };
-    for (const series of references.seriesOfKind(kind)) {
-      const version = references.fallback(series);
-      await union.add(await references.rows(version, find), version);
-      await union.add(
-        [...references.description(version), ...references.description(series)],
-        "urn:cascade:references",
-      );
-    }
-    try {
-      return await union.select(query);
-    } finally {
-      union.store.free?.();
-    }
-  }
-
-  /** The matcher's view: the pod's files and the matcher lens's derived state, read and derived, kept until a step. */
-  async #matcherView(): Promise<Union> {
-    return this.#held(MATCHER_VIEW, () =>
-      timed("core-pod.matcherView", () =>
-        matcherView(this.#options, this.#samesStillJoined()),
-      ),
-    );
-  }
-
-  /** Takes the matcher's view out of what the pod keeps and frees its store. */
-  async #releaseMatcherView(): Promise<void> {
-    const held = this.#kept.get(MATCHER_VIEW) as Promise<Union> | undefined;
-    if (held === undefined) return;
-    this.#kept.delete(MATCHER_VIEW);
-    (await held.catch(() => undefined))?.store.free?.();
   }
 
   /** What is kept under the key, or what `make` builds, kept until a step unless it fails. */
@@ -1316,7 +1221,6 @@ export class CorePod {
       time,
     });
     fork.#references = this.#references;
-    fork.#keptMatcherJudgments = this.#keptMatcherJudgments;
     fork.#head = this.#head;
     fork.#headHeld = this.#headHeld;
     fork.#hashed = this.#hashed?.copy();
@@ -1346,30 +1250,15 @@ export class CorePod {
   }
 
   /**
-   * The Sames M7 leaves as they were across a table version, over the tables the pod is read with: found once a step for
-   * every union read under a lens that reads them, each holding the same files.
-   */
-  #samesStillJoined(): SamesStillJoined {
-    return async (union) =>
-      (
-        await this.#held(KEPT, () =>
-          this.#keptMatcherJudgments.of(union, () => this.#tables()),
-        )
-      ).triples;
-  }
-
-  /**
    * The current table versions the pod names that its tables do not hold, of each series a matcher Same used another
    * version of: the Same counts on where a device holds the version and its rows join the members, and not here (M7).
-   * Read over the matcher's view.
+   * Read from the store kept beside the pod.
    */
   async unheldTableVersions(): Promise<readonly string[]> {
-    let kept = this.#kept.get(KEPT) as Promise<Kept> | undefined;
-    if (kept === undefined) {
-      await this.#matcherView();
-      kept = this.#kept.get(KEPT) as Promise<Kept> | undefined;
-    }
-    return (await kept)?.unheld ?? [];
+    const references = await this.#tables();
+    return (await this.#heldState())
+      .namedOverUsed()
+      .filter((version) => references.seriesOf(version) === undefined);
   }
 
   /** The vocabulary's shapes, read once for the pod. */
@@ -1428,15 +1317,12 @@ export class CorePod {
           ...(this.#head === undefined
             ? {}
             : { lastSnapshot: this.#head.snapshot }),
-          matcherView: () => this.#matcherView(),
-          releaseMatcherView: () => this.#releaseMatcherView(),
           keptDataset: () => Promise.resolve(undefined),
           selectStated: (query) => this.selectStated(query),
           ...(held === undefined ? {} : { held }),
         }),
-      ).finally(async () => {
+      ).finally(() => {
         this.#performing = false;
-        await this.#releaseMatcherView();
       });
       let head: Head | undefined;
       let hashed: { readonly set: HashedSet; readonly act: string } | undefined;

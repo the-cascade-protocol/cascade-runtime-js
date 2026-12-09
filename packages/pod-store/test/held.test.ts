@@ -116,3 +116,31 @@ describe("a record's current version with files the store does not hold yet", ()
     );
   });
 });
+
+// M7: a matcher Same applied one version of a series; once the pod names another, that Same counts on what the version
+// it names finds. A Same whose every assertion a release retracted counts on nothing.
+const USED = `
+:series a cascade:ReferenceSeries .
+:table1 prov:specializationOf :series .
+:table2 prov:specializationOf :series ; prov:wasRevisionOf :table1 .
+:same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ;
+  prov:wasDerivedFrom :table1 .
+:asserted a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :same .
+:other a cascade:ReferenceSeries .
+:otherTable prov:specializationOf :other .
+:retracted a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ;
+  prov:wasDerivedFrom :otherOld .
+:otherOld prov:specializationOf :other .
+:otherTable prov:wasRevisionOf :otherOld .
+:gone a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :retracted .
+:release a prov:Activity ; prov:invalidated :gone .
+`;
+
+describe("the versions a pod names over those its matcher's Sames used", () => {
+  it("names the series' named version for a Same an assertion still keeps, and none for one retracted (M7)", async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "used.ttl", USED);
+    workOutAll(store);
+    assert.deepEqual(new StoreHeld(store).namedOverUsed(), ["urn:x:table2"]);
+  });
+});

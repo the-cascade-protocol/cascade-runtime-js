@@ -1,7 +1,13 @@
 import type { CorePod } from "./core-pod.js";
 import { counted } from "./probe.js";
 import { iri, RDF, type Triple, written } from "./rdf.js";
+import type { Rows } from "./store.js";
 import type { ShapeResult, Shapes } from "./shapes.js";
+
+/** What answers a query over the pod's files. */
+export interface Selects {
+  select(query: string): Promise<Rows>;
+}
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
@@ -24,7 +30,7 @@ export function sawVersions(verdict: string): boolean {
  * the names in `arriving`, not in `triples`.
  */
 export async function matcherJudgmentTouched(
-  read: Pick<CorePod, "select">,
+  read: Selects,
   triples: readonly Triple[],
   subject: string,
   arriving: ReadonlySet<string> = new Set(),
@@ -67,16 +73,13 @@ const PAIR_KINDS: ReadonlySet<string> = new Set(
  * matcher judgment assertion, which an answer is not about. Nothing when it names none.
  */
 async function memberRefused(
-  stated: Pick<CorePod, "select">,
+  stated: Selects,
   members: readonly string[],
   acknowledged: boolean,
 ): Promise<string | undefined> {
   if (members.length === 0) return undefined;
   const values = `VALUES ?member { ${members.map((member) => `<${member}>`).join(" ")} }`;
-  const flagged = (
-    rows: Awaited<ReturnType<CorePod["select"]>>["rows"],
-    variable: string,
-  ): Set<string> =>
+  const flagged = (rows: Rows["rows"], variable: string): Set<string> =>
     new Set(
       rows.flatMap((row) =>
         row.get(variable)?.value === "true"
@@ -138,7 +141,7 @@ async function memberRefused(
  * the pod holds it as no more than the same kind, as a retry meets, or does not hold it.
  */
 async function nameTaken(
-  read: Pick<CorePod, "select">,
+  read: Selects,
   name: string,
   kind: "judgment" | "note" | "retraction",
 ): Promise<string | undefined> {
@@ -207,7 +210,7 @@ async function basisResults(
  */
 async function basisRefused(
   shapes: () => Promise<Pick<Shapes, "resultsOf">>,
-  stated: Pick<CorePod, "select">,
+  stated: Selects,
   triples: readonly Triple[],
   judgment: string,
 ): Promise<string | undefined> {
@@ -267,7 +270,7 @@ export async function judgmentFiled(
   held: Pick<CorePod, "shownFrom">,
   triples: readonly Triple[],
   views: string,
-  stated: Pick<CorePod, "select">,
+  stated: Selects,
   shapes: () => Promise<Pick<Shapes, "resultsOf">>,
   kinds: () => Promise<ReadonlySet<string>>,
 ): Promise<{ refused: string } | { triples: Triple[]; changed: boolean }> {
