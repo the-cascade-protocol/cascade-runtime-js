@@ -13,6 +13,7 @@ export * from "./diagram.js";
 export * from "./layout.js";
 export * from "./reads.js";
 export * from "./terms.js";
+export * from "./writes.js";
 
 const TYPE = "rdf:type";
 /** `kind` of a literal, as the runtime's SQL functions number a term's. */
