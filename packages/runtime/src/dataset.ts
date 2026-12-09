@@ -1,12 +1,9 @@
-import { builtFileBytes, type Derive, type VocabularyBuild } from "./build.js";
-import type { DerivedStep, SamesStillJoined } from "./derive.js";
 import type { Files } from "./files.js";
 import { type Layout, LAYOUT_GRAPH } from "./layout.js";
 import { counted } from "./probe.js";
 import { iri, ntriples, type Term, type Triple } from "./rdf.js";
 import type { Replayed } from "./replay.js";
 import {
-  type Dataset,
   type LoadFilesOptions,
   NotTurtle,
   type Store,
@@ -45,27 +42,20 @@ export async function addLayout(
   await union.loadTurtle(await triples, LAYOUT_GRAPH);
 }
 
-/** The pod's files, in the union, each RDF file a named graph; and what `derive` builds from them at the time given. */
-export async function built(
+/** The pod's files at the paths, in the union, each RDF file a named graph. */
+async function loaded(
   pod: Files,
   layout: Layout,
   address: string,
   files: readonly string[],
-  at: string | undefined,
-  title: string | undefined,
-  lens: string,
   union: Union,
-  derive?: Derive,
-  samesStillJoined?: SamesStillJoined,
-): Promise<ReadonlyMap<string, readonly Triple[]>> {
+): Promise<void> {
   for (const path of files.filter((path) => layout.loads(path))) {
     const bytes = await pod.read(path);
     if (bytes === undefined)
       throw new Error(`${address}${path} was written and is gone`);
     await union.loadTurtle(bytes, address + path);
   }
-  if (derive === undefined || at === undefined) return new Map();
-  return derive(union, lens, { address, at, title }, samesStillJoined);
 }
 
 /**
@@ -93,16 +83,7 @@ export async function dataset(
   const steps = replayed.steps.slice(0, index + 1);
   const address = replayed.story.address;
   const union = new Union(store);
-  await built(
-    replayed.pod,
-    replayed.layout,
-    address,
-    filesRead(steps),
-    undefined,
-    replayed.title,
-    "everyday",
-    union,
-  );
+  await loaded(replayed.pod, replayed.layout, address, filesRead(steps), union);
   await addLayout(union, replayed.layout, address);
   await store.add(
     steps.flatMap(({ step, wrote }) =>
@@ -134,18 +115,6 @@ export function filesRead(steps: Replayed["steps"]): string[] {
       ? [...wrote, ...(arrived ?? [])]
       : [],
   );
-}
-
-/** A pod read from its own files and built under a lens. */
-export interface PodBuild {
-  readonly address: string;
-  readonly title: string;
-  /** Every file of the pod, and each file the build writes that the pod lacks. */
-  readonly files: readonly string[];
-  readonly store: Dataset;
-  readonly derived: readonly DerivedStep[];
-  /** The files the build wrote again, which the store holds in place of the pod's copies. */
-  readonly built: ReadonlyMap<string, readonly Triple[]>;
 }
 
 async function triplesOf(
@@ -266,75 +235,4 @@ export async function podFilesParsed(
     union,
     paths.filter((path) => !parsed.has(path)),
   );
-}
-
-/**
- * A pod as a folder holds it, in the store: each RDF file but those the build writes a named graph, by the address its
- * owner's profile names plus its path; the lens's derived state; the files the build writes, written again for the
- * time and title the pod's manifest gives, or else those given; and the layout. Given `samesStillJoined`, the Sames M7 leaves as
- * they were across a table version are derived with it, as a step's dataset derives them.
- */
-export async function podDataset(
-  pod: Files,
-  layout: Layout,
-  build: VocabularyBuild,
-  lens: string,
-  store: Store,
-  otherwise: { readonly title: string; readonly at: string },
-  samesStillJoined?: SamesStillJoined,
-): Promise<PodBuild> {
-  const stated = await podStated(pod, layout, store);
-  const { address } = stated;
-  const title = stated.title ?? otherwise.title;
-  const at = stated.at ?? otherwise.at;
-  const union = new Union(store);
-  const held = await podFiles(pod, layout, address, union);
-  const derived = await build.derivations.derive(union, lens, samesStillJoined);
-  const built = await build.files(union, {
-    address,
-    at,
-    title,
-    ...(stated.snapshot === undefined ? {} : { snapshot: stated.snapshot }),
-  });
-  await addLayout(union, layout, address);
-  return {
-    address,
-    title,
-    files: [...new Set([...held, ...built.keys()])].sort(),
-    store: union,
-    derived,
-    built,
-  };
-}
-
-/**
- * Writes the view files of the pod into `to`, each at the path the layout gives it, as the build makes them: a build
- * writes none into the pod (#1124), so they are written only when asked for, as an export or to look at. Returns the
- * paths written, in order.
- */
-export async function writeViews(
-  pod: Files,
-  layout: Layout,
-  build: VocabularyBuild,
-  lens: string,
-  store: Store,
-  to: Pick<Files, "write">,
-  otherwise: { readonly title: string; readonly at: string },
-): Promise<string[]> {
-  const { address, built } = await podDataset(
-    pod,
-    layout,
-    build,
-    lens,
-    store,
-    otherwise,
-  );
-  const views = new Set(layout.views.flatMap(({ file }) => file ?? []));
-  const written = [...built.keys()].filter((path) => views.has(path)).sort();
-  for (const path of written)
-    await to.write(
-      path,
-      builtFileBytes(layout, address, path, built.get(path) ?? []),
-    );
-  return written;
 }

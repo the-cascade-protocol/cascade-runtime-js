@@ -1,7 +1,11 @@
 import {
   blank,
   type Dataset,
+  type DerivedStep,
+  derivationsOf,
+  type Files,
   iri,
+  type Layout,
   literal,
   ntriples,
   parseResults,
@@ -9,13 +13,40 @@ import {
   type Rows,
   type Term,
   type Triple,
+  type Store,
+  Union,
   type VocabularyQuery,
+  podFiles,
+  podStated,
 } from "@cascade-runtime/runtime";
 
 const CONFIG = "tag:rdf4j.org,2023:config/";
 const GRAPHDB = "http://www.ontotext.com/config/graphdb#";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const JSON_TYPE = "application/json";
+
+/** A pod as `load` sends it: its files, each a graph named by its address, and the lens's derived state. */
+export interface PodGraphs {
+  readonly title: string;
+  readonly store: Union;
+  readonly derived: readonly DerivedStep[];
+}
+
+/** Loads each file of the pod into the store and derives the lens over them; `title` names a pod whose manifest has none. */
+export async function podGraphs(
+  pod: Files,
+  layout: Layout,
+  vocabulary: Files,
+  lens: string,
+  store: Store,
+  title: string,
+): Promise<PodGraphs> {
+  const stated = await podStated(pod, layout, store);
+  const union = new Union(store);
+  await podFiles(pod, layout, stated.address, union);
+  const derived = await (await derivationsOf(vocabulary)).derive(union, lens);
+  return { title: stated.title ?? title, store: union, derived };
+}
 
 /** GraphDB answered with an error, or did not answer. */
 export class GraphDBRefusal extends Error {}
