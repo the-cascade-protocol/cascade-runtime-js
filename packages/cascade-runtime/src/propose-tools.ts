@@ -3,6 +3,8 @@
 // `TOOLS`, which every door may offer: a door that cannot ask the person is offered none of these, and a door offers them
 // by choosing to import this module.
 import { Refusal } from "@cascade-runtime/runtime/refusal";
+import { withStoreTools } from "./store-tools.js";
+export { STORE_TOOLS, type StoreReads } from "./store-tools.js";
 import {
   checked,
   type DeclaredTool,
@@ -201,9 +203,15 @@ export const PROPOSAL_TOOLS: readonly PodTool[] = DECLARED.map(checked);
 /** The tools a door offers a model: those of `TOOLS`, and, only where the door can ask the person, `PROPOSAL_TOOLS`. */
 export const toolsFor = ({
   canAsk,
+  store = false,
 }: {
   canAsk: boolean;
-}): readonly PodTool[] => (canAsk ? [...TOOLS, ...PROPOSAL_TOOLS] : TOOLS);
+  /** The store's read tools in place of `ask` (#1124); off unless asked for. */
+  store?: boolean;
+}): readonly PodTool[] => {
+  const reading = store ? withStoreTools(TOOLS) : TOOLS;
+  return canAsk ? [...reading, ...PROPOSAL_TOOLS] : reading;
+};
 
 /**
  * The tools a door offers a model, as the conformance run lists them: for a door that can ask the person, every tool of
