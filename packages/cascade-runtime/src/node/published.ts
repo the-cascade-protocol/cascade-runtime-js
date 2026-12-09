@@ -8,6 +8,7 @@ import { LOOKUPS, recording } from "../lookups.js";
 import { openPodWith, type Parts, type Pod } from "../pod.js";
 import { acceptOptions } from "../options.js";
 import { shipped, type Tables } from "../tables.js";
+import { keptStore } from "./store.js";
 import { type SampleOptions, type Samples, samplesOf } from "./samples.js";
 
 const PACKAGE = fileURLToPath(new URL("../../../", import.meta.url));
@@ -93,6 +94,8 @@ export async function answersToPublish(
   const opened = await openPodWith(
     {
       ...parts,
+      // The agreement reads the pod's variants and reports from its store: without one it would keep no verdict.
+      keepStore: parts.keepStore ?? keptStore,
       storeBeside: undefined,
       folder: (_path, iri) => ({
         files: iri === undefined ? files : files.at(iri),
