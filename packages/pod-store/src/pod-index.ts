@@ -1,0 +1,119 @@
+import {
+  type Files,
+  OxigraphStore,
+  type Triple,
+} from "@cascade-runtime/runtime";
+import { EntryCalls } from "./calls.js";
+import { CurrentRevisions } from "./current.js";
+import { Entries } from "./entries.js";
+import { EntryRows } from "./entry-rows.js";
+import type { PodStore } from "./index.js";
+
+/** How long each part of taking files in took, in milliseconds. */
+export interface Took {
+  readonly files: number;
+  readonly records: number;
+  readonly parse: number;
+  readonly load: number;
+  readonly derive: number;
+}
+
+/**
+ * A pod's store kept beside it: each step's new files loaded as the step writes them, and what the store works out
+ * from them worked out again only for the records they touch. Reads go to the store, never to the pod's files.
+ */
+export class PodIndex {
+  readonly calls: EntryCalls;
+  readonly #current: CurrentRevisions;
+  readonly #entries: Entries;
+  readonly #rows: EntryRows;
+  readonly #parser = new OxigraphStore();
+
+  constructor(
+    readonly store: PodStore,
+    /** The pod's files, which `take` reads. */
+    readonly pod: Pick<Files, "read">,
+    /** The pod's address, which a file's relative names are read against. */
+    readonly address: string,
+  ) {
+    this.calls = new EntryCalls(store.db);
+    this.#current = new CurrentRevisions(store.db);
+    this.#entries = new Entries(store.db);
+    this.#rows = new EntryRows(store.db);
+  }
+
+  /** Loads the files a step wrote, by path, and works out again what they touched. */
+  async take(paths: readonly string[]): Promise<Took> {
+    let started = performance.now();
+    const parsed: [string, Triple[]][] = [];
+    for (const path of paths) {
+      if (!path.endsWith(".ttl")) continue;
+      const bytes = await this.pod.read(path);
+      if (bytes === undefined) throw new Error(`${path} is not in the pod`);
+      parsed.push([
+        path,
+        await this.#parser.parse(bytes, this.address + encodeURI(path)),
+      ]);
+    }
+    const parse = performance.now() - started;
+    started = performance.now();
+    const { db } = this.store;
+    let records: string[] = [];
+    db.transaction(() => {
+      const first = Number(
+        db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM file").get()?.[
+          "n"
+        ],
+      );
+      for (const [path, triples] of parsed) this.store.load(path, triples);
+      records = touched(this.store, first);
+    });
+    const load = performance.now() - started;
+    started = performance.now();
+    const before = this.#rows.entriesOf(records);
+    this.#current.workOut(records);
+    this.#entries.workOut(records);
+    const after = this.#rows.entriesOf([
+      ...records,
+      ...db
+        .prepare(
+          `SELECT record FROM entry_member WHERE entry IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify([...before]))
+        .map((row) => String(row["record"])),
+    ]);
+    this.#rows.workOut(new Set([...before, ...after]));
+    return {
+      files: parsed.length,
+      records: records.length,
+      parse,
+      load,
+      derive: performance.now() - started,
+    };
+  }
+
+  /** Works out everything again, from every row the store holds. */
+  workOutAll(): void {
+    this.#current.workOutAll();
+    this.#entries.workOutAll();
+    this.#rows.workOutAll();
+  }
+}
+
+/**
+ * The records the files from number `first` on touch: those their revisions and versions are of, and those their
+ * judgments name, directly or by a revision of theirs.
+ */
+function touched(store: PodStore, first: number): string[] {
+  return store.db
+    .prepare(
+      `SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL
+       UNION SELECT record FROM version WHERE file >= ? AND record IS NOT NULL
+       UNION SELECT record.iri FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+             JOIN record ON record.iri = member.member WHERE judgment.file >= ?
+       UNION SELECT revision.record FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+             JOIN revision ON revision.iri = member.member WHERE judgment.file >= ? AND revision.record IS NOT NULL`,
+    )
+    .all(first, first, first, first)
+    .map((row) => String(row["record"]));
+}
