@@ -113,6 +113,10 @@ on:
         description: "Time the new store (#1124) alone, not the scenarios: it runs beside them on a push, the nightly run and a hand-started run of every scenario"
         type: boolean
         default: false
+      vocabulary:
+        description: "The store timing only: the vocabulary's branch to time against, in place of its default branch (an epic's)"
+        type: string
+        default: ""
 
 concurrency:
   group: perf-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -131,7 +135,7 @@ jobs:
     name: store timing
     if: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.store || inputs.scenario == '' || inputs.scenario == 'all') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CASCADE_TEST_OFFLINE: "1"
     defaults:
@@ -150,6 +154,16 @@ jobs:
       - uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main
         with:
           checkout-only: "true"
+      - name: the vocabulary's branch asked for
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.vocabulary != '' }}
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
+          BRANCH: ${{ inputs.vocabulary }}
+        run: |
+          set -euo pipefail
+          rm -rf cascade-vocabulary
+          git clone --quiet --depth 1 --branch "$BRANCH" https://github.com/the-cascade-protocol/cascade-vocabulary cascade-vocabulary
       - run: npm ci
       - run: npx tsc -b packages/pod-store
       - name: the ten-year record
@@ -160,6 +174,17 @@ jobs:
         env:
           CASCADE_SPANS: "1"
         run: node --max-old-space-size=6000 packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/synthea-lifetime-a8b18ea4.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
+      # A note, a judgment, an entry session and a small import into a pod that holds a small, the ten-year and the lifetime record.
+      - run: npx tsc -b packages/cascade-runtime && node packages/runtime/dist/src/node/cli.js adapters
+      - name: writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          for size in small synthea-10y synthea-lifetime; do
+            node --max-old-space-size=6000 --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/time-writes.js "$size" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
   perf:
     name: performance file
