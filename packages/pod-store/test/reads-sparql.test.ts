@@ -8,7 +8,8 @@ import {
   type Triple,
   Union,
 } from "@cascade-runtime/runtime";
-import type { PodStore } from "../src/index.js";
+import { KINDS, long, type PodStore } from "../src/index.js";
+import { EntryRows } from "../src/node.js";
 import { fixtureStore, reads } from "./derived.js";
 import { ADDRESS, fixtureNames, vocabulary } from "./fixtures.js";
 
@@ -58,44 +59,131 @@ async function sparqlRows(union: Union, read: string): Promise<string[]> {
     .sort();
 }
 
-function sqlRows(store: PodStore, read: string): string[] {
-  const asked = reads(store);
-  const rows: string[] = [];
-  if (read === "record")
-    for (const { record } of store.db
-      .prepare("SELECT DISTINCT record FROM revision")
-      .all())
-      for (const each of asked.revisionsOf(String(record)))
-        for (const document of each.documents.length > 0
-          ? each.documents
-          : [""])
-          rows.push(
-            [
+/** Each row of one read, its cells joined, as the store's calls give it. */
+const CALLS: Record<string, (store: PodStore) => string[][]> = {
+  record: (store) =>
+    each(store, "SELECT DISTINCT record FROM revision", "record").flatMap(
+      (record) =>
+        reads(store)
+          .revisionsOf(record)
+          .flatMap((one) =>
+            documentsOr(one.documents).map((document) => [
               record,
-              each.revision,
-              each.version ?? "",
+              one.revision,
+              one.version ?? "",
               document,
-              String(each.current),
-            ].join(" | "),
-          );
-  else
-    for (const { entry } of store.db
-      .prepare("SELECT DISTINCT entry FROM entry_member")
-      .all())
-      for (const each of asked.membersOf(String(entry)))
-        for (const document of each.documents.length > 0
-          ? each.documents
-          : [""])
-          rows.push(
-            [
+              String(one.current),
+            ]),
+          ),
+    ),
+  entry: (store) =>
+    each(store, "SELECT DISTINCT entry FROM entry_member", "entry").flatMap(
+      (entry) =>
+        reads(store)
+          .membersOf(entry)
+          .flatMap((one) =>
+            documentsOr(one.documents).map((document) => [
               entry,
-              each.record,
-              each.revision ?? "",
-              each.version ?? "",
+              one.record,
+              one.revision ?? "",
+              one.version ?? "",
               document,
-            ].join(" | "),
-          );
-  return rows.sort();
+            ]),
+          ),
+    ),
+  entries: (store) =>
+    store.db
+      .prepare("SELECT iri, lead, name, status, criticality FROM entry")
+      .all()
+      .map((row) =>
+        ["iri", "lead", "name", "status", "criticality"].map((column) =>
+          column === "iri" || column === "lead"
+            ? long(String(row[column]))
+            : String(row[column] ?? ""),
+        ),
+      ),
+  counts: (store) => {
+    // The call names a kind by the API's word; the vocabulary by the kind's word in its table of record kinds.
+    const word = new Map(
+      store.db
+        .prepare("SELECT class, kind_word FROM record_kind")
+        .all()
+        .map((row) => [
+          KINDS[String(row["class"])] ?? long(String(row["class"])),
+          String(row["kind_word"]),
+        ]),
+    );
+    return reads(store)
+      .counts()
+      .map((one) => [
+        word.get(one.kind) ?? one.kind,
+        String(one.records),
+        String(one.current),
+        String(one.entries),
+      ]);
+  },
+  subject: (store) => {
+    const subject = reads(store).subject();
+    return (subject?.profiles ?? []).map((profile) => [
+      subject?.id ?? "",
+      profile.id,
+      String(profile.counted),
+    ]);
+  },
+  review: (store) =>
+    reads(store)
+      .review()
+      .flatMap((item) =>
+        item.names.map((name) => [item.kind, item.about, name]),
+      ),
+  import: (store) =>
+    imports(store).flatMap((one) =>
+      one.records.map((record) => [
+        one.id,
+        record.record,
+        record.revision,
+        record.arrived,
+      ]),
+    ),
+  "not-carried": (store) =>
+    imports(store).flatMap((one) =>
+      one.notCarried.map((place) => [
+        one.id,
+        place.document,
+        place.place,
+        String(place.count),
+        place.first ?? "",
+      ]),
+    ),
+};
+
+function each(store: PodStore, sql: string, column: string): string[] {
+  return store.db
+    .prepare(sql)
+    .all()
+    .map((row) => String(row[column]));
+}
+
+function documentsOr(documents: readonly string[]): readonly string[] {
+  return documents.length > 0 ? documents : [""];
+}
+
+/** Every import and entry session, as `GET /imports/{id}` gives it. */
+function imports(store: PodStore) {
+  return each(
+    store,
+    `SELECT DISTINCT subject FROM is_a
+     WHERE class IN ('cascade:DocumentImport', 'cascade:HandEntrySession')`,
+    "subject",
+  ).flatMap((act) => reads(store).import(long(act)) ?? []);
+}
+
+function sqlRows(store: PodStore, read: string): string[] {
+  const call = CALLS[read];
+  assert.ok(call, `no call answers ${read}`);
+  return call(store)
+    .map((cells) => cells.join(" | "))
+    .sort();
 }
 
 const listed = await fixturesWithReads();
@@ -107,6 +195,7 @@ test("the vocabulary lists reads on fixtures", () => {
 for (const [name, named] of listed)
   test(`${name}: the vocabulary's reads give the store's rows`, async () => {
     const store = await fixtureStore(name);
+    new EntryRows(store.db).workOutAll();
     const union = await derivedOver(store);
     for (const read of named)
       assert.deepEqual(
