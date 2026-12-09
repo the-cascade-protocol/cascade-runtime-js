@@ -6,7 +6,6 @@ import {
   queryAddresses,
   queryPlace,
   ruleHref,
-  slugOf,
   termHref,
 } from "./links.js";
 import { STYLESHEET_FILE } from "./stylesheet.js";
@@ -38,24 +37,11 @@ interface Group {
 /** The kinds of query, in the order the index lists them; a folder this list lacks follows, by its name. */
 const GROUPS: readonly Group[] = [
   {
-    id: "questions",
-    title: "Named questions",
-    one: "Named question",
+    id: "reads",
+    title: "Reads",
+    one: "Read",
     about:
-      "What a person asks of a pod, by the kind of thing the question is about. Each is answered from the views alone.",
-  },
-  {
-    id: "views",
-    title: "Views",
-    one: "View",
-    about:
-      "The queries that make each view file of a pod, which an app reads without the records behind it.",
-  },
-  {
-    id: "labels",
-    title: "Labels",
-    one: "Labels query",
-    about: "The query that gives every record, entry and judgment a name.",
+      "The calls an app makes of a pod's store, written as SPARQL over its records, so what the store answers can be checked against them.",
   },
   {
     id: "matcher",
@@ -69,7 +55,7 @@ const GROUPS: readonly Group[] = [
     title: "Derivations",
     one: "Derivation",
     about:
-      "The queries that derive statements from a pod's records, for the questions and views to read.",
+      "The queries that derive statements from a pod's records, for the reads to read.",
   },
   {
     id: "lenses",
@@ -92,8 +78,6 @@ interface Query {
   readonly path: string;
   readonly text: string;
   readonly group: string;
-  /** The kind of thing a named question is about. */
-  readonly subject?: string;
   /** Its name: its file's, less `.rq`. */
   readonly name: string;
   /** Its page, from the tree's root. */
@@ -101,12 +85,11 @@ interface Query {
 }
 
 function placed(path: string, text: string): Query {
-  const { group, subject, name } = queryPlace(path);
+  const { group, name } = queryPlace(path);
   return {
     path,
     text,
     group,
-    ...(subject === undefined ? {} : { subject }),
     name,
     page: "",
   };
@@ -236,10 +219,7 @@ function queryPage(
     .map((iri) => [phrase(iri), iri] as const)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const rules = facts.naming?.rules ?? [];
-  const kind =
-    query.subject === undefined
-      ? group.one
-      : `${group.one} about ${query.subject}`;
+  const kind = group.one;
   return shell({
     chrome,
     title: `${query.name} · ${kind} · Cascade query`,
@@ -434,9 +414,9 @@ function indexPage(
             {
               ...group,
               id: "derivations",
-              title: "Build steps",
+              title: "Derivations",
               about:
-                "The queries the build runs over a pod, in the order it runs them.",
+                "The queries that work out what the reads read from a pod's records, in the order the vocabulary lists them.",
             },
           ]
         : [],
@@ -471,27 +451,11 @@ ${shown.map(({ id, title, about }) => {
     return markup`<h2 class="part" id="${id}"><span id="lenses"></span>${title}</h2>
 <p class="prose">${about}</p>
 ${table(["Step", "Section", "Adds", "Query"], build)}`;
-  if (id !== "questions")
-    return markup`<h2 class="part" id="${id}">${title}</h2>
+  return markup`<h2 class="part" id="${id}">${title}</h2>
 <p class="prose">${about}</p>
 <ul class="queries">
 ${id === "matcher" ? classesOf(by(id), appliesTo).map(family) : by(id).map(line)}</ul>
 `;
-  const subjects = [
-    ...new Set(by(id).map(({ subject }) => subject ?? "")),
-  ].sort();
-  return markup`<h2 class="part" id="${id}">${title}</h2>
-<p class="prose">${about}</p>
-${subjects.map(
-  (
-    subject,
-  ) => markup`<h3 id="${id}-${slugOf(subject)}">About ${subject === "" ? "no kind of thing" : `the ${subject}`}</h3>
-<ul class="queries">
-${by(id)
-  .filter((query) => (query.subject ?? "") === subject)
-  .map(line)}</ul>
-`,
-)}`;
 })}<p class="about">Read from cascade-vocabulary at <a href="${tree}">${tree}</a>.</p>
 `,
   }).text;
@@ -505,7 +469,7 @@ export interface QueryPages {
 
 /**
  * `queries/index.html`, which lists every `.rq` under the vocabulary's `queries/` by kind, and a page for each below it:
- * `queries/<kind>/<slug>.html`, a named question's under its subject (`queries/questions/pod/`).
+ * `queries/<kind>/<slug>.html`.
  */
 export async function queryPages({
   vocabulary,
