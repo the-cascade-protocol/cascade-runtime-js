@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -39,4 +39,35 @@ test("a store kept at the pod's revision opens as it was kept, and one kept at a
   assert.equal(changed.made, true);
   assert.deepEqual(names(changed.reads.entries({ kind: "allergy" })), listed);
   await changed.close?.();
+});
+
+test("a store a session left without closing is made again, while that session still has it open", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "left-open.db");
+  const beside = { path, revision: () => Promise.resolve("one") };
+
+  const open = await keptStore(files, ADDRESS, beside);
+  const listed = names(open.reads.entries({ kind: "allergy" }));
+  const again = await keptStore(files, ADDRESS, beside);
+  assert.equal(again.made, true);
+  assert.deepEqual(names(again.reads.entries({ kind: "allergy" })), listed);
+  await again.close?.();
+  await open.close?.();
+});
+
+test("a kept store that cannot be removed leaves the file alone, and this open's store is in memory", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  // A folder where the file would be: removing it fails, as removing a file another open holds fails on Windows.
+  const path = join(folder, "held.db");
+  mkdirSync(path);
+  writeFileSync(join(path, "inside"), "");
+  const store = await keptStore(files, ADDRESS, {
+    path,
+    revision: () => Promise.resolve("one"),
+  });
+  assert.equal(store.made, true);
+  assert.ok(names(store.reads.entries({ kind: "allergy" })).length > 0);
+  await store.close?.();
 });

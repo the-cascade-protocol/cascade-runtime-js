@@ -73,13 +73,15 @@ function madeBy(): string {
 }
 
 /**
- * The store kept at `path` when it was kept by this runtime at the pod's revision `revision`; else none, and the file
- * is removed so that it is made again.
+ * The store kept at `path` when it was kept by this runtime at the pod's revision `revision`. Any other is removed so that
+ * it is made again, and "held" when it cannot be: another open of the pod has the file (Windows refuses to remove an open
+ * file), so this open keeps its store in memory and leaves the file to that one.
  */
-function keptAt(path: string, revision: string): PodStore | undefined {
+function keptAt(path: string, revision: string): PodStore | "held" | undefined {
   if (!existsSync(path)) return undefined;
+  let db: ReturnType<typeof openDatabase> | undefined;
   try {
-    const db = openDatabase(path);
+    db = openDatabase(path);
     const kept = db.prepare("SELECT made_by, revision FROM kept").get() as
       { made_by: string; revision: string } | undefined;
     if (kept?.made_by === madeBy() && kept.revision === revision) {
@@ -88,12 +90,21 @@ function keptAt(path: string, revision: string): PodStore | undefined {
       reopened.add(store);
       return store;
     }
-    db.close();
   } catch {
-    // A file that is no store this runtime kept is made again.
+    // A file that is no store this runtime kept, or one a session left without closing it, is made again.
   }
-  for (const each of [path, `${path}-wal`, `${path}-shm`])
-    rmSync(each, { force: true });
+  // Closed before it is removed: a handle left open is what Windows refuses to remove under.
+  try {
+    db?.close();
+  } catch {
+    // Already closed.
+  }
+  try {
+    for (const each of [path, `${path}-wal`, `${path}-shm`])
+      rmSync(each, { force: true });
+  } catch {
+    return "held";
+  }
   return undefined;
 }
 
@@ -128,15 +139,15 @@ export async function keptStore(
     readonly made: boolean;
   }
 > {
-  let store =
+  const found =
     beside === undefined
       ? undefined
       : keptAt(beside.path, await beside.revision());
-  const index = new PodIndex(
-    store ?? (store = madeFor(beside?.path)),
-    pod,
-    address,
-  );
+  // A file another open holds is left to it: this open's store is in memory and is not kept.
+  const kept = found === "held" ? undefined : beside;
+  const store =
+    found === "held" || found === undefined ? madeFor(kept?.path) : found;
+  const index = new PodIndex(store, pod, address);
   const made = !reopened.has(store);
   if (made) {
     await index.take((await pod.list("")).sort());
@@ -153,7 +164,7 @@ export async function keptStore(
     // The pod's revision is noted as the pod closes, after the last file it writes: a session that ends without
     // closing it leaves the revision of its open, and the next open makes the store again.
     async close() {
-      if (beside !== undefined) noteKept(held, await beside.revision());
+      if (kept !== undefined) noteKept(held, await kept.revision());
       held.db.close();
     },
     reads: {
