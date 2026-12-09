@@ -705,6 +705,8 @@ class RunMemo {
   readonly pending = new Map<string, Triple[]>();
   /** `record other` for each taken record and each a counting Different names with it. */
   readonly different = new Set<string>();
+  /** Whether two records are currently different, by `a b` in code point order. */
+  readonly apart = new Map<string, boolean>();
 }
 
 export class PodMatcher {
@@ -727,6 +729,7 @@ export class PodMatcher {
   readonly #nearSames;
   readonly #nearArrivals;
   readonly #takeable;
+  readonly #apart;
   readonly #prune;
   /** What one run has looked up, kept for the run: a later record sees the Sames an earlier one filed (M5). */
   #run = new RunMemo();
@@ -765,6 +768,23 @@ export class PodMatcher {
                    AND EXISTS (SELECT 1 FROM version WHERE version.record = ${name})))`;
     this.#takeable = db.prepare(
       `WITH asked (name) AS (SELECT ?) SELECT ${takeable("asked.name")} AS yes FROM asked`,
+    );
+    // Two records are currently different when a counting Different names both, unless no person made it and a
+    // person's counting Same names both (the vocabulary's queries/derivations/different-pairs.rq).
+    this.#apart = db.prepare(
+      `WITH pair (a, b) AS (SELECT ?, ?)
+       SELECT 1 FROM pair
+       JOIN judgment_member mine ON mine.member = pair.a
+       JOIN counting_judgment different ON different.iri = mine.judgment AND different.verdict = 'cascade:Different'
+       JOIN judgment_member theirs ON theirs.judgment = different.iri AND theirs.member = pair.b
+       WHERE EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = different.attributed_to AND is_a.class = 'prov:Person')
+          OR NOT EXISTS (
+            SELECT 1 FROM judgment_member one
+            JOIN counting_judgment same ON same.iri = one.judgment AND same.verdict = 'cascade:Same'
+            JOIN judgment_member two ON two.judgment = same.iri AND two.member = pair.b
+            WHERE one.member = pair.a
+              AND EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = same.attributed_to AND is_a.class = 'prov:Person'))
+       LIMIT 1`,
     );
     this.#prune = db.prepare(
       `DELETE FROM temp.matcher_taken WHERE NOT ${takeable("matcher_taken.record")}`,
@@ -899,8 +919,9 @@ export class PodMatcher {
     this.#flush();
     if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
     this.#run = new RunMemo();
-    // After every judgment, so a run stopped between them finishes when run again (W1).
-    written.push(...this.#describe());
+    // After every judgment, so a run stopped between them finishes when run again (W1); a run that matched nothing
+    // files nothing but its act, and describes nothing (M1, M8).
+    if (matched.size > 0) written.push(...this.#describe());
     this.#flush();
     return written;
   }
@@ -1043,8 +1064,13 @@ export class PodMatcher {
       if (latest === undefined) continue;
       this.#take([latest]);
       const entry = entryOf.get(latest)?.["entry"];
-      for (const [origin, others] of this.#matching(rule).get(latest) ?? []) {
+      // Run again for that record, it is compared with the records that arrived before it (M3).
+      const before = (other: string) =>
+        (byCodePoint(arrival(other), arrival(latest)) ||
+          byCodePoint(long(other), long(latest))) < 0;
+      for (const [origin, all] of this.#matching(rule).get(latest) ?? []) {
         if (origin !== "" && !this.#rows.current(origin)) continue;
+        const others = all.filter(before);
         const split = others.some(
           (other) =>
             !this.#run.different.has(`${latest} ${other}`) &&
@@ -1326,7 +1352,21 @@ export class PodMatcher {
         kind: String(row["kind"]),
         version: String(row["version"]),
       }));
-    const origins = this.#rows.origins(table.table);
+    // A version the run's tables do not list is one they do not hold: rules reading its kind read no version of it (O2).
+    const listed =
+      this.tables === undefined
+        ? undefined
+        : new Set(
+            this.tables.index
+              .filter(
+                ([, predicate]) =>
+                  predicate.value === `${PROV}specializationOf`,
+              )
+              .map(([version]) => version.value),
+          );
+    const origins = this.#rows
+      .origins(table.table)
+      .filter((origin) => listed === undefined || listed.has(long(origin)));
     // What each version finds in each version of the table, worked out once for the run.
     const found = new Map<string, readonly Found[]>();
     const keysOf = (origin: string, version: string): readonly Found[] => {
@@ -1519,6 +1559,15 @@ export class PodMatcher {
       }
       return members;
     };
+    const apart = (a: string, b: string): boolean => {
+      const key = a < b ? `${a} ${b}` : `${b} ${a}`;
+      let yes = memo.apart.get(key);
+      if (yes === undefined) {
+        yes = this.#apart.get(a, b) !== undefined;
+        memo.apart.set(key, yes);
+      }
+      return yes;
+    };
     const mine = arrival(record);
     const allowed = (judgment: string) =>
       membersOf(judgment).every(
@@ -1535,8 +1584,9 @@ export class PodMatcher {
         const at = queue.pop() as string;
         for (const judgment of this.#samesOf_(at)) {
           if (!allowed(judgment)) continue;
+          // A Same joins each pair of its members but those currently different (same-pairs.rq).
           for (const name of membersOf(judgment)) {
-            if (groupOf.has(name)) continue;
+            if (groupOf.has(name) || apart(at, name)) continue;
             groupOf.set(name, group);
             queue.push(name);
           }
