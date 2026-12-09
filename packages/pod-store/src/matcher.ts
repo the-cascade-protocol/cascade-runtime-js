@@ -78,6 +78,11 @@ interface Criterion {
   readonly pairs?: string;
   /** The other record may carry the key under any of the properties, not only the one this record does. */
   readonly acrossProperties?: boolean;
+  /**
+   * What else a pair shares, by the rule's query, beyond the code: one of the texts given here. A version giving none
+   * pairs with nothing. Pairs are then found by code and text together, never by comparing every two of a code.
+   */
+  readonly texts?: (said: Map<string, Said[]>) => readonly string[];
   readonly alike?: (
     pair: Pair,
     said: (version: string) => Map<string, Said[]>,
@@ -374,13 +379,28 @@ function noteTypes(said: Map<string, Said[]>): string[] {
   return [...loinc, ...others];
 }
 
+/** What a version's statements read as, worked out once for each version a run reads. */
+function once<T>(
+  read: (said: Map<string, Said[]>) => T,
+): (said: Map<string, Said[]>) => T {
+  const kept = new WeakMap<Map<string, Said[]>, { value: T }>();
+  return (said) => {
+    let found = kept.get(said);
+    if (found === undefined) {
+      found = { value: read(said) };
+      kept.set(said, found);
+    }
+    return found.value;
+  };
+}
+
 /** A note's text, its lines joined by a space, when it is long enough to compare (200 characters). */
-function noteText(said: Map<string, Said[]>): string | undefined {
+const noteText = once((said): string | undefined => {
   const written = said.get("cascade:narrativeText")?.[0]?.object;
   if (written === undefined) return undefined;
   const text = trimmedLines(written).replaceAll("\n", " ");
   return text.length >= 200 ? text : undefined;
-}
+});
 
 /** A note as R19 reads it: its text as trimmed lines when it holds 200 characters, and its date. */
 interface Grown {
@@ -388,14 +408,28 @@ interface Grown {
   readonly date: Said | undefined;
 }
 
-function grown(said: Map<string, Said[]>): Grown | undefined {
+const grown = once((said): Grown | undefined => {
   const written = said.get("cascade:narrativeText")?.[0]?.object;
   if (written === undefined) return undefined;
   const text = trimmedLines(written);
   return text.length >= 200
     ? { text, date: one(said, "cascade:noteOrDocumentDate") }
     : undefined;
-}
+});
+
+/**
+ * The ends R19's query finds a pair by: a text's first and its last 200 characters. A note grown at one end shares the
+ * other with the note it grew from, and one grown after its header shares its header or its rows when either holds 200.
+ */
+const grownEnds = once((said): string[] => {
+  const text = grown(said)?.text;
+  return text === undefined
+    ? []
+    : [
+        `start ${Array.from(text.slice(0, 400)).slice(0, 200).join("")}`,
+        `end ${Array.from(text.slice(-400)).slice(-200).join("")}`,
+      ];
+});
 
 /**
  * Whether `longer` grew from `shorter` (R19): it begins or ends with the shorter's lines whole, or begins with the
@@ -562,6 +596,7 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
     ],
     key: "term",
     acrossProperties: true,
+    texts: grownEnds,
     alike: ({ record, other, version, otherVersion }, said, derived) => {
       const [mine, theirs] = [said(version), said(otherVersion)];
       const types = noteTypes(mine);
@@ -574,11 +609,16 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
       if (!oneOrganization(derived, record, other)) return false;
       // Growth is a chain: another note of the type, of the shorter one's organization, grown from the shorter one,
       // that neither holds the longer one nor is held by it, is a second visit from one template, and joins neither.
+      // The query finds that note as it finds a pair, by an end it shares with the shorter one.
+      const ends = grownEnds(shorter === a ? mine : theirs);
       return !types.some((type) =>
         derived.notesOfType(type).some((witness) => {
           const seen = grown(said(witness.version));
           return (
             seen !== undefined &&
+            grownEnds(said(witness.version)).some((end) =>
+              ends.includes(end),
+            ) &&
             seen.text !== longer.text &&
             grownInto(seen, shorter) &&
             !grewFrom(longer.text, seen.text) &&
@@ -596,6 +636,10 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
     ],
     key: "term",
     acrossProperties: true,
+    texts: (said) => {
+      const text = noteText(said);
+      return text === undefined ? [] : [text];
+    },
     alike: ({ version, otherVersion }, said) => {
       const [mine, theirs] = [said(version), said(otherVersion)];
       const shared = noteTypes(mine).some((type) =>
@@ -1568,9 +1612,13 @@ export class PodMatcher {
     const pairs =
       table !== undefined
         ? this.#tablePairs(table, classes, said)
-        : criterion.pairs === undefined
-          ? this.#candidates(criterion, classes)
-          : (this.store.db.prepare(criterion.pairs).all() as unknown as Pair[]);
+        : criterion.texts !== undefined
+          ? this.#textPairs(criterion, criterion.texts, classes, said)
+          : criterion.pairs === undefined
+            ? this.#candidates(criterion, classes)
+            : (this.store.db
+                .prepare(criterion.pairs)
+                .all() as unknown as Pair[]);
     const takeable = new Map<string, boolean>();
     const taken = (record: string): boolean => {
       let yes = takeable.get(record);
@@ -1724,6 +1772,76 @@ export class PodMatcher {
           });
       }
     return pairs;
+  }
+
+  /**
+   * The pairs sharing one of the criterion's codes and one of its texts: a taken record of a rule's class and another
+   * of its kind, grouped by code and text rather than compared two by two. Only the codes a taken record carries are read.
+   */
+  #textPairs(
+    criterion: Criterion,
+    texts: (said: Map<string, Said[]>) => readonly string[],
+    classes: readonly string[],
+    said: (version: string) => Map<string, Said[]>,
+  ): Pair[] {
+    const properties = criterion.properties.map(() => "?").join(", ");
+    const kinds = classes.map(() => "?").join(", ");
+    const rows = this.store.db
+      .prepare(
+        `SELECT DISTINCT current.record, current.version, record.kind, code.object, code.datatype,
+                taken.record IS NOT NULL AS taken
+         FROM other code
+         JOIN current ON current.version = code.subject
+         JOIN record ON record.iri = current.record AND record.kind IN (${kinds})
+         LEFT JOIN temp.matcher_taken taken ON taken.record = current.record
+         WHERE code.predicate IN (${properties})`,
+      )
+      .all(...classes, ...criterion.properties);
+    // The notes of each code, and whether a taken record is among them.
+    const byCode = new Map<
+      string,
+      { record: string; version: string; taken: boolean }[]
+    >();
+    const codesTaken = new Set<string>();
+    for (const row of rows) {
+      const code = `${String(row["kind"])} ${String(row["datatype"])} ${String(row["object"])}`;
+      const notes = byCode.get(code) ?? [];
+      notes.push({
+        record: String(row["record"]),
+        version: String(row["version"]),
+        taken: row["taken"] === 1,
+      });
+      byCode.set(code, notes);
+      if (row["taken"] === 1) codesTaken.add(code);
+    }
+    const pairs = new Map<string, Pair>();
+    for (const code of codesTaken) {
+      const byText = new Map<
+        string,
+        { record: string; version: string; taken: boolean }[]
+      >();
+      for (const note of byCode.get(code) ?? [])
+        for (const text of texts(said(note.version))) {
+          const alike = byText.get(text) ?? [];
+          alike.push(note);
+          byText.set(text, alike);
+        }
+      for (const alike of byText.values())
+        for (const mine of alike)
+          if (mine.taken)
+            for (const theirs of alike)
+              if (theirs.record !== mine.record)
+                pairs.set(
+                  `${mine.record} ${theirs.record} ${mine.version} ${theirs.version}`,
+                  {
+                    record: mine.record,
+                    other: theirs.record,
+                    version: mine.version,
+                    otherVersion: theirs.version,
+                  },
+                );
+    }
+    return [...pairs.values()];
   }
 
   /** The pairs sharing one of the criterion's codes: a taken record of a rule's class and another of its kind. */
