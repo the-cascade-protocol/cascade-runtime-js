@@ -12,7 +12,7 @@ import { long } from "./terms.js";
  * each other, make one entry, named from the least of them. The groups come from joining each Same's members by
  * union-find, never by listing every pair a group holds.
  *
- * Not yet here: a record left out of every view (the vocabulary's excluded-* derivations) is still in an entry.
+ * A record the `left_out` view lists (the vocabulary's excluded-* derivations) is in no entry.
  */
 export class Entries {
   readonly #person;
@@ -56,8 +56,9 @@ export class Entries {
       `SELECT record.iri, record.kind FROM temp.entries_at at
        JOIN record ON record.iri = at.record
        JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
-       WHERE EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
-          OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri)`,
+       WHERE (EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
+          OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri))
+         AND NOT EXISTS (SELECT 1 FROM left_out WHERE left_out.record = record.iri)`,
     );
     this.#person = db.prepare(
       "SELECT 1 FROM is_a WHERE subject = ? AND class = 'prov:Person'",

@@ -94,25 +94,13 @@ export async function dataset(
     throw new Error(`the story has no step ${through}`);
   }
   const steps = replayed.steps.slice(0, index + 1);
-  const reader = steps.at(-1)?.step.writer ?? 0;
-  const started =
-    reader === 0
-      ? 0
-      : steps.findIndex(
-          ({ step }) =>
-            step.happened.kind === "writer" && step.writer === reader,
-        );
   const address = replayed.story.address;
   const union = new Union(store);
   await built(
     replayed.pod,
     replayed.layout,
     address,
-    steps.flatMap(({ step, wrote, arrived }, at) =>
-      at < started || (step.writer ?? 0) === reader
-        ? [...wrote, ...(arrived ?? [])]
-        : [],
-    ),
+    filesRead(steps),
     steps.at(-1)?.step.when,
     replayed.title,
     lens,
@@ -131,6 +119,26 @@ export async function dataset(
     { graph: STEPS_GRAPH },
   );
   return union;
+}
+
+/**
+ * The files the writer of the last of the steps reads: every file the steps wrote or brought, but those another writer
+ * wrote after this one started.
+ */
+export function filesRead(steps: Replayed["steps"]): string[] {
+  const reader = steps.at(-1)?.step.writer ?? 0;
+  const started =
+    reader === 0
+      ? 0
+      : steps.findIndex(
+          ({ step }) =>
+            step.happened.kind === "writer" && step.writer === reader,
+        );
+  return steps.flatMap(({ step, wrote, arrived }, at) =>
+    at < started || (step.writer ?? 0) === reader
+      ? [...wrote, ...(arrived ?? [])]
+      : [],
+  );
 }
 
 /** A pod read from its own files and built under a lens. */

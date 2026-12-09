@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import type { Files, KeptStore } from "@cascade-runtime/runtime";
 import { openDatabase } from "@cascade-runtime/runtime/node";
 import { PodStore, Reads } from "./index.js";
+import { type EntriesRead, entriesRead } from "./conformance.js";
 import { PodIndex } from "./pod-index.js";
 
 export * from "./calls.js";
+export * from "./conformance.js";
 export * from "./entries.js";
 export * from "./entry-rows.js";
 export * from "./pod-index.js";
@@ -91,4 +93,14 @@ export interface StoreCalls {
   subject: Reads["subject"];
   entries: PodIndex["calls"]["entries"];
   entry: PodIndex["calls"]["entry"];
+}
+
+/** The conformance command's reading of a replayed pod's entries, from a store in memory (#1124). */
+export function conformanceEntries(
+  pod: Pick<Files, "read">,
+  address: string,
+  paths: readonly string[],
+  lens?: Parameters<typeof entriesRead>[4],
+): Promise<EntriesRead> {
+  return entriesRead(() => newPodStore(), pod, address, paths, lens);
 }

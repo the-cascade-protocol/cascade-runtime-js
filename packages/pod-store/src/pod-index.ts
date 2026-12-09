@@ -133,7 +133,8 @@ export class PodIndex {
 
 /**
  * The records the files from number `first` on touch: those their revisions and versions are of, and those their
- * judgments name, directly or by a revision of theirs.
+ * judgments name, directly or by a revision of theirs; and those whose current version names a patient profile they
+ * name, or whose current revision an act they name brought, since whether those are left out of every entry turns on it.
  */
 function touched(store: PodStore, first: number): string[] {
   return store.db
@@ -143,8 +144,14 @@ function touched(store: PodStore, first: number): string[] {
        UNION SELECT record.iri FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
              JOIN record ON record.iri = member.member WHERE judgment.file >= ?
        UNION SELECT revision.record FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
-             JOIN revision ON revision.iri = member.member WHERE judgment.file >= ? AND revision.record IS NOT NULL`,
+             JOIN revision ON revision.iri = member.member WHERE judgment.file >= ? AND revision.record IS NOT NULL
+       UNION SELECT current.record FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+             JOIN version ON version.patient = member.member JOIN current ON current.version = version.iri
+             WHERE judgment.file >= ?
+       UNION SELECT current.record FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+             JOIN revision_activity brought ON brought.activity = member.member
+             JOIN current ON current.revision = brought.revision WHERE judgment.file >= ?`,
     )
-    .all(first, first, first, first)
+    .all(first, first, first, first, first, first)
     .map((row) => String(row["record"]));
 }
