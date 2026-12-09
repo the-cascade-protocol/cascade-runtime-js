@@ -89,6 +89,18 @@ test("vaccinations of one code match on one day or one exact time, never a year 
     "same-code-and-day-or-exact-time-key-joined-first.rq",
   ));
 
+test("lab results match on one code, one instant and one value in one unit, units compared as UCUM does (M21)", () =>
+  check(
+    "matcher-same-result-by-value-and-unit",
+    "same-code-instant-to-the-second-value-and-unit-others-by-code-and-instant.rq",
+  ));
+
+test("lab results match on one code, one day and one value when either time is a day alone (M21)", () =>
+  check(
+    "matcher-same-result-by-value-and-unit",
+    "same-code-day-or-padded-time-value-and-unit-others-by-code-and-day.rq",
+  ));
+
 const SAME_CODE = `
 :a1 a cascade:AllergyOrIntolerance . :a1v prov:specializationOf :a1 ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .
 :a1r a cascade:Revision ; cascade:revisionOf :a1 ; cascade:version :a1v ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .

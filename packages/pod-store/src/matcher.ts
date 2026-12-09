@@ -101,6 +101,127 @@ function exactDate(said: Map<string, Said[]>): Said | undefined {
   return said.has("cascade:paddedDateTime") ? undefined : date;
 }
 
+/** One place of a result's value: its number, its comparator and its unit as UCUM compares units. */
+interface Place {
+  readonly number: number;
+  readonly comparator: string;
+  readonly unit: string;
+}
+
+/** A lab result's value as the comparisons read it: its kind, the two places a number may be in, and its codes. */
+interface Value {
+  readonly kind: string;
+  readonly first: Place | undefined;
+  readonly second: Place | undefined;
+  readonly codes: readonly string[];
+}
+
+const LITRE =
+  /(^|[./(])(Y|Z|E|P|T|G|M|k|h|da|d|c|m|u|n|p|f|a|z|y)?l($|[./)0-9+-])/g;
+
+/** A unit as UCUM compares one: annotations dropped (annotations alone are 1), the litre's l and L one. */
+function unitOf(written: string): string {
+  const bare = written.replaceAll(/\{[^{}]*\}/g, "");
+  // Twice, since a match takes the character after the l, which may start the next.
+  const litre = (_: string, before: string, prefix = "", after: string) =>
+    `${before}${prefix}L${after}`;
+  const folded = bare.replaceAll(LITRE, litre).replaceAll(LITRE, litre);
+  return folded === "" && written !== "" ? "1" : folded;
+}
+
+function place(
+  said: (subject: string) => Map<string, Said[]>,
+  version: Map<string, Said[]>,
+  properties: readonly string[],
+): Place | undefined {
+  for (const property of properties) {
+    const node = one(version, property);
+    if (node === undefined) continue;
+    const quantity = said(node.object);
+    const number = one(quantity, "cascade:decimalValue");
+    if (number === undefined) continue;
+    return {
+      number: Number(number.object),
+      comparator: one(quantity, "cascade:quantityComparator")?.object ?? "",
+      unit: unitOf(
+        one(quantity, "cascade:ucumUnit")?.object ??
+          one(quantity, "cascade:unitText")?.object ??
+          "",
+      ),
+    };
+  }
+  return undefined;
+}
+
+function valueOf(
+  said: (subject: string) => Map<string, Said[]>,
+  version: string,
+): Value | undefined {
+  const own = said(version);
+  const kind = one(own, "cascade:resultValueKind")?.object;
+  if (kind === undefined || kind === "cascade:TextResultValue")
+    return undefined;
+  return {
+    kind,
+    first: place(said, own, [
+      "cascade:resultQuantity",
+      "cascade:resultRatioNumerator",
+      "cascade:resultValueRangeLow",
+    ]),
+    second: place(said, own, [
+      "cascade:resultRatioDenominator",
+      "cascade:resultValueRangeHigh",
+    ]),
+    codes: (own.get("cascade:resultValueCode") ?? []).map(
+      ({ object }) => object,
+    ),
+  };
+}
+
+const samePlace = (a: Place | undefined, b: Place | undefined): boolean =>
+  a === undefined || b === undefined
+    ? a === b
+    : a.number === b.number &&
+      a.unit === b.unit &&
+      a.comparator === b.comparator;
+
+/** One value of one kind in one unit: a shared code for a coded value, else every place alike and one holding a number. */
+function sameValue(a: Value | undefined, b: Value | undefined): boolean {
+  if (a === undefined || b === undefined || a.kind !== b.kind) return false;
+  if (a.kind === "cascade:CodedResultValue")
+    return a.codes.some((code) => b.codes.includes(code));
+  return (
+    (a.first !== undefined || a.second !== undefined) &&
+    samePlace(a.first, b.first) &&
+    samePlace(a.second, b.second)
+  );
+}
+
+/** A result's time: as an instant (a time to the second, compared as a moment when zoned), or as a day alone. */
+function resultTime(
+  said: Map<string, Said[]>,
+): { instant?: string; day?: string; dayAlone: boolean } | undefined {
+  const time = one(said, "cascade:resultClinicallyRelevantTime");
+  if (time === undefined) return undefined;
+  const padded = said.has("cascade:paddedDateTime");
+  if (time.datatype === "xsd:date")
+    return { day: time.object.slice(0, 10), dayAlone: true };
+  if (time.datatype !== "xsd:dateTime") return undefined;
+  const zoned = /(Z|[+-]\d\d:\d\d)$/.test(time.object);
+  const moment = Date.parse(zoned ? time.object : `${time.object}Z`);
+  return {
+    ...(padded
+      ? {}
+      : {
+          instant: Number.isNaN(moment)
+            ? `written ${time.object}`
+            : `${zoned ? "" : "local "}${moment}`,
+        }),
+    day: time.object.slice(0, 10),
+    dayAlone: padded,
+  };
+}
+
 /** The comparisons answered here, by the query a rule's row names. A rule whose query is not here is not run. */
 export const CRITERIA: Readonly<Record<string, Criterion>> = {
   "matcher/same-code-key-joined-first.rq": {
@@ -127,6 +248,37 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
       );
     },
   },
+  "matcher/same-code-instant-to-the-second-value-and-unit-others-by-code-and-instant.rq":
+    {
+      properties: ["cascade:testCode"],
+      alike: ({ version, otherVersion }, said) => {
+        const [a, b] = [
+          resultTime(said(version)),
+          resultTime(said(otherVersion)),
+        ];
+        return (
+          a?.instant !== undefined &&
+          a.instant === b?.instant &&
+          sameValue(valueOf(said, version), valueOf(said, otherVersion))
+        );
+      },
+    },
+  "matcher/same-code-day-or-padded-time-value-and-unit-others-by-code-and-day.rq":
+    {
+      properties: ["cascade:testCode"],
+      alike: ({ version, otherVersion }, said) => {
+        const [a, b] = [
+          resultTime(said(version)),
+          resultTime(said(otherVersion)),
+        ];
+        return (
+          a?.day !== undefined &&
+          a.day === b?.day &&
+          (a.dayAlone || b.dayAlone) &&
+          sameValue(valueOf(said, version), valueOf(said, otherVersion))
+        );
+      },
+    },
   "matcher/same-code-and-day-or-exact-time-key-joined-first.rq": {
     properties: ["cascade:vaccineCode"],
     alike: ({ version, otherVersion }, said) => {
@@ -151,7 +303,7 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
  * worked out again after each, so a later record sees what an earlier one joined. The matcher reads no person's Same
  * or Different (M6), save through the entries.
  *
- * Not yet here: rules that read a reference table (R with a table kind), lab results, medications, variants, notes and
+ * Not yet here: rules that read a reference table (R with a table kind), the findings of lab results, medications, variants, notes and
  * servers; the recheck (M7); the rule list version's description (M8); a judgment's star leaving out what a
  * Different splits (M5).
  */
