@@ -15,8 +15,8 @@ import { newPodStore, PodIndex } from "../src/node.js";
 import { ownerAbout } from "./claims.js";
 import { vocabulary } from "./fixtures.js";
 
-// Priya's kit (the vocabulary's conformance/priya-natarajan) imported into a pod with no build, its files taken into
-// the store as each import writes them.
+// Priya's kit (the vocabulary's conformance/priya-natarajan) imported into a pod, its files taken into the store as
+// each import writes them, and each import reading what the pod holds from that store.
 
 const ADDRESS = "https://pod.example/";
 const SUBJECT = "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70";
@@ -28,6 +28,7 @@ export async function priyasPod() {
   const files = new MemoryFiles(ADDRESS);
   const time = new StoryTime();
   const taken: WrittenFile[] = [];
+  const index = new PodIndex(newPodStore(), files, ADDRESS);
   const pod = new CorePod({
     runtime: await thisRuntime(),
     pod: files,
@@ -44,8 +45,8 @@ export async function priyasPod() {
       taken.push(...files);
       return Promise.resolve();
     },
+    held: index.held,
   });
-  const index = new PodIndex(newPodStore(), files, ADDRESS);
   const claimed = new Set<string>();
   /** Imports the export or download named at `when`, and takes what it wrote into the store. */
   const imported = async (folder: string, when: string) => {

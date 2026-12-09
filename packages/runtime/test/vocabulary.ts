@@ -18,6 +18,7 @@ import { readConfig, resolveVocabulary } from "../src/node/runtime.js";
 import { runtimeIri } from "../src/config.js";
 import { parseGraph } from "../src/graph.js";
 import { blank, type BlankNode, type Term, type Triple } from "../src/rdf.js";
+import { storeKept } from "../src/node/store-kept.js";
 
 const REVISION = "https://ns.cascadeprotocol.org/cascade#Revision";
 const GENERATED_BY = "http://www.w3.org/ns/prov#wasGeneratedBy";
@@ -163,6 +164,7 @@ export async function replayed(
       ? {}
       : { importers: options.importers }),
     performers: converting(options.performers ?? PERFORMERS),
+    keptStore: await storeKept(),
   });
   return { ...done, folder };
 }
