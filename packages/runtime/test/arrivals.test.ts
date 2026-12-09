@@ -462,7 +462,12 @@ async function heldAndWritten(run: () => Promise<Replayed>): Promise<Held> {
   const add = StepWrites.prototype.add;
   const load = OxigraphStore.prototype.loadTurtle;
   StepWrites.prototype.add = function (path, content, ...rest) {
-    const bytes = content instanceof Uint8Array ? content : ntriples(content);
+    const bytes =
+      content instanceof Uint8Array
+        ? content
+        : "bytes" in content
+          ? content.bytes
+          : ntriples(content);
     written.set(path, [...(written.get(path) ?? []), bytes]);
     writtenCopies.set(path, [
       ...(writtenCopies.get(path) ?? []),

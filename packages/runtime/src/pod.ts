@@ -67,6 +67,12 @@ export type FinishAct = (
   arrived: ReadonlySet<string>,
 ) => Promise<readonly Triple[]>;
 
+/** A file's statements with the N-Triples written from them already, so they are not written again. */
+export interface Stated {
+  readonly bytes: Uint8Array;
+  readonly triples: readonly Triple[];
+}
+
 /**
  * The files one step writes, held until the step finishes, then written in the order they were given, and the act's
  * file last (W1): a step that fails writes nothing. No file, once written, changes.
@@ -104,13 +110,18 @@ export class StepWrites {
    */
   add(
     path: string,
-    content: Uint8Array | readonly Triple[],
+    content: Uint8Array | readonly Triple[] | Stated,
     wave?: number,
     fixedByName?: FixedByName,
   ): void {
-    const bytes = content instanceof Uint8Array ? content : ntriples(content);
+    const bytes =
+      content instanceof Uint8Array
+        ? content
+        : "bytes" in content
+          ? content.bytes
+          : ntriples(content);
     if (!(content instanceof Uint8Array) && !this.#stated.has(path))
-      this.#stated.set(path, content);
+      this.#stated.set(path, "bytes" in content ? content.triples : content);
     if (path === this.#act?.path)
       throw new Error(`${path} is the act's file, written last`);
     const held = this.#files.get(path);

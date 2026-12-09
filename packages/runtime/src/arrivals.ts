@@ -24,7 +24,7 @@ import {
   THIS_REVISION,
   THIS_VERSION,
 } from "./names.js";
-import type { StepWrites } from "./pod.js";
+import type { Stated, StepWrites } from "./pod.js";
 import {
   blank,
   type BlankNode,
@@ -479,7 +479,7 @@ export class Revisions {
   readonly #recordFiles = new Map<string, Set<string>>();
   /** The types the pod's record files give each record. */
   readonly #kinds = new Map<string, Set<string>>();
-  readonly #files: [string, readonly Triple[]][] = [];
+  readonly #files: [string, Stated][] = [];
   /** The files the step holds for each record it revised, until `write`: the record's and its new revisions'. */
   readonly #pending = new Map<string, [string, Uint8Array][]>();
   /** Each record's current version as the ladder picks it, read when an arrival needs it; dropped once the record is revised. */
@@ -923,8 +923,8 @@ export class Revisions {
       arrival.recordTriples.length > 0
         ? [[arrival.place.path(record), ntriples(arrival.recordTriples)]]
         : [];
-    if (recordFiles[0] !== undefined)
-      writes.add(recordFiles[0][0], arrival.recordTriples, CONTENT_WAVE);
+    for (const [path, bytes] of recordFiles)
+      writes.add(path, { bytes, triples: arrival.recordTriples }, CONTENT_WAVE);
     writes.add(
       this.layout.version(arrival.place, arrival.version.value),
       arrival.versionTriples,
@@ -959,7 +959,7 @@ export class Revisions {
       this.layout.revision(arrival.place, name),
       ntriples(stated),
     ];
-    this.#files.push([revision[0], stated]);
+    this.#files.push([revision[0], { bytes: revision[1], triples: stated }]);
     const paths = this.filesOf.get(record) ?? [];
     paths.push(
       arrival.place.path(record),
