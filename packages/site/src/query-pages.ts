@@ -1,12 +1,5 @@
 import { type Files, parseCrate, readText } from "@cascade-runtime/runtime";
-import {
-  type Chrome,
-  type Content,
-  escape,
-  Html,
-  markup,
-  shell,
-} from "./html.js";
+import { type Chrome, type Content, Html, markup, shell } from "./html.js";
 import {
   frontPageLink,
   QUERIES_FOLDER,
@@ -32,14 +25,6 @@ const withoutComment = (text: string): string =>
   text.replace(/^(?:#[^\n]*\r?\n)+\s*/, "");
 
 export const QUERIES_PAGE = `${QUERIES_FOLDER}index.html`;
-
-/** The example pod whose rows the pages show. */
-export const ROWS_OF = { folder: "alex-rivera", name: "Alex Rivera" } as const;
-/** How many rows of a question or entries of a view a page shows, enough to see the shape of an answer; the rest are in the pod's explorer and `answers.json`. */
-export const ROWS_SHOWN = 10;
-/** How many of an entry's fields a view's row says. */
-const FIELDS_SHOWN = 6;
-
 const encoder = new TextEncoder();
 
 interface Group {
@@ -216,127 +201,7 @@ export function highlighted(text: string): Html {
   if (at < text.length) parts.push(text.slice(at));
   return markup`${parts}`;
 }
-
-/** Alex Rivera's built site as far as the pages read it: each question's rows, and each view's entries. */
-interface Says {
-  readonly label: string;
-  readonly page?: string;
-  readonly says: string;
-}
-
-interface Rows {
-  readonly answers: Readonly<
-    Record<
-      string,
-      {
-        readonly rows: readonly Record<string, string | readonly string[]>[];
-      }
-    >
-  >;
-  readonly views: ReadonlyMap<string, readonly Says[]>;
-  readonly folder: string;
-}
-
-interface ExplorerShape {
-  readonly pod?: { readonly lens?: string };
-  readonly queries?: readonly { readonly path: string }[];
-  readonly views?: readonly {
-    readonly query: number;
-    readonly entries?: readonly {
-      readonly label: string;
-      readonly page?: string;
-      readonly fields?: readonly {
-        readonly term: string;
-        readonly entry: string;
-      }[];
-    }[];
-  }[];
-}
-
-type Answers = Record<
-  string,
-  Record<
-    string,
-    { rows: readonly Record<string, string | readonly string[]>[] }
-  >
->;
-
-/** What a built example's site says of its questions and views, or nothing when it is not Alex Rivera's or lacks them. */
-export function rowsOf(
-  example:
-    | {
-        readonly folder: string;
-        readonly site: ReadonlyMap<string, Uint8Array>;
-      }
-    | undefined,
-): Rows | undefined {
-  if (example === undefined || example.folder !== ROWS_OF.folder)
-    return undefined;
-  const json = <T>(name: string): T | undefined => {
-    const bytes = example.site.get(name);
-    return bytes === undefined
-      ? undefined
-      : (JSON.parse(new TextDecoder().decode(bytes)) as T);
-  };
-  const explorer = json<ExplorerShape>("explorer.json");
-  const answers = json<Answers>("answers.json");
-  if (explorer === undefined || answers === undefined) return undefined;
-  const lens = explorer.pod?.lens ?? Object.keys(answers)[0] ?? "";
-  const views = new Map<string, readonly Says[]>();
-  for (const { query, entries = [] } of explorer.views ?? []) {
-    const path = explorer.queries?.[query]?.path;
-    if (path === undefined) continue;
-    views.set(path, [
-      ...(views.get(path) ?? []),
-      ...entries.map(({ label, page, fields = [] }) => ({
-        label,
-        ...(page === undefined ? {} : { page }),
-        says: fields
-          .slice(0, FIELDS_SHOWN)
-          .map(({ term, entry }) => `${term} ${entry}`)
-          .join("; "),
-      })),
-    ]);
-  }
-  return { answers: answers[lens] ?? {}, views, folder: example.folder };
-}
-
 const phrase = (iri: string): string => prefixed(iri) ?? iri;
-
-/**
- * The columns a reader sees: every column any shown row has, in the order each first appears, each label folded into the
- * column it labels. A row omits a variable it leaves unbound, so the first row alone misses some.
- */
-function shownColumns(
-  rows: readonly Readonly<Record<string, string | readonly string[]>>[],
-): string[] {
-  const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))];
-  return columns.filter(
-    (column) =>
-      !(
-        column.endsWith("Label") &&
-        columns.includes(column.slice(0, -"Label".length))
-      ),
-  );
-}
-
-const cellOf = (
-  row: Readonly<Record<string, string | readonly string[]>>,
-  column: string,
-): Html => {
-  const label = row[`${column}Label`];
-  const said =
-    label === undefined
-      ? [row[column] ?? ""].flat().map(phrase).join("; ")
-      : [label].flat().join("; ");
-  return new Html(
-    said
-      .split(/(?<=[/#])/)
-      .map(escape)
-      .join("<wbr>"),
-  );
-};
-
 function table(
   head: readonly string[],
   rows: readonly (readonly Content[])[],
@@ -348,69 +213,10 @@ ${rows.map((cells) => markup`<tr>${cells.map((cell, at) => markup`<td data-label
 </table></div>
 `;
 }
-
-const noun = (query: Query): string =>
-  query.group === "questions"
-    ? "question"
-    : query.group === "views"
-      ? "view"
-      : "query";
-
-/** What a page says of the query's rows on the example pod; none for a query that is neither a question nor a view. */
-function rowsSection(
-  query: Query,
-  rows: Rows | undefined,
-  up: string,
-): Html | undefined {
-  const isQuestion = query.group === "questions";
-  if (!isQuestion && query.group !== "views" && query.group !== "labels")
-    return undefined;
-  const who = ROWS_OF.name;
-  const heading = markup`<h2>Its rows on ${who}'s pod</h2>\n`;
-  if (rows === undefined)
-    return markup`${heading}<p class="prose">${who}'s pod is not built here, so its rows are not shown.</p>\n`;
-  const pod = `${up}${rows.folder}/`;
-  const explorer = markup`<a href="${pod}files.html">${who}'s explorer</a>`;
-  const key = query.path.slice("queries/questions/".length, -".rq".length);
-  const asked = isQuestion ? (rows.answers[key]?.rows ?? []) : undefined;
-  const entries = isQuestion ? undefined : (rows.views.get(query.path) ?? []);
-  const count = asked?.length ?? entries?.length ?? 0;
-  if (count === 0)
-    return markup`${heading}<p class="prose">${who}'s pod gives this ${noun(query)} no rows. Open it in ${explorer}.</p>\n`;
-  const shown = Math.min(count, ROWS_SHOWN);
-  const body =
-    asked !== undefined && asked.length > 0
-      ? (() => {
-          const showing = asked.slice(0, shown);
-          const columns = shownColumns(showing);
-          return table(
-            columns,
-            showing.map((row) => columns.map((column) => cellOf(row, column))),
-          );
-        })()
-      : table(
-          ["Entry", "What it says"],
-          (entries ?? [])
-            .slice(0, shown)
-            .map(({ label, page, says }) => [
-              page === undefined
-                ? label
-                : markup`<a href="${pod}${page}">${label}</a>`,
-              says,
-            ]),
-        );
-  return markup`${heading}<p class="about">${count > shown ? markup`The first ${shown} of ${count} rows` : markup`${count} ${count === 1 ? "row" : "rows"}`}, as ${explorer} shows them.${
-    isQuestion && count > shown
-      ? markup` Every row of every question is in <a href="${pod}answers.json">answers.json</a>.`
-      : ""
-  }</p>
-${body}`;
-}
-
 const list = (items: readonly Html[]): Html =>
   markup`<ul>\n${items.map((item) => markup`<li>${item}</li>\n`)}</ul>\n`;
 
-/** The page of one query: what it is for, its text, what it reads, what names it, its rows, and its source last. */
+/** The page of one query: what it is for, its text, what it reads, what names it, and its source last. */
 function queryPage(
   query: Query,
   group: Group,
@@ -419,7 +225,6 @@ function queryPage(
     readonly properties: ReadonlySet<string>;
     readonly naming: QueryNaming | undefined;
   },
-  rows: Rows | undefined,
   blob: string,
   chrome: Chrome,
 ): string {
@@ -458,7 +263,7 @@ ${
             markup`<a href="${ruleHref(path, number, `${up}spec/`)}">${name}</a> <span class="about">${path}</span>`,
         ),
       )
-}${rowsSection(query, rows, up) ?? ""}<p class="also"><a href="${blob}${encodeURI(query.path)}">${query.path} on GitHub ↗</a></p>
+}<p class="also"><a href="${blob}${encodeURI(query.path)}">${query.path} on GitHub ↗</a></p>
 `,
   }).text;
 }
@@ -658,7 +463,7 @@ ${rules.map(line)}</ul>
     nav: markup`${frontPageLink(1)}\n`,
     main: markup`<h1>Cascade queries</h1>
 <p class="prose">Every query cascade-vocabulary publishes, by kind: what it is for, as its file says, its text, the terms
-it reads, and, for a named question or a view, its rows on ${ROWS_OF.name}'s example pod. The queries are read from
+it reads, and the rules that name it. The queries are read from
 <a href="${tree}${QUERIES_FOLDER}">${QUERIES_FOLDER}</a>.</p>
 <p class="terms">${shown.map(({ id, title }, at) => markup`${at === 0 ? "" : " · "}<a href="#${id}">${title}</a>`)}</p>
 ${shown.map(({ id, title, about }) => {
@@ -687,7 +492,7 @@ ${by(id)
   .map(line)}</ul>
 `,
 )}`;
-})}<p class="about">Read from cascade-vocabulary at <a href="${tree}">${tree}</a>; the example pod may have been built from another commit.</p>
+})}<p class="about">Read from cascade-vocabulary at <a href="${tree}">${tree}</a>.</p>
 `,
   }).text;
 }
@@ -695,22 +500,15 @@ ${by(id)
 /** What the pages are made of. */
 export interface QueryPages {
   readonly vocabulary: Files;
-  /** The example whose rows the pages show; none when the build has not made it. */
-  readonly example?: {
-    readonly folder: string;
-    readonly site: ReadonlyMap<string, Uint8Array>;
-  };
   readonly chrome: Chrome;
 }
 
 /**
  * `queries/index.html`, which lists every `.rq` under the vocabulary's `queries/` by kind, and a page for each below it:
- * `queries/<kind>/<slug>.html`, a named question's under its subject (`queries/questions/pod/`). Its rows are those of
- * the example pod.
+ * `queries/<kind>/<slug>.html`, a named question's under its subject (`queries/questions/pod/`).
  */
 export async function queryPages({
   vocabulary,
-  example,
   chrome,
 }: QueryPages): Promise<ReadonlyMap<string, Uint8Array>> {
   const paths = (await vocabulary.list("queries"))
@@ -739,7 +537,6 @@ export async function queryPages({
   const build = buildRows(queries, await pipelineSections(vocabulary), {
     label,
   });
-  const rows = rowsOf(example);
   const tree = vocabulary.iri;
   const blob = tree.includes("/tree/")
     ? tree.replace("/tree/", "/blob/")
@@ -760,7 +557,6 @@ export async function queryPages({
           query,
           groups.find(({ id }) => id === query.group) as Group,
           { terms, properties, naming: naming.get(query.path) },
-          rows,
           blob,
           chrome,
         ),

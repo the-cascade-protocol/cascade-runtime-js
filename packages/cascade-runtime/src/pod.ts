@@ -194,9 +194,9 @@ export interface Pod {
    * What the open gives the pod: the app's newer tables (O1, O2), and a matcher run for each arrival no run is informed
    * by (`pod/Which arrivals has the matcher not taken`), an import, entry session, connect or sync a stop left
    * unmatched. Settled to undefined, by the time the first call made on the pod returns, when the tables had not changed
-   * and the pod's database, where it holds the pod, names no arrival owed: that is one query of it, asked before any
-   * call is answered, which every read waits for as it waits for the database. Where no database holds the pod
-   * (a browser's, or a folder pod whose `pod.db` is missing or stale) nothing is asked at the open, and the arrivals are
+   * and the store kept beside the pod names no arrival owed: that is one read of it, made before any call is
+   * answered, which every read waits for as it waits for the store. Where no store is kept at the pod's revision
+   * nothing is asked at the open, and the arrivals are
    * matched by the pod's next write or the first call that reads its build but `look`, which waits for them: then
    * `opened` is undefined and their files are not in it. A match that fails there is made again by the next write or
    * `pod.match()`, never by a read: the reads after it are answered over the pod as it stands. A run the rules refuse is
@@ -208,8 +208,7 @@ export interface Pod {
    * step starts once the pod has no call queued or running at a turn of the timers, so the calls made as `openPod`
    * returns, and those made from their answers, run before it, on the pod as it was opened; calls that keep the queue
    * busy hold it back for at most 2 s of them, and `close` starts it. A `close` that comes first runs the open for
-   * changed tables and leaves the matches for the next open. Once it runs, a question by name is answered from `pod.db`,
-   * as during any step,
+   * changed tables and leaves the matches for the next open. Once it runs, the store's calls answer as during any step,
    * `unheldTableVersions` with the versions read over the pod as it was opened, and any other call, `close` too, waits
    * for the step. A browser's pod drawn from its `pod.json` settles it once a call opens the pod with the engine, as
    * that open's, or at `close`, to undefined.

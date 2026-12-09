@@ -127,10 +127,6 @@ table.results th { white-space: normal; }
 .shape td:first-child { min-width: 14rem; }
 table.rows { width: max-content; min-width: 100%; }
 table.rows th, table.rows td { min-width: 6rem; max-width: 28rem; }
-.page-head { margin: 0 0 1.5rem; }
-.page-head .lede { margin: .25rem 0 .75rem; }
-.page-head .links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin: 0; font-size: .9rem; color: var(--muted); }
-.page-head .links code { font-size: .9rem; overflow-wrap: normal; }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .75rem 0 .5rem; font-size: .85rem; color: var(--muted); }
 .chips[hidden] { display: none; }
 button.chip { font: inherit; border: 1px solid var(--rule); border-radius: 999px; padding: .15rem .75rem; background: none; color: var(--ink);

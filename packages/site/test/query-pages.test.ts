@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { type Files, MemoryFiles } from "@cascade-runtime/runtime";
 import { findRoot, localVocabulary } from "@cascade-runtime/runtime/node";
 import { agentFiles } from "../src/agents.js";
-import type { Example } from "../src/front-page.js";
 import { PLAIN } from "../src/html.js";
 import type { PagesContext } from "../src/hub/context.js";
 import { queriesSection } from "../src/hub/queries.js";
@@ -115,74 +114,26 @@ async function vocabulary(): Promise<Files> {
   return files;
 }
 
-/** Alex Rivera's built site, as far as the query pages read it: its answers and its explorer's views. */
-function alex(answers: unknown = {}): Example {
-  const files = new Map<string, Uint8Array>([
-    ["answers.json", text(JSON.stringify({ everyday: answers }))],
-    [
-      "explorer.json",
-      text(
-        JSON.stringify({
-          pod: { lens: "everyday" },
-          queries: [{ path: "queries/views/vaccines.rq" }],
-          views: [
-            {
-              file: "clinical/vaccines.ttl",
-              query: 0,
-              entries: [
-                {
-                  id: "clinical/vaccines.ttl#a",
-                  label: "Flu shot",
-                  page: "entries/flu-shot.html",
-                  fields: [{ term: "cascade:vaccineCode", entry: "CVX 207" }],
-                },
-              ],
-            },
-          ],
-        }),
-      ),
-    ],
-  ]);
-  return { folder: "alex-rivera", title: "Alex Rivera", site: files };
-}
-
-const contextOf = (files: Files, example: Example): PagesContext =>
+const contextOf = (files: Files): PagesContext =>
   ({
     vocabulary: async () => ({ files, builtFrom: [], at: "2027-01-01" }),
-    examples: async () => [example],
     chrome: PLAIN,
   }) as unknown as PagesContext;
 
-const build = (files: Files, example: Example) =>
-  queriesSection.build(contextOf(files, example));
+const build = (files: Files) => queriesSection.build(contextOf(files));
 
 /**
  * Every query the vocabulary publishes has a page under `queries/`, and an index of them by kind: its purpose as its
- * file states it, its text, the terms it reads, the rules and notes that name it, and for a question or a view its rows
- * on Alex Rivera's pod.
+ * file states it, its text, the terms it reads, and the rules and notes that name it.
  */
 describe("Every query of the vocabulary has a page · queryPages(), queriesSection", () => {
-  describe("given a small vocabulary and Alex Rivera's answers", () => {
+  describe("given a small vocabulary", () => {
     let tree: ReadonlyMap<string, Uint8Array>;
     let files: Files;
 
     before(async () => {
       files = await vocabulary();
-      tree = await build(
-        files,
-        alex({
-          "pod/My vaccines": {
-            key: "k",
-            rows: [
-              {
-                vaccine: "https://pod.example/v1",
-                vaccineLabel: "Flu shot",
-                given: "2025-10-15",
-              },
-            ],
-          },
-        }),
-      );
+      tree = await build(files);
     });
 
     it("writes the index and one page for each query, a name with spaces given a slug", () => {
@@ -259,24 +210,6 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
       );
     });
 
-    it("shows a question's rows on Alex Rivera's pod as a table, a label in place of the IRI it labels", () => {
-      const page = [...tree.keys()].find((path) =>
-        read(tree, path).includes("Flu shot"),
-      );
-      assert.ok(page, "a page shows the row");
-      const html = read(tree, page);
-      assert.match(html, /<table[^>]*class="[^"]*rows/);
-      assert.match(html, /2025-10-15/);
-      assert.doesNotMatch(html, /pod\.example\/v1/);
-    });
-
-    it("shows a view's entries on Alex Rivera's pod, each linked to its page in that pod", () => {
-      const path = "queries/views/vaccines.html";
-      const page = readPage(read(tree, path), path);
-      assert.ok(page.hrefs.includes("alex-rivera/entries/flu-shot.html"));
-      assert.match(page.said, /CVX 207/);
-    });
-
     it("ends each page with its source on GitHub, at the commit read", () => {
       for (const [path, bytes] of tree) {
         if (path === "queries/index.html") continue;
@@ -298,7 +231,7 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
       paths = (await files.list("queries")).filter((path) =>
         path.endsWith(".rq"),
       );
-      tree = await build(files, alex());
+      tree = await build(files);
     });
 
     it("has exactly one page for each .rq under queries/, and no other page but the index", () => {
@@ -334,7 +267,7 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
         ...queriesSection,
         build: (ctx: PagesContext) => queriesSection.build(ctx),
       };
-      const ctx = contextOf(files, alex());
+      const ctx = contextOf(files);
       const { tree } = await buildTree({
         sections: [section],
         ctx,

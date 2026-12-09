@@ -49,7 +49,7 @@ export const REPOSITORIES: readonly Repository[] = [
   {
     name: "cascade-runtime-js",
     about:
-      "The reference runtime, in TypeScript: it opens a pod, runs its questions and builds these pages.",
+      "The reference runtime, in TypeScript: it opens a pod, keeps its store and builds these pages.",
   },
   {
     name: "cascade-bridge-spec",
@@ -194,8 +194,7 @@ export function examplesPage(
     nav: markup`${frontPageLink(0)}\n`,
     main: markup`<h1>Cascade example pods</h1>
 <p class="prose">These are the example pods the reference runtime, cascade-runtime-js, builds from the conformance kits of
-cascade-vocabulary. Each kit is a person's story, replayed into a pod, and each pod has a site that shows what it holds and
-the questions that read it.</p>
+cascade-vocabulary. Each kit is a person's story, replayed into a pod, and each pod has a site that shows what it holds.</p>
 <ul>
 ${examples.map(
   ({ folder, title }) =>
