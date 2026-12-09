@@ -85,10 +85,11 @@ export class StoreHeld implements HeldState {
       `SELECT document.revision, document.document FROM (${asked}) asked
        JOIN revision ON revision.record = asked.iri JOIN revision_document document ON document.revision = revision.iri`,
     );
+    // By the revision's name: by the property alone, SQLite reads every source version the pod holds.
     this.#sourceVersions = db.prepare(
       `SELECT other.subject AS revision, other.object AS version FROM (${asked}) asked
        JOIN revision ON revision.record = asked.iri
-       JOIN other ON other.subject = revision.iri AND other.predicate = 'pav:version'`,
+       JOIN other INDEXED BY other_subject ON other.subject = revision.iri AND other.predicate = 'pav:version'`,
     );
     this.#files = db.prepare(
       `SELECT asked.iri AS record, file.path FROM (${asked}) asked JOIN revision ON revision.record = asked.iri

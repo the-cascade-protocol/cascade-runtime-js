@@ -95,6 +95,7 @@ export async function answersToPublish(
     {
       ...parts,
       databaseBeside: undefined,
+      storeBeside: undefined,
       folder: (_path, iri) => ({
         files: iri === undefined ? files : files.at(iri),
         name,

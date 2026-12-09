@@ -69,5 +69,5 @@ export async function priyasPod() {
     }
     return done;
   };
-  return { index, imported };
+  return { files, index, imported };
 }

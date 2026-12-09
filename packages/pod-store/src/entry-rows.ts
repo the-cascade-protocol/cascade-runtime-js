@@ -114,24 +114,33 @@ export function valuesReader(
     "SELECT predicate, object FROM other WHERE subject = ?",
   );
   return (kind, version) => {
-    const content = CONTENT.get(kind);
-    if (content === undefined) return undefined;
+    if (!CONTENT.has(kind)) return undefined;
     const said = new Map<string, string>();
     for (const row of statements.all(version))
       if (!said.has(String(row["predicate"])))
         said.set(String(row["predicate"]), String(row["object"]));
-    const of = (property: string | undefined): string | null =>
-      property === undefined ? null : (said.get(property) ?? null);
-    return {
-      name: of(content.name),
-      status:
-        content.classify === undefined
-          ? of(content.status)
-          : content.classify(of(content.status)),
-      verification: of(content.verification),
-      criticality: of(content.criticality),
-      date: of(content.date),
-    };
+    return valuesOf(kind, said);
+  };
+}
+
+/** What a version of a kind says a list shows, from its statements by property (the first of each). */
+function valuesOf(
+  kind: string,
+  said: ReadonlyMap<string, string>,
+): Values | undefined {
+  const content = CONTENT.get(kind);
+  if (content === undefined) return undefined;
+  const of = (property: string | undefined): string | null =>
+    property === undefined ? null : (said.get(property) ?? null);
+  return {
+    name: of(content.name),
+    status:
+      content.classify === undefined
+        ? of(content.status)
+        : content.classify(of(content.status)),
+    verification: of(content.verification),
+    criticality: of(content.criticality),
+    date: of(content.date),
   };
 }
 
@@ -170,16 +179,25 @@ const CRITICALITY = ["high", "low", "unable-to-assess"];
  * its name, status, criticality and date from its members' current versions.
  */
 export class EntryRows {
+  readonly #put;
   readonly #members;
   readonly #befores;
-  readonly #values;
+  readonly #said;
   readonly #drop;
   readonly #keep;
   readonly #entriesOf;
 
   constructor(readonly db: Database) {
+    // The entries a pass works out, in a table of their own, so that each step reads all of them in one query. Each query
+    // goes from that table out by the indexes (CROSS JOIN keeps the order), so that one entry costs one entry's reads.
+    db.exec(
+      "CREATE TEMP TABLE IF NOT EXISTS entry_rows_at (entry TEXT PRIMARY KEY) WITHOUT ROWID",
+    );
+    this.#put = db.prepare(
+      "INSERT OR IGNORE INTO temp.entry_rows_at (entry) VALUES (?)",
+    );
     this.#members = db.prepare(
-      `SELECT member.record, record.kind, current.version, current.revision,
+      `SELECT member.entry, member.record, record.kind, current.version, current.revision,
               EXISTS (SELECT 1 FROM revision_activity made
                       JOIN judgment_member discount ON discount.member = made.activity
                       JOIN persons_judgment judgment ON judgment.iri = discount.judgment
@@ -188,26 +206,32 @@ export class EntryRows {
               revision.source_changed_instant AS changed, revision.observed_as_of_instant AS observed,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments
-       FROM entry_member member
-       JOIN record ON record.iri = member.record
-       JOIN record_kind ON record_kind.class = record.kind
-       JOIN current ON current.record = member.record
-       JOIN revision ON revision.iri = current.revision
-       WHERE member.entry = ?`,
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN record ON record.iri = member.record
+       CROSS JOIN record_kind ON record_kind.class = record.kind
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN revision ON revision.iri = current.revision`,
     );
     this.#befores = db.prepare(
-      `SELECT DISTINCT judgment.earlier_member AS earlier, placed.member AS later
-       FROM entry_member member
-       JOIN current ON current.record = member.record
-       JOIN persons_judgment judgment ON judgment.earlier_member = current.revision
+      `SELECT DISTINCT member.entry, judgment.earlier_member AS earlier, placed.member AS later
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN persons_judgment judgment ON judgment.earlier_member = current.revision
          AND judgment.verdict = 'cascade:Before'
        JOIN judgment_member placed ON placed.judgment = judgment.iri AND placed.member <> judgment.earlier_member
        JOIN revision later ON later.iri = placed.member
        JOIN current shown ON shown.record = later.record AND shown.revision = later.iri
-       JOIN entry_member other ON other.record = later.record AND other.entry = member.entry
-       WHERE member.entry = ?`,
+       JOIN entry_member other ON other.record = later.record AND other.entry = member.entry`,
     );
-    this.#values = valuesReader(db);
+    this.#said = db.prepare(
+      `SELECT other.subject AS version, other.predicate, other.object
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN other ON other.subject = current.version`,
+    );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
       `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, sources)
@@ -231,8 +255,10 @@ export class EntryRows {
   /** Works out again the rows of the entries named: one that has no member left has none. */
   workOut(entries: Iterable<string>): void {
     this.db.transaction(() => {
-      for (const entry of entries) {
-        const row = this.row(entry);
+      const named = new Set(entries);
+      const rows = this.#rowsOf(named);
+      for (const entry of named) {
+        const row = rows.get(entry);
         if (row === undefined) this.#drop.run(entry);
         else
           this.#keep.run(
@@ -262,56 +288,102 @@ export class EntryRows {
 
   /** The entry's row, or undefined when no member of it has a current version. */
   row(entry: string): EntryRow | undefined {
-    const members = this.#members.all(entry) as unknown as Member[];
-    const [first] = members;
-    if (first === undefined) return undefined;
-    const values = new Map(
-      members.map((member) => [member.record, this.#valuesOf(member)]),
-    );
-    const ranked = ranking(members);
-    const out = placedBefore(this.#befores.all(entry) as unknown as Before[]);
-    const lead =
-      ranked.find((member) => member.documented === 0) ??
-      ranked.find((member) => !out.has(member.revision)) ??
-      ranked[0] ??
-      first;
-    const stating = ranked.find((member) => {
-      const said = values.get(member.record);
-      return (
-        (said?.status != null || said?.verification === "refuted") &&
-        (member.statusOnlyFromDocuments === 0 || member.documented === 1)
-      );
-    });
-    const stated =
-      stating === undefined ? undefined : values.get(stating.record);
-    const named = [lead, ...ranked].find(
-      (member) => values.get(member.record)?.name != null,
-    );
-    const critical = members
-      .map((member) => values.get(member.record)?.criticality)
-      .filter((each): each is string => each != null)
-      .sort((a, b) => rank(a) - rank(b))[0];
-    return {
-      iri: entry,
-      kind: first.kind,
-      lead: lead.record,
-      name:
-        named === undefined ? null : (values.get(named.record)?.name ?? null),
-      status:
-        stated === undefined
-          ? null
-          : stated.verification === "refuted"
-            ? "refuted"
-            : stated.status,
-      criticality: critical ?? null,
-      date: values.get(lead.record)?.date ?? null,
-      sources: members.length,
-    };
+    return this.#rowsOf(new Set([entry])).get(entry);
   }
 
-  #valuesOf(member: Member): Values | undefined {
-    return this.#values(member.kind, member.version);
+  /** The rows of the entries named, read in one query a step for all of them. */
+  #rowsOf(entries: ReadonlySet<string>): Map<string, EntryRow> {
+    const { db } = this;
+    db.exec("DELETE FROM temp.entry_rows_at");
+    for (const entry of entries) this.#put.run(entry);
+    const members = group(
+      this.#members.all() as unknown as (Member & { entry: string })[],
+    );
+    const befores = group(
+      this.#befores.all() as unknown as (Before & { entry: string })[],
+    );
+    const said = new Map<string, Map<string, string>>();
+    for (const row of this.#said.all()) {
+      const version = String(row["version"]);
+      let of = said.get(version);
+      if (of === undefined) said.set(version, (of = new Map()));
+      const predicate = String(row["predicate"]);
+      if (!of.has(predicate)) of.set(predicate, String(row["object"]));
+    }
+    db.exec("DELETE FROM temp.entry_rows_at");
+    const rows = new Map<string, EntryRow>();
+    for (const [entry, of] of members)
+      rows.set(
+        entry,
+        rowOf(entry, of, befores.get(entry) ?? [], (member) =>
+          valuesOf(member.kind, said.get(member.version) ?? new Map()),
+        ),
+      );
+    return rows;
   }
+}
+
+/** An entry's row from its members, the Befores among them, and what each member's current version says. */
+function rowOf(
+  entry: string,
+  members: readonly Member[],
+  befores: readonly Before[],
+  read: (member: Member) => Values | undefined,
+): EntryRow {
+  const [first] = members as [Member, ...Member[]];
+  const values = new Map(
+    members.map((member) => [member.record, read(member)]),
+  );
+  const ranked = ranking(members);
+  const out = placedBefore(befores);
+  const lead =
+    ranked.find((member) => member.documented === 0) ??
+    ranked.find((member) => !out.has(member.revision)) ??
+    ranked[0] ??
+    first;
+  const stating = ranked.find((member) => {
+    const said = values.get(member.record);
+    return (
+      (said?.status != null || said?.verification === "refuted") &&
+      (member.statusOnlyFromDocuments === 0 || member.documented === 1)
+    );
+  });
+  const stated = stating === undefined ? undefined : values.get(stating.record);
+  const named = [lead, ...ranked].find(
+    (member) => values.get(member.record)?.name != null,
+  );
+  const critical = members
+    .map((member) => values.get(member.record)?.criticality)
+    .filter((each): each is string => each != null)
+    .sort((a, b) => rank(a) - rank(b))[0];
+  return {
+    iri: entry,
+    kind: first.kind,
+    lead: lead.record,
+    name: named === undefined ? null : (values.get(named.record)?.name ?? null),
+    status:
+      stated === undefined
+        ? null
+        : stated.verification === "refuted"
+          ? "refuted"
+          : stated.status,
+    criticality: critical ?? null,
+    date: values.get(lead.record)?.date ?? null,
+    sources: members.length,
+  };
+}
+
+/** Rows by their entry, in the order read. */
+function group<T extends { readonly entry: string }>(
+  rows: readonly T[],
+): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = grouped.get(row.entry);
+    if (list === undefined) grouped.set(row.entry, [row]);
+    else list.push(row);
+  }
+  return grouped;
 }
 
 function rank(criticality: string): number {
