@@ -4,6 +4,7 @@ import type { Files, KeptStore } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { PodIndex } from "./pod-index.js";
 import { Reads } from "./reads.js";
+import { TableRows } from "./tables.js";
 
 /**
  * Bumped when what the store works out changes without its SQL changing, so that a store kept by an earlier runtime is
@@ -98,6 +99,7 @@ export interface StoreCalls {
   recordFrom: PodIndex["facts"]["recordFrom"];
   joinedBy: PodIndex["facts"]["joinedBy"];
   exportLens: PodIndex["facts"]["exportLens"];
+  codeNames: TableRows["codeNames"];
 }
 
 /** A store a pod keeps, as `openPod`'s `store` option gives it. */
@@ -170,6 +172,7 @@ export async function keptOn(
       recordFrom: (iri) => facts.recordFrom(iri),
       joinedBy: () => facts.joinedBy(),
       exportLens: () => facts.exportLens(),
+      codeNames: (codes) => new TableRows(store.db).codeNames(codes),
     },
   };
 }
