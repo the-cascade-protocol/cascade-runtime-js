@@ -172,7 +172,7 @@ export interface KindCount {
   readonly entries: number;
 }
 
-/** A record no view holds, with the reason it is left out and what that reason rests on, when it has one. */
+/** A record no entry holds, with the reason it is left out and what that reason rests on, when it has one. */
 export interface LeftOut {
   readonly record: string;
   /** A cascade:LeftOutReasons concept. */
@@ -889,7 +889,7 @@ export class Reads {
   }
 
   /**
-   * `GET /left-out`: the records no view holds, each with its reason, as the vocabulary's excluded-* derivations leave
+   * `GET /left-out`: the records no entry holds, each with its reason, as the vocabulary's excluded-* derivations leave
    * them out; a record left out for two reasons is listed once for each.
    */
   leftOut(): LeftOut[] {
@@ -1223,7 +1223,7 @@ export class Reads {
   }
 
   /**
-   * What `review` lists of the entries themselves, from the rules the vocabulary's entry review question follows: an
+   * What `review` lists of the entries themselves, from the rules the vocabulary's queries/reads/review.rq follows: an
    * entry whose members disagree on an allergy's criticality; one the matcher joined through two kinds of sameness; two
    * records judged different and still joined; two conditions in two entries of one code whose dates cannot tell
    * whether they are one; and a Same of two results on one day (R15).

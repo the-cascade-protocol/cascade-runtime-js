@@ -1246,8 +1246,7 @@ export function podApi(
     // rechecks the whole pod. A pull that files nothing and claims nothing runs no matcher, unless an earlier try of
     // this bring-in began one that did not finish (`matchOwed`). No hospital's other profile is claimed: the sign-in was
     // the person's yes for this patient only. A pull the pod held before this connection's import is claimed nothing:
-    // no question tells which import brought a pull's documents (`pod/What each import brought in` names records, not
-    // documents). The pod's page lists what waits (`waiting`).
+    // no store read tells which import brought a pull's documents (`GET /import` names records, not documents). The pod's page lists what waits (`waiting`).
     void (async () => {
       try {
         const earlier = connection.profiles;

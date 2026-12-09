@@ -1192,7 +1192,7 @@ const MEMBER_PREFIX = /^(urn:uuid:\S+) /;
 export interface Held {
   readonly kind: keyof Fields;
   readonly value: string;
-  /** The field it is the value of, and its label when the question gives one; none for a form of a value made only to be matched. */
+  /** The field it is the value of, and its label when the fact gives one; none for a form of a value made only to be matched. */
   readonly name?: string;
   readonly label?: string;
   /** The member record that states it; none for a value of the entry as a whole, such as a merged result. */
@@ -1200,7 +1200,7 @@ export interface Held {
 }
 
 /**
- * What an entry's rows of `entry/What it shows` hold, value by value. A value on a part (a dose, a reference bound) is
+ * What an entry's facts (the store's `allFacts` rows of it) hold, value by value. A value on a part (a dose, a reference bound) is
  * of that part, never of the entry: it is held under no kind, however its field is named.
  */
 export function entryHeld(
@@ -1230,18 +1230,18 @@ export function entryHeld(
   return held;
 }
 
-/** A row of `entry/What it shows`: a field's local name and value, the part it sits on if it sits on one, and the record that states it. */
+/** A fact of an entry: a field's local name and value, the part it sits on if it sits on one, and the record that states it. */
 export interface FieldRow {
   readonly name: string;
   readonly value: string;
-  /** The way to the part from the member's values, as the question's `?part` writes it. */
+  /** The way to the part from the member's values, as the fact's `part` writes it. */
   readonly part?: string;
   readonly record?: string;
-  /** The question's `?valueLabel`, when the value has one. */
+  /** The fact's `valueLabel`, when the value has one. */
   readonly label?: string;
 }
 
-/** An entry's rows of `entry/What it shows` by field name, whatever the field is. */
+/** An entry's facts by field name, whatever the field is. */
 export function entryFieldRows(
   rows: readonly Readonly<Record<string, string>>[],
 ): FieldRow[] {

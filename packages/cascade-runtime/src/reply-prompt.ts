@@ -27,7 +27,7 @@ export const REPLY_CONTRACT = `{EXAMPLE}
     "date" (when it happened), "start", "end", "recorded" or "text" (words of its text, such as a note or a report's
     conclusion); with "text", "quote", the words your point rests on, copied exactly from that entry's text. When the
     point rests on a field none of those names (a dose, how often, a route, a reference limit), also "property": that
-    field's name, as the "field" column of the entry's rows of entry/What it shows gives it (the whole IRI, or just
+    field's name, as the "field" column of the entry's facts gives it (the whole IRI, or just
     the part after the last "#"); the program then shows that field, the whole
     part under it if it links one, and the whole part it sits on if it sits on one, as the pod holds it. When the entry came from more than one source and your point
     rests on what one of them says, "source": that source's short name, as the read's legend names it ("S3").

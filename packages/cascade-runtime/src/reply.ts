@@ -74,7 +74,7 @@ export interface PodReplyFact {
   readonly cite: { readonly entry: string };
   readonly field: FactField;
   /**
-   * A field's local name as `entry/What it shows` gives it, for a point that rests on a field no kind names (a dose, a
+   * A field's local name as the entry's facts give it, for a point that rests on a field no kind names (a dose, a
    * reference limit); with it the fact is held to that field, and `field` is not.
    */
   readonly property?: string;
@@ -335,7 +335,7 @@ export type ReplyChecking = ReplyCheckingBeyondSources &
   );
 
 /**
- * What `checkCopiedReply` reads: the pod's questions, for a reply written before facts pointed, which copies what an
+ * What `checkCopiedReply` reads: the pod's facts, for a reply written before facts pointed, which copies what an
  * entry says and cites the entry by its IRI. Only the evals harness checks a recorded run's answer this way.
  */
 export type CopiedReplyChecking = ReplyCheckingBeyondSources & {
