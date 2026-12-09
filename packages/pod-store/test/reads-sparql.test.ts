@@ -8,7 +8,8 @@ import {
   type Triple,
   Union,
 } from "@cascade-runtime/runtime";
-import { EntryRows, KINDS, long, type PodStore } from "../src/node.js";
+import { KINDS, long, type PodStore } from "../src/index.js";
+import { EntryRows } from "../src/node.js";
 import { fixtureStore, reads } from "./derived.js";
 import { ADDRESS, fixtureNames, vocabulary } from "./fixtures.js";
 
@@ -132,7 +133,9 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
   review: (store) =>
     reads(store)
       .review()
-      .flatMap((item) => item.names.map((name) => [item.kind, item.about, name])),
+      .flatMap((item) =>
+        item.names.map((name) => [item.kind, item.about, name]),
+      ),
   import: (store) =>
     imports(store).flatMap((one) =>
       one.records.map((record) => [
