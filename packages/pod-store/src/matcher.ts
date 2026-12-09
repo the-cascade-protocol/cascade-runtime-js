@@ -50,6 +50,11 @@ interface Criterion {
    * xsd:string, as an identifier typed by its system is.
    */
   readonly key?: "iri" | "term" | "typed";
+  /**
+   * A query of its own for the candidate pairs, in place of a shared code: it reads `temp.matcher_taken` and gives
+   * `record`, `other`, `version` and `otherVersion`.
+   */
+  readonly pairs?: string;
   /** The other record may carry the key under any of the properties, not only the one this record does. */
   readonly acrossProperties?: boolean;
   readonly alike?: (
@@ -65,8 +70,18 @@ interface Derived {
   readonly exposure: (
     record: string,
   ) => { from: string; to: string } | undefined;
+  /** The base URLs a server's record is named by. */
+  readonly baseUrls: (record: string) => readonly string[];
   /** The organizations the documents a record's revisions come from name, with those currently the same as them. */
   readonly organizations: (record: string) => ReadonlySet<string>;
+}
+
+/** A URL's host, its scheme, path and port left off (R14). */
+function host(url: string): string {
+  return (`${url.split("://")[1] ?? ""}/`.split("/")[0] ?? "").replace(
+    /:[0-9]*$/,
+    "",
+  );
 }
 
 /** A result's time as R18 compares it: a moment, a local time as written, a day alone, or none. */
@@ -344,6 +359,30 @@ function noteText(said: Map<string, Said[]>): string | undefined {
 
 /** The comparisons answered here, by the query a rule's row names. A rule whose query is not here is not run. */
 export const CRITERIA: Readonly<Record<string, Criterion>> = {
+  "matcher/same-self-asserted-base-url-and-authorization-endpoint-on-one-host.rq":
+    {
+      properties: [],
+      pairs: `SELECT DISTINCT taken.record, theirs.record AS other, mine.iri AS version, theirs.iri AS otherVersion
+        FROM temp.matcher_taken taken
+        JOIN record ON record.iri = taken.record AND record.kind = 'cascade:Server'
+        JOIN version mine ON mine.record = taken.record
+        JOIN other client ON client.subject = mine.iri AND client.predicate = 'cascade:connectClientId'
+        JOIN other base ON base.subject = mine.iri AND base.predicate = 'cascade:selfAssertedBaseUrl'
+        JOIN other endpoint ON endpoint.subject = mine.iri AND endpoint.predicate = 'cascade:authorizationEndpoint'
+        JOIN other theirClient ON theirClient.predicate = client.predicate AND theirClient.object = client.object
+                               AND theirClient.datatype = client.datatype AND theirClient.subject <> mine.iri
+        JOIN version theirs ON theirs.iri = theirClient.subject AND theirs.record <> taken.record
+        JOIN record them ON them.iri = theirs.record AND them.kind = 'cascade:Server'
+        JOIN other theirBase ON theirBase.subject = theirs.iri AND theirBase.predicate = base.predicate
+                             AND theirBase.object = base.object AND theirBase.datatype = base.datatype
+        JOIN other theirEndpoint ON theirEndpoint.subject = theirs.iri AND theirEndpoint.predicate = endpoint.predicate
+                                 AND theirEndpoint.object = endpoint.object AND theirEndpoint.datatype = endpoint.datatype
+`,
+      alike: ({ record, other }, _said, derived) => {
+        const hosts = new Set(derived.baseUrls(record).map(host));
+        return derived.baseUrls(other).some((url) => hosts.has(host(url)));
+      },
+    },
   "matcher/same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq":
     {
       properties: ["dct:identifier"],
@@ -500,6 +539,8 @@ export class PodMatcher {
   readonly #held;
   readonly #exposure;
   readonly #organizations;
+  readonly #anyVersion;
+  readonly #baseUrls;
 
   constructor(
     readonly store: PodStore,
@@ -518,8 +559,9 @@ export class PodMatcher {
       `SELECT taken.record,
               (SELECT min(generated_at_instant) FROM revision WHERE revision.record = taken.record) AS arrived
        FROM matcher_taken taken JOIN record ON record.iri = taken.record
-       JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
-       JOIN current ON current.record = taken.record`,
+       JOIN record_kind ON record_kind.class = record.kind
+       WHERE (record_kind.clinical = 1 AND EXISTS (SELECT 1 FROM current WHERE current.record = taken.record))
+          OR (record.kind = 'cascade:Server' AND EXISTS (SELECT 1 FROM version WHERE version.record = taken.record))`,
     );
     this.#said = db.prepare(
       "SELECT predicate, object, datatype FROM other WHERE subject = ?",
@@ -544,6 +586,13 @@ export class PodMatcher {
          JOIN judgment_member other ON other.judgment = judgment.iri
          WHERE ${organization("other.member")})
        SELECT organization FROM named`,
+    );
+    // A server's version, for a server no revision has a current version of: the least named.
+    this.#anyVersion = db.prepare(
+      "SELECT iri FROM version WHERE record = ? ORDER BY iri LIMIT 1",
+    );
+    this.#baseUrls = db.prepare(
+      "SELECT base_url FROM record_base_url WHERE record = ?",
     );
     this.#exposure = db.prepare(
       "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
@@ -628,6 +677,8 @@ export class PodMatcher {
     };
     const organizations = new Map<string, ReadonlySet<string>>();
     const derived: Derived = {
+      baseUrls: (record) =>
+        this.#baseUrls.all(record).map((row) => String(row["base_url"])),
       organizations: (record) => {
         let found = organizations.get(record);
         if (found === undefined) {
@@ -657,7 +708,11 @@ export class PodMatcher {
       },
     };
     const classes = [...rule.appliesTo].map(short);
-    for (const pair of this.#candidates(criterion, classes))
+    const pairs =
+      criterion.pairs === undefined
+        ? this.#candidates(criterion, classes)
+        : (this.store.db.prepare(criterion.pairs).all() as unknown as Pair[]);
+    for (const pair of pairs)
       if (
         criterion.alike === undefined ||
         criterion.alike(pair, said, derived)
@@ -761,7 +816,14 @@ export class PodMatcher {
       "SELECT version FROM current WHERE record = ?",
     );
     const used = members
-      .map((member) => long(String(current.get(short(member))?.["version"])))
+      .map((member) =>
+        long(
+          String(
+            current.get(short(member))?.["version"] ??
+              this.#anyVersion.get(short(member))?.["iri"],
+          ),
+        ),
+      )
       .sort(byCodePoint);
     const name = await matcherJudgmentName({
       maker: MATCHER,
