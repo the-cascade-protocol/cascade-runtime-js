@@ -163,9 +163,9 @@ async function fixture(): Promise<Files> {
   const files = new MemoryFiles(TREE);
   await files.write("ontologies/cascade.ttl", text(ONTOLOGY));
   await files.write("ontologies/cascade.shapes.ttl", text(SHAPES));
-  await files.write("queries/views/vaccines.rq", text(PREFIXED));
-  await files.write("queries/questions/latest-vaccine.rq", text(WHOLE));
-  await files.write("queries/views/vaccine-systems.rq", text(NEITHER));
+  await files.write("queries/reads/vaccines.rq", text(PREFIXED));
+  await files.write("queries/reads/latest-vaccine.rq", text(WHOLE));
+  await files.write("queries/reads/vaccine-systems.rq", text(NEITHER));
   await files.write("runtime/vaccines.feature", text(FEATURE));
   await files.write("runtime/pod-layout.ttl", text(LAYOUT));
   return files;
@@ -215,7 +215,7 @@ describe("The term reference · termReference(), termsSection", () => {
     );
     for (let n = 0; n < 11; n++)
       await files.write(
-        `queries/views/many-${n}.rq`,
+        `queries/reads/many-${n}.rq`,
         text(`SELECT ?s WHERE { ?v <${system}> ?s } # ${n}`),
       );
     manyFiles = files;
@@ -283,9 +283,9 @@ describe("The term reference · termReference(), termsSection", () => {
 
     it("links each query that names the vocabulary term, by prefix or by whole IRI", () => {
       const { hrefs } = readPage(entry(pages, VACCINE_CODE));
-      assert.ok(hrefs.includes(`${BLOB}queries/views/vaccines.rq`));
-      assert.ok(hrefs.includes(`${BLOB}queries/questions/latest-vaccine.rq`));
-      assert.ok(!hrefs.includes(`${BLOB}queries/views/vaccine-systems.rq`));
+      assert.ok(hrefs.includes(`${BLOB}queries/reads/vaccines.rq`));
+      assert.ok(hrefs.includes(`${BLOB}queries/reads/latest-vaccine.rq`));
+      assert.ok(!hrefs.includes(`${BLOB}queries/reads/vaccine-systems.rq`));
     });
 
     it("links each rule whose text names the vocabulary term, by prefix or by whole IRI", () => {

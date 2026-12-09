@@ -24,7 +24,7 @@ import {
 import { repositoryName, type RuntimeConfig } from "../config.js";
 import type { Proposer } from "../replay.js";
 import { Shapes } from "../shapes.js";
-import { type Files, MemoryFiles } from "../files.js";
+import { MemoryFiles } from "../files.js";
 import { Layout } from "../layout.js";
 import { FolderFiles } from "./folder-files.js";
 import { catFile, unpack } from "./archive-commands.js";
@@ -47,7 +47,7 @@ import {
   thisRuntime,
 } from "./runtime.js";
 import { featurePod } from "./story-pod.js";
-import { storeKept } from "./store-kept.js";
+import { podStoreNode, storeKept } from "./store-kept.js";
 import { OxigraphStore } from "../oxigraph-store.js";
 import type { AdaptersOf } from "../adapter.js";
 import { useOxigraph, usedOxigraph } from "../oxigraph-engine.js";
@@ -389,21 +389,7 @@ async function conformed(
 async function storeEntries(): Promise<
   NonNullable<ConformanceOptions["entriesOf"]>
 > {
-  const name = "@cascade-runtime/pod-store/node";
-  let built: { conformanceEntries?: ConformanceOptions["entriesOf"] };
-  try {
-    built = (await import(name)) as typeof built;
-  } catch (error) {
-    throw new Error(
-      `${name} answers the examples' entries, and did not load (tsc -b packages/cascade-runtime builds it)`,
-      { cause: error },
-    );
-  }
-  if (built.conformanceEntries === undefined)
-    throw new Error(
-      `${name} loaded but has no \`conformanceEntries\`: its build is stale (tsc -b packages/cascade-runtime builds it)`,
-    );
-  return built.conformanceEntries;
+  return (await podStoreNode("conformanceEntries")).conformanceEntries;
 }
 
 async function reported(
@@ -528,17 +514,16 @@ async function viewsCommand(args: string[]): Promise<number> {
   const store = new OxigraphStore();
   const { address } = await podStated(pod, layout, store);
   store.free?.();
-  const name = "@cascade-runtime/pod-store/node";
-  const { keptStore, writeClinical } = (await import(name)) as {
-    keptStore(
-      pod: Files,
-      address: string,
-    ): Promise<{ index: { store: unknown }; close?(): Promise<void> }>;
-    writeClinical(store: unknown, folder: string): string[];
-  };
+  const { keptStore, writeClinical } = await podStoreNode(
+    "keptStore",
+    "writeClinical",
+  );
   const kept = await keptStore(pod, address);
   try {
-    const written = writeClinical(kept.index.store, to);
+    const written = writeClinical(
+      (kept as unknown as { index: { store: unknown } }).index.store,
+      to,
+    );
     console.error(`${written.length} view files written to ${to}`);
   } finally {
     await kept.close?.();

@@ -89,7 +89,7 @@ const BARE = `SELECT ?s WHERE { ?s ?p ?o }
 `;
 const FEATURE = `Feature: Vaccines
   Rule: V1. A vaccine is coded
-    My vaccines are listed by queries/questions/pod/My
+    My vaccines are listed by queries/reads/My
     vaccines.rq and by no other.
 
     Example: a code
@@ -101,15 +101,14 @@ async function vocabulary(): Promise<Files> {
   const put = (path: string, body: string) => files.write(path, text(body));
   await put("ontologies/cascade.ttl", ONTOLOGY);
   await put("ontologies/cascade.shapes.ttl", SHAPES);
-  await put("queries/views/vaccines.rq", VIEW);
-  await put("queries/questions/pod/My vaccines.rq", QUESTION);
-  await put("queries/questions/pod/My-vaccines.rq", SECOND);
+  await put("queries/reads/vaccines.rq", VIEW);
+  await put("queries/reads/My vaccines.rq", QUESTION);
+  await put("queries/reads/My-vaccines.rq", SECOND);
   await put("ro-crate-metadata.json", CRATE);
   await put("queries/derivations/vaccines-coded.rq", CODED);
   await put("queries/lenses/everyday.rq", COUNTING);
   await put("queries/derivations/no comment here.rq", BARE);
   await put("queries/derivations/pointers.rq", POINTERS);
-  await put("queries/labels.rq", BARE);
   await put("runtime/vaccines.feature", FEATURE);
   return files;
 }
@@ -146,11 +145,10 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
           "queries/derivations/pointers.html",
           "queries/derivations/vaccines-coded.html",
           "queries/index.html",
-          "queries/labels/labels.html",
           "queries/lenses/everyday.html",
-          "queries/questions/pod/my-vaccines--DIGEST.html",
-          "queries/questions/pod/my-vaccines--DIGEST.html",
-          "queries/views/vaccines.html",
+          "queries/reads/my-vaccines--DIGEST.html",
+          "queries/reads/my-vaccines--DIGEST.html",
+          "queries/reads/vaccines.html",
         ],
       );
     });
@@ -189,7 +187,7 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
     });
 
     it("shows the query's text, with each term it reads linked to the term reference", () => {
-      const path = "queries/views/vaccines.html";
+      const path = "queries/reads/vaccines.html";
       const page = readPage(read(tree, path), path);
       assert.match(read(tree, path), /CONSTRUCT/);
       assert.ok(
@@ -290,7 +288,7 @@ describe("Every query of the vocabulary has a page · queryPages(), queriesSecti
       );
       assert.match(read(tree, "llms.txt"), /queries\//);
       assert.ok(
-        read(tree, "index.json").includes('"queries/views/vaccines.html"'),
+        read(tree, "index.json").includes('"queries/reads/vaccines.html"'),
       );
       assert.ok(typeof agentFiles === "function");
     });
