@@ -32,6 +32,8 @@ import {
   Refusal,
   type Store,
   type StoreFactory,
+  storeMatcherInputs,
+  type StoreTables,
   type Triple,
   Union,
 } from "@cascade-runtime/runtime";
@@ -159,7 +161,22 @@ export type KeepStore = (
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: StoreBeside,
+  making?: StoreMaking,
 ) => Promise<KeptStore & { readonly reads: StoreReads }>;
+
+/** What a store made from the pod's files takes in beside them: the tables' rows the pod's codes find. */
+export interface StoreMaking {
+  tables?(): Promise<StoreTables>;
+}
+
+/** The tables a store made at an open takes in, as a matcher run under `references` reads them. */
+function storeMaking(parts: Parts, references: References): StoreMaking {
+  return {
+    tables: async () =>
+      storeMatcherInputs(references, parts.vocabulary, false, parts.newStore)
+        .tables,
+  };
+}
 
 /**
  * Where a store may be kept between sessions, for a pod in a folder that is not encrypted: a file beside the pod's
@@ -1517,6 +1534,7 @@ export async function openPodWith(
       files,
       address,
       storeBeside(parts, folder, files, address, encrypted),
+      storeMaking(parts, references),
     );
     const core = coreOver(
       parts,
@@ -1577,6 +1595,7 @@ export async function openPodWith(
     files,
     address,
     storeBeside(parts, folder, files, address, encrypted),
+    storeMaking(parts, references),
   );
   const core = coreOver(
     parts,

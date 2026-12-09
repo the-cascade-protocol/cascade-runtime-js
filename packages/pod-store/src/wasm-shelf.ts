@@ -12,7 +12,8 @@ export interface StoreImages {
 
 /**
  * A shelf of stores over SQLite's WebAssembly build: each store in memory while its pod is open, and kept as its
- * database file in `images` between sessions, written as the pod closes and read back at the next open.
+ * database file in `images` between sessions, written when it is made, after each step and as the pod closes, and read
+ * back at the next open.
  */
 export function wasmShelf(
   sqlite3: Sqlite3Static,
@@ -46,6 +47,13 @@ export function wasmShelf(
       const image = (store.db as unknown as { image(): Uint8Array }).image();
       store.db.close();
       await images.write(place, image);
+    },
+    async save(store, place, by, revision) {
+      noteKept(store, by, revision);
+      await images.write(
+        place,
+        (store.db as unknown as { image(): Uint8Array }).image(),
+      );
     },
   };
 }

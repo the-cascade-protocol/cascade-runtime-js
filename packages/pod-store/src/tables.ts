@@ -320,6 +320,36 @@ export class TableRows {
     return named;
   }
 
+  /**
+   * Each code a current version of a retired codes table (`cascade:RetiredCodes`, M10) says is retired (`owl:deprecated
+   * true`), with each replacement it gives and that version. A code no current version retires is left out; of two that
+   * do, the first kept.
+   */
+  retiredCodes(codes: readonly string[]): {
+    readonly code: string;
+    readonly replacedBy: readonly string[];
+    readonly origin: string;
+  }[] {
+    const origins = this.origins("cascade:RetiredCodes").filter((origin) =>
+      this.current(origin),
+    );
+    const deprecated = short(`${OWL}deprecated`);
+    const retired: { code: string; replacedBy: string[]; origin: string }[] =
+      [];
+    for (const code of new Set(codes))
+      for (const origin of origins) {
+        const row = short(code);
+        if (!this.objects(origin, row, deprecated).includes("true")) continue;
+        retired.push({
+          code,
+          replacedBy: this.objects(origin, row, "dct:isReplacedBy").map(long),
+          origin: long(origin),
+        });
+        break;
+      }
+    return retired;
+  }
+
   subjects(origin: string, predicate: string, object: string): string[] {
     return this.#subjects
       .all(origin, predicate, object)
