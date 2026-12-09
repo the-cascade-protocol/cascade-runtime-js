@@ -1,11 +1,11 @@
 import {
   type Database,
-  instantKey,
   type Statement,
   type Term,
   type Triple,
 } from "@cascade-runtime/runtime";
 import { type Column, layoutOf, type Repeating, type Table } from "./layout.js";
+import { instantKey } from "./instant.js";
 import { kept, long, short, thing } from "./terms.js";
 
 export * from "./current.js";
@@ -21,8 +21,6 @@ export * from "./medications.js";
 export * from "./writes.js";
 
 const TYPE = "rdf:type";
-/** `kind` of a literal, as the runtime's SQL functions number a term's. */
-const LITERAL = 3;
 const WHOLE_NUMBER = /^(0|-?[1-9][0-9]{0,14})$/;
 
 type Cell = string | number | null;
@@ -72,11 +70,7 @@ function term(value: Cell, datatype: string | undefined): Term {
 function instantOf(value: Cell, datatype: string | undefined): Cell {
   return datatype === undefined || value === null
     ? null
-    : instantKey({
-        kind: LITERAL,
-        value: String(value),
-        datatype: long(datatype),
-      });
+    : instantKey(String(value), long(datatype));
 }
 
 interface Filled {

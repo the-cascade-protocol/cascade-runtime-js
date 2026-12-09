@@ -1,12 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tablesBeside } from "cascade-runtime";
-import {
-  DATABASE_BESIDE,
-  HEADER,
-  keptBesideName,
-  openHeader,
-} from "@cascade-runtime/runtime";
 import { probing, type Seen, timed } from "@cascade-runtime/runtime/probe";
 import { type Loaded } from "./perf-floor.js";
 import { type FileOpsRun } from "./perf-scenarios/file-ops.js";
@@ -18,11 +12,7 @@ import { type Stored } from "./perf-scenarios/stored.js";
 import { fixed, part, type Tabulated, tabulated } from "./perf-rows.js";
 import { chromeTrace } from "./perf-trace.js";
 import { openFolderPod } from "../src/node/folder-pod.js";
-import {
-  answersBeside,
-  databaseBeside,
-  resolved,
-} from "../src/node/resolved.js";
+import { answersBeside, resolved } from "../src/node/resolved.js";
 
 export const SECRET = "t-shirt abacus yo-yo zoom drop-down felt-tip";
 
@@ -128,39 +118,9 @@ export async function openedAt(folder: string, encrypted: boolean) {
   const parts = {
     ...(await resolved()),
     answers: { runtime: "perf", at: answersBeside },
-    databaseBeside,
     tables: await tablesBeside(dirname(folder)),
   };
   return openFolderPod(parts, folder, encrypted ? { secret: SECRET } : {});
-}
-
-/**
- * Whether the pod in the folder has a database beside it, looked for under the name the runtime keeps it under: `pod.db`,
- * or, for a sealed pod, the keyed name its secret gives.
- */
-export async function databaseKept(
-  folder: string,
-  encrypted: boolean,
-): Promise<boolean> {
-  return (await databaseOf(folder, encrypted)).exists();
-}
-
-/** The database beside the pod in the folder taken away, as when the process stopped before any was built. */
-export async function databaseRemoved(
-  folder: string,
-  encrypted: boolean,
-): Promise<void> {
-  await (await databaseOf(folder, encrypted)).remove();
-}
-
-async function databaseOf(folder: string, encrypted: boolean) {
-  if (!encrypted) return databaseBeside(folder);
-  const key = await openHeader(
-    await readFile(join(folder, ...HEADER.split("/"))),
-    SECRET,
-    (await resolved()).derive,
-  );
-  return databaseBeside(folder, await keptBesideName(key, DATABASE_BESIDE));
 }
 
 /** A scenario at a size, the first part of the names of its rows and files. */

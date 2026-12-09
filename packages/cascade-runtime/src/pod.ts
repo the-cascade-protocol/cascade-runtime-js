@@ -1,12 +1,8 @@
 import {
-  type BesideDatabase,
   clock,
   CorePod,
-  DATABASE_BESIDE,
-  DATABASE_KEY_BESIDE,
   type DeriveKey,
   EncryptedFiles,
-  keptBesideName,
   type Files,
   type KeptStore,
   type Head,
@@ -25,11 +21,9 @@ import {
   type Exported,
   exportedNames,
   ExportedFiles,
-  isPageKey,
   type ListColumn,
   MemoryFiles,
   podRevision,
-  type PageAsked,
   type PodKey,
   SealedIndex,
   podStated,
@@ -560,14 +554,6 @@ export interface Parts {
   readonly answers?: AnswerStore;
   /** Where the build of a pod in a folder is kept beside it when its answers are not; none when it may not be. */
   readonly builtBeside?: (folder: string) => Files;
-  /**
-   * The database a pod in a folder keeps beside it, by its path: at `pod.db`, or at `name`, a path beside the pod, as a
-   * sealed pod keeps it under a keyed name; none where nothing is kept beside it.
-   */
-  readonly databaseBeside?: (
-    folder: string,
-    name?: string,
-  ) => BesideDatabase | Promise<BesideDatabase>;
   /** What the code that runs is, by its bytes, where the performer does not name it exactly; a kept build names it. */
   readonly builtCode?: string;
   /** The export or download at the path, as the files it is in and its name there, or why no path is read. */
@@ -1084,15 +1070,8 @@ class OpenPod implements Pod {
   match(activity?: string): Promise<Done> {
     this.#writing();
     return this.#next(async () => {
-      const matched = await this.#core.matchWithTheOwed(activity);
-      await this.#keptDatabase();
-      return matched;
+      return this.#core.matchWithTheOwed(activity);
     });
-  }
-
-  /** The database is a cache of the pod's files: where it cannot be built now, it is built at close and the questions go to the store. */
-  async #keptDatabase(): Promise<void> {
-    await this.#core.keptDatabase().catch(() => undefined);
   }
 
   ask(question: string, options?: { lens?: string }): Promise<Row[]>;
@@ -1110,13 +1089,12 @@ class OpenPod implements Pod {
     return timedAside(
       () => `question:${question}`,
       () =>
-        this.#databaseFirst(
+        this.#keptFirst(
           async () =>
-            (await this.#fromDatabase(question, options.lens)) ??
-            (await this.#keptBefore(question, options).then(
+            await this.#keptBefore(question, options).then(
               (rows) => (rows === undefined ? undefined : { rows }),
               () => undefined,
-            )),
+            ),
           () => this.#ask(question, options),
           (page) => page.rows,
         ),
@@ -1158,70 +1136,33 @@ class OpenPod implements Pod {
   ): Promise<Page> {
     acceptPageOptions(options);
     const { size, after, lens } = options;
-    const fromDatabase = this.#pageFromDatabase(question, lens, size, after);
+
     return timedAside(
       () => `question.page:${question}`,
       () =>
-        this.#databaseFirst(
-          fromDatabase,
-          async () => {
-            const wanting: Wanting = {};
-            const answered = await fromDatabase(wanting);
-            if (answered !== undefined) return answered;
-            const rows = await this.#askedOfStore(
-              question,
-              lens ?? this.#parts.lens,
-            );
-            this.#databaseAfter(wanting);
-            return pageOfRows(question, rows, size, after);
-          },
-          (answered) => answered,
+        this.#next(async () =>
+          pageOfRows(
+            question,
+            await this.#askedOfStore(question, lens ?? this.#parts.lens),
+            size,
+            after,
+          ),
         ),
     );
   }
 
   /**
-   * What asks the page of the pod's database: after a sort key, or, for a key of the rows `ask` gave, the entries
-   * before it and the page asked together and those entries dropped, the next page's key the database's. Throws
-   * `Refusal` at once for a key of neither shape.
+   * What the rows kept before the open's step give, without waiting for the calls made before; or, where they give
+   * nothing, what `queued` gives in its place among those calls, which `queued` keeps by taking that place at once. Once
+   * `close` is called, nothing kept is read: the call takes its place after `close`, which refuses it.
    */
-  #pageFromDatabase(
-    question: string,
-    lens: string | undefined,
-    size: number,
-    after: string | undefined,
-  ): (wanting?: Wanting) => Promise<Page | undefined> {
-    if (after === undefined || isPageKey(after)) {
-      const page = after === undefined ? { size } : { size, after };
-      return (wanting) => this.#fromDatabase(question, lens, page, wanting);
-    }
-    const before = entriesBefore(question, after);
-    return async (wanting) => {
-      const answered = await this.#fromDatabase(
-        question,
-        lens,
-        { size: before + size },
-        wanting,
-      );
-      if (answered === undefined) return undefined;
-      const { rows, next } = pageOfRows(question, answered.rows, size, after);
-      const following = next ?? answered.next;
-      return following === undefined ? { rows } : { rows, next: following };
-    };
-  }
-
-  /**
-   * What the pod's database gives, without waiting for the calls made before; or, where it gives nothing, what `queued`
-   * gives in its place among those calls, which `queued` keeps by taking that place at once. Once `close` is called,
-   * the database is not asked: the call takes its place after `close`, which refuses it.
-   */
-  async #databaseFirst<T>(
+  async #keptFirst<T>(
     asked: () => Promise<Page | undefined>,
     queued: () => Promise<T>,
     given: (page: Page) => T,
   ): Promise<T> {
     if (this.#closing) return this.#next(queued);
-    // The place among the calls is taken in this turn: the database is asked once the check of what the open owes is made.
+    // The place among the calls is taken in this turn: what is kept is read once the check of what the open owes is made.
     const answered = (this.#checking ?? Promise.resolve()).then(() =>
       this.#closing ? undefined : asked(),
     );
@@ -1239,37 +1180,6 @@ class OpenPod implements Pod {
     if (found === undefined) return waiting;
     waiting.catch(() => undefined);
     return given(found);
-  }
-
-  /**
-   * The named question's rows from the pod's database, as `ask` gives them, or a page of them; none for a question with
-   * no `.sql`, under another lens than the app's, or where the database does not hold the pod as it stands. A question
-   * or lens the vocabulary does not offer throws, as `ask` does.
-   */
-  async #fromDatabase(
-    question: string,
-    lens: string | undefined,
-    page?: PageAsked,
-    /** Given by a call that is in its turn among the pod's calls and goes on to answer from the store: set, where a database is to be built, to the lens asked under. */
-    wanting?: Wanting,
-  ): Promise<Page | undefined> {
-    if (this.#closed) return undefined;
-    const asked = lens ?? this.#parts.lens;
-    const offered = await askable(this.#parts.vocabulary);
-    offeredLens(offered, asked);
-    questionText(offered, question);
-    const { sql, lists } = offered.questions.get(question)!;
-    if (sql === undefined || this.#closed) return undefined;
-    const answer = await this.#core.answered(asked, sql, page);
-    if (
-      answer === undefined &&
-      wanting !== undefined &&
-      this.#core.wantsDatabaseAfterAnswer(asked)
-    )
-      wanting.lens = asked;
-    if (answer === undefined || this.#closed) return undefined;
-    const rows = answer.rows.map((row) => withLists(row, lists));
-    return answer.next === undefined ? { rows } : { rows, next: answer.next };
   }
 
   agreement(): Promise<TextRow[]> {
@@ -1540,8 +1450,6 @@ class OpenPod implements Pod {
         disclaimedProfiles: [],
         heldBackProfiles: [],
       };
-    // An import that does not match leaves its claims, a retitle and the match to come, each of which would rewrite the database by keyed writes: it is built when the match ends, or after the first question's answer.
-    if (options.match !== false) await this.#keptDatabase();
     return {
       ...filed,
       ...(matched === undefined ? {} : { matched }),
@@ -1788,39 +1696,11 @@ class OpenPod implements Pod {
     question: string | { query: string },
     options: { lens?: string },
   ): Promise<Row[]> {
-    const wanting: Wanting = {};
-    if (typeof question === "string") {
-      const answered = await this.#fromDatabase(
-        question,
-        options.lens,
-        undefined,
-        wanting,
-      );
-      if (answered !== undefined) return answered.rows;
-    }
-    const rows = await this.#askedOfStore(
-      question,
-      options.lens ?? this.#parts.lens,
-    );
-    this.#databaseAfter(wanting);
-    return rows;
+    return this.#askedOfStore(question, options.lens ?? this.#parts.lens);
   }
 
   /**
-   * Has the database built from the kept build, as a call of its own after the call that was answered from the store,
-   * which does not wait for it, nor do the questions that come while it is built: they are answered from the store.
-   */
-  #databaseAfter(wanting: Wanting): void {
-    const lens = wanting.lens;
-    if (lens === undefined || this.#closing || this.#closed) return;
-    this.#next(() => this.#core.keepDatabaseAfterAnswer(lens)).catch(
-      () => undefined,
-    );
-  }
-
-  /**
-   * The question's rows from the store, or, for a named question, from the answers kept beside the pod: never for one
-   * with a `.sql` where a database is kept beside it, which keeps its rows.
+   * The question's rows from the store, or, for a named question, from the answers kept beside the pod.
    */
   async #askedOfStore(
     question: string | { query: string },
@@ -1835,11 +1715,7 @@ class OpenPod implements Pod {
     if (typeof question === "string") {
       query = questionText(offered, question);
       lists = questionLists(offered, question);
-      const answers =
-        this.#core.keepsDatabase &&
-        offered.questions.get(question)?.sql !== undefined
-          ? undefined
-          : this.#answers;
+      const answers = this.#answers;
       if (answers !== undefined) {
         const key = await keyOf(build, offered.layout, {
           runtime: answers.runtime,
@@ -1872,8 +1748,8 @@ class OpenPod implements Pod {
 
 /**
  * The core over the pod's files. `writer`, given for a pod kept in a folder, holds the head the app's tables store kept
- * for it, and each new head is kept there, `beside` where its build is kept beside it with its answers, and `database`
- * the database it keeps there; a pod in memory keeps none.
+ * for it, and each new head is kept there, `beside` where its build is kept beside it with its answers; a pod in memory
+ * keeps none.
  */
 function coreOver(
   parts: Parts,
@@ -1884,7 +1760,6 @@ function coreOver(
   title: string | undefined,
   writer?: { readonly head: Head | undefined },
   beside?: Files,
-  database?: BesideDatabase,
   kept?: KeptStore,
 ): CorePod {
   const { build } = parts;
@@ -1908,7 +1783,6 @@ function coreOver(
       : { keepHead: (kept: Head) => parts.tables.keepHead(address, kept) }),
     references: () => Promise.resolve(references),
     ...(beside === undefined ? {} : { besidePod: beside }),
-    ...(beside === undefined || database === undefined ? {} : { database }),
     ...(parts.builtCode === undefined ? {} : { builtCode: parts.builtCode }),
     build: {
       lens: parts.lens,
@@ -1951,7 +1825,7 @@ async function subjectsFiled(
 
 /** The parts with every file of a pod's folder, read through its sealed index, and of its kept answers and build sealed under the key. */
 function sealedParts(parts: Parts, index: SealedIndex): Parts {
-  const { answers, builtBeside, databaseBeside } = parts;
+  const { answers, builtBeside } = parts;
   const { key } = index;
   return {
     ...parts,
@@ -1976,17 +1850,6 @@ function sealedParts(parts: Parts, index: SealedIndex): Parts {
       : {
           builtBeside: (folder) =>
             new EncryptedFiles(builtBeside(folder), key, { kind: "answers" }),
-        }),
-    ...(databaseBeside === undefined
-      ? {}
-      : {
-          databaseBeside: async (folder) => ({
-            ...(await databaseBeside(
-              folder,
-              await keptBesideName(key, DATABASE_BESIDE),
-            )),
-            keyAt: await keptBesideName(key, DATABASE_KEY_BESIDE),
-          }),
         }),
   };
 }
@@ -2026,10 +1889,6 @@ export async function openPodWith(
     folder === undefined
       ? undefined
       : (parts.answers?.at(folder) ?? parts.builtBeside?.(folder));
-  const database =
-    folder === undefined || beside === undefined
-      ? undefined
-      : await parts.databaseBeside?.(folder);
   const answers =
     beside === undefined || parts.answers === undefined
       ? undefined
@@ -2064,7 +1923,6 @@ export async function openPodWith(
       title,
       folder === undefined ? undefined : { head: undefined },
       beside,
-      database,
       kept,
     );
     const created = await core.create();
@@ -2126,7 +1984,6 @@ export async function openPodWith(
     title,
     { head: await parts.tables.headOf(address) },
     beside,
-    database,
     kept,
   );
   const pod = new OpenPod(
@@ -2167,9 +2024,8 @@ function storeBeside(
  * opened, or it never was, the open that gives it them (O1, O2), with the versions of a kind it was last opened with,
  * which its kept answers are keyed by until that step has run; and, whichever the tables, a matcher run for each
  * arrival no run is informed by, which a stop between an arrival and its run leaves. With nothing to adopt the step is
- * one query, asked of the database beside the pod where it holds the pod as it stands; where none does, no build is
- * made or read back to ask it, and it is asked at the pod's next step or the first time a question needs the build, so
- * a session that only looks, checks an entry or retitles never pays for it.
+ * no build made or read back: what is owed is asked at the pod's next step or the first time a question needs the
+ * build, so a session that only looks, checks an entry or retitles never pays for it.
  */
 async function tablesChanged(
   tables: Tables,
@@ -2223,11 +2079,6 @@ async function tablesChanged(
  */
 const DEFERRED_AT_MOST_MS = 2000;
 
-/** What a question answered from the store says of the database: the lens it was asked under, set where the pod is to have one built. */
-interface Wanting {
-  lens?: string;
-}
-
 /** The open's step, while it waits for the pod's queue to have no call queued or running at a turn of the timers. */
 interface Waiting {
   /** Whether the calls made as the open returned have been queued, after which a call made defers the step. */
@@ -2245,8 +2096,8 @@ interface Adopting {
   /** The versions of a kind the pod was last opened with; none for a pod no app's tables record, or whose tables did not change. */
   readonly before: readonly string[] | undefined;
   /**
-   * The arrivals the pod's database names as owed, none where the tables changed or it cannot say, which leaves them to
-   * the pod's next step or first read of its build; asked before any call, for a pod whose tables did not change.
+   * The arrivals named as owed before any call, for a pod whose tables did not change: none, which leaves them to the
+   * pod's next step or first read of its build.
    */
   readonly owed: () => Promise<readonly string[] | undefined>;
   /** Runs the step, which asks for nothing owed when `closing`; none when the tables had not changed and nothing was owed. */

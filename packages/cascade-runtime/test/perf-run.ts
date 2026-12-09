@@ -9,8 +9,6 @@ import { explain } from "./perf-glossary.js";
 import {
   type CpuNote,
   type Flame,
-  databaseKept,
-  databaseRemoved,
   type Job,
   type Measured,
   nameOf,
@@ -357,23 +355,12 @@ async function scenariosAt(
         { ...ctx.unprobed("killed", "killed"), label: "killed", n: 0 },
         work,
       );
-      if (!(await databaseKept(folder, encrypted)))
-        throw new Error(
-          "the process that was killed left no database beside the pod: the match at the end of the import builds it before it returns",
-        );
       const counted = await child(
         { ...ctx.unprobed("killed", "stored"), folder },
         work,
       );
       if (counted.stored === undefined)
         throw new Error("the stored scenario counted nothing");
-      // The copies are made from the pod without the database the match built, as when the process stopped before any was built.
-      await databaseRemoved(folder, encrypted);
-      const found = await databaseKept(folder, encrypted);
-      if (found)
-        throw new Error(
-          "the database beside the killed pod was not taken away",
-        );
       await onCopiesOf(
         "reopen-after-kill",
         dirname(folder),
@@ -383,7 +370,7 @@ async function scenariosAt(
         reopenProbedTotal,
         { repeats: light ? 1 : plan.repeats, cpu: !light },
       );
-      rows.push(...killedRows(ctx, counted.stored, found));
+      rows.push(...killedRows(ctx, counted.stored));
       await rm(dirname(folder), { recursive: true, force: true });
     }
   }

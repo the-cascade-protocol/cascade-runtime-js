@@ -57,15 +57,6 @@
     },
     "matcher.filenolongerreached": {
       "says": "Writing a finding for review that names the earlier 'same record' judgments the newer rule list no longer reaches."
-    },
-    "pod-database.keyed.graphs": {
-      "says": "Updating the saved database's facts, one group of facts at a time."
-    },
-    "pod-database.keyed.screens": {
-      "says": "Updating the saved database's ready-made answer tables."
-    },
-    "pod-database.keyed.ledger": {
-      "says": "Recording what the saved database now holds."
     }
   }
 }

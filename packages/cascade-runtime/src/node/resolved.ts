@@ -5,8 +5,6 @@ import { basename, dirname, join, resolve as absolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   appTablesSettings,
-  type BesideDatabase,
-  DATABASE_BESIDE,
   type Files,
   importersNamed,
   MemoryFiles,
@@ -19,7 +17,6 @@ import {
   archivedFiles,
   argon2id,
   CONFIG_FILE,
-  databaseAt,
   type Components,
   componentsOf,
   findRoot,
@@ -107,15 +104,7 @@ export function answersBeside(path: string): FolderFiles {
   return new FolderFiles(besideFolder(path), undefined, { refuseLinks: true });
 }
 
-/** The database of the pod in the folder, in the folder of its answers: `pod.db`, or the path `name` there. */
-export function databaseBeside(
-  path: string,
-  name: string = DATABASE_BESIDE,
-): BesideDatabase {
-  return databaseAt(join(besideFolder(path), ...name.split("/")));
-}
-
-/** The file the store of the pod in the folder is kept in between sessions (#1124), beside its database. */
+/** The file the store of the pod in the folder is kept in between sessions (#1124), beside the pod's answers. */
 export function storeBeside(path: string): string {
   return join(besideFolder(path), "store.db");
 }
@@ -179,18 +168,13 @@ export async function keptBeside<
   version: string,
   code: () => Promise<string>,
 ): Promise<
-  P &
-    Pick<
-      Parts,
-      "answers" | "builtBeside" | "builtCode" | "databaseBeside" | "storeBeside"
-    >
+  P & Pick<Parts, "answers" | "builtBeside" | "builtCode" | "storeBeside">
 > {
   const clean = parts.local.resolved.uncommitted === 0;
   if (clean && /-commit-[0-9a-f]+$/.test(version))
     return {
       ...parts,
       answers: { runtime: version, at: answersBeside },
-      databaseBeside,
       storeBeside,
     };
   return clean && !parts.performer.includes("#")
@@ -198,7 +182,6 @@ export async function keptBeside<
         ...parts,
         builtBeside: answersBeside,
         builtCode: await code(),
-        databaseBeside,
         storeBeside,
       }
     : { ...parts, storeBeside };

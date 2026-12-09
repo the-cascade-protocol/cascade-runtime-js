@@ -10,14 +10,6 @@ export * from "./crate.js";
 export type { KeptSet } from "./kept-set.js";
 export { type Change, KeptBuild, type Rebuilding } from "./incremental.js";
 export * from "./database.js";
-export {
-  type BesideDatabase,
-  type DatabaseAnswer,
-  type PageAsked,
-  DATABASE_BESIDE,
-  DATABASE_KEY_BESIDE,
-  isPageKey,
-} from "./pod-database.js";
 export * from "./dataset.js";
 export * from "./features.js";
 export * from "./derive.js";
@@ -45,15 +37,6 @@ export * from "./replay.js";
 export * from "./saved-output-adapter.js";
 export * from "./shapes.js";
 export * from "./shown.js";
-export {
-  askedWhole,
-  graphsOfDump,
-  instantKey,
-  loadStatements,
-  sqlDatabaseFunctions,
-  sqlParts,
-  STATEMENTS_SCHEMA,
-} from "./statements.js";
 export * from "./step.js";
 export * from "./store.js";
 export * from "./story.js";

@@ -39,14 +39,6 @@ export function held(): Stored {
     },
     onDisk: { files: 41, bytes: 10485760, blocks: 12582912 },
     beside: { files: 3, bytes: 2097152 },
-    database: {
-      file: 2097152,
-      statements: 900,
-      terms: 400,
-      tables: 1048576,
-      indexes: 524288,
-      largest: [{ name: "term", kind: "table", bytes: 786432 }],
-    },
   };
 }
 

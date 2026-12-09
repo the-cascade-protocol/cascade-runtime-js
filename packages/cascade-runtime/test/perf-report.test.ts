@@ -8,7 +8,6 @@ import {
   readFile,
   realpath,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -842,22 +841,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
           Object.values(stored.predicates).reduce((a, b) => a + b, 0),
           sum((each) => each.statements),
         );
-        assert.ok((stored.database?.file ?? 0) > 0);
-        assert.equal(
-          (await stat(join(folder, ".answers", "pod", "pod.db"))).size,
-          stored.database?.file,
-        );
-        assert.ok(stored.beside.bytes >= (stored.database?.file ?? 0));
-        assert.ok((stored.database?.statements ?? 0) > 0);
-        const { tables = 0, indexes = 0 } = stored.database ?? {};
-        assert.ok(tables > 0 && indexes > 0);
-        assert.ok(tables + indexes <= (stored.database?.file ?? 0));
-        const [first, second] = stored.database?.largest ?? [];
-        assert.ok(
-          first !== undefined &&
-            second !== undefined &&
-            first.bytes >= second.bytes,
-        );
       },
     );
   });
@@ -887,7 +870,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
       assert.equal(value("count/version-links"), 10);
       assert.equal(value("statements/versions"), 600);
       assert.equal(value("predicates/cascade"), 700);
-      assert.equal(value("database/file"), 2097152);
       assert.equal(value("bytes/in-4k-blocks"), 12582912);
       assert.equal(
         rows.find((row) => row.name.endsWith("bytes/versions"))?.unit,

@@ -72,9 +72,30 @@ export interface ChangeOptions {
   limit?: number;
 }
 
-/** What the changes need of a pod. */
+/** What the changes need of a pod: its store's medication and lab result entries. */
 export interface ChangesPod {
-  ask(question: string): Promise<Row[]>;
+  readonly store?:
+    | {
+        labResults?(): readonly object[];
+        medicationHistory?(): readonly object[];
+      }
+    | undefined;
+}
+
+/** The pod's lab result rows, from its store. */
+function labsOf(pod: ChangesPod): Row[] {
+  const call = pod.store?.labResults;
+  if (call === undefined)
+    throw new Refusal("this pod keeps no store to read its lab results from");
+  return [...call.call(pod.store)] as Row[];
+}
+
+/** The pod's medication rows, from its store. */
+function medicationsOf(pod: ChangesPod): Row[] {
+  const call = pod.store?.medicationHistory;
+  if (call === undefined)
+    throw new Refusal("this pod keeps no store to read its medications from");
+  return [...call.call(pod.store)] as Row[];
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}/;
@@ -384,17 +405,13 @@ export function changesIn(
   return [...changes, ...thin].slice(0, limit);
 }
 
-/** The lab changes of a pod: `changesIn` over what the pod's questions give. */
+/** The lab changes of a pod: `changesIn` over its store's medication and lab result entries. */
 export async function findChanges(
   pod: ChangesPod,
   options: ChangeOptions = {},
 ): Promise<LabChange[]> {
   acceptChangeOptions("findChanges", options);
-  const [medications, labs] = await Promise.all([
-    pod.ask("pod/My medication history"),
-    pod.ask("pod/My lab results"),
-  ]);
-  return changesIn(medications, labs, options);
+  return changesIn(medicationsOf(pod), labsOf(pod), options);
 }
 
 /** A lab change without its rows and entry IRIs: tens of tokens, reached again by its `key`. */
@@ -478,7 +495,7 @@ export async function labSeries(
   pod: ChangesPod,
   test: string,
 ): Promise<LabSeries> {
-  return labSeriesIn(await pod.ask("pod/My lab results"), test);
+  return labSeriesIn(labsOf(pod), test);
 }
 
 export interface TimelineEntry {
@@ -528,7 +545,7 @@ export function timelineIn(medications: readonly Row[]): TimelineEntry[] {
 }
 
 export async function timeline(pod: ChangesPod): Promise<TimelineEntry[]> {
-  return timelineIn(await pod.ask("pod/My medication history"));
+  return timelineIn(medicationsOf(pod));
 }
 
 export { checkInput, type InputSchema };
