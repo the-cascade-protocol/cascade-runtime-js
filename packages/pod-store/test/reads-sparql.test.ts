@@ -51,13 +51,19 @@ async function derivedOver(store: PodStore): Promise<Union> {
   return union;
 }
 
+/** The read's rows, each its cells joined, in the order the query gives them. */
 async function sparqlRows(union: Union, read: string): Promise<string[]> {
   const { variables, rows } = await union.select(
     await readText(vocabulary.files, `${READS}${read}.rq`),
   );
-  return rows
-    .map((row) => variables.map((name) => cell(row.get(name))).join(" | "))
-    .sort();
+  return rows.map((row) =>
+    variables.map((name) => cell(row.get(name))).join(" | "),
+  );
+}
+
+/** Each value of the rows' first column, once, in the order the rows first give it. */
+function firsts(rows: readonly string[]): string[] {
+  return [...new Set(rows.map((row) => row.split(" | ")[0] ?? ""))];
 }
 
 /** The review's kinds the vocabulary's review.rq leaves to their rules: M14's, and the ladder's (C4, C5, C7). */
@@ -105,10 +111,11 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
       .prepare("SELECT iri, lead, name, status, criticality, date FROM entry")
       .all()
       .map((row) =>
-        ["iri", "lead", "name", "status", "criticality", "date"].map((column) =>
-          column === "iri" || column === "lead"
-            ? long(String(row[column]))
-            : String(row[column] ?? ""),
+        ["iri", "lead", "name", "status", "criticality", "date"].map(
+          (column) =>
+            column === "iri" || column === "lead"
+              ? long(String(row[column]))
+              : String(row[column] ?? ""),
         ),
       ),
   counts: (store) => {
@@ -274,10 +281,17 @@ for (const [name, named] of listed)
       await new PodMatcher(store, vocabulary.layout, rules).recheck(false);
     new EntryRows(store.db).workOutAll();
     const union = await derivedOver(store);
-    for (const read of named)
-      assert.deepEqual(
-        sqlRows(store, read),
-        await sparqlRows(union, read),
-        read,
-      );
+    for (const read of named) {
+      const rows = await sparqlRows(union, read);
+      assert.deepEqual(sqlRows(store, read), [...rows].sort(), read);
+      // activity.rq orders its acts as GET /activity pages them, oldest first.
+      if (read === "activity")
+        assert.deepEqual(
+          firsts(
+            CALLS.activity?.(store).map((cells) => cells.join(" | ")) ?? [],
+          ),
+          firsts(rows),
+          "the order of the acts",
+        );
+    }
   });

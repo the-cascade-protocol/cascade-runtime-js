@@ -58,6 +58,7 @@ const RUNS: Record<string, [Record<string, unknown>, string]> = {
   get_record: [{ pod: "p", record: "r" }, "store"],
   counts: [{ pod: "p" }, "store"],
   review: [{ pod: "p" }, "store"],
+  left_out: [{ pod: "p" }, "store"],
   list_imports: [{ pod: "p" }, "store"],
   list_activity: [{ pod: "p" }, "store"],
   get_import: [{ pod: "p", import: "i" }, "store"],
