@@ -122,6 +122,19 @@ test("lab results match on one code, one day and one value when either time is a
     "same-code-day-or-padded-time-value-and-unit-others-by-code-and-day.rq",
   ));
 
+/**
+ * Makes every record's version name one patient that is the pod's subject, as a pod's own records do: the matcher
+ * takes only the subject's records (M2).
+ */
+async function theSubjects(store: PodStore): Promise<PodStore> {
+  await loadTurtle(store, "subject.ttl", ":me a cascade:Subject .");
+  store.db.exec(
+    "UPDATE version SET patient = 'urn:x:me' WHERE patient IS NULL AND record IS NOT NULL",
+  );
+  workOutAll(store);
+  return store;
+}
+
 const NDC = "same-ndc-code-and-overlapping-exposure-periods.rq";
 
 test("medications sharing an NDC match when their exposure periods share a day (R5, M15, M16)", () =>
@@ -186,7 +199,9 @@ test("lab results of one code and instant whose units differ give a finding of t
   ));
 
 test("a run files a finding for review of each pair once, naming the two records and their versions, and no judgment (R16, M21)", async () => {
-  const store = await fixtureStore("matcher-same-result-by-value-and-unit");
+  const store = await theSubjects(
+    await fixtureStore("matcher-same-result-by-value-and-unit"),
+  );
   const matcher = new PodMatcher(store, vocabulary.layout, {
     version: RULE_LIST,
     rules: [await rule(VALUES)],
@@ -286,7 +301,7 @@ const SAME_CODE = `
 async function sameCodeStore() {
   const store = newPodStore();
   await loadTurtle(store, "records.ttl", SAME_CODE);
-  workOutAll(store);
+  await theSubjects(store);
   return store;
 }
 
@@ -370,7 +385,7 @@ ${[1, 2, 3, 4]
 test("a judgment's star holds, of each entry, the least the record is not judged different from (M5)", async () => {
   const store = newPodStore();
   await loadTurtle(store, "records.ttl", STAR);
-  workOutAll(store);
+  await theSubjects(store);
   const matcher = new PodMatcher(store, vocabulary.layout, {
     version: RULE_LIST,
     rules: [await rule("same-code-key-joined-first.rq")],
@@ -390,7 +405,7 @@ test("a judgment's star holds, of each entry, the least the record is not judged
 test("a run again over records its own judgments joined reaches the same stars and writes nothing (M5, M9)", async () => {
   const store = newPodStore();
   await loadTurtle(store, "records.ttl", STAR);
-  workOutAll(store);
+  await theSubjects(store);
   const matcher = new PodMatcher(store, vocabulary.layout, {
     version: RULE_LIST,
     rules: [await rule("same-code-key-joined-first.rq")],
@@ -401,8 +416,8 @@ test("a run again over records its own judgments joined reaches the same stars a
 });
 
 test("a judgment of a rule that reads a table uses the table's version whose rows joined it (M5, M13)", async () => {
-  const store = await fixtureStore(
-    "matcher-same-active-ingredient-key-joined-first",
+  const store = await theSubjects(
+    await fixtureStore("matcher-same-active-ingredient-key-joined-first"),
   );
   const matcher = new PodMatcher(store, vocabulary.layout, {
     version: RULE_LIST,
@@ -502,7 +517,11 @@ async function ingredientRows(products: readonly number[]) {
   );
 }
 
-/** A pod whose three allergies the matcher joined by version 1, and version 2 of the table, the pod naming it. */
+/**
+ * A pod whose three allergies the matcher joined by version 1, and version 2 of the table, the pod naming it. Taken in
+ * order of arrival, each compared with those before it (M3), they are two Sames: m1 with m2, and m3 with m1, the
+ * least of the entry the first made.
+ */
 async function revisedStore(v2Products: readonly number[]) {
   const store = newPodStore();
   await loadTurtle(
@@ -512,7 +531,7 @@ async function revisedStore(v2Products: readonly number[]) {
 <${SERIES}> a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${V1}> .
 <${V1}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "1" .`,
   );
-  workOutAll(store);
+  await theSubjects(store);
   loadTableRows(store.db, V1, await ingredientRows([1, 2, 3]));
   const ingredient = await rule("same-active-ingredient-key-joined-first.rq");
   const matcher = new PodMatcher(store, vocabulary.layout, {
@@ -546,17 +565,17 @@ test("a recheck writes nothing for a Same whose members the revised table still 
   const { store, matcher } = await revisedStore([1, 2, 3, 4]);
   assert.deepEqual(await matcher.recheck(), []);
   assert.deepEqual(matcherSames(store), [
-    `urn:x:m1 urn:x:m2 urn:x:m3 by ${V1}`,
+    `urn:x:m1 urn:x:m2 by ${V1}`,
+    `urn:x:m1 urn:x:m3 by ${V1}`,
   ]);
 });
 
-test("a recheck files a Same of three again for the two the revised table still joins, by that version (M7)", async () => {
+test("a recheck files nothing for a Same the revised table still joins, nor for one of which one member matches (M7)", async () => {
   const { store, matcher } = await revisedStore([1, 2]);
-  const written = await matcher.recheck();
-  assert.equal(written.length, 2);
+  assert.deepEqual(await matcher.recheck(), []);
   assert.deepEqual(matcherSames(store), [
-    `urn:x:m1 urn:x:m2 by ${V2}`,
-    `urn:x:m1 urn:x:m2 urn:x:m3 by ${V1}`,
+    `urn:x:m1 urn:x:m2 by ${V1}`,
+    `urn:x:m1 urn:x:m3 by ${V1}`,
   ]);
 });
 
@@ -617,10 +636,13 @@ const countingSames = (store: PodStore) =>
 test("a Same whose members the revised table still joins counts on after a recheck (M7)", async () => {
   const { store, matcher } = await revisedStore([1, 2, 3, 4]);
   await matcher.recheck();
-  assert.deepEqual(countingSames(store), ["urn:x:m1 urn:x:m2 urn:x:m3"]);
+  assert.deepEqual(countingSames(store), [
+    "urn:x:m1 urn:x:m2",
+    "urn:x:m1 urn:x:m3",
+  ]);
 });
 
-test("a Same the revised table no longer joins counts no longer; the one filed for the two it joins counts (M7)", async () => {
+test("a Same the revised table no longer joins counts no longer; the one it still joins counts (M7)", async () => {
   const { store, matcher } = await revisedStore([1, 2]);
   await matcher.recheck();
   assert.deepEqual(countingSames(store), ["urn:x:m1 urn:x:m2"]);
@@ -635,7 +657,7 @@ test("a Same of which fewer than two members match under the revised table count
 test("worked out without filing, the lens check writes nothing and leaves out a Same the revised table does not join (M7)", async () => {
   const { store, matcher } = await revisedStore([1, 2]);
   assert.deepEqual(await matcher.recheck(false), []);
-  assert.deepEqual(countingSames(store), []);
+  assert.deepEqual(countingSames(store), ["urn:x:m1 urn:x:m2"]);
 });
 
 test("a Same whose rule the current rule list lacks counts no longer (M7)", async () => {
@@ -657,5 +679,8 @@ test("a Same whose rule now runs another query counts no longer until a recheck 
   await new PodMatcher(store, vocabulary.layout, later).recheck(false);
   assert.deepEqual(countingSames(store), []);
   await new PodMatcher(store, vocabulary.layout, later).recheck();
-  assert.deepEqual(countingSames(store), ["urn:x:m1 urn:x:m2 urn:x:m3"]);
+  assert.deepEqual(countingSames(store), [
+    "urn:x:m1 urn:x:m2",
+    "urn:x:m1 urn:x:m3",
+  ]);
 });

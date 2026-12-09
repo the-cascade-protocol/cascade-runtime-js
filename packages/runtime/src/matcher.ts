@@ -1904,6 +1904,8 @@ async function runInformedBy(
 export function storeMatcherInputs(
   references: References,
   vocabulary: Files,
+  /** A run refuses a rule list M11 refuses; a read or a recheck runs nothing under it. */
+  refuse = false,
 ): {
   readonly ruleList: () => Promise<StoreRuleList | undefined>;
   readonly tables: StoreTables;
@@ -1917,7 +1919,7 @@ export function storeMatcherInputs(
         new Graph(await references.rows(version)),
         vocabulary,
       ).catch((error: unknown) => {
-        if (error instanceof Refusal) return undefined;
+        if (error instanceof Refusal && !refuse) return undefined;
         throw error;
       });
       return found === undefined
@@ -1945,6 +1947,7 @@ export async function runMatcher(
   const { ruleList, tables } = storeMatcherInputs(
     references,
     context.vocabulary,
+    activity !== undefined,
   );
   if (activity !== undefined && store?.match !== undefined) {
     // The store kept beside the pod answers the run for the records the act made, reading no view of the pod.

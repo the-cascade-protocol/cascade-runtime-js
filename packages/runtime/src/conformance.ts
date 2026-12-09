@@ -45,6 +45,7 @@ import {
   CASCADE,
   type StoreRuleList,
   type StoreTables,
+  type KeptStore,
 } from "./step.js";
 import type { Dataset, StoreFactory, Union } from "./store.js";
 import type { Step, ToolsDoor } from "./story.js";
@@ -187,6 +188,11 @@ export interface ConformanceOptions {
     lens?: EntriesLens,
     under?: "everyday" | "export",
   ) => Promise<EntriesRead>;
+  /**
+   * A store kept beside each replayed pod, made over its files: given, the matcher runs over it, as it does for a pod
+   * the app opens (#1124).
+   */
+  readonly keptStore?: (pod: Files, address: string) => Promise<KeptStore>;
   /** The feature files to run, by their paths; every one of the vocabulary when not given. */
   readonly features?: readonly string[];
 }
@@ -593,6 +599,9 @@ class Run {
           ...(options.proposer === undefined
             ? {}
             : { proposer: options.proposer }),
+          ...(options.keptStore === undefined
+            ? {}
+            : { keptStore: options.keptStore }),
         }),
       );
     }

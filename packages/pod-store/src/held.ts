@@ -46,6 +46,7 @@ export class StoreHeld implements HeldState {
   readonly #current: Statement;
   readonly #syncOf: Statement;
   readonly #made: Statement;
+  readonly #synced: Statement;
   readonly #informed: Statement;
   readonly #store: PodStore;
   /** The rule list version and tables the store's lens check was last worked out under. */
@@ -59,12 +60,27 @@ export class StoreHeld implements HeldState {
        LEFT JOIN activity_informed_by informed ON informed.activity = is_a.subject
        WHERE is_a.subject = ? AND is_a.class = 'cascade:SyncFromAnotherWriter'`,
     );
-    // The records an act made: those with a first revision, one that follows none, from it (M1).
+    // The records an act made (M1): those with a first revision, one that follows none, from it, and the servers it
+    // wrote any revision of, so a reconnect is taken.
     this.#made = db.prepare(
       `SELECT DISTINCT revision.record FROM revision_activity made
        JOIN revision ON revision.iri = made.revision
        WHERE made.activity IN (SELECT value FROM json_each(?)) AND revision.record IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM revision_follows follows WHERE follows.revision = revision.iri)`,
+         AND (NOT EXISTS (SELECT 1 FROM revision_follows follows WHERE follows.revision = revision.iri)
+              OR EXISTS (SELECT 1 FROM record WHERE record.iri = revision.record AND record.kind = 'cascade:Server'))`,
+    );
+    // The records a sync brought (M1): those all of whose first revisions the acts it names made.
+    this.#synced = db.prepare(
+      `WITH acts (act) AS (SELECT value FROM json_each(?))
+       SELECT DISTINCT revision.record FROM revision_activity made
+       JOIN revision ON revision.iri = made.revision
+       WHERE made.activity IN (SELECT act FROM acts) AND revision.record IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM revision_follows follows WHERE follows.revision = revision.iri)
+         AND NOT EXISTS (
+           SELECT 1 FROM revision first JOIN revision_activity by ON by.revision = first.iri
+           WHERE first.record = revision.record
+             AND NOT EXISTS (SELECT 1 FROM revision_follows f WHERE f.revision = first.iri)
+             AND by.activity NOT IN (SELECT act FROM acts))`,
     );
     this.#informed = db.prepare(
       `SELECT 1 FROM activity_informed_by informed
@@ -165,7 +181,7 @@ export class StoreHeld implements HeldState {
         : synced.flatMap((row) =>
             row["earlier"] == null ? [] : [String(row["earlier"])],
           );
-    const records = this.#made
+    const records = (synced.length === 0 ? this.#made : this.#synced)
       .all(JSON.stringify(acts))
       .map((row) => long(String(row["record"])));
     const rules = records.length === 0 ? undefined : await ruleList();

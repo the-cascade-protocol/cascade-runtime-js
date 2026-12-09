@@ -49,6 +49,7 @@ import { Shapes } from "./shapes.js";
 import { matcherJudgmentTouched } from "./shown.js";
 import {
   type HeldState,
+  type KeptStore,
   type OnProgress,
   type WrittenFile,
   Refusal,
@@ -106,6 +107,11 @@ export interface CorePodOptions {
   readonly written?: (files: readonly WrittenFile[]) => Promise<void>;
   /** What the pod holds of the records a step names, read from a store kept beside the pod (`StepContext.held`). */
   readonly held?: HeldState;
+  /**
+   * A store kept beside the pod, made over the pod's files when a step first needs it, when `held` and `written` are not
+   * given: a fork or a new writer makes its own over its copy of the files. The matcher then runs over it.
+   */
+  readonly keptStore?: (pod: Files, address: string) => Promise<KeptStore>;
 }
 
 /** A writer's last snapshot: its name and its set hash, and what it keeps of the set it hashed. */
@@ -507,6 +513,8 @@ export class CorePod {
   readonly #chain = new Map<string, ActFile>();
   /** What the act files the step in progress writes hold of the chain, by path, learnt once they are written. */
   #writing = new Map<string, ActFile>();
+  /** The store kept beside the pod that `keptStore` made. */
+  #besideStore: Promise<KeptStore> | undefined;
   /** Whether a step is being performed, after which the pod builds its dataset again. */
   #performing = false;
   /** Whether the check for arrivals no run is informed by was left to the pod's next step or first read of its build, and not yet made, or made and failed. */
@@ -1280,6 +1288,18 @@ export class CorePod {
     return making;
   }
 
+  /** The store `keptStore` makes, made once. */
+  #keptStore(): Promise<KeptStore | undefined> {
+    const { keptStore, held, pod, address } = this.#options;
+    if (keptStore === undefined || held !== undefined)
+      return Promise.resolve(undefined);
+    const making = (this.#besideStore ??= keptStore(pod, address));
+    making.catch(() => {
+      if (this.#besideStore === making) this.#besideStore = undefined;
+    });
+    return making;
+  }
+
   /** A pod that stands where this one does, over a copy of its files, with its own time, keeping nothing beside the pod. */
   async fork(time: IdsAndTime): Promise<CorePod> {
     const options: {
@@ -1379,6 +1399,13 @@ export class CorePod {
     if (asking) await this.#askedWhatIsOwed();
     const options = this.#options;
     const at = options.time.now();
+    const kept = await this.#keptStore();
+    const held = options.held ?? kept?.held;
+    const written =
+      options.written ??
+      (kept === undefined
+        ? undefined
+        : (files: readonly WrittenFile[]) => kept.written(files));
     const writes = new StepWrites();
     let performed: Performed;
     try {
@@ -1400,7 +1427,7 @@ export class CorePod {
           releaseMatcherView: () => this.#releaseMatcherView(),
           keptDataset: () => Promise.resolve(undefined),
           selectStated: (query) => this.selectStated(query),
-          ...(options.held === undefined ? {} : { held: options.held }),
+          ...(held === undefined ? {} : { held }),
         }),
       ).finally(async () => {
         this.#performing = false;
@@ -1419,9 +1446,9 @@ export class CorePod {
         ),
       );
       for (const [path, file] of this.#writing) this.#chain.set(path, file);
-      if (options.written !== undefined && writes.committed.length > 0) {
+      if (written !== undefined && writes.committed.length > 0) {
         const stated = writes.stated;
-        await options.written(
+        await written(
           writes.committed.map((path) => {
             const triples = stated.get(path);
             return triples === undefined ? { path } : { path, triples };
