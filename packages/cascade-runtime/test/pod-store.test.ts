@@ -64,6 +64,33 @@ describe("a pod that keeps a store", () => {
   });
 });
 
+describe("a pod that keeps a store and matches what it imports", () => {
+  // Kestrel Harbor's aspirin is RxNorm 1191 in its FHIR and its C-CDA: the matcher joins them by the same code (M2),
+  // here answered by the store.
+  let pod: Pod;
+  before(async () => {
+    pod = await openPod(undefined, { store: keptStore });
+    for (const download of [
+      join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+      await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
+    ]) {
+      const imported = await pod.import(download);
+      assert.equal(imported.refused, undefined, imported.refused);
+    }
+  });
+  after(() => pod.close());
+
+  it("lists Kestrel Harbor's two aspirin allergies as one entry of two sources", () => {
+    const page = pod.store?.entries?.({ kind: "allergy", q: "aspirin" }) as {
+      entries: { name: string | null; sources: number }[];
+    };
+    assert.deepEqual(
+      page.entries.map(({ name, sources }) => ({ name, sources })),
+      [{ name: "Aspirin", sources: 2 }],
+    );
+  });
+});
+
 describe("a pod opened without a store", () => {
   it("keeps none", async () => {
     const pod = await openPod();

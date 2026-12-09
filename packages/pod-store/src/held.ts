@@ -2,8 +2,12 @@ import type {
   Database,
   HeldRevision,
   HeldState,
+  Layout,
   Statement,
+  StoreRuleList,
 } from "@cascade-runtime/runtime";
+import type { PodStore } from "./index.js";
+import { PodMatcher } from "./matcher.js";
 import { long, short } from "./terms.js";
 
 /** Several rows of a query as cells. */
@@ -39,8 +43,31 @@ export class StoreHeld implements HeldState {
   readonly #files: Statement;
   readonly #kinds: Statement;
   readonly #current: Statement;
+  readonly #syncOf: Statement;
+  readonly #made: Statement;
+  readonly #informed: Statement;
+  readonly #store: PodStore;
 
-  constructor(db: Database) {
+  constructor(store: PodStore) {
+    this.#store = store;
+    const { db } = store;
+    this.#syncOf = db.prepare(
+      `SELECT informed.earlier FROM is_a
+       LEFT JOIN activity_informed_by informed ON informed.activity = is_a.subject
+       WHERE is_a.subject = ? AND is_a.class = 'cascade:SyncFromAnotherWriter'`,
+    );
+    // The records an act made: those with a first revision, one that follows none, from it (M1).
+    this.#made = db.prepare(
+      `SELECT DISTINCT revision.record FROM revision_activity made
+       JOIN revision ON revision.iri = made.revision
+       WHERE made.activity IN (SELECT value FROM json_each(?)) AND revision.record IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM revision_follows follows WHERE follows.revision = revision.iri)`,
+    );
+    this.#informed = db.prepare(
+      `SELECT 1 FROM activity_informed_by informed
+       JOIN is_a ON is_a.subject = informed.activity AND is_a.class = 'cascade:MatcherRun'
+       WHERE informed.earlier = ? LIMIT 1`,
+    );
     const asked = "SELECT value AS iri FROM json_each(?)";
     this.#revisions = db.prepare(
       `SELECT revision.iri AS revision, revision.record, revision.version, revision.source_changed AS changed,
@@ -116,6 +143,34 @@ export class StoreHeld implements HeldState {
       revisions,
       files: relong(grouped(this.#files.all(names, names), "record", "path")),
       kinds: relong(grouped(this.#kinds.all(names), "record", "class"), true),
+    };
+  }
+
+  async match(
+    activity: string,
+    ruleList: () => Promise<StoreRuleList | undefined>,
+    layout: Layout,
+  ): ReturnType<NonNullable<HeldState["match"]>> {
+    const act = short(activity);
+    const informed = this.#informed.get(act) !== undefined;
+    const synced = this.#syncOf.all(act);
+    const acts =
+      synced.length === 0
+        ? [act]
+        : synced.flatMap((row) =>
+            row["earlier"] == null ? [] : [String(row["earlier"])],
+          );
+    const records = this.#made
+      .all(JSON.stringify(acts))
+      .map((row) => long(String(row["record"])));
+    const rules = records.length === 0 ? undefined : await ruleList();
+    if (rules === undefined) return { files: [], informed };
+    const written = await new PodMatcher(this.#store, layout, rules).run(
+      records,
+    );
+    return {
+      files: written.map(({ path, triples }) => ({ path, triples })),
+      informed,
     };
   }
 
