@@ -57,12 +57,11 @@ which an app writes itself: `pickExport()` returns the folder they chose,
 
 ```js
 import { openPod } from "cascade-runtime";
-import { keptStore } from "cascade-runtime/store";
-const pod = await openPod("pods/mine", { title: "My records", store: keptStore });
+const pod = await openPod("pods/mine", { title: "My records" });
 ```
 
-`store: keptStore` gives the pod `pod.store`, the calls that read it (see [Read](#read)), and keeps the store
-between sessions. Without it the pod has no `pod.store`.
+Every pod keeps a store beside it: `pod.store` gives the calls that read it (see [Read](#read)), and the store is kept
+between sessions.
 
 A missing or empty folder is a new pod, the only time `title` is read;
 `openPod()` is one in memory. A pod made with no `title` has `pod.titled` false and
@@ -629,7 +628,7 @@ on, which an app does not import.
 import { loadSample, sampleExport } from "cascade-runtime/samples";
 const firstExport = await sampleExport("alex-rivera", "x-e2");
 await loadSample("alex-rivera", "pods/alex-rivera", { through: "J1" });
-const her = await openPod("pods/alex-rivera", { store: keptStore });
+const her = await openPod("pods/alex-rivera");
 await showPerson((await her.store.entries({ kind: "allergy" })).entries);
 await showPerson(await her.look(firstExport));
 await her.close();

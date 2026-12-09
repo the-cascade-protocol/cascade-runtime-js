@@ -476,6 +476,7 @@ const resolved = once(async (): Promise<Resolved> => {
   if (config.tables.checkOnOpen)
     void checkedAndKept(read.tables.checkOnOpen()).catch(() => undefined);
   return {
+    keepStore: keptStore,
     vocabulary,
     layout: read.layout,
     lens: config.lens,
@@ -571,9 +572,12 @@ class BrowserPod implements Pod {
     this.#lookups = lookups;
   }
 
-  /** The store's calls, where the pod was opened keeping a store (#1124). */
+  /** The store's calls (#1124): the engine's pod's once it opens, the store opened before it until then. */
   get store(): Pod["store"] {
-    return this.#opened?.store ?? this.#early?.reads;
+    const store = this.#opened?.store ?? this.#early?.reads;
+    if (store === undefined)
+      throw new Error(`the pod at ${this.address} opened with no store`);
+    return store;
   }
 
   /** The lookups published with the pod it was copied from, if it was. */
@@ -838,7 +842,6 @@ export async function openPod(
     from?: string;
     secret?: string;
     key?: Uint8Array;
-    store?: boolean;
   } = {},
 ): Promise<Pod> {
   acceptOptions("openPod", options, {
@@ -846,16 +849,10 @@ export async function openPod(
     from: true,
     secret: true,
     key: true,
-    store: true,
   });
-  const { from, secret: words, key: appKey, store, ...rest } = options;
-  if (store !== undefined && typeof store !== "boolean")
-    throw new TypeError(
-      `openPod options.store is true or false, not ${String(store)}`,
-    );
-  // A store kept beside the pod (#1124): in memory while it is open, and in `cascade-store:<name>` between sessions.
-  let keeping: { keepStore?: KeepStore } =
-    store === true ? { keepStore: keptStore } : {};
+  const { from, secret: words, key: appKey, ...rest } = options;
+  // The store kept beside the pod (#1124): in memory while it is open, and in `cascade-store:<name>` between sessions.
+  let keeping: { keepStore: KeepStore } = { keepStore: keptStore };
   const secret = givenSecret({ secret: words, key: appKey });
   if (secret !== undefined && from !== undefined)
     throw new Refusal(
@@ -927,7 +924,7 @@ export async function openPod(
         {
           ...(await resolved()),
           ...keeping,
-          ...(store === true && { storeBeside: () => name }),
+          storeBeside: () => name,
           folder: (_path, iri) => ({
             files: iri === undefined ? database : database.at(iri),
             name,
@@ -967,8 +964,6 @@ export async function openPod(
         undefined,
         lookups,
       );
-    if (store !== true)
-      return new BrowserPod(open, databases, encrypted, pod, lookups);
     // A plain pod keeping a store opens its store now, before the engine loads where the store was kept at this
     // revision, so that it answers from the first call; the engine's open takes the same store. An encrypted one opens
     // with the engine.

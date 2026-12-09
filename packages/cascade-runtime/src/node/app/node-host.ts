@@ -8,7 +8,6 @@ import {
   openPod,
   tablesBeside,
 } from "../../index.js";
-import { keptStore } from "../store.js";
 import {
   deletePod,
   podNames,
@@ -40,7 +39,10 @@ export function nodeHost({
       title: async (name) =>
         (await podTitle(name, folder)) ?? titleInManifest(name, folder),
       open: (name, options) =>
-        openPod(join(folder, name), { ...options, store: store ?? keptStore }),
+        openPod(join(folder, name), {
+          ...options,
+          ...(store === undefined ? {} : { store }),
+        }),
       checkSecret: (name, secret) => checkSecret(join(folder, name), secret),
       async remove(names, { all = false } = {}) {
         for (const name of names) await deletePod(name, folder);

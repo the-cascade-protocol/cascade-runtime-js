@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, describe, it } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { keptStore } from "@cascade-runtime/pod-store/node";
 import { openPod, type Pod } from "cascade-runtime";
 import {
   atServer,
@@ -74,7 +73,7 @@ describe("the ten-year Synthea record imported into a pod that keeps a store", (
       ],
     };
     const observations = async (claiming: boolean): Promise<number> => {
-      const pod = await openPod(undefined, { store: keptStore });
+      const pod = await openPod();
       try {
         const imported = await pod.import(pullOf(data, few), {
           match: false,
@@ -114,7 +113,7 @@ describe("the lifetime Synthea record, whose Bundle names its entries urn:uuid:,
   /** A pod that keeps a store, with the Bundle imported into it and its profiles claimed. */
   const podOf = async (bundle: object): Promise<Pod> => {
     const patient = generated.entry[0]!.resource.id;
-    const pod = await openPod(undefined, { store: keptStore });
+    const pod = await openPod();
     const imported = await pod.import(
       pullOf(
         { fhirBase: BASE, patient } as Awaited<ReturnType<typeof loadDataset>>,
