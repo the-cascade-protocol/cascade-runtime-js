@@ -145,6 +145,27 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         record.arrived,
       ]),
     ),
+  activity: (store) =>
+    reads(store)
+      .activity({ limit: Number.MAX_SAFE_INTEGER })
+      .items.flatMap((one) =>
+        orNone(one.saidBy).flatMap((said) =>
+          orNone(one.writtenDownBy).map((wrote) => [
+            one.id,
+            one.kind,
+            one.started,
+            one.label ?? "",
+            one.adapter ?? "",
+            String(one.proposedByModel),
+            said?.id ?? "",
+            said?.name ?? "",
+            wrote?.id ?? "",
+            wrote?.name ?? "",
+            String(one.records),
+            one.cause ?? "",
+          ]),
+        ),
+      ),
   "not-carried": (store) =>
     imports(store).flatMap((one) =>
       one.notCarried.map((place) => [
@@ -162,6 +183,11 @@ function each(store: PodStore, sql: string, column: string): string[] {
     .prepare(sql)
     .all()
     .map((row) => String(row[column]));
+}
+
+/** The agents, or one empty cell where there are none, as the read's unbound column gives it. */
+function orNone<T>(agents: readonly T[]): readonly (T | undefined)[] {
+  return agents.length > 0 ? agents : [undefined];
 }
 
 function documentsOr(documents: readonly string[]): readonly string[] {

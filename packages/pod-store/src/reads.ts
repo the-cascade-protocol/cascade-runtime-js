@@ -1,5 +1,6 @@
 import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
+import { instantKey } from "./instant.js";
 import { long, short } from "./terms.js";
 
 /**
@@ -84,6 +85,41 @@ export interface ImportRow {
   readonly added: number;
   /** Records it gave a new revision of one they already had. */
   readonly changed: number;
+}
+
+/** Who did or said something, by name: "the patient" for the subject; null where the pod names it nowhere. */
+export interface Agent {
+  readonly id: string;
+  readonly name: string | null;
+}
+
+/** One act that changed the pod, as `GET /activity` lists it. */
+export interface ActivityRow {
+  readonly id: string;
+  readonly kind:
+    | "import"
+    | "entry"
+    | "connect"
+    | "sync"
+    | "matcher"
+    | "migration"
+    | "judgment"
+    | "note"
+    | "retraction";
+  /** When it started, or for a judgment or a note when it was generated, as the pod states it. */
+  readonly started: string;
+  /** Its own label in the pod. */
+  readonly label: string | null;
+  /** For an import, the adapter that converted it, by its plan's label. */
+  readonly adapter: string | null;
+  /** Whether a model proposed it (an association in cascade:ModelProposerRole). */
+  readonly proposedByModel: boolean;
+  readonly saidBy: readonly Agent[];
+  readonly writtenDownBy: readonly Agent[];
+  /** The records it revised; for a judgment or a note, the records it names; for a retraction, what it took back. */
+  readonly records: number;
+  /** For a matcher run, the act whose records it took; none at an open or a recheck. */
+  readonly cause: string | null;
 }
 
 export interface NotCarried {
@@ -192,6 +228,27 @@ function keyOf(cursor: string): [string, string] {
   )
     throw new Error(`not a cursor: ${cursor}`);
   return [key[0] as string, key[1] as string];
+}
+
+/** An activity cursor's key: the instant, whether the act has a cause, the act and its kind. */
+function activityKey(cursor: string): string[] {
+  const key: unknown = JSON.parse(decodeURIComponent(cursor));
+  if (
+    !Array.isArray(key) ||
+    key.length !== 4 ||
+    !key.every((each) => typeof each === "string")
+  )
+    throw new Error(`not a cursor: ${cursor}`);
+  return key as string[];
+}
+
+function compareKeys(a: readonly string[], b: readonly string[]): number {
+  for (let at = 0; at < a.length; at++) {
+    const x = a[at] ?? "";
+    const y = b[at] ?? "";
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
 }
 
 /** The matcher's justifications that are exact identity of a medication product (R5, R11): one kind together. */
@@ -506,6 +563,243 @@ export class Reads {
           ]),
         }
       : { items };
+  }
+
+  /**
+   * `GET /activity`: every act that changed the pod, oldest first, `limit` at a time (the vocabulary's
+   * queries/reads/activity.rq). An import, entry session, connect, sync, matcher run or rule list version migration is
+   * one from when it started, a row for each of those classes it has; a judgment, note or question from when it was
+   * generated, said by whom it is attributed to; a retraction, an act that took something back, from when it started,
+   * said by whom it is associated with. An import is said by whoever each document it used is attributed to, a matcher
+   * run by the Cascade matcher, any other act by its author; each is written down by its recorder, if it names one.
+   * At one instant an act with no cause comes before one with a cause, so a matcher run comes after the act it took.
+   */
+  activity({
+    limit = 50,
+    cursor,
+  }: { limit?: number; cursor?: string } = {}): Page<ActivityRow> {
+    const acts = this.db
+      .prepare(
+        `WITH kinds(class, kind) AS (VALUES ('cascade:DocumentImport', 'import'), ('cascade:HandEntrySession', 'entry'),
+           ('cascade:ConnectToServer', 'connect'), ('cascade:SyncFromAnotherWriter', 'sync'),
+           ('cascade:MatcherRun', 'matcher'), ('cascade:RuleListVersionMigration', 'migration'))
+         SELECT a.iri, kinds.kind, a.started_at AS started, a.started_at_instant AS instant, a.label
+         FROM activity a JOIN is_a i ON i.subject = a.iri JOIN kinds ON kinds.class = i.class
+         WHERE a.started_at IS NOT NULL
+         UNION ALL
+         SELECT j.iri, 'judgment', j.generated_at, j.generated_at_instant, NULL FROM judgment j
+         WHERE j.generated_at IS NOT NULL AND j.attributed_to IS NOT NULL
+         UNION ALL
+         SELECT n.subject, 'note', t.object, t.datatype, NULL FROM is_a n
+         JOIN other t ON t.subject = n.subject AND t.predicate = 'prov:generatedAtTime'
+         WHERE n.class = 'oa:Annotation'
+           AND EXISTS (SELECT 1 FROM other WHERE subject = n.subject AND predicate = 'prov:wasAttributedTo')
+         UNION ALL
+         SELECT a.iri, 'retraction', a.started_at, a.started_at_instant, a.label FROM activity a
+         WHERE a.started_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM activity_invalidated WHERE activity = a.iri)
+           AND EXISTS (SELECT 1 FROM activity_agent WHERE activity = a.iri)`,
+      )
+      .all()
+      .map((row) => {
+        const act = String(row["iri"]);
+        const kind = String(row["kind"]) as ActivityRow["kind"];
+        const started = String(row["started"]);
+        const cause =
+          kind === "matcher"
+            ? text(
+                this.db
+                  .prepare(
+                    "SELECT earlier FROM activity_informed_by WHERE activity = ? ORDER BY earlier LIMIT 1",
+                  )
+                  .get(act) ?? {},
+                "earlier",
+              )
+            : null;
+        // A note's time is in `other`, with its datatype in the column an act's instant is in.
+        const instant =
+          kind === "note"
+            ? (instantKey(started, long(String(row["instant"]))) ?? started)
+            : String(row["instant"] ?? started);
+        return {
+          act,
+          kind,
+          started,
+          label: text(row, "label"),
+          cause,
+          key: [instant, cause === null ? "0" : "1", act, kind],
+        };
+      })
+      .sort((a, b) => compareKeys(a.key, b.key));
+    const after = cursor === undefined ? undefined : activityKey(cursor);
+    const left =
+      after === undefined
+        ? acts
+        : acts.filter((one) => compareKeys(one.key, after) > 0);
+    const page = left.slice(0, limit);
+    const items = page.map((one) =>
+      this.#activityRow(
+        one.act,
+        one.kind,
+        one.started,
+        one.label,
+        one.cause === null ? null : long(one.cause),
+      ),
+    );
+    const last = page[page.length - 1];
+    return left.length > limit && last !== undefined
+      ? { items, next: cursorOf(last.key) }
+      : { items };
+  }
+
+  #activityRow(
+    act: string,
+    kind: ActivityRow["kind"],
+    started: string,
+    label: string | null,
+    cause: string | null,
+  ): ActivityRow {
+    const agents = (sql: string, ...values: string[]): Agent[] =>
+      this.db
+        .prepare(sql)
+        .all(...values)
+        .map((row) => String(row["agent"]))
+        .filter((each, at, all) => all.indexOf(each) === at)
+        .map((agent) => this.#agent(agent));
+    const roled = (activity: string, role: string): Agent[] =>
+      agents(
+        `SELECT s.agent FROM activity_association aa JOIN association s ON s.iri = aa.association
+         JOIN association_role r ON r.association = s.iri
+         WHERE aa.activity = ? AND r.role = ? AND s.agent IS NOT NULL ORDER BY s.agent`,
+        activity,
+        role,
+      );
+    const proposedIn = (activity: string): boolean =>
+      this.db
+        .prepare(
+          `SELECT 1 FROM activity_association aa JOIN association_role r ON r.association = aa.association
+           WHERE aa.activity = ? AND r.role = 'cascade:ModelProposerRole'`,
+        )
+        .get(activity) !== undefined;
+    const count = (sql: string): number =>
+      Number(this.db.prepare(sql).get(act)?.["n"] ?? 0);
+    if (kind === "judgment" || kind === "note") {
+      // What generated it: an entry session, or an act the file names only by what took part in it.
+      const generated = this.db
+        .prepare(
+          kind === "judgment"
+            ? "SELECT activity AS act FROM judgment_activity WHERE judgment = ? ORDER BY activity"
+            : "SELECT object AS act FROM other WHERE subject = ? AND predicate = 'prov:wasGeneratedBy' ORDER BY object",
+        )
+        .all(act)
+        .map((row) => String(row["act"]));
+      return {
+        id: long(act),
+        kind,
+        started,
+        label: text(
+          this.db
+            .prepare(
+              "SELECT object FROM other WHERE subject = ? AND predicate = 'rdfs:label' ORDER BY object LIMIT 1",
+            )
+            .get(act) ?? {},
+          "object",
+        ),
+        adapter: null,
+        proposedByModel: generated.some(proposedIn),
+        saidBy:
+          kind === "judgment"
+            ? agents(
+                "SELECT attributed_to AS agent FROM judgment WHERE iri = ?",
+                act,
+              )
+            : agents(
+                "SELECT object AS agent FROM other WHERE subject = ? AND predicate = 'prov:wasAttributedTo' ORDER BY object",
+                act,
+              ),
+        writtenDownBy: generated.flatMap((one) =>
+          roled(one, "cascade:EntererRole"),
+        ),
+        records: count(
+          kind === "judgment"
+            ? "SELECT count(DISTINCT member) AS n FROM judgment_member WHERE judgment = ?"
+            : "SELECT count(DISTINCT object) AS n FROM other WHERE subject = ? AND predicate = 'oa:hasTarget'",
+        ),
+        cause: null,
+      };
+    }
+    return {
+      id: long(act),
+      kind,
+      started,
+      label,
+      adapter:
+        kind === "import"
+          ? text(
+              this.db
+                .prepare(
+                  `SELECT o.object FROM activity_association aa JOIN association s ON s.iri = aa.association
+                   JOIN other o ON o.subject = s.plan AND o.predicate = 'rdfs:label'
+                   WHERE aa.activity = ? ORDER BY o.object LIMIT 1`,
+                )
+                .get(act) ?? {},
+              "object",
+            )
+          : null,
+      proposedByModel: proposedIn(act),
+      saidBy:
+        kind === "import"
+          ? // A document no revision came from is not in `document`: what it is attributed to is in `other`.
+            agents(
+              `SELECT d.agent FROM activity_used u JOIN document_attributed_to d ON d.document = u.used
+               WHERE u.activity = ?
+               UNION SELECT o.object FROM activity_used u
+               JOIN other o ON o.subject = u.used AND o.predicate = 'prov:wasAttributedTo'
+               WHERE u.activity = ? ORDER BY 1`,
+              act,
+              act,
+            )
+          : kind === "matcher"
+            ? [this.#agent("cascade:CascadeMatcher")]
+            : kind === "retraction"
+              ? agents(
+                  "SELECT agent FROM activity_agent WHERE activity = ? ORDER BY agent",
+                  act,
+                )
+              : roled(act, "cascade:AuthorRole"),
+      writtenDownBy:
+        kind === "matcher" ? [] : roled(act, "cascade:EntererRole"),
+      records: count(
+        kind === "retraction"
+          ? "SELECT count(DISTINCT thing) AS n FROM activity_invalidated WHERE activity = ?"
+          : `SELECT count(DISTINCT r.record) AS n FROM revision_activity ra JOIN revision r ON r.iri = ra.revision
+             WHERE ra.activity = ?`,
+      ),
+      cause,
+    };
+  }
+
+  /**
+   * An agent by its name: the patient, for the subject; else its label; else, for a record such as a hospital's
+   * organization, the name its current version gives.
+   */
+  #agent(agent: string): Agent {
+    const row =
+      this.db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM is_a WHERE subject = ? AND class = 'cascade:Subject') AS subject,
+             (SELECT label FROM agent WHERE iri = ?) AS label,
+             (SELECT o.object FROM current c JOIN other o ON o.subject = c.version AND o.predicate = 'foaf:name'
+              WHERE c.record = ? ORDER BY o.object LIMIT 1) AS named`,
+        )
+        .get(agent, agent, agent) ?? {};
+    return {
+      id: long(agent),
+      name:
+        Number(row["subject"]) === 1
+          ? "the patient"
+          : (text(row, "label") ?? text(row, "named")),
+    };
   }
 
   /** `GET /imports/{id}`: one import with every record it wrote, what it did not carry, and its findings. */

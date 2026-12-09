@@ -16,6 +16,7 @@ const STORE: StoreReads = {
   review: () => [],
   imports: (options) => (asked.push(options), { items: [] }),
   import: () => undefined,
+  activity: (options) => (asked.push(options), { items: [] }),
   subject: () => ({ id: "urn:x:ada", name: null, profiles: [] }),
 };
 const reads = (store?: StoreReads): PodReads =>
@@ -63,6 +64,12 @@ test("list_imports passes only what is asked", async () => {
   asked.length = 0;
   await run("list_imports", { limit: 2 });
   assert.deepEqual(asked, [{ limit: 2 }]);
+});
+
+test("list_activity passes only what is asked", async () => {
+  asked.length = 0;
+  await run("list_activity", { limit: 3 });
+  assert.deepEqual(asked, [{ limit: 3 }]);
 });
 
 test("a host that keeps no store refuses, and so does a store that lists no entries yet", async () => {

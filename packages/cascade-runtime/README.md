@@ -6,7 +6,7 @@ What an app imports to keep a Cascade pod: it opens a pod in a folder, looks
 into an Apple Health export or a C-CDA file a patient portal handed out,
 imports it, enters and judges records, runs the
 matcher and reads the pod through the store's calls (`pod.store`: `entries`,
-`entry`, `record`, `counts`, `review`, `imports`, `import`, `subject`).
+`entry`, `record`, `counts`, `review`, `imports`, `activity`, `import`, `subject`).
 `openPod` is the whole interface;
 `cascade-runtime/samples` is the made-up people the package carries: `samplePeople`,
 `sampleExport`, one of a person's exports by the name of its download in the kit, such as `harbourline-2022`, and `loadSample`, which makes
@@ -23,7 +23,7 @@ names, keyed by the term's local name in the vocabulary's one namespace, and `co
 each code system's IRI stem, keyed by the system's local name. `cascade-runtime/tools`
 is the tools a model reads pods by (`TOOLS`), each with its input schema, in Node and in a
 page: the store's calls (`list_entries`, `get_entry`, `get_record`, `counts`, `review`,
-`list_imports`, `get_import`, `subject`); `cascade-runtime/tools/node` is the reads and the write they run over a folder of pods
+`list_imports`, `list_activity`, `get_import`, `subject`); `cascade-runtime/tools/node` is the reads and the write they run over a folder of pods
 (`podReads(podsIn(folder))`); everything they give names its entry or record. `cascade-runtime/tools/propose` is the tools a model proposes a write with (`PROPOSAL_TOOLS`: `propose_entry`,
 `propose_judgment`, `propose_retraction`), at `ask`: each writes only when the `door` it is called through asks the person and
 the person says yes, and `toolsFor({ canAsk })` offers them to a door that can ask and to none that cannot. None opens an

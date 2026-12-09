@@ -36,6 +36,8 @@ export interface StoreReads {
     cursor?: string;
   }): unknown;
   import(id: string): unknown;
+  /** Every act that changed the pod, oldest first, a page at a time. */
+  activity(options?: { limit?: number; cursor?: string }): unknown;
   subject(): unknown;
   entries?(options: Readonly<Record<string, unknown>>): unknown;
   entry?(id: string): unknown;
@@ -190,6 +192,17 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
     (store, { since, limit, cursor }) =>
       store.imports({
         ...(since === undefined ? {} : { since: since as string }),
+        ...(limit === undefined ? {} : { limit: limit as number }),
+        ...(cursor === undefined ? {} : { cursor: cursor as string }),
+      }),
+  ),
+  tool(
+    "list_activity",
+    "Every act that changed the pod, oldest first, a page at a time: each import, entry session, connect, sync, matcher run and migration, and each judgment, note, question and retraction; with when, who said it, who wrote it down, whether a model proposed it, how many records it touched and a matcher run's cause.",
+    { limit: LIMIT, cursor: CURSOR },
+    [],
+    (store, { limit, cursor }) =>
+      store.activity({
         ...(limit === undefined ? {} : { limit: limit as number }),
         ...(cursor === undefined ? {} : { cursor: cursor as string }),
       }),
