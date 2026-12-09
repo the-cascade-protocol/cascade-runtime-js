@@ -1,5 +1,10 @@
 import type { Triple } from "@cascade-runtime/runtime";
-import { CurrentRevisions, type PodStore, Reads } from "../src/index.js";
+import {
+  CurrentRevisions,
+  Medications,
+  type PodStore,
+  Reads,
+} from "../src/index.js";
 import { Entries, newPodStore } from "../src/node.js";
 import { fixtureFiles, parsed, vocabulary } from "./fixtures.js";
 
@@ -18,6 +23,7 @@ export async function fixtureStore(
 export function workOutAll(store: PodStore): void {
   new CurrentRevisions(store.db).workOutAll();
   new Entries(store.db).workOutAll();
+  new Medications(store.db).workOutAll();
 }
 
 /** Loads a file of Turtle into the store, the prefixes the fixtures use declared. */

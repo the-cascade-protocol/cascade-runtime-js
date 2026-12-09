@@ -44,7 +44,22 @@ interface Criterion {
   readonly alike?: (
     pair: Pair,
     said: (version: string) => Map<string, Said[]>,
+    derived: Derived,
   ) => boolean;
+}
+
+/** What the store has worked out that a comparison reads. */
+interface Derived {
+  /** A medication record's exposure as days, its end "9999-12-31" when ongoing and its start when neither. */
+  readonly exposure: (
+    record: string,
+  ) => { from: string; to: string } | undefined;
+}
+
+/** Two medications whose exposure periods share a day (M15). */
+function exposuresOverlap({ record, other }: Pair, derived: Derived): boolean {
+  const [a, b] = [derived.exposure(record), derived.exposure(other)];
+  return a !== undefined && b !== undefined && a.from <= b.to && b.from <= a.to;
 }
 
 const one = (said: Map<string, Said[]>, property: string): Said | undefined =>
@@ -224,6 +239,10 @@ function resultTime(
 
 /** The comparisons answered here, by the query a rule's row names. A rule whose query is not here is not run. */
 export const CRITERIA: Readonly<Record<string, Criterion>> = {
+  "matcher/same-ndc-code-and-overlapping-exposure-periods.rq": {
+    properties: ["cascade:ndcCode"],
+    alike: (pair, _said, derived) => exposuresOverlap(pair, derived),
+  },
   "matcher/same-code-key-joined-first.rq": {
     properties: [
       "cascade:allergenCode",
@@ -303,7 +322,7 @@ export const CRITERIA: Readonly<Record<string, Criterion>> = {
  * worked out again after each, so a later record sees what an earlier one joined. The matcher reads no person's Same
  * or Different (M6), save through the entries.
  *
- * Not yet here: rules that read a reference table (R with a table kind), the findings of lab results, medications, variants, notes and
+ * Not yet here: rules that read a reference table (R with a table kind), the findings of lab results, variants, notes and
  * servers; the recheck (M7); the rule list version's description (M8); a judgment's star leaving out what a
  * Different splits (M5).
  */
@@ -313,6 +332,7 @@ export class PodMatcher {
   readonly #said;
   readonly #entryOf;
   readonly #held;
+  readonly #exposure;
 
   constructor(
     readonly store: PodStore,
@@ -341,6 +361,9 @@ export class PodMatcher {
       "SELECT entry FROM entry_member WHERE record = ?",
     );
     this.#held = db.prepare("SELECT 1 FROM file WHERE path = ?");
+    this.#exposure = db.prepare(
+      "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
+    );
   }
 
   /** Runs every rule on the records named and returns the files it wrote, which the caller puts in the pod. */
@@ -416,9 +439,29 @@ export class PodMatcher {
       }
       return kept;
     };
+    const derived: Derived = {
+      exposure: (record) => {
+        const row = this.#exposure.get(record);
+        if (row === undefined) return undefined;
+        const from = String(row["exposure_start"]);
+        const end = row["exposure_end"];
+        return {
+          from,
+          to:
+            end != null
+              ? String(end)
+              : row["ongoing"] === 1
+                ? "9999-12-31"
+                : from,
+        };
+      },
+    };
     const classes = [...rule.appliesTo].map(short);
     for (const pair of this.#candidates(criterion, classes))
-      if (criterion.alike === undefined || criterion.alike(pair, said)) {
+      if (
+        criterion.alike === undefined ||
+        criterion.alike(pair, said, derived)
+      ) {
         const others = found.get(pair.record) ?? [];
         if (!others.includes(pair.other)) others.push(pair.other);
         found.set(pair.record, others);
