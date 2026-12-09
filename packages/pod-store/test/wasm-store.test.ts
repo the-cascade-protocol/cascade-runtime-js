@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { keptOn } from "../src/kept.js";
+import { derivedSql, keptStore, layoutSql } from "../src/node.js";
+import { openWasmDatabase, sqlite } from "../src/wasm-database.js";
+import { type StoreImages, wasmShelf } from "../src/wasm-shelf.js";
+import { priyasPod } from "./priyas-pod.js";
+
+// The store a browser keeps, over SQLite's WebAssembly build, run here on that build's Node module: it answers what the
+// store on the native binding answers, and kept as its database file it opens again as it was kept.
+
+const ADDRESS = "https://pod.example/";
+const SQL = { layout: layoutSql(), derived: derivedSql() };
+
+/** Images kept in a map, as a browser keeps them in IndexedDB. */
+function inMemory(): StoreImages & { readonly held: Map<string, Uint8Array> } {
+  const held = new Map<string, Uint8Array>();
+  return {
+    held,
+    read: async (place) => held.get(place),
+    write: async (place, image) => void held.set(place, image),
+    remove: async (place) => void held.delete(place),
+  };
+}
+
+test("on SQLite's WebAssembly build the store answers the calls as it does on the native binding", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  await imported("kestrel-harbor-health-summary.xml", "2025-04-03T09:20:04Z");
+  const native = await keptStore(files, ADDRESS);
+  const wasm = await keptOn(
+    wasmShelf(await sqlite(), SQL, inMemory()),
+    SQL,
+    files,
+    ADDRESS,
+  );
+  for (const kind of ["allergy", "medication", "condition", "lab-result"])
+    assert.deepEqual(
+      wasm.reads.entries({ kind, limit: 500 }),
+      native.reads.entries({ kind, limit: 500 }),
+      kind,
+    );
+  const [first] = native.reads.entries({ kind: "allergy" }).entries;
+  assert.ok(first !== undefined);
+  assert.deepEqual(wasm.reads.entry(first.id), native.reads.entry(first.id));
+  assert.deepEqual(wasm.reads.counts(), native.reads.counts());
+  assert.deepEqual(wasm.reads.review(), native.reads.review());
+  assert.deepEqual(wasm.reads.subject(), native.reads.subject());
+  await native.close?.();
+  await wasm.close?.();
+});
+
+test("a store kept as its database file opens again as it was kept, and is made again at another revision", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const images = inMemory();
+  const shelf = wasmShelf(await sqlite(), SQL, images);
+  let revision = "one";
+  const beside = { path: "priya", revision: () => Promise.resolve(revision) };
+
+  const first = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  assert.equal(first.made, true);
+  const listed = first.reads.entries({ kind: "allergy" });
+  assert.ok(listed.entries.length > 0);
+  await first.close?.();
+  assert.ok(images.held.has("priya"));
+
+  const again = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  assert.equal(again.made, false);
+  assert.deepEqual(again.reads.entries({ kind: "allergy" }), listed);
+  await again.close?.();
+
+  revision = "two";
+  const changed = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  assert.equal(changed.made, true);
+  assert.deepEqual(changed.reads.entries({ kind: "allergy" }), listed);
+  await changed.close?.();
+});
+
+test("work nested in a transaction is kept with it, or undone with it when it throws", async () => {
+  const db = openWasmDatabase(await sqlite());
+  db.exec("CREATE TABLE t (n INTEGER)");
+  const insert = db.prepare("INSERT INTO t (n) VALUES (?)");
+  db.transaction(() => {
+    insert.run(1);
+    db.transaction(() => insert.run(2));
+    assert.throws(() =>
+      db.transaction(() => {
+        insert.run(3);
+        throw new Error("undone");
+      }),
+    );
+  });
+  assert.deepEqual(db.prepare("SELECT n FROM t ORDER BY n").all(), [
+    { n: 1 },
+    { n: 2 },
+  ]);
+  assert.equal(insert.run(4).changes, 1);
+  assert.deepEqual(db.prepare("SELECT n FROM t ORDER BY n").columns(), ["n"]);
+  db.close();
+});

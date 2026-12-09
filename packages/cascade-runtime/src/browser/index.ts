@@ -59,7 +59,8 @@ import {
   type TextRow,
 } from "../pod.js";
 import { IN_THIS_THREAD, type RowsWork } from "../rows.js";
-import { ANSWERS_DATABASE, DATABASE } from "./databases.js";
+import { ANSWERS_DATABASE, DATABASE, STORE_DATABASE } from "./databases.js";
+import { keptStore } from "@cascade-runtime/pod-store/browser";
 import type { RowsAnswer, RowsCall } from "./tables-worker.js";
 import { type Checked, Tables } from "../tables.js";
 
@@ -574,6 +575,11 @@ class BrowserPod implements Pod {
     this.#lookups = lookups;
   }
 
+  /** The store's calls, where the pod was opened keeping a store (#1124). */
+  get store(): Pod["store"] {
+    return this.#opened?.store;
+  }
+
   /** The lookups published with the pod it was copied from, if it was. */
   lookups(): Promise<Lookups | undefined> {
     return this.#lookups();
@@ -864,6 +870,7 @@ export async function openPod(
     from?: string;
     secret?: string;
     key?: Uint8Array;
+    store?: boolean;
   } = {},
 ): Promise<Pod> {
   acceptOptions("openPod", options, {
@@ -871,8 +878,15 @@ export async function openPod(
     from: true,
     secret: true,
     key: true,
+    store: true,
   });
-  const { from, secret: words, key: appKey, ...rest } = options;
+  const { from, secret: words, key: appKey, store, ...rest } = options;
+  if (store !== undefined && typeof store !== "boolean")
+    throw new TypeError(
+      `openPod options.store is true or false, not ${String(store)}`,
+    );
+  // A store kept beside the pod (#1124): in memory while it is open, and in `cascade-store:<name>` between sessions.
+  const keeping = store === true ? { keepStore: keptStore } : {};
   const secret = givenSecret({ secret: words, key: appKey });
   if (secret !== undefined && from !== undefined)
     throw new Refusal(
@@ -884,7 +898,7 @@ export async function openPod(
         "a pod in memory is never encrypted: name it to open it with a secret",
       );
     return new BrowserPod(
-      await openPodWith(await resolved(), undefined, rest),
+      await openPodWith({ ...(await resolved()), ...keeping }, undefined, rest),
       [],
       false,
     );
@@ -943,6 +957,8 @@ export async function openPod(
       openPodWith(
         {
           ...(await resolved()),
+          ...keeping,
+          ...(store === true && { storeBeside: () => name }),
           folder: (_path, iri) => ({
             files: iri === undefined ? database : database.at(iri),
             name,
@@ -974,7 +990,8 @@ export async function openPod(
               read.runtime,
             ),
           );
-    return pod === undefined
+    // A pod keeping a store opens with the engine now, so that its store answers from the first call.
+    return pod === undefined || store === true
       ? new BrowserPod(await open(), databases, encrypted, undefined, lookups)
       : new BrowserPod(open, databases, encrypted, pod, lookups);
   } catch (error) {
@@ -1038,10 +1055,10 @@ export async function checkSecret(
   }
 }
 
-/** Deletes the pod in the browser's database `cascade-pod:<name>` and its answers, once every connection to them is closed. */
+/** Deletes the pod in the browser's database `cascade-pod:<name>`, its answers and its store, once every connection to them is closed. */
 export async function deletePod(name: string): Promise<void> {
   await Promise.all(
-    [DATABASE, ANSWERS_DATABASE].map((prefix) =>
+    [DATABASE, ANSWERS_DATABASE, STORE_DATABASE].map((prefix) =>
       IndexedDbFiles.delete(prefix + name),
     ),
   );

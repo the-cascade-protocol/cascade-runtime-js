@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import type { Database } from "@cascade-runtime/runtime";
 import { long } from "./terms.js";
 
@@ -255,5 +256,5 @@ export class Entries {
 
 /** An entry's name: from the least of its members, so that the same records always make the same entry. */
 export function named(least: string): string {
-  return `urn:cascade:entry:${createHash("sha256").update(long(least)).digest("hex")}`;
+  return `urn:cascade:entry:${bytesToHex(sha256(utf8ToBytes(long(least))))}`;
 }
