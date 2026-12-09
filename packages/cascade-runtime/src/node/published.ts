@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MemoryFiles, questions } from "@cascade-runtime/runtime";
+import { MemoryFiles } from "@cascade-runtime/runtime";
 import { FolderFiles, PACKED, packed } from "@cascade-runtime/runtime/node";
 import { ANSWERS, DESCRIBED, type Described, describedBy } from "../answers.js";
 import { LOOKUPS, recording } from "../lookups.js";
@@ -10,7 +10,6 @@ import { acceptOptions } from "../options.js";
 import { shipped, type Tables } from "../tables.js";
 import { type SampleOptions, type Samples, samplesOf } from "./samples.js";
 
-const REPORTS = "pod/What each report says of a variant";
 const PACKAGE = fileURLToPath(new URL("../../../", import.meta.url));
 
 export { openPodWith, type Pod } from "../pod.js";
@@ -68,7 +67,7 @@ export async function samplesToPublish(
 
 /**
  * The answers a browser keeps for a published pod, `options.name`, whose files are `podFiles`, so that a copy of it reads
- * without the engine: `answers.json`, every question under the parts' lens, and `pod.json`, computed with the parts under
+ * without the engine: `answers.json`, the variant agreement under the parts' lens, and `pod.json`, computed with the parts under
  * `options.runtime`, the version of the browser build that copies it; `pod.json` also says which `tables` it was computed
  * with. Given `options.lookups`, what it asks of the tables about the pod, as the page that shows it asks, is kept as
  * `lookups.json`.
@@ -106,10 +105,7 @@ export async function answersToPublish(
   );
   const answers = new Map<string, Uint8Array>();
   try {
-    for (const question of (await questions(parts.vocabulary)).keys()) {
-      const rows = await opened.ask(question);
-      if (question === REPORTS && rows.length > 0) await opened.agreement();
-    }
+    await opened.agreement();
     if (lookups !== undefined) {
       const recorder = recording(parts.tables);
       await lookups(opened, recorder.tables);

@@ -43,7 +43,7 @@ describe("Retitling a pod in a browser · openPod(), pod.retitle(), podTitle()",
           openPod(name: string): Promise<{
             titled: boolean;
             retitle(title: string): Promise<void>;
-            ask(question: { query: string }): Promise<unknown[]>;
+            agreement(): Promise<unknown[]>;
             close(): Promise<void>;
           }>;
           podTitle(name: string): Promise<string | undefined>;
@@ -59,7 +59,7 @@ describe("Retitling a pod in a browser · openPod(), pod.retitle(), podTitle()",
         const second = await openPod(name);
         const kept = second.titled;
         const keptTitle = await podTitle(name);
-        await second.ask({ query: "SELECT * WHERE { ?s ?p ?o } LIMIT 1" });
+        await second.agreement();
         const computed = second.titled;
         await second.close();
         await deletePod(name);

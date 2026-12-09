@@ -14,6 +14,7 @@ import {
   stepper,
   type TraceNote,
 } from "../perf-job.js";
+import { readStore, type StoreRead } from "../perf-store.js";
 import { type Scenario } from "../perf-plan.js";
 import { clockRow, countRow, outputRow, type Row } from "../perf-rows.js";
 import { phaseRows } from "./fresh-first-screen.js";
@@ -34,7 +35,10 @@ export const SCENARIO_OF: Readonly<Record<Again, Scenario>> = {
 };
 
 /** The question asked straight after the import, a first page of it: the lab results, which are most of a record. */
-export const FIRST_ANSWER = "pod/My lab results";
+export const FIRST_ANSWER: StoreRead = [
+  "entries:lab-result",
+  (store) => store.entries?.({ kind: "lab-result", limit: PAGE_SIZE }),
+];
 
 /** A document edited from the one the first import took in, and what was edited. */
 export interface Edited {
@@ -286,9 +290,7 @@ export async function measureAgain(job: Job): Promise<Measured> {
     wrote = done.wrote;
     parts = partsOf(marks, performance.now());
     converts = marks.filter(({ part: named }) => named === "converting").length;
-    await step("first-answer", () =>
-      opened.askPage(FIRST_ANSWER, { size: PAGE_SIZE }),
-    );
+    await step("first-answer", () => readStore(opened, FIRST_ANSWER));
   });
   const rssBytes = process.memoryUsage.rss();
   await step("close", () => (pod as NonNullable<typeof pod>).close());

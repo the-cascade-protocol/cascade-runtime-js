@@ -60,7 +60,6 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
       ["pod.import", (options) => pod.import("x", options)],
       ["pod.connect", (options) => pod.connect(new Map(), options)],
       ["pod.enter", (options) => pod.enter("", options)],
-      ["pod.ask", (options) => pod.ask("pod/My active allergies", options)],
       ["connect", (options) => connect({} as never, {} as never, options)],
       ["serverReport", (options) => serverReport({} as never, options)],
       ["pull", (options) => pull({} as never, {} as never, options)],
@@ -128,10 +127,8 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
 
     it("says only that it does not take the key, for a name another call renamed", async () => {
       assert.equal(
-        await refusedWith(() =>
-          pod.ask("pod/My active allergies", { claim: true } as never),
-        ),
-        "pod.ask does not take claim: it takes lens.",
+        await refusedWith(() => pod.judge("", { claim: true } as never)),
+        "pod.judge does not take claim: it takes recorder.",
       );
     });
   });
@@ -216,13 +213,6 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
           await refusedWith(() => pod.enter("", given as never)),
           /^pod\.enter takes an options object/,
         );
-    });
-  });
-
-  describe("given the keys a call takes, or none", () => {
-    it("takes `pod.ask()` with `lens`, with none and with an empty object", async () => {
-      for (const options of [{ lens: "export" }, undefined, {}])
-        await pod.ask("pod/My active allergies", options as never);
     });
   });
 });
