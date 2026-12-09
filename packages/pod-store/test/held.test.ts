@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { StoreHeld } from "../src/held.js";
 import { newPodStore } from "../src/node.js";
-import { loadTurtle, workOutAll } from "./derived.js";
+import { loadTurtle, PREFIXES, workOutAll } from "./derived.js";
+import { parsed } from "./fixtures.js";
 
 // A pod of one allergy with two revisions, the later from a document and the earlier from another, one condition entered
 // by hand, and a table series of which the pod's own files describe two versions, the second revising the first.
@@ -53,6 +54,65 @@ describe("what the store kept beside a pod gives a step", () => {
     assert.deepEqual(
       held.namedVersions(),
       new Map([["urn:x:series", ["urn:x:table2"]]]),
+    );
+  });
+});
+
+// M1: the matcher takes an arrival once a matcher run is informed by it. An import, a session of hand entry, a connect to
+// a server and a sync are arrivals; a sync brought what the acts it names generated. One whose records are neither the
+// subject's nor a server's brought nothing the matcher takes.
+const ARRIVALS = `
+:labs a cascade:LabResultRecord ; cascade:subject :me .
+:server a cascade:Server .
+:other a cascade:ConditionRecord .
+:labsR a cascade:Revision ; cascade:revisionOf :labs ; prov:wasGeneratedBy :late .
+:taken a cascade:Revision ; cascade:revisionOf :labs ; prov:wasGeneratedBy :done .
+:serverR a cascade:Revision ; cascade:revisionOf :server ; prov:wasGeneratedBy :elsewhere .
+:otherR a cascade:Revision ; cascade:revisionOf :other ; prov:wasGeneratedBy :typed .
+:late a cascade:DocumentImport ; prov:startedAtTime "2026-03-01T00:00:00Z"^^xsd:dateTime .
+:done a cascade:DocumentImport ; prov:startedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .
+:sync a cascade:SyncFromAnotherWriter ; prov:wasInformedBy :elsewhere ;
+  prov:startedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .
+:elsewhere a prov:Activity .
+:typed a cascade:HandEntrySession ; prov:startedAtTime "2026-01-15T00:00:00Z"^^xsd:dateTime .
+:run a cascade:MatcherRun ; prov:wasInformedBy :done .
+`;
+
+describe("the arrivals the matcher has not taken", () => {
+  it("lists, oldest first, each arrival no matcher run is informed by that brought the subject's or a server's records", async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "acts.ttl", ARRIVALS);
+    workOutAll(store);
+    assert.deepEqual(new StoreHeld(store).notTaken(), [
+      "urn:x:sync",
+      "urn:x:late",
+    ]);
+  });
+});
+
+describe("a record's current version with files the store does not hold yet", () => {
+  it("is the ladder's pick over them too, and leaves what the store holds as it was (C2)", async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "records.ttl", POD);
+    workOutAll(store);
+    const held = new StoreHeld(store);
+    const later = {
+      path: "later.ttl",
+      triples: await parsed(
+        `${PREFIXES}
+        :allergyV3 prov:specializationOf :allergy .
+        :allergyR3 a cascade:Revision ; cascade:revisionOf :allergy ; cascade:version :allergyV3 ;
+          prov:wasRevisionOf :allergyR2 ; cascade:observedAsOf "2026-03-01T00:00:00Z"^^xsd:dateTime .`,
+        "later.ttl",
+      ),
+    };
+    assert.deepEqual(
+      held.currentWith(["urn:x:allergy"], [later]),
+      new Map([["urn:x:allergy", "urn:x:allergyV3"]]),
+    );
+    assert.deepEqual(
+      held.currentOf(["urn:x:allergy"]),
+      new Map([["urn:x:allergy", "urn:x:allergyV2"]]),
     );
   });
 });

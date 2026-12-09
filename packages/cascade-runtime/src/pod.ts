@@ -41,6 +41,10 @@ import {
   Union,
   type VocabularyQuery,
 } from "@cascade-runtime/runtime";
+import type {
+  ReviewItem as StoreReviewItem,
+  Subject as StoreSubject,
+} from "@cascade-runtime/pod-store";
 import type { StoreReads } from "./store-tools.js";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import {
@@ -1008,7 +1012,7 @@ class OpenPod implements Pod {
     }
     if (entries === undefined)
       throw new Error(`no importer of ${this.#importerNames()} reads ${shown}`);
-    const { rows } = await this.#core.selectWithoutTheOwed(`${PREFIXES}
+    const { rows } = await this.#core.selectStated(`${PREFIXES}
       SELECT DISTINCT ?server ?author WHERE {
         ?record cascade:subject <${this.subject}> .
         ?revision cascade:revisionOf ?record ; prov:wasDerivedFrom ?document .
@@ -1098,7 +1102,7 @@ class OpenPod implements Pod {
     // written.
     const answered =
       confirmedBy !== undefined || confirmed.size > 0
-        ? await timed("pod.profilesTied", () => this.#profilesAnswered(true))
+        ? await timed("pod.profilesTied", async () => this.#profilesAnswered())
         : new Map<string, "About" | "NotAbout">();
     // The import and the judgments that claim its profiles come before the matcher's run, which reads them.
     const done = await (async () => {
@@ -1193,22 +1197,17 @@ class OpenPod implements Pod {
     >
   > {
     return timed("pod.unclaimedProfiles", async () => {
-      const [named, answered, heldBack] = await Promise.all([
-        this.#core.select(`${PREFIXES}
+      const named = await this.#core.selectStated(`${PREFIXES}
         SELECT DISTINCT ?profile WHERE {
           ?revision prov:wasGeneratedBy <${activity}> ; cascade:version ?version .
           ?version cascade:patient ?profile .
           FILTER (isIRI(?profile) && ?profile != <${this.subject}>)
-        }`),
-        this.#profilesAnswered(),
-        this.#core.select(`${PREFIXES}
-        SELECT DISTINCT ?profile WHERE {
-          ?left cascade:leftOutReason cascade:PatientProfileJudgedBothAboutAndNotAbout ;
-                cascade:leftOutBecauseOf ?profile .
-        }`),
-      ]);
+        }`);
+      const answered = this.#profilesAnswered();
       const held = new Set(
-        heldBack.rows.flatMap((row) => row.get("profile")?.value ?? []),
+        this.#review()
+          .filter(({ kind }) => kind === "profile-held-back")
+          .map(({ about }) => about),
       );
       const profiles = named.rows
         .flatMap((row) => row.get("profile")?.value ?? [])
@@ -1225,30 +1224,21 @@ class OpenPod implements Pod {
   }
 
   /**
-   * The profiles a counting About ties to the subject or a counting NotAbout names, by which; one a person both ties and
-   * denies is a NotAbout's here. `kept`, read from the pod's kept build, built whole when none is.
+   * The profiles a judgment that stands ties to the subject or unties, by which, as the store's subject call gives them:
+   * one it counts as the subject's is an About's, any other a NotAbout's (M2, M2a).
    */
-  async #profilesAnswered(
-    kept = false,
-  ): Promise<Map<string, "About" | "NotAbout">> {
-    const query = `${PREFIXES}
-        SELECT DISTINCT ?profile ?verdict WHERE {
-          ?judgment cascade:countsUnderLens true ; prov:hadMember ?profile .
-          { ?judgment cascade:verdict cascade:About ; cascade:subject <${this.subject}> . BIND ("About" AS ?verdict) }
-          UNION
-          { ?judgment cascade:verdict cascade:NotAbout . BIND ("NotAbout" AS ?verdict) }
-        }`;
-    const answered = await (kept
-      ? this.#core.selectWithoutTheOwed(query)
-      : this.#core.select(query));
+  #profilesAnswered(): Map<string, "About" | "NotAbout"> {
+    const subject = this.#storeCall("subject")() as StoreSubject | undefined;
     const by = new Map<string, "About" | "NotAbout">();
-    for (const row of answered.rows) {
-      const profile = row.get("profile")?.value;
-      if (profile === undefined) continue;
-      if (row.get("verdict")?.value === "NotAbout") by.set(profile, "NotAbout");
-      else if (!by.has(profile)) by.set(profile, "About");
-    }
+    for (const { id, counted, judgments } of subject?.profiles ?? [])
+      if (counted) by.set(id, "About");
+      else if (judgments.some(({ stands }) => stands)) by.set(id, "NotAbout");
     return by;
+  }
+
+  /** What waits on the person, as the store's review call gives it. */
+  #review(): readonly StoreReviewItem[] {
+    return this.#storeCall("review")() as readonly StoreReviewItem[];
   }
 
   #viewsAddress(): string {
@@ -1402,9 +1392,10 @@ class OpenPod implements Pod {
   }
 
   /** A call of the pod's store: every pod keeps one (#1124), and one opened without refuses. */
-  #storeCall<K extends "labResults" | "medicationHistory" | "joinedBy">(
-    name: K,
-  ): NonNullable<StoreReads[K]> {
+  #storeCall<
+    K extends
+      "labResults" | "medicationHistory" | "joinedBy" | "subject" | "review",
+  >(name: K): NonNullable<StoreReads[K]> {
     const call = this.store?.[name];
     if (call === undefined)
       throw new Refusal(`this pod keeps no store to answer ${name} from`);

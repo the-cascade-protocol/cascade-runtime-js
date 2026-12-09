@@ -103,6 +103,19 @@ export interface HeldState {
   };
   /** Each record's current version, the ladder's pick (C2); none for one that has none. */
   currentOf(records: readonly string[]): ReadonlyMap<string, string>;
+  /** `currentOf` with the files given taken in first, those the store does not hold: what it holds is left as it was. */
+  currentWith(
+    records: readonly string[],
+    files: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[],
+  ): ReadonlyMap<string, string>;
+  /**
+   * The arrivals no matcher run is informed by, oldest first: each import, session of hand entry, connect to a server or
+   * sync that brought a revision of a record the matcher takes, one of the subject's or a server's (M1).
+   */
+  notTaken(): readonly string[];
   /**
    * Of each member that is a record with a current version, or a revision, the documents its current revision, or it,
    * was derived from: none for one entered by hand. A member that is neither is not in the map.

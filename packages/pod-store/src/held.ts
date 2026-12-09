@@ -9,6 +9,7 @@ import type {
   Triple,
 } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
+import { CurrentRevisions } from "./current.js";
 import { PodMatcher } from "./matcher.js";
 import { SCHEMA as TABLES, takeTables } from "./tables.js";
 import { long, short } from "./terms.js";
@@ -52,6 +53,7 @@ export class StoreHeld implements HeldState {
   readonly #made: Statement;
   readonly #synced: Statement;
   readonly #informed: Statement;
+  readonly #notTaken: Statement;
   readonly #store: PodStore;
   /** The rule list version and tables the store's lens check was last worked out under. */
   #lensBasis: string | undefined;
@@ -90,6 +92,23 @@ export class StoreHeld implements HeldState {
       `SELECT 1 FROM activity_informed_by informed
        JOIN is_a ON is_a.subject = informed.activity AND is_a.class = 'cascade:MatcherRun'
        WHERE informed.earlier = ? LIMIT 1`,
+    );
+    // An arrival brought the revisions it generated, and a sync those of the acts it names.
+    this.#notTaken = db.prepare(
+      `SELECT DISTINCT arrival.iri, arrival.started_at_instant FROM activity arrival
+       JOIN is_a kind ON kind.subject = arrival.iri AND kind.class IN
+         ('cascade:DocumentImport', 'cascade:HandEntrySession', 'cascade:ConnectToServer', 'cascade:SyncFromAnotherWriter')
+       JOIN (SELECT iri AS arrival, iri AS act FROM activity
+             UNION SELECT activity, earlier FROM activity_informed_by) brought ON brought.arrival = arrival.iri
+       JOIN revision_activity made ON made.activity = brought.act
+       JOIN revision ON revision.iri = made.revision
+       WHERE arrival.started_at IS NOT NULL
+         AND (EXISTS (SELECT 1 FROM other WHERE other.subject = revision.record AND other.predicate = 'cascade:subject')
+              OR EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = revision.record AND is_a.class = 'cascade:Server'))
+         AND NOT EXISTS (SELECT 1 FROM activity_informed_by run
+                         JOIN is_a ran ON ran.subject = run.activity AND ran.class = 'cascade:MatcherRun'
+                         WHERE run.earlier = arrival.iri)
+       ORDER BY arrival.started_at_instant, arrival.iri`,
     );
     const asked = "SELECT value AS iri FROM json_each(?)";
     this.#revisions = db.prepare(
@@ -302,6 +321,42 @@ export class StoreHeld implements HeldState {
     return { files: written.map(({ path, triples }) => ({ path, triples })) };
   }
 
+  /**
+   * The arrivals no matcher run is informed by, oldest first: each import, session of hand entry, connect to a server or
+   * sync that brought a revision of a record the matcher takes, one of the subject's or a server's (M1).
+   */
+  notTaken(): readonly string[] {
+    return this.#notTaken.all().map((row) => long(String(row["iri"])));
+  }
+
+  /**
+   * `currentOf` with the files given taken in first, those the store does not hold yet: what the store holds is left as
+   * it was.
+   */
+  currentWith(
+    records: readonly string[],
+    files: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[],
+  ): ReadonlyMap<string, string> {
+    const { db } = this.#store;
+    const held = db.prepare("SELECT 1 FROM file WHERE path = ?");
+    let found: ReadonlyMap<string, string> = new Map();
+    try {
+      db.transaction(() => {
+        for (const { path, triples } of files)
+          if (held.get(path) === undefined) this.#store.load(path, triples);
+        new CurrentRevisions(db).workOut(records.map(short));
+        found = this.currentOf(records);
+        throw LEFT_AS_IT_WAS;
+      });
+    } catch (error) {
+      if (error !== LEFT_AS_IT_WAS) throw error;
+    }
+    return found;
+  }
+
   currentOf(records: readonly string[]): ReadonlyMap<string, string> {
     return new Map(
       this.#current
@@ -313,6 +368,9 @@ export class StoreHeld implements HeldState {
     );
   }
 }
+
+/** Thrown to undo what `currentWith` took in. */
+const LEFT_AS_IT_WAS = new Error("left as it was");
 
 /** What the lens check depends on besides the pod: the rule list version and the tables' index. */
 function basis(rules: StoreRuleList, tables: StoreTables): string {

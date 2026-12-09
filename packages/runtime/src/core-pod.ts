@@ -17,7 +17,6 @@ import { Unopened } from "./encryption.js";
 import {
   type Files,
   MemoryFiles,
-  readText,
   relative,
   writeAll,
   writeEach,
@@ -62,9 +61,6 @@ const PROV = "http://www.w3.org/ns/prov#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const TYPE = `${RDF}type`;
 const MATCHER_VIEW = "matcher view";
-/** The vocabulary's question for the arrivals no matcher run is informed by, less its suffix. */
-const NOT_TAKEN =
-  "queries/questions/pod/Which arrivals has the matcher not taken";
 const REVISION = "revision";
 const KEPT = "kept";
 const STATED = "stated";
@@ -524,7 +520,6 @@ export class CorePod {
   /** The check and the matches it finds, while a step or read triggered them: a trigger that comes meanwhile waits for it. It never rejects. */
   #owedRun: Promise<void> | undefined;
   /** The text of the question for the arrivals no matcher run is informed by, read once. */
-  #notTaken: Promise<string> | undefined;
 
   constructor(options: CorePodOptions) {
     this.#options = { ...options, pod: new HeldFiles(options.pod) };
@@ -882,8 +877,7 @@ export class CorePod {
   }
 
   /**
-   * The arrivals no matcher run is informed by, oldest first, as `pod/Which arrivals has the matcher not taken` gives
-   * them.
+   * The arrivals no matcher run is informed by, oldest first, as the store kept beside the pod gives them (M1).
    * Nothing is written, and no matcher is made.
    */
   async arrivalsNotTaken(): Promise<string[]> {
@@ -895,21 +889,7 @@ export class CorePod {
    * `arrivalsNotTaken`, which does not first ask what is owed: the run of what is owed asks it so.
    */
   async #arrivalsNotTaken(): Promise<string[]> {
-    const query = await this.#notTakenAsked();
-    const { rows } = await this.selectWithoutTheOwed(query);
-    return rows.flatMap((row) => row.get("arrival")?.value ?? []);
-  }
-
-  /** The question of the arrivals not taken, read once. */
-  #notTakenAsked(): Promise<string> {
-    const asking = (this.#notTaken ??= readText(
-      this.#options.vocabulary,
-      `${NOT_TAKEN}.rq`,
-    ));
-    asking.catch(() => {
-      if (this.#notTaken === asking) this.#notTaken = undefined;
-    });
-    return asking;
+    return [...(await this.#heldState()).notTaken()];
   }
 
   /**
@@ -1294,6 +1274,13 @@ export class CorePod {
     members: readonly string[],
   ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
     return (await this.#heldState()).shownFrom(members);
+  }
+
+  /** Each record's current version, the ladder's pick (C2), as the store kept beside the pod gives it. */
+  async currentOf(
+    records: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    return (await this.#heldState()).currentOf(records);
   }
 
   /** What the store kept beside the pod holds: every pod keeps one (#1124). */
