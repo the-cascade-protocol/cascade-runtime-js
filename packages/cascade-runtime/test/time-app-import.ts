@@ -32,7 +32,9 @@ async function inEmptyPod<T>(run: (pod: Pod) => Promise<T>): Promise<T> {
 }
 
 /** The two calls an app makes, each timed. */
-async function imported(pod: Pod): Promise<{ filed: number; matched: number; files: number }> {
+async function imported(
+  pod: Pod,
+): Promise<{ filed: number; matched: number; files: number }> {
   let since = performance.now();
   const filed = await pod.import(pull, {
     claimProfiles: (named) => named,
