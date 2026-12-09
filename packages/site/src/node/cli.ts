@@ -191,7 +191,13 @@ async function buildExampleSite(
   ];
   const site = new Map<string, Uint8Array>();
   const encoder = new TextEncoder();
-  for (const [path, text] of storePages(kept.reads, chrome, paths, beside))
+  for (const [path, text] of storePages(
+    kept.reads,
+    chrome,
+    paths,
+    beside,
+    stated.title,
+  ))
     site.set(path, encoder.encode(text));
   const { iri } = vocabulary.resolved;
   const { data, story } = await explorerBuild({

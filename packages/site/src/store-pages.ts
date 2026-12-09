@@ -21,6 +21,8 @@ export function storePages(
   paths: Paths = new Paths(),
   /** Pages beside the pod's, such as the explorer and the story, which every page's nav links. */
   beside: readonly { readonly href: string; readonly label: string }[] = [],
+  /** Whose pod it is, as its manifest titles it; else the name the store gives the person it is about. */
+  named?: string,
 ): Map<string, string> {
   const pages = new Map<string, Html>();
   const counts = (store.counts() as readonly KindCount[]).filter(
@@ -28,7 +30,7 @@ export function storePages(
   );
   const imports = everyImport(store);
   const subject = store.subject();
-  const title = subject?.name ?? "The pod";
+  const title = named ?? subject?.name ?? "The pod";
   const profiles = subject?.profiles ?? [];
 
   const entriesOf = new Map<string, EntryListed[]>();
@@ -240,7 +242,12 @@ export function storePage(
   return relinked(
     shell({
       chrome,
-      title: path === "index.html" ? title : [title, " · ", path],
+      title:
+        path === "index.html"
+          ? title === "The pod"
+            ? title
+            : ["The pod · ", title]
+          : [title, " · ", path],
       stylesheet: `${up}${STYLESHEET_FILE}`,
       nav: markup`<a href="${up}index.html">${title}</a>${beside.map(({ href, label }) => markup` <a href="${up}${href}">${label}</a>`)}`,
       main,
