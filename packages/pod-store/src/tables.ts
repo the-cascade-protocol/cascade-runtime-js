@@ -126,7 +126,8 @@ export async function loadReferences(
 /**
  * Takes a pod's tables into the store before a matcher run: their index, when the store does not hold that index
  * already, and the rows of each version it lists that the store holds none of. A version's rows never change, so a
- * version is read once; a new index, as when a version arrives, is taken beside the one held.
+ * version is read once; a new index, as when a version arrives, is taken beside the one held. A version the tables
+ * hold no rows of (`rows` gives none) is taken as none, and asked for again at the next run, once they may hold it.
  */
 export async function takeTables(
   store: PodStore,

@@ -78,8 +78,3 @@ export async function keptStore(
     making,
   );
 }
-
-/** Deletes the store kept for the pod `place`, as deleting the pod does. */
-export function deleteKeptStore(place: string): Promise<void> {
-  return IndexedDbFiles.delete(STORE_DATABASE + place);
-}

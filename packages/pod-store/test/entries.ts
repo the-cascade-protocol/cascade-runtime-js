@@ -1,6 +1,12 @@
-import { byCodePoint, entryHash } from "./names.js";
-import { iri, type Triple, written } from "./rdf.js";
-import type { Dataset, Row } from "./store.js";
+import {
+  byCodePoint,
+  type Dataset,
+  entryHash,
+  iri,
+  type Row,
+  type Triple,
+  written,
+} from "@cascade-runtime/runtime";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 

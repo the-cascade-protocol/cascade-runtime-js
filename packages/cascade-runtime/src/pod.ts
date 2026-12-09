@@ -13,7 +13,6 @@ import {
   type IndexEntry,
   type Layout,
   type LoadedAdapter,
-  QUERIES,
   ofMediaType,
   type AdaptersOf,
   type Exported,
@@ -483,6 +482,9 @@ function compared(a: string | undefined, b: string | undefined): number {
   const [x, y] = [a ?? "", b ?? ""];
   return x < y ? -1 : x > y ? 1 : 0;
 }
+
+/** Where the vocabulary keeps its queries. */
+const QUERIES = "queries/";
 
 /** The medicines in a class are asked of the tables the app holds, beside the verdicts: a query beside the questions. */
 const CLASSES_QUERY = `${QUERIES}tables/medication-classes-through-precise-ingredients.rq`;
