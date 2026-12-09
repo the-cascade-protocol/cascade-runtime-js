@@ -133,6 +133,25 @@ export interface HeldState {
       readonly triples: readonly Triple[];
     }[];
   }>;
+  /**
+   * The pod opened with the tables over the store (O1), adopting the versions whose descriptions are given, the rules
+   * of the rule list the pod names given (none when it names none or M11 refuses it): its files for the step to write.
+   */
+  open?(
+    described: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[],
+    named: readonly MatcherRule[],
+    ruleList: () => Promise<StoreRuleList | undefined>,
+    layout: Layout,
+    tables: StoreTables,
+  ): Promise<{
+    readonly files: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[];
+  }>;
 }
 
 /**

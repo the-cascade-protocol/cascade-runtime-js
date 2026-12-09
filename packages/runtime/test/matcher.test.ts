@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { Graph } from "../src/graph.js";
-import {
-  type MatcherRule,
-  matcherRules,
-  originsJoining,
-} from "../src/matcher.js";
+import { matcherRules } from "../src/matcher.js";
 import { queryFingerprint } from "../src/names.js";
-import { blank, iri, literal, type Term, type Triple } from "../src/rdf.js";
+import { blank, iri, literal, type Triple } from "../src/rdf.js";
 import { CASCADE, Refusal } from "../src/step.js";
 import { vocabulary } from "./vocabulary.js";
 
@@ -52,7 +48,7 @@ async function row(
  * @rule runtime/matcher.feature M5
  * @rule runtime/matcher.feature M11
  */
-describe("Refusing a rule list a run cannot trust · matcherRules(), originsJoining()", () => {
+describe("Refusing a rule list a run cannot trust · matcherRules()", () => {
   describe("matcherRules(rows, vocabulary)", () => {
     let files: Awaited<ReturnType<typeof vocabulary>>;
     let sameCode: Triple[];
@@ -151,53 +147,6 @@ describe("Refusing a rule list a run cannot trust · matcherRules(), originsJoin
           files,
         ),
         refusal(/reads 2 table kinds, not one/),
-      );
-    });
-  });
-
-  describe("originsJoining(rule, rows, origins)", () => {
-    const kindless: MatcherRule = {
-      term: CASCADE + "SameMappedCodeRule",
-      justification: CASCADE + "SameMappedCode",
-      appliesTo: new Set([CASCADE + "ProblemOrDiagnosis"]),
-      query: "matcher/same-active-ingredient-key-joined-first.rq",
-      hash: "ni:///sha-256;x",
-    };
-    const rule: MatcherRule = { ...kindless, kind: `${CASCADE}CodeMappings` };
-    const version = "urn:example:mappings-2";
-    const loaded = new Set([version]);
-    const joins = (origin?: string): Map<string, Term> =>
-      new Map<string, Term>([
-        ["record", iri("urn:example:a")],
-        ["other", iri("urn:example:b")],
-        ...(origin === undefined ? [] : [["origin", iri(origin)] as const]),
-      ]);
-
-    it("returns, for each pair, the table versions whose rows join it", () => {
-      assert.deepEqual(
-        [...originsJoining(rule, [joins(version)], loaded).values()],
-        [loaded],
-      );
-    });
-
-    it("throws Refusal for a row that cites no table version, under a rule that reads a table", () => {
-      assert.throws(
-        () => originsJoining(rule, [joins()], loaded),
-        refusal(/by no table, not by a table version it reads/),
-      );
-    });
-
-    it("throws Refusal for a row that cites a table version the run did not read", () => {
-      assert.throws(
-        () => originsJoining(rule, [joins("urn:example:mappings-1")], loaded),
-        refusal(/by urn:example:mappings-1, not by a table version it reads/),
-      );
-    });
-
-    it("throws Refusal for a row that cites a table version, under a rule that reads none", () => {
-      assert.throws(
-        () => originsJoining(kindless, [joins(version)], new Set([""])),
-        refusal(/by urn:example:mappings-2, not by a table version it reads/),
       );
     });
   });

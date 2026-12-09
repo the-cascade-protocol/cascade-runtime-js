@@ -684,3 +684,130 @@ test("a Same whose rule now runs another query counts no longer until a recheck 
     "urn:x:m1 urn:x:m3",
   ]);
 });
+
+// M18: a rule list version that revises another files, once, a finding naming the matcher judgments its rows no
+// longer reach.
+const LATER = "urn:uuid:5b1d2c3e-4f50-4a61-8b72-93c4d5e6f70b";
+const RULE_LISTS = `${PREFIXES}<urn:uuid:f4e24578-cf10-48f7-b62b-6732550927a4> a cascade:ReferenceSeries .
+<${RULE_LIST}> a prov:Entity ; prov:specializationOf <urn:uuid:f4e24578-cf10-48f7-b62b-6732550927a4> .
+<${LATER}> a prov:Entity ; prov:specializationOf <urn:uuid:f4e24578-cf10-48f7-b62b-6732550927a4> ; prov:wasRevisionOf <${RULE_LIST}> .`;
+
+/** A pod whose allergies a1 and a2 the same-code rule joined under the first rule list version, and the later one. */
+async function revisedRuleList(
+  laterRules: (sameCode: MatcherRule) => MatcherRule[],
+) {
+  const store = await sameCodeStore();
+  const sameCode = await rule("same-code-key-joined-first.rq");
+  const index = await parsed(RULE_LISTS, "references.ttl");
+  await new PodMatcher(
+    store,
+    vocabulary.layout,
+    { version: RULE_LIST, rules: [sameCode] },
+    { index },
+  ).run(["urn:x:a2"]);
+  const judgment = String(
+    store.db
+      .prepare(
+        "SELECT iri FROM judgment WHERE attributed_to = 'cascade:CascadeMatcher'",
+      )
+      .get()?.["iri"],
+  );
+  const later = new PodMatcher(
+    store,
+    vocabulary.layout,
+    { version: LATER, rules: laterRules(sameCode) },
+    { index },
+  );
+  return { judgment, later };
+}
+
+const findings = (
+  written: {
+    path: string;
+    triples: readonly (readonly { value: string }[])[];
+  }[],
+) =>
+  written
+    .filter(({ path }) => path.startsWith("findings/"))
+    .map(({ triples }) =>
+      triples
+        .filter(([, p]) => !p?.value.endsWith("#type"))
+        .map(
+          ([, p, o]) =>
+            `${String(p?.value.replace(/^.*[#/]/, ""))} ${String(o?.value)}`,
+        )
+        .sort(),
+    );
+
+test("a recheck under a rule list version that drops a rule files a finding naming the judgments it no longer reaches, once (M18)", async () => {
+  const { judgment, later } = await revisedRuleList(() => []);
+  assert.deepEqual(findings(await later.recheck()), [
+    [
+      "hasBody https://ns.cascadeprotocol.org/cascade#MatcherJudgmentsNoLongerReached",
+      `hasTarget ${judgment}`,
+      "motivatedBy http://www.w3.org/ns/oa#classifying",
+      `noLongerReachedUnderRuleListVersion ${LATER}`,
+    ],
+  ]);
+  assert.deepEqual(findings(await later.recheck()), []);
+});
+
+test("a recheck under a rule list version whose row runs the same query files no such finding (M18)", async () => {
+  const { later } = await revisedRuleList((sameCode) => [sameCode]);
+  assert.deepEqual(findings(await later.recheck()), []);
+});
+
+test("opening with a table version the pod did not name files the Sames its rows join and the earlier version's did not (O1)", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "records.ttl",
+    `${allergies}
+<${SERIES}> a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${V1}> .
+<${V1}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "1" .`,
+  );
+  await theSubjects(store);
+  loadTableRows(store.db, V1, await ingredientRows([1, 2]));
+  loadTableRows(store.db, V2, await ingredientRows([1, 2, 3]));
+  const ingredient = await rule("same-active-ingredient-key-joined-first.rq");
+  const matcher = () =>
+    new PodMatcher(store, vocabulary.layout, {
+      version: RULE_LIST,
+      rules: [ingredient],
+    });
+  await matcher().run(["urn:x:m1", "urn:x:m2", "urn:x:m3"]);
+  assert.deepEqual(matcherSames(store), [`urn:x:m1 urn:x:m2 by ${V1}`]);
+  const v2 = await parsed(
+    `${PREFIXES}<${V2}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "2" ; prov:wasRevisionOf <${V1}> .`,
+    "v2.ttl",
+  );
+  const opened = await matcher().open(
+    [{ path: "references/v2.ttl", triples: v2 }],
+    [ingredient],
+  );
+  assert.ok(opened.some(({ path }) => path === "references/v2.ttl"));
+  assert.deepEqual(matcherSames(store), [
+    `urn:x:m1 urn:x:m2 by ${V1}`,
+    `urn:x:m1 urn:x:m3 by ${V2}`,
+  ]);
+  assert.deepEqual(
+    await matcher().open(
+      [{ path: "references/v2.ttl", triples: v2 }],
+      [ingredient],
+    ),
+    [],
+  );
+});
+
+test("opening under a rule list the pod's lacks files a Same of every pair the new rule joins (O1)", async () => {
+  const store = await sameCodeStore();
+  const sameCode = await rule("same-code-key-joined-first.rq");
+  const opened = await new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [sameCode],
+  }).open([], []);
+  assert.deepEqual(
+    opened.filter(({ path }) => path.startsWith("judgments/")).length,
+    4,
+  );
+});
