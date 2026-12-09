@@ -51,11 +51,13 @@ describe("a step's files taken into the store", () => {
       time,
       importers: importersNamed(vocabulary.config.importers),
       references: () => Promise.reject(new Error("an import reads no table")),
-      written: async (step) => {
-        written.push(...step);
-        await beside.take(step);
-      },
-      held: beside.held,
+      keptStore: async () => ({
+        held: beside.held,
+        written: async (step) => {
+          written.push(...step);
+          await beside.take(step);
+        },
+      }),
     });
     time.begin("2025-03-29T18:45:04Z");
     const done = await pod.import(

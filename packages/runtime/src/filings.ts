@@ -85,7 +85,7 @@ export async function fileJudgment(
   const kept = await judgmentFiled(
     store,
     graph.triples,
-    { statedOf: (subjects) => context.statedOf(subjects) },
+    { statedOf: async (subjects) => context.held.statedOf(subjects) },
     shapes,
     async () =>
       (await tableTerms(context.vocabulary, context.newStore)).findingKinds,

@@ -108,11 +108,13 @@ const pod = new CorePod({
   time,
   importers: importersNamed(vocabulary.config.importers),
   references: () => Promise.reject(new Error("an import reads no table")),
-  held: index.held,
-  written: (written) => {
-    taken.push(...written);
-    return Promise.resolve();
-  },
+  keptStore: async () => ({
+    held: index.held,
+    written: (written) => {
+      taken.push(...written);
+      return Promise.resolve();
+    },
+  }),
 });
 const adapters = await adaptersOfCheckouts();
 let since = performance.now();

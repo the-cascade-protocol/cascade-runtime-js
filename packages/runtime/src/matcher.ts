@@ -256,7 +256,7 @@ export async function runMatcher(
   references: References,
   activity?: string,
 ): Promise<string | undefined> {
-  const store = storeOf(context);
+  const store = context.held;
   const { ruleList, tables } = storeMatcherInputs(
     references,
     context.vocabulary,
@@ -266,7 +266,7 @@ export async function runMatcher(
   if (activity !== undefined) {
     // The store kept beside the pod answers the run for the records the act made, reading no view of the pod.
     const run = await timedAside("matcher.store", () =>
-      store.match!(activity, ruleList, context.layout, tables),
+      store.match(activity, ruleList, context.layout, tables),
     );
     for (const { path, triples } of run.files)
       context.writes.add(path, triples);
@@ -274,26 +274,10 @@ export async function runMatcher(
   }
   // A recheck over the store (M7, M18), reading no view of the pod.
   const run = await timedAside("matcher.store.recheck", () =>
-    store.recheck!(ruleList, context.layout, tables),
+    store.recheck(ruleList, context.layout, tables),
   );
   for (const { path, triples } of run.files) context.writes.add(path, triples);
   return actOfRun(context, activity, false);
-}
-
-/** The store kept beside the pod, which every matcher run goes through. */
-function storeOf(
-  context: StepContext,
-): Required<Pick<HeldState, "match" | "recheck" | "open">> {
-  const store = context.held;
-  if (
-    store?.match === undefined ||
-    store.recheck === undefined ||
-    store.open === undefined
-  )
-    throw new Error(
-      "the matcher runs over the store kept beside the pod: open the pod with a store (`keptStore`)",
-    );
-  return store as Required<Pick<HeldState, "match" | "recheck" | "open">>;
 }
 
 /** The versions after `from` on the line that ends at `to`, oldest first: none when `to` does not descend from it. */
@@ -469,10 +453,6 @@ export async function openWithTables(
   context: StepContext,
   references: References,
 ): Promise<{ readonly unheld: string[]; readonly activity?: string }> {
-  if (context.held === undefined)
-    throw new Error(
-      "the pod opens with its tables over the store kept beside it: open the pod with a store (`keptStore`)",
-    );
   const named = context.held.namedVersions();
   const { line, unheld } = adoptionOf(named, references);
   // The rules of the rule list the pod names, which join nothing when it names none or M11 refuses it (O1).
@@ -490,7 +470,7 @@ export async function openWithTables(
             throw error;
           },
         );
-  const store = storeOf(context);
+  const store = context.held;
   const { ruleList, tables } = storeMatcherInputs(
     references,
     context.vocabulary,
@@ -508,7 +488,7 @@ export async function openWithTables(
     })),
   );
   const run = await timedAside("matcher.store.open", () =>
-    store.open!(described, namedRules, ruleList, layout, tables),
+    store.open(described, namedRules, ruleList, layout, tables),
   );
   for (const { path, triples } of run.files) context.writes.add(path, triples);
   const activity = actOfRun(context);
