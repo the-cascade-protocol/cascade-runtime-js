@@ -17,6 +17,18 @@ CREATE TABLE IF NOT EXISTS entry_member (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 
+-- Each medication record's lifecycle (the vocabulary's runtime/lifecycle.feature, L1) and exposure (queries/derivations/
+-- medication-exposure-periods.rq), from its own current version: days as xsd:date text, an exposure with no end
+-- ongoing when the record is active. A record in no entry has no row; one with no exposure has its lifecycle alone.
+CREATE TABLE IF NOT EXISTS medication (
+  record         TEXT PRIMARY KEY,
+  lifecycle      TEXT NOT NULL,
+  lifecycle_step INTEGER NOT NULL,
+  exposure_start TEXT,
+  exposure_end   TEXT,
+  ongoing        INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
 -- A judgment taken back: an act invalidated it, or a judgment no act invalidated replaces it.
 CREATE VIEW IF NOT EXISTS taken_back AS
 SELECT thing AS judgment FROM activity_invalidated
