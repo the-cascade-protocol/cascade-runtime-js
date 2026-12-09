@@ -185,6 +185,16 @@ jobs:
             node --max-old-space-size=6000 --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/time-writes.js "$size" | tee -a "$GITHUB_STEP_SUMMARY"
           done
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+      # The ten-year and the lifetime record imported as an app imports them: pod.import, then pod.match, each timed, then by span.
+      - name: an app's import
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          for size in synthea-10y synthea-lifetime; do
+            node --max-old-space-size=6000 --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/time-app-import.js "$size" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
   perf:
     name: performance file
