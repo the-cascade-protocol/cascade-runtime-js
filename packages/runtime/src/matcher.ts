@@ -10,7 +10,7 @@ import {
 } from "./names.js";
 import { timed, timedAside } from "./probe.js";
 import { codeIri, iri, literal, RDF, type Triple } from "./rdf.js";
-import { type References, type TableTerms } from "./references.js";
+import { type References, tableTerms, type TableTerms } from "./references.js";
 import {
   CASCADE,
   Refusal,
@@ -19,7 +19,7 @@ import {
   type StoreRuleList,
   type StoreTables,
 } from "./step.js";
-import { type Dataset, Union } from "./store.js";
+import { type Dataset, type StoreFactory, Union } from "./store.js";
 
 const PROV = "http://www.w3.org/ns/prov#";
 const PAV = "http://purl.org/pav/";
@@ -251,6 +251,8 @@ export function storeMatcherInputs(
   vocabulary: Files,
   /** A run refuses a rule list M11 refuses; a read or a recheck runs nothing under it. */
   refuse = false,
+  /** Given, a store takes in only the rows the pod's codes find (`StoreTables.rowsAbout`). */
+  newStore?: StoreFactory,
 ): {
   readonly ruleList: () => Promise<StoreRuleList | undefined>;
   readonly tables: StoreTables;
@@ -275,6 +277,23 @@ export function storeMatcherInputs(
       index: references.index.triples,
       rows: (version: string) =>
         references.rows(version).catch(() => undefined),
+      ...(newStore === undefined
+        ? {}
+        : {
+            rowsAbout: async (version, { iris, literals }) => {
+              const terms = await tableTerms(vocabulary, newStore);
+              const codes = new Set<string>();
+              for (const value of literals)
+                for (const space of terms.uriSpaces)
+                  codes.add(codeIri(space, value));
+              for (const value of iris)
+                if (terms.uriSpaces.some((space) => value.startsWith(space)))
+                  codes.add(value);
+              return references
+                .rows(version, { codes, terms })
+                .catch(() => undefined);
+            },
+          }),
     },
   };
 }
@@ -293,6 +312,7 @@ export async function runMatcher(
     references,
     context.vocabulary,
     activity !== undefined,
+    context.newStore,
   );
   if (activity !== undefined) {
     // The store kept beside the pod answers the run for the records the act made, reading no view of the pod.
@@ -540,6 +560,8 @@ export async function openWithTables(
   const { ruleList, tables } = storeMatcherInputs(
     references,
     context.vocabulary,
+    false,
+    context.newStore,
   );
   const { layout } = context;
   const place = layout.place(`${CASCADE}ReferenceSeries`);

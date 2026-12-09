@@ -119,3 +119,68 @@ test("a store takes a version's rows in once, and an index it holds already not 
     [one],
   );
 });
+
+test("a store that can ask for what codes find takes in only the current version's rows its records' codes find, each code once (M10)", async () => {
+  const store = newPodStore();
+  const index = await parsed(PREFIXES + series(true), "references.ttl");
+  /** A record whose current version states `code`, a code IRI, and `literal`, a code as a string. */
+  const holds = async (n: number, code: string, literal: string) => {
+    await loadTurtle(
+      store,
+      `clinical/v${n}.ttl`,
+      `<urn:uuid:00000000-0000-4000-8000-00000000000${n}> cascade:code <${code}> ; cascade:rxnormCode "${literal}" .`,
+    );
+    store.db
+      .prepare(
+        "INSERT INTO current (record, revision, version) VALUES (?, ?, ?)",
+      )
+      .run(
+        `urn:uuid:00000000-0000-4000-8000-0000000000a${n}`,
+        `urn:uuid:00000000-0000-4000-8000-0000000000b${n}`,
+        `urn:uuid:00000000-0000-4000-8000-00000000000${n}`,
+      );
+  };
+  const asked: { version: string; iris: string[]; literals: string[] }[] = [];
+  const tables = {
+    index,
+    rows: () => Promise.reject(new Error("no version is read whole")),
+    rowsAbout: async (
+      version: string,
+      values: {
+        readonly iris: ReadonlySet<string>;
+        readonly literals: ReadonlySet<string>;
+      },
+    ) => {
+      asked.push({
+        version,
+        iris: [...values.iris].filter((iri) => iri.startsWith("urn:code:")),
+        literals: [...values.literals],
+      });
+      return parsed(
+        `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> .
+         :row${asked.length} a owl:Axiom ; owl:annotatedSource <urn:code:${asked.length}> .`,
+        "rows.ttl",
+      );
+    },
+  };
+  await holds(1, "urn:code:1", "111");
+  await takeTables(store, tables);
+  await takeTables(store, tables);
+  await holds(2, "urn:code:2", "222");
+  await takeTables(store, tables);
+  // V1 is current, its series' default; V2, listed later, is read for nothing.
+  assert.deepEqual(asked, [
+    { version: V1, iris: ["urn:code:1"], literals: ["111"] },
+    { version: V1, iris: ["urn:code:2"], literals: ["222"] },
+  ]);
+  const rows = new TableRows(store.db);
+  for (const code of ["1", "2"])
+    assert.equal(
+      rows.subjects(
+        V1,
+        short("http://www.w3.org/2002/07/owl#annotatedSource"),
+        `urn:code:${code}`,
+      ).length,
+      1,
+    );
+});

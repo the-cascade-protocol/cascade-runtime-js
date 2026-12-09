@@ -161,6 +161,18 @@ export interface HeldState {
 export interface StoreTables {
   readonly index: readonly Triple[];
   rows(version: string): Promise<readonly Triple[] | undefined>;
+  /**
+   * Only the rows of a version that the pod's values can find: its codes, as IRIs and as literals a code system names.
+   * A store that has it takes in no more of a table than its records can reach, and only the current version of each
+   * series (M10); one without it takes every row of every version.
+   */
+  rowsAbout?(
+    version: string,
+    values: {
+      readonly iris: ReadonlySet<string>;
+      readonly literals: ReadonlySet<string>;
+    },
+  ): Promise<readonly Triple[] | undefined>;
 }
 
 /** A version of the matcher's rule list and the rules it holds. */
