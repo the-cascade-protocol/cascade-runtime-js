@@ -11,7 +11,7 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { writeViews } from "../dataset.js";
+import { podStated } from "../dataset.js";
 import { archivedFiles } from "../archives.js";
 import {
   type Assertion,
@@ -24,7 +24,7 @@ import {
 import { repositoryName, type RuntimeConfig } from "../config.js";
 import type { Proposer } from "../replay.js";
 import { Shapes } from "../shapes.js";
-import { MemoryFiles } from "../files.js";
+import { type Files, MemoryFiles } from "../files.js";
 import { Layout } from "../layout.js";
 import { FolderFiles } from "./folder-files.js";
 import { catFile, unpack } from "./archive-commands.js";
@@ -501,8 +501,9 @@ async function unpackCommand(args: string[]): Promise<number> {
 }
 
 /**
- * Writes the view files of the pod in a folder into another folder, as a build makes them under the runtime's lens. A
- * build writes none into the pod (#1124); this writes them when someone wants to look at them or hand them on.
+ * Writes the clinical folder of the pod in a folder into another folder: one JSON file per kind, as the store kept
+ * beside the pod reads it. No view is written into the pod (#1124); this writes them when someone wants to look at them
+ * or hand them on.
  */
 async function viewsCommand(args: string[]): Promise<number> {
   const [from, to] = args;
@@ -516,21 +517,30 @@ async function viewsCommand(args: string[]): Promise<number> {
       `${to} is inside ${from}: views are never written into the pod`,
     );
   const root = findRoot(dirname(fileURLToPath(import.meta.url)));
-  const { layout, build, config } = await localVocabulary(root, log);
-  const written = await writeViews(
-    archivedFiles(
-      new FolderFiles(from, undefined, { refuseLinks: true }),
-      layout,
-      () => new OxigraphStore(),
-    ),
+  const { layout } = await localVocabulary(root, log);
+  const pod = archivedFiles(
+    new FolderFiles(from, undefined, { refuseLinks: true }),
     layout,
-    build,
-    config.lens,
-    new OxigraphStore(),
-    new FolderFiles(to),
-    { title: "", at: new Date().toISOString() },
+    () => new OxigraphStore(),
   );
-  console.error(`${written.length} view files written to ${to}`);
+  const store = new OxigraphStore();
+  const { address } = await podStated(pod, layout, store);
+  store.free?.();
+  const name = "@cascade-runtime/pod-store/node";
+  const { keptStore, writeClinical } = (await import(name)) as {
+    keptStore(
+      pod: Files,
+      address: string,
+    ): Promise<{ index: { store: unknown }; close?(): Promise<void> }>;
+    writeClinical(store: unknown, folder: string): string[];
+  };
+  const kept = await keptStore(pod, address);
+  try {
+    const written = writeClinical(kept.index.store, to);
+    console.error(`${written.length} view files written to ${to}`);
+  } finally {
+    await kept.close?.();
+  }
   return 0;
 }
 

@@ -9,7 +9,6 @@ import {
   runtimeIri,
   type RuntimeConfig,
 } from "../config.js";
-import type { VocabularyBuild } from "../build.js";
 import type { Layout } from "../layout.js";
 import { checkouts, vocabularyOf } from "./components.js";
 import type { FolderFiles } from "./folder-files.js";
@@ -77,12 +76,11 @@ export async function resolveVocabulary(
   });
 }
 
-/** The vocabulary the runtime at `root` uses, read as a folder, with its layout and its build. */
+/** The vocabulary the runtime at `root` uses, read as a folder, with its layout. */
 export interface LocalVocabulary {
   readonly config: RuntimeConfig;
   readonly files: FolderFiles;
   readonly layout: Layout;
-  readonly build: VocabularyBuild;
   /** Which checkout, or which commit of its branch, the vocabulary was read from. */
   readonly resolved: Resolved;
 }

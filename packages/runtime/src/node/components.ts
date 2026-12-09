@@ -8,7 +8,6 @@ import {
   type RuntimeConfig,
   treeIri,
 } from "../config.js";
-import { vocabularyBuild } from "../build.js";
 import { Layout, type Placed } from "../layout.js";
 import { OxigraphStore } from "../oxigraph-store.js";
 import { FolderFiles } from "./folder-files.js";
@@ -105,7 +104,7 @@ export function componentsOf(packageFolder: string): Promise<Components> {
     : checkouts(findRoot(packageFolder));
 }
 
-/** The vocabulary the components name, read as a folder, with its layout and its build. */
+/** The vocabulary the components name, read as a folder, with its layout. */
 export async function vocabularyOf(
   components: Components,
 ): Promise<LocalVocabulary> {
@@ -116,7 +115,6 @@ export async function vocabularyOf(
     config: components.config,
     files,
     layout,
-    build: await vocabularyBuild(files, layout),
     resolved,
   };
 }
