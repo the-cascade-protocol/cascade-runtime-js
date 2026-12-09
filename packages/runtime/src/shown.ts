@@ -5,7 +5,6 @@ import type { ShapeResult, Shapes } from "./shapes.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
-const PAV = "http://purl.org/pav/";
 const OA = "http://www.w3.org/ns/oa#";
 const DCT_REPLACES = "http://purl.org/dc/terms/replaces";
 /** The verdicts that say something of their members' versions, which name the document each member was shown from. */
@@ -16,33 +15,6 @@ const SEEN = new Set(
 /** Whether the verdict says something of its members' versions. */
 export function sawVersions(verdict: string): boolean {
   return SEEN.has(verdict);
-}
-
-/**
- * Of each member that has a current version, under the everyday lens, or is a revision, the documents its revision was
- * derived from, by the member: none for a member entered by hand. A member with no version is not in the map.
- */
-export async function documentsShownFrom(
-  core: Pick<CorePod, "select">,
-  members: readonly string[],
-): Promise<Map<string, Set<string>>> {
-  if (members.length === 0) return new Map();
-  const { rows } =
-    await core.select(`PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}> PREFIX pav: <${PAV}>
-      SELECT ?member ?document WHERE {
-        VALUES ?member { ${members.map((member) => `<${member}>`).join(" ")} }
-        { ?member pav:hasCurrentVersion ?version . OPTIONAL { ?member cascade:currentRevision/prov:wasDerivedFrom ?document } }
-        UNION { ?member cascade:version ?version . OPTIONAL { ?member prov:wasDerivedFrom ?document } }
-      }`);
-  const found = new Map<string, Set<string>>();
-  for (const row of rows) {
-    const [member, document] = [row.get("member"), row.get("document")];
-    if (member === undefined) continue;
-    const documents = found.get(member.value) ?? new Set<string>();
-    if (document !== undefined) documents.add(document.value);
-    found.set(member.value, documents);
-  }
-  return found;
 }
 
 /**
@@ -90,14 +62,11 @@ const PAIR_KINDS: ReadonlySet<string> = new Set(
 );
 
 /**
- * Why a judgment may not name `members`, the first of them the pod holds as a finding for review, whose name the pod
- * derives from its triples, and, for an Acknowledged (`acknowledged`), as a version, a revision, a judgment or a matcher
- * judgment assertion, which the pod also derives or an answer is not about. Nothing when it names none. A finding is a
- * file the build wrote, so `stated` holds it; `read` settles the pod, which a judgment filed inside a step that leaves
- * its rebuild must not force, and is asked only for an Acknowledged, whose other kinds are derived.
+ * Why a judgment may not name `members`, the first of them the pod's files hold as a finding for review, whose name the
+ * pod derives from its triples, and, for an Acknowledged (`acknowledged`), as a version, a revision, a judgment or a
+ * matcher judgment assertion, which an answer is not about. Nothing when it names none.
  */
 async function memberRefused(
-  read: Pick<CorePod, "select">,
   stated: Pick<CorePod, "select">,
   members: readonly string[],
   acknowledged: boolean,
@@ -127,7 +96,7 @@ async function memberRefused(
   );
   const rows = acknowledged
     ? (
-        await read.select(`PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}>
+        await stated.select(`PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}>
           SELECT ?member ?version ?revision ?judgment ?assertion WHERE {
             ${values}
             BIND (EXISTS { ?member prov:specializationOf [] } AS ?version)
@@ -290,13 +259,12 @@ async function basisRefused(
  * records; any other verdict that names a kind of warning; else its triples with the document each member was shown
  * from, and none the input states for the judgment itself. A member the pod does not hold is kept: it names no
  * document, and a restore or a rebuild may bring it back. `changed` is false when those are the triples it was given.
- * `stated` reads the pod's files alone, what a name is taken by and what its authors are typed as, so that a judgment
- * with nothing to read the matcher's view for builds none. `shapes` are the vocabulary's, which say whose a basis is.
+ * `stated` reads the pod's files, `held` the store kept beside the pod for the documents each member was shown from. `shapes` are the vocabulary's, which say whose a basis is.
  * `kinds` reads the kinds of warning the vocabulary names, the concepts of cascade:FindingForReviewKinds, and is called
  * only for a judgment that is an Acknowledged or names a kind.
  */
 export async function judgmentFiled(
-  read: Pick<CorePod, "select">,
+  held: Pick<CorePod, "shownFrom">,
   triples: readonly Triple[],
   views: string,
   stated: Pick<CorePod, "select">,
@@ -329,7 +297,7 @@ export async function judgmentFiled(
     ...subjectsOf(DCT_REPLACES),
     ...subjectsOf(`${PROV}invalidated`),
   ])) {
-    const refused = await matcherJudgmentTouched(read, triples, subject);
+    const refused = await matcherJudgmentTouched(stated, triples, subject);
     if (refused !== undefined) return { refused };
   }
   const aimed = triples
@@ -372,7 +340,7 @@ export async function judgmentFiled(
       refused: `${entry} is a view entry: a judgment is of records, never entries`,
     };
   const acknowledged = verdicts.includes(`${CASCADE}Acknowledged`);
-  const named = await memberRefused(read, stated, members, acknowledged);
+  const named = await memberRefused(stated, members, acknowledged);
   if (named !== undefined) return { refused: named };
   const answered = triples.flatMap(([s, p, o]) =>
     s.value === judgment && p.value === `${CASCADE}answersWarningOfKind`
@@ -407,7 +375,7 @@ export async function judgmentFiled(
   }
   const added: Triple[] = [];
   if (verdicts.some(sawVersions)) {
-    const shown = await documentsShownFrom(read, members);
+    const shown = await held.shownFrom(members);
     const documents = new Set([...shown.values()].flatMap((from) => [...from]));
     for (const document of documents)
       added.push([iri(judgment), iri(`${PROV}wasDerivedFrom`), iri(document)]);

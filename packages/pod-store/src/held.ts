@@ -10,7 +10,7 @@ import type {
 } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { PodMatcher } from "./matcher.js";
-import { takeTables } from "./tables.js";
+import { SCHEMA as TABLES, takeTables } from "./tables.js";
 import { long, short } from "./terms.js";
 
 /** Several rows of a query as cells. */
@@ -46,6 +46,8 @@ export class StoreHeld implements HeldState {
   readonly #files: Statement;
   readonly #kinds: Statement;
   readonly #current: Statement;
+  readonly #shownFrom: Statement;
+  readonly #named: Statement;
   readonly #syncOf: Statement;
   readonly #made: Statement;
   readonly #synced: Statement;
@@ -121,6 +123,49 @@ export class StoreHeld implements HeldState {
     this.#current = db.prepare(
       `SELECT current.record, current.version FROM (${asked}) asked JOIN current ON current.record = asked.iri`,
     );
+    // A record's current revision's documents; a revision's own.
+    this.#shownFrom = db.prepare(
+      `SELECT current.record AS member, document.document FROM (${asked}) asked
+         JOIN current ON current.record = asked.iri
+         LEFT JOIN revision_document document ON document.revision = current.revision
+       UNION ALL
+       SELECT revision.iri, document.document FROM (${asked}) asked
+         JOIN revision ON revision.iri = asked.iri
+         LEFT JOIN revision_document document ON document.revision = revision.iri`,
+    );
+    db.exec(TABLES);
+    // Of a reference series, which a record is not.
+    this.#named = db.prepare(
+      `SELECT named.series, named.version FROM pod_named_version named
+       JOIN is_a ON is_a.subject = named.series AND is_a.class = 'cascade:ReferenceSeries'`,
+    );
+  }
+
+  shownFrom(
+    members: readonly string[],
+  ): ReadonlyMap<string, ReadonlySet<string>> {
+    const found = new Map<string, Set<string>>();
+    const asked = JSON.stringify(members.map(short));
+    for (const row of this.#shownFrom.all(asked, asked)) {
+      const member = long(String(row["member"]));
+      const documents = found.get(member) ?? new Set<string>();
+      const document = text(row["document"]);
+      if (document !== undefined) documents.add(long(document));
+      found.set(member, documents);
+    }
+    return found;
+  }
+
+  namedVersions(): ReadonlyMap<string, readonly string[]> {
+    const found = new Map<string, string[]>();
+    for (const row of this.#named.all()) {
+      const series = long(String(row["series"]));
+      found.set(
+        series,
+        [...(found.get(series) ?? []), long(String(row["version"]))].sort(),
+      );
+    }
+    return found;
   }
 
   revisionsOf(

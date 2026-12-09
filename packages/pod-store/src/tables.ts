@@ -21,7 +21,8 @@ const ICD10CM = "https://ns.cascadeprotocol.org/codes/icd10cm/";
 const CLINVAR = "https://identifiers.org/clinvar:";
 const HGVS = "https://ns.cascadeprotocol.org/codes/hgvs/";
 
-const SCHEMA = `
+/** The tables and views of the reference tables a pod is read with, and of the versions the pod names (M10). */
+export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS reference_row (
   origin    TEXT NOT NULL,
   subject   TEXT NOT NULL,

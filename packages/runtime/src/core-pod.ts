@@ -747,15 +747,11 @@ export class CorePod {
     recorder: string = this.#options.subject,
   ): Promise<Performed> {
     return this.#step(
-      (context) =>
+      async (context) =>
         fileJudgment(
           context,
           judgment,
-          {
-            // The matcher's view is built only for a judgment that has something to read it for.
-            select: async (query) =>
-              (await context.matcherView()).select(query),
-          },
+          await this.#heldState(),
           () => this.#shapes(),
           recorder,
         ),
@@ -802,7 +798,7 @@ export class CorePod {
         ),
       ),
     );
-    const read = await this.#matcherView();
+    const read = { select: (query: string) => this.selectStated(query) };
     for (const [at, triples] of parsed.entries())
       for (const subject of new Set(
         triples.flatMap(([s, p]) =>
@@ -1169,7 +1165,8 @@ export class CorePod {
     asking = true,
   ): Promise<Performed | undefined> {
     const retractions = await releaseRetractions(
-      () => this.#matcherView(),
+      () => this.#heldState(),
+      { select: (query) => this.selectStated(query) },
       tables,
       opening,
     );
@@ -1286,6 +1283,26 @@ export class CorePod {
       if (kept.get(key) === making) kept.delete(key);
     });
     return making;
+  }
+
+  /**
+   * Of each member that is a record with a current version, or a revision, the documents its current revision, or it,
+   * was derived from, as the store kept beside the pod gives them.
+   */
+  async shownFrom(
+    members: readonly string[],
+  ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+    return (await this.#heldState()).shownFrom(members);
+  }
+
+  /** What the store kept beside the pod holds: every pod keeps one (#1124). */
+  async #heldState(): Promise<HeldState> {
+    const held = this.#options.held ?? (await this.#keptStore())?.held;
+    if (held === undefined)
+      throw new Error(
+        "the pod reads its derived state from the store kept beside it: open the pod with a store (`keptStore`)",
+      );
+    return held;
   }
 
   /** The store `keptStore` makes, made once. */

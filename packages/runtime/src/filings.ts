@@ -1,4 +1,3 @@
-import type { CorePod } from "./core-pod.js";
 import { Graph } from "./graph.js";
 import { blank, iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
@@ -7,6 +6,7 @@ import { judgmentFiled } from "./shown.js";
 import {
   parseStepFile,
   CASCADE,
+  type HeldState,
   recorderIri,
   Refusal,
   type StepContext,
@@ -48,12 +48,12 @@ export async function fileCreation(context: StepContext): Promise<void> {
  * A person's judgment, note or retraction, filed by its name (N10), a note where the layout files what states
  * oa:motivatedBy and a retraction where it files what states prov:invalidated: as N16 keeps it (`judgmentFiled`), which
  * is its file as it is when that changes nothing, but that an act that names no association in `cascade:EntererRole`
- * is given one for `recorder`, whoever runs the pod. `read` is the pod as the matcher reads it.
+ * is given one for `recorder`, whoever runs the pod. `store` is the store kept beside the pod.
  */
 export async function fileJudgment(
   context: StepContext,
   judgment: StepFile,
-  read: Pick<CorePod, "select">,
+  store: Pick<HeldState, "shownFrom">,
   shapes: () => Promise<Shapes>,
   recorder: string,
 ): Promise<void> {
@@ -83,7 +83,7 @@ export async function fileJudgment(
           graph.match(one).map(([, p]) => p.value),
         );
   const kept = await judgmentFiled(
-    read,
+    { shownFrom: (members) => Promise.resolve(store.shownFrom(members)) },
     graph.triples,
     context.address + context.layout.viewsFolder,
     { select: (query) => context.selectStated(query) },

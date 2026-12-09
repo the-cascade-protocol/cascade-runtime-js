@@ -131,7 +131,7 @@ export async function matcherRules(
 }
 
 async function column(
-  dataset: Dataset,
+  dataset: Pick<Dataset, "select">,
   query: string,
   ...names: string[]
 ): Promise<(string | undefined)[][]> {
@@ -406,13 +406,13 @@ export interface ReleaseRetraction {
  * or when the pod's current version is not one the tables can name.
  */
 export async function releaseRetractions(
-  view: () => Promise<Dataset>,
+  held: () => Promise<Pick<HeldState, "namedVersions">>,
+  stated: Pick<Dataset, "select">,
   references: References,
   opening: boolean,
 ): Promise<ReleaseRetraction[]> {
   if (!references.declareARuleWrong()) return [];
-  const union = await view();
-  const named = await namedVersions(union);
+  const named = (await held()).namedVersions();
   const series = await references.ruleList();
   let current: string | undefined;
   try {
@@ -445,8 +445,8 @@ export async function releaseRetractions(
   }
   if (releases.length === 0) return [];
   const rules = [...new Set(releases.flatMap(({ wrong }) => [...wrong]))];
-  const held = await column(
-    union,
+  const asserted = await column(
+    stated,
     `SELECT DISTINCT ?assertion ?rule ?version WHERE {
       VALUES ?rule { ${rules.map((rule) => `<${rule}>`).join(" ")} }
       ?matcherJudgment prov:wasAttributedTo <${MATCHER}> ; cascade:matcherRule ?rule .
@@ -459,7 +459,7 @@ export async function releaseRetractions(
   );
   const taken = new Map<string, ReleaseRetraction>();
   for (const { release, wrong, revises } of releases)
-    for (const [assertion, rule, version] of held) {
+    for (const [assertion, rule, version] of asserted) {
       if (
         assertion === undefined ||
         rule === undefined ||
@@ -539,7 +539,11 @@ export async function openWithTables(
   context: StepContext,
   references: References,
 ): Promise<{ readonly unheld: string[]; readonly activity?: string }> {
-  const named = await namedVersions(await context.matcherView());
+  if (context.held === undefined)
+    throw new Error(
+      "the pod opens with its tables over the store kept beside it: open the pod with a store (`keptStore`)",
+    );
+  const named = context.held.namedVersions();
   const { line, unheld } = adoptionOf(named, references);
   // The rules of the rule list the pod names, which join nothing when it names none or M11 refuses it (O1).
   const [namedList, ...others] = named.get(await references.ruleList()) ?? [];

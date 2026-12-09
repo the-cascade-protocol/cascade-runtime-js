@@ -101,8 +101,17 @@ export interface HeldState {
     readonly files: ReadonlyMap<string, readonly string[]>;
     readonly kinds: ReadonlyMap<string, readonly string[]>;
   };
-  /** Each record's current version, as the vocabulary's derivations pick it; none for one that has none. */
+  /** Each record's current version, the ladder's pick (C2); none for one that has none. */
   currentOf(records: readonly string[]): ReadonlyMap<string, string>;
+  /**
+   * Of each member that is a record with a current version, or a revision, the documents its current revision, or it,
+   * was derived from: none for one entered by hand. A member that is neither is not in the map.
+   */
+  shownFrom(
+    members: readonly string[],
+  ): ReadonlyMap<string, ReadonlySet<string>>;
+  /** The version of each series the pod names (M10), by series: of those its own files describe, the newest. */
+  namedVersions(): ReadonlyMap<string, readonly string[]>;
   /**
    * A matcher run over the store for the records the act made (M1), under the rule list given, its files for the step
    * to write; and whether the pod holds a run informed by the act already. None where the store matches nothing.
