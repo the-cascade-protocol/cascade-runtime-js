@@ -4,6 +4,7 @@ import {
   OxigraphStore,
   randomId,
   RDF,
+  Refusal,
   type Triple,
 } from "@cascade-runtime/runtime";
 import type { Pod } from "../pod.js";
@@ -20,7 +21,6 @@ const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
 const TYPE = `${RDF}type`;
 const SPECIALIZATION_OF = `${PROV}specializationOf`;
-const PREFIXES = `PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}> PREFIX pav: <http://purl.org/pav/> PREFIX foaf: <http://xmlns.com/foaf/0.1/> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>`;
 
 /** The only subjects a model's entry may state things of: a draft, its version, and what a draft's name carries after `#`. */
 const DRAFT_SUBJECT = /^urn:cascade:output-(\d+)(-version)?(#.*)?$/;
@@ -87,89 +87,67 @@ function entryLines(
     });
 }
 
+/** What the proposal checks read of the pod's store (#1124). */
+interface Held {
+  holds(iri: string): boolean;
+  judgment(
+    iri: string,
+  ):
+    | { verdict?: string; members: readonly string[]; retracted: boolean }
+    | undefined;
+  recordFrom(iri: string): { label?: string; from: readonly string[] };
+}
+
+/** The pod's store, as the checks read it. @throws Refusal for a pod that keeps none. */
+function heldIn(pod: Pod): Held {
+  const store = pod.store as Partial<Held> | undefined;
+  if (
+    store?.holds === undefined ||
+    store.judgment === undefined ||
+    store.recordFrom === undefined
+  )
+    throw new Refusal("this pod keeps no store to check a proposal against");
+  return store as Held;
+}
+
 /**
  * The first member of a model's judgment that the pod holds as no record or revision. A person's or an app's statement
  * of a record the pod lacks is kept (N10); a model's is checked before the person is asked, so that a name the model
  * made up is not put to them.
  */
-async function unheldMember(
-  pod: Pod,
+function unheldMember(
+  held: Held,
   members: readonly string[],
-): Promise<string | undefined> {
-  if (members.length === 0) return undefined;
-  const rows = await pod.ask({
-    query: `${PREFIXES}
-      SELECT ?member ?held WHERE {
-        VALUES ?member { ${members.map((member) => `<${member}>`).join(" ")} }
-        BIND (EXISTS { ?member pav:hasCurrentVersion [] } || EXISTS { ?member cascade:version [] } AS ?held)
-      }`,
-  });
-  const held = new Set(
-    rows.flatMap((row) => (row.held === "true" ? [row.member ?? ""] : [])),
-  );
-  return members.find((member) => !held.has(member));
+): string | undefined {
+  return members.find((member) => !held.holds(member));
 }
 
 /** A record, or a revision, by its label and where it came from, as the pod has it; its IRI only when the pod gives it no label. */
-async function recordLine(pod: Pod, record: string): Promise<string> {
-  const rows = await pod.ask({
-    query: `${PREFIXES}
-      SELECT ?label ?importLabel ?documentLabel ?hospital WHERE {
-        OPTIONAL { <${record}> rdfs:label ?label }
-        OPTIONAL {
-          <${record}> cascade:currentRevision ?revision .
-          OPTIONAL { ?revision prov:wasGeneratedBy ?import . OPTIONAL { ?import rdfs:label ?importLabel } }
-          OPTIONAL { ?revision prov:wasDerivedFrom ?document .
-            OPTIONAL { ?document rdfs:label ?documentLabel }
-            OPTIONAL { ?document prov:wasAttributedTo/(rdfs:label|pav:hasCurrentVersion/foaf:name) ?hospital } }
-        }
-      }`,
-  });
-  const label = rows.map((row) => row.label).find((each) => each !== undefined);
-  const from = [
-    ...new Set(
-      rows.flatMap((row) =>
-        [row.hospital, row.documentLabel, row.importLabel].flatMap((each) =>
-          each === undefined ? [] : [oneLine(each)],
-        ),
-      ),
-    ),
-  ];
-  return `- ${label === undefined ? record : oneLine(label)}${from.length === 0 ? "" : ` (${from.join(", ")})`}`;
+function recordLine(held: Held, record: string): string {
+  const { label, from } = held.recordFrom(record);
+  const places = [...new Set(from.map(oneLine))];
+  return `- ${label === undefined ? record : oneLine(label)}${places.length === 0 ? "" : ` (${places.join(", ")})`}`;
 }
 
 /** What the pod holds of the judgment `judgment`: its verdict and its members, and whether a retraction has set it aside. */
-async function judgmentHeld(
-  pod: Pod,
+function judgmentHeld(
+  held: Held,
   judgment: string,
-): Promise<
+):
   | { held: false }
-  | { held: true; retracted: boolean; verdict?: Verdict; members: string[] }
-> {
-  const kinds = await pod.ask({
-    query: `${PREFIXES} SELECT ?judgment WHERE { ?judgment a ?kind FILTER (?judgment = <${judgment}> && ?kind IN (cascade:Judgment, cascade:MatcherJudgmentAssertion)) }`,
-  });
-  if (kinds.length === 0) return { held: false };
-  const retractions = await pod.ask({
-    query: `${PREFIXES} SELECT ?retraction WHERE { ?retraction prov:invalidated <${judgment}> }`,
-  });
-  const said = await pod.ask({
-    query: `${PREFIXES} SELECT ?verdict ?member WHERE { OPTIONAL { <${judgment}> cascade:verdict ?verdict } OPTIONAL { <${judgment}> prov:hadMember ?member } } ORDER BY ?member`,
-  });
+  | { held: true; retracted: boolean; verdict?: Verdict; members: string[] } {
+  const found = held.judgment(judgment);
+  if (found === undefined) return { held: false };
   const verdict = VERDICTS.find(
     (each) =>
       `${CASCADE}${each.replace(/^./, (first) => first.toUpperCase())}` ===
-      said.find((row) => row.verdict !== undefined)?.verdict,
+      found.verdict,
   );
   return {
     held: true,
-    retracted: retractions.length > 0,
+    retracted: found.retracted,
     ...(verdict === undefined ? {} : { verdict }),
-    members: [
-      ...new Set(
-        said.flatMap((row) => (row.member === undefined ? [] : [row.member])),
-      ),
-    ],
+    members: [...new Set(found.members)],
   };
 }
 
@@ -220,7 +198,7 @@ export async function checkProposal(
   let verdict: Verdict | undefined;
   let members: readonly string[];
   if (proposal.kind === "retraction") {
-    const held = await judgmentHeld(pod, proposal.judgment);
+    const held = judgmentHeld(heldIn(pod), proposal.judgment);
     if (!held.held)
       return {
         refused: `the pod holds no judgment ${proposal.judgment} to retract`,
@@ -233,7 +211,7 @@ export async function checkProposal(
     verdict = held.verdict;
   } else {
     members = proposal.members;
-    const unheld = await unheldMember(pod, members);
+    const unheld = unheldMember(heldIn(pod), members);
     if (unheld !== undefined)
       return {
         refused: `${unheld} has no current version in the pod: a model proposes a judgment of records the pod holds`,
@@ -242,7 +220,7 @@ export async function checkProposal(
   const refused = await pod.checkJudgment(proposedTurtle(proposal, recording));
   if (refused !== undefined) return { refused };
   return {
-    shown: await Promise.all(members.map((member) => recordLine(pod, member))),
+    shown: members.map((member) => recordLine(heldIn(pod), member)),
     ...(verdict === undefined ? {} : { verdict }),
   };
 }

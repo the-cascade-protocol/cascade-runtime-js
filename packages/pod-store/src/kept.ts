@@ -91,6 +91,11 @@ export interface StoreCalls {
   personFacts: PodIndex["calls"]["personFacts"];
   labResults: PodIndex["facts"]["labResults"];
   medicationHistory: PodIndex["facts"]["medicationHistory"];
+  variants: PodIndex["facts"]["variants"];
+  variantReports: PodIndex["facts"]["variantReports"];
+  holds: PodIndex["facts"]["holds"];
+  judgment: PodIndex["facts"]["judgment"];
+  recordFrom: PodIndex["facts"]["recordFrom"];
   joinedBy: PodIndex["facts"]["joinedBy"];
   exportLens: PodIndex["facts"]["exportLens"];
 }
@@ -153,6 +158,11 @@ export async function keptOn(
       personFacts: () => calls.personFacts(),
       labResults: (options) => facts.labResults(options),
       medicationHistory: () => facts.medicationHistory(),
+      variants: () => facts.variants(),
+      variantReports: () => facts.variantReports(),
+      holds: (iri) => facts.holds(iri),
+      judgment: (iri) => facts.judgment(iri),
+      recordFrom: (iri) => facts.recordFrom(iri),
       joinedBy: () => facts.joinedBy(),
       exportLens: () => facts.exportLens(),
     },

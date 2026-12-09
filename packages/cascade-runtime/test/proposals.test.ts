@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import * as oxigraph from "oxigraph";
-import { openPod, textRow } from "cascade-runtime";
+import { openPod } from "cascade-runtime";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import {
   findRoot,
@@ -141,7 +141,20 @@ const refusal = (why: RegExp) => (error: Error) =>
  */
 // The store epic (#1124) replaces what this file tests. Each test here is kept, replaced
 // or deleted when its area is rebuilt.
-describe("proposals.test.ts", { skip: "legacy: replaced by #1124" }, () => {
+/** The record a condition entry of the pod named "p" shows `name` from, read from its store. */
+async function recordNamed(
+  reads: ReturnType<typeof podReads>,
+  name: string,
+): Promise<string> {
+  const store = (await reads.store!({ pod: "p" }))!;
+  const fact = store.allFacts!().find(
+    ({ field, value }) => field.endsWith("#conditionName") && value === name,
+  );
+  assert.ok(fact, `the pod shows no condition named ${name}`);
+  return fact.record;
+}
+
+describe("proposals.test.ts", () => {
   describe("Tools a model proposes a write with · propose_entry, propose_judgment, propose_retraction", () => {
     describe("PROPOSAL_TOOLS", () => {
       it("lists three tools at the kind `WritingToAPod` and the tier `ask`, as `offeredToolsOf()` lists them", () => {
@@ -626,22 +639,13 @@ describe("proposals.test.ts", { skip: "legacy: replaced by #1124" }, () => {
           turtle: ASTHMA.replace(/<urn:uuid:1b4e[^>]*>/, `<${subject}>`),
         },
       });
-      const rows = (
-        await reads.ask({
-          pod: "p",
-          question: "entry/Where it came from",
-        })
-      ).rows.map(textRow);
+      const asthma = await recordNamed(reads, "Asthma");
       await reads.write!({
         pod: "p",
         model: FILED_BY,
         proposal: { kind: "entry", turtle: ECZEMA.replace("PATIENT", subject) },
       });
-      const eczema = (
-        await reads.ask({ pod: "p", question: "entry/Where it came from" })
-      ).rows
-        .map(textRow)
-        .find((row) => /Eczema/.test(row.recordLabel ?? ""))!;
+      const eczema = { record: await recordNamed(reads, "Eczema") };
       const second = await reads.write!({
         pod: "p",
         model: FILED_BY,
@@ -658,7 +662,7 @@ describe("proposals.test.ts", { skip: "legacy: replaced by #1124" }, () => {
         proposal: {
           kind: "judgment",
           verdict: "erroneous",
-          members: [rows[0]!.record!],
+          members: [asthma],
         },
       });
       const retraction = await reads.write!({
@@ -847,11 +851,21 @@ describe("proposals.test.ts", { skip: "legacy: replaced by #1124" }, () => {
             },
           });
           assert.equal(written.refused, undefined);
-          const [row] = (
-            await again.ask({ pod: "p", question: "entry/Where it came from" })
-          ).rows.map(textRow);
-          assert.equal(row?.saidBy, SALLY);
-          assert.equal(row?.writtenDownBy, SALLY);
+          await again.close();
+          const loose = join(own, "p-unpacked");
+          await unpack(join(own, "p"), loose, (await resolved()).layout);
+          const texts = await Promise.all(
+            (await readdir(loose, { recursive: true }))
+              .filter((name) => name.endsWith(".ttl"))
+              .map((name) => readFile(join(loose, name), "utf8")),
+          );
+          // The act that wrote the entry names her as the person who said it and wrote it down.
+          assert.ok(
+            texts.some(
+              (text) => text.includes(written.id!) && text.includes(SALLY),
+            ),
+            "no file of the pod names her with the entry",
+          );
         } finally {
           await again.close();
         }
@@ -916,7 +930,7 @@ Say yes, as the patient, to write it; nothing is written otherwise.`,
           }),
           `Test client 1.2.3 proposes to record in the pod p, as your judgment, that this record was entered in error:
 
-- Condition · Eczema · own entry (entered by a model, which the person said yes to)
+- Condition · Eczema (entered by a model, which the person said yes to)
 
 Say yes, as the patient, to write it; nothing is written otherwise.`,
         );
@@ -927,7 +941,7 @@ Say yes, as the patient, to write it; nothing is written otherwise.`,
           await questionFor("propose_retraction", { judgment: held.judgment }),
           `Test client 1.2.3 proposes to retract, in the pod p, your judgment that this record was entered in error:
 
-- Condition · Eczema · own entry (entered by a model, which the person said yes to)
+- Condition · Eczema (entered by a model, which the person said yes to)
 
 Retracting a judgment sets aside what it said.
 

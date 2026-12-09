@@ -143,7 +143,7 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
       );
     });
 
-    it("returns the pods' names at `pods`, and a named question's rows at `answers`, to a request that holds the launch cookie", async () => {
+    it("returns the pods' names at `pods`, and a pod's imports at `imports`, to a request that holds the launch cookie", async () => {
       const pods = await post("pods", { origin, cookie });
       assert.equal(pods.status, 200);
       assert.deepEqual(
@@ -152,21 +152,19 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
         ),
         ["alex-rivera"],
       );
-      const answered = await post(
-        "answers",
+      const listed = await post(
+        "imports",
         { origin, cookie },
         { pod: "alex-rivera" },
       );
-      assert.equal(answered.status, 200);
-      const { answers } = (await answered.json()) as {
-        answers: Record<string, unknown[]>;
-      };
-      assert.ok(answers["pod/What each import brought in"]!.length > 0);
+      assert.equal(listed.status, 200);
+      const { items } = (await listed.json()) as { items: unknown[] };
+      assert.ok(items.length > 0);
     });
 
     it("answers 400 with the rules' reason for a pod there is none of", async () => {
       const refused = await post(
-        "answers",
+        "entries",
         { origin, cookie },
         { pod: "nobody" },
       );

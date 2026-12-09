@@ -8,6 +8,7 @@ import { openPod, tablesBeside } from "../index.js";
 import { keptStore } from "./store.js";
 import type { KeepStore, Pod } from "../pod.js";
 import type { Tables } from "../tables.js";
+import { storeRows } from "../pod-tools.js";
 import {
   CHANGE_TOOLS,
   citedLabChange,
@@ -108,18 +109,6 @@ export function podReads(
     async pods() {
       return { pods: (await host.names()).map((name) => ({ name })) };
     },
-    async ask({ pod, question, limit, offset = 0 }) {
-      const rows = await (await podNamed(pod)).ask(question);
-      return {
-        question,
-        total: rows.length,
-        ...(offset === 0 ? {} : { offset }),
-        rows: rows.slice(
-          offset,
-          limit === undefined ? undefined : offset + limit,
-        ),
-      };
-    },
     async store({ pod }) {
       return (await podNamed(pod)).store;
     },
@@ -195,6 +184,7 @@ export function podReads(
             variantClassification: (variant) =>
               tables.variantClassification(variant),
             agreement: () => pod.agreement(),
+            ...storeRows(pod),
           };
         },
       }),
