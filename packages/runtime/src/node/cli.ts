@@ -58,23 +58,7 @@ import {
 import { kitAssertions, kitCountsLine, kitFindings } from "../kit-findings.js";
 import { kitsOf } from "../kit.js";
 import { loadAdapters, ofMediaType } from "../load-adapter.js";
-import {
-  fixtureNames,
-  sqlCheckAssertions,
-  sqlFunctionAssertions,
-  unchosenSqlAssertions,
-} from "../sql-check.js";
-import {
-  sqlStaticAssertions,
-  sqlWholeRunAssertions,
-} from "../sql-static-check.js";
-import {
-  exitCodeOf,
-  seconds,
-  sqlCheckOptions,
-  sqlOnly,
-  summary,
-} from "./sql-run.js";
+import { exitCodeOf, summary } from "./outcomes.js";
 
 const RUNTIME = "cascade-runtime-js";
 const KIT = "conformance/";
@@ -153,23 +137,8 @@ async function conformance(args: string[]): Promise<number> {
       jobs: { type: "string" },
       // Set by a run that shards: where a shard writes its assertions, as JSON, instead of the report.
       assertions: { type: "string" },
-      // Set by a run that shards: the share of the fixtures this run checks the vocabulary's SQL over, as index/count.
-      sql: { type: "string" },
-      // The fixtures, or the `.sql` or `.rq` paths, whose SQL comparison is the only thing this run does.
-      "sql-only": { type: "string", multiple: true },
     },
   });
-  if (values["sql-only"] !== undefined) {
-    const clash = (
-      ["sql", "feature", "assertions", "report", "jobs", "folder"] as const
-    )
-      .filter((option) => (values[option]?.length ?? 0) > 0)
-      .map((option) => `--${option}`);
-    if (clash.length > 0)
-      throw new Error(
-        `--sql-only runs the named SQL comparisons and nothing else, over the vocabulary beside this checkout, so it is not given with ${clash.join(", ")}: a --folder is read only where there is no sibling checkout, and an author checks the sibling`,
-      );
-  }
   const root = findRoot(dirname(fileURLToPath(import.meta.url)));
   const config = await readConfig(root);
   const report = absolute(
@@ -179,11 +148,6 @@ async function conformance(args: string[]): Promise<number> {
   if (values.assertions === undefined)
     log(`conformance: on Oxigraph's ${usedOxigraph().name} build`);
   const vocabulary = await resolveVocabulary(root, config, folders, log);
-  if (values["sql-only"] !== undefined)
-    return sqlOnly(
-      new FolderFiles(vocabulary.folder, vocabulary.iri),
-      values["sql-only"],
-    );
   const options = {
     siblingsIn: await siblingsOf(root),
     folders,
@@ -196,33 +160,10 @@ async function conformance(args: string[]): Promise<number> {
   const files = new FolderFiles(vocabulary.folder, vocabulary.iri);
   const converting = adaptersLoader(config, options);
   try {
-    if (values.sql !== undefined && values.assertions !== undefined) {
-      await writeFile(
-        values.assertions,
-        JSON.stringify(await sqlCheckDealt(files, dealOf(values.sql))),
-      );
-      return 0;
-    }
     const shards =
       values.feature === undefined && values.assertions === undefined
         ? await shardsOf(files, jobsOf(values.jobs))
         : [];
-    const whole =
-      values.feature === undefined && values.assertions === undefined;
-    // Sharded, the SQL check is dealt to runs of its own beside the feature shards; else it runs here, beside the features.
-    // While the store epic replaces the `.sql` twins, a whole run makes no SQL comparison; `--sql` and `--sql-only` still do.
-    const started = performance.now();
-    const checked =
-      whole && !SQL_CHECK_SKIPPED
-        ? shards.length > 1
-          ? sqlChecksBesideTheShards(files)
-          : sqlAssertions(files)
-        : Promise.resolve([]);
-    checked.catch(() => undefined);
-    if (whole && SQL_CHECK_SKIPPED !== undefined)
-      log(`the vocabulary's SQL: not compared, ${SQL_CHECK_SKIPPED}`);
-    // Each SQL shard's assertions and the seconds from the start to its end, for the line that says what the check took.
-    const sqlShards: { assertions: number; ended: number }[] = [];
     const assertions =
       shards.length > 1
         ? await shardedRun(
@@ -230,22 +171,9 @@ async function conformance(args: string[]): Promise<number> {
               ...shards.map((features) =>
                 features.flatMap((feature) => ["--feature", feature]),
               ),
-              ...(SQL_CHECK_SKIPPED
-                ? []
-                : shards.map((_, index) => [
-                    "--sql",
-                    `${index}/${shards.length}`,
-                  ])),
             ],
             values.folder,
             { iri: files.iri, features: await featuresOf(files) },
-            (shard, written) => {
-              if (shard[0] === "--sql")
-                sqlShards.push({
-                  assertions: written,
-                  ended: performance.now() - started,
-                });
-            },
           )
         : await conformed(
             files,
@@ -257,19 +185,11 @@ async function conformance(args: string[]): Promise<number> {
       await writeFile(values.assertions, JSON.stringify(assertions));
       return 0;
     }
-    if (sqlShards.length > 0)
-      log(
-        `the vocabulary's SQL: ${(await checked).length + sqlShards.reduce((sum, { assertions }) => sum + assertions, 0)} assertions in ${seconds(Math.max(...sqlShards.map(({ ended }) => ended)))} s, over ${sqlShards.length} runs beside the features'`,
-      );
-    const sqlSeen =
-      values.feature === undefined ? [...assertions, ...(await checked)] : [];
     const everything =
       values.feature === undefined
         ? [
             ...assertions,
             ...(await kitFindingAssertions(files, config, converting.adapters)),
-            ...(await checked),
-            ...sqlWholeRunAssertions(files, sqlSeen),
           ]
         : assertions;
     await reported(everything, report, vocabulary, adapters);
@@ -278,9 +198,6 @@ async function conformance(args: string[]): Promise<number> {
     await converting.end();
   }
 }
-
-/** Why a whole conformance run makes no SQL comparison: the store epic replaces the vocabulary's `.sql` twins. */
-const SQL_CHECK_SKIPPED: string | undefined = "legacy: replaced by #1124";
 
 /**
  * The adapters `config` names, loaded the first time they are asked for, once for every conversion of the run; `end`
@@ -321,65 +238,6 @@ async function kitFindingAssertions(
   });
   log(kitCountsLine(found));
   return kitAssertions(found, await kitsOf(files), files.iri);
-}
-
-/**
- * One assertion for each of the six SQL functions, that it gives each vector's output, and one for each comparison of a
- * `.sql` the vocabulary's fixtures choose, that it gives its `.rq`'s rows over the fixture as this runtime builds it.
- */
-async function sqlAssertions(files: FolderFiles): Promise<Assertion[]> {
-  const started = performance.now();
-  const assertions = [
-    ...(await sqlChecksBesideTheShards(files)),
-    ...(await sqlCheckDealt(files, [0, 1])),
-  ];
-  log(
-    `the vocabulary's SQL: ${assertions.length} assertions in ${seconds(performance.now() - started)} s`,
-  );
-  return assertions;
-}
-
-/**
- * The SQL check's assertions that no fixture is dealt: each function's vectors, each `.sql` no fixture chooses, and the
- * checks over the SQL files themselves.
- */
-async function sqlChecksBesideTheShards(
-  files: FolderFiles,
-): Promise<Assertion[]> {
-  return [
-    ...(await sqlFunctionAssertions(files, () => new OxigraphStore())),
-    ...(await unchosenSqlAssertions({
-      vocabulary: files,
-      newStore: () => new OxigraphStore(),
-    })),
-    ...(await sqlStaticAssertions(await sqlCheckOptions(files))),
-  ];
-}
-
-/**
- * The SQL check over the fixtures dealt to the run `index` of `count`: each `count`-th fixture from the `index`-th, each
- * compared on the `.sql` files and lenses its manifest chooses.
- */
-async function sqlCheckDealt(
-  files: FolderFiles,
-  [index, count]: readonly [number, number],
-): Promise<Assertion[]> {
-  return sqlCheckAssertions(
-    await sqlCheckOptions(files),
-    (await fixtureNames(files)).filter((_, at) => at % count === index),
-  );
-}
-
-function dealOf(given: string): [number, number] {
-  const [index = -1, count = 0] = given.split("/").map(Number);
-  if (
-    !Number.isInteger(index) ||
-    !Number.isInteger(count) ||
-    index < 0 ||
-    index >= count
-  )
-    throw new Error(`--sql ${given} is not index/count, 0 <= index < count`);
-  return [index, count];
 }
 
 function jobsOf(given: string | undefined): number {

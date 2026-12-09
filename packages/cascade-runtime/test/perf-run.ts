@@ -27,7 +27,6 @@ import {
 } from "./perf-rows.js";
 import { againRows, SCENARIO_OF } from "./perf-scenarios/after-first-import.js";
 import { closeProbedRows, closeRows } from "./perf-scenarios/close.js";
-import { eachQueryRows, eachQueryTotal } from "./perf-scenarios/each-query.js";
 import { fileOpsAt } from "./perf-scenarios/file-ops.js";
 import { floorAt } from "./perf-scenarios/floor.js";
 import {
@@ -130,7 +129,6 @@ async function scenariosAt(
   const needsPod =
     wants("reopen-first-answer") ||
     wants("question-page") ||
-    (wants("each-query") && !encrypted) ||
     wants("reimport-identical") ||
     wants("reimport-changed") ||
     wants("add-one-record") ||
@@ -311,21 +309,6 @@ async function scenariosAt(
         questionPageRows,
         questionPageTotal,
       );
-    // Every query of the vocabulary on both engines, over a copy of the pod; a sealed pod keeps no database to ask. It is asked once,
-    // by every run, with no probe and no CPU profile: on a real pod of the large size, on a laptop, the reference engine took
-    // about 19 minutes for the few questions it answers slowly (a hosted runner has not been measured on it), so a median of three
-    // and a probed run of it would be an hour or more, and what each query took is what the page reads, not where the time went.
-    if (wants("each-query") && !encrypted)
-      await onCopiesOf(
-        "each-query",
-        fresh0,
-        "each-query",
-        {},
-        eachQueryRows,
-        eachQueryTotal,
-        { repeats: 1, cpu: false, probe: false },
-      );
-
     // The jobs of every day: the same document again, with ten source entries changed, and with one more, each as an import
     // into a copy. A job is a process of its own with its own seed for ids and a clock later than the first import's
     // (`label` and `n`: see `pinClock`), so what it writes never repeats a name the first import wrote.
