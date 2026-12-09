@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { keptStore } from "@cascade-runtime/pod-store/node";
@@ -79,6 +80,31 @@ describe("a pod that keeps a store and matches what it imports", () => {
     }
   });
   after(() => pod.close());
+
+  it("lists a medication Priya enters by hand as an entry of its own", async () => {
+    // Her loratadine (E7, P15), entered as the kit holds it, with her for the kit's Priya.
+    const typed = (
+      await readFile(
+        join(await kitDownload(KIT, "x-e2"), "../../entries/a1.ttl"),
+        "utf8",
+      )
+    ).replaceAll(
+      "<urn:uuid:1df86788-b7f6-4417-87bc-5e36cd211759>",
+      `<${pod.subject}>`,
+    );
+    const entered = await pod.enter(typed);
+    assert.equal(entered.refused, undefined, entered.refused);
+    const page = pod.store?.entries?.({
+      kind: "medication",
+      q: "loratadine",
+    }) as {
+      entries: { id: string; name: string | null; sources: number }[];
+    };
+    assert.deepEqual(
+      page.entries.map(({ name, sources }) => ({ name, sources })),
+      [{ name: "loratadine 10 MG Oral Tablet", sources: 1 }],
+    );
+  });
 
   it("lists Kestrel Harbor's two aspirin allergies as one entry of two sources", () => {
     const page = pod.store?.entries?.({ kind: "allergy", q: "aspirin" }) as {
