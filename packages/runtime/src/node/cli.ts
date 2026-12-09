@@ -11,7 +11,6 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { vocabularyDerive } from "../build.js";
 import { writeViews } from "../dataset.js";
 import { archivedFiles } from "../archives.js";
 import {
@@ -517,7 +516,6 @@ async function conformed(
     importers: importersNamed(importers),
     adapters,
     layout,
-    derive: await vocabularyDerive(files, layout),
     // Read before the tools load: the other way round, V8's deoptimizer crashed inside this read on the Node before 24 (vocabulary#397); not shown unneeded on 24.
     shapes: await Shapes.read(files, () => new OxigraphStore()),
     tools: await toolsOffered(),

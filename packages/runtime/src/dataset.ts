@@ -70,17 +70,14 @@ export async function built(
 
 /**
  * The pod as it stood after the step, in the store: each RDF file a named graph, named by the pod's address plus its
- * path, as the writer that took the step holds it; what `derive` adds for the lens; and `urn:cascade:steps`, outside the
+ * path, as the writer that took the step holds it, nothing derived; and `urn:cascade:steps`, outside the
  * union, listing each file new to the pod that each step through this one wrote, the files that arrived from another
  * writer under the step that wrote them there.
  */
 export async function dataset(
   replayed: Replayed,
   through: string,
-  lens: string,
   store: Store,
-  derive?: Derive,
-  samesStillJoined?: SamesStillJoined,
 ): Promise<Union> {
   const index = replayed.steps.findLastIndex(
     ({ step }) => step.name === through,
@@ -101,12 +98,10 @@ export async function dataset(
     replayed.layout,
     address,
     filesRead(steps),
-    steps.at(-1)?.step.when,
+    undefined,
     replayed.title,
-    lens,
+    "everyday",
     union,
-    derive,
-    samesStillJoined,
   );
   await addLayout(union, replayed.layout, address);
   await store.add(

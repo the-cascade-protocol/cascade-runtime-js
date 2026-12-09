@@ -27,7 +27,6 @@ export const PAV = "http://purl.org/pav/";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const FOAF = "http://xmlns.com/foaf/0.1/";
 const PIM = "http://www.w3.org/ns/pim/space#";
-const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
 
 export const KINDS: Readonly<Record<string, string>> = {
   allergy: `${CASCADE}AllergyOrIntolerance`,
@@ -35,6 +34,7 @@ export const KINDS: Readonly<Record<string, string>> = {
   immunization: `${CASCADE}Vaccination`,
   procedure: `${CASCADE}MedicalProcedure`,
   medication: `${CASCADE}PrescribedOrReportedMedication`,
+  dispense: `${CASCADE}MedicationDispense`,
   "lab result": `${CASCADE}LaboratoryTestResult`,
   observation: `${CASCADE}Observation`,
   note: `${CASCADE}ClinicalNoteOrDocument`,
@@ -242,6 +242,8 @@ export class Words {
   readonly #kit: string;
   #references: Promise<Graph> | undefined;
   readonly #names = new Map<string, string>();
+  readonly #entryOf:
+    ((record: string) => Promise<string | undefined>) | undefined;
 
   constructor(options: {
     readonly store: Dataset;
@@ -253,7 +255,10 @@ export class Words {
     /** The folder of the feature file, which a kit's `expected/handles.json` is under. */
     readonly folder: string;
     readonly handles?: Handles;
+    /** The entry holding a record, as the pod's store names it (#1124). */
+    readonly entryOf?: (record: string) => Promise<string | undefined>;
   }) {
+    this.#entryOf = options.entryOf;
     this.#store = options.store;
     this.#newStore = options.newStore;
     this.#replayed = options.replayed;
@@ -514,7 +519,7 @@ export class Words {
     if (person !== undefined) return this.#remember(words, person.subject);
     if (/^[A-Z][a-z]+$/.test(words)) {
       const related = await this.#select(
-        `SELECT DISTINCT ?person WHERE { ?person a <${CASCADE}RelatedPerson> ; <${PAV}hasCurrentVersion>/<${FOAF}name> ${JSON.stringify(words)} }`,
+        `SELECT DISTINCT ?person WHERE { ?person a <${CASCADE}RelatedPerson> . ?version <${PROV}specializationOf> ?person ; <${FOAF}name> ${JSON.stringify(words)} }`,
       );
       if (related.length === 1)
         return this.#remember(words, related[0]?.[0] ?? "");
@@ -548,11 +553,10 @@ export class Words {
     const entry = /^the entry of (.+)$/.exec(words);
     if (entry !== null) {
       const record = await this.record(entry[1] ?? "");
-      return this.#one(
-        words,
-        `SELECT DISTINCT ?entry WHERE { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${record}> } }`,
-        "entry",
-      );
+      const held = await this.#entryOf?.(record);
+      if (held === undefined)
+        throw new Error(`"${words}" names no entry in the pod`);
+      return this.#remember(words, held);
     }
     const reference = await this.reference(words);
     if (reference !== undefined) return reference;

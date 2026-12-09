@@ -1912,11 +1912,17 @@ export function storeMatcherInputs(
     ruleList: async () => {
       const version = references.current(await references.ruleList(), []);
       if (version === undefined) return undefined;
+      // A rule list M11 refuses runs nothing, so a read rechecks nothing under it.
       const found = await matcherRules(
         new Graph(await references.rows(version)),
         vocabulary,
-      );
-      return { version, rules: found.map(({ rule }) => rule) };
+      ).catch((error: unknown) => {
+        if (error instanceof Refusal) return undefined;
+        throw error;
+      });
+      return found === undefined
+        ? undefined
+        : { version, rules: found.map(({ rule }) => rule) };
     },
     tables: {
       index: references.index.triples,
