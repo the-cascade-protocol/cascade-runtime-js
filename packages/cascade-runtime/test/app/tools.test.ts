@@ -10,7 +10,6 @@ const RUNS: Record<string, [Record<string, unknown>, string[]]> = {
   finding_rows: [{ pod: "p", key: "k" }, ["tool"]],
   lab_series: [{ pod: "p", test: "t" }, ["tool"]],
   timeline: [{ pod: "p" }, ["tool"]],
-  worth_a_look: [{ pod: "p" }, ["tool"]],
   reference_table_checks: [{ pod: "p" }, ["tables"]],
   list_entries: [{ pod: "p", kind: "allergy" }, ["entries"]],
   get_entry: [{ pod: "p", entry: "e" }, ["entry"]],

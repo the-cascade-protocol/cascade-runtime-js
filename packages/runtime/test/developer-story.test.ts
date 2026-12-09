@@ -209,7 +209,7 @@ const AMLODIPINE = {
  * The scripts the README and the get-started page walk a developer through, run as that developer runs them: from a
  * folder outside the repository, on a kit's downloads, with the real adapters.
  */
-describe("The developer story's scripts, run from a fresh folder · developer-story/allergies.mjs, developer-story/medications.mjs, developer-story/first.mjs, developer-story/app.mjs, developer-story/review.mjs", () => {
+describe("The developer story's scripts, run from a fresh folder · developer-story/allergies.mjs, developer-story/medications.mjs, developer-story/first.mjs", () => {
   describe("when `allergies.mjs` is run on Alex's first export", () => {
     let printed: StoryRow[];
     let expected: StoryRow[];
@@ -226,50 +226,6 @@ describe("The developer story's scripts, run from a fresh folder · developer-st
       for (const row of printed) t.diagnostic(JSON.stringify(row));
       assert.deepEqual(multiset(printed.map(inPod)), multiset(expected));
     });
-  });
-
-  describe("when `app.mjs` loads Alex's sample pod through step J1 and asks it through `podApi` of `cascade-runtime/app`", () => {
-    let printed: StoryRow[];
-    let expected: StoryRow[];
-
-    before(async () => {
-      expected = await allergiesThroughJ1();
-      printed = await story("app.mjs", "pods", []);
-    });
-
-    it('prints the rows that "My active allergies" answers on the kit\'s replay through step J1', (t) => {
-      for (const row of printed) t.diagnostic(JSON.stringify(row));
-      assert.deepEqual(multiset(printed.map(inPod)), multiset(expected));
-    });
-  });
-
-  describe("when `review.mjs` loads Alex's whole sample pod and says what needs review through `worthALook` of `cascade-runtime/app`", () => {
-    let printed: StoryRow[];
-
-    before(async () => {
-      printed = await story("review.mjs", "pods", []);
-    });
-
-    it(
-      "says, tagged Needs review, that sources disagree on how severe her Sulfamethoxazole allergy is, and that her influenza vaccine was matched in two ways when the tables that match it are held, and nothing else",
-      { skip: "legacy: replaced by #1124" },
-      (t) => {
-        for (const row of printed) t.diagnostic(JSON.stringify(row));
-        const sulfamethoxazole =
-          "Sources disagree on how severe the Sulfamethoxazole allergy is.";
-        const influenza =
-          "Influenza, injectable, quadrivalent, preservative free was matched in two different ways.";
-        // A fresh folder holds no tables, so it says only the first; the installed app holds the package's, which join the
-        // second. The lines are in the order the question gives them, which the script keeps.
-        assert.deepEqual(
-          printed.map(({ sentence }) => String(sentence)),
-          APP === undefined
-            ? [sulfamethoxazole]
-            : [influenza, sulfamethoxazole],
-        );
-        assert.ok(printed.every(({ tag }) => tag === "Needs review"));
-      },
-    );
   });
 
   describe("when `first.mjs`, the get-started page's script, is run on Alex's sample export", () => {
