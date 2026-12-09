@@ -27,6 +27,7 @@ interface Revision {
 const NONE = "";
 
 export class CurrentRevisions {
+  readonly #put;
   readonly #revisions;
   readonly #erroneous;
   readonly #befores;
@@ -39,30 +40,42 @@ export class CurrentRevisions {
   readonly #drop;
 
   constructor(readonly db: Database) {
-    this.#revisions = db.prepare(
-      `SELECT iri, version, source_changed_instant AS changed, observed_as_of_instant AS observed
-       FROM revision WHERE record = ?`,
+    // The records a pass works out, in a table of their own, so that each step reads all of them in one query.
+    db.exec(
+      "CREATE TEMP TABLE IF NOT EXISTS current_at (record TEXT PRIMARY KEY) WITHOUT ROWID",
     );
+    this.#put = db.prepare(
+      "INSERT OR IGNORE INTO temp.current_at (record) VALUES (?)",
+    );
+    this.#revisions = db.prepare(
+      `SELECT revision.record, revision.iri, revision.version, revision.source_changed_instant AS changed,
+              revision.observed_as_of_instant AS observed
+       FROM temp.current_at at JOIN revision ON revision.record = at.record`,
+    );
+    // Judgments are few: each is read once for every record of the pass, from the judgments' side.
     this.#erroneous = db.prepare(
-      `SELECT DISTINCT member.member AS revision
-       FROM revision JOIN judgment_member member ON member.member = revision.iri
-       JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
-       WHERE revision.record = ?`,
+      `SELECT DISTINCT revision.record, member.member AS revision
+       FROM persons_judgment judgment JOIN judgment_member member ON member.judgment = judgment.iri
+       JOIN revision ON revision.iri = member.member
+       JOIN temp.current_at at ON at.record = revision.record
+       WHERE judgment.verdict = 'cascade:Erroneous'`,
     );
     this.#befores = db.prepare(
-      `SELECT DISTINCT judgment.earlier_member AS earlier, member.member AS later
-       FROM revision earlier
-       JOIN persons_judgment judgment ON judgment.earlier_member = earlier.iri AND judgment.verdict = 'cascade:Before'
+      `SELECT DISTINCT earlier.record, judgment.earlier_member AS earlier, member.member AS later
+       FROM persons_judgment judgment
+       JOIN revision earlier ON earlier.iri = judgment.earlier_member
+       JOIN temp.current_at at ON at.record = earlier.record
        JOIN judgment_member member ON member.judgment = judgment.iri AND member.member <> judgment.earlier_member
        JOIN revision later ON later.iri = member.member AND later.record = earlier.record
-       WHERE earlier.record = ?`,
+       WHERE judgment.verdict = 'cascade:Before'`,
     );
     this.#discounted = db.prepare(
-      `SELECT DISTINCT made.revision
-       FROM revision JOIN revision_activity made ON made.revision = revision.iri
-       JOIN judgment_member member ON member.member = made.activity
-       JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:ClockDiscounted'
-       WHERE revision.record = ?`,
+      `SELECT DISTINCT revision.record, made.revision
+       FROM persons_judgment judgment JOIN judgment_member member ON member.judgment = judgment.iri
+       JOIN revision_activity made ON made.activity = member.member
+       JOIN revision ON revision.iri = made.revision
+       JOIN temp.current_at at ON at.record = revision.record
+       WHERE judgment.verdict = 'cascade:ClockDiscounted'`,
     );
     this.#documents = db.prepare(
       `SELECT read.document,
@@ -99,10 +112,12 @@ export class CurrentRevisions {
   /** Works out again the current revision of each record named, and keeps it. */
   workOut(records: Iterable<string>): void {
     this.db.transaction(() => {
-      for (const record of records) {
-        const picked = this.pick(record);
-        if (picked?.version == null) this.#drop.run(record);
-        else this.#keep.run(record, picked.iri, picked.version);
+      const named = new Set(records);
+      const picked = this.#pickAll(named);
+      for (const record of named) {
+        const pick = picked.get(record);
+        if (pick?.version == null) this.#drop.run(record);
+        else this.#keep.run(record, pick.iri, pick.version);
       }
     });
   }
@@ -122,13 +137,51 @@ export class CurrentRevisions {
 
   /** The ladder's pick of the record's revisions, or undefined when none is left. */
   pick(record: string): Revision | undefined {
-    const all = this.#revisions.all(record) as unknown as Revision[];
-    if (all.length === 0) return undefined;
-    const erroneous = this.#strings(this.#erroneous, record, "revision");
-    const befores = this.#befores.all(record) as unknown as {
-      earlier: string;
-      later: string;
-    }[];
+    return this.#pickAll(new Set([record])).get(record);
+  }
+
+  /** The ladder's pick for each record named, read in one query a step for all of them. */
+  #pickAll(records: ReadonlySet<string>): Map<string, Revision> {
+    const { db } = this;
+    db.exec("DELETE FROM temp.current_at");
+    for (const record of records) this.#put.run(record);
+    const revisions = group(
+      this.#revisions.all() as unknown as (Revision & { record: string })[],
+    );
+    const erroneous = new Set(
+      this.#erroneous.all().map((row) => String(row["revision"])),
+    );
+    const befores = group(
+      this.#befores.all() as unknown as {
+        record: string;
+        earlier: string;
+        later: string;
+      }[],
+    );
+    const discounted = new Set(
+      this.#discounted.all().map((row) => String(row["revision"])),
+    );
+    db.exec("DELETE FROM temp.current_at");
+    const picked = new Map<string, Revision>();
+    for (const [record, all] of revisions) {
+      const first = this.#ladder(
+        all,
+        erroneous,
+        befores.get(record) ?? [],
+        discounted,
+      );
+      if (first !== undefined) picked.set(record, first);
+    }
+    return picked;
+  }
+
+  /** The ladder over one record's revisions. */
+  #ladder(
+    all: readonly Revision[],
+    erroneous: ReadonlySet<string>,
+    befores: readonly { earlier: string; later: string }[],
+    discounted: ReadonlySet<string>,
+  ): Revision | undefined {
     const placedBefore = (from: string, to: string): boolean => {
       const seen = new Set<string>();
       const next = [from];
@@ -161,7 +214,6 @@ export class CurrentRevisions {
     );
     // A revision carrying no observation time is kept, ranked below every one that carries one.
     const ordered = this.#notLaterInAncestry(candidates);
-    const discounted = this.#strings(this.#discounted, record, "revision");
     const seen = ({ iri, observed }: Revision): string =>
       discounted.has(iri) ? NONE : (observed ?? NONE);
     const latestSeen = ordered.reduce(
@@ -230,4 +282,17 @@ export class CurrentRevisions {
   ): Set<string> {
     return new Set(statement.all(parameter).map((row) => String(row[column])));
   }
+}
+
+/** Rows by their record, in the order read. */
+function group<T extends { readonly record: string }>(
+  rows: readonly T[],
+): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = grouped.get(row.record);
+    if (list === undefined) grouped.set(row.record, [row]);
+    else list.push(row);
+  }
+  return grouped;
 }
