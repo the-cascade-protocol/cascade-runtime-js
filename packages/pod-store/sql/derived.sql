@@ -66,6 +66,21 @@ WHERE NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = judgment.iri)
                          AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri))
            AND NOT EXISTS (SELECT 1 FROM matcher_stale WHERE matcher_stale.judgment = judgment.iri)));
 
+-- The export lens (the vocabulary's queries/lenses/export.rq), stricter, for records sent elsewhere: it counts what the
+-- everyday lens counts but a matcher judgment resting on anything other than the same code, or code and date, or code
+-- and period, or made with a reference version that is not its series' current one, whether or not the current version
+-- joins its members. `export_dropped` holds those, worked out when the lens is read (src/export.ts), and
+-- `export_member` the entries the lens makes, as `entry_member` holds the everyday lens's.
+CREATE TABLE IF NOT EXISTS export_dropped (judgment TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+CREATE VIEW IF NOT EXISTS export_judgment AS
+SELECT judgment.* FROM counting_judgment judgment
+WHERE NOT EXISTS (SELECT 1 FROM export_dropped WHERE export_dropped.judgment = judgment.iri);
+CREATE TABLE IF NOT EXISTS export_member (
+  record TEXT PRIMARY KEY,
+  entry  TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS export_member_entry ON export_member (entry);
+
 -- What the matcher looks up (src/matcher.ts): a version's statements, the versions that state one code, and the record
 -- a current version is of.
 CREATE INDEX IF NOT EXISTS other_subject ON other (subject, predicate);

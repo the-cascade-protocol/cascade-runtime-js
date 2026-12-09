@@ -6,6 +6,7 @@ import type {
 } from "@cascade-runtime/runtime";
 import { PodMatcher } from "./matcher.js";
 import { takeTables } from "./tables.js";
+import { workOutExport } from "./export.js";
 import { KINDS, Reads } from "./reads.js";
 import { PodIndex } from "./pod-index.js";
 import type { PodStore } from "./index.js";
@@ -55,6 +56,7 @@ export async function entriesRead(
     readonly tables: StoreTables;
     readonly layout: Layout;
   },
+  under: "everyday" | "export" = "everyday",
 ): Promise<EntriesRead> {
   const index = new PodIndex(newStore(), pod, address);
   await index.take([...paths].sort());
@@ -68,11 +70,15 @@ export async function entriesRead(
   }
   index.workOutAll();
   const { db } = index.store;
+  // Under the export lens the entries are its own; what an entry shows, the review and the left-out records are the
+  // everyday lens's, which the export lens does not change.
+  if (under === "export") workOutExport(db);
+  const members = under === "export" ? "export_member" : "entry_member";
   const ofKind = db.prepare(
-    `SELECT member.entry, member.record FROM entry_member member
+    `SELECT member.entry, member.record FROM ${members} member
      JOIN record ON record.iri = member.record WHERE record.kind = ? ORDER BY member.entry, member.record`,
   );
-  const holding = db.prepare("SELECT entry FROM entry_member WHERE record = ?");
+  const holding = db.prepare(`SELECT entry FROM ${members} WHERE record = ?`);
   const row = db.prepare(
     `SELECT entry.kind, entry.status, entry.criticality, entry.abatement, entry.status_from, entry.lead
      FROM entry_member member JOIN entry ON entry.iri = member.entry WHERE member.record = ?`,
