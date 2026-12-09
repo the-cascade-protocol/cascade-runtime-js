@@ -46,7 +46,6 @@ import {
   type HeldState,
   type KeptStore,
   type OnProgress,
-  type WrittenFile,
   Refusal,
   type StepContext,
   type StepFile,
@@ -56,7 +55,6 @@ import { type StoreFactory } from "./store.js";
 const PROV = "http://www.w3.org/ns/prov#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const TYPE = `${RDF}type`;
-const REVISION = "revision";
 
 export interface CorePodOptions {
   /** The pod's files, named by its address. */
@@ -84,17 +82,10 @@ export interface CorePodOptions {
   /** Told each new last snapshot once its act is written, to keep it outside the pod; a failure loses only the head. */
   readonly keepHead?: (head: Head) => Promise<void>;
   /**
-   * Told of every file a step wrote, in the order written, with the statements of those the runtime wrote from
-   * triples, so a store kept beside the pod takes them without reading them back.
+   * The store kept beside the pod, made over the pod's files when a step or read first needs it, which is told of every
+   * file a step writes and which the matcher runs over. A fork or a new writer makes its own over its copy of the files.
    */
-  readonly written?: (files: readonly WrittenFile[]) => Promise<void>;
-  /** What the pod holds of the records a step names, read from a store kept beside the pod (`StepContext.held`). */
-  readonly held?: HeldState;
-  /**
-   * A store kept beside the pod, made over the pod's files when a step first needs it, when `held` and `written` are not
-   * given: a fork or a new writer makes its own over its copy of the files. The matcher then runs over it.
-   */
-  readonly keptStore?: (pod: Files, address: string) => Promise<KeptStore>;
+  readonly keptStore: (pod: Files, address: string) => Promise<KeptStore>;
 }
 
 /** A writer's last snapshot: its name and its set hash, and what it keeps of the set it hashed. */
@@ -475,8 +466,8 @@ export class CorePod {
   /** The pod's files as given, read past what `HeldFiles` holds of them. */
   #references: Promise<References> | undefined;
   #readShapes: Promise<Shapes> | undefined;
-  /** What is built of the pod as it stands, by what it is; a step drops it all. */
-  #kept = new Map<string, Promise<unknown>>();
+  /** The pod's revision as it stands, read once; a step drops it. */
+  #revision: Promise<string> | undefined;
   /** The writer's last snapshot, and whether the pod is known to hold it. */
   #head: Head | undefined;
   #headHeld = false;
@@ -508,10 +499,15 @@ export class CorePod {
 
   /** The pod's revision, as `podRevision` names it. Any step that writes changes it. */
   async revision(): Promise<string> {
-    return this.#held(REVISION, () => {
+    if (this.#revision === undefined) {
       const { pod, layout, address } = this.#options;
-      return podRevision(pod, layout, address);
-    });
+      const reading = podRevision(pod, layout, address);
+      this.#revision = reading;
+      reading.catch(() => {
+        if (this.#revision === reading) this.#revision = undefined;
+      });
+    }
+    return this.#revision;
   }
 
   /**
@@ -562,7 +558,7 @@ export class CorePod {
 
   /** Drops what is kept. */
   #release(): void {
-    this.#kept = new Map();
+    this.#revision = undefined;
   }
 
   /** The pod's creation (A13). */
@@ -1030,19 +1026,6 @@ export class CorePod {
     return (await this.#heldState()).statedOf(subjects);
   }
 
-  /** What is kept under the key, or what `make` builds, kept until a step unless it fails. */
-  #held<T>(key: string, make: () => Promise<T>): Promise<T> {
-    const kept = this.#kept;
-    const found = kept.get(key) as Promise<T> | undefined;
-    if (found !== undefined) return found;
-    const making = make();
-    kept.set(key, making);
-    making.catch(() => {
-      if (kept.get(key) === making) kept.delete(key);
-    });
-    return making;
-  }
-
   /**
    * Of each member that is a record with a current version, or a revision, the documents its current revision, or it,
    * was derived from, as the store kept beside the pod gives them.
@@ -1062,19 +1045,12 @@ export class CorePod {
 
   /** What the store kept beside the pod holds: every pod keeps one (#1124). */
   async #heldState(): Promise<HeldState> {
-    const held = this.#options.held ?? (await this.#keptStore())?.held;
-    if (held === undefined)
-      throw new Error(
-        "the pod reads its derived state from the store kept beside it: open the pod with a store (`keptStore`)",
-      );
-    return held;
+    return (await this.#keptStore()).held;
   }
 
   /** The store `keptStore` makes, made once. */
-  #keptStore(): Promise<KeptStore | undefined> {
-    const { keptStore, held, pod, address } = this.#options;
-    if (keptStore === undefined || held !== undefined)
-      return Promise.resolve(undefined);
+  #keptStore(): Promise<KeptStore> {
+    const { keptStore, pod, address } = this.#options;
     const making = (this.#besideStore ??= keptStore(pod, address));
     making.catch(() => {
       if (this.#besideStore === making) this.#besideStore = undefined;
@@ -1163,12 +1139,6 @@ export class CorePod {
     const options = this.#options;
     const at = options.time.now();
     const kept = await this.#keptStore();
-    const held = options.held ?? kept?.held;
-    const written =
-      options.written ??
-      (kept === undefined
-        ? undefined
-        : (files: readonly WrittenFile[]) => kept.written(files));
     const writes = new StepWrites();
     let performed: Performed;
     try {
@@ -1185,8 +1155,7 @@ export class CorePod {
           ...(this.#head === undefined
             ? {}
             : { lastSnapshot: this.#head.snapshot }),
-          statedOf: (subjects) => this.statedOf(subjects),
-          ...(held === undefined ? {} : { held }),
+          held: kept.held,
         }),
       );
       let head: Head | undefined;
@@ -1202,9 +1171,9 @@ export class CorePod {
         ),
       );
       for (const [path, file] of this.#writing) this.#chain.set(path, file);
-      if (written !== undefined && writes.committed.length > 0) {
+      if (writes.committed.length > 0) {
         const stated = writes.stated;
-        await written(
+        await kept.written(
           writes.committed.map((path) => {
             const triples = stated.get(path);
             return triples === undefined ? { path } : { path, triples };
@@ -1239,8 +1208,8 @@ export class CorePod {
       this.#writeManifest(at),
     );
     // Once the manifest is written the store holds the pod at its revision, so the next open reads it as it is kept.
-    if (written !== undefined && writes.committed.length > 0)
-      await timedAside("core-pod.step.keepStore", async () => kept?.keep?.());
+    if (writes.committed.length > 0)
+      await timedAside("core-pod.step.keepStore", async () => kept.keep?.());
     return performed;
   }
 

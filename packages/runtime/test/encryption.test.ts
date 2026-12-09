@@ -23,6 +23,7 @@ import { randomId } from "../src/ids.js";
 import { FolderFiles } from "../src/node/folder-files.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { Refusal } from "../src/step.js";
+import { storeKept } from "../src/node/store-kept.js";
 import { argon2idOnce, podEncryptionVectors } from "./pod-encryption.js";
 import { layout, RUNTIME } from "./vocabulary.js";
 
@@ -665,6 +666,7 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         time: { newId: randomId, now: () => "2026-02-01T08:00:00Z" },
         importers: [],
         references: () => Promise.reject(new Error("no tables")),
+        keptStore: await storeKept(),
       });
       const created = await pod.create();
       assert.match(created.refused ?? "", /too large to seal as one file/);

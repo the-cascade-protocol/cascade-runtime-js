@@ -188,11 +188,8 @@ export interface ConformanceOptions {
     lens?: EntriesLens,
     under?: "everyday" | "export",
   ) => Promise<EntriesRead>;
-  /**
-   * A store kept beside each replayed pod, made over its files: given, the matcher runs over it, as it does for a pod
-   * the app opens (#1124).
-   */
-  readonly keptStore?: (pod: Files, address: string) => Promise<KeptStore>;
+  /** A store kept beside each replayed pod, made over its files, which the matcher runs over, as for a pod the app opens. */
+  readonly keptStore: (pod: Files, address: string) => Promise<KeptStore>;
   /** The feature files to run, by their paths; every one of the vocabulary when not given. */
   readonly features?: readonly string[];
 }
@@ -599,9 +596,7 @@ class Run {
           ...(options.proposer === undefined
             ? {}
             : { proposer: options.proposer }),
-          ...(options.keptStore === undefined
-            ? {}
-            : { keptStore: options.keptStore }),
+          keptStore: options.keptStore,
         }),
       );
     }

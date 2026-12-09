@@ -41,11 +41,13 @@ export async function priyasPod() {
     time,
     importers: importersNamed(vocabulary.config.importers),
     references: () => Promise.reject(new Error("an import reads no table")),
-    written: (files) => {
-      taken.push(...files);
-      return Promise.resolve();
-    },
-    held: index.held,
+    keptStore: async () => ({
+      held: index.held,
+      written: (files) => {
+        taken.push(...files);
+        return Promise.resolve();
+      },
+    }),
   });
   const claimed = new Set<string>();
   /** Imports the export or download named at `when`, and takes what it wrote into the store. */

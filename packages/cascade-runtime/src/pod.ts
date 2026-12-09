@@ -1192,8 +1192,11 @@ function coreOver(
   kept: KeptStore,
 ): CorePod {
   return new CorePod({
-    held: kept.held,
-    written: (files) => kept.written(files),
+    // The pod keeps its store as it closes, not after each step.
+    keptStore: async () => ({
+      held: kept.held,
+      written: (files) => kept.written(files),
+    }),
     pod,
     address,
     subject,

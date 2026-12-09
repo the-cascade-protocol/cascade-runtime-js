@@ -492,8 +492,6 @@ export class Revisions {
 
   /**
    * Read from the store kept beside the pod, record by record as arrivals name them.
-   *
-   * @throws Error when the pod keeps no store.
    */
   static of(
     context: Pick<
@@ -507,10 +505,6 @@ export class Revisions {
       | "held"
     >,
   ): Revisions {
-    if (context.held === undefined)
-      throw new Error(
-        "arrivals read what the pod holds from the store kept beside it: open the pod with a store (`keptStore`)",
-      );
     return new Revisions(context.layout, context, context.held);
   }
 
