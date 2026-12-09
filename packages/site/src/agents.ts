@@ -21,7 +21,7 @@ import {
   type Want,
 } from "./sections.js";
 import { SEARCH_SCRIPT } from "./search-script.js";
-import { STYLESHEET_FILE } from "./site.js";
+import { STYLESHEET_FILE } from "./stylesheet.js";
 import { MCP_PAGE } from "./mcp-page.js";
 
 export const LLMS_FILE = "llms.txt";
