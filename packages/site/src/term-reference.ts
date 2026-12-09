@@ -20,7 +20,7 @@ import {
   termId,
   termPage,
 } from "./links.js";
-import { STYLESHEET_FILE } from "./site.js";
+import { STYLESHEET_FILE } from "./stylesheet.js";
 import { numberOf } from "./spec.js";
 import { expanded, LOCAL_NAME, PROPERTY_TYPES, prefixed } from "./terms.js";
 

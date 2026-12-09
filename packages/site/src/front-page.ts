@@ -2,7 +2,7 @@ import { FILES_JSON, type Layout } from "@cascade-runtime/runtime";
 import { type Chrome, type Content, markup, shell } from "./html.js";
 import { FRONT_PAGE, frontPageLink } from "./links.js";
 import { addressOf, type Row, type Rows, type Want } from "./sections.js";
-import { STYLESHEET_FILE } from "./site.js";
+import { STYLESHEET_FILE } from "./stylesheet.js";
 import { STYLESHEET } from "./stylesheet.js";
 import { COPY } from "./terms.js";
 

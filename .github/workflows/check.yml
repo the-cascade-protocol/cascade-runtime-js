@@ -505,7 +505,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-shell
       - run: npx playwright install --only-shell chromium
         if: ${{ !cancelled() }}
-      # The pod explorer's app, run in a browser: a node opens, the log's slider hides later files, a phone's width has no sideways scroll.
+      # The explorer and story of a pod read from the store, run in a browser: an entry opens, the log hides later files, a story step opens its act, a phone's width has no sideways scroll.
       - name: Run the pod explorer
         if: ${{ !cancelled() }}
         run: npm run test:explorer
@@ -528,10 +528,6 @@ jobs:
       - name: Run the term index
         if: ${{ !cancelled() }}
         run: npm run test:terms
-      # The pipeline page's script, run in a browser: an address that names a step in a closed phase opens it and scrolls to it.
-      - name: Run the pipeline page
-        if: ${{ !cancelled() }}
-        run: npm run test:pod-site
       # The specification pages' contents, run in a browser: the marked rule follows a scroll, an address, a click and the top.
       - name: Run the specification pages
         if: ${{ !cancelled() }}

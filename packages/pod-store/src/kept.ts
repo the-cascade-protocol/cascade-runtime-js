@@ -92,6 +92,7 @@ export interface StoreCalls {
   labResults: PodIndex["facts"]["labResults"];
   medicationHistory: PodIndex["facts"]["medicationHistory"];
   joinedBy: PodIndex["facts"]["joinedBy"];
+  exportLens: PodIndex["facts"]["exportLens"];
 }
 
 /** A store a pod keeps, as `openPod`'s `store` option gives it. */
@@ -153,6 +154,7 @@ export async function keptOn(
       labResults: (options) => facts.labResults(options),
       medicationHistory: () => facts.medicationHistory(),
       joinedBy: () => facts.joinedBy(),
+      exportLens: () => facts.exportLens(),
     },
   };
 }

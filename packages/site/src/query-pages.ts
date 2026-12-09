@@ -12,7 +12,6 @@ import {
   markup,
   shell,
 } from "./html.js";
-import { withoutComment } from "./answer.js";
 import {
   frontPageLink,
   QUERIES_FOLDER,
@@ -22,7 +21,7 @@ import {
   slugOf,
   termHref,
 } from "./links.js";
-import { STYLESHEET_FILE } from "./site.js";
+import { STYLESHEET_FILE } from "./stylesheet.js";
 import {
   namedInQuery,
   type QueryNaming,
@@ -32,6 +31,11 @@ import {
 import { prefixed } from "./terms.js";
 
 export { QUERIES_FOLDER };
+
+/** A query's text less its leading comment block. */
+const withoutComment = (text: string): string =>
+  text.replace(/^(?:#[^\n]*\r?\n)+\s*/, "");
+
 export const QUERIES_PAGE = `${QUERIES_FOLDER}index.html`;
 
 /** The example pod whose rows the pages show. */

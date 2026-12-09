@@ -1,5 +1,4 @@
 import {
-  builtFileBytes,
   featureStory,
   fileStem,
   Graph,
@@ -8,21 +7,23 @@ import {
   enteredRecordName,
   recordNamedByInputs,
   comparison,
+  type Files,
+  type Layout,
   QUERIES,
-  QUESTIONS,
   RDF,
   RULE_LIST,
   readText,
   readWrittenFeature,
   type StepWrote,
+  type StoreFactory,
   stepsThatWroteNoFile,
   type StepKind,
-  type Term,
+  Union,
   Words,
 } from "@cascade-runtime/runtime";
-import type { Site } from "./site.js";
+import type { EntryListed, StoreCalls } from "@cascade-runtime/pod-store/node";
 import { numberOf } from "./spec.js";
-import { code, expanded, PREFIXES, prefixed, shown, terms } from "./terms.js";
+import { expanded, PREFIXES, prefixed } from "./terms.js";
 
 /** The data object of a pod's explorer, written beside the pod's page. */
 export const EXPLORER_FILE = "explorer.json";
@@ -51,8 +52,7 @@ export type Curie = string;
  * `revision`, `version` (anything that specializes a thing), `record`, `judgment`, `note` (a note or a question: a web
  * annotation), `assertion` (a matcher judgment's
  * assertion), `retraction`, `import`, `session`, `matcherrun`, `act` (any other act's file), `document`, `series`,
- * `subject`, `profile`, `preferences`, `typeindex`, `manifest`; a file the build writes is a `view` when the layout gives
- * it a class and `built` when it gives none; any other is `other`.
+ * `subject`, `profile`, `preferences`, `typeindex`, `manifest`; any other is `other`.
  */
 export type FileKind =
   | "bytes"
@@ -74,19 +74,14 @@ export type FileKind =
   | "preferences"
   | "typeindex"
   | "manifest"
-  | "view"
-  | "built"
   | "other";
 
-/**
- * Where a file's writer is: a row of the log, `0` for files no act names (the pod's making), or `"build"` for a file the
- * build rewrites at every build.
- */
-export type Writer = number | "build";
+/** Where a file's writer is: a row of the log, `0` for files no act names (the pod's making). */
+export type Writer = number;
 
 /**
- * Every reference between parts of the object is an index: into `files` (a "file index"), `log` (a "row"), `queries` or
- * `matcherRules`. `files` is sorted by path, so an index is stable for one build.
+ * Every reference between parts of the object is an index: into `files` (a "file index"), `log` (a "row"), `queries`,
+ * `entries` or `matcherRules`. `files` is sorted by path, so an index is stable for one build.
  */
 export interface ExplorerFile {
   readonly path: string;
@@ -94,7 +89,7 @@ export interface ExplorerFile {
   readonly kind: FileKind;
   /** The IRI of the thing the file is named for; the file's own IRI where it is named for none. */
   readonly thing: string;
-  /** The label the pod gives the thing, or its `rdfs:label`, `dct:title` or the layout's title; a stored document's bytes have their document's; absent when there is none. */
+  /** Its `rdfs:label` or `dct:title`, or the layout's title; a stored document's bytes have their document's; absent when there is none. */
   readonly label?: string;
   readonly types: readonly Curie[];
   readonly writer: Writer;
@@ -112,8 +107,8 @@ export interface ExplorerFile {
   readonly handle?: string;
   /** A record: its revisions in time order, each with the version it sets. */
   readonly arrivals?: readonly Arrival[];
-  /** A record: the id of the view entry it is in. */
-  readonly entry?: string;
+  /** A record: the entry it is in, as an index into `entries`. */
+  readonly entry?: number;
   /** A revision or a version: the record it belongs to. */
   readonly record?: number;
   /** A judgment. */
@@ -122,10 +117,6 @@ export interface ExplorerFile {
   readonly note?: ExplorerNote;
   /** A stored document's bytes: the document file that names them. */
   readonly document?: number;
-  /** A view: its index in `views`. */
-  readonly view?: number;
-  /** The query that writes it, where a query does. */
-  readonly writtenBy?: number;
 }
 
 export interface Arrival {
@@ -156,7 +147,7 @@ export interface ExplorerJudgment {
   readonly members: readonly number[];
   /** The IRIs of the members that are no file of the pod (a patient identity, say), ascending; absent when there are none. */
   readonly others?: readonly string[];
-  /** Whether it counts under the site's lens; absent when the vocabulary's question about it gives no row. */
+  /** Whether the everyday lens counts it, as the store says; absent when the store holds no such judgment. */
   readonly counts?: boolean;
   /** The row of `matcherRules` it was asserted under, for a matcher judgment. */
   readonly rule?: number;
@@ -172,8 +163,6 @@ export interface ExplorerPlacement {
   readonly title?: string;
   readonly holdsRecords: boolean;
   readonly storesBytes: boolean;
-  /** The query that writes the file, as an index into `queries`. */
-  readonly writtenBy?: number;
 }
 
 /** One row of the pod's own log. */
@@ -240,38 +229,31 @@ export interface ExplorerKit {
   readonly handles?: Handles;
 }
 
+/** An entry as the store gives it (`entries` and `entry`), with its members as files of the pod. */
 export interface ExplorerEntry {
-  /** The view file's path, `#`, and the entry's fragment. */
   readonly id: string;
-  readonly label: string;
+  /** The kind, as the store names it (`allergy`, `medication`). */
+  readonly kind: string;
+  readonly name: string | null;
+  readonly status: string | null;
   readonly page?: string;
   readonly members: readonly number[];
-  /** The IRIs of the members that are no file of the pod (the patient identities a profile merges, say), ascending; absent when there are none. */
+  /** The IRIs of the members that are no file of the pod, ascending; absent when there are none. */
   readonly others?: readonly string[];
   readonly lead?: number;
-  readonly statusFrom?: number;
-  /** A field: the property, the value on the entry itself, each member's value (in `members` then `others` order) and whether they disagree. */
-  readonly fields: readonly {
-    readonly term: Curie;
-    readonly entry: string;
-    readonly members: readonly string[];
-    readonly disagree: boolean;
-  }[];
   /** Judgment files that join two or more of its members (files or `others`), and those that name one of them only. */
   readonly within: readonly number[];
   readonly touching: readonly number[];
 }
 
-/** A view the layout names: the query that defines it and the file it writes. */
-export interface ExplorerView {
-  readonly file: string;
-  /** The file's index; absent when the pod holds nothing of its kind, so the file is not written. */
-  readonly fileIndex?: number;
-  readonly class?: Curie;
-  readonly title?: string;
-  readonly query: number;
-  readonly statements: number;
-  readonly entries: readonly ExplorerEntry[];
+/** A read of the store and the vocabulary's `queries/reads/` query that says the same in SPARQL. */
+export interface ExplorerRead {
+  /** The store's call. */
+  readonly call: string;
+  /** The query's index in `queries`, absent where the vocabulary holds none of the call's name. */
+  readonly query?: number;
+  readonly columns: readonly string[];
+  readonly rows: readonly (readonly string[])[];
 }
 
 export interface ExplorerQuery {
@@ -280,16 +262,9 @@ export interface ExplorerQuery {
   readonly group: string;
   readonly name: string;
   readonly form: string;
-  /** For a question, its name in `answers.json`. */
-  readonly question?: string;
   /** Terms its CONSTRUCT template writes, and terms its WHERE names. */
   readonly writes: readonly Curie[];
   readonly reads: readonly Curie[];
-  /** Its place in the build's order, 0 first, for a query the build runs; and each term it adds, with how many statements. */
-  readonly order?: number;
-  readonly added?: readonly (readonly [Curie, number])[];
-  /** The file it writes. */
-  readonly file?: number;
   /** The rows of `matcherRules` that name it. */
   readonly rules?: readonly number[];
 }
@@ -321,13 +296,12 @@ export interface ExplorerHop {
     readonly class?: Curie;
     readonly target: string;
     readonly file?: number;
-    readonly query?: number;
   }[];
 }
 
 /**
  * The explorer's data object, `explorer.json`: everything the explorer's fixed app shows of one pod but the bodies of
- * files, the text of queries and the rows of answers, which it fetches (`pod/<path>`, `queries/<path>`, `answers.json`).
+ * files and the text of queries, which it fetches (`pod/<path>`, `queries/<path>`).
  */
 export interface ExplorerData {
   readonly version: 1;
@@ -336,7 +310,6 @@ export interface ExplorerData {
     readonly title: string;
     readonly subject?: string;
     readonly created?: string;
-    readonly lens: string;
     /** The software the manifest names. */
     readonly runtime?: string;
     /** The last snapshot, which the manifest names. */
@@ -368,14 +341,17 @@ export interface ExplorerData {
   readonly log: readonly ExplorerAct[];
   /** Absent for a pod built from no kit. */
   readonly kit?: ExplorerKit;
-  readonly views: readonly ExplorerView[];
+  /** The store's entries, by kind and name. */
+  readonly entries: readonly ExplorerEntry[];
+  /** The store's reads of the whole pod, each beside its query. */
+  readonly reads: readonly ExplorerRead[];
   readonly queries: readonly ExplorerQuery[];
   readonly matcherRules: readonly ExplorerMatcherRule[];
-  /** Each lens's answer to "pod/How many judgments count". */
+  /** Each judgment, a file index or else its IRI, and whether the everyday and the export lens count it (the export lens call). */
   readonly lenses: readonly {
-    readonly lens: string;
-    readonly columns: readonly string[];
-    readonly rows: readonly (readonly string[])[];
+    readonly judgment: number | string;
+    readonly everyday: boolean;
+    readonly export: boolean;
   }[];
   /** How an app finds a view: the card, the preferences file and the type index, each with the lines that name the next. */
   readonly chain: readonly ExplorerHop[];
@@ -451,25 +427,49 @@ function partsOf(text: string): {
   };
 }
 
-async function held(site: Site): Promise<Held[]> {
-  const { options, pod } = site;
-  const { layout } = options;
+/** What the explorer is built from: the pod's files, the vocabulary, and the store that reads the pod (#1124). */
+export interface ExplorerSource {
+  readonly vocabulary: Files;
+  readonly layout: Layout;
+  readonly pod: Files;
+  readonly address: string;
+  readonly title: string;
+  readonly newStore: StoreFactory;
+  readonly store: StoreCalls;
+  /** The kit the pod was built from; a pod built from none has none. */
+  readonly kit?: string;
+  /** The vocabulary's files on GitHub at the commit the site is built from, `…/blob/<commit>/`. */
+  readonly blob?: string;
+  /** The term reference's and the spec's addresses from the site's root, where the site has them. */
+  readonly terms?: string;
+  readonly spec?: string;
+  /** The site's page of an entry, a record or an import, by its IRI. */
+  readonly page?: (thing: string) => string | undefined;
+}
+
+/** The folders of the vocabulary's queries a pod read by the store is explained with. */
+const SHOWN = ["reads/", "matcher/", "lenses/", "tables/"].map(
+  (folder) => `${QUERIES}${folder}`,
+);
+
+async function held({
+  pod,
+  layout,
+  address,
+  newStore,
+}: ExplorerSource): Promise<Held[]> {
+  const paths = (await pod.list("")).sort(compare);
   const loaded: Held[] = [];
-  for (let start = 0; start < pod.files.length; start += BATCH) {
+  for (let start = 0; start < paths.length; start += BATCH) {
     loaded.push(
       ...(await Promise.all(
-        pod.files.slice(start, start + BATCH).map(async (path) => {
-          const rebuilt = pod.built.get(path);
-          const bytes =
-            rebuilt === undefined
-              ? await options.pod.read(path)
-              : builtFileBytes(layout, pod.address, path, rebuilt);
+        paths.slice(start, start + BATCH).map(async (path) => {
+          const bytes = await pod.read(path);
           if (bytes === undefined) throw new Error(`${path} is gone`);
           if (!layout.loads(path))
-            return { path, bytes, graph: undefined, thing: pod.address + path };
-          const store = options.newStore();
-          const triples =
-            rebuilt ?? (await store.parse(bytes, pod.address + path));
+            return { path, bytes, graph: undefined, thing: address + path };
+          const store = newStore();
+          const triples = await store.parse(bytes, address + path);
           store.free?.();
           const graph = new Graph(triples);
           const stem = path
@@ -484,7 +484,7 @@ async function held(site: Site): Promise<Held[]> {
             }
           });
           const fragments = [...subjects]
-            .filter((subject) => subject.startsWith(`${pod.address}${path}#`))
+            .filter((subject) => subject.startsWith(`${address}${path}#`))
             .sort(compare);
           const own =
             fragments.find((subject) => subject.endsWith(`#${stem}`)) ??
@@ -493,7 +493,7 @@ async function held(site: Site): Promise<Held[]> {
             path,
             bytes,
             graph,
-            thing: named ?? own ?? pod.address + path,
+            thing: named ?? own ?? address + path,
           };
         }),
       )),
@@ -512,14 +512,13 @@ const object = (graph: Graph, subject: string, predicate: string) =>
  * the pod's hash, as `matcherRules()` checks the rule list's; one that is not is reported with why.
  */
 async function ruleRows(
-  site: Site,
+  { vocabulary, newStore }: ExplorerSource,
   stated: readonly { version: string; rule: string; hash: string }[],
   queryIndex: ReadonlyMap<string, number>,
 ): Promise<{
   rules: ExplorerMatcherRule[];
   at: Map<string, number>;
 }> {
-  const { vocabulary, newStore } = site.options;
   const hashes = new Map<string, string>();
   const hashOf = async (path: string): Promise<string | undefined> => {
     const known = hashes.get(path);
@@ -600,28 +599,6 @@ async function ruleRows(
   return { rules, at };
 }
 
-/** A field's value as a reader reads it: a code by its system, a term by its name, a literal as the site shows it. */
-function valueOf(site: Site, used: Used, term: Term): string {
-  if (term.termType === "Literal") return shown(term);
-  if (term.termType === "BlankNode") return "";
-  const named = site.name(term);
-  if (named !== term.value) return named;
-  const coded = code(term.value, site.codeSystems);
-  if (coded !== undefined) return `${coded[0]} ${coded[1]}`;
-  return used.curie(term.value);
-}
-
-const STRUCTURE = new Set([
-  TYPE,
-  `${CASCADE}entryMember`,
-  `${CASCADE}memberCurrentValues`,
-  `${CASCADE}leadMember`,
-  `${CASCADE}statusFrom`,
-  `${CASCADE}dateFrom`,
-  `${CASCADE}valuesOfMember`,
-  `${PROV}wasDerivedFrom`,
-]);
-
 /**
  * The row of the log a step at `when` falls on, given the time of each row (none for the making of the pod): the row of
  * exactly that time, row 0 for a time before the first, else the last row at or before it, where the pod holds no act of
@@ -657,19 +634,14 @@ export interface StoryStep {
   readonly wrote?: StepWrote;
 }
 
-/** The data object of the site's pod, built from what `Site.build` holds. */
-export async function explorerData(site: Site): Promise<ExplorerData> {
-  return (await explorerBuild(site)).data;
-}
-
 /** The data object, and with it the kit's steps and their sentences, which no data object holds. */
 export async function explorerBuild(
-  site: Site,
+  source: ExplorerSource,
 ): Promise<{ data: ExplorerData; story: StoryStep[] }> {
-  const { options, pod } = site;
-  const { layout, vocabulary } = options;
+  const { layout, vocabulary, store, address } = source;
+  const options = source;
   const used = new Used();
-  const loaded = await held(site);
+  const loaded = await held(source);
   const indexOf = new Map(loaded.map(({ path }, index) => [path, index]));
   const fileOfThing = new Map(loaded.map(({ thing }, index) => [thing, index]));
   const at = (path: string): number => {
@@ -682,47 +654,24 @@ export async function explorerBuild(
     if (whole !== undefined) return whole;
     const bare = value.replace(/#.*$/, "");
     if (fileOfThing.has(bare)) return fileOfThing.get(bare);
-    return value.startsWith(pod.address)
-      ? indexOf.get(value.slice(pod.address.length).replace(/#.*$/, ""))
+    return value.startsWith(address)
+      ? indexOf.get(value.slice(address.length).replace(/#.*$/, ""))
       : undefined;
   };
 
   // queries
-  const paths = (await vocabulary.list(QUERIES)).filter((path) =>
-    path.endsWith(".rq"),
+  const paths = (await vocabulary.list(QUERIES)).filter(
+    (path) =>
+      path.endsWith(".rq") && SHOWN.some((folder) => path.startsWith(folder)),
   );
   const texts = new Map<string, string>();
   for (const path of paths)
     texts.set(path, (await readText(vocabulary, path)).replace(/\r\n/g, "\n"));
   const queryIndex = new Map(paths.map((path, index) => [path, index]));
-  const order = new Map<string, { n: number; added: [Curie, number][] }>();
-  for (const { answer, added } of site.pipeline.get(options.lens) ?? []) {
-    if (order.has(answer.query.path)) continue;
-    order.set(answer.query.path, {
-      n: order.size,
-      added: terms(added).map(([term, count]) => [
-        used.curie(term.value),
-        count,
-      ]),
-    });
-  }
-
   // the layout
-  const builtAt = new Map(
-    layout.built.flatMap(({ file, writtenBy }) =>
-      file === undefined || writtenBy === undefined
-        ? []
-        : [[file, queryIndex.get(`${QUERIES}${writtenBy}`)] as const],
-    ),
-  );
-  const viewFiles = new Set(layout.views.map(({ file }) => file));
   const classOf = (kind: string | undefined): Curie | undefined =>
     kind === undefined ? undefined : used.curie(kind);
   const placements: ExplorerPlacement[] = layout.placements.map((each) => {
-    const query =
-      each.writtenBy === undefined
-        ? undefined
-        : queryIndex.get(`${QUERIES}${each.writtenBy}`);
     const kind = classOf(each.kind);
     const filedWith = classOf(each.filedWith);
     const subjects = classOf(each.forSubjectsOf);
@@ -735,7 +684,6 @@ export async function explorerBuild(
       ...(each.title === undefined ? {} : { title: each.title }),
       holdsRecords: each.holdsRecords,
       storesBytes: each.storesBytes,
-      ...(query === undefined ? {} : { writtenBy: query }),
     };
   });
   const recordClasses = new Set(
@@ -749,8 +697,6 @@ export async function explorerBuild(
     if (path === layout.card) return "profile";
     if (path === layout.preferences) return "preferences";
     if (path === layout.typeIndex) return "typeindex";
-    if (viewFiles.has(path)) return "view";
-    if (builtAt.has(path)) return "built";
     const types = new Set(
       graph.objects(iri(thing), TYPE).map(({ value }) => value),
     );
@@ -866,11 +812,6 @@ export async function explorerBuild(
     group.files.push(file);
     timed.set(key, group);
   });
-  const rebuilt = new Set(
-    loaded.flatMap(({ path }, file) =>
-      layout.rebuilt.includes(path) ? [file] : [],
-    ),
-  );
   type Draft = Omit<ExplorerAct, "parent" | "kitSteps"> & {
     readonly snapshotParent?: string;
   };
@@ -911,16 +852,14 @@ export async function explorerBuild(
   const named = new Set(drafts.flatMap(({ wrote }) => wrote));
   const making: Draft = {
     how: "making",
-    wrote: loaded.flatMap((_, file) =>
-      named.has(file) || rebuilt.has(file) ? [] : [file],
-    ),
+    wrote: loaded.flatMap((_, file) => (named.has(file) ? [] : [file])),
     missing: [],
   };
   const rowsOfSnapshot = new Map<string, number>();
   [making, ...drafts].forEach((draft, row) => {
     if (draft.snapshot !== undefined) rowsOfSnapshot.set(draft.snapshot, row);
   });
-  const writers: Writer[] = loaded.map(() => "build");
+  const writers: Writer[] = loaded.map(() => 0);
   [making, ...drafts].forEach(({ wrote }, row) => {
     for (const file of wrote) writers[file] = row;
   });
@@ -1052,27 +991,17 @@ export async function explorerBuild(
     }
   });
   const { rules: matcher, at: ruleAt } = await ruleRows(
-    site,
+    source,
     statedRows,
     queryIndex,
   );
 
   // judgments
-  const counts = new Map<string, boolean>();
-  for (const row of site.questions.get("judgment/Whether it counts")?.rows ??
-    []) {
-    const [judgment, counted, happened] = [
-      row.get("judgment"),
-      row.get("counts"),
-      row.get("happened"),
-    ];
-    if (
-      judgment !== undefined &&
-      counted !== undefined &&
-      happened === undefined
-    )
-      counts.set(judgment.value, counted.value === "true");
-  }
+  // the export lens call: each judgment, and whether each lens counts it
+  const lensRows = store.exportLens();
+  const counts = new Map(
+    lensRows.map(({ judgment, everyday }) => [judgment, everyday]),
+  );
   const judgments = new Map<number, ExplorerJudgment>();
   // a member is its file's index where the pod holds a file for it, and else its IRI
   const keyOf = (value: string): number | string => fileOf(value) ?? value;
@@ -1147,125 +1076,72 @@ export async function explorerBuild(
       queryRules.set(query, [...(queryRules.get(query) ?? []), row]);
   });
 
-  // views and their entries
-  const entryOfRecord = new Map<number, string>();
-  const views: ExplorerView[] = [];
-  const viewOf = new Map<number, number>();
-  const sortedBuilt = [...layout.built].sort((a, b) =>
-    compare(a.file ?? "", b.file ?? ""),
-  );
-  for (const placement of sortedBuilt) {
-    const { file, writtenBy } = placement;
-    if (file === undefined || writtenBy === undefined) continue;
-    const query = queryIndex.get(`${QUERIES}${writtenBy}`);
-    if (query === undefined) continue;
-    const index = indexOf.get(file);
-    const graph = index === undefined ? undefined : loaded[index]?.graph;
-    const entries: ExplorerEntry[] = [];
-    if (graph !== undefined && index !== undefined && kinds[index] === "view") {
-      const subjects = graph
-        .match(undefined, `${CASCADE}entryMember`)
-        .map(([subject]) => subject);
-      for (const subject of new Map(
-        subjects.map((each) => [each.value, each]),
-      ).values()) {
-        const merged = graph
-          .objects(subject, `${CASCADE}entryMember`)
-          .map(({ value }) => value);
-        const members = merged.flatMap((value) => fileOf(value) ?? []);
-        const others = [
-          ...new Set(merged.filter((value) => fileOf(value) === undefined)),
-        ].sort(compare);
-        const lead = fileOf(
-          object(graph, subject.value, `${CASCADE}leadMember`)?.value ?? "",
-        );
-        const status = fileOf(
-          object(graph, subject.value, `${CASCADE}statusFrom`)?.value ?? "",
-        );
-        const sorted = [...new Set(members)].sort((a, b) =>
-          a === lead ? -1 : b === lead ? 1 : a - b,
-        );
-        const nodes = graph.objects(subject, `${CASCADE}memberCurrentValues`);
-        const nodeOfMember = new Map(
-          nodes.flatMap((node) => {
-            const of = object(
-              graph,
-              node.value,
-              `${CASCADE}valuesOfMember`,
-            )?.value;
-            return of === undefined ? [] : [[keyOf(of), node] as const];
-          }),
-        );
-        const memberKeys = [...sorted, ...others];
-        const properties = new Set<string>();
-        for (const from of [subject, ...nodes])
-          for (const [, predicate] of graph.match(from))
-            if (!STRUCTURE.has(predicate.value))
-              properties.add(predicate.value);
-        const cell = (from: Term | undefined, predicate: string): string =>
-          from === undefined
-            ? ""
-            : graph
-                .objects(from, predicate)
-                .map((value) => valueOf(site, used, value))
-                .sort(compare)
-                .join(", ");
-        const fields = [...properties]
-          .map((predicate) => {
-            const each = memberKeys.map((member) =>
-              cell(nodeOfMember.get(member), predicate),
-            );
-            return {
-              term: used.curie(predicate),
-              entry: cell(subject, predicate),
-              members: each,
-              disagree: new Set(each.filter((value) => value !== "")).size > 1,
-            };
-          })
-          .sort((a, b) => compare(a.term, b.term));
-        const id = `${file}#${subject.value.slice(subject.value.indexOf("#") + 1)}`;
-        const inEntry = new Set<number | string>(memberKeys);
-        const namedIn = new Map(
-          [...judgedKeys].map(([judged, keys]) => [
+  // the store's entries, each member a file where the pod holds one
+  const entryOfRecord = new Map<number, number>();
+  const entries: ExplorerEntry[] = [];
+  for (const { kind, entries: held } of store.counts()) {
+    if (held === 0) continue;
+    for (const listed of everyEntry(store, kind)) {
+      const shown = store.entry(listed.id);
+      const records = shown?.members.map(({ record }) => record) ?? [];
+      const lead = fileOf(
+        shown?.members.find((member) => member.lead)?.record ?? "",
+      );
+      const members = [
+        ...new Set(records.flatMap((record) => fileOf(record) ?? [])),
+      ].sort((a, b) => (a === lead ? -1 : b === lead ? 1 : a - b));
+      const others = [
+        ...new Set(records.filter((record) => fileOf(record) === undefined)),
+      ].sort(compare);
+      const inEntry = new Set<number | string>([...members, ...others]);
+      const namedIn = [...judgedKeys].map(
+        ([judged, keys]) =>
+          [
             judged,
             new Set(keys.filter((key) => inEntry.has(key))).size,
-          ]),
-        );
-        const within = [...namedIn]
-          .filter(([, count]) => count >= 2)
-          .map(([judged]) => judged);
-        const touching = [...namedIn]
-          .filter(([, count]) => count === 1)
-          .map(([judged]) => judged);
-        for (const member of sorted) entryOfRecord.set(member, id);
-        const entryPage = site.page(subject);
-        entries.push({
-          id,
-          label: site.name(subject),
-          ...(entryPage === undefined ? {} : { page: entryPage }),
-          members: sorted,
-          ...(others.length === 0 ? {} : { others }),
-          ...(lead === undefined ? {} : { lead }),
-          ...(status === undefined ? {} : { statusFrom: status }),
-          fields,
-          within,
-          touching,
-        });
-      }
-      entries.sort((a, b) => compare(a.label, b.label));
+          ] as const,
+      );
+      for (const member of members) entryOfRecord.set(member, entries.length);
+      const page = source.page?.(listed.id);
+      entries.push({
+        id: listed.id,
+        kind: listed.kind,
+        name: listed.name,
+        status: listed.status,
+        ...(page === undefined ? {} : { page }),
+        members,
+        ...(others.length === 0 ? {} : { others }),
+        ...(lead === undefined ? {} : { lead }),
+        within: namedIn.filter(([, n]) => n >= 2).map(([judged]) => judged),
+        touching: namedIn.filter(([, n]) => n === 1).map(([judged]) => judged),
+      });
     }
-    const kind = classOf(placement.kind);
-    if (index !== undefined) viewOf.set(index, views.length);
-    views.push({
-      file,
-      ...(index === undefined ? {} : { fileIndex: index }),
-      ...(kind === undefined ? {} : { class: kind }),
-      ...(placement.title === undefined ? {} : { title: placement.title }),
-      query,
-      statements: site.built.get(pod.address + file)?.statements ?? 0,
-      entries,
-    });
   }
+
+  // the store's reads of the whole pod, each beside the query of its name
+  const reads: ExplorerRead[] = (
+    [
+      ["counts", store.counts()],
+      ["imports", everyImport(store)],
+      ["review", store.review()],
+      ["subject", [store.subject() ?? {}].filter((row) => "id" in row)],
+    ] as const
+  ).map(([call, rows]) => {
+    const columns = [
+      ...new Set(
+        (rows as readonly object[]).flatMap((row) => Object.keys(row)),
+      ),
+    ];
+    const query = queryIndex.get(`${QUERIES}reads/${call}.rq`);
+    return {
+      call,
+      ...(query === undefined ? {} : { query }),
+      columns,
+      rows: (rows as readonly Record<string, unknown>[]).map((row) =>
+        columns.map((column) => cellOf(row[column])),
+      ),
+    };
+  });
 
   // names between files
   const names: Set<number>[] = loaded.map(() => new Set());
@@ -1411,12 +1287,9 @@ export async function explorerBuild(
   };
   const labelOf = (file: number): string | undefined => {
     const { path, graph, thing } = loaded[file] as Held;
-    const labelled = site.name(iri(thing));
-    return labelled !== thing
-      ? labelled
-      : graph === undefined
-        ? undefined
-        : (object(graph, thing, `${RDFS}label`)?.value ??
+    return graph === undefined
+      ? undefined
+      : (object(graph, thing, `${RDFS}label`)?.value ??
           object(graph, thing, `${DCT}title`)?.value ??
           layout.placements.find((each) => each.file === path)?.title);
   };
@@ -1452,15 +1325,13 @@ export async function explorerBuild(
       const placed = placementOf(path, kind, typeIris);
       const documentFile = documentOfBytes.get(file);
       const label = labelOf(documentFile ?? file);
-      const page = site.page(iri(thing)) ?? site.page(iri(pod.address + path));
+      const page = source.page?.(thing);
       const arrived = arrivals.get(file);
       const entry = entryOfRecord.get(file);
       const record =
         kind === "revision" || kind === "version" ? recordOf(file) : undefined;
       const judgment = judgments.get(file);
       const note = notes.get(file);
-      const view = viewOf.get(file);
-      const writtenBy = builtAt.get(path);
       const handle = handleOfRecord.get(file);
       return {
         path,
@@ -1484,8 +1355,6 @@ export async function explorerBuild(
         ...(judgment === undefined ? {} : { judgment }),
         ...(note === undefined ? {} : { note }),
         ...(documentFile === undefined ? {} : { document: documentFile }),
-        ...(view === undefined ? {} : { view }),
-        ...(writtenBy === undefined ? {} : { writtenBy }),
       };
     },
   );
@@ -1496,52 +1365,24 @@ export async function explorerBuild(
     const { form, template, where } = partsOf(text);
     const rest = path.slice(QUERIES.length).split("/");
     const name = (rest.at(-1) ?? "").replace(/\.rq$/, "");
-    const ordered = order.get(path);
-    const writes = layout.built.find(
-      ({ writtenBy }) =>
-        writtenBy !== undefined && `${QUERIES}${writtenBy}` === path,
-    )?.file;
     const rules = queryRules.get(index);
     return {
       path,
       group: rest.slice(0, -1).join("/"),
       name,
       form,
-      ...(path.startsWith(QUESTIONS)
-        ? { question: path.slice(QUESTIONS.length, -3) }
-        : {}),
       writes: termsIn(template).map((term) => used.curie(expandedTerm(term))),
       reads: termsIn(where).map((term) => used.curie(expandedTerm(term))),
-      ...(ordered === undefined
-        ? {}
-        : { order: ordered.n, added: ordered.added }),
-      ...(writes === undefined || !indexOf.has(writes)
-        ? {}
-        : { file: at(writes) }),
       ...(rules === undefined ? {} : { rules }),
     };
   });
 
   // lenses
-  const lenses = [...site.answers].flatMap(([lens, answered]) => {
-    const found = answered.get("pod/How many judgments count");
-    return found === undefined
-      ? []
-      : [
-          {
-            lens,
-            columns: found.columns,
-            rows: found.rows.map((row) =>
-              found.columns.map((column) => {
-                const cell = row.get(column);
-                return cell?.termType === "NamedNode"
-                  ? used.curie(cell.value)
-                  : (cell?.value ?? "");
-              }),
-            ),
-          },
-        ];
-  });
+  const lenses = lensRows.map(({ judgment, everyday, export: exported }) => ({
+    judgment: fileOf(judgment) ?? judgment,
+    everyday,
+    export: exported,
+  }));
 
   // how an app finds a view
   const triplesOf = (
@@ -1555,8 +1396,8 @@ export async function explorerBuild(
           target.termType === "NamedNode" ? fileOf(target.value) : undefined;
         return {
           predicate: used.curie(predicate),
-          object: target.value.startsWith(pod.address)
-            ? `/${target.value.slice(pod.address.length)}`
+          object: target.value.startsWith(address)
+            ? `/${target.value.slice(address.length)}`
             : target.value,
           ...(go === undefined ? {} : { go }),
         };
@@ -1575,8 +1416,8 @@ export async function explorerBuild(
         object(indexGraph, registration.value, `${SOLID}instanceContainer`)
           ?.value ??
         "";
-      const path = target.startsWith(pod.address)
-        ? target.slice(pod.address.length)
+      const path = target.startsWith(address)
+        ? target.slice(address.length)
         : target;
       const title = object(
         indexGraph,
@@ -1589,13 +1430,11 @@ export async function explorerBuild(
         `${SOLID}forClass`,
       )?.value;
       const file = indexOf.get(path);
-      const query = builtAt.get(path);
       return {
         ...(title === undefined ? {} : { title }),
         ...(cls === undefined ? {} : { class: used.curie(cls) }),
         target: path,
         ...(file === undefined ? {} : { file }),
-        ...(query === undefined ? {} : { query }),
       };
     })
     .sort((a, b) => compare(a.target, b.target));
@@ -1621,13 +1460,14 @@ export async function explorerBuild(
     `${DCT}created`,
   )?.value;
   const runtime = manifestGraph.match(undefined, `${RDFS}label`)[0]?.[2].value;
+  const { labels, comments } = await termWords(vocabulary, source.newStore);
   const described: Record<Curie, { label?: string; comment?: string }> = {};
   for (const curie of [...used.curies].sort(compare)) {
     const [prefix, local] = curie.split(":");
     const value = expanded(prefix ?? "", local ?? "");
     if (value === undefined) continue;
-    const label = site.labels.get(value);
-    const comment = site.comments.get(value);
+    const label = labels.get(value);
+    const comment = comments.get(value);
     if (label !== undefined || comment !== undefined)
       described[curie] = {
         ...(label === undefined ? {} : { label }),
@@ -1646,11 +1486,10 @@ export async function explorerBuild(
   const data: ExplorerData = {
     version: 1,
     pod: {
-      address: pod.address,
-      title: pod.title,
+      address,
+      title: source.title,
       ...(subject < 0 ? {} : { subject: loaded[subject]?.thing as string }),
       ...(created === undefined ? {} : { created }),
-      lens: options.lens,
       ...(runtime === undefined ? {} : { runtime }),
       ...(head === undefined ? {} : { head }),
       ...(brokenAt === undefined ? {} : { brokenAt }),
@@ -1671,7 +1510,8 @@ export async function explorerBuild(
     files,
     log,
     ...(kit === undefined ? {} : { kit }),
-    views,
+    entries,
+    reads,
     queries,
     matcherRules: matcher,
     lenses,
@@ -1685,22 +1525,90 @@ function expandedTerm(term: string): string {
   return expanded(prefix ?? "", local ?? "") ?? term;
 }
 
-/** `explorer.json`, and each query of the vocabulary under `queries/`, as the explorer fetches them. */
+/** `explorer.json`, and each query it lists, under `queries/`, as the explorer fetches them. */
 export async function explorerFiles(
-  site: Site,
-  data?: ExplorerData,
+  vocabulary: Files,
+  data: ExplorerData,
 ): Promise<Map<string, Uint8Array>> {
-  const encoder = new TextEncoder();
   const files = new Map<string, Uint8Array>();
-  files.set(
-    EXPLORER_FILE,
-    encoder.encode(JSON.stringify(data ?? (await explorerData(site)))),
-  );
-  const { vocabulary } = site.options;
-  for (const path of await vocabulary.list(QUERIES)) {
-    if (!path.endsWith(".rq")) continue;
+  files.set(EXPLORER_FILE, new TextEncoder().encode(JSON.stringify(data)));
+  for (const { path } of data.queries) {
     const bytes = await vocabulary.read(path);
     if (bytes !== undefined) files.set(path, bytes);
   }
   return files;
+}
+
+/** A cell of a read's row as a table shows it: a list one item to a line, an object as JSON, nothing as empty. */
+function cellOf(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value))
+    return value
+      .map((each) =>
+        typeof each === "object" ? JSON.stringify(each) : String(each),
+      )
+      .join("\n");
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+function everyEntry(store: StoreCalls, kind: string): EntryListed[] {
+  const found: EntryListed[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = store.entries({
+      kind,
+      limit: 500,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    found.push(...page.entries);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return found;
+}
+
+function everyImport(
+  store: StoreCalls,
+): ReturnType<StoreCalls["imports"]>["items"][number][] {
+  const found: ReturnType<StoreCalls["imports"]>["items"][number][] = [];
+  let cursor: string | undefined;
+  do {
+    const page = store.imports({
+      limit: 500,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    found.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return found;
+}
+
+/** The label and comment of each term the vocabulary's ontologies define, as they state them. */
+async function termWords(
+  vocabulary: Files,
+  newStore: StoreFactory,
+): Promise<{ labels: Map<string, string>; comments: Map<string, string> }> {
+  const ontologies = new Union(newStore());
+  for (const path of await vocabulary.list("ontologies/"))
+    if (path.endsWith(".ttl") && !path.endsWith(".shapes.ttl"))
+      await ontologies.loadTurtle(
+        await readText(vocabulary, path),
+        vocabulary.iri + path,
+      );
+  const of = async (predicate: string): Promise<Map<string, string>> => {
+    const found = new Map<string, string>();
+    const { rows } = await ontologies.select(
+      `SELECT ?thing ?text WHERE { ?thing <${predicate}> ?text FILTER (isIRI(?thing) && LANG(?text) IN ("", "en")) }`,
+    );
+    for (const row of rows) {
+      const [thing, text] = [row.get("thing"), row.get("text")];
+      if (thing !== undefined && text !== undefined && !found.has(thing.value))
+        found.set(thing.value, text.value);
+    }
+    return found;
+  };
+  const words = {
+    labels: await of(`${RDFS}label`),
+    comments: await of(`${RDFS}comment`),
+  };
+  return words;
 }
