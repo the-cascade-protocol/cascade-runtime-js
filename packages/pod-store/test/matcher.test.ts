@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type MatcherRule, readText } from "@cascade-runtime/runtime";
+import { newPodStore } from "../src/node.js";
+import { PodMatcher } from "../src/matcher.js";
+import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
+import { parsed, vocabulary } from "./fixtures.js";
+
+// Each comparison on the fixture the vocabulary made for its query: the records its manifest binds, and the rows its
+// result file expects. A comparison with no fixture is checked on records written here from its rule.
+
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const RULE_LIST = "urn:uuid:ae65e38f-9301-4831-b0b2-f54005d465e1";
+
+/** The rule list's rows, as the runtime reads them: each with its query under `queries/`. */
+async function rules(): Promise<MatcherRule[]> {
+  const path = "runtime/rule-list/ae65e38f-9301-4831-b0b2-f54005d465e1.ttl";
+  const triples = await parsed(await readText(vocabulary.files, path), path);
+  const rows = new Map<string, Map<string, string[]>>();
+  for (const [s, p, o] of triples) {
+    const row = rows.get(s.value) ?? new Map<string, string[]>();
+    row.set(p.value, [...(row.get(p.value) ?? []), o.value]);
+    rows.set(s.value, row);
+  }
+  return [...rows.values()]
+    .filter((row) => row.has(`${CASCADE}queryPath`))
+    .map((row) => ({
+      term: row.get(`${CASCADE}matcherRule`)?.[0] ?? "",
+      justification: row.get(`${CASCADE}justifiedAs`)?.[0] ?? "",
+      appliesTo: new Set(row.get(`${CASCADE}appliesToClass`)),
+      query: `queries/${row.get(`${CASCADE}queryPath`)?.[0] ?? ""}`,
+      hash: row.get(`${CASCADE}queryHash`)?.[0] ?? "",
+    }));
+}
+
+async function rule(query: string): Promise<MatcherRule> {
+  const found = (await rules()).find(
+    (each) => each.query === `queries/matcher/${query}`,
+  );
+  return found ?? assert.fail(`no rule runs ${query}`);
+}
+
+/** A fixture's bound records and expected rows, as `record other`. */
+async function expected(
+  fixture: string,
+  result: string,
+): Promise<{ bound: string[]; rows: string[] }> {
+  const folder = `tests/fixtures/${fixture}/`;
+  const manifest = await parsed(
+    await readText(vocabulary.files, `${folder}manifest.ttl`),
+    "manifest.ttl",
+  );
+  const bound = manifest
+    .filter(
+      ([, p]) =>
+        p.value === "https://ns.cascadeprotocol.org/test-manifest#boundRecord",
+    )
+    .map(([, , o]) => o.value);
+  const rows = (await readText(vocabulary.files, `${folder}${result}`))
+    .trim()
+    .split("\n")
+    .slice(1)
+    .map((line) => line.replaceAll(/[<>]/g, "").replace("\t", " "));
+  return { bound, rows: rows.sort() };
+}
+
+async function check(fixture: string, query: string): Promise<void> {
+  const store = await fixtureStore(fixture);
+  const { bound, rows } = await expected(fixture, query.replace(".rq", ".tsv"));
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [],
+  });
+  const found = matcher
+    .matches(await rule(query), bound)
+    .map((pair) => pair.join(" "));
+  assert.deepEqual(found.sort(), rows);
+}
+
+test("conditions of one code match when their periods, read as ranges, overlap, a concern only a concern (M14, M23)", () =>
+  check(
+    "matcher-same-code-and-period",
+    "same-code-and-period-read-as-ranges.rq",
+  ));
+
+test("vaccinations of one code match on one day or one exact time, never a year or a padded time", () =>
+  check(
+    "matcher-same-code-and-day-or-exact-time",
+    "same-code-and-day-or-exact-time-key-joined-first.rq",
+  ));
+
+const SAME_CODE = `
+:a1 a cascade:AllergyOrIntolerance . :a1v prov:specializationOf :a1 ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .
+:a1r a cascade:Revision ; cascade:revisionOf :a1 ; cascade:version :a1v ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .
+:a2 a cascade:AllergyOrIntolerance . :a2v prov:specializationOf :a2 ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> .
+:a2r a cascade:Revision ; cascade:revisionOf :a2 ; cascade:version :a2v ; cascade:observedAsOf "2026-01-02T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-01-02T00:00:00Z"^^xsd:dateTime .
+:p1 a cascade:MedicalProcedure . :p1v prov:specializationOf :p1 ; cascade:procedureCode <https://ns.cascadeprotocol.org/codes/cpt/99213> .
+:p1r a cascade:Revision ; cascade:revisionOf :p1 ; cascade:version :p1v ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+:p2 a cascade:MedicalProcedure . :p2v prov:specializationOf :p2 ; cascade:procedureCode <https://ns.cascadeprotocol.org/codes/cpt/99213> .
+:p2r a cascade:Revision ; cascade:revisionOf :p2 ; cascade:version :p2v ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+:p3 a cascade:MedicalProcedure . :p3v prov:specializationOf :p3 ; cascade:procedureCode <http://snomed.info/id/80146002> .
+:p3r a cascade:Revision ; cascade:revisionOf :p3 ; cascade:version :p3v ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+:p4 a cascade:MedicalProcedure . :p4v prov:specializationOf :p4 ; cascade:procedureCode <http://snomed.info/id/80146002> .
+:p4r a cascade:Revision ; cascade:revisionOf :p4 ; cascade:version :p4v ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+`;
+
+async function sameCodeStore() {
+  const store = newPodStore();
+  await loadTurtle(store, "records.ttl", SAME_CODE);
+  workOutAll(store);
+  return store;
+}
+
+test("allergies match by an allergen code of any system, procedures only by a SNOMED CT code (R1)", async () => {
+  const store = await sameCodeStore();
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [],
+  });
+  const found = matcher
+    .matches(await rule("same-code-key-joined-first.rq"), [
+      "urn:x:a2",
+      "urn:x:p1",
+      "urn:x:p3",
+    ])
+    .map((pair) => pair.join(" "));
+  assert.deepEqual(found.sort(), ["urn:x:a2 urn:x:a1", "urn:x:p3 urn:x:p4"]);
+});
+
+test("a run files one matcher judgment per record per rule, asserted under the rule list's version, and joins the entry (M5)", async () => {
+  const store = await sameCodeStore();
+  const sameCode = await rule("same-code-key-joined-first.rq");
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [sameCode],
+  });
+  const written = await matcher.run(["urn:x:a2"]);
+  assert.deepEqual(
+    written.map(({ path }) => path.split("/")[0]),
+    ["judgments", "judgments"],
+  );
+  assert.deepEqual(
+    store.db
+      .prepare("SELECT verdict, attributed_to, justification FROM judgment")
+      .all(),
+    [
+      {
+        verdict: "cascade:Same",
+        attributed_to: "cascade:CascadeMatcher",
+        justification: "cascade:SameCode",
+      },
+    ],
+  );
+  assert.deepEqual(
+    store.db.prepare("SELECT rule_list_version FROM matcher_assertion").all(),
+    [{ rule_list_version: RULE_LIST }],
+  );
+  const entry = store.db.prepare(
+    "SELECT entry FROM entry_member WHERE record = ?",
+  );
+  assert.equal(
+    entry.get("urn:x:a1")?.["entry"],
+    entry.get("urn:x:a2")?.["entry"],
+  );
+});
+
+test("a run again over the same records writes nothing (M9)", async () => {
+  const store = await sameCodeStore();
+  const matcher = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [await rule("same-code-key-joined-first.rq")],
+  });
+  await matcher.run(["urn:x:a2", "urn:x:a1"]);
+  assert.deepEqual(await matcher.run(["urn:x:a2", "urn:x:a1"]), []);
+});
