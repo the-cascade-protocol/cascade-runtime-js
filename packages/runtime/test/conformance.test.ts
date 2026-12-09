@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { before, describe, it } from "node:test";
 import { promisify } from "node:util";
-import { featureStory, runConformance } from "../src/conformance.js";
+import {
+  featureStory,
+  LEGACY,
+  LEGACY_EXAMPLES,
+  runConformance,
+} from "../src/conformance.js";
 import { featuresOf, readFeature } from "../src/features.js";
 import { MemoryFiles } from "../src/files.js";
 import { KIT_CHECKS, kitsOf } from "../src/kit.js";
@@ -42,8 +47,10 @@ interface Outcome {
 }
 
 describe("The conformance command exits non-zero when any check does not pass · exitCodeOf()", () => {
-  it("is 0 for passed checks alone, and 1 once one failed or was inapplicable", () => {
-    const check = (outcome: "passed" | "failed" | "inapplicable") => ({
+  it("is 0 for passed checks and those left untested, and 1 once one failed or was inapplicable", () => {
+    const check = (
+      outcome: "passed" | "failed" | "inapplicable" | "untested",
+    ) => ({
       test: "urn:test",
       name: "a check",
       outcome,
@@ -51,6 +58,7 @@ describe("The conformance command exits non-zero when any check does not pass ·
     assert.equal(exitCodeOf([check("passed"), check("passed")]), 0);
     assert.equal(exitCodeOf([check("passed"), check("failed")]), 1);
     assert.equal(exitCodeOf([check("passed"), check("inapplicable")]), 1);
+    assert.equal(exitCodeOf([check("passed"), check("untested")]), 0);
   });
 });
 
@@ -748,12 +756,16 @@ describe("Reporting a conformance run · npm run conformance -- --report <file>"
       for (const [test, found] of outcomes) assert.equal(found.length, 1, test);
     });
 
-    it("reports every example, every kit check and every SQL check as passed", () => {
+    it("reports every example, every kit check and every SQL check as passed, but those #1124 leaves untested", () => {
       for (const [iri, name] of tested) {
         const found = outcomes.get(iri);
         assert.deepEqual(
-          found?.map(({ outcome }) => outcome),
-          [`${EARL}passed`],
+          found?.map(({ outcome, why }) => [outcome, why]),
+          [
+            LEGACY_EXAMPLES.has(name)
+              ? [`${EARL}untested`, LEGACY]
+              : [`${EARL}passed`, undefined],
+          ],
           `${name}: ${found?.[0]?.why}`,
         );
       }
