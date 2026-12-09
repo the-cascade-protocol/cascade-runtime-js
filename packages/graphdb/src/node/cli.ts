@@ -1,19 +1,14 @@
 import { dirname, join, resolve as absolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import {
-  clock,
-  OxigraphStore,
-  podDataset,
-  questions,
-} from "@cascade-runtime/runtime";
+import { OxigraphStore, questions } from "@cascade-runtime/runtime";
 import {
   archivedFiles,
   FolderFiles,
   findRoot,
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
-import { GraphDB, load } from "../index.js";
+import { GraphDB, load, podGraphs } from "../index.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 
@@ -44,13 +39,13 @@ async function main(args: string[]): Promise<number> {
       vocabulary.layout,
       () => new OxigraphStore(),
     );
-    const built = await podDataset(
+    const built = await podGraphs(
       pod,
       vocabulary.layout,
-      vocabulary.build,
+      vocabulary.files,
       vocabulary.config.lens,
       new OxigraphStore(),
-      { title: name, at: clock.now() },
+      name,
     );
     const loaded = await load(
       new GraphDB(url, name),

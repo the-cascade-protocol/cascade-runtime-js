@@ -6,14 +6,18 @@ import {
   DERIVED,
   MemoryFiles,
   OxigraphStore,
-  type PodBuild,
-  podDataset,
   questions,
   type VocabularyQuery,
   written,
 } from "@cascade-runtime/runtime";
 import { findRoot, localVocabulary } from "@cascade-runtime/runtime/node";
-import { GraphDB, GraphDBRefusal, load } from "../src/index.js";
+import {
+  GraphDB,
+  GraphDBRefusal,
+  load,
+  type PodGraphs,
+  podGraphs,
+} from "../src/index.js";
 import { FakeGraphDB } from "./fake-graphdb.js";
 
 const ADDRESS = "https://pod.example/";
@@ -21,7 +25,7 @@ const LENS = "everyday";
 const RECORD = "records/allergies/one.ttl";
 
 let fake: FakeGraphDB;
-let pod: PodBuild;
+let pod: PodGraphs;
 let asked: ReadonlyMap<string, VocabularyQuery>;
 
 before(async () => {
@@ -42,13 +46,13 @@ before(async () => {
       "<urn:x:record> a <https://ns.cascadeprotocol.org/cascade#AllergyOrIntolerance> .\n",
     ),
   );
-  pod = await podDataset(
+  pod = await podGraphs(
     files,
     vocabulary.layout,
-    vocabulary.build,
+    vocabulary.files,
     LENS,
     new OxigraphStore(),
-    { title: "One record", at: "2027-01-01T00:00:00Z" },
+    "One record",
   );
   asked = await questions(vocabulary.files);
   fake = await FakeGraphDB.start();
