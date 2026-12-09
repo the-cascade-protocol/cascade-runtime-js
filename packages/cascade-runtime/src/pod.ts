@@ -1089,18 +1089,18 @@ class OpenPod implements Pod {
     );
   }
 
-  async #agreement(): Promise<TextRow[]> {
+  #agreement(): Promise<TextRow[]> {
     // Each report with an ACMG value, against the one row its variant finds over the current version of every series
     // (`tables/agreement.rq`): a variant that finds none, or two or more distinct rows, gets no verdict; one row gets a
     // verdict from each version that holds it.
+    // The rows are the store's: the ones the pod's codes find, which it takes in before a matcher run.
     const { variants, reports } = storeRows(this);
-    const asked = variantsAsked(variants());
-    const found = new Map<
-      string,
-      Awaited<ReturnType<Tables["variantRowsFound"]>>
-    >();
-    for (const [variant, each] of asked)
-      found.set(variant, await this.#parts.tables.variantRowsFound(each));
+    const found = new Map(
+      [...variantsAsked(variants())].map(([variant, each]) => [
+        variant,
+        this.store.variantRows(each),
+      ]),
+    );
     const verdicts: TextRow[] = [];
     for (const { report, variant, classification } of reports().map(textRow)) {
       if (classification === undefined) continue;
@@ -1116,14 +1116,11 @@ class OpenPod implements Pod {
           report: report!,
           row: row.variation,
           origin: version,
-          verdict: agreementOf(
-            classification,
-            row.classification.map(({ iri }) => iri),
-          ),
+          verdict: agreementOf(classification, row.classification),
         });
       }
     }
-    return verdicts;
+    return Promise.resolve(verdicts);
   }
 
   /**

@@ -351,6 +351,54 @@ export class TableRows {
     return retired;
   }
 
+  /**
+   * The rows a variant finds in the current version of every variant classifications series (M10), as
+   * `tables/agreement.rq` finds them: by its ClinVar VariationIDs when it has any, by its HGVS expressions only when it
+   * has none. Each version comes with the rows it holds for the variant and the classifications each gives; a version
+   * holding none is left out.
+   */
+  variantRows(variant: {
+    readonly variations: readonly string[];
+    readonly hgvs: readonly string[];
+  }): {
+    readonly version: string;
+    readonly rows: {
+      readonly variation: string;
+      readonly classification: string[];
+    }[];
+  }[] {
+    const found = [];
+    for (const origin of this.origins("cascade:VariantClassifications")) {
+      if (!this.current(origin)) continue;
+      const subjects = new Set(
+        variant.variations.length > 0
+          ? variant.variations
+              .map((id) => `${CLINVAR}${encodeURIComponent(id)}`)
+              .filter((row) => this.holds(origin, row))
+          : variant.hgvs.flatMap((expression) =>
+              this.subjects(
+                origin,
+                "cascade:hgvsExpression",
+                `${HGVS}${encodeURIComponent(expression)}`,
+              ),
+            ),
+      );
+      if (subjects.size === 0) continue;
+      found.push({
+        version: long(origin),
+        rows: [...subjects].map((row) => ({
+          variation: long(row),
+          classification: this.objects(
+            origin,
+            row,
+            "cascade:clinvarClassification",
+          ).map(long),
+        })),
+      });
+    }
+    return found;
+  }
+
   subjects(origin: string, predicate: string, object: string): string[] {
     return this.#subjects
       .all(origin, predicate, object)
