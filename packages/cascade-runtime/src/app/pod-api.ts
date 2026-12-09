@@ -60,6 +60,7 @@ import {
   worldInstant,
 } from "./said.js";
 import type { Input, Operation } from "./inputs.js";
+import { STORE_READS } from "../store-tools.js";
 
 export { maps };
 
@@ -148,6 +149,14 @@ const strings: Check = [
   (value) =>
     Array.isArray(value) && value.every((each) => typeof each === "string"),
 ];
+const sortBy: Check = [
+  "name or date",
+  (value) => value === "name" || value === "date",
+];
+const order: Check = [
+  "asc or desc",
+  (value) => value === "asc" || value === "desc",
+];
 const waitFor: Check = [
   'true or "change"',
   (value) => value === true || value === "change",
@@ -190,8 +199,8 @@ export const INPUTS: Readonly<
     kind: string,
     status: string,
     q: string,
-    sort: string,
-    order: string,
+    sort: sortBy,
+    order,
     limit: positiveInteger,
     cursor: string,
   },
@@ -199,7 +208,12 @@ export const INPUTS: Readonly<
   record: { pod: string, record: string, history: boolean },
   counts: { pod: string },
   review: { pod: string },
-  imports: { pod: string, limit: positiveInteger, cursor: string },
+  imports: {
+    pod: string,
+    since: string,
+    limit: positiveInteger,
+    cursor: string,
+  },
   activity: { pod: string, limit: positiveInteger, cursor: string },
   import: { pod: string, import: string },
   subject: { pod: string },
@@ -542,49 +556,34 @@ export function podApi(
     return (await podNamed(await known(given))).store;
   }
 
-  /** `found`, or a refusal naming what the pod does not hold. */
-  function holding<T>(found: T | undefined, what: string, id: unknown): T {
-    if (found === undefined)
-      throw new Refusal(`the pod holds no ${what} ${String(id)}`);
-    return found;
-  }
-
-  /** The store's calls (#1124), each over the pod the input names. */
+  /** The store's calls (#1124), each over the pod the input names, through the adapter the model's tools use too. */
   const storeCalls = {
     async entries({ pod, ...asked }: Input<"entries">) {
-      const store = await storeOf(pod);
-      if (store.entries === undefined)
-        throw new Refusal("this pod's store lists no entries");
-      return store.entries(asked);
+      return STORE_READS.entries(await storeOf(pod), asked);
     },
     async entry({ pod, entry }: Input<"entry">) {
-      const store = await storeOf(pod);
-      return holding(store.entry?.(entry ?? ""), "entry", entry);
+      return STORE_READS.entry(await storeOf(pod), entry);
     },
     async record({ pod, record, history = false }: Input<"record">) {
-      return holding(
-        (await storeOf(pod)).record(record ?? "", { history }),
-        "record",
-        record,
-      );
+      return STORE_READS.record(await storeOf(pod), record, history);
     },
     async counts({ pod }: Input<"counts">) {
-      return { kinds: (await storeOf(pod)).counts() };
+      return STORE_READS.counts(await storeOf(pod));
     },
     async review({ pod }: Input<"review">) {
-      return { items: (await storeOf(pod)).review() };
+      return STORE_READS.review(await storeOf(pod));
     },
     async imports({ pod, ...asked }: Input<"imports">) {
-      return (await storeOf(pod)).imports(asked);
+      return STORE_READS.imports(await storeOf(pod), asked);
     },
     async activity({ pod, ...asked }: Input<"activity">) {
-      return (await storeOf(pod)).activity(asked);
+      return STORE_READS.activity(await storeOf(pod), asked);
     },
     async import({ pod, import: id }: Input<"import">) {
-      return holding((await storeOf(pod)).import(id ?? ""), "import", id);
+      return STORE_READS.import(await storeOf(pod), id);
     },
     async subject({ pod }: Input<"subject">) {
-      return { subject: (await storeOf(pod)).subject() ?? null };
+      return STORE_READS.subject(await storeOf(pod));
     },
     /**
      * What the pod's tables say of each code: its name in the current names tables, and whether a current retired codes
@@ -594,10 +593,10 @@ export function podApi(
       const store = await storeOf(pod);
       const asked = codes as readonly string[];
       const names = new Map(
-        (store.codeNames?.(asked) ?? []).map((each) => [each.code, each]),
+        store.codeNames(asked).map((each) => [each.code, each]),
       );
       const retired = new Map(
-        (store.retiredCodes?.(asked) ?? []).map((each) => [each.code, each]),
+        store.retiredCodes(asked).map((each) => [each.code, each]),
       );
       return {
         codes: [...new Set(asked)].map((code) => {
@@ -639,11 +638,6 @@ export function podApi(
   /** What the trend reads of a pod's store: its medication and lab result entries, as rows. */
   function factsOf(pod: Pod): { medications: Row[]; labs: Row[] } {
     const store = pod.store;
-    if (
-      store?.labResults === undefined ||
-      store.medicationHistory === undefined
-    )
-      throw new Refusal("this pod keeps no store to draw a trend from");
     return {
       medications: [...store.medicationHistory()] as Row[],
       labs: [...store.labResults()] as Row[],
@@ -829,7 +823,7 @@ export function podApi(
       variantClassification: (variant) => tables.variantClassification(variant),
       agreement: () => pod.agreement(),
       ...storeRows(pod),
-      names: (codes) => pod.store?.codeNames?.(codes) ?? [],
+      names: (codes) => pod.store.codeNames(codes),
     };
   }
 
@@ -1415,6 +1409,8 @@ export function podApi(
     }),
     /** Not an operation: it gives functions, which cross no wire, for the tools that run where the pods are. */
     tables: tablesFor,
+    /** Not an operation: the store's calls over the pod `pod` names, for the tools, which read them through `STORE_READS` as the operations do. */
+    store: ({ pod }: { pod: string }) => storeOf(pod),
     close: async () => {
       globalThis.clearInterval(watching);
       forgetConnections();

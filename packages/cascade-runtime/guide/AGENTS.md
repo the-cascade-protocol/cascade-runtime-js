@@ -274,7 +274,7 @@ An entry is what an app shows: one allergy, joining its records from every sourc
 another person's records, or ones entered in error.
 
 ```js
-const activeAllergies = (await pod.store.entries({ kind: "allergy", status: "active" })).entries;
+const activeAllergies = (await pod.store.entries({ kind: "allergy", status: "active" })).items;
 await showPerson(activeAllergies);
 
 /** The records an entry joins, its lead's first. */
@@ -285,20 +285,21 @@ async function recordsIn(entry) {
 }
 
 async function search(word) {
-  const { entries } = await pod.store.entries({ q: word });
+  const { items: entries } = await pod.store.entries({ q: word });
   if (entries.length === 0) await showPerson(`Nothing found for "${word}".`);
   return entries;
 }
 ```
 
-Show a long list a page at a time. `entries` gives at most `limit` entries, 50 if not given and never more than 500,
-and `next` when there are more. Pass `next` back as `cursor` for the page after it.
+Show a long list a page at a time. Every list call (`entries`, `imports`, `activity`) answers `{ items, next }`: at most
+`limit` items, 50 if not given and never more than 500, and `next` when there are more. Pass `next` back as `cursor`,
+with the same filters and sort, for the page after it; a cursor given for another query is refused.
 
 ```js
 const labs = await pod.store.entries({ kind: "lab-result", sort: "date", order: "desc" });
-await showPerson(labs.entries);
+await showPerson(labs.items);
 if (labs.next)
-  await showPerson((await pod.store.entries({ kind: "lab-result", sort: "date", order: "desc", cursor: labs.next })).entries);
+  await showPerson((await pod.store.entries({ kind: "lab-result", sort: "date", order: "desc", cursor: labs.next })).items);
 ```
 
 ### The store's calls
@@ -307,7 +308,8 @@ if (labs.next)
   `status`, `criticality`, `date` and how many records it joins (`sources`). `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
   `variant-interpretation`, `report`, `note`, `dispense`. Left out, every kind. `status` keeps the entries with that
-  status. `q` keeps those whose name holds it, in any case. `sort` is `name` or `date`.
+  status. `q` keeps those whose name holds it, in any case. `sort` is `name` or `date`, `order` `asc` or `desc`; any
+  other word, an unknown kind, or a limit that is no whole number above 0 is refused.
 - `entry(id)`: one entry as `entries` lists it, with its `members` (each record, its current revision and version,
   and the documents it came from, the lead's first) and its `fields` (every value it shows, each with the record and
   version that state it). Undefined for an entry the pod does not hold.
@@ -598,7 +600,7 @@ const filed = await bringIn(pickExport(), fileOnly);
 for (const profile of filed?.unclaimedProfiles ?? [])
   if (await isMine(profile)) await judged(about(pod, profile));
 if (filed?.activity) await pod.match(filed.activity);
-for (const { id } of (await pod.store.entries({ limit: 500 })).entries.filter(
+for (const { id } of (await pod.store.entries({ limit: 500 })).items.filter(
   ({ sources }) => sources > 1,
 )) {
   const records = await recordsIn(id);
@@ -629,7 +631,7 @@ import { loadSample, sampleExport } from "cascade-runtime/samples";
 const firstExport = await sampleExport("alex-rivera", "x-e2");
 await loadSample("alex-rivera", "pods/alex-rivera", { through: "J1" });
 const her = await openPod("pods/alex-rivera");
-await showPerson((await her.store.entries({ kind: "allergy" })).entries);
+await showPerson((await her.store.entries({ kind: "allergy" })).items);
 await showPerson(await her.look(firstExport));
 await her.close();
 ```

@@ -3,7 +3,7 @@
 // `TOOLS`, which every door may offer: a door that cannot ask the person is offered none of these, and a door offers them
 // by choosing to import this module.
 import { Refusal } from "@cascade-runtime/runtime/refusal";
-export type { StoreReads } from "./store-tools.js";
+export type { StoreCalls } from "@cascade-runtime/pod-store";
 export { STORE_TOOLS } from "./pod-tools.js";
 import {
   checked,

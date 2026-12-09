@@ -13,8 +13,8 @@ const ADDRESS = "https://pod.example/";
 const folder = mkdtempSync(join(tmpdir(), "kept-store-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 
-const names = (page: { entries: readonly { name: string | null }[] }) =>
-  page.entries.map(({ name }) => name);
+const names = (page: { items: readonly { name: string | null }[] }) =>
+  page.items.map(({ name }) => name);
 
 test("a store kept at the pod's revision opens as it was kept, and one kept at another is made again", async () => {
   const { files, imported } = await priyasPod();

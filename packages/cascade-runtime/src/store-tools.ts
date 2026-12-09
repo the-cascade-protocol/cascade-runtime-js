@@ -4,65 +4,59 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { DeclaredTool, PodReads, ToolInput } from "./pod-tools.js";
 import type { InputSchema } from "./check.js";
 
-/** What the store reads of an entry beyond its list fields: its entry and lead, and a column for each value it states. */
-export interface EntryFacts {
-  readonly entry: string;
-  readonly lead: string;
-  readonly [column: string]: string | undefined;
-}
+import type { StoreCalls } from "@cascade-runtime/pod-store";
 
 /**
- * The store's reads of one pod, as `@cascade-runtime/pod-store`'s `Reads` gives them; said here by shape, so this
- * package does not depend on the store. `entries` and `entry` are there once the store lists entries.
+ * The store's reads as the app API and the model's tools both give them (#1124): one adapter, so a call answers alike
+ * wherever it is made. A read by id refuses an id the pod does not hold; `null` is only where "none" is an answer.
  */
-/** One value an entry shows, as the store's `entry(id).fields` give them. */
-export interface StoreFact {
-  readonly entry: string;
-  readonly field: string;
-  readonly value: string;
-  readonly record: string;
-  readonly version: string;
-  readonly lead: boolean;
-  readonly part?: string;
-}
+export const STORE_READS = {
+  entries: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
+    store.entries({
+      ...pick(asked, "kind", "status", "q", "cursor"),
+      ...(asked["sort"] === undefined ? {} : { sort: asked["sort"] as "name" }),
+      ...(asked["order"] === undefined
+        ? {}
+        : { order: asked["order"] as "asc" }),
+      ...(asked["limit"] === undefined
+        ? {}
+        : { limit: asked["limit"] as number }),
+    }),
+  entry: (store: StoreCalls, id: unknown) =>
+    found(store.entry(String(id ?? "")), "entry", id),
+  record: (store: StoreCalls, id: unknown, history = false) =>
+    found(store.record(String(id ?? ""), { history }), "record", id),
+  counts: (store: StoreCalls) => ({ kinds: store.counts() }),
+  review: (store: StoreCalls) => ({ items: store.review() }),
+  imports: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
+    store.imports({
+      ...pick(asked, "since", "cursor"),
+      ...(asked["limit"] === undefined
+        ? {}
+        : { limit: asked["limit"] as number }),
+    }),
+  activity: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
+    store.activity({
+      ...pick(asked, "cursor"),
+      ...(asked["limit"] === undefined
+        ? {}
+        : { limit: asked["limit"] as number }),
+    }),
+  import: (store: StoreCalls, id: unknown) =>
+    found(store.import(String(id ?? "")), "import", id),
+  subject: (store: StoreCalls) => ({ subject: store.subject() ?? null }),
+};
 
-export interface StoreReads {
-  record(id: string, options?: { history?: boolean }): unknown;
-  counts(): unknown;
-  review(): unknown;
-  imports(options?: {
-    since?: string;
-    limit?: number;
-    cursor?: string;
-  }): unknown;
-  import(id: string): unknown;
-  /** Every act that changed the pod, oldest first, a page at a time. */
-  activity(options?: { limit?: number; cursor?: string }): unknown;
-  subject(): unknown;
-  entries?(options: Readonly<Record<string, unknown>>): unknown;
-  entry?(id: string): unknown;
-  /** Every value each entry shows, each with the record and version that state it. */
-  allFacts?(): readonly StoreFact[];
-  /** What the current versions of the profiles counted as the subject's say, the subject as each fact's `entry`. */
-  personFacts?(): readonly StoreFact[];
-  /** Each lab result entry's test, code, value, unit, time and status, the latest first; given a code, that test's. */
-  labResults?(options?: { code?: string }): readonly EntryFacts[];
-  /** Each medication entry's name, code, status, lifecycle and dates. */
-  medicationHistory?(): readonly EntryFacts[];
-  /** Each entry and a reference table version that joined its records. */
-  joinedBy?(): readonly { readonly entry: string; readonly used: string }[];
-  /** The name each code has in the current version of a names table the store holds, with that version. */
-  codeNames?(codes: readonly string[]): readonly {
-    readonly code: string;
-    readonly label: string;
-    readonly origin: string;
-  }[];
-  /** Each code a current retired codes table retires, with its replacements and that version. */
-  retiredCodes?(codes: readonly string[]): readonly {
-    readonly code: string;
-    readonly replacedBy: readonly string[];
-    readonly origin: string;
-  }[];
+/** The string fields of `asked` that are named, each once it is given. */
+function pick(
+  asked: Readonly<Record<string, unknown>>,
+  ...names: readonly string[]
+): Record<string, string> {
+  return Object.fromEntries(
+    names.flatMap((name) =>
+      asked[name] === undefined ? [] : [[name, String(asked[name])]],
+    ),
+  );
 }
 
 const id = (what: string) =>
@@ -78,7 +72,7 @@ const CURSOR = {
   description: "The `next` the last page gave, to read on from it.",
 } as const;
 
-async function storeOf(reads: PodReads, input: ToolInput): Promise<StoreReads> {
+async function storeOf(reads: PodReads, input: ToolInput): Promise<StoreCalls> {
   return reads.store({ pod: input["pod"] as string });
 }
 
@@ -94,7 +88,7 @@ const tool = (
   description: string,
   properties: Readonly<Record<string, InputSchema>>,
   required: readonly string[],
-  run: (store: StoreReads, input: ToolInput) => unknown,
+  run: (store: StoreCalls, input: ToolInput) => unknown,
 ): DeclaredTool => ({
   name,
   description,
@@ -113,7 +107,7 @@ const tool = (
 export const STORE_DECLARED: readonly DeclaredTool[] = [
   tool(
     "list_entries",
-    "A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it. Filter by kind and status, sorted and a page at a time; each names its records.",
+    "A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it. Filter by kind, status and name, sorted and a page at a time; each names its records. A page with `next` is not the whole list: read on with it as `cursor` before saying something is not there.",
     {
       kind: {
         type: "string",
@@ -124,26 +118,29 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
         type: "string",
         description: "The kind's own status, such as active.",
       },
+      q: { type: "string", description: "Only entries whose name holds this." },
+      sort: {
+        type: "string",
+        enum: ["name", "date"],
+        description: "name if left out.",
+      },
+      order: {
+        type: "string",
+        enum: ["asc", "desc"],
+        description: "asc if left out.",
+      },
       limit: LIMIT,
       cursor: CURSOR,
     },
     [],
-    (store, { pod: _, ...input }) => {
-      if (store.entries === undefined)
-        throw new Refusal("this store does not list entries yet");
-      return store.entries(input);
-    },
+    (store, { pod: _, ...input }) => STORE_READS.entries(store, input),
   ),
   tool(
     "get_entry",
     "One entry: its records, each with its current version and the documents it came from.",
     { entry: id("entry") },
     ["entry"],
-    (store, { entry }) => {
-      if (store.entry === undefined)
-        throw new Refusal("this store does not read entries yet");
-      return found(store.entry(entry as string), "entry", entry);
-    },
+    (store, { entry }) => STORE_READS.entry(store, entry),
   ),
   tool(
     "get_record",
@@ -154,25 +151,21 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
     },
     ["record"],
     (store, { record, history }) =>
-      found(
-        store.record(record as string, { history: history === true }),
-        "record",
-        record,
-      ),
+      STORE_READS.record(store, record, history === true),
   ),
   tool(
     "counts",
     "How many records, records with a current version, and entries the pod holds of each kind.",
     {},
     [],
-    (store) => store.counts(),
+    (store) => STORE_READS.counts(store),
   ),
   tool(
     "review",
     "What waits on the person, one list with a kind on each item: a writer's clock found behind, a source that went back to older states, a person's judgment someone else withdrew or replaced.",
     {},
     [],
-    (store) => store.review(),
+    (store) => STORE_READS.review(store),
   ),
   tool(
     "list_imports",
@@ -186,37 +179,27 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
       cursor: CURSOR,
     },
     [],
-    (store, { since, limit, cursor }) =>
-      store.imports({
-        ...(since === undefined ? {} : { since: since as string }),
-        ...(limit === undefined ? {} : { limit: limit as number }),
-        ...(cursor === undefined ? {} : { cursor: cursor as string }),
-      }),
+    (store, input) => STORE_READS.imports(store, input),
   ),
   tool(
     "list_activity",
     "Every act that changed the pod, oldest first, a page at a time: each import, entry session, connect, sync, matcher run and migration, and each judgment, note, question and retraction; with when, who said it, who wrote it down, whether a model proposed it, how many records it touched and a matcher run's cause.",
     { limit: LIMIT, cursor: CURSOR },
     [],
-    (store, { limit, cursor }) =>
-      store.activity({
-        ...(limit === undefined ? {} : { limit: limit as number }),
-        ...(cursor === undefined ? {} : { cursor: cursor as string }),
-      }),
+    (store, input) => STORE_READS.activity(store, input),
   ),
   tool(
     "get_import",
     "One import: each record it wrote, as added or changed; what its documents held that the adapter did not carry; and its findings.",
     { import: id("import") },
     ["import"],
-    (store, input) =>
-      found(store.import(input["import"] as string), "import", input["import"]),
+    (store, input) => STORE_READS.import(store, input["import"]),
   ),
   tool(
     "subject",
-    "Whom the pod is about, and each patient profile a judgment ties to them or unties, counted as theirs or not.",
+    "Whom the pod is about, and each patient profile a judgment ties to them or unties, counted as theirs or not; null when no one is known.",
     {},
     [],
-    (store) => found(store.subject(), "subject", "for the pod"),
+    (store) => STORE_READS.subject(store),
   ),
 ];

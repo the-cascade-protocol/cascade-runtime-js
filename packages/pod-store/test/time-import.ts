@@ -169,7 +169,7 @@ console.log(`  taken into the store: ${ms(since)}`);
 const allergies = timed("GET /entries?kind=allergy", () =>
   index.calls.entries({ kind: "allergy" }),
 );
-console.log(`  ${allergies.entries.length} allergy entries`);
+console.log(`  ${allergies.items.length} allergy entries`);
 const labs = timed(
   "GET /entries?kind=lab-result&sort=date&order=desc&limit=50",
   () =>
@@ -180,9 +180,9 @@ const labs = timed(
       limit: 50,
     }),
 );
-console.log(`  ${labs.entries.length} lab result entries on the first page`);
+console.log(`  ${labs.items.length} lab result entries on the first page`);
 timed("GET /entries (every kind, first page)", () => index.calls.entries());
-const first = allergies.entries[0] ?? labs.entries[0];
+const first = allergies.items[0] ?? labs.items[0];
 if (first !== undefined)
   timed(`GET /entries/{id} (a ${first.kind})`, () =>
     index.calls.entry(first.id),

@@ -43,7 +43,7 @@ interface AppBuild {
       pod: string;
       kind: string;
       status?: string;
-    }): Promise<{ entries: { name: string | null }[] }>;
+    }): Promise<{ items: { name: string | null }[] }>;
     counts(input: { pod: string }): Promise<{ kinds: unknown[] }>;
     close(): Promise<void>;
   };
@@ -94,8 +94,8 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
           browserHost({
             samples: { names: [person], at: new URL("/", location.href).href },
           });
-        const allergens = (page: { entries: { name: string | null }[] }) =>
-          page.entries.map(({ name }) => String(name)).sort();
+        const allergens = (page: { items: { name: string | null }[] }) =>
+          page.items.map(({ name }) => String(name)).sort();
         const first = podApi(host(), { sections: [] });
         let at = performance.now();
         const made = await first.makePod({ person });
@@ -161,7 +161,7 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
             }),
             { sections: [] },
           );
-          const { entries } = await api.entries({
+          const { items: entries } = await api.entries({
             pod: person,
             kind: "allergy",
             status: "active",
@@ -197,7 +197,7 @@ describe("Opening a sample pod in a browser through cascade-runtime/app · brows
             }),
             { sections: [] },
           );
-          const { entries } = await api.entries({
+          const { items: entries } = await api.entries({
             pod: person,
             kind: "allergy",
             status: "active",

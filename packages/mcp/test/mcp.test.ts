@@ -211,8 +211,8 @@ describe("mcp.test.ts", () => {
             arguments: { pod: "p", kind: "condition" },
           });
           const [first] = read.content as { text: string }[];
-          const { entries } = JSON.parse(first!.text) as {
-            entries: unknown[];
+          const { items: entries } = JSON.parse(first!.text) as {
+            items: unknown[];
           };
           assert.equal(entries.length, 1);
         } finally {

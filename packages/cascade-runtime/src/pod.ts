@@ -43,7 +43,7 @@ import type {
 } from "@cascade-runtime/pod-store";
 import { storeRows } from "./pod-tools.js";
 import { textRow } from "./row-text.js";
-import type { StoreReads } from "./store-tools.js";
+import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { agreementOf, variantsAsked } from "./table-checks.js";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import {
@@ -154,15 +154,15 @@ export function acceptImportOptions(options: ImportOptions): void {
 
 /**
  * A store kept beside a pod (#1124), made from the pod's files when it opens, told of every file a step writes, and
- * read for what the pod holds of the records a step names; its reads are the store's calls. A host that depends on
- * `@cascade-runtime/pod-store` gives one; none keeps no store.
+ * read for what the pod holds of the records a step names; its reads are the store's calls. Every pod keeps one: a
+ * host gives it from `@cascade-runtime/pod-store`.
  */
 export type KeepStore = (
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: StoreBeside,
   making?: StoreMaking,
-) => Promise<KeptStore & { readonly reads: StoreReads }>;
+) => Promise<KeptStore & { readonly reads: StoreCalls }>;
 
 /** What a store made from the pod's files takes in beside them: the tables' rows the pod's codes find. */
 export interface StoreMaking {
@@ -191,7 +191,7 @@ export interface Pod {
   /** The pod's naming base, ending in a slash. */
   readonly address: string;
   /** The store's calls over the pod: every pod keeps a store beside it (#1124). */
-  readonly store: StoreReads;
+  readonly store: StoreCalls;
   /** The one cascade:Subject. */
   readonly subject: string;
   /** The pod's owner, who acts in it as the subject: the subject's IRI. */
@@ -628,7 +628,7 @@ function newBase(): string {
 }
 
 class OpenPod implements Pod {
-  readonly store: StoreReads;
+  readonly store: StoreCalls;
   readonly #kept: KeptStore;
   readonly #parts: Parts;
   readonly #core: CorePod;
@@ -658,7 +658,7 @@ class OpenPod implements Pod {
     answers: Answers | undefined,
     readonly encrypted: boolean,
     titled: boolean,
-    kept: KeptStore & { readonly reads: StoreReads },
+    kept: KeptStore & { readonly reads: StoreCalls },
     adopting?: Adopting,
   ) {
     this.store = kept.reads;
@@ -1178,7 +1178,7 @@ class OpenPod implements Pod {
    * one it counts as the subject's is an About's, any other a NotAbout's (M2, M2a).
    */
   #profilesAnswered(): Map<string, "About" | "NotAbout"> {
-    const subject = this.#storeCall("subject")() as StoreSubject | undefined;
+    const subject = this.store.subject() as StoreSubject | undefined;
     const by = new Map<string, "About" | "NotAbout">();
     for (const { id, counted, judgments } of subject?.profiles ?? [])
       if (counted) by.set(id, "About");
@@ -1188,7 +1188,7 @@ class OpenPod implements Pod {
 
   /** What waits on the person, as the store's review call gives it. */
   #review(): readonly StoreReviewItem[] {
-    return this.#storeCall("review")() as readonly StoreReviewItem[];
+    return this.store.review() as readonly StoreReviewItem[];
   }
 
   #viewsAddress(): string {
@@ -1273,7 +1273,7 @@ class OpenPod implements Pod {
    */
   async #medicationClasses(): Promise<TextRow[]> {
     const { vocabulary, newStore, tables } = this.#parts;
-    const history = this.#storeCall("medicationHistory")();
+    const history = this.store.medicationHistory();
     const text = await tableQueryText(vocabulary, CLASSES_QUERY);
     const entries: Triple[] = [];
     const codes = new Set<string>();
@@ -1324,7 +1324,7 @@ class OpenPod implements Pod {
    */
   async #panelResults(panel: string): Promise<TextRow[]> {
     const { vocabulary, newStore, tables } = this.#parts;
-    const labs = this.#storeCall("labResults")();
+    const labs = this.store.labResults();
     const text = await tableQueryText(vocabulary, PANEL_RESULTS_QUERY);
     const entries: Triple[] = [];
     for (const lab of labs) {
@@ -1357,21 +1357,10 @@ class OpenPod implements Pod {
   }
 
   async #joinedBy(): Promise<TextRow[]> {
-    return this.#storeCall("joinedBy")().map(({ entry, used }) => ({
+    return this.store.joinedBy().map(({ entry, used }) => ({
       entry,
       used,
     }));
-  }
-
-  /** A call of the pod's store, which every pod keeps (#1124); refused where the store gives no such call. */
-  #storeCall<
-    K extends
-      "labResults" | "medicationHistory" | "joinedBy" | "subject" | "review",
-  >(name: K): NonNullable<StoreReads[K]> {
-    const call = this.store[name];
-    if (call === undefined)
-      throw new Refusal(`this pod keeps no store to answer ${name} from`);
-    return call.bind(this.store) as NonNullable<StoreReads[K]>;
   }
 }
 

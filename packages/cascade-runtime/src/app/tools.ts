@@ -95,24 +95,12 @@ export const NEVER: readonly {
   { op: "resetAll", kind: "DeletingPods", why: "it removes every pod" },
 ];
 
-/** PodApi as the runtime's tools read it: its operations, the store's calls, and the lookups `reference_table_checks` asks of the tables. */
+/** PodApi as the runtime's tools read it: its operations, the pod's store, and the lookups `reference_table_checks` asks of the tables. */
 const readsOf = (api: PodApi): PodReads => ({
   pods: (input) => api.pods(input),
   tool: (input) => api.tool(input as Parameters<PodApi["tool"]>[0]),
   tables: (input) => api.tables(input),
-  store: ({ pod }) =>
-    Promise.resolve({
-      entries: (options) => api.entries({ ...options, pod }),
-      entry: (entry) => api.entry({ pod, entry }),
-      record: (record, options) =>
-        api.record({ pod, record, history: options?.history === true }),
-      counts: () => api.counts({ pod }),
-      review: () => api.review({ pod }),
-      imports: (options) => api.imports({ ...options, pod }),
-      activity: (options) => api.activity({ ...options, pod }),
-      import: (id) => api.import({ pod, import: id }),
-      subject: () => api.subject({ pod }),
-    }),
+  store: (input) => api.store(input),
 });
 
 /** A tool of the runtime's list, which reads over `PodApi`. */

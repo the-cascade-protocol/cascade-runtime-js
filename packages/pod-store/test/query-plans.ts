@@ -137,7 +137,7 @@ reads.subject();
 const [imported] = reads.imports({}).items;
 if (imported !== undefined) reads.import(imported.id);
 const listed = index.calls.entries({ kind: "lab-result", sort: "date" });
-const [entry] = listed.entries;
+const [entry] = listed.items;
 if (entry !== undefined) index.calls.entry(entry.id);
 
 store.db.prepare = prepare;

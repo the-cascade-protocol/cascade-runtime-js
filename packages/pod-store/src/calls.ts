@@ -1,7 +1,9 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { valuesReader } from "./entry-rows.js";
 import { KINDS, type MemberRead, Reads } from "./reads.js";
+import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
 import { long } from "./terms.js";
+import { Refusal } from "@cascade-runtime/runtime/refusal";
 
 /** `GET /entries`: which entries, in what order, and which page. */
 export interface EntriesAsked {
@@ -36,11 +38,8 @@ export interface EntryListed {
   readonly codes: readonly string[];
 }
 
-export interface EntriesPage {
-  readonly entries: readonly EntryListed[];
-  /** Given as `cursor` for the next page; absent on the last. */
-  readonly next?: string;
-}
+/** A page of entries. */
+export type EntriesPage = Page<EntryListed>;
 
 /** A member of an entry with what its current version says a list shows. */
 export interface MemberShown extends MemberRead {
@@ -100,9 +99,6 @@ const LITERAL_CODES: Readonly<Record<string, string>> = {
   "cascade:hgvsCodingDnaExpression":
     "https://ns.cascadeprotocol.org/codes/hgvs/",
 };
-
-const LIMIT = 50;
-const MOST = 500;
 
 /** The calls that read entries, over a store whose entries are worked out. */
 export class EntryCalls {
@@ -225,7 +221,7 @@ export class EntryCalls {
     if (asked.kind !== undefined) {
       const kind = this.#classOf.get(asked.kind);
       if (kind === undefined)
-        throw new RangeError(
+        throw new Refusal(
           `no kind ${asked.kind}: one of ${this.kinds().join(", ")}`,
         );
       where.push("kind = ?");
@@ -239,18 +235,25 @@ export class EntryCalls {
       where.push("instr(lower(name), lower(?)) > 0");
       values.push(asked.q);
     }
-    const sort = asked.sort === "date" ? "date" : "name";
-    const descending = asked.order === "desc";
+    const sort = oneOf("sort", asked.sort, ["name", "date"]) ?? "name";
+    const descending = oneOf("order", asked.order, ["asc", "desc"]) === "desc";
+    const query = {
+      kind: asked.kind,
+      status: asked.status,
+      q: asked.q,
+      sort,
+      order: descending ? "desc" : "asc",
+    };
     const key = `COALESCE(${sort}, '')`;
     if (asked.cursor !== undefined) {
-      const [at, iri] = JSON.parse(fromCursor(asked.cursor)) as [
+      const [at, iri] = fromCursor(asked.cursor, query).map(String) as [
         string,
         string,
       ];
       where.push(`(${key}, iri) ${descending ? "<" : ">"} (?, ?)`);
       values.push(at, iri);
     }
-    const limit = Math.min(Math.max(asked.limit ?? LIMIT, 1), MOST);
+    const limit = pageLimit(asked.limit);
     const direction = descending ? "DESC" : "ASC";
     const rows = this.db
       .prepare(
@@ -262,12 +265,13 @@ export class EntryCalls {
     const page = rows.slice(0, limit);
     const last = page.at(-1);
     return {
-      entries: page.map((row) => this.#listed(row)),
+      items: page.map((row) => this.#listed(row)),
       ...(rows.length > limit && last !== undefined
         ? {
-            next: toCursor(
-              JSON.stringify([String(last["sort_key"]), String(last["iri"])]),
-            ),
+            next: toCursor(query, [
+              String(last["sort_key"]),
+              String(last["iri"]),
+            ]),
           }
         : {}),
     };
@@ -353,19 +357,3 @@ const isNode = (said: Record<string, unknown>): boolean =>
 /** A statement's object: an IRI written out in full, a literal as it is. */
 const objectOf = (said: Record<string, unknown>): string =>
   isNode(said) ? long(String(said["object"])) : String(said["object"]);
-
-/** A cursor: the text's UTF-8 bytes in unpadded base64url, the same in a browser as on Node. */
-function toCursor(text: string): string {
-  const binary = String.fromCharCode(...new TextEncoder().encode(text));
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-function fromCursor(cursor: string): string {
-  const binary = atob(cursor.replace(/-/g, "+").replace(/_/g, "/"));
-  return new TextDecoder().decode(
-    Uint8Array.from(binary, (char) => char.charCodeAt(0)),
-  );
-}

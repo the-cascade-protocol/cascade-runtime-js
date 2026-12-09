@@ -15,31 +15,17 @@ import {
 // The Synthea records (the ten-year one and the lifetime one) imported into a pod that keeps a store (#1124): what the
 // skipped pull tests asked of them through the old questions, asked of the store's calls.
 
-interface Entry {
-  readonly name: string | null;
-  readonly status: string | null;
-  readonly date: string | null;
-}
-interface Page {
-  readonly entries: readonly Entry[];
-  readonly next?: string;
-}
-interface Count {
-  readonly kind: string;
-  readonly entries: number;
-}
-
 /** Every entry of a kind, page after page, as name, status and date: the fields that do not name the pod or the source. */
 function entriesOf(pod: Pod, kind: string): string[] {
   const all: string[] = [];
   let cursor: string | undefined;
   do {
-    const page = pod.store?.entries?.({
+    const page = pod.store.entries({
       kind,
       limit: 500,
       ...(cursor !== undefined && { cursor }),
-    }) as Page;
-    for (const { name, status, date } of page.entries)
+    });
+    for (const { name, status, date } of page.items)
       all.push(JSON.stringify([name, status, date]));
     cursor = page.next;
   } while (cursor !== undefined);
@@ -48,12 +34,7 @@ function entriesOf(pod: Pod, kind: string): string[] {
 
 /** The number of entries of each kind the store counts. */
 const counts = (pod: Pod): Map<string, number> =>
-  new Map(
-    (pod.store?.counts() as Count[]).map(({ kind, entries }) => [
-      kind,
-      entries,
-    ]),
-  );
+  new Map(pod.store.counts().map(({ kind, entries }) => [kind, entries]));
 
 describe("the ten-year Synthea record imported into a pod that keeps a store", () => {
   it("lists the person's three observations once the owner claims the profile the import names, and none when no profile is claimed", async () => {

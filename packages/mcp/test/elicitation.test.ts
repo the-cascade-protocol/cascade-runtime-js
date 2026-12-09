@@ -374,8 +374,8 @@ describe("elicitation.test.ts", () => {
                 pod: "p",
                 kind: "condition",
               })
-            ).value as { entries: unknown[] }
-          ).entries ?? []
+            ).value as { items: unknown[] }
+          ).items ?? []
         ).length;
 
       it("writes nothing to the pod when the person declines", async () => {
@@ -394,9 +394,9 @@ describe("elicitation.test.ts", () => {
         });
         assert.equal((entry.value as { written: boolean }).written, true);
         assert.equal(await conditions(), before + 1);
-        const { entries } = (
+        const { items: entries } = (
           await call(client, "list_entries", { pod: "p", kind: "condition" })
-        ).value as { entries: { id: string }[] };
+        ).value as { items: { id: string }[] };
         const { members } = (
           await call(client, "get_entry", { pod: "p", entry: entries[0]!.id })
         ).value as { members: { record: string }[] };
