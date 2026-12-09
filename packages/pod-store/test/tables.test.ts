@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { newPodStore } from "../src/node.js";
+import { loadReferences, TableRows } from "../src/tables.js";
+import { short } from "../src/terms.js";
+import { loadTurtle, PREFIXES } from "./derived.js";
+import { parsed } from "./fixtures.js";
+
+// M10: a table's current version is the one the pod names, and otherwise its series' default; an app's default is the
+// newest version, the end of its line of prov:wasRevisionOf.
+
+const V1 = "ni:///sha-256;mfQf1uccDdLJ_urp_klfVjRogedk-P026HuAJ7vftqA";
+const V2 = "ni:///sha-256;6O9grpBOtn1JytQ2CHoXRVqyKF0EOFfIzImVVybCZw0";
+
+const series = (shipped: boolean) => `
+:ingredients a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients
+  ${shipped ? `; cascade:defaultTableVersion <${V1}>` : ""} .
+<${V1}> a prov:Entity ; prov:specializationOf :ingredients ; pav:version "1" .
+<${V2}> a prov:Entity ; prov:specializationOf :ingredients ; pav:version "2" ; prov:wasRevisionOf <${V1}> .
+`;
+
+async function current(turtle: string): Promise<string[]> {
+  const store = newPodStore();
+  await loadTurtle(store, "references.ttl", turtle);
+  const rows = new TableRows(store.db);
+  return [V1, V2].filter((version) => rows.current(version));
+}
+
+test("a series' current version is its default, the one its tables ship with, though a later one is listed (M10)", async () => {
+  assert.deepEqual(await current(series(true)), [V1]);
+});
+
+test("a series' current version is the one the pod names, over its default (M10)", async () => {
+  assert.deepEqual(
+    await current(
+      `${series(true)} :ingredients pav:hasCurrentVersion <${V2}> .`,
+    ),
+    [V2],
+  );
+});
+
+test("a series with no default, as an app's, has its newest version current: the one no version revises (M10)", async () => {
+  assert.deepEqual(await current(series(false)), [V2]);
+});
+
+test("a tables folder's index is loaded with the rows of each version it lists, kept by the version (M4b, M13)", async () => {
+  const store = newPodStore();
+  const index = await parsed(PREFIXES + series(true), "references.ttl");
+  const row = (code: string) =>
+    parsed(
+      `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> .
+       :row a owl:Axiom ; owl:annotatedSource <urn:code:${code}> .`,
+      "rows.ttl",
+    );
+  const stems: Record<string, string> = {
+    "99f41fd6e71c0dd2c9feeae9fe495f56346881e764f8fd36e87b8027bbdfb6a0": "1",
+    e8ef60ae904eb67d49cad436087a17455ab2285d043857c8cc89955726c2670d: "2",
+  };
+  const asked: string[] = [];
+  await loadReferences(store, index, async (stem) => {
+    asked.push(stem);
+    return stems[stem] === undefined ? undefined : row(stems[stem]);
+  });
+  assert.equal(asked.length, 2);
+  const rows = new TableRows(store.db);
+  assert.deepEqual(
+    rows.origins("cascade:ProductIngredients").sort(),
+    [V2, V1].sort(),
+  );
+  for (const [version, code] of [
+    [V1, "1"],
+    [V2, "2"],
+  ] as const)
+    assert.deepEqual(
+      rows.subjects(
+        version,
+        short("http://www.w3.org/2002/07/owl#annotatedSource"),
+        `urn:code:${code}`,
+      ),
+      ["urn:x:row"],
+    );
+});

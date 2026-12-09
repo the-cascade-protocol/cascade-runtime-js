@@ -1,10 +1,12 @@
-import type { Database, Triple } from "@cascade-runtime/runtime";
+import { type Database, fileStem, type Triple } from "@cascade-runtime/runtime";
+import type { PodStore } from "./index.js";
 import { kept, short } from "./terms.js";
 
 // The rows of reference tables, each version's rows kept apart by the version they are in (the vocabulary's
 // runtime/matcher.feature, M4b), and the comparisons of the rules that read them (R3, R4, R7, R10, R11, R13).
 
 const OWL = "http://www.w3.org/2002/07/owl#";
+const PROV = "http://www.w3.org/ns/prov#";
 const SOURCE = `${OWL}annotatedSource`;
 const PROPERTY = `${OWL}annotatedProperty`;
 const TARGET = `${OWL}annotatedTarget`;
@@ -55,6 +57,36 @@ export function loadTableRows(
   });
 }
 
+/** Where a tables folder's description of its series and versions is kept in the store: a path no pod file has. */
+export const TABLES_INDEX = "tables/references.ttl";
+
+/**
+ * Loads a folder of reference tables: its index (`references.ttl`: each series, its kind and default version, and
+ * each version) and the rows of every version it lists that `rowsOf` gives, read by the version's file stem.
+ */
+export async function loadReferences(
+  store: PodStore,
+  index: readonly Triple[],
+  rowsOf: (stem: string) => Promise<readonly Triple[] | undefined>,
+): Promise<void> {
+  store.load(TABLES_INDEX, index);
+  const versions = new Set(
+    index
+      .filter(([, predicate]) => predicate.value === `${PROV}specializationOf`)
+      .map(([version]) => version.value),
+  );
+  for (const version of versions) {
+    let stem: string;
+    try {
+      stem = fileStem(version);
+    } catch {
+      continue;
+    }
+    const rows = await rowsOf(stem);
+    if (rows !== undefined) loadTableRows(store.db, version, rows);
+  }
+}
+
 /** The rows of a table's versions, as a comparison reads them. */
 export class TableRows {
   readonly #subjects;
@@ -62,6 +94,8 @@ export class TableRows {
   readonly #origins;
   readonly #current;
   readonly #holds;
+  /** What `current` found, kept: a run reads the same versions many times. */
+  readonly #known = new Map<string, boolean>();
 
   constructor(db: Database) {
     db.exec(SCHEMA);
@@ -76,12 +110,25 @@ export class TableRows {
     );
     // A version of a series of the kind: prov:specializationOf its series, which gives cascade:tableKind.
     this.#origins = db.prepare(
-      `SELECT version.iri FROM version
+      `SELECT DISTINCT version.iri FROM version
        JOIN other kind ON kind.subject = version.record AND kind.predicate = 'cascade:tableKind' AND kind.object = ?`,
     );
+    // M10: the version the pod names current, else its series' default, else (an app's) the end of its line.
     this.#current = db.prepare(
-      "SELECT 1 FROM other WHERE predicate = 'prov:wasRevisionOf' AND object = ? LIMIT 1",
+      `SELECT
+         (SELECT group_concat(named.object, ' ') FROM other named
+          WHERE named.subject = version.record AND named.predicate = 'pav:hasCurrentVersion') AS named,
+         (SELECT shipped.object FROM other shipped
+          WHERE shipped.subject = version.record AND shipped.predicate = 'cascade:defaultTableVersion' LIMIT 1) AS shipped,
+         EXISTS (SELECT 1 FROM other later WHERE later.predicate = 'prov:wasRevisionOf' AND later.object = version.iri)
+           AS revised
+       FROM version WHERE version.iri = ?`,
     );
+  }
+
+  /** Forgets what `current` found, for a run after the pod may have named another version. */
+  forget(): void {
+    this.#known.clear();
   }
 
   /** The versions of every series of a table kind. */
@@ -89,9 +136,25 @@ export class TableRows {
     return this.#origins.all(kind).map((row) => String(row["iri"]));
   }
 
-  /** Whether no version revises this one: the current version of its series, as the drug products and variant rules count. */
+  /**
+   * Whether this is its series' current version (M10): the one the pod names, and otherwise the series' default, the
+   * version its tables ship with; with neither, as an app's, the newest, which no version revises.
+   */
   current(origin: string): boolean {
-    return this.#current.get(origin) === undefined;
+    let at = this.#known.get(origin);
+    if (at === undefined) {
+      const row = this.#current.get(origin);
+      const named = row?.["named"];
+      const shipped = row?.["shipped"];
+      at =
+        typeof named === "string"
+          ? named.split(" ").includes(origin)
+          : typeof shipped === "string"
+            ? shipped === origin
+            : row !== undefined && row["revised"] === 0;
+      this.#known.set(origin, at);
+    }
+    return at;
   }
 
   subjects(origin: string, predicate: string, object: string): string[] {

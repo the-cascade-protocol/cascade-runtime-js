@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { type MatcherRule, readText } from "@cascade-runtime/runtime";
 import { newPodStore } from "../src/node.js";
 import { PodMatcher } from "../src/matcher.js";
-import { loadTurtle, workOutAll } from "./derived.js";
+import { loadTurtle, PREFIXES, workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
 import { fixtureStore } from "./table-rows.js";
 
@@ -415,4 +415,58 @@ test("a judgment of a rule that reads a table uses the table's version whose row
     .all()
     .map((row) => Object.values(row).map(String).join(""));
   assert.ok(used.includes("urn:x:ingredients-1"), used.join(", "));
+});
+
+const TABLES_INDEX = `
+<urn:uuid:f4e24578-cf10-48f7-b62b-6732550927a4> a cascade:ReferenceSeries ; cascade:defaultTableVersion <${RULE_LIST}> .
+<${RULE_LIST}> a prov:Entity ; prov:specializationOf <urn:uuid:f4e24578-cf10-48f7-b62b-6732550927a4> ; pav:version "19" .
+<urn:uuid:0f0b7f3e-1d6a-4a4e-9a5b-1c2d3e4f5a60> a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <urn:uuid:0f0b7f3e-1d6a-4a4e-9a5b-1c2d3e4f5a61> .
+<urn:uuid:0f0b7f3e-1d6a-4a4e-9a5b-1c2d3e4f5a61> a prov:Entity ; prov:specializationOf <urn:uuid:0f0b7f3e-1d6a-4a4e-9a5b-1c2d3e4f5a60> ; pav:version "1" .
+<urn:uuid:0f0b7f3e-1d6a-4a4e-9a5b-1c2d3e4f5a62> a prov:Entity ; prov:specializationOf <urn:uuid:0f0b7f3e-1d6a-4a4e-9a5b-1c2d3e4f5a60> ; pav:version "2" ; prov:wasRevisionOf <urn:uuid:0f0b7f3e-1d6a-4a4e-9a5b-1c2d3e4f5a61> .
+<urn:uuid:6a1d4e83-9f2b-4c7a-8d36-5e8b2f1c9a47> a cascade:ReferenceSeries ; cascade:tableKind cascade:VaccineGroups ; cascade:defaultTableVersion <urn:uuid:6a1d4e83-9f2b-4c7a-8d36-5e8b2f1c9a48> .
+<urn:uuid:6a1d4e83-9f2b-4c7a-8d36-5e8b2f1c9a48> a prov:Entity ; prov:specializationOf <urn:uuid:6a1d4e83-9f2b-4c7a-8d36-5e8b2f1c9a47> ; pav:version "1" .
+`;
+
+test("a run writes the descriptions of the rule list and the current table versions it reads, each only if the pod lacks it (M8)", async () => {
+  const store = await sameCodeStore();
+  await loadTurtle(store, "tables/references.ttl", TABLES_INDEX);
+  const index = await parsed(PREFIXES + TABLES_INDEX, "references.ttl");
+  const matcher = new PodMatcher(
+    store,
+    vocabulary.layout,
+    {
+      version: RULE_LIST,
+      rules: await Promise.all(
+        [
+          "same-code-key-joined-first.rq",
+          "same-active-ingredient-key-joined-first.rq",
+          "same-vaccine-group-and-day-or-exact-time-key-joined-first.rq",
+        ].map(rule),
+      ),
+    },
+    { index },
+  );
+  const described = (written: { iri: string; path: string }[]) =>
+    written
+      .filter(({ path }) => !path.startsWith("judgments/"))
+      .map(({ iri }) => iri)
+      .sort();
+  assert.deepEqual(
+    described(await matcher.run(["urn:x:a2"])),
+    [
+      "urn:uuid:6a1d4e83-9f2b-4c7a-8d36-5e8b2f1c9a47",
+      "urn:uuid:6a1d4e83-9f2b-4c7a-8d36-5e8b2f1c9a48",
+      "urn:uuid:0f0b7f3e-1d6a-4a4e-9a5b-1c2d3e4f5a60",
+      "urn:uuid:0f0b7f3e-1d6a-4a4e-9a5b-1c2d3e4f5a61",
+      "urn:uuid:f4e24578-cf10-48f7-b62b-6732550927a4",
+      RULE_LIST,
+    ].sort(),
+  );
+  assert.deepEqual(described(await matcher.run(["urn:x:a2"])), []);
+  const rows = store.db
+    .prepare(
+      "SELECT count(*) AS n FROM other WHERE predicate = 'cascade:rowOfRuleListVersion'",
+    )
+    .get()?.["n"];
+  assert.equal(rows, 3);
 });

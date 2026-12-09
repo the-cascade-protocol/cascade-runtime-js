@@ -734,6 +734,8 @@ export class PodMatcher {
       readonly version: string;
       readonly rules: readonly MatcherRule[];
     },
+    /** The index of the tables the run reads (their references.ttl), whose descriptions a run writes the pod (M8). */
+    readonly tables?: { readonly index: readonly Triple[] },
   ) {
     const { db } = store;
     this.#entries = new Entries(db);
@@ -849,6 +851,7 @@ export class PodMatcher {
       }
     const written: Written[] = [];
     this.#run = new RunMemo();
+    this.#rows.forget();
     for (const row of this.#different.all())
       this.#run.different.add(
         `${String(row["record"])} ${String(row["other"])}`,
@@ -872,6 +875,76 @@ export class PodMatcher {
     // The entries of every record a filed judgment names, worked out once for the run, not once a judgment.
     if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
     this.#run = new RunMemo();
+    // After every judgment, so a run stopped between them finishes when run again (W1).
+    written.push(...this.#describe());
+    return written;
+  }
+
+  /**
+   * What the pod lacks of the descriptions of the references a run uses (M8): the rule list's version and its series,
+   * and the current version of each series of a table kind its rules read, and that series. A rule list version's
+   * description also describes each of its rows, `<version>#<the local name of its rule>`, by its rule and query hash.
+   */
+  #describe(): Written[] {
+    const index = this.tables?.index;
+    if (index === undefined) return [];
+    const seriesOf = (version: string) =>
+      index.find(
+        ([subject, predicate]) =>
+          subject.value === version &&
+          predicate.value === `${PROV}specializationOf`,
+      )?.[2].value;
+    const kinds = new Set(
+      this.ruleList.rules.flatMap((rule) => {
+        const table =
+          TABLE_CRITERIA[rule.query.slice(rule.query.lastIndexOf("matcher/"))];
+        return table === undefined ? [] : [table.table];
+      }),
+    );
+    const versions = [
+      this.ruleList.version,
+      ...[...kinds].flatMap((kind) =>
+        this.#rows
+          .origins(kind)
+          .filter((origin) => this.#rows.current(origin))
+          .map(long),
+      ),
+    ];
+    const iri = (value: string) => ({ termType: "NamedNode", value }) as const;
+    const place = this.layout.place(`${CASCADE}ReferenceSeries`);
+    const written: Written[] = [];
+    for (const version of versions) {
+      const series = seriesOf(version);
+      for (const thing of series === undefined
+        ? [version]
+        : [series, version]) {
+        const path =
+          thing === version
+            ? this.layout.version(place, thing)
+            : place.path(thing);
+        if (
+          this.#held.get(path) !== undefined ||
+          written.some((each) => each.path === path)
+        )
+          continue;
+        const triples: Triple[] = index.filter(
+          ([subject, predicate]) =>
+            subject.value === thing &&
+            predicate.value !== `${CASCADE}defaultTableVersion`,
+        );
+        if (thing === this.ruleList.version)
+          for (const rule of this.ruleList.rules) {
+            const row = iri(`${thing}#${rule.term.replace(/^.*[#/]/, "")}`);
+            triples.push(
+              [row, iri(`${CASCADE}rowOfRuleListVersion`), iri(thing)],
+              [row, iri(`${CASCADE}matcherRule`), iri(rule.term)],
+              [row, iri(`${CASCADE}queryHash`), iri(rule.hash)],
+            );
+          }
+        if (triples.length > 0)
+          written.push(this.#write(thing, path, triples, []));
+      }
+    }
     return written;
   }
 
