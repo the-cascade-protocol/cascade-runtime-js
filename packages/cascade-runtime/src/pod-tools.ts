@@ -10,7 +10,7 @@ import {
   type LabChange,
 } from "./changes.js";
 import { checkInput, type InputSchema } from "./check.js";
-import type { Row } from "./row-text.js";
+import { type Row, type TextRow, textRow } from "./row-text.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { STORE_DECLARED } from "./store-tools.js";
 import type {
@@ -21,6 +21,7 @@ import type {
   Written,
 } from "./proposals.js";
 import {
+  agreementOf,
   medicationsNotChecked,
   medicationsSharingAnIngredient,
   reportsDifferingFromClinVar,
@@ -129,6 +130,44 @@ export function storeRows(pod: {
     variants: () => store.variants() as unknown as readonly Row[],
     reports: () => store.variantReports() as unknown as readonly Row[],
   };
+}
+
+/**
+ * Each report with an ACMG value, against the one row its variant finds over the current version of every series
+ * (`tables/agreement.rq`), from the rows the store took in, which are the ones the pod's codes find: a variant that
+ * finds none, or two or more distinct rows, gets no verdict; one row gets a verdict from each version that holds it.
+ */
+export function storeAgreement(
+  store: Pick<StoreCalls, "variants" | "variantReports" | "variantRows">,
+): TextRow[] {
+  const variants = store.variants() as unknown as readonly Row[];
+  const reports = store.variantReports() as unknown as readonly Row[];
+  const found = new Map(
+    [...variantsAsked(variants)].map(([variant, each]) => [
+      variant,
+      store.variantRows(each),
+    ]),
+  );
+  const verdicts: TextRow[] = [];
+  for (const { report, variant, classification } of reports.map(textRow)) {
+    if (classification === undefined) continue;
+    const versions = found.get(variant!) ?? [];
+    const subjects = new Set(
+      versions.flatMap(({ rows }) => rows.map(({ variation }) => variation)),
+    );
+    if (subjects.size !== 1) continue;
+    for (const { version, rows } of versions) {
+      const [row] = rows;
+      if (row === undefined) continue;
+      verdicts.push({
+        report: report!,
+        row: row.variation,
+        origin: version,
+        verdict: agreementOf(classification, row.classification),
+      });
+    }
+  }
+  return verdicts;
 }
 
 const CLINVAR_KIND =

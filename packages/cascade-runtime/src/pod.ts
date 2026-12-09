@@ -36,10 +36,8 @@ import {
   Union,
 } from "@cascade-runtime/runtime";
 import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
-import { storeRows } from "./pod-tools.js";
-import { textRow } from "./row-text.js";
+import { storeAgreement } from "./pod-tools.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
-import { agreementOf, variantsAsked } from "./table-checks.js";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import { type Described, Description } from "./described.js";
 import { checkJudgment, judged } from "./judging.js";
@@ -776,7 +774,7 @@ class OpenPod implements Pod {
   }
 
   agreement(): Promise<TextRow[]> {
-    return this.#next(() => this.#agreement());
+    return this.#next(() => Promise.resolve(storeAgreement(this.store)));
   }
 
   medicationClasses(): Promise<TextRow[]> {
@@ -1087,40 +1085,6 @@ class OpenPod implements Pod {
       turtle,
       recorder,
     );
-  }
-
-  #agreement(): Promise<TextRow[]> {
-    // Each report with an ACMG value, against the one row its variant finds over the current version of every series
-    // (`tables/agreement.rq`): a variant that finds none, or two or more distinct rows, gets no verdict; one row gets a
-    // verdict from each version that holds it.
-    // The rows are the store's: the ones the pod's codes find, which it takes in before a matcher run.
-    const { variants, reports } = storeRows(this);
-    const found = new Map(
-      [...variantsAsked(variants())].map(([variant, each]) => [
-        variant,
-        this.store.variantRows(each),
-      ]),
-    );
-    const verdicts: TextRow[] = [];
-    for (const { report, variant, classification } of reports().map(textRow)) {
-      if (classification === undefined) continue;
-      const versions = found.get(variant!) ?? [];
-      const subjects = new Set(
-        versions.flatMap(({ rows }) => rows.map(({ variation }) => variation)),
-      );
-      if (subjects.size !== 1) continue;
-      for (const { version, rows } of versions) {
-        const [row] = rows;
-        if (row === undefined) continue;
-        verdicts.push({
-          report: report!,
-          row: row.variation,
-          origin: version,
-          verdict: agreementOf(classification, row.classification),
-        });
-      }
-    }
-    return Promise.resolve(verdicts);
   }
 
   /**
