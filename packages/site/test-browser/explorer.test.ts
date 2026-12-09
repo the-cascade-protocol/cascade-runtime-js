@@ -969,73 +969,77 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
           );
         });
 
-        it("stop 6, the views: the definitions, then a view file with its entries, and an entry with its records side by side", async () => {
-          const data = demo.data();
-          const entry = demo.entry();
-          await stop(demo, "View definitions");
-          assert.match(
-            (await tab.locator("#ins h1").textContent()) ?? "",
-            /views\//,
-          );
-          await tab
-            .locator(".stop")
-            .filter({ hasText: /^Materialized views$/ })
-            .click();
-          const folder = `${fileOfEntry(entry).split("/").slice(0, -1).join("/")}/`;
-          assert.equal(await at(), `p:${folder}`, "the stop's landing");
-          assert.equal(
-            ((await tab.locator(".stop.on").textContent()) ?? "").trim(),
-            "Materialized views",
-          );
-          assert.equal(
-            ((await tab.locator("#ins h1").textContent()) ?? "").trim(),
-            folder,
-          );
-          assert.ok(
-            (await tab
-              .locator(`#tree [data-go="p:${fileOfEntry(entry)}"]`)
-              .count()) > 0 ||
+        it(
+          "stop 6, the views: the definitions, then a view file with its entries, and an entry with its records side by side",
+          { skip: "legacy: replaced by #1124" },
+          async () => {
+            const data = demo.data();
+            const entry = demo.entry();
+            await stop(demo, "View definitions");
+            assert.match(
+              (await tab.locator("#ins h1").textContent()) ?? "",
+              /views\//,
+            );
+            await tab
+              .locator(".stop")
+              .filter({ hasText: /^Materialized views$/ })
+              .click();
+            const folder = `${fileOfEntry(entry).split("/").slice(0, -1).join("/")}/`;
+            assert.equal(await at(), `p:${folder}`, "the stop's landing");
+            assert.equal(
+              ((await tab.locator(".stop.on").textContent()) ?? "").trim(),
+              "Materialized views",
+            );
+            assert.equal(
+              ((await tab.locator("#ins h1").textContent()) ?? "").trim(),
+              folder,
+            );
+            assert.ok(
               (await tab
-                .locator("#ins", {
-                  has: tab.locator(`a[data-go="p:${fileOfEntry(entry)}"]`),
-                })
-                .count()) > 0,
-            "the view's file is listed at the landing",
-          );
-          await open(`p:${fileOfEntry(entry)}`);
-          await tab.waitForSelector("#ins table.entries");
-          const view = data.views.find(
-            (each) => each.file === fileOfEntry(entry),
-          );
-          assert.equal(
-            await tab.locator("#ins table.entries tbody tr").count(),
-            view?.entries.length,
-          );
-          await tab
-            .locator(`#ins table.entries a[data-go="p:${entry.id}"]`)
-            .click();
-          await tab.waitForSelector("#ins table.et");
-          assert.equal(
-            await tab.locator("#ins table.et thead th").count(),
-            2 + entry.members.length + (entry.others?.length ?? 0),
-          );
-          const disagreeing = entry.fields.filter((field) => field.disagree);
-          assert.equal(
-            await tab.locator("#ins table.et tbody tr.diff").count(),
-            disagreeing.length,
-          );
-          if (data === alex) {
-            const shaded = (
-              await tab
-                .locator("#ins table.et tbody tr.diff td:first-child")
-                .allTextContents()
-            ).map((text) => text.trim());
-            for (const field of ["allergen name", "allergen code"])
-              assert.ok(shaded.includes(field), `${field} in ${shaded}`);
-            assert.equal(entry.within.length, 2, "two judgments join them");
-            assert.equal(await tab.locator("#ins .within li").count(), 2);
-          }
-        });
+                .locator(`#tree [data-go="p:${fileOfEntry(entry)}"]`)
+                .count()) > 0 ||
+                (await tab
+                  .locator("#ins", {
+                    has: tab.locator(`a[data-go="p:${fileOfEntry(entry)}"]`),
+                  })
+                  .count()) > 0,
+              "the view's file is listed at the landing",
+            );
+            await open(`p:${fileOfEntry(entry)}`);
+            await tab.waitForSelector("#ins table.entries");
+            const view = data.views.find(
+              (each) => each.file === fileOfEntry(entry),
+            );
+            assert.equal(
+              await tab.locator("#ins table.entries tbody tr").count(),
+              view?.entries.length,
+            );
+            await tab
+              .locator(`#ins table.entries a[data-go="p:${entry.id}"]`)
+              .click();
+            await tab.waitForSelector("#ins table.et");
+            assert.equal(
+              await tab.locator("#ins table.et thead th").count(),
+              2 + entry.members.length + (entry.others?.length ?? 0),
+            );
+            const disagreeing = entry.fields.filter((field) => field.disagree);
+            assert.equal(
+              await tab.locator("#ins table.et tbody tr.diff").count(),
+              disagreeing.length,
+            );
+            if (data === alex) {
+              const shaded = (
+                await tab
+                  .locator("#ins table.et tbody tr.diff td:first-child")
+                  .allTextContents()
+              ).map((text) => text.trim());
+              for (const field of ["allergen name", "allergen code"])
+                assert.ok(shaded.includes(field), `${field} in ${shaded}`);
+              assert.equal(entry.within.length, 2, "two judgments join them");
+              assert.equal(await tab.locator("#ins .within li").count(), 2);
+            }
+          },
+        );
 
         it("stop 7, queries: a derivation with its build step and what it reads, then a question with its view and its answer", async () => {
           const data = demo.data();
@@ -1118,43 +1122,51 @@ describe("The pod explorer in a browser · opening a node, the log's slider, a p
           );
         });
 
-        it("stop 8, how an app finds things: the four hops from the card to a view, each link the next hop", async () => {
-          const data = demo.data();
-          await stop(demo, "Pod");
-          assert.equal(
-            await tab.locator("#ins .hops .hop").count(),
-            data.chain.length + 1,
-          );
-          await tab
-            .locator(".stop")
-            .filter({ hasText: /^How an app finds things$/ })
-            .click();
-          for (const [index, hop] of data.chain.entries()) {
+        it(
+          "stop 8, how an app finds things: the four hops from the card to a view, each link the next hop",
+          { skip: "legacy: replaced by #1124" },
+          async () => {
+            const data = demo.data();
+            await stop(demo, "Pod");
             assert.equal(
-              (
-                (await tab.locator("#ins .hop.hl .n").first().textContent()) ??
-                ""
-              ).trim(),
-              String(index + 1),
+              await tab.locator("#ins .hops .hop").count(),
+              data.chain.length + 1,
             );
-            const next = hop.triples.find((each) => each.go !== undefined)?.go;
-            if (next === undefined) break;
             await tab
-              .locator(`#ins .hop.hl a[data-go="p:${pathOf(next, data)}"]`)
+              .locator(".stop")
+              .filter({ hasText: /^How an app finds things$/ })
+              .click();
+            for (const [index, hop] of data.chain.entries()) {
+              assert.equal(
+                (
+                  (await tab
+                    .locator("#ins .hop.hl .n")
+                    .first()
+                    .textContent()) ?? ""
+                ).trim(),
+                String(index + 1),
+              );
+              const next = hop.triples.find(
+                (each) => each.go !== undefined,
+              )?.go;
+              if (next === undefined) break;
+              await tab
+                .locator(`#ins .hop.hl a[data-go="p:${pathOf(next, data)}"]`)
+                .first()
+                .click();
+              assert.equal(await at(), `p:${pathOf(next, data)}`);
+            }
+            const view = data.chain
+              .at(-1)
+              ?.registrations?.find((each) => each.file !== undefined)?.file;
+            assert.ok(view !== undefined, "the type index registers a view");
+            await tab
+              .locator(`#ins .hop.hl a[data-go="p:${pathOf(view, data)}"]`)
               .first()
               .click();
-            assert.equal(await at(), `p:${pathOf(next, data)}`);
-          }
-          const view = data.chain
-            .at(-1)
-            ?.registrations?.find((each) => each.file !== undefined)?.file;
-          assert.ok(view !== undefined, "the type index registers a view");
-          await tab
-            .locator(`#ins .hop.hl a[data-go="p:${pathOf(view, data)}"]`)
-            .first()
-            .click();
-          assert.equal(await at(), `p:${pathOf(view, data)}`);
-        });
+            assert.equal(await at(), `p:${pathOf(view, data)}`);
+          },
+        );
       });
     }
   });
