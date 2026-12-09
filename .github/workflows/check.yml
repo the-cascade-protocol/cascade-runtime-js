@@ -1295,6 +1295,30 @@ jobs:
     with:
       systems: '["windows-latest", "macos-latest"]'
 
+  # An epic branch's packed tarball, as the pre-release build-<commit>, when a run is started by hand on that branch: what a
+  # starter-kit epic branch pins while main has no build of the epic's runtime. Main's own release below is unchanged.
+  epic-build:
+    name: epic-build
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/epic/') }}
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: package
+          path: package
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-$GITHUB_SHA"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::$tag is a release already"
+            exit 0
+          fi
+          gh release create "$tag" package/cascade-runtime-*.tgz package/cascade-mcp-*.tgz             --repo "$GITHUB_REPOSITORY"             --target "$GITHUB_SHA"             --title "$tag"             --notes "A build of ${GITHUB_REF_NAME}, not of main."             --prerelease             --latest=false
+
   # The tested tarball, as the pre-release build-<commit>, never the latest.
   release:
     name: release
