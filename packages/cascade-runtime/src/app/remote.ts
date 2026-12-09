@@ -87,6 +87,14 @@ export function remoteApi(base: string, options: RemoteOptions = {}) {
     connect: (json: In<"connect">) => send("connect", json),
     connection: (json: In<"connection">) => send("connection", json),
     bring: (json: In<"bring">) => send("bring", json),
+    entries: (json: In<"entries">) => send("entries", json),
+    entry: (json: In<"entry">) => send("entry", json),
+    record: (json: In<"record">) => send("record", json),
+    counts: (json: In<"counts">) => send("counts", json),
+    review: (json: In<"review">) => send("review", json),
+    imports: (json: In<"imports">) => send("imports", json),
+    import: (json: In<"import">) => send("import", json),
+    subject: (json: In<"subject">) => send("subject", json),
     close: async () => undefined,
   };
 }

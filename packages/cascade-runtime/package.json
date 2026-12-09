@@ -66,6 +66,10 @@
       "types": "./dist/src/samples.d.ts",
       "default": "./dist/src/samples.js"
     },
+    "./store": {
+      "types": "./dist/src/node/store.d.ts",
+      "default": "./dist/src/node/store.js"
+    },
     "./published": {
       "types": "./dist/src/node/published.d.ts",
       "default": "./dist/src/node/published.js"
