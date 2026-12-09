@@ -3,7 +3,10 @@ import { fileURLToPath } from "node:url";
 import { openDatabase } from "@cascade-runtime/runtime/node";
 import { PodStore } from "./index.js";
 
+export * from "./calls.js";
 export * from "./entries.js";
+export * from "./entry-rows.js";
+export * from "./pod-index.js";
 
 function sql(name: string): string {
   return readFileSync(
