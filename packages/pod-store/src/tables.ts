@@ -1,4 +1,5 @@
 import {
+  codeIri,
   type Database,
   fileStem,
   type StoreTables,
@@ -370,19 +371,7 @@ export class TableRows {
     const found = [];
     for (const origin of this.origins("cascade:VariantClassifications")) {
       if (!this.current(origin)) continue;
-      const subjects = new Set(
-        variant.variations.length > 0
-          ? variant.variations
-              .map((id) => `${CLINVAR}${encodeURIComponent(id)}`)
-              .filter((row) => this.holds(origin, row))
-          : variant.hgvs.flatMap((expression) =>
-              this.subjects(
-                origin,
-                "cascade:hgvsExpression",
-                `${HGVS}${encodeURIComponent(expression)}`,
-              ),
-            ),
-      );
+      const subjects = new Set(this.variantFinds(origin, variant));
       if (subjects.size === 0) continue;
       found.push({
         version: long(origin),
@@ -397,6 +386,31 @@ export class TableRows {
       });
     }
     return found;
+  }
+
+  /**
+   * The rows of a version a variant finds: those of its ClinVar VariationIDs the version holds when it has any, else
+   * those holding one of its HGVS expressions. Each is looked up by its IRI as the tables write it, the value
+   * percent-encoded as `ENCODE_FOR_URI` does (`codeIri`), so `*`, `(` and `)` are escaped too.
+   */
+  variantFinds(
+    origin: string,
+    variant: {
+      readonly variations: readonly string[];
+      readonly hgvs: readonly string[];
+    },
+  ): string[] {
+    return variant.variations.length > 0
+      ? variant.variations
+          .map((id) => codeIri(CLINVAR, id))
+          .filter((row) => this.holds(origin, row))
+      : variant.hgvs.flatMap((expression) =>
+          this.subjects(
+            origin,
+            "cascade:hgvsExpression",
+            codeIri(HGVS, expression),
+          ),
+        );
   }
 
   subjects(origin: string, predicate: string, object: string): string[] {
@@ -487,19 +501,27 @@ function listedInCurrent(
 /** The row a variant finds: by its ClinVar VariationID alone, else the one row holding its HGVS expression (R13). */
 function variantRow(rows: TableRows, said: Said): string | undefined {
   const id = said.get("cascade:clinvarVariationId")?.[0]?.object;
-  if (id !== undefined) return `${CLINVAR}${encodeURIComponent(id)}`;
-  const expressions = codesOf(said, ["cascade:hgvsCodingDnaExpression"]);
-  if (expressions.length !== 1) return undefined;
-  const lookup = `${HGVS}${encodeURIComponent(expressions[0] as string)}`;
+  if (id !== undefined) return codeIri(CLINVAR, id);
+  const hgvs = codesOf(said, ["cascade:hgvsCodingDnaExpression"]);
+  if (hgvs.length !== 1) return undefined;
   const found = new Set(
     rows
       .origins("cascade:VariantClassifications")
       .filter((origin) => rows.current(origin))
-      .flatMap((origin) =>
-        rows.subjects(origin, "cascade:hgvsExpression", lookup),
-      ),
+      .flatMap((origin) => rows.variantFinds(origin, { variations: [], hgvs })),
   );
   return found.size === 1 ? [...found][0] : undefined;
+}
+
+/** What a variant record looks rows up by (R13): its ClinVar VariationID when it states one, else its HGVS expression. */
+function lookupsOf(said: Said): { variations: string[]; hgvs: string[] } {
+  const id = said.get("cascade:clinvarVariationId")?.[0]?.object;
+  return id !== undefined
+    ? { variations: [id], hgvs: [] }
+    : {
+        variations: [],
+        hgvs: codesOf(said, ["cascade:hgvsCodingDnaExpression"]),
+      };
 }
 
 /** The comparisons of the rules that read a table, by the query a rule's row names. */
@@ -588,18 +610,10 @@ export const TABLE_CRITERIA: Readonly<Record<string, TableCriterion>> = {
     differentCodes: false,
     keys: (rows, origin, said) => {
       const row = variantRow(rows, said);
-      if (row === undefined || !rows.holds(origin, row)) return [];
-      const id = said.get("cascade:clinvarVariationId")?.[0]?.object;
-      if (id === undefined) {
-        const expression = said.get("cascade:hgvsCodingDnaExpression")?.[0]
-          ?.object as string;
-        const lookup = `${HGVS}${encodeURIComponent(expression)}`;
-        if (
-          !rows.objects(origin, row, "cascade:hgvsExpression").includes(lookup)
-        )
-          return [];
-      }
-      return [{ key: row, code: "" }];
+      return row !== undefined &&
+        rows.variantFinds(origin, lookupsOf(said)).includes(row)
+        ? [{ key: row, code: "" }]
+        : [];
     },
     codes: (rows, origin, key) => [
       ...(key.startsWith(CLINVAR)
