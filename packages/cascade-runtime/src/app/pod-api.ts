@@ -230,6 +230,23 @@ export const INPUTS: Readonly<
   connect: { pod: string, fhirBase: string },
   connection: { pod: string, connection: positiveInteger, wait: waitFor },
   bring: { pod: string, connection: positiveInteger },
+  entries: {
+    pod: string,
+    kind: string,
+    status: string,
+    q: string,
+    sort: string,
+    order: string,
+    limit: positiveInteger,
+    cursor: string,
+  },
+  entry: { pod: string, entry: string },
+  record: { pod: string, record: string, history: boolean },
+  counts: { pod: string },
+  review: { pod: string },
+  imports: { pod: string, limit: positiveInteger, cursor: string },
+  import: { pod: string, import: string },
+  subject: { pod: string },
 };
 
 /** The operations a client may call, which is every member of `podApi(host)` but `close`. */
@@ -588,6 +605,59 @@ export function podApi(
       throw error;
     }
   }
+
+  /** The store's calls over the pod `given` names (#1124); a pod the host opens keeping no store is refused. */
+  async function storeOf(given: string | undefined) {
+    const pod = await podNamed(await known(given));
+    if (pod.store === undefined)
+      throw new Refusal(
+        "this pod keeps no store: the host opens its pods without one",
+      );
+    return pod.store;
+  }
+
+  /** `found`, or a refusal naming what the pod does not hold. */
+  function holding<T>(found: T | undefined, what: string, id: unknown): T {
+    if (found === undefined)
+      throw new Refusal(`the pod holds no ${what} ${String(id)}`);
+    return found;
+  }
+
+  /** The store's calls (#1124), each over the pod the input names. */
+  const storeCalls = {
+    async entries({ pod, ...asked }: Input<"entries">) {
+      const store = await storeOf(pod);
+      if (store.entries === undefined)
+        throw new Refusal("this pod's store lists no entries");
+      return store.entries(asked);
+    },
+    async entry({ pod, entry }: Input<"entry">) {
+      const store = await storeOf(pod);
+      return holding(store.entry?.(entry ?? ""), "entry", entry);
+    },
+    async record({ pod, record, history = false }: Input<"record">) {
+      return holding(
+        (await storeOf(pod)).record(record ?? "", { history }),
+        "record",
+        record,
+      );
+    },
+    async counts({ pod }: Input<"counts">) {
+      return { kinds: (await storeOf(pod)).counts() };
+    },
+    async review({ pod }: Input<"review">) {
+      return { items: (await storeOf(pod)).review() };
+    },
+    async imports({ pod, ...asked }: Input<"imports">) {
+      return (await storeOf(pod)).imports(asked);
+    },
+    async import({ pod, import: id }: Input<"import">) {
+      return holding((await storeOf(pod)).import(id ?? ""), "import", id);
+    },
+    async subject({ pod }: Input<"subject">) {
+      return { subject: (await storeOf(pod)).subject() ?? null };
+    },
+  };
 
   async function asked(pod: Pod) {
     // Asked with the questions, so that they take their place before the pod's open of newer tables.
@@ -1558,6 +1628,7 @@ export function podApi(
     connect: connectTo,
     connection: connectionNow,
     bring,
+    ...storeCalls,
   } satisfies {
     readonly [K in Operation]: (input: Input<K>) => Promise<unknown>;
   };

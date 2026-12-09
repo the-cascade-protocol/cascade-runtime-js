@@ -82,7 +82,13 @@ const NODE_MODULES = join(STAGE, "node_modules");
 const METADATA = "ro-crate-metadata.json";
 const BROWSER = join(WORKSPACE, "dist", "browser");
 /** The workspaces bundled into the package, which are on no registry. */
-const BUNDLED = ["runtime", "apple-health", "ccda-download", "fhir-pull"];
+const BUNDLED = [
+  "runtime",
+  "apple-health",
+  "ccda-download",
+  "fhir-pull",
+  "pod-store",
+];
 /** What a pod reads of the vocabulary, beside every kit under `conformance/`. */
 const VOCABULARY = [
   "LICENSE",
@@ -335,6 +341,9 @@ async function packCode(own: Manifest): Promise<{
       recursive: true,
       filter: compiled,
     });
+    // The store reads its tables' SQL from beside its code.
+    if (existsSync(join(workspace, "sql")))
+      await cp(join(workspace, "sql"), join(to, "sql"), { recursive: true });
     await writeJson(join(to, "package.json"), kept(manifest, KEPT_BY_BUNDLED));
     bundled[manifest.name] = manifest.version;
     declarers.push(manifest);

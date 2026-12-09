@@ -76,6 +76,23 @@ export const INPUT_SCHEMAS = {
     wait: waitFor,
   }),
   bring: input({ pod: string, connection: positiveInteger }),
+  entries: input({
+    pod: string,
+    kind: string,
+    status: string,
+    q: string,
+    sort: string,
+    order: string,
+    limit: positiveInteger,
+    cursor: string,
+  }),
+  entry: input({ pod: string, entry: string }),
+  record: input({ pod: string, record: string, history: boolean }),
+  counts: input({ pod: string }),
+  review: input({ pod: string }),
+  imports: input({ pod: string, limit: positiveInteger, cursor: string }),
+  import: input({ pod: string, import: string }),
+  subject: input({ pod: string }),
 };
 
 export type Operation = keyof typeof INPUT_SCHEMAS;
