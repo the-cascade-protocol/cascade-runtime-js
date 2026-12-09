@@ -89,21 +89,31 @@ CREATE TABLE IF NOT EXISTS entry (
   criticality TEXT,
   -- The date the entry sorts by: the lead's current version's onset, for an allergy.
   date        TEXT,
+  -- The member the status comes from, and its abatement date, for a condition.
+  status_from TEXT,
+  abatement   TEXT,
   sources     INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, name, iri);
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, date, iri);
 
--- A record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts in none:
--- one with no current version; one whose current version its source marks entered in error (an allergy also refuted);
--- one a counting Erroneous names, or whose current revision an import brought that a counting Erroneous names; and one
--- whose current version names no patient known to be the subject: neither a subject itself nor a profile a counting
--- About ties to a subject with no counting NotAbout over it for them.
+-- A record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts in none,
+-- with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version; one
+-- whose current version its source marks entered in error, or an allergy refuted; one a counting Erroneous names, or
+-- whose current revision an import brought that a counting Erroneous names, because of that judgment; one whose current
+-- version names no patient; and one whose current version names a patient not known to be the subject, because of that
+-- profile: held back when a counting NotAbout names it and a person's standing About for the same subject is against it
+-- (no counting NotAbout of that About's maker for that subject made after it), judged not about the subject when a counting NotAbout names it
+-- otherwise, and not claimed when none names it. A patient is known to be the subject when it is a subject itself or a
+-- counting About ties it to a subject with no counting NotAbout over it for them.
 CREATE VIEW IF NOT EXISTS left_out AS
-SELECT record.iri AS record, 'cascade:NoCurrentVersion' AS reason FROM record
+SELECT record.iri AS record, 'cascade:NoCurrentVersion' AS reason, NULL AS because FROM record
 WHERE NOT EXISTS (SELECT 1 FROM current WHERE current.record = record.iri)
 UNION ALL
-SELECT current.record, 'cascade:EnteredInErrorAtSource' FROM current
+SELECT current.record,
+       CASE WHEN said.object = 'refuted' THEN 'cascade:RefutedAtSource' ELSE 'cascade:EnteredInErrorAtSource' END,
+       NULL
+FROM current
 JOIN record ON record.iri = current.record
 JOIN record_kind ON record_kind.class = record.kind
 JOIN other said ON said.subject = current.version
@@ -115,17 +125,43 @@ WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-
    OR (said.predicate = 'cascade:noteOrDocumentContentStatus' AND said.object = 'entered-in-error'
        AND record_kind.kind_word = 'Note or document')
 UNION ALL
-SELECT member.member, 'cascade:JudgedErroneous' FROM judgment_member member
+SELECT member.member, 'cascade:JudgedErroneous', judgment.iri FROM judgment_member member
 JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
 UNION ALL
-SELECT current.record, 'cascade:ImportJudgedErroneous' FROM current
+SELECT current.record, 'cascade:ImportJudgedErroneous', judgment.iri FROM current
 JOIN revision_activity brought ON brought.revision = current.revision
 JOIN judgment_member member ON member.member = brought.activity
 JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
 UNION ALL
-SELECT current.record, 'cascade:NotTheSubjects' FROM current
+SELECT current.record,
+       CASE
+         WHEN version.patient IS NULL THEN 'cascade:NoPatient'
+         WHEN NOT EXISTS (SELECT 1 FROM judgment_member denied
+                          JOIN counting_judgment not_about ON not_about.iri = denied.judgment
+                            AND not_about.verdict = 'cascade:NotAbout'
+                          WHERE denied.member = version.patient) THEN 'cascade:PatientProfileNotClaimed'
+         WHEN EXISTS (SELECT 1 FROM judgment_member denied
+                      JOIN counting_judgment not_about ON not_about.iri = denied.judgment
+                        AND not_about.verdict = 'cascade:NotAbout'
+                      JOIN judgment_member claimed ON claimed.member = denied.member
+                      JOIN persons_judgment about ON about.iri = claimed.judgment AND about.verdict = 'cascade:About'
+                        AND about.about IS not_about.about
+                      WHERE denied.member = version.patient
+                        AND NOT EXISTS (SELECT 1 FROM judgment_member again
+                                        JOIN counting_judgment later ON later.iri = again.judgment
+                                          AND later.verdict = 'cascade:NotAbout'
+                                        WHERE again.member = version.patient
+                                          AND later.attributed_to = about.attributed_to
+                                          AND later.about IS about.about
+                                          AND later.generated_at_instant > about.generated_at_instant))
+           THEN 'cascade:PatientProfileJudgedBothAboutAndNotAbout'
+         ELSE 'cascade:PatientProfileJudgedNotAbout'
+       END,
+       version.patient
+FROM current
 JOIN version ON version.iri = current.version
-WHERE NOT EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient AND is_a.class = 'cascade:Subject')
+WHERE (version.patient IS NULL
+       OR NOT EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient AND is_a.class = 'cascade:Subject'))
   AND NOT EXISTS (
     SELECT 1 FROM judgment_member member
     JOIN counting_judgment about ON about.iri = member.judgment AND about.verdict = 'cascade:About'

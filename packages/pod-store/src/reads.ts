@@ -142,7 +142,14 @@ export interface ReviewItem {
     | "clock-behind"
     | "source-went-back"
     | "withdrawn-by-another"
-    | "replaced-by-another";
+    | "replaced-by-another"
+    | "changed-since-judged"
+    | "profile-unanswered"
+    | "profile-held-back"
+    | "no-longer-joined"
+    | "possibly-same-medication"
+    | "different-result-values"
+    | "different-result-units";
   /** The finding or judgment it is about. */
   readonly about: string;
   /** The records or revisions it names. */
@@ -531,8 +538,11 @@ export class Reads {
 
   /**
    * `GET /review`: what waits on the person, one list with a kind on each item. Here: a writer's clock found behind
-   * (A19), a source that reported older states (A18), and a person's judgment someone else withdrew or replaced. What
-   * the matcher and the current-version ladder leave for a person is added beside them where those are worked out.
+   * (A19), a source that reported older states (A18), a person's judgment someone else withdrew or replaced, a Same
+   * whose member changed since it was judged, a patient profile no one has answered for or one held back (M2a), once
+   * each, a
+   * matcher Same no longer reached whose records are now apart (M19), two medications in two entries that share a code
+   * (M16), and a finding of two results at one instant that differ (R16, R17).
    */
   review(): ReviewItem[] {
     const findings = (body: string) =>
@@ -615,6 +625,186 @@ export class Reads {
             .all(judgment),
           "member",
         ),
+      });
+    }
+    items.push(...this.#reviewedLater());
+    return items;
+  }
+
+  /** What `review` lists after A18, A19 and the judgments someone else took back. */
+  #reviewedLater(): ReviewItem[] {
+    const items: ReviewItem[] = [];
+    const membersOf = (judgment: string): string[] =>
+      list(
+        this.db
+          .prepare(
+            "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
+          )
+          .all(judgment),
+        "member",
+      );
+    // A counting judgment of a verdict over both records, and over no other when `exactly`.
+    const over = (verdict: string, exactly: boolean, also = ""): string =>
+      `EXISTS (SELECT 1 FROM counting_judgment v
+               JOIN judgment_member va ON va.judgment = v.iri AND va.member = pair.a
+               JOIN judgment_member vb ON vb.judgment = v.iri AND vb.member = pair.b
+               WHERE v.verdict = '${verdict}' ${also}
+               ${exactly ? "AND NOT EXISTS (SELECT 1 FROM judgment_member vo WHERE vo.judgment = v.iri AND vo.member NOT IN (pair.a, pair.b))" : ""})`;
+    // A Same that counts, a member of which has changed since it was judged: a person's, once a member's current
+    // revision came from a document it does not name; a machine's, once a member has a version it was not made from,
+    // unless a person's counting Same holding all its members names the document that member's current revision came from.
+    for (const row of this.db
+      .prepare(
+        `SELECT DISTINCT j.iri FROM counting_judgment j
+         JOIN judgment_member m ON m.judgment = j.iri
+         JOIN current c ON c.record = m.member
+         WHERE j.verdict = 'cascade:Same' AND (
+           (${IS_PERSON("j.attributed_to")}
+            AND EXISTS (SELECT 1 FROM revision_document d WHERE d.revision = c.revision
+                        AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f
+                                        WHERE f.judgment = j.iri AND f.source = d.document)))
+           OR (NOT ${IS_PERSON("j.attributed_to")}
+            AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f WHERE f.judgment = j.iri AND f.source = c.version)
+            AND NOT EXISTS (
+              SELECT 1 FROM counting_judgment a
+              JOIN judgment_member am ON am.judgment = a.iri AND am.member = m.member
+              JOIN revision_document d ON d.revision = c.revision
+              JOIN judgment_derived_from af ON af.judgment = a.iri AND af.source = d.document
+              WHERE a.verdict = 'cascade:Same' AND ${IS_PERSON("a.attributed_to")}
+                AND NOT EXISTS (SELECT 1 FROM judgment_member jm WHERE jm.judgment = j.iri
+                                AND NOT EXISTS (SELECT 1 FROM judgment_member x
+                                                WHERE x.judgment = a.iri AND x.member = jm.member)))))
+         ORDER BY j.iri`,
+      )
+      .all()) {
+      const judgment = String(row["iri"]);
+      items.push({
+        kind: "changed-since-judged",
+        about: long(judgment),
+        names: membersOf(judgment),
+      });
+    }
+    // M2a: a profile a record's current version names, other than the subject, that no counting About or NotAbout
+    // names; and one held back, a counting NotAbout and a person's standing About against it, unless a counting
+    // NotAbout of that About's maker was made after it.
+    for (const row of this.db
+      .prepare(
+        `SELECT profile, kind FROM (
+           SELECT DISTINCT version.patient AS profile, 'profile-unanswered' AS kind FROM current
+           JOIN version ON version.iri = current.version
+           WHERE version.patient IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM is_a WHERE subject = version.patient AND class = 'cascade:Subject')
+             AND NOT EXISTS (SELECT 1 FROM counting_judgment j JOIN judgment_member m ON m.judgment = j.iri
+                             WHERE m.member = version.patient AND j.verdict IN ('cascade:About', 'cascade:NotAbout'))
+           UNION
+           SELECT DISTINCT m.member, 'profile-held-back' FROM counting_judgment n
+           JOIN judgment_member m ON m.judgment = n.iri
+           WHERE n.verdict = 'cascade:NotAbout'
+             AND EXISTS (SELECT 1 FROM current JOIN version ON version.iri = current.version WHERE version.patient = m.member)
+             AND EXISTS (
+               SELECT 1 FROM persons_judgment a JOIN judgment_member am ON am.judgment = a.iri AND am.member = m.member
+               WHERE a.verdict = 'cascade:About' AND a.about IS n.about
+                 AND NOT EXISTS (SELECT 1 FROM counting_judgment later
+                                 JOIN judgment_member lm ON lm.judgment = later.iri AND lm.member = m.member
+                                 WHERE later.verdict = 'cascade:NotAbout' AND later.attributed_to = a.attributed_to
+                                   AND later.about IS a.about
+                                   AND later.generated_at_instant > a.generated_at_instant)))
+         ORDER BY profile, kind`,
+      )
+      .all()) {
+      const profile = long(String(row["profile"]));
+      items.push({
+        kind: String(row["kind"]) as ReviewItem["kind"],
+        about: profile,
+        names: [profile],
+      });
+    }
+    // M19: each pair of records of a matcher Same that no longer counts, now in two entries, not judged different and
+    // not acknowledged as no longer reached, with the Same of least IRI that names it.
+    const listed = new Set<string>();
+    for (const row of this.db
+      .prepare(
+        `SELECT pair.a, pair.b, MIN(pair.judgment) AS judgment FROM (
+           SELECT j.iri AS judgment, ma.member AS a, mb.member AS b FROM judgment j
+           JOIN judgment_member ma ON ma.judgment = j.iri
+           JOIN judgment_member mb ON mb.judgment = j.iri AND mb.member > ma.member
+           WHERE j.attributed_to = 'cascade:CascadeMatcher' AND j.verdict = 'cascade:Same' AND ${STANDS("j.iri")}
+             AND NOT EXISTS (SELECT 1 FROM counting_judgment c WHERE c.iri = j.iri)) pair
+         JOIN entry_member ea ON ea.record = pair.a
+         JOIN entry_member eb ON eb.record = pair.b
+         WHERE ea.entry <> eb.entry
+           AND NOT ${over("cascade:Different", false)}
+           AND NOT ${over("cascade:Acknowledged", true, "AND v.answers_warning_of_kind = 'cascade:MatcherJudgmentsNoLongerReached'")}
+         GROUP BY pair.a, pair.b ORDER BY pair.a, pair.b`,
+      )
+      .all()) {
+      listed.add(`${String(row["a"])} ${String(row["b"])}`);
+      items.push({
+        kind: "no-longer-joined",
+        about: long(String(row["judgment"])),
+        names: [long(String(row["a"])), long(String(row["b"]))],
+      });
+    }
+    // M16: two medications in two entries whose current versions share an RxNorm code or an NDC, once, unless judged
+    // different or listed above as no longer joined.
+    for (const row of this.db
+      .prepare(
+        `SELECT DISTINCT pair.a, pair.b FROM (
+           SELECT ca.record AS a, cb.record AS b FROM current ca
+           JOIN record ra ON ra.iri = ca.record AND ra.kind = 'cascade:PrescribedOrReportedMedication'
+           JOIN other oa ON oa.subject = ca.version AND oa.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
+           JOIN other ob ON ob.predicate = oa.predicate AND ob.object = oa.object
+           JOIN current cb ON cb.version = ob.subject AND cb.record > ca.record
+           JOIN record rb ON rb.iri = cb.record AND rb.kind = ra.kind) pair
+         JOIN entry_member ea ON ea.record = pair.a
+         JOIN entry_member eb ON eb.record = pair.b
+         WHERE ea.entry <> eb.entry AND NOT ${over("cascade:Different", false)}
+         ORDER BY pair.a, pair.b`,
+      )
+      .all()) {
+      if (listed.has(`${String(row["a"])} ${String(row["b"])}`)) continue;
+      items.push({
+        kind: "possibly-same-medication",
+        about: long(String(row["a"])),
+        names: [long(String(row["a"])), long(String(row["b"]))],
+      });
+    }
+    // R16, R17: a finding of two results at one instant, while both are at the versions it compared, until a person
+    // acknowledges it naming the two and no other, or judges them the same or different; and not while a counting Same
+    // of R18 joins them and the current version of one says it was corrected or amended.
+    for (const row of this.db
+      .prepare(
+        `SELECT f.subject AS finding, body.object AS body, pair.a, pair.b FROM is_a f
+         JOIN other body ON body.subject = f.subject AND body.predicate = 'oa:hasBody'
+           AND body.object IN ('cascade:DifferentResultValuesAtOneInstant', 'cascade:DifferentResultUnitsAtOneInstant')
+         JOIN (SELECT ta.subject AS finding, ta.object AS a, tb.object AS b FROM other ta
+               JOIN other tb ON tb.subject = ta.subject AND tb.predicate = 'oa:hasTarget' AND tb.object > ta.object
+               WHERE ta.predicate = 'oa:hasTarget') pair ON pair.finding = f.subject
+         WHERE f.class = 'cascade:FindingForReview'
+           AND NOT EXISTS (SELECT 1 FROM current c WHERE c.record IN (pair.a, pair.b)
+                           AND NOT EXISTS (SELECT 1 FROM other d WHERE d.subject = f.subject
+                                           AND d.predicate = 'prov:wasDerivedFrom' AND d.object = c.version))
+           AND NOT ${over("cascade:Acknowledged", true, "AND v.answers_warning_of_kind = body.object")}
+           AND NOT ${over("cascade:Same", false, `AND ${IS_PERSON("v.attributed_to")}`)}
+           AND NOT ${over("cascade:Different", false)}
+           AND NOT ${over(
+             "cascade:Same",
+             false,
+             `AND v.justification = 'cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganization'
+              AND EXISTS (SELECT 1 FROM current c JOIN other w ON w.subject = c.version
+                          AND w.predicate = 'cascade:workflowStatus' AND w.object IN ('corrected', 'amended')
+                          WHERE c.record IN (pair.a, pair.b))`,
+           )}
+         ORDER BY f.subject`,
+      )
+      .all()) {
+      items.push({
+        kind:
+          String(row["body"]) === "cascade:DifferentResultUnitsAtOneInstant"
+            ? "different-result-units"
+            : "different-result-values",
+        about: long(String(row["finding"])),
+        names: [long(String(row["a"])), long(String(row["b"]))],
       });
     }
     return items;

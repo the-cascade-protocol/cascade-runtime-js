@@ -7,8 +7,6 @@ import { before, describe, it } from "node:test";
 import { promisify } from "node:util";
 import {
   featureStory,
-  LEGACY,
-  LEGACY_EXAMPLES,
   runConformance,
 } from "../src/conformance.js";
 import { featuresOf, readFeature } from "../src/features.js";
@@ -756,16 +754,12 @@ describe("Reporting a conformance run · npm run conformance -- --report <file>"
       for (const [test, found] of outcomes) assert.equal(found.length, 1, test);
     });
 
-    it("reports every example, every kit check and every SQL check as passed, but those #1124 leaves untested", () => {
+    it("reports every example, every kit check and every SQL check as passed", () => {
       for (const [iri, name] of tested) {
         const found = outcomes.get(iri);
         assert.deepEqual(
           found?.map(({ outcome, why }) => [outcome, why]),
-          [
-            LEGACY_EXAMPLES.has(name)
-              ? [`${EARL}untested`, LEGACY]
-              : [`${EARL}passed`, undefined],
-          ],
+          [[`${EARL}passed`, undefined]],
           `${name}: ${found?.[0]?.why}`,
         );
       }

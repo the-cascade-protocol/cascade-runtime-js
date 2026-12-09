@@ -1,6 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { valuesReader } from "./entry-rows.js";
 import { KINDS, type MemberRead, Reads } from "./reads.js";
+import { long } from "./terms.js";
 
 /** `GET /entries`: which entries, in what order, and which page. */
 export interface EntriesAsked {
@@ -45,6 +46,10 @@ export interface MemberShown extends MemberRead {
 
 /** `GET /entries/{id}`: the entry as a list shows it, and each member, its lead's first. */
 export interface EntryShown extends EntryListed {
+  /** The member the status comes from (C6), or null when no member states one. */
+  readonly statusFrom: string | null;
+  /** A condition's abatement date, from the member its status comes from. */
+  readonly abatement: string | null;
   readonly members: readonly MemberShown[];
 }
 
@@ -156,7 +161,15 @@ export class EntryCalls {
         };
       })
       .sort((a, b) => Number(b.lead) - Number(a.lead));
-    return { ...this.#listed(row), members };
+    const text = (value: unknown): string | null =>
+      value === null || value === undefined ? null : String(value);
+    const from = text(row["status_from"]);
+    return {
+      ...this.#listed(row),
+      statusFrom: from === null ? null : long(from),
+      abatement: text(row["abatement"]),
+      members,
+    };
   }
 
   #listed(row: Record<string, unknown>): EntryListed {

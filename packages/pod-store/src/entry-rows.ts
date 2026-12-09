@@ -14,6 +14,8 @@ export interface KindContent {
   readonly verification?: string;
   readonly criticality?: string;
   readonly date?: string;
+  /** The date a condition ended, which an entry takes from the member its status comes from. */
+  readonly abatement?: string;
   /** The status as the API gives it, from the status as written: a medication's by L1, a dispense's by L2. */
   readonly classify?: (stated: string | null) => string;
 }
@@ -43,6 +45,7 @@ export const CONTENT: ReadonlyMap<string, KindContent> = new Map([
       status: "cascade:clinicalStatus",
       verification: "cascade:verificationStatus",
       date: "cascade:onsetDate",
+      abatement: "cascade:abatementDate",
     },
   ],
   [
@@ -104,6 +107,7 @@ export interface Values {
   readonly verification: string | null;
   readonly criticality: string | null;
   readonly date: string | null;
+  readonly abatement: string | null;
 }
 
 /** Reads what a version of a kind says a list shows; undefined for a kind `CONTENT` does not list. */
@@ -141,6 +145,7 @@ function valuesOf(
     verification: of(content.verification),
     criticality: of(content.criticality),
     date: of(content.date),
+    abatement: of(content.abatement),
   };
 }
 
@@ -153,6 +158,10 @@ export interface EntryRow {
   readonly status: string | null;
   readonly criticality: string | null;
   readonly date: string | null;
+  /** The member the status comes from (C6), or null when no member states one. */
+  readonly statusFrom: string | null;
+  /** The abatement date of the member the status comes from, for a condition. */
+  readonly abatement: string | null;
   readonly sources: number;
 }
 
@@ -234,8 +243,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, sources)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, status_from, abatement, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -269,6 +278,8 @@ export class EntryRows {
             row.status,
             row.criticality,
             row.date,
+            row.statusFrom,
+            row.abatement,
             row.sources,
           );
       }
@@ -369,6 +380,8 @@ function rowOf(
           : stated.status,
     criticality: critical ?? null,
     date: values.get(lead.record)?.date ?? null,
+    statusFrom: stating?.record ?? null,
+    abatement: stated?.abatement ?? null,
     sources: members.length,
   };
 }
