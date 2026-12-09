@@ -592,21 +592,27 @@ export function podApi(
      * What the pod's tables say of each code: its name in the current names tables, and whether a current retired codes
      * table retires it, with its replacements; each with the version that says it.
      */
-    async codes({ pod: given, codes = [] }: Input<"codes">) {
-      const pod = await podNamed(await known(given));
-      const asked = [...new Set(codes as readonly string[])];
-      const about = await (await host.tables(pod)).about(asked);
+    async codes({ pod, codes = [] }: Input<"codes">) {
+      const store = await storeOf(pod);
+      const asked = codes as readonly string[];
+      const names = new Map(
+        (store.codeNames?.(asked) ?? []).map((each) => [each.code, each]),
+      );
+      const retired = new Map(
+        (store.retiredCodes?.(asked) ?? []).map((each) => [each.code, each]),
+      );
       return {
-        codes: asked.map((code) => {
-          const { name, status } = about.get(code) ?? {};
+        codes: [...new Set(asked)].map((code) => {
+          const name = names.get(code);
+          const gone = retired.get(code);
           return {
             code,
             ...(name !== undefined && {
               name: name.label,
               nameFrom: name.origin,
             }),
-            ...(status?.deprecated === true && {
-              retired: { replacedBy: status.replacedBy, from: status.origin },
+            ...(gone !== undefined && {
+              retired: { replacedBy: gone.replacedBy, from: gone.origin },
             }),
           };
         }),

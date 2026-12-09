@@ -24,6 +24,7 @@ import {
   treeIri,
   withTables,
   podRevision,
+  storeMatcherInputs,
 } from "@cascade-runtime/runtime";
 import {
   absent,
@@ -980,7 +981,8 @@ export async function openPod(
         lookups,
       );
     const files = database.at(pod.address);
-    // A store kept at the pod's revision opens without the engine; one made again waits for the engine's parser.
+    // A store kept at the pod's revision opens without the engine; one made again waits for the engine's parser, takes
+    // in the tables' rows its codes find, and is kept, so the next page opens it without the engine.
     const early = await keptStore(
       files,
       pod.address,
@@ -988,7 +990,18 @@ export async function openPod(
         path: name,
         revision: () => podRevision(files, read.layout, pod.address),
       },
-      resolved,
+      {
+        parsing: resolved,
+        tables: async () => {
+          const { tables, vocabulary, newStore } = await resolved();
+          return storeMatcherInputs(
+            await tables.references(),
+            vocabulary,
+            false,
+            newStore,
+          ).tables;
+        },
+      },
     );
     keeping = { keepStore: () => Promise.resolve(early) };
     return new BrowserPod(open, databases, encrypted, pod, lookups, early);

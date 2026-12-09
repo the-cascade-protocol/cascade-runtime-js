@@ -1373,6 +1373,9 @@ export class CorePod {
     await timedAside(`core-pod.step.manifest:${kind}`, () =>
       this.#writeManifest(at),
     );
+    // Once the manifest is written the store holds the pod at its revision, so the next open reads it as it is kept.
+    if (written !== undefined && writes.committed.length > 0)
+      await timedAside("core-pod.step.keepStore", async () => kept?.keep?.());
     return performed;
   }
 

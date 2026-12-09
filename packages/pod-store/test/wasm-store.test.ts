@@ -4,6 +4,8 @@ import { keptOn } from "../src/kept.js";
 import { derivedSql, keptStore, layoutSql } from "../src/node.js";
 import { openWasmDatabase, sqlite } from "../src/wasm-database.js";
 import { type StoreImages, wasmShelf } from "../src/wasm-shelf.js";
+import { PREFIXES } from "./derived.js";
+import { parsed } from "./fixtures.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // The store a browser keeps, over SQLite's WebAssembly build, run here on that build's Node module: it answers what the
@@ -75,6 +77,50 @@ test("a store kept as its database file opens again as it was kept, and is made 
   assert.equal(changed.made, true);
   assert.deepEqual(changed.reads.entries({ kind: "allergy" }), listed);
   await changed.close?.();
+});
+
+test("a store made in memory takes in the tables' rows and is kept at once, and kept again at the pod's revision after a step", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const images = inMemory();
+  const shelf = wasmShelf(await sqlite(), SQL, images);
+  let revision = "one";
+  const beside = { path: "priya", revision: () => Promise.resolve(revision) };
+  const VERSION = "ni:///sha-256;mfQf1uccDdLJ_urp_klfVjRogedk-P026HuAJ7vftqA";
+  const ASPIRIN = "https://ns.cascadeprotocol.org/codes/rxnorm/1191";
+  const tables = {
+    index: await parsed(
+      `${PREFIXES}:names a cascade:ReferenceSeries ; cascade:tableKind cascade:CodeNames ; cascade:defaultTableVersion <${VERSION}> .
+       <${VERSION}> a prov:Entity ; prov:specializationOf :names ; pav:version "1" .`,
+      "references.ttl",
+    ),
+    rows: () =>
+      parsed(
+        `@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+         <${ASPIRIN}> skos:prefLabel "Aspirin, as the table names it" .`,
+        "rows.ttl",
+      ),
+  };
+  const named = [
+    { code: ASPIRIN, label: "Aspirin, as the table names it", origin: VERSION },
+  ];
+
+  const made = await keptOn(shelf, SQL, files, ADDRESS, beside, {
+    tables: async () => tables,
+  });
+  assert.equal(made.made, true);
+  assert.deepEqual(made.reads.codeNames([ASPIRIN]), named);
+  const opened = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  assert.equal(opened.made, false, "kept as it was made, before any close");
+  assert.deepEqual(opened.reads.codeNames([ASPIRIN]), named);
+  await opened.close?.();
+
+  revision = "two";
+  await made.keep?.();
+  const after = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  assert.equal(after.made, false, "kept again at the revision after the step");
+  await after.close?.();
+  await made.close?.();
 });
 
 test("work nested in a transaction is kept with it, or undone with it when it throws", async () => {

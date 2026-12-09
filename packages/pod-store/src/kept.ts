@@ -1,10 +1,10 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
-import type { Files, KeptStore } from "@cascade-runtime/runtime";
+import type { Files, KeptStore, StoreTables } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { PodIndex } from "./pod-index.js";
 import { Reads } from "./reads.js";
-import { TableRows } from "./tables.js";
+import { TableRows, takeTables } from "./tables.js";
 
 /**
  * Bumped when what the store works out changes without its SQL changing, so that a store kept by an earlier runtime is
@@ -38,6 +38,16 @@ export interface StoreShelf {
   make(place: string | undefined): PodStore;
   /** Keeps the store at `place`, noted as made by `madeBy` at `revision`, and closes it. */
   keep(
+    store: PodStore,
+    place: string,
+    madeBy: string,
+    revision: string,
+  ): Promise<void>;
+  /**
+   * Keeps a copy of a store held in memory at `place`, as `keep` does, and leaves the store open: a browser's, which
+   * keeps nothing until it is copied out. A store kept in a file has none.
+   */
+  save?(
     store: PodStore,
     place: string,
     madeBy: string,
@@ -100,6 +110,7 @@ export interface StoreCalls {
   joinedBy: PodIndex["facts"]["joinedBy"];
   exportLens: PodIndex["facts"]["exportLens"];
   codeNames: TableRows["codeNames"];
+  retiredCodes: TableRows["retiredCodes"];
 }
 
 /** A store a pod keeps, as `openPod`'s `store` option gives it. */
@@ -110,10 +121,19 @@ export type Kept = KeptStore & {
   readonly made: boolean;
 };
 
+/** What making a store from the pod's files waits for: the parser, and the tables whose rows the pod's codes find. */
+export interface Making {
+  /** Settles once the pod's files can be parsed: a browser's parser loads with its engine. */
+  parsing?(): Promise<unknown>;
+  /** The tables, as the matcher reads them: a store made takes in the rows its codes find, as a matcher run would. */
+  tables?(): Promise<StoreTables>;
+}
+
 /**
  * A store kept beside a pod on `shelf`: every RDF file the pod holds taken in when it opens, then every file a step writes
  * as the step writes it. Given `beside`, the store is kept between sessions: one kept at the pod's revision now is opened
- * as it is, and any other is made again from the pod's files. Without it the store is in memory.
+ * as it is, and any other is made again from the pod's files and the tables, and kept at once, so the next open reads it
+ * as it is; `keep` keeps it again after a step. Without it the store is in memory.
  */
 export async function keptOn(
   shelf: StoreShelf,
@@ -121,13 +141,14 @@ export async function keptOn(
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: { readonly path: string; revision(): Promise<string> },
-  parsing?: () => Promise<unknown>,
+  making: Making = {},
 ): Promise<Kept> {
   const by = madeBy(sql);
+  const revision = await beside?.revision();
   const found =
-    beside === undefined
+    beside === undefined || revision === undefined
       ? undefined
-      : await shelf.open(beside.path, by, await beside.revision());
+      : await shelf.open(beside.path, by, revision);
   // A store another open holds is left to it: this open's store is in memory and is not kept.
   const kept = found === "held" ? undefined : beside;
   const made = found === "held" || found === undefined;
@@ -135,8 +156,13 @@ export async function keptOn(
   const index = new PodIndex(store, pod, address);
   if (made) {
     // Making the store parses the pod's files, which needs the parser ready: a browser's loads with its engine.
-    await parsing?.();
+    await making.parsing?.();
     await index.take((await pod.list("")).sort());
+    const tables = await making.tables?.();
+    if (tables !== undefined) await takeTables(store, tables);
+    // Kept at the revision read before the files were: a step that wrote meanwhile leaves it older, so made again.
+    if (kept !== undefined && revision !== undefined)
+      await shelf.save?.(store, kept.path, by, revision);
   }
   const { calls, reads, facts } = index;
   return {
@@ -146,8 +172,13 @@ export async function keptOn(
     async written(files) {
       await index.take(files);
     },
-    // The pod's revision is noted as the pod closes, after the last file it writes: a session that ends without
-    // closing it leaves the revision of its open, and the next open makes the store again.
+    // A store in memory is copied out after each step, once its manifest is written; any store is kept as the pod
+    // closes, after the last file it writes. A session that ends between a step's files and its keep leaves an older
+    // revision, and the next open makes the store again.
+    async keep() {
+      if (kept !== undefined)
+        await shelf.save?.(store, kept.path, by, await kept.revision());
+    },
     async close() {
       if (kept === undefined) store.db.close();
       else await shelf.keep(store, kept.path, by, await kept.revision());
@@ -173,6 +204,7 @@ export async function keptOn(
       joinedBy: () => facts.joinedBy(),
       exportLens: () => facts.exportLens(),
       codeNames: (codes) => new TableRows(store.db).codeNames(codes),
+      retiredCodes: (codes) => new TableRows(store.db).retiredCodes(codes),
     },
   };
 }
