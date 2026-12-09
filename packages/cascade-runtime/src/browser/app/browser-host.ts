@@ -86,7 +86,10 @@ export function browserHost({
     },
     samples: samples?.names ?? [],
     copySample: (name) =>
-      openPod(name, { from: new URL(`${name}/pod/`, published).href }),
+      openPod(name, {
+        from: new URL(`${name}/pod/`, published).href,
+        ...(store && { store }),
+      }),
     tables: (pod) => appTables(pod),
     checkTables: () => checkTables(),
     unsaid,
