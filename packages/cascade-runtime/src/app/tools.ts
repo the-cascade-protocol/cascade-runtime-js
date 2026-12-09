@@ -108,6 +108,7 @@ const readsOf = (api: PodApi): PodReads => ({
         api.record({ pod, record, history: options?.history === true }),
       counts: () => api.counts({ pod }),
       review: () => api.review({ pod }),
+      leftOut: () => api.leftOut({ pod }),
       imports: (options) => api.imports({ ...options, pod }),
       activity: (options) => api.activity({ ...options, pod }),
       import: (id) => api.import({ pod, import: id }),

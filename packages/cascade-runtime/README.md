@@ -22,7 +22,7 @@ browser build, its demo hospitals. `terms`, from each entry and from
 names, keyed by the term's local name in the vocabulary's one namespace, and `codeStems`
 each code system's IRI stem, keyed by the system's local name. `cascade-runtime/tools`
 is the tools a model reads pods by (`TOOLS`), each with its input schema, in Node and in a
-page: the store's calls (`list_entries`, `get_entry`, `get_record`, `counts`, `review`,
+page: the store's calls (`list_entries`, `get_entry`, `get_record`, `counts`, `review`, `left_out`,
 `list_imports`, `list_activity`, `get_import`, `subject`); `cascade-runtime/tools/node` is the reads and the write they run over a folder of pods
 (`podReads(podsIn(folder))`); everything they give names its entry or record. `cascade-runtime/tools/propose` is the tools a model proposes a write with (`PROPOSAL_TOOLS`: `propose_entry`,
 `propose_judgment`, `propose_retraction`), at `ask`: each writes only when the `door` it is called through asks the person and

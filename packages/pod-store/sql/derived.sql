@@ -147,6 +147,7 @@ WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-
 UNION ALL
 SELECT member.member, 'cascade:JudgedErroneous', judgment.iri FROM judgment_member member
 JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
+JOIN current ON current.record = member.member
 UNION ALL
 SELECT current.record, 'cascade:ImportJudgedErroneous', judgment.iri FROM current
 JOIN revision_activity brought ON brought.revision = current.revision

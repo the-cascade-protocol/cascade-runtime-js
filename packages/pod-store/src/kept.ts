@@ -94,6 +94,7 @@ export interface StoreCalls {
   record: Reads["record"];
   counts: Reads["counts"];
   review: Reads["review"];
+  leftOut: Reads["leftOut"];
   imports: Reads["imports"];
   activity: Reads["activity"];
   import: Reads["import"];
@@ -208,6 +209,7 @@ export async function keptOn(
       record: (id, options) => reads.record(id, options),
       counts: () => reads.counts(),
       review: () => reads.review(),
+      leftOut: () => reads.leftOut(),
       imports: (options) => reads.imports(options),
       activity: (options) => reads.activity(options),
       import: (id) => reads.import(id),

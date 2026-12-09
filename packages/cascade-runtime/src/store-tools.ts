@@ -30,6 +30,7 @@ export interface StoreReads {
   record(id: string, options?: { history?: boolean }): unknown;
   counts(): unknown;
   review(): unknown;
+  leftOut(): unknown;
   imports(options?: {
     since?: string;
     limit?: number;
@@ -176,6 +177,13 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
     {},
     [],
     (store) => store.review(),
+  ),
+  tool(
+    "left_out",
+    "The records no view holds, each with the reason it is left out and the judgment or patient profile that reason rests on.",
+    {},
+    [],
+    (store) => store.leftOut(),
   ),
   tool(
     "list_imports",

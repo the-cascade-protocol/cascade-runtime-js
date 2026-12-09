@@ -173,6 +173,15 @@ export interface KindCount {
   readonly entries: number;
 }
 
+/** A record no view holds, with the reason it is left out and what that reason rests on, when it has one. */
+export interface LeftOut {
+  readonly record: string;
+  /** A cascade:LeftOutReasons concept. */
+  readonly reason: string;
+  /** The judgment that named the record or its import erroneous, or the patient profile it names. */
+  readonly because?: string;
+}
+
 /** One thing that waits on the person, of one kind. */
 export interface ReviewItem {
   readonly kind:
@@ -890,6 +899,26 @@ export class Reads {
         };
       });
     return { id: long(subject), name: text(row, "name"), profiles };
+  }
+
+  /**
+   * `GET /left-out`: the records no view holds, each with its reason, as the vocabulary's excluded-* derivations leave
+   * them out; a record left out for two reasons is listed once for each.
+   */
+  leftOut(): LeftOut[] {
+    return this.db
+      .prepare(
+        `SELECT DISTINCT record, reason, because FROM left_out
+         WHERE reason <> 'cascade:NoCurrentVersion' ORDER BY record, reason, because`,
+      )
+      .all()
+      .map((row) => ({
+        record: long(String(row["record"])),
+        reason: long(String(row["reason"])),
+        ...(row["because"] == null
+          ? {}
+          : { because: long(String(row["because"])) }),
+      }));
   }
 
   /**

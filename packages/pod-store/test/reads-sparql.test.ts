@@ -147,6 +147,10 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
       .flatMap((item) =>
         item.names.map((name) => [item.kind, item.about, name]),
       ),
+  "left-out": (store) =>
+    reads(store)
+      .leftOut()
+      .map((one) => [one.record, one.reason, one.because ?? ""]),
   import: (store) =>
     imports(store).flatMap((one) =>
       one.records.map((record) => [

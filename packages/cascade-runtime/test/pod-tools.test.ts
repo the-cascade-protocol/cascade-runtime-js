@@ -301,6 +301,7 @@ describe("pod-tools.test.ts", () => {
           "get_import",
           "get_record",
           "lab_series",
+          "left_out",
           "list_activity",
           "list_entries",
           "list_imports",
