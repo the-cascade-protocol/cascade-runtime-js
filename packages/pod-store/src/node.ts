@@ -152,7 +152,7 @@ export async function keptStore(
   if (made) {
     await index.take((await pod.list("")).sort());
   }
-  const { calls, reads } = index;
+  const { calls, reads, facts } = index;
   const held = store;
   return {
     index,
@@ -176,6 +176,9 @@ export async function keptStore(
       subject: () => reads.subject(),
       entries: (options) => calls.entries(options),
       entry: (id) => calls.entry(id),
+      labResults: (options) => facts.labResults(options),
+      medicationHistory: () => facts.medicationHistory(),
+      joinedBy: () => facts.joinedBy(),
     },
   };
 }
@@ -202,6 +205,9 @@ export interface StoreCalls {
   subject: Reads["subject"];
   entries: PodIndex["calls"]["entries"];
   entry: PodIndex["calls"]["entry"];
+  labResults: PodIndex["facts"]["labResults"];
+  medicationHistory: PodIndex["facts"]["medicationHistory"];
+  joinedBy: PodIndex["facts"]["joinedBy"];
 }
 
 /** The conformance command's reading of a replayed pod's entries, from a store in memory (#1124). */

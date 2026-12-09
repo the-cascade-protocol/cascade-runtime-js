@@ -27,6 +27,7 @@ import {
   type SignIn,
 } from "../connect/index.js";
 import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
+import type { Row } from "../row-text.js";
 import {
   citedLabChange,
   type TableLookups,
@@ -46,7 +47,6 @@ import {
   joinedBy,
   LABS,
   maps,
-  MEDICATIONS,
   pageNumber,
   panelSaid,
   panelsOf,
@@ -827,6 +827,23 @@ export function podApi(
     };
   }
 
+  /** A medication active by rule L1. */
+  const ACTIVE = "https://ns.cascadeprotocol.org/cascade#MedicationActive";
+
+  /** What the trend reads of a pod's store: its medication and lab result entries, as rows. */
+  function factsOf(pod: Pod): { medications: Row[]; labs: Row[] } {
+    const store = pod.store;
+    if (
+      store?.labResults === undefined ||
+      store.medicationHistory === undefined
+    )
+      throw new Refusal("this pod keeps no store to draw a trend from");
+    return {
+      medications: [...store.medicationHistory()] as Row[],
+      labs: [...store.labResults()] as Row[],
+    };
+  }
+
   async function trend({
     pod: given,
     test,
@@ -835,10 +852,7 @@ export function podApi(
   }: Input<"trend">) {
     const name = await known(given);
     const pod = await podNamed(name);
-    const [medications, labs] = await Promise.all([
-      pod.ask(HISTORY),
-      pod.ask(LABS),
-    ]);
+    const { medications, labs } = factsOf(pod);
     const input = trendInput(
       {
         changes: changesIn(medications, labs, { limit: 20 }),
@@ -895,10 +909,10 @@ export function podApi(
 
   async function classes({ pod: given }: Input<"classes">) {
     const pod = await podNamed(await known(given));
-    const [rows, medications] = await Promise.all([
-      pod.medicationClasses(),
-      pod.ask(MEDICATIONS),
-    ]);
+    const rows = await pod.medicationClasses();
+    const medications = factsOf(pod).medications.filter(
+      ({ lifecycle }) => lifecycle === ACTIVE,
+    );
     const tables = await host.tables();
     const [about, elsewhere, heldNow] = await Promise.all([
       (async () => classesSaid(rows, { tables }))().catch(noop),
@@ -921,10 +935,8 @@ export function podApi(
     const pod = await podNamed(await known(given));
     if (typeof code !== "string" || code === "")
       throw new Refusal("a panel is a LOINC code: name one");
-    const [rows, labs] = await Promise.all([
-      pod.panelResults(code),
-      pod.ask(LABS),
-    ]);
+    const rows = await pod.panelResults(code);
+    const { labs } = factsOf(pod);
     const tables = await host.tables();
     const [about, heldNow] = await Promise.all([
       (async () => panelSaid(code, rows, { tables }))().catch(noop),

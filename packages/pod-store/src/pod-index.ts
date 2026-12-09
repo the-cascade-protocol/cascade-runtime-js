@@ -8,6 +8,7 @@ import { EntryCalls } from "./calls.js";
 import { CurrentRevisions } from "./current.js";
 import { Entries } from "./entries.js";
 import { EntryRows } from "./entry-rows.js";
+import { Facts } from "./facts.js";
 import { StoreHeld } from "./held.js";
 import { Reads } from "./reads.js";
 import type { PodStore } from "./index.js";
@@ -29,6 +30,8 @@ export class PodIndex {
   readonly calls: EntryCalls;
   /** The store's other read calls: a record, counts, review, imports, the subject. */
   readonly reads: Reads;
+  /** What a screen reads of each entry beyond its list fields: lab values, medication dates, the tables that joined it. */
+  readonly facts: Facts;
   /** What the store holds of the records an import names, for the pod's `held` option. */
   readonly held: StoreHeld;
   readonly #current: CurrentRevisions;
@@ -45,6 +48,7 @@ export class PodIndex {
   ) {
     this.calls = new EntryCalls(store.db);
     this.reads = new Reads(store.db);
+    this.facts = new Facts(store.db);
     this.held = new StoreHeld(store);
     this.#current = new CurrentRevisions(store.db);
     this.#entries = new Entries(store.db);

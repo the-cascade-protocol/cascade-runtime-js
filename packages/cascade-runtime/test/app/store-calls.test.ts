@@ -57,6 +57,29 @@ describe("the app's API over a pod that keeps a store", () => {
     );
   });
 
+  it("draws the trend from the store: Kestrel Harbor's potassium of 4.1 mmol/l (E3), beside its medications", async () => {
+    const trend = (await api.trend({ pod: "priya", named: false })) as {
+      series: {
+        test: { code: string };
+        results: { value: number; unit: string; date: string }[];
+      };
+      timeline: { name: string }[];
+    };
+    assert.ok(trend.series.test.code.endsWith("2823-3"));
+    assert.deepEqual(
+      trend.series.results.map(({ value, unit, date }) => ({
+        value,
+        unit,
+        date,
+      })),
+      [{ value: 4.1, unit: "mmol/l", date: "2025-03-27" }],
+    );
+    assert.deepEqual(
+      [...new Set(trend.timeline.map(({ name }) => name))].sort(),
+      ["amlodipine 5 MG Oral Tablet", "lisinopril 10 MG Oral Tablet"],
+    );
+  });
+
   it("gives the entry with its two records, and each record with its history", async () => {
     const [listed] = (
       (await api.entries({ pod: "priya", kind: "allergy" })) as {
