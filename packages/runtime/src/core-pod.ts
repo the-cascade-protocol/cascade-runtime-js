@@ -115,6 +115,8 @@ export interface Performed {
   readonly notCarried?: readonly NotCarried[];
   /** Each thing a document an import brought breaks of its format's schema, where the import asked for that check. */
   readonly schemaRulesBroken?: readonly SchemaRuleBroken[];
+  /** Why the store kept beside the pod could not be kept after the step, which stands: the next open makes it again. */
+  readonly notKept?: string;
 }
 
 /**
@@ -1208,8 +1210,17 @@ export class CorePod {
       this.#writeManifest(at),
     );
     // Once the manifest is written the store holds the pod at its revision, so the next open reads it as it is kept.
+    // The step is written by then and stands: a keep that fails (a browser's full quota) is said beside it, and the
+    // store, older than the pod where it is kept, is made again at the next open.
     if (writes.committed.length > 0)
-      await timedAside("core-pod.step.keepStore", async () => kept.keep?.());
+      try {
+        await timedAside("core-pod.step.keepStore", async () => kept.keep?.());
+      } catch (error) {
+        return {
+          ...performed,
+          notKept: error instanceof Error ? error.message : String(error),
+        };
+      }
     return performed;
   }
 

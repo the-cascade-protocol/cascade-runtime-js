@@ -52,7 +52,6 @@ import {
   textOf,
   trendInput,
   utcInstant,
-  type Waiting,
   worldInstant,
 } from "./said.js";
 import type { Input, Operation } from "./inputs.js";
@@ -317,26 +316,14 @@ interface Underway {
   broughtIn?: boolean;
 }
 
-/** Each profile no one has said whether it is the subject's, with each hospital whose records name it. */
-async function waitingForAnswer(pod: Pod): Promise<Waiting[]> {
-  // The store's review lists the profiles no one has answered for (M2a).
-  return (
-    (await pod.store.review()) as readonly {
-      kind: string;
-      about: string;
-      records?: number;
-    }[]
-  ).flatMap((item) =>
-    item.kind === "profile-unanswered"
-      ? [{ profile: item.about, records: item.records ?? 0 }]
-      : [],
-  );
-}
-
-/** Those of `profiles` that no one has said whether they are the subject's. */
+/** Those of `profiles` that no one has said whether they are the subject's: the store's review lists them (M2a). */
 async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
   const waiting = new Set(
-    (await waitingForAnswer(pod)).map(({ profile }) => profile),
+    pod.store
+      .review()
+      .flatMap(({ kind, about }) =>
+        kind === "profile-unanswered" ? [about] : [],
+      ),
   );
   return profiles.filter((profile) => waiting.has(profile));
 }
@@ -468,11 +455,15 @@ export function podApi(
 
   /**
    * `operation` as a call that first closes the encrypted pods when none came for `IDLE_LOCK_MS`, and counts as a call
-   * when it starts and when it ends. A `connection` that waits is the page asking again by itself, so it is no call.
+   * when it starts and when it ends: an operation, or the model's tools reaching a pod's store or tables. A
+   * `connection` that waits is the page asking again by itself, so it is no call.
    */
   const live =
-    <Output>(name: Operation, operation: (input?: object) => Promise<Output>) =>
-    async (input?: object) => {
+    <Given extends object | undefined, Output>(
+      name: Operation | "store" | "tables",
+      operation: (input: Given) => Promise<Output>,
+    ) =>
+    async (input: Given) => {
       if (idle()) await lock();
       const counts = !(
         name === "connection" &&
@@ -1407,9 +1398,9 @@ export function podApi(
       ) => ReturnType<Operations[K]>;
     }),
     /** Not an operation: it gives functions, which cross no wire, for the tools that run where the pods are. */
-    tables: tablesFor,
+    tables: live("tables", tablesFor),
     /** Not an operation: the store's calls over the pod `pod` names, for the tools, which read them through `STORE_READS` as the operations do. */
-    store: ({ pod }: { pod: string }) => storeOf(pod),
+    store: live("store", ({ pod }: { pod: string }) => storeOf(pod)),
     close: async () => {
       globalThis.clearInterval(watching);
       forgetConnections();

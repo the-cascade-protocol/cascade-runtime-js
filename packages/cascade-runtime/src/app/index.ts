@@ -103,7 +103,6 @@ export {
   unitOf,
   UNOPENED,
   versionName,
-  type Waiting,
   worldDateSaid,
   worldInstant,
 } from "./said.js";

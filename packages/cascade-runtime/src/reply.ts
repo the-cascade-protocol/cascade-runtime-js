@@ -35,19 +35,6 @@ import type {
   StoreCalls,
 } from "@cascade-runtime/pod-store";
 
-/** The sources of a pod's records: each record's source and who wrote it. */
-interface CompactSources {
-  /** The short name of the source a record is from; undefined for a record of no document named. */
-  of(record: string): string | undefined;
-  /** Who wrote a source's documents, by its short name. */
-  writtenBy(source: string): string | undefined;
-}
-
-/** A source is named by the record that states a value, its IRI as the store's `entry` gives its members. */
-const STORE_SOURCES: CompactSources = {
-  of: (record) => record,
-  writtenBy: () => undefined,
-};
 import {
   bySourceNumber,
   heldItems,
@@ -78,7 +65,7 @@ export interface PodReplyFact {
    * reference limit); with it the fact is held to that field, and `field` is not.
    */
   readonly property?: string;
-  /** For an entry from several sources, the one whose word the point rests on, by its short name in a read's legend. */
+  /** For an entry from several sources, the one whose word the point rests on, by the IRI of its record. */
   readonly source?: string;
   /** Words of the entry's text, copied exactly. */
   readonly quote?: string;
@@ -267,11 +254,20 @@ export function podFactsOf(
   };
 }
 
-/** A store fact as a row of the fields the checks read: the field, value, part and the record it is `from`. */
-const factRow = ({ entry, field, value, record, lead, part }: StoreFact) => ({
+/** A store fact as a row of the fields the checks read: the field, value and its label, part and the record it is `from`. */
+const factRow = ({
   entry,
   field,
   value,
+  valueLabel,
+  record,
+  lead,
+  part,
+}: StoreFact) => ({
+  entry,
+  field,
+  value,
+  ...(valueLabel === undefined ? {} : { valueLabel }),
   from: record,
   lead: String(lead),
   ...(part === undefined ? {} : { part }),
@@ -377,7 +373,7 @@ export interface FilledFact {
    * it, with the sources that state exactly this. `heldInWords` words an item for a person.
    */
   readonly held: readonly HeldItem[];
-  /** The sources they are from, each by its short name and who wrote it: "S3 Fernhill Family Clinic". */
+  /** The sources they are from, each by the IRI of the record that states it. */
   readonly sources: readonly string[];
 }
 
@@ -443,12 +439,11 @@ function pointedAt(
   fact: PodReplyFact,
   entry: string,
   held: readonly Held[],
-  sources: CompactSources,
   rows: readonly FieldRow[] = [],
 ): Omit<CheckedFact, "fact"> {
-  const namedBy = (record: string | undefined) =>
-    record === undefined ? undefined : sources.of(record);
-  const sourceOf = ({ record }: { record?: string }) => namedBy(record);
+  // A source is named by the record that states a value, its IRI as the store's `entry` gives its members.
+  const namedBy = (record: string | undefined) => record;
+  const sourceOf = ({ record }: { record?: string }) => record;
   const named = fact.source;
   const known =
     named === undefined ||
@@ -496,11 +491,7 @@ function pointedAt(
     sources: (ofField === undefined
       ? once(theirs.flatMap((it) => sourceOf(it) ?? []))
       : whose
-    )
-      .sort(bySourceNumber)
-      .map((source) =>
-        [source, sources.writtenBy(source)].filter(Boolean).join(" "),
-      ),
+    ).sort(bySourceNumber),
   };
   const shows = summary(fields);
   const verdict: Verdict = !known
@@ -599,7 +590,6 @@ async function checkReplyUnder(
       ? undefined
       : podRowsSource(rowsOf!, podPersonRows(pod));
   const person = pod === undefined ? undefined : podPersonRows(pod);
-  let named: Promise<CompactSources> | undefined;
   const pointed: Pointed[] = [];
   const watching = (source: Source): Source => ({
     async at(cite) {
@@ -626,12 +616,10 @@ async function checkReplyUnder(
             missing: [`entry ${cited}`],
           },
         };
-      named ??= Promise.resolve(STORE_SOURCES);
       return pointedAt(
         fact,
         rows?.[0]?.entry ?? cited,
         rows === undefined ? personHeld(who!) : entryHeld(rows),
-        await named,
         rows === undefined ? undefined : entryFieldRows(rows),
       );
     }
