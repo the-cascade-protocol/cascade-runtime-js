@@ -130,14 +130,16 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         String(one.entries),
       ]);
   },
-  subject: (store) => {
-    const subject = reads(store).subject();
-    return (subject?.profiles ?? []).map((profile) => [
-      subject?.id ?? "",
-      profile.id,
-      String(profile.counted),
-    ]);
-  },
+  subject: (store) =>
+    reads(store)
+      .subjects()
+      .flatMap((subject) =>
+        subject.profiles.map((profile) => [
+          subject.id,
+          profile.id,
+          String(profile.counted),
+        ]),
+      ),
   review: (store) =>
     reads(store)
       .review()

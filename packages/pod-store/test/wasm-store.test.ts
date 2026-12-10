@@ -50,7 +50,7 @@ test("on SQLite's WebAssembly build the store answers the calls as it does on th
   assert.deepEqual(wasm.reads.entry(first.id), native.reads.entry(first.id));
   assert.deepEqual(wasm.reads.counts(), native.reads.counts());
   assert.deepEqual(wasm.reads.review(), native.reads.review());
-  assert.deepEqual(wasm.reads.subject(), native.reads.subject());
+  assert.deepEqual(wasm.reads.subjects(), native.reads.subjects());
   await native.close?.();
   await wasm.close?.();
 });

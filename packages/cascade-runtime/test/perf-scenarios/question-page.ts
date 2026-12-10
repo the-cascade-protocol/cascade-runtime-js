@@ -28,7 +28,7 @@ export const PAGES: readonly StoreRead[] = [
   ["imports", (store) => store.imports()],
   ["counts", (store) => store.counts()],
   ["review", (store) => store.review()],
-  ["subject", (store) => store.subject()],
+  ["subjects", (store) => store.subjects()],
 ];
 export const PAGE_SIZE = 20;
 
