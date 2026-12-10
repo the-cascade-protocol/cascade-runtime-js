@@ -16,7 +16,7 @@ import { Reads } from "./reads.js";
 import type { PodStore } from "./index.js";
 
 /** How long each part of taking files in took, in milliseconds. */
-interface Took {
+export interface Took {
   readonly files: number;
   readonly records: number;
   readonly parse: number;
@@ -71,24 +71,19 @@ export class PodIndex {
   }
 
   /**
-   * Loads the files a step wrote, by path, and works out again what they touched. A file given with its statements is
-   * taken as they are; only the others are read from the pod and parsed.
+   * Loads the files a step wrote, by path, that the store does not hold, and works out again what every file loaded
+   * since the last take touched: these, and those the matcher loaded as it filed them. A file the store held before
+   * touches nothing new. A file given with its statements is taken as they are; only the others are read from the pod
+   * and parsed.
    */
   async take(files: readonly (string | WrittenFile)[]): Promise<Took> {
     let started = performance.now();
     const parsed: [string, readonly Triple[]][] = [];
-    const held = this.store.db.prepare("SELECT id FROM file WHERE path = ?");
-    /** The files the store holds already: those the matcher loaded as it filed them. */
-    const loaded: number[] = [];
+    const held = this.store.db.prepare("SELECT 1 FROM file WHERE path = ?");
     for (const file of files) {
       const { path, triples } =
         typeof file === "string" ? { path: file } : file;
-      if (!this.#loads(path)) continue;
-      const id = held.get(path)?.["id"];
-      if (id !== undefined) {
-        loaded.push(Number(id));
-        continue;
-      }
+      if (!this.#loads(path) || held.get(path) !== undefined) continue;
       if (triples !== undefined) {
         parsed.push([path, triples]);
         continue;
@@ -102,18 +97,16 @@ export class PodIndex {
     }
     const parse = performance.now() - started;
     started = performance.now();
-    const { db } = this.store;
+    const since = this.store.worked;
+    // A step that changes nothing, as an import of documents the pod holds already, works out nothing.
+    if (parsed.length === 0 && this.store.loads === since)
+      return { files: 0, records: 0, parse, load: 0, derive: 0 };
     let records: string[] = [];
     let load = 0;
     // One transaction: the files and everything worked out from them land together, or none of it does.
     this.store.transaction(() => {
-      const first = Number(
-        db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM file").get()?.[
-          "n"
-        ],
-      );
       for (const [path, triples] of parsed) this.store.load(path, triples);
-      records = touched(this.store, Math.min(first, ...loaded));
+      records = touched(this.store, since + 1);
       load = performance.now() - started;
       started = performance.now();
       this.#current.workOut(records);
@@ -122,6 +115,7 @@ export class PodIndex {
       this.#medications.workOut([...records, ...moved.records]);
       this.#rows.workOut([...moved.entries, ...this.#rows.entriesOf(records)]);
     });
+    this.store.workedOut();
     return {
       files: parsed.length,
       records: records.length,
