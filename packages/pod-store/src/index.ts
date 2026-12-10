@@ -121,6 +121,7 @@ export class PodStore {
   /** `#statements`' reads, by their SQL: a few for each table, of every subject or of those asked, prepared once. */
   readonly #reads = new Map<string, Statement>();
   #spoiled = false;
+  #worked: number;
 
   /** Over a database the layout has been run in. */
   constructor(
@@ -192,6 +193,7 @@ export class PodStore {
     this.#unother = db.prepare(
       "DELETE FROM other WHERE subject = ? AND predicate = ? AND object = ? AND datatype = ? AND lang = ? AND file = ?",
     );
+    this.#worked = this.loads;
   }
 
   /** A new store: the layout's SQL run in an empty database. */
@@ -227,6 +229,20 @@ export class PodStore {
   }
 
   /**
+   * The number of the last file whose records what is worked out from the rows was worked out for (`workedOut`): the
+   * files after it were loaded since, as a matcher run loads what it files. A load a transaction undid lowers it with
+   * `loads`. A store opened is taken as worked out for every file it holds.
+   */
+  get worked(): number {
+    return this.#worked;
+  }
+
+  /** Notes that what is worked out from the rows is worked out for every file the store holds. */
+  workedOut(): void {
+    this.#worked = this.loads;
+  }
+
+  /**
    * Runs `work` in one transaction. When it throws, what it wrote is undone, and so is what the store keeps in memory of
    * the rows.
    */
@@ -251,19 +267,26 @@ export class PodStore {
     try {
       done = await work();
     } catch (error) {
-      try {
-        this.db.exec("ROLLBACK TO step; RELEASE step");
-      } catch {
-        // SQLite may have rolled the whole transaction back itself (on SQLITE_FULL, IOERR, NOMEM or BUSY), the
-        // savepoint with it, and what the step wrote after that was not in it: the store is not what it was.
-        this.#spoiled = true;
-      } finally {
-        this.#forget();
-      }
+      this.#ended("ROLLBACK TO step; RELEASE step");
+      this.#forget();
       throw error;
     }
-    this.db.exec("RELEASE step");
+    this.#ended("RELEASE step");
     return done;
+  }
+
+  /**
+   * Ends a step's savepoint with `sql`. SQLite may have rolled the whole transaction back itself (on SQLITE_FULL, IOERR,
+   * NOMEM or BUSY), the savepoint with it, and what the step wrote after that was not in it: then the store is not what
+   * it was, and the step still gives what it did, or throws its own error, not the savepoint's.
+   */
+  #ended(sql: string): void {
+    try {
+      this.db.exec(sql);
+    } catch {
+      this.#spoiled = true;
+      this.#forget();
+    }
   }
 
   /**
@@ -289,9 +312,13 @@ export class PodStore {
     return done.value;
   }
 
-  /** Forgets the names read from the database, to read them again when next asked. */
+  /**
+   * Forgets the names read from the database, to read them again when next asked, and lowers `worked` to what the store
+   * holds once a transaction undid what it loaded.
+   */
   #forget(): void {
     for (const held of this.#names.keys()) this.#names.set(held, undefined);
+    this.#worked = Math.min(this.#worked, this.loads);
   }
 
   /**

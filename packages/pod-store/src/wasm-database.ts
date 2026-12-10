@@ -104,9 +104,17 @@ export function openWasmDatabase(
         done = work();
       } catch (error) {
         depth -= 1;
-        db.exec(
-          outer ? "ROLLBACK" : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`,
-        );
+        try {
+          db.exec(
+            outer
+              ? "ROLLBACK"
+              : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`,
+          );
+        } catch (undoing) {
+          // SQLite rolled the whole transaction back itself (on SQLITE_FULL, IOERR, NOMEM or BUSY), the savepoint with
+          // it: there is nothing to take back, and the work's own error is the one thrown.
+          if (!outside()) throw undoing;
+        }
         throw error;
       }
       depth -= 1;
