@@ -1,8 +1,9 @@
 import { argv, stderr, stdout } from "node:process";
 import { openPod, ownerAbout } from "cascade-runtime";
+import { keptStore } from "cascade-runtime/store";
 
 const exportFolder = argv[2];
-const pod = await openPod("alex-pod");
+const pod = await openPod("alex-pod", { store: keptStore });
 
 const seen = await pod.look(exportFolder);
 stderr.write(`${JSON.stringify(seen)}\n`);
@@ -14,7 +15,12 @@ for (const profile of imported.unclaimedProfiles)
   await pod.judge(ownerAbout(pod, profile));
 if (imported.activity !== undefined) await pod.match(imported.activity);
 
-for (const row of await pod.ask("pod/My active allergies")) {
-  stdout.write(`${JSON.stringify(row)}\n`);
-}
+const { items: entries } = await pod.store.entries({
+  kind: "allergy",
+  status: "active",
+});
+for (const { id, name, sources } of entries)
+  stdout.write(
+    `${JSON.stringify({ entry: id, allergy: name, sources: String(sources) })}\n`,
+  );
 await pod.close();

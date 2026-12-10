@@ -19,12 +19,12 @@ export type Operations = Omit<PodApi, "close">;
 export type Pages = (request: Request) => Response | Promise<Response>;
 
 /** The addresses of the app the handler redirects to or builds for its tools: the app's own table, `addresses()`. */
-export type AppAddresses = Partial<PageDoor["address"]> & {
+type AppAddresses = Partial<PageDoor["address"]> & {
   readonly home: string;
   connection(pod: string, connection: number): string;
 };
 
-export interface AppHandlerOptions {
+interface AppHandlerOptions {
   readonly api: Operations;
   /** This server's own addresses, known once it listens. */
   own(): Own;
@@ -209,7 +209,7 @@ async function toolsAnswer(
 }
 
 /** Where `/world-date?back=` goes: `back` when it is a path of this app, with the world's date's form open; else home. */
-export function worldDateBack(home: string, back: string | null): string {
+function worldDateBack(home: string, back: string | null): string {
   if (back === null || !back.startsWith("/") || back.startsWith("//"))
     return home;
   if (/[\\\s]/.test(back)) return home;

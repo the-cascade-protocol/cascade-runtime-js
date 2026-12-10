@@ -1,0 +1,55 @@
+# pod-store
+
+The store a runtime keeps beside a pod: the pod's files kept as rows of tables that follow the ontology, what is worked
+out from them, and the calls apps and models read it by. Every pod the runtime opens keeps one. It is derived: made
+from the pod's files, and made again from them whenever it is missing or out of date.
+
+- **`sql/layout.sql`** is the schema and the mapping in one: above each table, which subjects get a row; beside each
+  column, the property it holds. Its header says how to read it.
+- **`layout.md`** is the same layout as a diagram, made from that file and checked in. A test fails when it is out of
+  date; `node packages/pod-store/dist/test/write-diagram.js` writes it again.
+- **`src/layout.ts`** reads that file. A table or a column that does not say what it holds is refused.
+- **`src/calls.ts`** is the entry calls: `entries` (a page of entries by kind, status and name, sorted by name or
+  date) and `entry` (one entry, its members with the lead first, and each value it shows with the record and version
+  it came from).
+- **`src/current.ts`**, **`src/entries.ts`** and **`src/entry-rows.ts`** work out each record's current version, the
+  entries that join records judged the same, and each entry's row, only for the records an import or a write touches.
+- **`src/matcher.ts`** and **`src/tables.ts`** are the matcher, its candidates found in one batched query, and the
+  reference tables it compares with.
+- **`src/reads.ts`** is `Reads`, the read calls that do not list entries: a
+  record with its heads, current version, entry, history and judgments; counts of each kind; the clinical folder; the imports, a page at a time, and one import with what it did not
+  carry; the subject and the profiles counted as theirs; and what waits on the person.
+- **`src/writes.ts`** holds the types a write is described by: the verdicts a person gives, and the file a write made.
+- **`src/index.ts`** is `PodStore`. `load` puts one file's statements in: each in the column that holds it, or in
+  `other` when none does. `statements` gives every file's statements back.
+
+A subject gets a row in every table whose rows it meets: by its class, by a property it states, or because a row of
+another table names it (an agent named by a judgment, a document a revision came from), in the same file or any
+other. Each property has one home among those tables: the first, in the order of the layout, that holds it.
+
+A statement is kept in a column only when it fits exactly: its subject states the property once, in the file the
+subject's row came from, with a value of the form the column holds. A later file that says the same again is noted in
+`restated`. Anything else stays whole in `other`. So the tables can be wrong about where a statement belongs and still
+lose nothing, and what is left in `other` is the list of what the layout does not yet cover. A row belongs to the file
+loaded first, so a pod's files are loaded in a fixed order.
+
+The database refuses nothing a file says, since files arrive in any order and the folder is the record. What the
+files should never say is found by a view that lists it: `revision_of_another_record` is the first.
+
+## Kept between sessions
+
+A folder pod keeps its store in a file beside it, with the pod's revision it was kept at. An open that finds the same
+revision reads the store as it is; any other open makes it again from the files. An encrypted pod keeps its store in
+memory, so nothing is written unencrypted. In a browser the store runs on SQLite's WebAssembly build.
+
+The vocabulary's `queries/reads/` asks the same questions as these calls in SPARQL over the pod's files. The tests run
+each over the fixtures and check that the call and the query agree.
+
+## Running it
+
+```
+npx tsc -b packages/pod-store
+node --test packages/pod-store/dist/test/*.test.js
+node packages/pod-store/dist/test/load-pod.js --fixtures               # where each fixture's statements are kept
+node packages/pod-store/dist/test/load-pod.js <pod folder> <database>  # the same for a pod on disk, with timings
+```

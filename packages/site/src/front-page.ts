@@ -2,7 +2,7 @@ import { FILES_JSON, type Layout } from "@cascade-runtime/runtime";
 import { type Chrome, type Content, markup, shell } from "./html.js";
 import { FRONT_PAGE, frontPageLink } from "./links.js";
 import { addressOf, type Row, type Rows, type Want } from "./sections.js";
-import { STYLESHEET_FILE } from "./site.js";
+import { STYLESHEET_FILE } from "./stylesheet.js";
 import { STYLESHEET } from "./stylesheet.js";
 import { COPY } from "./terms.js";
 
@@ -28,11 +28,11 @@ export const WANTS: Readonly<Record<Want, string>> = {
 export const WANT_ORDER = Object.keys(WANTS) as readonly Want[];
 
 /** The place on the front page that lists every repository, which the contribute row links. */
-export const REPOSITORIES_ANCHOR = "#repositories";
+const REPOSITORIES_ANCHOR = "#repositories";
 
 export const OWNER = "https://github.com/the-cascade-protocol";
 
-export interface Repository {
+interface Repository {
   readonly name: string;
   readonly about: string;
   /** Its own site, when it has one. */
@@ -49,7 +49,7 @@ export const REPOSITORIES: readonly Repository[] = [
   {
     name: "cascade-runtime-js",
     about:
-      "The reference runtime, in TypeScript: it opens a pod, runs its questions and builds these pages.",
+      "The reference runtime, in TypeScript: it opens a pod, keeps its store and builds these pages.",
   },
   {
     name: "cascade-bridge-spec",
@@ -88,10 +88,10 @@ export const REPOSITORIES: readonly Repository[] = [
 ];
 
 /** The paragraph above the list of Cascade Protocol v1's repositories, as the organization's profile says it. */
-export const V1_INTRO =
+const V1_INTRO =
   "These repositories are Cascade Protocol v1, the protocol's first version. Apps and tools in use today run on them, and they are being upgraded to Cascade Protocol v2, the stack above. Until then they are not kept in step with v2. They stay public.";
 
-export interface V1Repository {
+interface V1Repository {
   readonly name: string;
   /** What it is, a package's name between backticks. */
   readonly about: string;
@@ -194,8 +194,7 @@ export function examplesPage(
     nav: markup`${frontPageLink(0)}\n`,
     main: markup`<h1>Cascade example pods</h1>
 <p class="prose">These are the example pods the reference runtime, cascade-runtime-js, builds from the conformance kits of
-cascade-vocabulary. Each kit is a person's story, replayed into a pod, and each pod has a site that shows what it holds and
-the questions that read it.</p>
+cascade-vocabulary. Each kit is a person's story, replayed into a pod, and each pod has a site that shows what it holds.</p>
 <ul>
 ${examples.map(
   ({ folder, title }) =>
@@ -223,13 +222,9 @@ export interface Start {
   readonly example: string;
 }
 
-/** The title of each view of the layout, in its order. */
-export function viewTitles(layout: Layout): string[] {
-  return layout.views.map(({ kind, title }) => {
-    if (title === undefined)
-      throw new Error(`the layout gives the view of ${kind ?? ""} no title`);
-    return title;
-  });
+/** The title of each kind of record the layout files, in its order. */
+export function kindTitles(layout: Layout): string[] {
+  return layout.kinds.flatMap(({ title }) => title ?? []);
 }
 
 const entry = ({ href, label, about, also }: Row): Content =>

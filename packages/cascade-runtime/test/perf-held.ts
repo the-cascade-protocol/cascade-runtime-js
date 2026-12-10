@@ -8,7 +8,7 @@ import {
 /**
  * The counts of a pod as a page reads them, for the tests of the pages: ten pod records in 41 files holding 1,000
  * statements and 10 MiB, of which 600 statements are in versions (10 of them the links to their records, which count as
- * history), 300 in records and revisions, 20 bookkeeping and 80 derived.
+ * history), 300 in records and revisions, 20 bookkeeping and 80 in other files.
  */
 export function held(): Stored {
   const kinds: Record<string, [number, number, number]> = {
@@ -17,7 +17,7 @@ export function held(): Stored {
     revisions: [10, 200, 524288],
     acts: [2, 10, 262144],
     "stored-documents": [1, 0, 5242880],
-    views: [3, 80, 262144],
+    other: [3, 80, 262144],
     "creation-settings": [5, 10, 524288],
   };
   return {
@@ -39,14 +39,6 @@ export function held(): Stored {
     },
     onDisk: { files: 41, bytes: 10485760, blocks: 12582912 },
     beside: { files: 3, bytes: 2097152 },
-    database: {
-      file: 2097152,
-      statements: 900,
-      terms: 400,
-      tables: 1048576,
-      indexes: 524288,
-      largest: [{ name: "term", kind: "table", bytes: 786432 }],
-    },
   };
 }
 

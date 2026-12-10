@@ -1,0 +1,1500 @@
+import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
+import { CurrentRevisions } from "./current.js";
+import { instantKey } from "./instant.js";
+import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
+import { long, short } from "./terms.js";
+import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
+import { Refusal } from "@cascade-runtime/runtime/refusal";
+
+/**
+ * The reads of #1124 that need nothing derived beyond what this file works out itself: a record with its history,
+ * the imports, the subject, and what waits on the person. Each takes what a caller asks for and answers plain rows;
+ * IRIs come back whole.
+ */
+
+/** The word a call names a kind of record by, for each class of record. */
+export const KINDS: Readonly<Record<string, string>> = {
+  "cascade:AllergyOrIntolerance": "allergy",
+  "cascade:ProblemOrDiagnosis": "condition",
+  "cascade:PrescribedOrReportedMedication": "medication",
+  "cascade:LaboratoryTestResult": "lab-result",
+  "cascade:Observation": "observation",
+  "cascade:Vaccination": "immunization",
+  "cascade:MedicalProcedure": "procedure",
+  "cascade:GeneticVariantFinding": "variant",
+  "cascade:VariantInterpretation": "variant-interpretation",
+  "cascade:DiagnosticReport": "report",
+  "cascade:ClinicalNoteOrDocument": "note",
+  "cascade:MedicationDispense": "dispense",
+  "cascade:PatientProfile": "patient-profile",
+  "cascade:Organization": "organization",
+  "cascade:RelatedPerson": "related-person",
+  "cascade:Server": "server",
+};
+
+export interface Revision {
+  readonly id: string;
+  readonly version: string | null;
+  /** When the pod wrote it (prov:generatedAtTime). */
+  readonly written: string | null;
+  /** When its source says the record last changed (pav:lastUpdateOn). */
+  readonly sourceChanged: string | null;
+  readonly observedAsOf: string | null;
+  /** The documents it was read from. */
+  readonly documents: readonly string[];
+  /** The acts that wrote it: an import, an entry session, a connect. */
+  readonly acts: readonly string[];
+  /** The heads of its record it saw when it was written. */
+  readonly follows: readonly string[];
+}
+
+interface JudgmentRef {
+  readonly id: string;
+  readonly verdict: string | null;
+  readonly by: string | null;
+  readonly at: string | null;
+  /** False once an act withdrew it or a judgment replaced it. */
+  readonly stands: boolean;
+}
+
+export interface RecordRead {
+  readonly id: string;
+  readonly kind: string;
+  readonly sourceRecordId: string | null;
+  /** Its revisions no other revision of it follows. One, unless two writers revised it apart. */
+  readonly heads: readonly string[];
+  /** Its current revision and that revision's version (C2); null when none of its revisions is left. */
+  readonly current: {
+    readonly revision: string;
+    readonly version: string;
+  } | null;
+  /** The entry it is in; null for a kind that has no entries. */
+  readonly entry: string | null;
+  /** Every revision, in the order the pod wrote them; left out unless asked for. */
+  readonly revisions?: readonly Revision[];
+  /** The judgments naming it as a member, oldest first. */
+  readonly judgments: readonly JudgmentRef[];
+}
+
+export interface ImportRow {
+  readonly id: string;
+  readonly kind: "import" | "entry";
+  readonly started: string | null;
+  readonly label: string | null;
+  /** The adapter that converted it, by its plan's label; none for an entry session. */
+  readonly adapter: string | null;
+  readonly documents: readonly string[];
+  /** Records it began. */
+  readonly added: number;
+  /** Records it gave a new revision of one they already had. */
+  readonly changed: number;
+}
+
+/** Who did or said something, by name: "the patient" for the subject; null where the pod names it nowhere. */
+export interface Agent {
+  readonly id: string;
+  readonly name: string | null;
+}
+
+/** One act that changed the pod, as `GET /activity` lists it. */
+export interface ActivityRow {
+  readonly id: string;
+  readonly kind:
+    | "import"
+    | "entry"
+    | "connect"
+    | "sync"
+    | "matcher"
+    | "migration"
+    | "judgment"
+    | "note"
+    | "retraction";
+  /** When it started, or for a judgment or a note when it was generated, as the pod states it. */
+  readonly started: string;
+  /** Its own label in the pod. */
+  readonly label: string | null;
+  /** For an import, the adapter that converted it, by its plan's label. */
+  readonly adapter: string | null;
+  /** Whether a model proposed it (an association in cascade:ModelProposerRole). */
+  readonly proposedByModel: boolean;
+  readonly saidBy: readonly Agent[];
+  readonly writtenDownBy: readonly Agent[];
+  /** The records it revised; for a judgment or a note, the records it names; for a retraction, what it took back. */
+  readonly records: number;
+  /**
+   * For a matcher run, the act whose records it took, none at an open or a recheck; for a release's retraction, the
+   * migration that adopted the release.
+   */
+  readonly cause: string | null;
+}
+
+export interface NotCarried {
+  readonly document: string;
+  /** The place in the source's schema, as the adapter counted it. */
+  readonly place: string;
+  readonly count: number;
+  /** Where the first of them stands in the document. */
+  readonly first: string | null;
+}
+
+export interface ImportRead extends ImportRow {
+  readonly records: readonly {
+    readonly record: string;
+    readonly kind: string;
+    readonly revision: string;
+    readonly arrived: "added" | "changed";
+  }[];
+  readonly notCarried: readonly NotCarried[];
+  /** Findings filed on what it wrote. */
+  readonly findings: readonly string[];
+}
+
+export type { Page } from "./paging.js";
+
+export interface Profile {
+  readonly id: string;
+  /** Counted as the subject's: a standing About, and no standing NotAbout by a person (M2, M2a). */
+  readonly counted: boolean;
+  readonly judgments: readonly JudgmentRef[];
+}
+
+export interface Subject {
+  readonly id: string;
+  readonly name: string | null;
+  readonly profiles: readonly Profile[];
+}
+
+/** How much the pod holds of one kind. */
+export interface KindCount {
+  readonly kind: string;
+  /** Records of the kind. */
+  readonly records: number;
+  /** Of them, those with a current version (C2): a record with nothing left has none. */
+  readonly current: number;
+  /** Entries of the kind; none for a kind that has no entries. */
+  readonly entries: number;
+}
+
+/** A record no entry holds, with the reason it is left out and what that reason rests on, when it has one. */
+export interface LeftOut {
+  readonly record: string;
+  /** A cascade:LeftOutReasons concept. */
+  readonly reason: string;
+  /** The judgment that named the record or its import erroneous, or the patient profile it names. */
+  readonly because?: string;
+}
+
+/** One thing that waits on the person, of one kind. */
+export interface ReviewItem {
+  readonly kind:
+    | "clock-behind"
+    | "source-went-back"
+    | "withdrawn-by-another"
+    | "replaced-by-another"
+    | "changed-since-judged"
+    | "profile-unanswered"
+    | "profile-held-back"
+    | "no-longer-joined"
+    | "possibly-same-medication"
+    | "different-result-values"
+    | "different-result-units"
+    | "criticality-disagrees"
+    | "judged-different-still-joined"
+    | "dates-cannot-tell"
+    | "joined-on-one-day"
+    | "befores-form-a-cycle"
+    | "observed-later"
+    | "no-basis";
+  /** The finding or judgment it is about. */
+  readonly about: string;
+  /** What it names, each with what it is. */
+  readonly names: readonly ReviewName[];
+  /** For a patient profile, how many records' current versions name it. */
+  readonly records?: number;
+  /**
+   * For a `no-longer-joined` pair whose Same a release withdrew, the release: the rule list version that declared the
+   * Same's rule wrong (N15). None for a pair whose Same lapsed.
+   */
+  readonly release?: string;
+}
+
+/** A thing a review item names: a record, a revision of one, or a patient profile (of a `profile-*` item). */
+export interface ReviewName {
+  readonly iri: string;
+  readonly is: "record" | "revision" | "profile";
+}
+
+/** A review item as `review` finds it, before each name is said to be what it is. */
+type Listed = Omit<ReviewItem, "names"> & { readonly names: readonly string[] };
+
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const text = (row: DatabaseRow, column: string): string | null => {
+  const value = row[column];
+  return value === null || value === undefined ? null : String(value);
+};
+const iri = (row: DatabaseRow, column: string): string | null => {
+  const value = text(row, column);
+  return value === null ? null : long(value);
+};
+const list = (rows: DatabaseRow[], column: string): string[] =>
+  rows.map((row) => long(String(row[column])));
+
+/** A cursor's sort key as strings, refused when it does not hold `length` of them. */
+function keyOf(
+  cursor: string,
+  query: Readonly<Record<string, unknown>>,
+  length: number,
+): string[] {
+  const key = fromCursor(cursor, query);
+  if (key.length !== length || !key.every((each) => typeof each === "string"))
+    throw new Refusal(`not a cursor: ${cursor}`);
+  return key as string[];
+}
+
+function compareKeys(a: readonly string[], b: readonly string[]): number {
+  for (let at = 0; at < a.length; at++) {
+    const x = a[at] ?? "";
+    const y = b[at] ?? "";
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/** A value a version states, with its datatype (`''` for an IRI). */
+interface Said {
+  readonly object: string;
+  readonly datatype: string;
+}
+
+/** A condition's period, as the matcher's rule R8 reads it, and whether its end is unknown. */
+interface Period {
+  readonly from: string;
+  readonly to: string;
+  readonly open: boolean;
+}
+
+/** The days a date covers: a year or a month as its first and last day, else its day. */
+function daysOf({ object, datatype }: Said): [string, string] {
+  if (datatype === "xsd:gYear")
+    return [`${object.slice(0, 4)}-01-01`, `${object.slice(0, 4)}-12-31`];
+  if (datatype === "xsd:gYearMonth")
+    return [`${object.slice(0, 7)}-01`, `${object.slice(0, 7)}-31`];
+  return [object.slice(0, 10), object.slice(0, 10)];
+}
+
+/**
+ * A condition's period from its onset, abatement and clinical status, or none without an onset: it ends at its
+ * abatement when that is a date ending on or after its onset begins; else it keeps going when its status is active,
+ * recurrence or relapse; else its end is unknown, and it is taken to end with its onset.
+ */
+function conditionPeriod(
+  said: Readonly<Record<string, Said>>,
+): Period | undefined {
+  const onset = said["cascade:onsetDate"];
+  if (onset === undefined) return undefined;
+  const [from, onsetTo] = daysOf(onset);
+  const end = said["cascade:abatementDate"];
+  const endTo =
+    end !== undefined &&
+    ["xsd:date", "xsd:dateTime", "xsd:gYearMonth", "xsd:gYear"].includes(
+      end.datatype,
+    )
+      ? daysOf(end)[1]
+      : "";
+  const ends = endTo !== "" && endTo >= from;
+  const keepsGoing = ["active", "recurrence", "relapse"].includes(
+    said["cascade:clinicalStatus"]?.object ?? "",
+  );
+  return {
+    from,
+    to: ends ? endTo : keepsGoing ? "9999-12-31" : onsetTo,
+    open: !ends && !keepsGoing,
+  };
+}
+
+/** Whether a judgment stands: neither withdrawn nor replaced by a judgment that stands (the derived `taken_back`). */
+const STANDS = (judgment: string): string =>
+  `NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = ${judgment})`;
+
+const IS_PERSON = (agent: string): string =>
+  `EXISTS (SELECT 1 FROM is_a WHERE subject = ${agent} AND class = 'prov:Person')`;
+
+/** Whether a matcher judgment is withdrawn: a release retracted an assertion of it, and every one is retracted (N15). */
+const WITHDRAWN = (judgment: string): string =>
+  `(EXISTS (SELECT 1 FROM matcher_assertion wa JOIN activity_invalidated wi ON wi.thing = wa.iri
+            JOIN activity_used wu ON wu.activity = wi.activity WHERE wa.judgment = ${judgment})
+    AND NOT EXISTS (SELECT 1 FROM matcher_assertion wk WHERE wk.judgment = ${judgment}
+                    AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = wk.iri)))`;
+
+/** One revision of a record: the version it carries, the documents it was read from, and whether it is current. */
+interface RevisionRead {
+  readonly revision: string;
+  readonly version: string | null;
+  readonly documents: readonly string[];
+  readonly current: boolean;
+}
+
+/** One member of an entry, by its current revision, that revision's version and the documents it was read from. */
+export interface MemberRead {
+  readonly record: string;
+  readonly revision: string | null;
+  readonly version: string | null;
+  readonly documents: readonly string[];
+}
+
+export class Reads {
+  readonly #revisionRows;
+  readonly #members;
+
+  constructor(readonly db: Database) {
+    this.#revisionRows = db.prepare(
+      `SELECT revision.iri AS revision, revision.version, current.revision IS NOT NULL AS current,
+              json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
+       FROM revision
+       LEFT JOIN current ON current.record = revision.record AND current.revision = revision.iri
+       LEFT JOIN revision_document read ON read.revision = revision.iri
+       WHERE revision.record = ?
+       GROUP BY revision.iri ORDER BY revision.iri`,
+    );
+    this.#members = db.prepare(
+      `SELECT member.record, current.revision, current.version,
+              json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
+       FROM entry_member member
+       LEFT JOIN current ON current.record = member.record
+       LEFT JOIN revision_document read ON read.revision = current.revision
+       WHERE member.entry = ?
+       GROUP BY member.record ORDER BY member.record`,
+    );
+  }
+
+  #judgments(member: string): JudgmentRef[] {
+    return this.db
+      .prepare(
+        `SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, ${STANDS("j.iri")} AS stands
+         FROM judgment_member m JOIN judgment j ON j.iri = m.judgment
+         WHERE m.member = ? ORDER BY j.generated_at_instant, j.iri`,
+      )
+      .all(short(member))
+      .map((row) => ({
+        id: long(String(row["iri"])),
+        verdict: iri(row, "verdict"),
+        by: iri(row, "attributed_to"),
+        at: text(row, "generated_at"),
+        stands: Number(row["stands"]) === 1,
+      }));
+  }
+
+  /** `GET /records/{id}`: the record, its heads, the judgments naming it and, asked for, its every revision. */
+  record(id: string, { history = false } = {}): RecordRead | undefined {
+    const key = short(id);
+    const row = this.db
+      .prepare(
+        `SELECT kind, source_record_id, current.revision, current.version,
+           (SELECT entry FROM entry_member WHERE entry_member.record = record.iri) AS entry
+         FROM record LEFT JOIN current ON current.record = record.iri WHERE iri = ?`,
+      )
+      .get(key);
+    if (row === undefined) return undefined;
+    const heads = list(
+      this.db
+        .prepare(
+          `SELECT iri FROM revision r WHERE record = ? AND NOT EXISTS (
+             SELECT 1 FROM revision_follows f JOIN revision later ON later.iri = f.revision
+             WHERE f.earlier = r.iri AND later.record = r.record)
+           ORDER BY iri`,
+        )
+        .all(key),
+      "iri",
+    );
+    return {
+      id: long(key),
+      kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
+      sourceRecordId: text(row, "source_record_id"),
+      heads,
+      current:
+        row["revision"] === null || row["revision"] === undefined
+          ? null
+          : {
+              revision: long(String(row["revision"])),
+              version: long(String(row["version"])),
+            },
+      entry: text(row, "entry"),
+      ...(history ? { revisions: this.#revisions(key) } : {}),
+      judgments: this.#judgments(key),
+    };
+  }
+
+  #revisions(record: string): Revision[] {
+    const many = (sql: string, revision: string): string[] =>
+      list(this.db.prepare(sql).all(revision), "o");
+    return this.db
+      .prepare(
+        `SELECT iri, version, generated_at, source_changed, observed_as_of FROM revision
+         WHERE record = ? ORDER BY generated_at_instant, iri`,
+      )
+      .all(record)
+      .map((row) => {
+        const revision = String(row["iri"]);
+        return {
+          id: long(revision),
+          version: iri(row, "version"),
+          written: text(row, "generated_at"),
+          sourceChanged: text(row, "source_changed"),
+          observedAsOf: text(row, "observed_as_of"),
+          documents: many(
+            "SELECT document AS o FROM revision_document WHERE revision = ? ORDER BY document",
+            revision,
+          ),
+          acts: many(
+            "SELECT activity AS o FROM revision_activity WHERE revision = ? ORDER BY activity",
+            revision,
+          ),
+          follows: many(
+            "SELECT earlier AS o FROM revision_follows WHERE revision = ? ORDER BY earlier",
+            revision,
+          ),
+        };
+      });
+  }
+
+  static readonly #IMPORT_ROWS = `
+    SELECT a.iri, a.started_at, a.started_at_instant, a.label,
+      EXISTS (SELECT 1 FROM is_a WHERE subject = a.iri AND class = 'cascade:DocumentImport') AS is_import,
+      (SELECT o.object FROM activity_association aa JOIN association s ON s.iri = aa.association
+         JOIN other o ON o.subject = s.plan AND o.predicate = 'rdfs:label'
+       WHERE aa.activity = a.iri ORDER BY o.object LIMIT 1) AS adapter,
+      (SELECT count(DISTINCT r.record) FROM revision_activity ra JOIN revision r ON r.iri = ra.revision
+       WHERE ra.activity = a.iri AND NOT EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri)) AS added,
+      (SELECT count(DISTINCT r.record) FROM revision_activity ra JOIN revision r ON r.iri = ra.revision
+       WHERE ra.activity = a.iri AND EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri)) AS changed
+    FROM activity a
+    WHERE EXISTS (SELECT 1 FROM is_a WHERE subject = a.iri
+                  AND class IN ('cascade:DocumentImport', 'cascade:HandEntrySession'))`;
+
+  #importRow(row: DatabaseRow): ImportRow {
+    const act = String(row["iri"]);
+    return {
+      id: long(act),
+      kind: Number(row["is_import"]) === 1 ? "import" : "entry",
+      started: text(row, "started_at"),
+      label: text(row, "label"),
+      adapter: text(row, "adapter"),
+      documents: list(
+        this.db
+          .prepare(
+            "SELECT used FROM activity_used WHERE activity = ? ORDER BY used",
+          )
+          .all(act),
+        "used",
+      ),
+      added: Number(row["added"]),
+      changed: Number(row["changed"]),
+    };
+  }
+
+  /**
+   * The clinical folder, regenerated from the store: for each kind, a file `<kind>.json` holding every record of it as
+   * `record` gives it, in IRI order. Derived and never the source of anything; written again whenever asked.
+   */
+  clinical(): Map<string, RecordRead[]> {
+    const files = new Map<string, RecordRead[]>();
+    for (const row of this.db
+      .prepare("SELECT iri FROM record WHERE kind IS NOT NULL ORDER BY iri")
+      .all()) {
+      const read = this.record(String(row["iri"]));
+      if (read === undefined) continue;
+      const name = `${read.kind.replace(/[^a-z0-9-]/gi, "-")}.json`;
+      files.set(name, [...(files.get(name) ?? []), read]);
+    }
+    return files;
+  }
+
+  /** `GET /counts`: for each kind the pod holds, its records, those with a current version, and its entries. */
+  counts(): KindCount[] {
+    return this.db
+      .prepare(
+        `SELECT record.kind, count(*) AS records, count(current.record) AS current,
+           count(DISTINCT entry_member.entry) AS entries
+         FROM record LEFT JOIN current ON current.record = record.iri
+         LEFT JOIN entry_member ON entry_member.record = record.iri
+         WHERE record.kind IS NOT NULL GROUP BY record.kind`,
+      )
+      .all()
+      .map((row) => ({
+        kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
+        records: Number(row["records"]),
+        current: Number(row["current"]),
+        entries: Number(row["entries"]),
+      }))
+      .sort((a, b) => a.kind.localeCompare(b.kind));
+  }
+
+  /** `GET /imports`: each import and entry session, oldest first or with `order: "desc"` newest first, `limit` at a time. */
+  imports({
+    since,
+    order,
+    limit: asked,
+    cursor,
+  }: {
+    since?: string;
+    order?: "asc" | "desc";
+    limit?: number;
+    cursor?: string;
+  } = {}): Page<ImportRow> {
+    const limit = pageLimit(asked);
+    const descending = oneOf("order", order, ["asc", "desc"]) === "desc";
+    const query = { since, order: descending ? "desc" : "asc" };
+    const after = cursor === undefined ? undefined : keyOf(cursor, query, 2);
+    const direction = descending ? "DESC" : "ASC";
+    const rows = this.db
+      .prepare(
+        `${Reads.#IMPORT_ROWS}
+         AND (? IS NULL OR a.started_at_instant >= ?)
+         AND (? IS NULL OR (coalesce(a.started_at_instant, ''), a.iri) ${descending ? "<" : ">"} (?, ?))
+         ORDER BY coalesce(a.started_at_instant, '') ${direction}, a.iri ${direction} LIMIT ?`,
+      )
+      .all(
+        since ?? null,
+        since ?? null,
+        after?.[0] ?? null,
+        after?.[0] ?? null,
+        after?.[1] ?? null,
+        limit + 1,
+      );
+    const items = rows.slice(0, limit).map((row) => this.#importRow(row));
+    const last = rows[limit - 1];
+    return rows.length > limit && last !== undefined
+      ? {
+          items,
+          next: toCursor(query, [
+            String(last["started_at_instant"] ?? ""),
+            String(last["iri"]),
+          ]),
+        }
+      : { items };
+  }
+
+  /**
+   * `GET /activity`: every act that changed the pod, oldest first, `limit` at a time (the vocabulary's
+   * queries/reads/activity.rq). An import, entry session, connect, sync, matcher run or rule list version migration is
+   * one from when it started, a row for each of those classes it has; a judgment, note or question from when it was
+   * generated, said by whom it is attributed to; a retraction, an act that took something back, from when it started,
+   * said by whom it is associated with. A release's retraction, which has no time and no one (N15), is listed from when
+   * the earliest migration it was informed by started, said by the release, with that migration as its cause; the
+   * migration's own file says the retraction was informed by it, so that statement is in `other`. An
+   * import is said by whoever each document it used is attributed to, a matcher
+   * run by the Cascade matcher, any other act by its author; each is written down by its recorder, if it names one.
+   * At one instant an act with no cause comes before one with a cause, so a matcher run comes after the act it took.
+   */
+  activity({
+    limit: asked,
+    cursor,
+  }: { limit?: number; cursor?: string } = {}): Page<ActivityRow> {
+    const limit = pageLimit(asked);
+    const causeOf = this.db.prepare(
+      "SELECT earlier FROM activity_informed_by WHERE activity = ? ORDER BY earlier LIMIT 1",
+    );
+    const acts = this.db
+      .prepare(
+        `WITH kinds(class, kind) AS (VALUES ('cascade:DocumentImport', 'import'), ('cascade:HandEntrySession', 'entry'),
+           ('cascade:ConnectToServer', 'connect'), ('cascade:SyncFromAnotherWriter', 'sync'),
+           ('cascade:MatcherRun', 'matcher'), ('cascade:RuleListVersionMigration', 'migration')),
+         migrated(retraction, migration, started_at, started_at_instant) AS (
+           SELECT informed.activity, m.iri, m.started_at, m.started_at_instant
+           FROM (SELECT activity, earlier FROM activity_informed_by
+                 UNION SELECT subject, object FROM other WHERE predicate = 'prov:wasInformedBy' AND datatype = '')
+                informed
+           JOIN is_a mi ON mi.subject = informed.earlier AND mi.class = 'cascade:RuleListVersionMigration'
+           JOIN activity m ON m.iri = informed.earlier AND m.started_at IS NOT NULL)
+         SELECT a.iri, kinds.kind, a.started_at AS started, a.started_at_instant AS instant, a.label,
+           NULL AS release, NULL AS migration
+         FROM activity a JOIN is_a i ON i.subject = a.iri JOIN kinds ON kinds.class = i.class
+         WHERE a.started_at IS NOT NULL
+         UNION ALL
+         SELECT j.iri, 'judgment', j.generated_at, j.generated_at_instant, NULL, NULL, NULL FROM judgment j
+         WHERE j.generated_at IS NOT NULL AND j.attributed_to IS NOT NULL
+         UNION ALL
+         SELECT n.subject, 'note', t.object, t.datatype, NULL, NULL, NULL FROM is_a n
+         JOIN other t ON t.subject = n.subject AND t.predicate = 'prov:generatedAtTime'
+         WHERE n.class = 'oa:Annotation'
+           AND EXISTS (SELECT 1 FROM other WHERE subject = n.subject AND predicate = 'prov:wasAttributedTo')
+         UNION ALL
+         SELECT a.iri, 'retraction', a.started_at, a.started_at_instant, a.label, NULL, NULL FROM activity a
+         WHERE a.started_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM activity_invalidated WHERE activity = a.iri)
+           AND EXISTS (SELECT 1 FROM activity_agent WHERE activity = a.iri)
+         UNION ALL
+         SELECT DISTINCT taken.activity, 'retraction', m.started_at, m.started_at_instant, NULL, used.used, m.migration
+         FROM activity_invalidated taken
+         JOIN activity_used used ON used.activity = taken.activity
+         JOIN migrated m ON m.retraction = taken.activity
+         WHERE NOT EXISTS (
+           SELECT 1 FROM migrated e
+           WHERE e.retraction = m.retraction
+             AND (e.started_at_instant < m.started_at_instant
+                  OR (e.started_at_instant = m.started_at_instant AND e.migration < m.migration)))`,
+      )
+      .all()
+      .map((row) => {
+        const act = String(row["iri"]);
+        const kind = String(row["kind"]) as ActivityRow["kind"];
+        const started = String(row["started"]);
+        const cause =
+          kind === "matcher"
+            ? text(causeOf.get(act) ?? {}, "earlier")
+            : text(row, "migration");
+        // A note's time is in `other`, with its datatype in the column an act's instant is in.
+        const instant =
+          kind === "note"
+            ? (instantKey(started, long(String(row["instant"]))) ?? started)
+            : String(row["instant"] ?? started);
+        return {
+          act,
+          kind,
+          started,
+          label: text(row, "label"),
+          release: text(row, "release"),
+          cause,
+          key: [instant, cause === null ? "0" : "1", act, kind],
+        };
+      })
+      .sort((a, b) => compareKeys(a.key, b.key));
+    const after = cursor === undefined ? undefined : keyOf(cursor, {}, 4);
+    const left =
+      after === undefined
+        ? acts
+        : acts.filter((one) => compareKeys(one.key, after) > 0);
+    const page = left.slice(0, limit);
+    const items = page.map((one) =>
+      this.#activityRow(
+        one.act,
+        one.kind,
+        one.started,
+        one.label,
+        one.cause === null ? null : long(one.cause),
+        one.release,
+      ),
+    );
+    const last = page[page.length - 1];
+    return left.length > limit && last !== undefined
+      ? { items, next: toCursor({}, last.key) }
+      : { items };
+  }
+
+  #activityRow(
+    act: string,
+    kind: ActivityRow["kind"],
+    started: string,
+    label: string | null,
+    cause: string | null,
+    release: string | null,
+  ): ActivityRow {
+    const agents = (sql: string, ...values: string[]): Agent[] =>
+      this.db
+        .prepare(sql)
+        .all(...values)
+        .map((row) => String(row["agent"]))
+        .filter((each, at, all) => all.indexOf(each) === at)
+        .map((agent) => this.#agent(agent));
+    const roled = (activity: string, role: string): Agent[] =>
+      agents(
+        `SELECT s.agent FROM activity_association aa JOIN association s ON s.iri = aa.association
+         JOIN association_role r ON r.association = s.iri
+         WHERE aa.activity = ? AND r.role = ? AND s.agent IS NOT NULL ORDER BY s.agent`,
+        activity,
+        role,
+      );
+    const proposedIn = (activity: string): boolean =>
+      this.db
+        .prepare(
+          `SELECT 1 FROM activity_association aa JOIN association_role r ON r.association = aa.association
+           WHERE aa.activity = ? AND r.role = 'cascade:ModelProposerRole'`,
+        )
+        .get(activity) !== undefined;
+    const count = (sql: string): number =>
+      Number(this.db.prepare(sql).get(act)?.["n"] ?? 0);
+    if (kind === "judgment" || kind === "note") {
+      // What generated it: an entry session, or an act the file names only by what took part in it.
+      const generated = this.db
+        .prepare(
+          kind === "judgment"
+            ? "SELECT activity AS act FROM judgment_activity WHERE judgment = ? ORDER BY activity"
+            : "SELECT object AS act FROM other WHERE subject = ? AND predicate = 'prov:wasGeneratedBy' ORDER BY object",
+        )
+        .all(act)
+        .map((row) => String(row["act"]));
+      return {
+        id: long(act),
+        kind,
+        started,
+        label: text(
+          this.db
+            .prepare(
+              "SELECT object FROM other WHERE subject = ? AND predicate = 'rdfs:label' ORDER BY object LIMIT 1",
+            )
+            .get(act) ?? {},
+          "object",
+        ),
+        adapter: null,
+        proposedByModel: generated.some(proposedIn),
+        saidBy:
+          kind === "judgment"
+            ? agents(
+                "SELECT attributed_to AS agent FROM judgment WHERE iri = ?",
+                act,
+              )
+            : agents(
+                "SELECT object AS agent FROM other WHERE subject = ? AND predicate = 'prov:wasAttributedTo' ORDER BY object",
+                act,
+              ),
+        writtenDownBy: generated.flatMap((one) =>
+          roled(one, "cascade:EntererRole"),
+        ),
+        records: count(
+          kind === "judgment"
+            ? "SELECT count(DISTINCT member) AS n FROM judgment_member WHERE judgment = ?"
+            : "SELECT count(DISTINCT object) AS n FROM other WHERE subject = ? AND predicate = 'oa:hasTarget'",
+        ),
+        cause: null,
+      };
+    }
+    return {
+      id: long(act),
+      kind,
+      started,
+      label,
+      adapter:
+        kind === "import"
+          ? text(
+              this.db
+                .prepare(
+                  `SELECT o.object FROM activity_association aa JOIN association s ON s.iri = aa.association
+                   JOIN other o ON o.subject = s.plan AND o.predicate = 'rdfs:label'
+                   WHERE aa.activity = ? ORDER BY o.object LIMIT 1`,
+                )
+                .get(act) ?? {},
+              "object",
+            )
+          : null,
+      proposedByModel: proposedIn(act),
+      saidBy:
+        kind === "import"
+          ? // A document no revision came from is not in `document`: what it is attributed to is in `other`.
+            agents(
+              `SELECT d.agent FROM activity_used u JOIN document_attributed_to d ON d.document = u.used
+               WHERE u.activity = ?
+               UNION SELECT o.object FROM activity_used u
+               JOIN other o ON o.subject = u.used AND o.predicate = 'prov:wasAttributedTo'
+               WHERE u.activity = ? ORDER BY 1`,
+              act,
+              act,
+            )
+          : kind === "matcher"
+            ? [this.#agent("cascade:CascadeMatcher")]
+            : release !== null
+              ? [this.#agent(release)]
+              : kind === "retraction"
+                ? agents(
+                    "SELECT agent FROM activity_agent WHERE activity = ? ORDER BY agent",
+                    act,
+                  )
+                : roled(act, "cascade:AuthorRole"),
+      writtenDownBy:
+        kind === "matcher" ? [] : roled(act, "cascade:EntererRole"),
+      records: count(
+        kind === "retraction"
+          ? "SELECT count(DISTINCT thing) AS n FROM activity_invalidated WHERE activity = ?"
+          : `SELECT count(DISTINCT r.record) AS n FROM revision_activity ra JOIN revision r ON r.iri = ra.revision
+             WHERE ra.activity = ?`,
+      ),
+      cause,
+    };
+  }
+
+  /**
+   * An agent by its name: the patient, for the subject; else its label; else, for a record such as a hospital's
+   * organization, the name its current version gives; else, for a version of a reference series such as a release,
+   * its series' label and its pav:version ("Matcher rules 0b").
+   */
+  #agent(agent: string): Agent {
+    const row =
+      this.db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM is_a WHERE subject = ? AND class = 'cascade:Subject') AS subject,
+             (SELECT label FROM agent WHERE iri = ?) AS label,
+             (SELECT o.object FROM current c JOIN other o ON o.subject = c.version AND o.predicate = 'foaf:name'
+              WHERE c.record = ? ORDER BY o.object LIMIT 1) AS named,
+             (SELECT series.object || ' ' || number.object FROM version
+              JOIN other number ON number.subject = version.iri AND number.predicate = 'pav:version'
+              JOIN other series ON series.subject = version.record AND series.predicate = 'rdfs:label'
+              WHERE version.iri = ? ORDER BY 1 LIMIT 1) AS versioned`,
+        )
+        .get(agent, agent, agent, agent) ?? {};
+    return {
+      id: long(agent),
+      name:
+        Number(row["subject"]) === 1
+          ? "the patient"
+          : (text(row, "label") ??
+            text(row, "named") ??
+            text(row, "versioned")),
+    };
+  }
+
+  /** `GET /imports/{id}`: one import with every record it wrote, what it did not carry, and its findings. */
+  import(id: string): ImportRead | undefined {
+    const act = short(id);
+    const row = this.db.prepare(`${Reads.#IMPORT_ROWS} AND a.iri = ?`).get(act);
+    if (row === undefined) return undefined;
+    const records = this.db
+      .prepare(
+        `SELECT r.record, rec.kind, r.iri AS revision,
+           EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri) AS changed
+         FROM revision_activity ra JOIN revision r ON r.iri = ra.revision
+         LEFT JOIN record rec ON rec.iri = r.record
+         WHERE ra.activity = ? ORDER BY r.record, r.iri`,
+      )
+      .all(act)
+      .map((each) => ({
+        record: long(String(each["record"])),
+        kind: KINDS[String(each["kind"])] ?? String(each["kind"]),
+        revision: long(String(each["revision"])),
+        arrived:
+          Number(each["changed"]) === 1
+            ? ("changed" as const)
+            : ("added" as const),
+      }));
+    // A place not carried is an annotation the layout has no table for: its statements are in `other`.
+    const notCarried = this.db
+      .prepare(
+        `SELECT src.object AS document, place.object AS place, cnt.object AS count, coalesce(s.value, val.object) AS first
+         FROM other body
+         JOIN other tgt ON tgt.subject = body.subject AND tgt.predicate = 'oa:hasTarget'
+         JOIN other src ON src.subject = tgt.object AND src.predicate = 'oa:hasSource'
+         JOIN activity_used u ON u.used = src.object AND u.activity = ?
+         JOIN other place ON place.subject = body.subject AND place.predicate = 'cascade:placeInSourceSchema'
+         JOIN other cnt ON cnt.subject = body.subject AND cnt.predicate = 'cascade:occurrenceCount'
+         LEFT JOIN other sel ON sel.subject = tgt.object AND sel.predicate = 'oa:hasSelector'
+         LEFT JOIN selector s ON s.iri = sel.object
+         LEFT JOIN other val ON val.subject = sel.object AND val.predicate = 'rdf:value'
+         WHERE body.predicate = 'oa:hasBody' AND body.object = 'cascade:SourcePlaceNotCarried'
+         ORDER BY src.object, CAST(cnt.object AS INTEGER) DESC, place.object`,
+      )
+      .all(act)
+      .map((each) => ({
+        document: long(String(each["document"])),
+        place: String(each["place"]),
+        count: Number(each["count"]),
+        first: text(each, "first"),
+      }));
+    const findings = list(
+      this.db
+        .prepare(
+          `SELECT DISTINCT f.subject FROM is_a f
+           JOIN other t ON t.subject = f.subject AND t.predicate = 'oa:hasTarget'
+           JOIN revision_activity ra ON ra.revision = t.object AND ra.activity = ?
+           WHERE f.class = 'cascade:FindingForReview'
+           ORDER BY f.subject`,
+        )
+        .all(act),
+      "subject",
+    );
+    return { ...this.#importRow(row), records, notCarried, findings };
+  }
+
+  /**
+   * `GET /subjects`: whom the pod is about, each subject with each patient profile a judgment ties to them or unties,
+   * counted for that subject alone.
+   */
+  subjects(): Subject[] {
+    return this.db
+      .prepare(
+        `SELECT i.subject, (SELECT label FROM agent WHERE iri = i.subject) AS name
+         FROM is_a i WHERE i.class = 'cascade:Subject' ORDER BY i.subject`,
+      )
+      .all()
+      .map((row) => this.#subject(String(row["subject"]), text(row, "name")));
+  }
+
+  #subject(subject: string, name: string | null): Subject {
+    const profiles = this.db
+      .prepare(
+        `SELECT DISTINCT m.member FROM judgment j JOIN judgment_member m ON m.judgment = j.iri
+         WHERE j.about = ? AND j.verdict IN ('cascade:About', 'cascade:NotAbout') ORDER BY m.member`,
+      )
+      .all(subject)
+      .map((each) => {
+        const profile = String(each["member"]);
+        const judgments = this.#judgments(profile).filter(
+          (one) =>
+            one.verdict === `${CASCADE}About` ||
+            one.verdict === `${CASCADE}NotAbout`,
+        );
+        const notAbout = this.db
+          .prepare(
+            `SELECT 1 FROM judgment j JOIN judgment_member m ON m.judgment = j.iri
+             WHERE m.member = ? AND j.about = ? AND j.verdict = 'cascade:NotAbout'
+               AND ${IS_PERSON("j.attributed_to")} AND ${STANDS("j.iri")}`,
+          )
+          .get(profile, subject);
+        return {
+          id: long(profile),
+          counted:
+            notAbout === undefined &&
+            judgments.some(
+              (one) => one.stands && one.verdict === `${CASCADE}About`,
+            ),
+          judgments,
+        };
+      });
+    return { id: long(subject), name, profiles };
+  }
+
+  /**
+   * `GET /left-out`: the records no entry holds, each with its reason, as the vocabulary's excluded-* derivations leave
+   * them out; a record left out for two reasons is listed once for each.
+   */
+  leftOut(): LeftOut[] {
+    return this.db
+      .prepare(
+        "SELECT DISTINCT record, reason, because FROM left_out ORDER BY record, reason, because",
+      )
+      .all()
+      .map((row) => ({
+        record: long(String(row["record"])),
+        reason: long(String(row["reason"])),
+        ...(row["because"] == null
+          ? {}
+          : { because: long(String(row["because"])) }),
+      }));
+  }
+
+  /**
+   * `GET /review`: what waits on the person, one list with a kind on each item. Here: a writer's clock found behind
+   * (A19), a source that reported older states (A18), a person's judgment someone else withdrew or replaced, a Same
+   * whose member changed since it was judged, a patient profile no one has answered for or one held back (M2a), once
+   * each, a
+   * matcher Same no longer reached whose records are now apart (M19), two medications in two entries that share a code
+   * (M16), a finding of two results at one instant that differ (R16, R17), each Before in a cycle with the record it
+   * orders (C4), and each pick the source's change time did not decide, the state shown first (C5, C7).
+   */
+  review(): ReviewItem[] {
+    const clockAnswered = (act: string) =>
+      this.db
+        .prepare(
+          `SELECT 1 FROM judgment j JOIN judgment_member m ON m.judgment = j.iri
+           WHERE m.member = ? AND ${IS_PERSON("j.attributed_to")} AND ${STANDS("j.iri")}
+             AND ((j.verdict = 'cascade:Acknowledged' AND j.answers_warning_of_kind = 'cascade:ClockBehind')
+                  OR j.verdict = 'cascade:ClockDiscounted')`,
+        )
+        .get(act) !== undefined;
+    const items: Listed[] = [];
+    // A19: each revision the finding names, until a person acknowledges the act that wrote it, or discounts it.
+    for (const row of this.db
+      .prepare(
+        `SELECT f.subject, t.object AS target FROM other f
+         JOIN other t ON t.subject = f.subject AND t.predicate = 'oa:hasTarget'
+         WHERE f.predicate = 'oa:hasBody' AND f.object = 'cascade:ClockBehind' ORDER BY f.subject, t.object`,
+      )
+      .all()) {
+      const revision = String(row["target"]);
+      const acts = this.db
+        .prepare("SELECT activity FROM revision_activity WHERE revision = ?")
+        .all(revision)
+        .map((each) => String(each["activity"]));
+      if (acts.some(clockAnswered)) continue;
+      items.push({
+        kind: "clock-behind",
+        about: long(String(row["subject"])),
+        names: [long(revision)],
+      });
+    }
+    // A18, C7: one line per finding, naming the record of each older revision it names, until a person files a Before
+    // between that revision and one the finding contradicts, or one person's acknowledgement names the record, a
+    // document of the older revision and the document of every revision of the record the finding contradicts.
+    const wentBack = new Map<string, string[]>();
+    for (const row of this.db
+      .prepare(
+        `SELECT f.subject AS finding, r.record FROM other f
+         JOIN other t ON t.subject = f.subject AND t.predicate = 'oa:hasTarget'
+         JOIN revision r ON r.iri = t.object
+         WHERE f.predicate = 'oa:hasBody' AND f.object = 'cascade:SourceReportedOlderStates' AND r.record IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM other c
+             JOIN persons_judgment b ON b.verdict = 'cascade:Before' AND b.earlier_member IN (t.object, c.object)
+             JOIN judgment_member bt ON bt.judgment = b.iri AND bt.member = t.object
+             JOIN judgment_member bc ON bc.judgment = b.iri AND bc.member = c.object
+             WHERE c.subject = f.subject AND c.predicate = 'cascade:contradictedEarlierRevision'
+               AND c.object <> t.object)
+           AND NOT EXISTS (
+             SELECT 1 FROM counting_judgment a
+             JOIN judgment_member ar ON ar.judgment = a.iri AND ar.member = r.record
+             JOIN revision_document od ON od.revision = t.object
+             JOIN judgment_member ad ON ad.judgment = a.iri AND ad.member = od.document
+             WHERE a.verdict = 'cascade:Acknowledged' AND a.answers_warning_of_kind = 'cascade:SourceReportedOlderStates'
+               AND ${IS_PERSON("a.attributed_to")}
+               AND NOT EXISTS (
+                 SELECT 1 FROM other c
+                 JOIN revision cr ON cr.iri = c.object AND cr.record = r.record
+                 JOIN revision_document cd ON cd.revision = c.object
+                 WHERE c.subject = f.subject AND c.predicate = 'cascade:contradictedEarlierRevision'
+                   AND NOT EXISTS (SELECT 1 FROM judgment_member x WHERE x.judgment = a.iri AND x.member = cd.document)))
+         ORDER BY f.subject, t.object`,
+      )
+      .all()) {
+      const finding = String(row["finding"]);
+      wentBack.set(finding, [
+        ...(wentBack.get(finding) ?? []),
+        long(String(row["record"])),
+      ]);
+    }
+    for (const [finding, records] of wentBack)
+      items.push({
+        kind: "source-went-back",
+        about: long(finding),
+        names: records,
+      });
+    // A person's judgment withdrawn by an act someone else is associated with (prov:wasAssociatedWith), or replaced with
+    // a judgment no act retracted (N10). A recorder or a proposing model, named on a qualified association alone, is not.
+    for (const row of this.db
+      .prepare(
+        `SELECT j.iri, 'withdrawn-by-another' AS kind FROM judgment j
+         JOIN activity_invalidated i ON i.thing = j.iri
+         JOIN activity_agent g ON g.activity = i.activity
+         WHERE ${IS_PERSON("j.attributed_to")} AND g.agent != j.attributed_to
+         UNION
+         SELECT j.iri, 'replaced-by-another' FROM judgment j
+         JOIN judgment_replaces r ON r.replaced = j.iri JOIN judgment later ON later.iri = r.judgment
+         WHERE ${IS_PERSON("j.attributed_to")} AND later.attributed_to != j.attributed_to
+           AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = later.iri)
+         ORDER BY 1, 2`,
+      )
+      .all()) {
+      const judgment = String(row["iri"]);
+      items.push({
+        kind: String(row["kind"]) as ReviewItem["kind"],
+        about: long(judgment),
+        names: list(
+          this.db
+            .prepare(
+              "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
+            )
+            .all(judgment),
+          "member",
+        ),
+      });
+    }
+    // Joined, not spread into push: a lifetime record has more picks than a call takes arguments.
+    return this.#named(items.concat(this.#reviewedLater(), this.#picks()));
+  }
+
+  /** C4, C5, C7: what the ladder could not settle by the Befores, the change time or ancestry. */
+  #picks(): Listed[] {
+    const records = this.db
+      .prepare(
+        "SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1 ORDER BY record",
+      )
+      .all()
+      .map((row) => String(row["record"]));
+    const items: Listed[] = [];
+    for (const { record, cycles, how, revisions } of new CurrentRevisions(
+      this.db,
+    ).reviewed(records)) {
+      for (const before of cycles)
+        items.push({
+          kind: "befores-form-a-cycle",
+          about: long(before),
+          names: [long(record)],
+        });
+      if (how !== undefined)
+        items.push({
+          kind: how,
+          about: long(record),
+          names: revisions.map(long),
+        });
+    }
+    return items;
+  }
+
+  /** What `review` lists after A18, A19 and the judgments someone else took back. */
+  #reviewedLater(): Listed[] {
+    const items: Listed[] = [];
+    const membersOf = (judgment: string): string[] =>
+      list(
+        this.db
+          .prepare(
+            "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
+          )
+          .all(judgment),
+        "member",
+      );
+    // A counting judgment of a verdict over both records, and over no other when `exactly`.
+    const over = (verdict: string, exactly: boolean, also = ""): string =>
+      `EXISTS (SELECT 1 FROM counting_judgment v
+               JOIN judgment_member va ON va.judgment = v.iri AND va.member = pair.a
+               JOIN judgment_member vb ON vb.judgment = v.iri AND vb.member = pair.b
+               WHERE v.verdict = '${verdict}' ${also}
+               ${exactly ? "AND NOT EXISTS (SELECT 1 FROM judgment_member vo WHERE vo.judgment = v.iri AND vo.member NOT IN (pair.a, pair.b))" : ""})`;
+    // A Same that counts, a member of which has changed since it was judged: a person's, once a member's current
+    // revision came from a document it does not name; a machine's, once a member has a version it was not made from,
+    // unless a person's counting Same holding all its members names the document that member's current revision came from.
+    for (const row of this.db
+      .prepare(
+        `SELECT DISTINCT j.iri FROM counting_judgment j
+         JOIN judgment_member m ON m.judgment = j.iri
+         JOIN current c ON c.record = m.member
+         WHERE j.verdict = 'cascade:Same' AND (
+           (${IS_PERSON("j.attributed_to")}
+            AND EXISTS (SELECT 1 FROM revision_document d WHERE d.revision = c.revision
+                        AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f
+                                        WHERE f.judgment = j.iri AND f.source = d.document)))
+           OR (NOT ${IS_PERSON("j.attributed_to")}
+            AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f WHERE f.judgment = j.iri AND f.source = c.version)
+            AND NOT EXISTS (
+              SELECT 1 FROM counting_judgment a
+              JOIN judgment_member am ON am.judgment = a.iri AND am.member = m.member
+              JOIN revision_document d ON d.revision = c.revision
+              JOIN judgment_derived_from af ON af.judgment = a.iri AND af.source = d.document
+              WHERE a.verdict = 'cascade:Same' AND ${IS_PERSON("a.attributed_to")}
+                AND NOT EXISTS (SELECT 1 FROM judgment_member jm WHERE jm.judgment = j.iri
+                                AND NOT EXISTS (SELECT 1 FROM judgment_member x
+                                                WHERE x.judgment = a.iri AND x.member = jm.member)))))
+         ORDER BY j.iri`,
+      )
+      .all()) {
+      const judgment = String(row["iri"]);
+      items.push({
+        kind: "changed-since-judged",
+        about: long(judgment),
+        names: membersOf(judgment),
+      });
+    }
+    const naming = this.db.prepare(
+      `SELECT count(*) AS records FROM current JOIN version ON version.iri = current.version
+       WHERE version.patient = ?`,
+    );
+    // M2a: each profile unanswered or held back, by profile, then kind.
+    const profiles = [
+      ...unansweredProfiles(this.db).map(
+        (profile) => [profile, "profile-unanswered"] as const,
+      ),
+      ...heldBackProfiles(this.db).map(
+        (profile) => [profile, "profile-held-back"] as const,
+      ),
+    ].sort(([a, kindA], [b, kindB]) =>
+      a < b ? -1 : a > b ? 1 : kindA < kindB ? -1 : kindA > kindB ? 1 : 0,
+    );
+    for (const [profile, kind] of profiles)
+      items.push({
+        kind,
+        about: long(profile),
+        names: [long(profile)],
+        records: Number(naming.get(profile)?.["records"] ?? 0),
+      });
+    // M19, O1, N15: each pair of records of a matcher Same that lapsed, one the M7 check found stale that nothing took
+    // back, or that a release withdrew, now in two entries, not judged different and not acknowledged as no longer
+    // reached, with the Same of least IRI that names it, and the release, the least, when a release withdrew that one.
+    const releaseOf = this.db.prepare(
+      `SELECT MIN(u.used) AS release FROM matcher_assertion a
+       JOIN activity_invalidated i ON i.thing = a.iri JOIN activity_used u ON u.activity = i.activity
+       WHERE a.judgment = ? AND ${WITHDRAWN("a.judgment")}`,
+    );
+    for (const row of this.db
+      .prepare(
+        `SELECT pair.a, pair.b, MIN(pair.judgment) AS judgment FROM (
+           SELECT j.iri AS judgment, ma.member AS a, mb.member AS b FROM judgment j
+           JOIN judgment_member ma ON ma.judgment = j.iri
+           JOIN judgment_member mb ON mb.judgment = j.iri AND mb.member > ma.member
+           WHERE j.verdict = 'cascade:Same'
+             AND ((EXISTS (SELECT 1 FROM matcher_stale stale WHERE stale.judgment = j.iri) AND ${STANDS("j.iri")})
+                  OR (j.attributed_to = 'cascade:CascadeMatcher' AND ${WITHDRAWN("j.iri")}))) pair
+         JOIN entry_member ea ON ea.record = pair.a
+         JOIN entry_member eb ON eb.record = pair.b
+         WHERE ea.entry <> eb.entry
+           AND NOT ${over("cascade:Different", false)}
+           AND NOT ${over("cascade:Acknowledged", true, "AND v.answers_warning_of_kind = 'cascade:MatcherJudgmentsNoLongerReached'")}
+         GROUP BY pair.a, pair.b ORDER BY pair.a, pair.b`,
+      )
+      .all()) {
+      const judgment = String(row["judgment"]);
+      const release = text(releaseOf.get(judgment) ?? {}, "release");
+      items.push({
+        kind: "no-longer-joined",
+        about: long(judgment),
+        names: [long(String(row["a"])), long(String(row["b"]))],
+        ...(release === null ? {} : { release: long(release) }),
+      });
+    }
+    // M16: two medications in two entries whose current versions share an RxNorm code or an NDC, once, unless judged
+    // different or joined by a lapsed or withdrawn Same: that pair is listed above until answered, and an acknowledgement
+    // leaves it apart (M19).
+    for (const row of this.db
+      .prepare(
+        `SELECT DISTINCT pair.a, pair.b FROM (
+           SELECT ca.record AS a, cb.record AS b FROM current ca
+           JOIN record ra ON ra.iri = ca.record AND ra.kind = 'cascade:PrescribedOrReportedMedication'
+           JOIN other oa ON oa.subject = ca.version AND oa.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
+           JOIN other ob ON ob.predicate = oa.predicate AND ob.object = oa.object
+           JOIN current cb ON cb.version = ob.subject AND cb.record > ca.record
+           JOIN record rb ON rb.iri = cb.record AND rb.kind = ra.kind) pair
+         JOIN entry_member ea ON ea.record = pair.a
+         JOIN entry_member eb ON eb.record = pair.b
+         WHERE ea.entry <> eb.entry AND NOT ${over("cascade:Different", false)}
+           AND NOT EXISTS (SELECT 1 FROM judgment j
+                           JOIN judgment_member ja ON ja.judgment = j.iri AND ja.member = pair.a
+                           JOIN judgment_member jb ON jb.judgment = j.iri AND jb.member = pair.b
+                           WHERE j.verdict = 'cascade:Same'
+                             AND ((EXISTS (SELECT 1 FROM matcher_stale stale WHERE stale.judgment = j.iri)
+                                   AND ${STANDS("j.iri")})
+                                  OR (j.attributed_to = 'cascade:CascadeMatcher' AND ${WITHDRAWN("j.iri")})))
+         ORDER BY pair.a, pair.b`,
+      )
+      .all()) {
+      items.push({
+        kind: "possibly-same-medication",
+        about: long(String(row["a"])),
+        names: [long(String(row["a"])), long(String(row["b"]))],
+      });
+    }
+    // R16, R17: a finding of two results at one instant, while both are at the versions it compared (a record with no
+    // current version is at none), until a person acknowledges it naming the two and no other, or judges them the same
+    // or different; and not while a counting Same of R18 joins them and the current version of one says it was
+    // corrected or amended.
+    for (const row of this.db
+      .prepare(
+        `SELECT f.subject AS finding, body.object AS body, pair.a, pair.b FROM is_a f
+         JOIN other body ON body.subject = f.subject AND body.predicate = 'oa:hasBody'
+           AND body.object IN ('cascade:DifferentResultValuesAtOneInstant', 'cascade:DifferentResultUnitsAtOneInstant')
+         JOIN (SELECT ta.subject AS finding, ta.object AS a, tb.object AS b FROM other ta
+               JOIN other tb ON tb.subject = ta.subject AND tb.predicate = 'oa:hasTarget' AND tb.object > ta.object
+               WHERE ta.predicate = 'oa:hasTarget') pair ON pair.finding = f.subject
+         WHERE f.class = 'cascade:FindingForReview'
+           AND (SELECT COUNT(*) FROM current c WHERE c.record IN (pair.a, pair.b)
+                AND EXISTS (SELECT 1 FROM other d WHERE d.subject = f.subject
+                            AND d.predicate = 'prov:wasDerivedFrom' AND d.object = c.version)) = 2
+           AND NOT ${over("cascade:Acknowledged", true, "AND v.answers_warning_of_kind = body.object")}
+           AND NOT ${over("cascade:Same", false, `AND ${IS_PERSON("v.attributed_to")}`)}
+           AND NOT ${over("cascade:Different", false)}
+           AND NOT ${over(
+             "cascade:Same",
+             false,
+             `AND v.justification = 'cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganization'
+              AND EXISTS (SELECT 1 FROM current c JOIN other w ON w.subject = c.version
+                          AND w.predicate = 'cascade:workflowStatus' AND w.object IN ('corrected', 'amended')
+                          WHERE c.record IN (pair.a, pair.b))`,
+           )}
+         ORDER BY f.subject`,
+      )
+      .all()) {
+      items.push({
+        kind:
+          String(row["body"]) === "cascade:DifferentResultUnitsAtOneInstant"
+            ? "different-result-units"
+            : "different-result-values",
+        about: long(String(row["finding"])),
+        names: [long(String(row["a"])), long(String(row["b"]))],
+      });
+    }
+    return items.concat(this.#entriesToReview());
+  }
+
+  /**
+   * What `review` lists of the entries themselves, from the rules the vocabulary's queries/reads/review.rq follows: an
+   * entry whose members disagree on an allergy's criticality; one the matcher joined through two kinds of sameness; two
+   * records judged different and still joined; two conditions in two entries of one code whose dates cannot tell
+   * whether they are one; and a Same of two results on one day (R15).
+   */
+  #entriesToReview(): Listed[] {
+    const { db } = this;
+    const items: Listed[] = [];
+    const membersOfEntry = db.prepare(
+      "SELECT record FROM entry_member WHERE entry = ? ORDER BY record",
+    );
+    const members = (entry: string): string[] =>
+      list(membersOfEntry.all(entry), "record").map(long);
+    for (const row of db
+      .prepare(
+        `SELECT em.entry FROM entry_member em
+         JOIN current c ON c.record = em.record
+         JOIN other o ON o.subject = c.version AND o.predicate = 'cascade:allergyCriticality'
+         GROUP BY em.entry HAVING COUNT(DISTINCT o.object) > 1 ORDER BY em.entry`,
+      )
+      .all()) {
+      const entry = String(row["entry"]);
+      items.push({
+        kind: "criticality-disagrees",
+        about: long(entry),
+        names: members(entry),
+      });
+    }
+    // Two records currently different (a counting Different names both, unless no person made it and a person's
+    // counting Same names both), each pair once, with the Different of least IRI.
+    const different = new Map<string, string>();
+    for (const row of db
+      .prepare(
+        `SELECT ma.member AS a, mb.member AS b, MIN(j.iri) AS judgment FROM counting_judgment j
+         JOIN judgment_member ma ON ma.judgment = j.iri
+         JOIN judgment_member mb ON mb.judgment = j.iri AND mb.member > ma.member
+         WHERE j.verdict = 'cascade:Different'
+           AND (${IS_PERSON("j.attributed_to")} OR NOT EXISTS (
+             SELECT 1 FROM counting_judgment s
+             JOIN judgment_member sa ON sa.judgment = s.iri AND sa.member = ma.member
+             JOIN judgment_member sb ON sb.judgment = s.iri AND sb.member = mb.member
+             WHERE s.verdict = 'cascade:Same' AND ${IS_PERSON("s.attributed_to")}))
+         GROUP BY ma.member, mb.member`,
+      )
+      .all())
+      different.set(
+        `${String(row["a"])} ${String(row["b"])}`,
+        String(row["judgment"]),
+      );
+    const entryOf = db.prepare(
+      "SELECT entry FROM entry_member WHERE record = ?",
+    );
+    const inEntry = (record: string): string | undefined => {
+      const entry = entryOf.get(record)?.["entry"];
+      return entry === undefined ? undefined : String(entry);
+    };
+    for (const [pair, judgment] of [...different].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
+      const [a = "", b = ""] = pair.split(" ");
+      const entry = inEntry(a);
+      if (entry === undefined || entry !== inEntry(b)) continue;
+      items.push({
+        kind: "judged-different-still-joined",
+        about: long(judgment),
+        names: [long(a), long(b)],
+      });
+    }
+    // Two conditions in two entries of one code whose dates cannot tell whether they are one: either has no onset, or
+    // one has an unknown end and began on or before the other's end, the dates read as the days they cover.
+    const conditions = new Map<
+      string,
+      { codes: Set<string>; said: Record<string, Said> }
+    >();
+    for (const row of db
+      .prepare(
+        `SELECT c.record, o.predicate, o.object, o.datatype FROM current c
+         JOIN record r ON r.iri = c.record AND r.kind = 'cascade:ProblemOrDiagnosis'
+         JOIN entry_member em ON em.record = c.record
+         JOIN other o ON o.subject = c.version AND o.predicate IN
+           ('cascade:conditionCode', 'cascade:onsetDate', 'cascade:abatementDate', 'cascade:clinicalStatus')`,
+      )
+      .all()) {
+      const record = String(row["record"]);
+      const held = conditions.get(record) ?? { codes: new Set(), said: {} };
+      const object = String(row["object"]);
+      const predicate = String(row["predicate"]);
+      if (predicate === "cascade:conditionCode") held.codes.add(object);
+      else held.said[predicate] = { object, datatype: String(row["datatype"]) };
+      conditions.set(record, held);
+    }
+    const periods = new Map(
+      [...conditions].map(([record, { said }]) => [
+        record,
+        conditionPeriod(said),
+      ]),
+    );
+    const byCode = new Map<string, string[]>();
+    for (const [record, { codes }] of conditions)
+      for (const code of codes)
+        byCode.set(code, [...(byCode.get(code) ?? []), record]);
+    const pairs = new Set<string>();
+    for (const records of byCode.values())
+      for (const a of records)
+        for (const b of records) {
+          if (
+            !(a < b) ||
+            inEntry(a) === inEntry(b) ||
+            different.has(`${a} ${b}`)
+          )
+            continue;
+          const [one, other] = [periods.get(a), periods.get(b)];
+          if (
+            one === undefined ||
+            other === undefined ||
+            (one.open && one.from <= other.to) ||
+            (other.open && other.from <= one.to)
+          )
+            pairs.add(`${a} ${b}`);
+        }
+    for (const pair of [...pairs].sort()) {
+      const [a = "", b = ""] = pair.split(" ");
+      items.push({
+        kind: "dates-cannot-tell",
+        about: long(a),
+        names: [long(a), long(b)],
+      });
+    }
+    // R15: a Same of one result on one day, listed with each entry it joins.
+    for (const row of db
+      .prepare(
+        `SELECT DISTINCT j.iri FROM counting_judgment j
+         WHERE j.verdict = 'cascade:Same' AND j.justification = 'cascade:SameResultOnOneDay'
+         ORDER BY j.iri`,
+      )
+      .all()) {
+      const judgment = String(row["iri"]);
+      items.push({
+        kind: "joined-on-one-day",
+        about: long(judgment),
+        names: list(
+          db
+            .prepare(
+              "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
+            )
+            .all(judgment),
+          "member",
+        ).map(long),
+      });
+    }
+    return items;
+  }
+
+  /** Each item's names, each said to be a profile (of a profile's item), a revision, or else a record. */
+  #named(items: readonly Listed[]): ReviewItem[] {
+    const asked = [...new Set(items.flatMap(({ names }) => names))];
+    const revisions = new Set(
+      list(
+        this.db
+          .prepare(
+            "SELECT iri FROM revision WHERE iri IN (SELECT value FROM json_each(?))",
+          )
+          .all(JSON.stringify(asked.map(short))),
+        "iri",
+      ),
+    );
+    return items.map((item) => ({
+      ...item,
+      names: item.names.map((iri) => ({
+        iri,
+        is: item.kind.startsWith("profile-")
+          ? "profile"
+          : revisions.has(iri)
+            ? "revision"
+            : "record",
+      })),
+    }));
+  }
+
+  /** Each revision of a record, the current one marked, as the vocabulary's `queries/reads/record.rq` gives them. */
+  revisionsOf(record: string): RevisionRead[] {
+    return this.#revisionRows.all(record).map((row) => ({
+      revision: String(row["revision"]),
+      version: row["version"] === null ? null : String(row["version"]),
+      documents: JSON.parse(String(row["documents"] ?? "[]")) as string[],
+      current: Boolean(row["current"]),
+    }));
+  }
+
+  /** Each member of an entry as it stands now, as the vocabulary's `queries/reads/entry.rq` gives them. */
+  membersOf(entry: string): MemberRead[] {
+    return this.#members.all(entry).map((row) => ({
+      record: String(row["record"]),
+      revision: row["revision"] === null ? null : String(row["revision"]),
+      version: row["version"] === null ? null : String(row["version"]),
+      documents: JSON.parse(String(row["documents"] ?? "[]")) as string[],
+    }));
+  }
+}

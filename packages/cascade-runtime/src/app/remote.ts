@@ -5,7 +5,7 @@ import type { Input as In, Operation } from "./inputs.js";
 import type { Output } from "./pod-api.js";
 
 /** What a client sends each request with: `fetch` in place of the global one, and headers beside its own. */
-export interface RemoteOptions {
+interface RemoteOptions {
   readonly fetch?: (
     input: RequestInfo | URL,
     init?: RequestInit,
@@ -65,13 +65,10 @@ export function remoteApi(base: string, options: RemoteOptions = {}) {
     pods: (json: In<"pods"> = {}) => send("pods", json),
     held: (json: In<"held"> = {}) => send("held", json),
     pod: (json: In<"pod">) => send("pod", json),
-    answers: (json: In<"answers">) => send("answers", json),
-    said: (json: In<"said">) => send("said", json),
     trend: (json: In<"trend">) => send("trend", json),
     classes: (json: In<"classes">) => send("classes", json),
     panel: (json: In<"panel">) => send("panel", json),
     table: (json: In<"table"> = {}) => send("table", json),
-    ask: (json: In<"ask">) => send("ask", json),
     tool: (json: In<"tool">) => send("tool", json),
     makePod: (json: In<"makePod">) => send("makePod", json),
     waiting: (json: In<"waiting">) => send("waiting", json),
@@ -87,6 +84,19 @@ export function remoteApi(base: string, options: RemoteOptions = {}) {
     connect: (json: In<"connect">) => send("connect", json),
     connection: (json: In<"connection">) => send("connection", json),
     bring: (json: In<"bring">) => send("bring", json),
+    entries: (json: In<"entries">) => send("entries", json),
+    entry: (json: In<"entry">) => send("entry", json),
+    record: (json: In<"record">) => send("record", json),
+    counts: (json: In<"counts">) => send("counts", json),
+    review: (json: In<"review">) => send("review", json),
+    leftOut: (json: In<"leftOut">) => send("leftOut", json),
+    imports: (json: In<"imports">) => send("imports", json),
+    activity: (json: In<"activity">) => send("activity", json),
+    import: (json: In<"import">) => send("import", json),
+    subjects: (json: In<"subjects">) => send("subjects", json),
+    codes: (json: In<"codes">) => send("codes", json),
+    agreement: (json: In<"agreement">) => send("agreement", json),
+    unheldTables: (json: In<"unheldTables">) => send("unheldTables", json),
     close: async () => undefined,
   };
 }

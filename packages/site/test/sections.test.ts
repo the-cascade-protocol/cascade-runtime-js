@@ -13,7 +13,7 @@ import {
   type Walk,
   type Want,
 } from "../src/sections.js";
-import { STYLESHEET_FILE } from "../src/site.js";
+import { STYLESHEET_FILE } from "../src/stylesheet.js";
 import { readPage } from "./page.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));

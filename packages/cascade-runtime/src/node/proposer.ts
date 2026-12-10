@@ -65,7 +65,6 @@ export const proposer: Proposer = async ({
   person,
   subject,
   address,
-  layout,
   time,
   newStore,
 }) => {
@@ -106,7 +105,6 @@ export const proposer: Proposer = async ({
                 core: pod,
                 newStore,
                 address,
-                views: `${address}${layout.viewsFolder}`,
                 time,
               },
               turtle,

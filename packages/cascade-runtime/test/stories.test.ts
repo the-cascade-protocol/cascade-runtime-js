@@ -19,265 +19,194 @@ import { importClaimingEveryProfile } from "./claiming.js";
 import { pulled } from "./hospitals.js";
 import { settled } from "./settled.js";
 
+// The sandbox's stories, each written to show the lab changes in its `findings`, pulled from the demo hospital and
+// imported end to end: what `findChanges` gives of the pod is what the story says. The rules each change follows are
+// tested one by one in `changes.test.ts`.
+
 const day = (time: string | undefined) => (time ?? "").slice(0, 10);
 
 const keyOf = ({ kind, medication, test }: StoryFinding) =>
   `${kind === "after start" ? "start" : "stop"}:${medication}:${test}`;
 
-describe("Finding lab changes after a medication starts or stops · findChanges(), changesIn(), compact(), timelineIn()", () => {
-  let stories: Story[];
-  let north: Awaited<ReturnType<typeof loadHospital>>;
-  const pulls = new Map<string, Promise<Pull>>();
+let stories: Story[];
+let north: Awaited<ReturnType<typeof loadHospital>>;
+const pulls = new Map<string, Promise<Pull>>();
 
-  /** A story patient's pull from the demo hospital, made once, whichever group asks first. */
-  function pullOf(patient: string): Promise<Pull> {
-    let pull = pulls.get(patient);
-    if (pull === undefined) {
-      pull = pulled(north, patient).then((made) => made.pull);
-      pulls.set(patient, pull);
-    }
-    return pull;
+/** A story patient's pull from the demo hospital, made once. */
+function pullOf(patient: string): Promise<Pull> {
+  let pull = pulls.get(patient);
+  if (pull === undefined) {
+    pull = pulled(north, patient).then((made) => made.pull);
+    pulls.set(patient, pull);
   }
+  return pull;
+}
+
+before(async () => {
+  stories = await loadStories();
+  north = await loadHospital("cascade-north");
+});
+
+describe("Finding each story's lab changes in its pull, imported · findChanges()", () => {
+  const pods: Pod[] = [];
+  const found = new Map<string, LabChange[]>();
+
+  /** The lab change a story was written to show, as `findChanges` returns it. */
+  const returned = (story: Story, gold: StoryFinding): LabChange => {
+    const change = found
+      .get(story.patient)!
+      .find((each) => each.key === keyOf(gold));
+    assert.ok(change, `${story.patient}: ${keyOf(gold)}`);
+    return change;
+  };
 
   before(async () => {
-    stories = await loadStories();
-    north = await loadHospital("cascade-north");
+    for (const { patient } of stories) {
+      const pod = await openPod();
+      pods.push(pod);
+      const imported = await importClaimingEveryProfile(
+        pod,
+        pullFiles(await pullOf(patient), "north"),
+      );
+      assert.equal(imported.refused, undefined, patient);
+      found.set(patient, await findChanges(pod, { limit: 20 }));
+    }
   });
 
-  describe("given the pod of each sandbox story, pulled from its demo hospital and imported", () => {
-    const pods = new Map<string, Pod>();
-    const found = new Map<string, LabChange[]>();
+  after(() => Promise.all(pods.map((pod) => pod.close())));
 
-    /** The lab change a story was written to show, as `findChanges` returns it. */
-    const returned = (story: Story, gold: StoryFinding): LabChange => {
-      const change = found
-        .get(story.patient)!
-        .find((each) => each.key === keyOf(gold));
-      assert.ok(change, `${story.patient}: ${keyOf(gold)}`);
-      return change;
-    };
+  it("returns exactly the lab changes each story was written to show, and none for a story written to show none", () => {
+    assert.deepEqual(
+      stories.map(({ patient }) => [
+        patient,
+        found
+          .get(patient)!
+          .map(({ key }) => key)
+          .sort(),
+      ]),
+      stories.map(({ patient, findings }) => [
+        patient,
+        findings.map(keyOf).sort(),
+      ]),
+    );
+  });
 
-    before(async () => {
-      for (const { patient } of stories) {
-        const pull = await pullOf(patient);
-        const pod = await openPod();
-        pods.set(patient, pod);
-        const imported = await importClaimingEveryProfile(
-          pod,
-          pullFiles(pull, "north"),
+  it("gives each change the kind, medication, day, test, direction and unit the story states", () => {
+    for (const story of stories)
+      for (const gold of story.findings) {
+        const change = returned(story, gold);
+        assert.deepEqual(
+          {
+            kind: change.kind,
+            medication: change.medication.notation,
+            date: change.medication.date,
+            test: change.test.notation,
+            direction: change.direction,
+            unit: change.unit,
+          },
+          {
+            kind: gold.kind,
+            medication: gold.medication,
+            date: gold.date,
+            test: gold.test,
+            direction: gold.direction,
+            unit: gold.unit,
+          },
+          keyOf(gold),
         );
-        assert.equal(imported.refused, undefined, patient);
-        found.set(patient, await findChanges(pod, { limit: 20 }));
       }
-    });
+  });
 
-    after(async () => {
-      await Promise.all([...pods.values()].map((pod) => pod.close()));
-    });
-
-    it("returns exactly the lab changes the story was written to show, and none for the story written to show none", () => {
-      assert.deepEqual(
-        stories.map(({ patient }) => [
-          patient,
-          found
-            .get(patient)!
-            .map(({ key }) => key)
-            .sort(),
-        ]),
-        stories.map(({ patient, findings }) => [
-          patient,
-          findings.map(keyOf).sort(),
-        ]),
-      );
-    });
-
-    it("returns each lab change's `kind`, medication, day, test, `direction` and `unit` as the story states them", () => {
-      for (const story of stories)
-        for (const gold of story.findings) {
-          const change = returned(story, gold);
+  it("gives each change, before and after, the results the story lists, by day and value", () => {
+    for (const story of stories)
+      for (const gold of story.findings)
+        for (const side of ["before", "after"] as const)
           assert.deepEqual(
-            [
-              change.kind,
-              change.medication.notation,
-              change.medication.date,
-              change.test.notation,
-              change.direction,
-              change.unit,
-            ],
-            [
-              gold.kind,
-              gold.medication,
-              gold.date,
-              gold.test,
-              gold.direction,
-              gold.unit,
-            ],
-            keyOf(gold),
-          );
-        }
-    });
-
-    it("returns in `rows` the results the story lists before and after, by day and value, with their count, least and greatest", () => {
-      for (const story of stories)
-        for (const gold of story.findings) {
-          const change = returned(story, gold);
-          for (const side of ["before", "after"] as const) {
-            const values = gold[side].map(({ value }) => value);
-            assert.deepEqual(
-              change.rows[side].map(textRow).map((row) => ({
+            returned(story, gold)
+              .rows[side].map(textRow)
+              .map((row) => ({
                 date: day(row.performed),
                 value: Number(row.value),
               })),
-              gold[side],
-              `${story.patient} ${side}`,
-            );
-            assert.deepEqual(
-              [change[side].count, change[side].min, change[side].max],
-              [values.length, Math.min(...values), Math.max(...values)],
-              `${story.patient} ${side}`,
-            );
-          }
-        }
-    });
-
-    it("leaves no result out, so `left` counts nothing", () => {
-      for (const story of stories)
-        for (const gold of story.findings)
-          assert.deepEqual(
-            returned(story, gold).left,
-            { unparsed: 0, otherUnit: 0, undated: 0 },
-            keyOf(gold),
+            gold[side],
+            `${story.patient} ${side}`,
           );
-    });
+  });
+});
 
-    it("scores 0 only the lab change of the story written to show too few results", () => {
-      for (const story of stories)
-        for (const gold of story.findings)
-          assert.equal(
-            returned(story, gold).score === 0,
-            gold.direction === "not enough results",
-            `${story.patient}: ${keyOf(gold)}`,
-          );
-    });
+describe("Finding a story's lab change in its pull and its C-CDA document, imported into one pod · findChanges()", () => {
+  let story: Story;
+  let pod: Pod;
 
-    it("places a medication the hospital holds only a prescription of on the day it was written", async () => {
-      const placed: unknown[][] = [];
-      const expected: unknown[][] = [];
-      for (const story of stories)
-        for (const gold of story.findings) {
-          if (gold.kind !== "after start") continue;
-          const written = (await pullOf(story.patient)).bundle.entry
-            .map(({ resource }) => resource as Record<string, unknown>)
-            .filter(
-              (resource) =>
-                resource.resourceType === "MedicationRequest" &&
-                (
-                  resource.medicationCodeableConcept as {
-                    coding: { code: string }[];
-                  }
-                ).coding.some(({ code }) => code === gold.medication),
-            )
-            .map((resource) => day(resource.authoredOn as string));
-          assert.deepEqual(written, [gold.date], story.patient);
-          const { medication } = returned(story, gold);
-          placed.push([story.patient, medication.dateIs, medication.date]);
-          expected.push([story.patient, "prescription written", gold.date]);
-        }
-      assert.equal(placed.length, 3);
-      assert.deepEqual(placed, expected);
-    });
+  before(async () => {
+    story = stories.find(({ ccdaFile }) => ccdaFile !== undefined)!;
+    pod = await openPod();
+    for (const files of [
+      pullFiles(await pullOf(story.patient), "n"),
+      story.ccdaFile!,
+    ]) {
+      const imported = await importClaimingEveryProfile(pod, files);
+      assert.equal(imported.refused, undefined);
+    }
   });
 
-  describe("given one sandbox story imported twice, as a pull and as the C-CDA document of the same records", () => {
-    let story: Story;
-    let pod: Pod;
+  after(() => pod.close());
 
-    before(async () => {
-      story = stories.find(({ ccdaFile }) => ccdaFile !== undefined)!;
-      pod = await openPod();
-      const first = await importClaimingEveryProfile(
-        pod,
-        pullFiles(await pullOf(story.patient), "n"),
-      );
-      assert.equal(first.refused, undefined);
-      const second = await importClaimingEveryProfile(pod, story.ccdaFile!);
-      assert.equal(second.refused, undefined);
-    });
-
-    after(async () => {
-      await pod.close();
-    });
-
-    it("returns the same one lab change as from the pull alone, with each result that both sources report counted once", async () => {
-      for (const question of [
-        "pod/My lab results",
-        "pod/My medication history",
-      ]) {
-        const rows = await pod.ask(question);
-        assert.ok(rows.length > 0, question);
-        assert.ok(
-          rows.every(({ records }) => records === "2"),
-          `${question} holds one entry for each record of the two sources`,
-        );
-      }
-      const changes = await findChanges(pod);
+  it("joins each lab result and medication of the two sources into one entry of two records", () => {
+    for (const kind of ["lab-result", "medication"]) {
+      const { items } = pod.store.entries({ kind, limit: 500 });
+      assert.ok(items.length > 0, kind);
       assert.deepEqual(
-        changes.map((change) => [
-          change.key,
-          change.kind,
-          change.medication.date,
-          change.direction,
-          change.before.count,
-          change.after.count,
-        ]),
-        story.findings.map((gold) => [
-          keyOf(gold),
-          gold.kind,
-          gold.date,
-          gold.direction,
-          gold.before.length,
-          gold.after.length,
-        ]),
+        items.filter(({ sources }) => sources !== 2).map(({ name }) => name),
+        [],
+        kind,
       );
-    });
+    }
   });
 
-  describe("given a kit's pod, `tamsin-vale`, replayed into a folder", () => {
-    let folder: string;
-    let pod: Pod;
+  it("gives the story's one lab change, each result counted once", async () => {
+    assert.deepEqual(
+      (await findChanges(pod)).map((change) => ({
+        key: change.key,
+        before: change.before.count,
+        after: change.after.count,
+      })),
+      story.findings.map((gold) => ({
+        key: keyOf(gold),
+        before: gold.before.length,
+        after: gold.after.length,
+      })),
+    );
+  });
+});
 
-    before(async () => {
-      folder = await mkdtemp(join(tmpdir(), "cascade-runtime-story-pulls-"));
-      await replayKit("tamsin-vale", join(folder, "tamsin-vale"));
-      pod = await openPod(join(folder, "tamsin-vale"));
-    });
+describe("Finding the lab change of a kit replayed from two saved pulls · replayKit(), findChanges()", () => {
+  let folder: string;
+  let pod: Pod;
 
-    after(async () => {
-      await pod.close();
-      await settled(folder);
-      await rm(folder, { recursive: true, force: true });
-    });
+  before(async () => {
+    folder = await mkdtemp(join(tmpdir(), "stories-"));
+    await replayKit("tamsin-vale", join(folder, "tamsin-vale"));
+    pod = await openPod(join(folder, "tamsin-vale"));
+  });
 
-    it("returns the lab change of the sandbox story the kit's two pulls were saved from", async () => {
-      const story = stories.find(({ pulls: saved }) => saved?.length)!;
-      assert.deepEqual(
-        (await findChanges(pod)).map(
-          ({ kind, medication, test, direction }) => ({
-            kind,
-            medication: medication.notation,
-            date: medication.date,
-            test: test.notation,
-            direction,
-          }),
-        ),
-        story.findings.map(({ kind, medication, date, test, direction }) => ({
-          kind,
-          medication,
-          date,
-          test,
-          direction,
-        })),
-      );
-    });
+  after(async () => {
+    await pod.close();
+    await settled(folder);
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  it("gives tamsin-vale's pod the lab change of the story its pulls were saved from", async () => {
+    const story = stories.find(({ pulls: saved }) => saved?.length)!;
+    assert.deepEqual(
+      (await findChanges(pod)).map(({ key, direction }) => ({
+        key,
+        direction,
+      })),
+      story.findings.map((gold) => ({
+        key: keyOf(gold),
+        direction: gold.direction,
+      })),
+    );
   });
 });

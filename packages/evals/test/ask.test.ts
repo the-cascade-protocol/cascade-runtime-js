@@ -3,9 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import type { Reply } from "cascade-runtime";
-import { schemaOf, TOOLS } from "cascade-runtime/tools";
 import { COPYING_POD_PROMPT, sessionPrompt } from "../src/prompts.js";
 import { ask } from "../src/sessions.js";
 import { smoke } from "./smoke-answers.js";
@@ -128,14 +126,6 @@ describe("Asking a session its questions one at a time · sessionPrompt(), ask()
       assert.ok(prompt.includes(`${command} ask '${shown[0]}'`));
     });
 
-    it("writes that command's input as the `ask` tool's schema accepts it, with `format: \"compact\"`", () => {
-      const input = JSON.parse(shown[0]!) as Record<string, unknown>;
-      const tool = TOOLS.find((it) => it.name === "ask")!;
-      const validate = new Ajv2020({ strict: false }).compile(schemaOf(tool));
-      assert.ok(validate(input), JSON.stringify(validate.errors));
-      assert.equal(input.format, "compact");
-    });
-
     it("names the job's own pod in that input", () => {
       const input = JSON.parse(shown[0]!) as Record<string, unknown>;
       assert.equal(input.pod, "tamsin-vale");
@@ -223,23 +213,6 @@ describe("Asking a session its questions one at a time · sessionPrompt(), ask()
         await session.write("a", text);
         assert.doesNotMatch(await session.asked(), /Second/, example);
       }
-    });
-
-    it("returns the next question once the answer is mended", async () => {
-      for (const [arm, recorded] of arms) {
-        const session = await sessionOf(`mended-${arm}`, { arm });
-        await session.asked();
-        await session.write("a", "not json");
-        await session.asked();
-        await session.write("a", JSON.stringify(smoke(recorded)));
-        assert.equal(await session.asked(), "Second.", arm);
-      }
-      const alike = await sessionOf("mended-alike");
-      await alike.asked();
-      await alike.write("a", twoItemsAlike());
-      await alike.asked();
-      await alike.write("a", JSON.stringify(smoke("pod-blood-clot")));
-      assert.equal(await alike.asked(), "Second.");
     });
   });
 

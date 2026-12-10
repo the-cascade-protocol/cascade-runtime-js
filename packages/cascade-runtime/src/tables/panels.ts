@@ -8,7 +8,7 @@ import type { Described, Fact, Placed, TablesContext } from "./types.js";
 const NOTATIONS = new Intl.Collator("en", { numeric: true });
 
 /** A panel row's other code, with its place, before `facts` names it. */
-export interface PlaceOf {
+interface PlaceOf {
   readonly code: string;
   readonly sequence?: number;
   readonly required?: string;

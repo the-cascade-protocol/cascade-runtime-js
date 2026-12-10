@@ -24,12 +24,18 @@ when the first pod opens, and turns on `reference_table_checks`. `--runner <iri>
 write a model proposes is theirs and they are the one asked to say yes; without it, the patient's.
 
 - `list_pods`: the pods' names.
-- `ask`: a pod's records by the name of a question (allergies, conditions, medications, medication history, lab results,
-  immunizations, procedures, genetic variants, the person, where an entry came from, what needs review, what each
-  document held that its adapter does not carry), a few rows of the many; never a query of your own. An empty answer to
-  the last means the pod keeps no such rows (a document imported before the count existed, an adapter with no list of
-  what it carries, or a kind of document its adapter does not count yet), not that everything came across; a field it
-  names is still in the kept document at the address it gives.
+- `list_entries`: a page of a pod's entries, filtered by kind, status and name, sorted by name or date. An entry is
+  one allergy, medication or result however many sources sent it.
+- `get_entry`: one entry, its records with the lead first, and each value it shows with the record and version it came
+  from.
+- `get_record`: one record, its current version and entry, and with `history` every revision.
+- `counts`: each kind's records and entries.
+- `review`: what waits on the person, one list with a kind on each item.
+- `left_out`: the records no entry holds, each with why.
+- `list_imports` and `get_import`: the imports, and one import with what it wrote and what its document held that its
+  adapter does not carry.
+- `list_activity`: every act that changed the pod, oldest first, with who said it and who wrote it down.
+- `list_subjects`: whom the pod is about.
 - `find_changes`: what changed in a pod's lab results after a medication started or stopped, strongest first, with the
   numbers; `finding_rows` gives the lab rows behind one, `lab_series` one test's results over time and `timeline` each
   medication's start and end. They state what changed, never why.
@@ -37,7 +43,7 @@ write a model proposes is theirs and they are the one asked to say yes; without 
   active medications whose codes share an ingredient, each row citing the table version it was read from, and each check
   saying whether its series is held (`held: false` is not checked, not nothing found); without it, that the tables are off.
 
-Every row names the entry it is about, so an answer can cite it.
+Everything they give names the entry or record it is about, so an answer can cite it.
 
 ## A hosted client sends what the tools return to its provider
 

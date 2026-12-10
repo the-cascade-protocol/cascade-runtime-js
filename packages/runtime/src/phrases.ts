@@ -1,6 +1,6 @@
 import type { CucumberExpression } from "@cucumber/cucumber-expressions";
 import { compared, differences } from "./compare.js";
-import { QUERIES } from "./derive.js";
+
 import type { StatedStep } from "./features.js";
 import type { Files } from "./files.js";
 import { Graph } from "./graph.js";
@@ -42,7 +42,6 @@ import {
 } from "./words.js";
 
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
-const ENTRY_MEMBER = `${CASCADE}entryMember`;
 const FINDING = `${CASCADE}FindingForReview`;
 const OA = "http://www.w3.org/ns/oa#";
 const NO_LONGER_REACHED_UNDER = `${CASCADE}noLongerReachedUnderRuleListVersion`;
@@ -85,6 +84,76 @@ export interface Reading {
   /** The feature file's folder. */
   readonly folder: string;
   readonly layout: Layout;
+  /** The pod's entries as its store answers them, when the run reads entries from the store (#1124); views otherwise. */
+  readonly entries?: EntriesRead;
+}
+
+/** The pod's store, which every reading of derived state reads (#1124). */
+function entriesOf(reading: Reading): EntriesRead {
+  if (reading.entries === undefined)
+    throw new Error("this run reads no store, so nothing derived can be read");
+  return reading.entries;
+}
+
+/** What a run reads of a replayed pod's entries from the pod's store (#1124), in place of the view files. */
+export interface EntriesRead {
+  /** Each entry of the kind, named as the API names kinds (`allergy`), as its members' IRIs. */
+  of(kind: string): Promise<readonly (readonly string[])[]>;
+  /** The entry holding the record, or undefined when none does. */
+  holding(record: string): Promise<string | undefined>;
+  /** What the entry holding the record shows, or undefined when none holds it. */
+  shows(record: string): Promise<EntryShows | undefined>;
+  /** The record's current version, the ladder's pick (C2), or undefined when it has none. */
+  current(record: string): Promise<string | undefined>;
+  /** Whether the judgment counts under the lens read. */
+  counts(judgment: string): Promise<boolean>;
+  /** Every judgment that counts under the lens read. */
+  counting(): Promise<readonly string[]>;
+  /** Each record an entry holds under the lens read, with that entry (cascade:inEntry). */
+  memberships(): Promise<readonly (readonly [string, string])[]>;
+  /** Whom the record is about, as its current version's patient makes it known (P8): none when no one is known. */
+  subjects(record: string): Promise<readonly string[]>;
+  /** Whether the matcher judgment has lapsed (M7). */
+  lapsed(judgment: string): Promise<boolean>;
+  /** What the store's `review` lists: each item's kind and the records or profiles it names. */
+  review(): Promise<readonly ReviewLine[]>;
+  /** Why the record is in no entry, each reason with what it is left out because of: none when it is in one. */
+  leftOut(record: string): Promise<readonly LeftOut[]>;
+}
+
+/** A reason a record is in no entry, in the vocabulary's terms, and what it is left out because of. */
+export interface LeftOut {
+  readonly reason: string;
+  readonly because: string | null;
+}
+
+/** What an entry shows, as the store's entry row holds it: IRIs in full, values as written. */
+export interface EntryShows {
+  readonly type: string;
+  readonly status: string | null;
+  readonly criticality: string | null;
+  readonly abatement: string | null;
+  readonly statusFrom: string | null;
+  readonly lead: string;
+}
+
+/** One line of the store's review. */
+interface ReviewLine {
+  readonly kind: string;
+  readonly names: readonly string[];
+}
+
+/** Each entry of the kind, named as the store's API names kinds, as its members. */
+async function entriesOfKind(
+  reading: Reading,
+  kind: unknown,
+): Promise<(readonly string[])[]> {
+  return [...(await entriesOf(reading).of(String(kind)))];
+}
+
+/** Whether an entry holds the record, as the store answers it. */
+async function inAnEntry(reading: Reading, record: string): Promise<boolean> {
+  return (await entriesOf(reading).holding(record)) !== undefined;
 }
 
 /** Why the pod does not read as the step says, or undefined when it does. */
@@ -175,8 +244,8 @@ parameter("count", /no file|1 file|\d+ files/, (text) =>
   text === "no file" ? 0 : Number.parseInt(text, 10),
 );
 parameter(
-  "view",
-  /allergies|conditions|immunizations|procedures|medications|lab-results|observations|patient-profile|variants|variant-interpretations/,
+  "kind",
+  /allergy|condition|immunization|procedure|medication|lab-result|observation|patient-profile|variant|variant-interpretation/,
 );
 parameter("lens", /[a-z]+/);
 parameter("writer", /the first writer|the second writer/, (text) =>
@@ -325,6 +394,9 @@ async function wroteGraph(
   );
 }
 
+/** The vocabulary folder a query step names its query under. */
+const QUERIES = "queries/";
+
 const valuesOf = (rows: readonly Row[], variable: string): string[] =>
   rows.map((row) => row.get(variable)?.value ?? "");
 
@@ -392,14 +464,17 @@ const FIELDS: Readonly<Record<string, Field>> = {
   },
   subject: { predicates: [`${CASCADE}subject`], of: "record", thing: true },
   patient: { predicates: [`${CASCADE}patient`], of: "version", thing: true },
+  "subject variant": {
+    predicates: [`${CASCADE}subjectVariant`],
+    of: "version",
+    thing: true,
+  },
   "influenced by": {
     predicates: [`${PROV}wasInfluencedBy`],
     of: "version",
     thing: true,
   },
 };
-
-const ENTRY_FIELDS = Object.entries(FIELDS).filter(([, { entry }]) => entry);
 
 const recordField = (words: string): Field | undefined =>
   FIELDS[words]?.of === undefined ? undefined : FIELDS[words];
@@ -886,40 +961,80 @@ const entryShows =
         throw new Error(`"${row.field ?? ""}" is no field of an entry`);
     return async (reading) => {
       const record = await reading.words.record(words as string);
-      const views = `${reading.replayed.story.address}${reading.layout.viewsFolder}`;
-      const entries = await selected(
-        reading.store,
-        `SELECT DISTINCT ?view ?entry WHERE { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${record}> } FILTER (STRSTARTS(STR(?view), "${views}")) }`,
+      return storeEntryShows(reading, entriesOf(reading), record, rows, only);
+    };
+  };
+
+/** An entry's fields, as the store's entry row holds them, compared with a table of fields and values. */
+async function storeEntryShows(
+  reading: Reading,
+  entries: EntriesRead,
+  record: string,
+  rows: readonly Readonly<Record<string, string | undefined>>[],
+  only: boolean,
+): Promise<string | undefined> {
+  const shows = await entries.shows(record);
+  if (shows === undefined) return `0 entries hold ${record}`;
+  const values: Readonly<Record<string, string | null>> = {
+    type: localName(shows.type),
+    status: shows.status,
+    criticality: shows.criticality,
+    "abatement date": shows.abatement,
+    "status from":
+      shows.statusFrom === null ? null : reading.words.shown(shows.statusFrom),
+    "lead member": reading.words.shown(shows.lead),
+  };
+  const named = new Set(rows.map((row) => row.field ?? ""));
+  const expected: string[] = [];
+  for (const row of rows)
+    if ((row.value ?? "") !== "")
+      expected.push(
+        `${row.field ?? ""} | ${await cellShown(reading, row.value ?? "", FIELDS[row.field ?? ""])}`,
       );
-      if (entries.length !== 1)
-        return `${entries.length} entries hold ${String(words)}`;
-      const [[view, entry]] = entries as [[string, string]];
-      const said = (
-        await reading.store.select(
-          `SELECT ?p ?o WHERE { GRAPH <${view}> { <${entry}> ?p ?o } }`,
-        )
-      ).rows.map(
-        (row) => [row.get("p")?.value ?? "", row.get("o") as Term] as const,
-      );
-      const fields = new Set(rows.map((row) => row.field ?? ""));
+  const found = Object.entries(values)
+    .filter(([, value]) => value !== null && value !== "")
+    .filter(([field]) =>
+      only ? field !== "type" || named.has(field) : named.has(field),
+    )
+    .map(([field, value]) => `${field} | ${String(value)}`);
+  return compared(expected, found);
+}
+
+/**
+ * The store's review lines, as `needs | records` with the records in words, sorted: those of the kinds the table names,
+ * of the one kind named, or all of them when the step names none.
+ */
+const reviewLists =
+  (said: "table" | "kind" | "nothing") =>
+  ([kind]: readonly unknown[], stated: StatedStep): Check => {
+    const rows = said === "table" ? table(stated, ["needs", "records"]) : [];
+    const kinds =
+      said === "table"
+        ? new Set(rows.map((row) => row.needs ?? ""))
+        : said === "kind"
+          ? new Set([String(kind)])
+          : undefined;
+    return async (reading) => {
+      if (reading.entries === undefined)
+        return "the review is read from the pod's store, which this run does not keep";
       const expected: string[] = [];
-      const found: string[] = [];
-      for (const row of rows)
-        if ((row.value ?? "") !== "")
-          expected.push(
-            `${row.field ?? ""} | ${await cellShown(reading, row.value ?? "", FIELDS[row.field ?? ""])}`,
-          );
-      for (const [predicate, value] of said) {
-        if (predicate === ENTRY_MEMBER) continue;
-        const field = ENTRY_FIELDS.find(([, { predicates }]) =>
-          predicates.includes(predicate),
+      for (const row of rows) {
+        const names = await Promise.all(
+          listed(row.records ?? "").map(async (words) =>
+            reading.words.shown(await reading.words.thing(words)),
+          ),
         );
-        if (field === undefined || !fields.has(field[0])) {
-          if (only) found.push(`${predicate} | ${await shown(reading, value)}`);
-          continue;
-        }
-        found.push(`${field[0]} | ${await shown(reading, value, field[1])}`);
+        expected.push(`${row.needs ?? ""} | ${names.sort().join(", ")}`);
       }
+      const found = (await reading.entries.review())
+        .filter((line) => kinds === undefined || kinds.has(line.kind))
+        .map(
+          ({ kind, names }) =>
+            `${kind} | ${names
+              .map((name) => reading.words.shown(name))
+              .sort()
+              .join(", ")}`,
+        );
       return compared(expected, found);
     };
   };
@@ -940,9 +1055,6 @@ const newRandomUuid = (pattern: string) => (): Check => async (reading) => {
   const [name] = activities as [string];
   return UUID_V4.test(name) ? undefined : `${name} is no version 4 urn:uuid:`;
 };
-
-const viewGraph = (reading: Reading, view: unknown): string =>
-  `${reading.replayed.story.address}${reading.layout.viewsFolder}${String(view)}.ttl`;
 
 const readAfter: Act = (compiled, [said, lens]) => {
   compiled.at = {
@@ -1305,10 +1417,25 @@ const DEFINITIONS: Definition[] = [
         const field = recordField(name);
         if (field === undefined)
           throw new Error(`"${name}" is no field of a record`);
-        const subject =
-          field.of === "record"
-            ? `<${record}>`
-            : `<${record}> <${PAV}hasCurrentVersion> ?version . ?version`;
+        if (name === "version") {
+          const version = await entriesOf(reading).current(record);
+          if (version !== undefined)
+            found.push(
+              `${words} | ${name} | ${String((await reading.words.versions(record)).indexOf(version) + 1)}`,
+            );
+          continue;
+        }
+        if (name === "subject") {
+          for (const subject of await entriesOf(reading).subjects(record))
+            found.push(`${words} | ${name} | ${reading.words.shown(subject)}`);
+          continue;
+        }
+        let subject = `<${record}>`;
+        if (field.of !== "record") {
+          const version = await entriesOf(reading).current(record);
+          if (version === undefined) continue;
+          subject = `<${version}>`;
+        }
         const { rows: values } = await reading.store.select(
           `SELECT ?value WHERE { ${subject} ?p ?value VALUES ?p { ${field.predicates.map((p) => `<${p}>`).join(" ")} } }`,
         );
@@ -1481,6 +1608,9 @@ const DEFINITIONS: Definition[] = [
       const failures: string[] = [];
       /** Each row found, shown once the table's words are read, which names its records. */
       const found: (() => string)[] = [];
+      const migrations = held
+        .subjects(`${RDF}type`, iri(`${CASCADE}RuleListVersionMigration`))
+        .map(({ value }) => value);
       for (const retraction of held.subjects(`${PROV}invalidated`)) {
         const [assertion = ""] = held
           .objects(retraction, `${PROV}invalidated`)
@@ -1497,6 +1627,9 @@ const DEFINITIONS: Definition[] = [
           `${RDF}type <${PROV}Activity>`,
           `${PROV}invalidated <${assertion}>`,
           `${PROV}used <${release}>`,
+          ...migrations.map(
+            (migration) => `${PROV}wasInformedBy <${migration}>`,
+          ),
         ].sort();
         if (described.join("\n") !== wanted.join("\n"))
           failures.push(`${retraction.value} states ${described.join("; ")}`);
@@ -1735,9 +1868,7 @@ const DEFINITIONS: Definition[] = [
       ([words]) =>
         async (reading) => {
           const judgment = await reading.words.judgment(words as string);
-          const does = await reading.store.ask(
-            `ASK { <${judgment}> <${CASCADE}countsUnderLens> true }`,
-          );
+          const does = await entriesOf(reading).counts(judgment);
           if (does === counts) return undefined;
           return does ? "it counts" : "it does not count";
         },
@@ -1749,15 +1880,13 @@ const DEFINITIONS: Definition[] = [
       ([words]) =>
         async (reading) => {
           const judgment = await reading.words.judgment(words as string);
-          const has = await reading.store.ask(
-            `ASK { <${judgment}> <${CASCADE}lapsed> true }`,
-          );
+          const has = await entriesOf(reading).lapsed(judgment);
           if (has === lapsed) return undefined;
           return has ? "it has lapsed" : "it has not lapsed";
         },
     ),
   ),
-  then("the {view} view holds these entries:", ([view], stated) => {
+  then("the {kind} entries include these:", ([kind], stated) => {
     const rows = table(stated, ["members"]);
     return async (reading) => {
       const expected: string[] = [];
@@ -1772,18 +1901,9 @@ const DEFINITIONS: Definition[] = [
             .join(", "),
         );
       }
-      const entries = new Map<string, string[]>();
-      for (const [entry, member] of await selected(
-        reading.store,
-        `SELECT ?entry ?member WHERE { GRAPH <${viewGraph(reading, view)}> { ?entry <${ENTRY_MEMBER}> ?member } }`,
-      ))
-        entries.set(entry ?? "", [
-          ...(entries.get(entry ?? "") ?? []),
-          member ?? "",
-        ]);
       return compared(
         expected,
-        [...entries.values()]
+        (await entriesOfKind(reading, kind))
           .filter((members) => members.some((member) => held.has(member)))
           .map((members) =>
             members
@@ -1795,31 +1915,43 @@ const DEFINITIONS: Definition[] = [
     };
   }),
   then(
-    "the {view} view has no entry",
-    ([view]) =>
+    "there is no {kind} entry",
+    ([kind]) =>
       async (reading) =>
-        (await reading.store.ask(
-          `ASK { GRAPH <${viewGraph(reading, view)}> { ?entry <${ENTRY_MEMBER}> ?member } }`,
-        ))
+        (await entriesOfKind(reading, kind)).length > 0
           ? "it has an entry"
           : undefined,
   ),
   then("the entry of {record} shows:", entryShows(false)),
   then("the entry of {record} shows only:", entryShows(true)),
-  then("{records} is/are in no view", ([words]) => async (reading) => {
+  then("these entries have these statuses:", (_args, stated) => {
+    const rows = table(stated, ["record", "status"]);
+    return async (reading) => {
+      const expected: string[] = [];
+      const found: string[] = [];
+      for (const row of rows) {
+        const words = row.record ?? "";
+        expected.push(`${words} | ${row.status ?? ""}`);
+        const shows = await entriesOf(reading).shows(
+          await reading.words.record(words),
+        );
+        found.push(`${words} | ${shows?.status ?? "(in no entry)"}`);
+      }
+      return compared(expected, found);
+    };
+  }),
+  then("the review lists:", reviewLists("table")),
+  then("the review lists nothing", reviewLists("nothing")),
+  then("the review lists no {name}", reviewLists("kind")),
+  then("{records} is/are in no entry", ([words]) => async (reading) => {
     const shown: string[] = [];
     for (const thing of listed(words as string)) {
       const name = await reading.words.thing(thing);
-      if (
-        await reading.store.ask(
-          `ASK { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${name}> } }`,
-        )
-      )
-        shown.push(thing);
+      if (await inAnEntry(reading, name)) shown.push(thing);
     }
     return shown.length === 0 ? undefined : `in a view: ${shown.join(", ")}`;
   }),
-  then("these records are in no view, for these reasons:", (_args, stated) => {
+  then("these records are in no entry, for these reasons:", (_args, stated) => {
     const rows = table(stated, ["record", "reason", "because"]);
     return async (reading) => {
       const expected: string[] = [];
@@ -1830,16 +1962,16 @@ const DEFINITIONS: Definition[] = [
         );
       for (const words of new Set(rows.map((row) => row.record ?? ""))) {
         const record = await reading.words.record(words);
-        if (
-          await reading.store.ask(
-            `ASK { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${record}> } }`,
-          )
-        )
+        if (await inAnEntry(reading, record))
           found.push(`${words} is in a view`);
-        for (const [why, because] of await selected(
-          reading.store,
-          `SELECT ?why ?because WHERE { <${record}> <${CASCADE}leftOutFor> ?left . ?left <${CASCADE}leftOutReason> ?why . OPTIONAL { ?left <${CASCADE}leftOutBecauseOf> ?because } }`,
-        ))
+        for (const [why, because] of reading.entries === undefined
+          ? await selected(
+              reading.store,
+              `SELECT ?why ?because WHERE { <${record}> <${CASCADE}leftOutFor> ?left . ?left <${CASCADE}leftOutReason> ?why . OPTIONAL { ?left <${CASCADE}leftOutBecauseOf> ?because } }`,
+            )
+          : (await reading.entries.leftOut(record)).map(
+              ({ reason, because }) => [reason, because ?? undefined],
+            ))
           found.push(
             `${words} | ${await reading.words.reasonShown(why ?? "")} | ${because ? reading.words.shown(because) : ""}`,
           );

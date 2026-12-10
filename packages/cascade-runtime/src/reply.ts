@@ -30,20 +30,18 @@ import {
   type Tie,
   type Verdict,
 } from "./citations.js";
-import { type CompactSources, compactSources } from "./compact-read.js";
+import type {
+  EntryFact as StoreFact,
+  StoreCalls,
+} from "@cascade-runtime/pod-store";
+
 import {
   bySourceNumber,
   heldItems,
   type HeldItem,
   heldValues,
 } from "./held.js";
-import { type Row, type TextRow, textRow } from "./pod.js";
-import {
-  COMPACT_QUESTIONS,
-  entryOfHandle,
-  HANDLE,
-  PROVENANCE_QUESTION,
-} from "./pod-tools.js";
+import { type Row, type TextRow } from "./pod.js";
 import {
   FACT_FIELDS,
   recordsReplySchema,
@@ -63,11 +61,11 @@ export interface PodReplyFact {
   readonly cite: { readonly entry: string };
   readonly field: FactField;
   /**
-   * A field's local name as `entry/What it shows` gives it, for a point that rests on a field no kind names (a dose, a
+   * A field's local name as the entry's facts give it, for a point that rests on a field no kind names (a dose, a
    * reference limit); with it the fact is held to that field, and `field` is not.
    */
   readonly property?: string;
-  /** For an entry from several sources, the one whose word the point rests on, by its short name in a read's legend. */
+  /** For an entry from several sources, the one whose word the point rests on, by the IRI of its record. */
   readonly source?: string;
   /** Words of the entry's text, copied exactly. */
   readonly quote?: string;
@@ -234,73 +232,84 @@ export async function replyErrors(
   ];
 }
 
-/** What reads a pod's questions: the pod itself, or a pinned build of the runtime asked in its own process. */
-export interface PodAsker {
-  ask(question: string): Promise<readonly Row[]>;
+/**
+ * What reads a pod for the checks, from the pod's store: every value each entry shows, each with the record that states
+ * it, and what the profiles counted as the subject's say.
+ */
+export interface PodFacts {
+  facts(): Promise<readonly StoreFact[]>;
+  person(): Promise<readonly StoreFact[]>;
 }
 
-/** The question whose rows give each entry's fields, each with the record that states it. */
-export const POD_ENTRY_QUESTION = "entry/What it shows";
-/** The question whose row gives the person, who has no entry. */
-export const POD_PERSON_QUESTION = "pod/The person this pod is about";
-
-/**
- * Every question the checks read a pod with, which a pinned runtime is asked in one process: each entry's fields, the
- * person, and what a whole compact read asks, by which its sources are named.
- */
-export const REPLY_QUESTIONS: readonly string[] = [
-  ...new Set([
-    POD_ENTRY_QUESTION,
-    POD_PERSON_QUESTION,
-    PROVENANCE_QUESTION,
-    ...COMPACT_QUESTIONS,
-  ]),
-];
-
-function podEntryAsked(pod: PodAsker) {
-  let all: Promise<readonly TextRow[]> | undefined;
-  return () =>
-    (all ??= pod.ask(POD_ENTRY_QUESTION).then((rows) => rows.map(textRow)));
-}
-
-/**
- * The entry a cite names: its IRI as given, or the entry a compact read's handle names, looked up among the entries
- * `entry/What it shows` gives and the records merged into each (`entryOfHandle`).
- */
-export function podEntryNamed(
-  pod: PodAsker,
-  entryRows: () => Promise<
-    readonly Readonly<Record<string, string>>[]
-  > = podEntryAsked(pod),
-) {
-  return async (cited: string) => {
-    if (!HANDLE.test(cited)) return cited;
-    return entryOfHandle(
-      cited,
-      (await entryRows()).flatMap(({ entry, from }) =>
-        entry === undefined
-          ? []
-          : [{ entry, ...(from === undefined ? {} : { record: from }) }],
-      ),
-    );
+/** The checks' reads of a store: its `allFacts` and `personFacts`, each read once. */
+export function podFactsOf(
+  store: Pick<StoreCalls, "allFacts" | "personFacts">,
+): PodFacts {
+  let facts: Promise<readonly StoreFact[]> | undefined;
+  let person: Promise<readonly StoreFact[]> | undefined;
+  return {
+    facts: () => (facts ??= Promise.resolve().then(() => store.allFacts())),
+    person: () =>
+      (person ??= Promise.resolve().then(() => store.personFacts())),
   };
 }
 
-/** The rows `entry/What it shows` gives of the entry a cite names: each field, its value and the record it is from. */
-export function podEntryRows(pod: PodAsker) {
+/** A store fact as a row of the fields the checks read: the field, value and its label, part and the record it is `from`. */
+const factRow = ({
+  entry,
+  field,
+  value,
+  valueLabel,
+  record,
+  lead,
+  part,
+}: StoreFact) => ({
+  entry,
+  field,
+  value,
+  ...(valueLabel === undefined ? {} : { valueLabel }),
+  from: record,
+  lead: String(lead),
+  ...(part === undefined ? {} : { part }),
+});
+
+function podEntryAsked(pod: PodFacts) {
+  let all: Promise<readonly TextRow[]> | undefined;
+  return () =>
+    (all ??= pod.facts().then((facts) => facts.map(factRow) as TextRow[]));
+}
+
+/** The store's facts of the entry a cite names, as rows: each field, its value and the record it is from. */
+export function podEntryRows(pod: PodFacts) {
   const entryRows = podEntryAsked(pod);
-  const named = podEntryNamed(pod, entryRows);
   return async (cited: string) => {
-    const entry = await named(cited);
-    const rows = (await entryRows()).filter((row) => row.entry === entry);
+    const rows = (await entryRows()).filter((row) => row.entry === cited);
     return rows.length === 0 ? undefined : rows;
   };
 }
 
-/** The row `pod/The person this pod is about` gives, which names no entry: the person is cited by its subject IRI. */
-export function podPersonRows(pod: PodAsker) {
+/**
+ * The person, who has no entry and is cited by the subject's IRI: one row whose columns are the fields the subject's
+ * profiles state, each cell its values, each behind the record that states it.
+ */
+export function podPersonRows(pod: PodFacts) {
   let all: Promise<readonly Row[]> | undefined;
-  return () => (all ??= pod.ask(POD_PERSON_QUESTION));
+  return () =>
+    (all ??= pod.person().then((facts) => {
+      if (facts.length === 0) return [];
+      const row: Record<string, string | string[]> = {
+        subject: facts[0]!.entry,
+      };
+      for (const { field, value, record } of facts) {
+        const name = field.split(/[#/]/).pop() ?? field;
+        const cell = row[name];
+        row[name] = [
+          ...(Array.isArray(cell) ? cell : []),
+          `${record} ${value}`,
+        ];
+      }
+      return [row as unknown as Row];
+    }));
 }
 
 /**
@@ -310,23 +319,23 @@ export function podPersonRows(pod: PodAsker) {
 export type ReplyChecking = ReplyCheckingBeyondSources &
   (
     | {
-        /** Reads the pod's questions: the reply is about the pod, and each fact is read from the entry it names. */
-        readonly ask: PodAsker["ask"];
+        /** Reads the pod's store: the reply is about the pod, and each fact is read from the entry it names. */
+        readonly pod: PodFacts;
         readonly files?: undefined;
       }
     | {
-        readonly ask?: undefined;
+        readonly pod?: undefined;
         /** Where a citation of a file and line or resource is read, such as `downloadsSource(folder)`: the reply is about downloads. */
         readonly files: Source;
       }
   );
 
 /**
- * What `checkCopiedReply` reads: the pod's questions, for a reply written before facts pointed, which copies what an
+ * What `checkCopiedReply` reads: the pod's facts, for a reply written before facts pointed, which copies what an
  * entry says and cites the entry by its IRI. Only the evals harness checks a recorded run's answer this way.
  */
 export type CopiedReplyChecking = ReplyCheckingBeyondSources & {
-  readonly ask: PodAsker["ask"];
+  readonly pod: PodFacts;
   readonly files?: undefined;
 };
 
@@ -364,7 +373,7 @@ export interface FilledFact {
    * it, with the sources that state exactly this. `heldInWords` words an item for a person.
    */
   readonly held: readonly HeldItem[];
-  /** The sources they are from, each by its short name in a whole compact read and who wrote it: "S3 Fernhill Family Clinic". */
+  /** The sources they are from, each by the IRI of the record that states it. */
   readonly sources: readonly string[];
 }
 
@@ -430,12 +439,11 @@ function pointedAt(
   fact: PodReplyFact,
   entry: string,
   held: readonly Held[],
-  sources: CompactSources,
   rows: readonly FieldRow[] = [],
 ): Omit<CheckedFact, "fact"> {
-  const namedBy = (record: string | undefined) =>
-    record === undefined ? undefined : sources.of(record);
-  const sourceOf = ({ record }: { record?: string }) => namedBy(record);
+  // A source is named by the record that states a value, its IRI as the store's `entry` gives its members.
+  const namedBy = (record: string | undefined) => record;
+  const sourceOf = ({ record }: { record?: string }) => record;
   const named = fact.source;
   const known =
     named === undefined ||
@@ -483,11 +491,7 @@ function pointedAt(
     sources: (ofField === undefined
       ? once(theirs.flatMap((it) => sourceOf(it) ?? []))
       : whose
-    )
-      .sort(bySourceNumber)
-      .map((source) =>
-        [source, sources.writtenBy(source)].filter(Boolean).join(" "),
-      ),
+    ).sort(bySourceNumber),
   };
   const shows = summary(fields);
   const verdict: Verdict = !known
@@ -545,7 +549,7 @@ function pointedAt(
 
 /**
  * Holds a reply to its contract, then every fact to the record it names and every absence to what was looked through.
- * A reply about a pod (`ask` given) is held to the contract that points, and each fact comes back filled from the pod;
+ * A reply about a pod (`pod` given) is held to the contract that points, and each fact comes back filled from the pod;
  * one about downloads (`files` given) to the contract that copies. A reply that breaks its contract is checked for nothing.
  */
 export function checkReply(
@@ -571,23 +575,21 @@ async function checkReplyUnder(
   checking: ReplyChecking | CopiedReplyChecking,
   copied: boolean,
 ): Promise<CheckedReply> {
-  const { ask, ran, files, tie, backing } = checking;
-  if (ask === undefined && files === undefined)
+  const { pod, ran, files, tie, backing } = checking;
+  if (pod === undefined && files === undefined)
     throw new Error(
-      "checkReply needs `ask` (a reply about a pod) or `files` (a reply about downloads); it was given neither",
+      "checkReply needs `pod` (a reply about a pod) or `files` (a reply about downloads); it was given neither",
     );
-  const copies = copied || ask === undefined;
+  const copies = copied || pod === undefined;
   const errors = await replyErrors(value, copies ? "records" : "pod");
   if (errors.length > 0) return { errors, items: [] };
   const reply = numberedReply(value) as Reply;
-  const pod = ask === undefined ? undefined : { ask };
   const rowsOf = pod === undefined ? undefined : podEntryRows(pod);
   const entries =
     pod === undefined || !copies
       ? undefined
       : podRowsSource(rowsOf!, podPersonRows(pod));
   const person = pod === undefined ? undefined : podPersonRows(pod);
-  let named: Promise<CompactSources> | undefined;
   const pointed: Pointed[] = [];
   const watching = (source: Source): Source => ({
     async at(cite) {
@@ -614,12 +616,10 @@ async function checkReplyUnder(
             missing: [`entry ${cited}`],
           },
         };
-      named ??= compactSources(ask!);
       return pointedAt(
         fact,
         rows?.[0]?.entry ?? cited,
         rows === undefined ? personHeld(who!) : entryHeld(rows),
-        await named,
         rows === undefined ? undefined : entryFieldRows(rows),
       );
     }

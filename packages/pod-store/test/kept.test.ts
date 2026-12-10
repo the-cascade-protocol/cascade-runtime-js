@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import {
+  CorePod,
+  MemoryFiles,
+  OxigraphStore,
+  podRevision,
+  StoryTime,
+} from "@cascade-runtime/runtime";
+import { thisRuntime } from "@cascade-runtime/runtime/node";
+import { type Kept, keptStore } from "../src/node.js";
+import { vocabulary } from "./fixtures.js";
+import { priyasPod } from "./priyas-pod.js";
+
+// A store kept in a file beside a pod between sessions: opened as it is while the pod is at the revision it was kept at,
+// made again from the pod's files when the pod changed without it.
+
+const ADDRESS = "https://pod.example/";
+const folder = mkdtempSync(join(tmpdir(), "kept-store-"));
+after(() => rmSync(folder, { recursive: true, force: true }));
+
+const inputs = { layout: vocabulary.layout };
+
+const names = (page: { items: readonly { name: string | null }[] }) =>
+  page.items.map(({ name }) => name);
+
+test("a store kept at the pod's revision opens as it was kept, and one kept at another is made again", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "store.db");
+  let revision = "one";
+  const beside = { path, revision: () => Promise.resolve(revision) };
+
+  const first = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(first.made, true);
+  const listed = names(first.reads.entries({ kind: "allergy" }));
+  assert.ok(listed.length > 0);
+  await first.close?.();
+
+  const again = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(again.made, false);
+  assert.deepEqual(names(again.reads.entries({ kind: "allergy" })), listed);
+  await again.close?.();
+
+  revision = "two";
+  const changed = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(changed.made, true);
+  assert.deepEqual(names(changed.reads.entries({ kind: "allergy" })), listed);
+  await changed.close?.();
+});
+
+test("a store a session left without closing is made again, while that session still has it open", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "left-open.db");
+  const beside = { path, revision: () => Promise.resolve("one") };
+
+  const open = await keptStore(files, ADDRESS, beside, inputs);
+  const listed = names(open.reads.entries({ kind: "allergy" }));
+  const again = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(again.made, true);
+  assert.deepEqual(names(again.reads.entries({ kind: "allergy" })), listed);
+  await again.close?.();
+  await open.close?.();
+});
+
+test("a kept store that cannot be removed leaves the file alone, and this open's store is in memory", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  // A folder where the file would be: removing it fails, as removing a file another open holds fails on Windows.
+  const path = join(folder, "held.db");
+  mkdirSync(path);
+  writeFileSync(join(path, "inside"), "");
+  const store = await keptStore(
+    files,
+    ADDRESS,
+    { path, revision: () => Promise.resolve("one") },
+    inputs,
+  );
+  assert.equal(store.made, true);
+  assert.ok(names(store.reads.entries({ kind: "allergy" })).length > 0);
+  await store.close?.();
+});
+
+test("a store a step's files failed to land in is not kept at the pod's revision, though a later step lands, so the next open makes it again", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "failed-take.db");
+  const beside = { path, revision: () => Promise.resolve("one") };
+
+  await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+  const opened = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(opened.made, false);
+  await assert.rejects(opened.written([{ path: "records/not-written.ttl" }]));
+  await opened.written([]);
+  await opened.close?.();
+
+  const next = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(next.made, true);
+  await next.close?.();
+});
+
+test("a store that took in files no step then gave it, as a matcher run's for a step that failed, is made again", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "flushed.db");
+  const beside = { path, revision: () => Promise.resolve("one") };
+
+  await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+  const opened = await keptStore(files, ADDRESS, beside, inputs);
+  opened.index.store.load("judgments/never-committed.ttl", []);
+  await opened.close?.();
+
+  const next = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(next.made, true);
+  await next.close?.();
+});
+
+test("a pod copied through macOS, with an AppleDouble file beside a record, opens with the store holding what it did", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const before = await keptStore(files, ADDRESS, undefined, inputs);
+  const listed = names(before.reads.entries({ kind: "allergy" }));
+  await before.close?.();
+
+  // An AppleDouble file's header: its magic number and version, then filler, which no Turtle parser reads.
+  const appleDouble = new Uint8Array(82);
+  appleDouble.set([0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00]);
+  await files.write("records/ab/._x.ttl", appleDouble);
+  const after = await keptStore(files, ADDRESS, undefined, inputs);
+  assert.deepEqual(names(after.reads.entries({ kind: "allergy" })), listed);
+  await after.close?.();
+});
+
+/** A pod in memory whose disk fills: once armed, it takes `room` more files and refuses the rest. */
+class FillingFiles extends MemoryFiles {
+  room = Infinity;
+  override async write(path: string, bytes: Uint8Array): Promise<void> {
+    if (this.room <= 0) throw new Error("disk full");
+    this.room -= 1;
+    return super.write(path, bytes);
+  }
+}
+
+/** Two medications a person takes, entered by hand: their step writes a file for each, then its act. */
+const ENTRY = (subject: string) => `
+@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:uuid:2395a875-79a6-4324-ab55-43680a9d8e5e> a prov:Activity ;
+  rdfs:label "entered in the Cascade app" ;
+  prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
+
+<urn:cascade:output-0> a cascade:PrescribedOrReportedMedication .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  cascade:drugName "loratadine 10 MG Oral Tablet" ;
+  cascade:prescribedOrReported "reportedUse" ;
+  cascade:workflowStatus "active" ;
+  cascade:patient <${subject}> .
+
+<urn:cascade:output-1> a cascade:PrescribedOrReportedMedication .
+<urn:cascade:output-1-version> prov:specializationOf <urn:cascade:output-1> ;
+  cascade:drugName "cetirizine 10 MG Oral Tablet" ;
+  cascade:prescribedOrReported "reportedUse" ;
+  cascade:workflowStatus "active" ;
+  cascade:patient <${subject}> .
+`;
+
+/** Every file a store holds, by path. */
+const held = (kept: Kept) =>
+  kept.index.store.db
+    .prepare("SELECT path FROM file ORDER BY path")
+    .all()
+    .map((row) => String(row["path"]));
+
+/**
+ * A pod of Priya's in memory whose disk fills partway through an entry, its store kept beside it at `place`, else in
+ * memory: the entry's step fails with its first file in the pod, then, when `retried`, is made again and lands.
+ */
+async function enteredTwice(place: string | undefined, retried = true) {
+  const subject = "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70";
+  const files = new FillingFiles(ADDRESS);
+  const time = new StoryTime();
+  const beside =
+    place === undefined
+      ? undefined
+      : {
+          path: place,
+          revision: () => podRevision(files, vocabulary.layout, ADDRESS),
+        };
+  let kept: Kept | undefined;
+  const pod = new CorePod({
+    runtime: await thisRuntime(),
+    pod: files,
+    address: ADDRESS,
+    subject,
+    title: "",
+    vocabulary: vocabulary.files,
+    layout: vocabulary.layout,
+    newStore: () => new OxigraphStore(),
+    time,
+    importers: [],
+    references: () => Promise.reject(new Error("an entry reads no table")),
+    keptStore: async () =>
+      (kept ??= await keptStore(files, ADDRESS, beside, inputs)),
+  });
+  time.begin("2026-01-05T09:00:00Z");
+  assert.equal((await pod.create()).refused, undefined);
+  const entry = {
+    bytes: new TextEncoder().encode(ENTRY(subject)),
+    base: `${ADDRESS}entry.ttl`,
+    name: "entry.ttl",
+  };
+  time.begin("2026-01-05T09:10:00Z");
+  files.room = 1;
+  await assert.rejects(pod.enter(entry), /disk full/);
+  files.room = Infinity;
+  if (retried) {
+    time.begin("2026-01-05T09:11:00Z");
+    const entered = await pod.enter(entry);
+    assert.equal(entered.refused, undefined, entered.refused);
+  }
+  return { files, kept: kept!, beside };
+}
+
+test("a store kept after a step whose files landed in part, then the step made again, holds what a store made from the pod's files holds", async () => {
+  const { files, kept, beside } = await enteredTwice(
+    join(folder, "partly-written.db"),
+  );
+  await kept.close?.();
+
+  const reopened = await keptStore(files, ADDRESS, beside, inputs);
+  const fromFiles = await keptStore(files, ADDRESS, undefined, inputs);
+  assert.deepEqual(held(reopened), held(fromFiles));
+  await reopened.close?.();
+  await fromFiles.close?.();
+});
+
+test("a store a step's retry wrote to holds every file of the step, those an earlier try left in the pod among them", async () => {
+  const { files, kept } = await enteredTwice(undefined);
+  const fromFiles = await keptStore(files, ADDRESS, undefined, inputs);
+  assert.deepEqual(held(kept), held(fromFiles));
+  await kept.close?.();
+  await fromFiles.close?.();
+});
+
+test("a store kept after a step whose files landed in part is made again at the next open", async () => {
+  const { files, kept, beside } = await enteredTwice(
+    join(folder, "partly-written-once.db"),
+    false,
+  );
+  await kept.close?.();
+
+  const reopened = await keptStore(files, ADDRESS, beside, inputs);
+  const fromFiles = await keptStore(files, ADDRESS, undefined, inputs);
+  assert.deepEqual(held(reopened), held(fromFiles));
+  await reopened.close?.();
+  await fromFiles.close?.();
+});
+
+test("a step whose savepoint SQLite took back with the whole transaction throws the step's own error, and its store is made again at the next open", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "savepoint-gone.db");
+  const beside = { path, revision: () => Promise.resolve("one") };
+
+  await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+  const opened = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(opened.made, false);
+  // On SQLITE_FULL, IOERR, NOMEM or BUSY SQLite may roll the whole transaction back itself, the step's savepoint with it.
+  await assert.rejects(
+    opened.step!(async () => {
+      opened.index.store.load("records/never-kept.ttl", []);
+      opened.index.store.db.exec("ROLLBACK");
+      throw new Error("disk full");
+    }),
+    /disk full/,
+  );
+  await opened.close?.();
+
+  const next = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(next.made, true);
+  await next.close?.();
+});

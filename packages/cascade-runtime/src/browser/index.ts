@@ -1,7 +1,6 @@
 import * as oxigraphWeb from "oxigraph/web.js";
 import {
   type DeriveKey,
-  EncryptedFiles,
   type Followed,
   type Head,
   HEADER,
@@ -22,9 +21,9 @@ import {
   tablesSettings,
   runtimeIri,
   treeIri,
-  type VocabularyBuild,
-  vocabularyBuild,
   withTables,
+  podRevision,
+  storeMatcherInputs,
 } from "@cascade-runtime/runtime";
 import {
   absent,
@@ -33,33 +32,31 @@ import {
   FetchedFiles,
   IndexedDbFiles,
 } from "@cascade-runtime/runtime/web";
-import { ANSWERS, Answers, DESCRIBED } from "../answers.js";
+import { DESCRIBED, Description } from "../described.js";
 import { LOOKUPS, type Lookups, lookupsOf, withLookups } from "../lookups.js";
 import { givenSecret, podKey, secretChecked } from "../encrypted.js";
 import { acceptOptions } from "../options.js";
+import { type Agreement, storeAgreement } from "../pod-tools.js";
 import {
-  acceptAskOptions,
   acceptImportOptions,
-  acceptPageOptions,
   adaptersLoaded,
   type Done,
   type Exported,
   type ExportSource,
   type Imported,
   type ImportOptions,
+  type KeepStore,
   type KeptPod,
   type Opened,
   keptPod,
   openPodWith,
-  type Page,
-  pageOfRows,
   type Parts,
   type Pod,
-  type Row,
   type TextRow,
 } from "../pod.js";
 import { IN_THIS_THREAD, type RowsWork } from "../rows.js";
-import { ANSWERS_DATABASE, DATABASE } from "./databases.js";
+import { DATABASE, STORE_DATABASE } from "./databases.js";
+import { type Kept, keptStore } from "@cascade-runtime/pod-store/browser";
 import type { RowsAnswer, RowsCall } from "./tables-worker.js";
 import { type Checked, Tables } from "../tables.js";
 
@@ -71,7 +68,6 @@ export type {
   ImportOptions,
   ImportProgress,
   Opened,
-  Page,
   Pod,
   Row,
   TextRow,
@@ -90,6 +86,7 @@ export { sixWords, typedWords } from "../six-words.js";
 export { codeStems, type CodeStems, terms, type Terms } from "../terms.js";
 export { finishSignIn, popupSignIn, type PopupOptions } from "./sign-in.js";
 export type { Checked, Tables } from "../tables.js";
+export type { Agreement, AgreementVerdict } from "../table-checks.js";
 export type {
   Absence,
   Backing,
@@ -158,7 +155,7 @@ export function browserBuildVersion(): string {
 /** The folder `configureRuntime` names; undefined for the folder this module is in. */
 let base: URL | undefined;
 
-export interface RuntimeSettings {
+interface RuntimeSettings {
   /**
    * The folder holding the files of the package's `dist/browser/` and its `components/`, ending in a slash and resolved
    * against the page: where an app that bundles this module serves them.
@@ -225,13 +222,12 @@ function once<T>(make: () => Promise<T>): () => Promise<T> {
   };
 }
 
-/** What a pod's kept answers are read with, no engine: the components, the vocabulary, its layout and build, and the runtime's version. */
+/** What a pod's kept store is opened with, no engine: the components, the vocabulary, its layout, and the runtime's version. */
 interface Read {
   readonly config: RuntimeConfig;
   readonly runtime: string;
   readonly vocabulary: FetchedFiles;
   readonly layout: Layout;
-  readonly build: VocabularyBuild;
   readonly tables: Tables;
   /** A component the package carries, read by URL and named by its tree, as Node names it; one per repository. */
   carried(followed: Followed): AdapterSource;
@@ -294,7 +290,6 @@ async function read(): Promise<Read> {
     runtime,
     vocabulary,
     layout,
-    build: await vocabularyBuild(vocabulary, layout),
     tables: await tablesOf(config, vocabulary),
     carried,
   };
@@ -482,9 +477,9 @@ const resolved = once(async (): Promise<Resolved> => {
   if (config.tables.checkOnOpen)
     void checkedAndKept(read.tables.checkOnOpen()).catch(() => undefined);
   return {
+    keepStore: keptStore,
     vocabulary,
     layout: read.layout,
-    build: read.build,
     lens: config.lens,
     importers: importersNamed(config.importers),
     tables: read.tables,
@@ -516,8 +511,8 @@ function derive(): DeriveKey {
 }
 
 /**
- * Loads the engine and what needs it, once per page, so that they are ready when a pod first computes: a question
- * whose answer is not kept, an import, an entry. A pod's kept answers are read without them.
+ * Loads the engine and what needs it, once per page, so that they are ready when a pod first computes: a read
+ * whose store is not kept, an import, an entry. A pod's kept store is read without them.
  */
 export async function warm(): Promise<void> {
   await resolved();
@@ -537,8 +532,8 @@ function painted(): Promise<void> {
 }
 
 /**
- * A pod held in a browser, closing its databases when it is closed. Until it computes, it answers a question by name
- * from its kept answers; anything else opens it with the engine, once, and is handed to it from then on.
+ * A pod held in a browser, closing its databases when it is closed. Until it computes, it answers the store's calls from
+ * its kept store; anything else opens it with the engine, once, and is handed to it from then on.
  */
 class BrowserPod implements Pod {
   readonly #kept: KeptPod | undefined;
@@ -555,6 +550,8 @@ class BrowserPod implements Pod {
       }
     | undefined;
   #closed = false;
+  /** The store opened from the pod's files before the engine, which the engine's open takes over. */
+  readonly #early: Kept | undefined;
 
   constructor(
     open: Pod | (() => Promise<Pod>),
@@ -563,7 +560,9 @@ class BrowserPod implements Pod {
     kept?: KeptPod,
     lookups: () => Promise<Lookups | undefined> = () =>
       Promise.resolve(undefined),
+    early?: Kept,
   ) {
+    this.#early = early;
     if (typeof open === "function") this.#open = once(open);
     else {
       this.#opened = open;
@@ -572,6 +571,14 @@ class BrowserPod implements Pod {
     this.#databases = databases;
     this.#kept = kept;
     this.#lookups = lookups;
+  }
+
+  /** The store's calls (#1124): the engine's pod's once it opens, the store opened before it until then. */
+  get store(): Pod["store"] {
+    const store = this.#opened?.store ?? this.#early?.reads;
+    if (store === undefined)
+      throw new Error(`the pod at ${this.address} opened with no store`);
+    return store;
   }
 
   /** The lookups published with the pod it was copied from, if it was. */
@@ -593,7 +600,7 @@ class BrowserPod implements Pod {
   }
 
   /**
-   * The engine's open that gives the pod newer tables: for a pod drawn from its kept answers, settled once a call opens
+   * The engine's open that gives the pod newer tables: for a pod drawn from its `pod.json`, settled once a call opens
    * it with the engine, as that open's, or at `close`, to undefined.
    */
   get opened(): Promise<Opened | undefined> {
@@ -698,42 +705,10 @@ class BrowserPod implements Pod {
     return (await this.#pod()).match(activity);
   }
 
-  ask(question: string, options?: { lens?: string }): Promise<Row[]>;
-  ask(
-    question: { query: string },
-    options?: { lens?: string },
-  ): Promise<TextRow[]>;
-  async ask(
-    question: string | { query: string },
-    options: { lens?: string } = {},
-  ): Promise<Row[]> {
-    acceptAskOptions(options);
+  /** From the store, which answers before the engine has loaded, as its other calls do. */
+  async agreement(): Promise<Agreement[]> {
     if (this.#closed) throw new Error(`the pod at ${this.address} is closed`);
-    if (this.#opened === undefined && typeof question === "string") {
-      const rows = await this.#kept?.rows(question, options.lens);
-      if (rows !== undefined) return rows;
-    }
-    return (await this.#pod()).ask(question, options);
-  }
-
-  /** A page of the rows `ask` gives: the browser keeps no database to page. */
-  async askPage(
-    question: string,
-    options: { size: number; after?: string; lens?: string },
-  ): Promise<Page> {
-    acceptPageOptions(options);
-    const { size, after, lens } = options;
-    const rows = await this.ask(question, lens === undefined ? {} : { lens });
-    return pageOfRows(question, rows, size, after);
-  }
-
-  async agreement(): Promise<TextRow[]> {
-    if (this.#closed) throw new Error(`the pod at ${this.address} is closed`);
-    if (this.#opened === undefined) {
-      const rows = await this.#kept?.agreement();
-      if (rows !== undefined) return rows;
-    }
-    return (await this.#pod()).agreement();
+    return storeAgreement(this.store);
   }
 
   async medicationClasses(): Promise<TextRow[]> {
@@ -751,7 +726,7 @@ class BrowserPod implements Pod {
     return (await this.#pod()).joinedBy();
   }
 
-  /** Undefined, not known, while a pod drawn from its kept answers waits for the engine, as `opened` is: asking never loads it. */
+  /** Undefined, not known, while a pod drawn from its `pod.json` waits for the engine, as `opened` is: asking never loads it. */
   async unheldTableVersions(): Promise<readonly string[] | undefined> {
     if (this.#closed) throw new Error(`the pod at ${this.address} is closed`);
     if (this.#opened === undefined && this.#kept !== undefined)
@@ -765,6 +740,7 @@ class BrowserPod implements Pod {
     try {
       const opened =
         this.#opened ?? (await this.#opening?.catch(() => undefined));
+      if (opened === undefined) await this.#early?.close?.();
       await opened?.close();
     } finally {
       for (const database of this.#databases) database.close();
@@ -801,12 +777,12 @@ async function copied(folder: URL, database: IndexedDbFiles): Promise<void> {
   await database.writeAll(files);
 }
 
-/** The answers published beside the folder at the URL, `answers.json`, `pod.json` and `lookups.json`, those there are; a cache, so none on failure. */
-async function answersBeside(
+/** What is published beside the folder at the URL, `pod.json` and `lookups.json`, those there are; a cache, so none on failure. */
+async function publishedBeside(
   folder: URL,
 ): Promise<(readonly [string, Uint8Array])[]> {
   const found = await Promise.all(
-    [ANSWERS, DESCRIBED, LOOKUPS].map(async (path) => {
+    [DESCRIBED, LOOKUPS].map(async (path) => {
       try {
         const url = new URL(`../${path}`, folder);
         const response = await fetch(url);
@@ -847,11 +823,11 @@ function deleted(name: string, copying: unknown): Promise<void> {
  * The pod in the browser's IndexedDB database `cascade-pod:<name>`, or, with no name, in memory; `options.title` is
  * used only when the pod is new. A missing or empty database is a new pod, or, with `options.from`, a copy of the pod
  * published in the folder at that URL, from its pack `<folder>.pack.json` when one is published beside it, else as its
- * `files.json` lists it, with the answers published beside it in place of any kept before. A copy that fails leaves no database, unless another
- * copy filled it meanwhile, which it keeps. Its answers are kept in a database of their own, `cascade-answers:<name>`,
- * with its address, subject, title and whether it was `titled` in `pod.json`, which `pod.retitle` rewrites. A pod whose `pod.json` is kept opens without the engine, and
- * answers a question by name from its kept answers until it first computes. With `options.secret`, a new pod is made
- * encrypted under it, its answers too, and an encrypted pod opens with it, as typed or as `typedWords` cleans it; an
+ * `files.json` lists it, with the `pod.json` and `lookups.json` published beside it. A copy that fails leaves no database,
+ * unless another copy filled it meanwhile, which it keeps. A plain pod keeps its address, subject, title and whether it
+ * was `titled` in `pod.json`, at the root of its database beside the pod's own files, which `pod.retitle` rewrites; a
+ * pod whose `pod.json` is kept opens its kept store without the engine. With `options.secret`, a new pod is made
+ * encrypted under it, keeping no `pod.json`, and an encrypted pod opens with it, as typed or as `typedWords` cleans it; an
  * encrypted pod that does not open, or a secret given for a plaintext pod, throws `Unopened`. An app that holds a key of
  * its own, 32 random bytes in a `Uint8Array`, gives it as `options.key` in place of a secret: the pod is sealed under it
  * with no Argon2id, in a header of version 1.4; a key that is not 32 random bytes throws a TypeError. A secret or a key
@@ -873,6 +849,8 @@ export async function openPod(
     key: true,
   });
   const { from, secret: words, key: appKey, ...rest } = options;
+  // The store kept beside the pod (#1124): in memory while it is open, and in `cascade-store:<name>` between sessions.
+  let keeping: { keepStore: KeepStore } = { keepStore: keptStore };
   const secret = givenSecret({ secret: words, key: appKey });
   if (secret !== undefined && from !== undefined)
     throw new Refusal(
@@ -884,7 +862,7 @@ export async function openPod(
         "a pod in memory is never encrypted: name it to open it with a secret",
       );
     return new BrowserPod(
-      await openPodWith(await resolved(), undefined, rest),
+      await openPodWith({ ...(await resolved()), ...keeping }, undefined, rest),
       [],
       false,
     );
@@ -892,16 +870,14 @@ export async function openPod(
   const read = await reading();
   const named = DATABASE + name;
   const database = await IndexedDbFiles.open(named, `${named}/`);
-  let answers: IndexedDbFiles | undefined;
   let copying = false;
   try {
     let held = await database.list("");
     let published: Promise<(readonly [string, Uint8Array])[]> | undefined;
     if (from !== undefined && held.length === 0) {
       const folder = new URL(from, globalThis.location.href);
-      published = answersBeside(folder);
+      published = publishedBeside(folder);
       copying = true;
-      await IndexedDbFiles.delete(ANSWERS_DATABASE + name);
       await copied(folder, database);
       copying = false;
       held = await database.list("");
@@ -923,15 +899,13 @@ export async function openPod(
             listing: Promise.resolve(held),
             laidOut: (path) => read.layout.uses(path),
           });
-    const kept = await IndexedDbFiles.open(
-      ANSWERS_DATABASE + name,
-      `${ANSWERS_DATABASE}${name}/`,
-    );
-    answers = kept;
     const carried = (await published) ?? [];
-    if (carried.length > 0) await kept.writeAll(carried).catch(() => undefined);
+    if (carried.length > 0)
+      await database.writeAll(carried).catch(() => undefined);
+    const description =
+      index === undefined ? new Description(database) : undefined;
     if (published !== undefined) {
-      const described = await new Answers(kept, read.runtime).described();
+      const described = await description?.described();
       if (described?.tables !== undefined)
         void resolved()
           .then(({ tables }) =>
@@ -943,40 +917,74 @@ export async function openPod(
       openPodWith(
         {
           ...(await resolved()),
+          ...keeping,
+          storeBeside: () => name,
           folder: (_path, iri) => ({
             files: iri === undefined ? database : database.at(iri),
             name,
           }),
-          answers: { runtime: read.runtime, at: () => kept },
+          ...(description === undefined ? {} : { beside: () => database }),
         },
         name,
         index === undefined ? rest : { ...rest, key: index.key, index },
       );
-    const databases = [database, kept];
+    const databases = [database];
     const encrypted = key !== undefined;
     const lookups = once(async () =>
       encrypted
         ? undefined
-        : lookupsOf(await kept.read(LOOKUPS).catch(() => undefined)),
+        : lookupsOf(await database.read(LOOKUPS).catch(() => undefined)),
     );
     const pod =
-      held.length === 0
+      held.length === 0 || description === undefined
         ? undefined
-        : await keptPod(
-            { ...read, lens: read.config.lens },
-            index === undefined
-              ? database
-              : new EncryptedFiles(database, index.key, { index }),
-            new Answers(
-              index === undefined
-                ? kept
-                : new EncryptedFiles(kept, index.key, { kind: "answers" }),
-              read.runtime,
-            ),
+        : await keptPod(description);
+    if (pod === undefined)
+      return new BrowserPod(
+        await open(),
+        databases,
+        encrypted,
+        undefined,
+        lookups,
+      );
+    // A plain pod keeping a store opens its store now, before the engine loads where the store was kept at this
+    // revision, so that it answers from the first call; the engine's open takes the same store. An encrypted one opens
+    // with the engine.
+    if (encrypted)
+      return new BrowserPod(
+        await open(),
+        databases,
+        encrypted,
+        undefined,
+        lookups,
+      );
+    const files = database.at(pod.address);
+    // A store kept at the pod's revision opens without the engine; one made again waits for the engine's parser, takes
+    // in the tables' rows its codes find, works out the matcher's check (M7), and is kept, so the next page opens it
+    // without the engine.
+    const early = await keptStore(
+      files,
+      pod.address,
+      {
+        path: name,
+        revision: () => podRevision(files, read.layout, pod.address),
+      },
+      {
+        parsing: resolved,
+        matcher: async () => {
+          const { tables, vocabulary, newStore } = await resolved();
+          return storeMatcherInputs(
+            await tables.references(),
+            vocabulary,
+            false,
+            newStore,
           );
-    return pod === undefined
-      ? new BrowserPod(await open(), databases, encrypted, undefined, lookups)
-      : new BrowserPod(open, databases, encrypted, pod, lookups);
+        },
+        layout: read.layout,
+      },
+    );
+    keeping = { keepStore: () => Promise.resolve(early) };
+    return new BrowserPod(open, databases, encrypted, pod, lookups, early);
   } catch (error) {
     const empty =
       copying &&
@@ -985,28 +993,27 @@ export async function openPod(
         () => false,
       ));
     database.close();
-    answers?.close();
     if (empty) await deleted(named, error);
     throw error;
   }
 }
 
 /**
- * The title `pod.json` keeps for the pod `name` in the browser's database `cascade-answers:<name>`, the name typed when
- * it was made; undefined where none is kept, as for an encrypted pod, whose `pod.json` is sealed, or where there is no
- * such database, which this never creates. A failure of IndexedDB itself is thrown.
+ * The title `pod.json` keeps for the pod `name` in the browser's database `cascade-pod:<name>`, the name typed when it
+ * was made; undefined where none is kept, as for an encrypted pod, which keeps none, or where there is no such
+ * database, which this never creates. A failure of IndexedDB itself is thrown.
  */
 export async function podTitle(name: string): Promise<string | undefined> {
   const here = (await indexedDB.databases()).some(
-    (each) => each.name === ANSWERS_DATABASE + name,
+    (each) => each.name === DATABASE + name,
   );
   if (!here) return undefined;
   const kept = await IndexedDbFiles.open(
-    ANSWERS_DATABASE + name,
-    `${ANSWERS_DATABASE}${name}/`,
+    DATABASE + name,
+    `${DATABASE}${name}/`,
   );
   try {
-    return (await new Answers(kept, "").described())?.title;
+    return (await new Description(kept).described())?.title;
   } finally {
     kept.close();
   }
@@ -1038,10 +1045,10 @@ export async function checkSecret(
   }
 }
 
-/** Deletes the pod in the browser's database `cascade-pod:<name>` and its answers, once every connection to them is closed. */
+/** Deletes the pod in the browser's database `cascade-pod:<name>` and its store, once every connection to them is closed. */
 export async function deletePod(name: string): Promise<void> {
   await Promise.all(
-    [DATABASE, ANSWERS_DATABASE].map((prefix) =>
+    [DATABASE, STORE_DATABASE].map((prefix) =>
       IndexedDbFiles.delete(prefix + name),
     ),
   );

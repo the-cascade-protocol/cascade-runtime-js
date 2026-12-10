@@ -1,16 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MemoryFiles, questions } from "@cascade-runtime/runtime";
+import { MemoryFiles } from "@cascade-runtime/runtime";
 import { FolderFiles, PACKED, packed } from "@cascade-runtime/runtime/node";
-import { ANSWERS, DESCRIBED, type Described, describedBy } from "../answers.js";
+import { DESCRIBED, type Described, describedBy } from "../described.js";
 import { LOOKUPS, recording } from "../lookups.js";
 import { openPodWith, type Parts, type Pod } from "../pod.js";
 import { acceptOptions } from "../options.js";
 import { shipped, type Tables } from "../tables.js";
 import { type SampleOptions, type Samples, samplesOf } from "./samples.js";
 
-const REPORTS = "pod/What each report says of a variant";
 const PACKAGE = fileURLToPath(new URL("../../../", import.meta.url));
 
 export { openPodWith, type Pod } from "../pod.js";
@@ -20,7 +19,7 @@ export type { SampleOptions, Samples } from "./samples.js";
 
 /**
  * The version of the browser build of the package in `folder`, this installed one by default, as its `package.json`
- * records it when it was packed: the version the build keeps every answer under.
+ * records it when it was packed: the version its lookups are recorded under.
  */
 export async function browserBuildVersion(
   folder: string = PACKAGE,
@@ -38,9 +37,9 @@ export async function browserBuildVersion(
 
 /**
  * The kits' samples to publish, made from what the installed package carries: its components, its starter copies of
- * the feeds' series, and its browser build's version, which every answer is kept under. Each sample's files are keyed
- * as a page beside the samples' root reads them: `<kit>/pod/…` with `<kit>/pod/files.json`, `<kit>/pod.pack.json`,
- * `<kit>/answers.json`, `<kit>/pod.json` and, given `lookups`, `<kit>/lookups.json`. A kit the package does not carry is
+ * the feeds' series, and its browser build's version, which its lookups are recorded under. Each sample's files are
+ * keyed as a page beside the samples' root reads them: `<kit>/pod/…` with `<kit>/pod/files.json`, `<kit>/pod.pack.json`,
+ * `<kit>/pod.json` and, given `lookups`, `<kit>/lookups.json`. A kit the package does not carry is
  * refused.
  */
 export async function samplesToPublish(
@@ -67,13 +66,12 @@ export async function samplesToPublish(
 }
 
 /**
- * The answers a browser keeps for a published pod, `options.name`, whose files are `podFiles`, so that a copy of it reads
- * without the engine: `answers.json`, every question under the parts' lens, and `pod.json`, computed with the parts under
- * `options.runtime`, the version of the browser build that copies it; `pod.json` also says which `tables` it was computed
- * with. Given `options.lookups`, what it asks of the tables about the pod, as the page that shows it asks, is kept as
- * `lookups.json`.
+ * What a browser keeps beside a published pod, `options.name`, whose files are `podFiles`, so that a copy of it opens
+ * its kept store without the engine: `pod.json`, which also says which `tables` it was published with. Given
+ * `options.lookups`, what it asks of the tables about the pod, as the page that shows it asks, is kept as
+ * `lookups.json`, recorded under `options.runtime`, the version of the browser build that copies it.
  */
-export async function answersToPublish(
+export async function besideToPublish(
   parts: Parts,
   podFiles: ReadonlyMap<string, Uint8Array>,
   options: {
@@ -82,7 +80,7 @@ export async function answersToPublish(
     readonly lookups?: (pod: Pod, tables: Tables) => Promise<unknown>;
   },
 ): Promise<Map<string, Uint8Array>> {
-  acceptOptions("answersToPublish", options, {
+  acceptOptions("besideToPublish", options, {
     name: true,
     runtime: true,
     lookups: true,
@@ -90,30 +88,26 @@ export async function answersToPublish(
   const { name, runtime, lookups } = options;
   const files = new MemoryFiles("urn:cascade:published/");
   for (const [path, bytes] of podFiles) await files.write(path, bytes);
-  const kept = new MemoryFiles("urn:cascade:answers/");
+  const kept = new MemoryFiles("urn:cascade:beside/");
   const opened = await openPodWith(
     {
       ...parts,
-      databaseBeside: undefined,
+      storeBeside: undefined,
       folder: (_path, iri) => ({
         files: iri === undefined ? files : files.at(iri),
         name,
       }),
-      answers: { runtime, at: () => kept },
+      beside: () => kept,
     },
     name,
     { adopt: false },
   );
-  const answers = new Map<string, Uint8Array>();
+  const beside = new Map<string, Uint8Array>();
   try {
-    for (const question of (await questions(parts.vocabulary)).keys()) {
-      const rows = await opened.ask(question);
-      if (question === REPORTS && rows.length > 0) await opened.agreement();
-    }
     if (lookups !== undefined) {
       const recorder = recording(parts.tables);
       await lookups(opened, recorder.tables);
-      answers.set(
+      beside.set(
         LOOKUPS,
         new TextEncoder().encode(
           JSON.stringify(await recorder.lookups(runtime)),
@@ -123,18 +117,15 @@ export async function answersToPublish(
   } finally {
     await opened.close();
   }
-  for (const path of [ANSWERS, DESCRIBED]) {
-    const bytes = await kept.read(path);
-    if (bytes === undefined) throw new Error(`${name} kept no ${path}`);
-    answers.set(path, bytes);
-  }
+  const bytes = await kept.read(DESCRIBED);
+  if (bytes === undefined) throw new Error(`${name} kept no ${DESCRIBED}`);
   const described = describedBy(
-    JSON.parse(new TextDecoder().decode(answers.get(DESCRIBED))),
+    JSON.parse(new TextDecoder().decode(bytes)),
   ) as Described;
   const tables = shipped(await parts.tables.references());
-  answers.set(
+  beside.set(
     DESCRIBED,
     new TextEncoder().encode(JSON.stringify({ ...described, tables })),
   );
-  return answers;
+  return beside;
 }

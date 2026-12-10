@@ -1,7 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
-  type Database,
   EncryptedFiles,
   type Files,
   type Layout,
@@ -10,13 +9,9 @@ import {
 } from "@cascade-runtime/runtime";
 import { headerIn } from "@cascade-runtime/runtime/node";
 import { podKey } from "../../src/encrypted.js";
-import {
-  besideFolder,
-  databaseBeside,
-  resolved,
-} from "../../src/node/resolved.js";
+import { besideFolder, resolved } from "../../src/node/resolved.js";
 import { type Job, type Measured, SECRET } from "../perf-job.js";
-import { outputRow, part, type Row, unique } from "../perf-rows.js";
+import { outputRow, type Row } from "../perf-rows.js";
 
 /**
  * Every kind of file a pod holds, as the pod's layout (the vocabulary's `runtime/pod-layout.ttl`) places it. What each is,
@@ -34,7 +29,6 @@ export const STORED_KINDS = [
   "acts",
   "documents",
   "stored-documents",
-  "views",
   "creation-settings",
   "other",
 ] as const;
@@ -73,24 +67,6 @@ export interface Counted {
   readonly bytes: number;
 }
 
-/** What `pod.db` weighs, as far as it can be read. */
-export interface DatabaseFigures {
-  /** The file's size, in bytes. */
-  readonly file: number;
-  /** The statements and the terms it holds. */
-  readonly statements?: number;
-  readonly terms?: number;
-  /** Bytes its tables and its indexes take, which SQLite's `dbstat` table gives; left out where the build has none. */
-  readonly tables?: number;
-  readonly indexes?: number;
-  /** The largest tables and indexes, largest first. */
-  readonly largest?: readonly {
-    name: string;
-    kind: "table" | "index";
-    bytes: number;
-  }[];
-}
-
 /** Everything counted of one finished pod. */
 export interface Stored {
   /** By the kinds of `STORED_KINDS`, the ones the pod has none of at 0. */
@@ -107,18 +83,14 @@ export interface Stored {
     readonly bytes: number;
     readonly blocks: number;
   };
-  /** What is kept beside the pod: its database, its kept build and its kept answers. */
+  /** What is kept beside the pod: its kept build, its store and its `pod.json`. */
   readonly beside: { readonly files: number; readonly bytes: number };
-  /** The pod's database; none for a pod whose database is sealed. */
-  readonly database?: DatabaseFigures;
   /** The files the layout says the pod loads (what a whole build of it reads), and the statements they hold. */
   readonly loaded?: { readonly files: number; readonly statements: number };
 }
 
 /** The blocks a disk allocates in, for the count of what the files come to in whole blocks. */
 const BLOCK = 4096;
-/** The largest tables and indexes a pod's database row names. */
-const LARGEST = 10;
 /** The files read at once. */
 const AT_ONCE = 64;
 
@@ -155,7 +127,6 @@ export async function podFiles(
 /** The kind a file's place in the layout gives it; a file of a folder that holds records is `records` until its statements say more. */
 function kindOfPlace(layout: Layout, path: string): StoredKind {
   if (layout.inStoredBytes(path)) return "stored-documents";
-  if (layout.built.some(({ file }) => file === path)) return "views";
   if (layout.placements.some(({ file }) => file === path))
     return "creation-settings";
   const found = layout.placements
@@ -186,8 +157,6 @@ function kindOfPlace(layout: Layout, path: string): StoredKind {
       return "references";
     case `${CASCADE}FindingForReview`:
       return "findings";
-    case `${CASCADE}View`:
-      return "views";
     default:
       return "other";
   }
@@ -279,79 +248,6 @@ const totalOf = (files: readonly { bytes: number }[]) => ({
   bytes: files.reduce((sum, { bytes }) => sum + bytes, 0),
 });
 
-/** What `pod.db` weighs, from the database and the file's size. */
-export function databaseFigures(db: Database, file: number): DatabaseFigures {
-  const one = (sql: string): number | undefined => {
-    try {
-      const found = Number(db.prepare(sql).get()?.n);
-      return Number.isFinite(found) ? found : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  const statements = one("SELECT COUNT(*) AS n FROM quad");
-  const terms = one("SELECT COUNT(*) AS n FROM term");
-  let split:
-    Pick<DatabaseFigures, "tables" | "indexes" | "largest"> | undefined;
-  try {
-    // A build of SQLite without the `dbstat` table fails here, and the file's size stays the only figure of its weight.
-    const weights = db
-      .prepare("SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name")
-      .all();
-    const types = new Map(
-      db
-        .prepare("SELECT name, type FROM sqlite_master")
-        .all()
-        .map((row) => [String(row.name), String(row.type)]),
-    );
-    const objects = weights
-      .map((row) => ({
-        name: String(row.name),
-        kind: types.get(String(row.name)) === "index" ? "index" : "table",
-        bytes: Number(row.bytes),
-      }))
-      .sort((a, b) => b.bytes - a.bytes) as {
-      name: string;
-      kind: "table" | "index";
-      bytes: number;
-    }[];
-    const of = (kind: "table" | "index") =>
-      objects
-        .filter((each) => each.kind === kind)
-        .reduce((sum, each) => sum + each.bytes, 0);
-    split = {
-      tables: of("table"),
-      indexes: of("index"),
-      largest: objects.slice(0, LARGEST),
-    };
-  } catch {
-    split = undefined;
-  }
-  return {
-    file,
-    ...(statements !== undefined && { statements }),
-    ...(terms !== undefined && { terms }),
-    ...split,
-  };
-}
-
-/** The pod's database as a plain pod keeps it beside it, when it is there and opens; none for a sealed pod, whose database is sealed. */
-async function databaseOf(
-  folder: string,
-  encrypted: boolean,
-  beside: string,
-): Promise<DatabaseFigures | undefined> {
-  if (encrypted) return undefined;
-  const opening = await databaseBeside(folder);
-  if (!(await opening.exists())) return undefined;
-  const db = opening.open({ functions: [] });
-  try {
-    return databaseFigures(db, (await stat(join(beside, "pod.db"))).size);
-  } finally {
-    db.close();
-  }
-}
-
 /** The pod in the folder, counted: its files by what the layout says they are, their statements, their bytes, and its database. */
 export async function storedIn(
   folder: string,
@@ -391,7 +287,6 @@ export async function storedIn(
   const disk = await filesUnder(folder);
   const beside = besideFolder(folder);
   const kept = await filesUnder(beside).catch(() => []);
-  const database = await databaseOf(folder, encrypted, beside);
   return {
     kinds,
     podRecords,
@@ -406,7 +301,6 @@ export async function storedIn(
     },
     beside: totalOf(kept),
     loaded,
-    ...(database !== undefined && { database }),
   };
 }
 
@@ -471,25 +365,5 @@ export function storedRows(
       count(`predicates/${each}`, stored.predicates[each]),
     ),
   ];
-  const { database } = stored;
-  if (database !== undefined) {
-    rows.push(bytes("database/file", database.file));
-    if (database.statements !== undefined)
-      rows.push(count("database/statements", database.statements));
-    if (database.terms !== undefined)
-      rows.push(count("database/terms", database.terms));
-    if (database.tables !== undefined)
-      rows.push(bytes("database/tables", database.tables));
-    if (database.indexes !== undefined)
-      rows.push(bytes("database/indexes", database.indexes));
-    const taken = new Set<string>();
-    for (const object of database.largest ?? [])
-      rows.push(
-        bytes(
-          `database/${unique(taken, part(`${object.kind}-${object.name}`))}`,
-          object.bytes,
-        ),
-      );
-  }
   return rows;
 }

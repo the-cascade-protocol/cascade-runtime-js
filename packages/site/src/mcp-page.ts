@@ -1,6 +1,6 @@
 import { type Chrome, markup, shell } from "./html.js";
 import { renderMarkdown } from "./markdown.js";
-import { STYLESHEET_FILE } from "./site.js";
+import { STYLESHEET_FILE } from "./stylesheet.js";
 
 export const MCP_FOLDER = "mcp/";
 export const MCP_PAGE = `${MCP_FOLDER}index.html`;

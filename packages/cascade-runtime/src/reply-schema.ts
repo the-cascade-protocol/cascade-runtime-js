@@ -69,7 +69,7 @@ export const replySchema = {
   $id: "https://github.com/the-cascade-protocol/cascade-runtime-js/packages/cascade-runtime/src/reply-schema.ts",
   title: "A reply to one question about a person's pod",
   description:
-    "The reply as the person reads it, a short answer for the doctor card, and its items: each a point of the reply, with the pod's entries it rests on (each named by its handle, with the field the point rests on, which a program reads from the pod and shows), what the pod lacks (each with what it looks for, what was looked through and the call that looked), the model's own medical knowledge if it used any, and the links it draws between its facts.",
+    "The reply as the person reads it, a short answer for the doctor card, and its items: each a point of the reply, with the pod's entries it rests on (each named by its id, with the field the point rests on, which a program reads from the pod and shows), what the pod lacks (each with what it looks for, what was looked through and the call that looked), the model's own medical knowledge if it used any, and the links it draws between its facts.",
   type: "object",
   required: ["answer", "short", "items"],
   additionalProperties: false,
@@ -91,7 +91,7 @@ export const replySchema = {
             entry: {
               type: "string",
               description:
-                "The entry's handle in a compact read (a capital letter and 8 to 64 lower-case hex digits), or its IRI (pod://…#…).",
+                "The entry's id, as list_entries and get_entry give it.",
             },
           },
         },
@@ -104,12 +104,12 @@ export const replySchema = {
         property: {
           type: "string",
           description:
-            "For a point that rests on a field the kinds above do not name (a dose, how often, a route, a reference limit), that field's name as entry/What it shows gives it (dosageDoseQuantity); the whole part under a field that links one is shown, and a field that sits on a part shows the whole part it sits on.",
+            "For a point that rests on a field the kinds above do not name (a dose, how often, a route, a reference limit), that field's name as get_entry's fields give it (dosageDoseQuantity); the whole part under a field that links one is shown, and a field that sits on a part shows the whole part it sits on.",
         },
         source: {
           type: "string",
           description:
-            "For an entry from more than one source, the one whose word the point rests on, by its short name in the read's legend (S3).",
+            "For an entry from more than one source, the record whose word the point rests on, by its IRI as get_entry gives the entry's members.",
         },
         quote: {
           type: "string",
@@ -341,7 +341,7 @@ export const recordsReplySchema = {
           properties: {
             entry: {
               description:
-                "The entry's IRI, which has a scheme (pod://…#…), or its handle in a compact read, which has none: a capital letter and 8 to 64 lower-case hex digits.",
+                "The entry's id, as list_entries and get_entry give it.",
               type: "string",
               minLength: 1,
             },

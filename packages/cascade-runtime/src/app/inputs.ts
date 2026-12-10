@@ -8,19 +8,13 @@ const boolean = z.boolean({ error: "true or false" });
 const positiveInteger = z
   .int({ error: "a whole number from 1" })
   .positive({ error: "a whole number from 1" });
-const wholeNumber = z
-  .int({ error: "a whole number from 0" })
-  .nonnegative({ error: "a whole number from 0" });
-const strings = z.custom<string[]>(
-  (value) =>
-    Array.isArray(value) && value.every((each) => typeof each === "string"),
-  { error: "a list of strings" },
-);
 const object = z.custom<Record<string, unknown>>(
   (value) =>
     value !== null && typeof value === "object" && !Array.isArray(value),
   { error: "an object" },
 );
+const sortBy = z.enum(["name", "date"], { error: "name or date" });
+const order = z.enum(["asc", "desc"], { error: "asc or desc" });
 const waitFor = z.union([z.literal(true), z.literal("change")], {
   error: 'true or "change"',
 });
@@ -32,8 +26,6 @@ export const INPUT_SCHEMAS = {
   pods: input({}),
   held: input({}),
   pod: input({ pod: string }),
-  answers: input({ pod: string, wait: boolean }),
-  said: input({ pod: string, entry: string }),
   trend: input({
     pod: string,
     test: string,
@@ -43,14 +35,6 @@ export const INPUT_SCHEMAS = {
   classes: input({ pod: string }),
   panel: input({ pod: string, panel: string }),
   table: input({ id: string, q: string, page: positiveInteger, code: string }),
-  ask: input({
-    pod: string,
-    question: string,
-    limit: positiveInteger,
-    offset: wholeNumber,
-    format: string,
-    entries: strings,
-  }),
   tool: input({ pod: string, tool: string, input: object }),
   makePod: input({ person: string, encrypt: boolean }),
   waiting: input({ pod: string }),
@@ -76,6 +60,37 @@ export const INPUT_SCHEMAS = {
     wait: waitFor,
   }),
   bring: input({ pod: string, connection: positiveInteger }),
+  entries: input({
+    pod: string,
+    kind: string,
+    status: string,
+    q: string,
+    sort: sortBy,
+    order,
+    limit: positiveInteger,
+    cursor: string,
+  }),
+  entry: input({ pod: string, entry: string }),
+  record: input({ pod: string, record: string, history: boolean }),
+  counts: input({ pod: string }),
+  review: input({ pod: string }),
+  leftOut: input({ pod: string }),
+  imports: input({
+    pod: string,
+    since: string,
+    order,
+    limit: positiveInteger,
+    cursor: string,
+  }),
+  activity: input({ pod: string, limit: positiveInteger, cursor: string }),
+  import: input({ pod: string, import: string }),
+  subjects: input({ pod: string }),
+  codes: input({
+    pod: string,
+    codes: z.array(string, { error: "a list of strings" }),
+  }),
+  agreement: input({ pod: string }),
+  unheldTables: input({ pod: string }),
 };
 
 export type Operation = keyof typeof INPUT_SCHEMAS;

@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type PodAsker, REPLY_QUESTIONS } from "cascade-runtime";
+import { type PodFacts, podFactsOf } from "cascade-runtime";
 import type { Component, Prepared } from "./cases.js";
 import { openPrepared, sha256 } from "./cases.js";
 import { runtimeRoot, WORK } from "./paths.js";
@@ -183,31 +183,29 @@ const SCRIPT = fileURLToPath(
 );
 
 /**
- * What reads a case's pod for the checks: the pod itself, or for a pinned run its own build of the runtime, asked
- * every question the checks need in one process, since another build may not read the pod the same way.
+ * What reads a case's pod for the checks: the pod's store, or for a pinned run its own build of the runtime, asked for
+ * the store's facts in one process, since another build may not read the pod the same way.
  */
 export async function askerOf(
   prepared: Prepared,
   pinned: typeof pinnedPod = pinnedPod,
-): Promise<PodAsker & { close(): Promise<void> }> {
+): Promise<PodFacts & { close(): Promise<void> }> {
   if (prepared.runtime === undefined) {
     const pod = await openPrepared(prepared);
-    const asked = new Map<string, ReturnType<PodAsker["ask"]>>();
-    return {
-      ask: (question) =>
-        asked.get(question) ??
-        asked.set(question, pod.ask(question)).get(question)!,
-      close: () => pod.close(),
-    };
+    return { ...podFactsOf(pod.store), close: () => pod.close() };
   }
-  const rows = pinned(
+  const read = pinned(
     { runtime: prepared.runtime } as Environment,
-    "ask",
+    "facts",
     join(prepared.pods, prepared.pod),
-    REPLY_QUESTIONS,
-  ) as Record<string, Readonly<Record<string, string>>[]>;
+    [],
+  ) as {
+    facts: PodFacts extends { facts(): Promise<infer T> } ? T : never;
+    person: PodFacts extends { person(): Promise<infer T> } ? T : never;
+  };
   return {
-    ask: async (question) => rows[question] ?? [],
+    facts: async () => read.facts,
+    person: async () => read.person,
     close: async () => undefined,
   };
 }
@@ -244,7 +242,7 @@ function pinnedComponents(runtime: string): Component[] {
 /** The pinned runtime's work, run in its own process: a pod built from downloads, or questions asked of it. */
 export function pinnedPod(
   env: Environment,
-  command: "build" | "ask",
+  command: "build" | "facts",
   pod: string,
   args: readonly string[],
 ): unknown {

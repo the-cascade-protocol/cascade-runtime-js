@@ -1,5 +1,5 @@
 import { copyFile, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type BuildOptions } from "esbuild";
 import { documentName } from "@cascade-runtime/runtime";
@@ -9,6 +9,12 @@ const WORKSPACE = fileURLToPath(new URL("../../", import.meta.url));
 const ENTRY = join(WORKSPACE, "dist", "src", "browser");
 const WEB = join(WORKSPACE, "..", "runtime", "dist", "src", "web");
 const WASM = "web_bg.wasm";
+const SQLITE_WASM = "@sqlite.org/sqlite-wasm/sqlite3.wasm";
+const SQLITE_FILES = [
+  "sqlite3.wasm",
+  "sqlite3-worker1.mjs",
+  "sqlite3-opfs-async-proxy.js",
+];
 /** The file beside the entries that lists the files a page loads with each: the Vite plugin preloads them. */
 const PRELOADS = "preloads.json";
 
@@ -18,6 +24,8 @@ const BUNDLED: BuildOptions = {
   platform: "browser",
   target: "es2023",
   logLevel: "warning",
+  // The store's SQL (#1124), which its browser entry imports as text.
+  loader: { ".sql": "text" },
 };
 
 export interface BrowserBuild {
@@ -117,7 +125,7 @@ async function codeOf(): Promise<string> {
 /**
  * Writes the browser build into `out`: the entries a page imports, `cascade-runtime` and `cascade-runtime/app`, bundled
  * with their shared code in chunks, the input checker, the tables' worker and Argon2's, with Oxigraph's module beside
- * them. Gives the build's version, fixed in
+ * them. With SQLite's module beside them, for the store. Gives the build's version, fixed in
  * it here: the commit's package version, or for an uncommitted build that and its code's name, with the components.
  */
 export async function bundleBrowser(
@@ -154,5 +162,10 @@ export async function bundleBrowser(
     fileURLToPath(new URL(WASM, import.meta.resolve("oxigraph/web.js"))),
     join(out, WASM),
   );
+  // SQLite's WebAssembly build and the two workers its module names, beside the chunk that holds it, as the library
+  // lays them out: the store (#1124) loads only the build, and a bundler that follows the module's workers finds them.
+  const sqliteFolder = dirname(fileURLToPath(import.meta.resolve(SQLITE_WASM)));
+  for (const file of SQLITE_FILES)
+    await copyFile(join(sqliteFolder, file), join(out, file));
   return version;
 }

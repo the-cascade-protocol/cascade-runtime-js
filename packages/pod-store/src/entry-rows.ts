@@ -1,0 +1,529 @@
+import type { Database } from "@cascade-runtime/runtime";
+import { dispenseStatus, medicationStatus } from "./medication-status.js";
+import { long } from "./terms.js";
+import { dateKey } from "./instant.js";
+
+/**
+ * What a kind's version says that a list shows, by the property that says it. A kind not listed here has entries with
+ * no name, status, criticality or date until it is. The store keeps these statements in `other` for now, as the
+ * matcher reads them.
+ */
+interface KindContent {
+  readonly name: string;
+  readonly status?: string;
+  /** A verification status whose `refuted` states the status `refuted`. */
+  readonly verification?: string;
+  readonly criticality?: string;
+  readonly date?: string;
+  /** The date a version states when it states no `date`: a medication's prescription day, a dispense's preparing. */
+  readonly dateOtherwise?: string;
+  /** The date a condition ended, which an entry takes from the member its status comes from. */
+  readonly abatement?: string;
+  /** The status as the API gives it, from the status as written: a medication's by L1, a dispense's by L2. */
+  readonly classify?: (stated: string | null) => string;
+}
+
+/** A kind that says what happened, when, and its workflow status. */
+const happened = (
+  name: string,
+  date: string,
+  dateOtherwise?: string,
+): KindContent => ({
+  name,
+  status: "cascade:workflowStatus",
+  date,
+  ...(dateOtherwise === undefined ? {} : { dateOtherwise }),
+});
+
+const CONTENT: ReadonlyMap<string, KindContent> = new Map([
+  [
+    "cascade:AllergyOrIntolerance",
+    {
+      name: "cascade:allergenName",
+      status: "cascade:clinicalStatus",
+      verification: "cascade:verificationStatus",
+      criticality: "cascade:allergyCriticality",
+      date: "cascade:onsetDate",
+    },
+  ],
+  [
+    "cascade:ProblemOrDiagnosis",
+    {
+      name: "cascade:conditionName",
+      status: "cascade:clinicalStatus",
+      verification: "cascade:verificationStatus",
+      date: "cascade:onsetDate",
+      abatement: "cascade:abatementDate",
+    },
+  ],
+  [
+    "cascade:PrescribedOrReportedMedication",
+    {
+      ...happened(
+        "cascade:drugName",
+        "cascade:medicationUseStartDate",
+        "cascade:prescriptionWrittenDate",
+      ),
+      classify: medicationStatus,
+    },
+  ],
+  [
+    "cascade:MedicationDispense",
+    {
+      ...happened(
+        "cascade:drugName",
+        "cascade:dispenseHandedOverTime",
+        "cascade:dispensePreparedTime",
+      ),
+      classify: dispenseStatus,
+    },
+  ],
+  [
+    "cascade:LaboratoryTestResult",
+    happened("cascade:testName", "cascade:resultClinicallyRelevantTime"),
+  ],
+  [
+    "cascade:Observation",
+    happened("cascade:testName", "cascade:resultClinicallyRelevantTime"),
+  ],
+  [
+    "cascade:Vaccination",
+    happened("cascade:vaccineName", "cascade:vaccinationOccurrenceTime"),
+  ],
+  [
+    "cascade:MedicalProcedure",
+    happened("cascade:procedureName", "cascade:procedureDate"),
+  ],
+  [
+    "cascade:DiagnosticReport",
+    happened("cascade:reportName", "cascade:reportEffectiveTime"),
+  ],
+  [
+    "cascade:ClinicalNoteOrDocument",
+    {
+      name: "cascade:noteOrDocumentTypeName",
+      status: "cascade:workflowStatus",
+      date: "cascade:noteOrDocumentDate",
+    },
+  ],
+  ["cascade:GeneticVariantFinding", { name: "cascade:geneSymbol" }],
+  [
+    "cascade:VariantInterpretation",
+    {
+      name: "cascade:acmgClassification",
+      date: "cascade:variantInterpretationDate",
+    },
+  ],
+]);
+
+/** What a version of a kind says a list shows. */
+interface Values {
+  readonly name: string | null;
+  /** The status as the API gives it: a medication's or a dispense's classed, one that states none "unknown". */
+  readonly status: string | null;
+  /** The status as written, when the version states one. */
+  readonly stated: string | null;
+  readonly verification: string | null;
+  readonly criticality: string | null;
+  readonly date: string | null;
+  readonly abatement: string | null;
+}
+
+/** Reads what a version of a kind says a list shows; undefined for a kind `CONTENT` does not list. */
+export function valuesReader(
+  db: Database,
+): (kind: string, version: string) => Values | undefined {
+  const statements = db.prepare(
+    "SELECT predicate, object FROM other WHERE subject = ?",
+  );
+  return (kind, version) => {
+    if (!CONTENT.has(kind)) return undefined;
+    const said = new Map<string, string>();
+    for (const row of statements.all(version))
+      if (!said.has(String(row["predicate"])))
+        said.set(String(row["predicate"]), String(row["object"]));
+    return valuesOf(kind, said);
+  };
+}
+
+/** What a version of a kind says a list shows, from its statements by property (the first of each). */
+function valuesOf(
+  kind: string,
+  said: ReadonlyMap<string, string>,
+): Values | undefined {
+  const content = CONTENT.get(kind);
+  if (content === undefined) return undefined;
+  const of = (property: string | undefined): string | null =>
+    property === undefined ? null : (said.get(property) ?? null);
+  return {
+    name: of(content.name),
+    status:
+      content.classify === undefined
+        ? of(content.status)
+        : content.classify(of(content.status)),
+    stated: of(content.status),
+    verification: of(content.verification),
+    criticality: of(content.criticality),
+    date: of(content.date) ?? of(content.dateOtherwise),
+    abatement: of(content.abatement),
+  };
+}
+
+/**
+ * A name or a search for one as the entries call compares them, case-blind in any script: SQLite's lower() folds A-Z
+ * alone, so "Ácido fólico" would never find "ácido fólico".
+ */
+export function searchKey(text: string): string {
+  return text.normalize("NFC").toLowerCase();
+}
+
+/** An entry's fields worked out from its members' current versions. */
+export interface EntryRow {
+  readonly iri: string;
+  readonly kind: string;
+  readonly lead: string;
+  readonly name: string | null;
+  readonly status: string | null;
+  readonly criticality: string | null;
+  readonly date: string | null;
+  /** The member the date comes from, or null when no member states one. */
+  readonly dateFrom: string | null;
+  /** The member the status comes from (C6), or null when no member states one. */
+  readonly statusFrom: string | null;
+  /** The abatement date of the member the status comes from, for a condition. */
+  readonly abatement: string | null;
+  readonly sources: number;
+}
+
+interface Member {
+  readonly record: string;
+  /** Its current revision. */
+  readonly revision: string;
+  /** Whether a person's ClockDiscounted names the act that generated its current revision (C7). */
+  readonly discounted: number;
+  readonly kind: string;
+  readonly version: string;
+  readonly changed: string | null;
+  readonly observed: string | null;
+  /** Whether its current revision was read from a document: one that was not, the person entered. */
+  readonly documented: number;
+  readonly statusOnlyFromDocuments: number;
+}
+
+/** Criticalities from the highest: an entry shows the highest any member states. */
+const CRITICALITY = ["high", "low", "unable-to-assess"];
+
+/**
+ * The `entry` table (sql/derived.sql), worked out again only for the entries a write touched: each entry's lead, and
+ * its name, status, criticality and date from its members' current versions.
+ */
+export class EntryRows {
+  readonly #put;
+  readonly #members;
+  readonly #befores;
+  readonly #said;
+  readonly #drop;
+  readonly #keep;
+  readonly #entriesOf;
+
+  constructor(readonly db: Database) {
+    // The entries a pass works out, in a table of their own, so that each step reads all of them in one query. Each query
+    // goes from that table out by the indexes (CROSS JOIN keeps the order), so that one entry costs one entry's reads.
+    db.exec(
+      "CREATE TEMP TABLE IF NOT EXISTS entry_rows_at (entry TEXT PRIMARY KEY) WITHOUT ROWID",
+    );
+    this.#put = db.prepare(
+      "INSERT OR IGNORE INTO temp.entry_rows_at (entry) VALUES (?)",
+    );
+    this.#members = db.prepare(
+      `SELECT member.entry, member.record, record.kind, current.version, current.revision,
+              EXISTS (SELECT 1 FROM revision_activity made
+                      JOIN judgment_member discount ON discount.member = made.activity
+                      JOIN persons_judgment judgment ON judgment.iri = discount.judgment
+                        AND judgment.verdict = 'cascade:ClockDiscounted'
+                      WHERE made.revision = current.revision) AS discounted,
+              revision.source_changed_instant AS changed, revision.observed_as_of_instant AS observed,
+              EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
+              COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN record ON record.iri = member.record
+       CROSS JOIN record_kind ON record_kind.class = record.kind
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN revision ON revision.iri = current.revision`,
+    );
+    this.#befores = db.prepare(
+      `SELECT DISTINCT member.entry, judgment.earlier_member AS earlier, placed.member AS later
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN persons_judgment judgment ON judgment.earlier_member = current.revision
+         AND judgment.verdict = 'cascade:Before'
+       JOIN judgment_member placed ON placed.judgment = judgment.iri AND placed.member <> judgment.earlier_member
+       JOIN revision later ON later.iri = placed.member
+       JOIN current shown ON shown.record = later.record AND shown.revision = later.iri
+       JOIN entry_member other ON other.record = later.record AND other.entry = member.entry`,
+    );
+    this.#said = db.prepare(
+      `SELECT other.subject AS version, other.predicate, other.object
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN other ON other.subject = current.version`,
+    );
+    this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
+    this.#keep = db.prepare(
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.#entriesOf = db.prepare(
+      "SELECT entry FROM entry_member WHERE record = ?",
+    );
+  }
+
+  /** The entries the records named are in now. */
+  entriesOf(records: Iterable<string>): Set<string> {
+    const found = new Set<string>();
+    for (const record of records) {
+      const entry = this.#entriesOf.get(record)?.["entry"];
+      if (typeof entry === "string") found.add(entry);
+    }
+    return found;
+  }
+
+  /** Works out again the rows of the entries named: one that has no member left has none. */
+  workOut(entries: Iterable<string>): void {
+    this.db.transaction(() => {
+      const named = new Set(entries);
+      const rows = this.#rowsOf(named);
+      for (const entry of named) {
+        const row = rows.get(entry);
+        if (row === undefined) this.#drop.run(entry);
+        else
+          this.#keep.run(
+            row.iri,
+            row.kind,
+            row.lead,
+            row.name,
+            row.name === null ? null : searchKey(row.name),
+            row.status,
+            row.criticality,
+            row.date,
+            row.date === null ? null : dateKey(row.date),
+            row.dateFrom,
+            row.statusFrom,
+            row.abatement,
+            row.sources,
+          );
+      }
+    });
+  }
+
+  /** Works out every entry's row again. */
+  workOutAll(): void {
+    // The delete and the refill in one transaction: a refill that throws leaves the rows as they were.
+    this.db.transaction(() => {
+      this.db.exec("DELETE FROM entry");
+      this.workOut(
+        this.db
+          .prepare("SELECT DISTINCT entry FROM entry_member")
+          .all()
+          .map((row) => String(row["entry"])),
+      );
+    });
+  }
+
+  /** The entry's row, or undefined when no member of it has a current version. */
+  row(entry: string): EntryRow | undefined {
+    return this.#rowsOf(new Set([entry])).get(entry);
+  }
+
+  /** The rows of the entries named, read in one query a step for all of them. */
+  #rowsOf(entries: ReadonlySet<string>): Map<string, EntryRow> {
+    const { db } = this;
+    db.exec("DELETE FROM temp.entry_rows_at");
+    for (const entry of entries) this.#put.run(entry);
+    const members = group(
+      this.#members.all() as unknown as (Member & { entry: string })[],
+    );
+    const befores = group(
+      this.#befores.all() as unknown as (Before & { entry: string })[],
+    );
+    const said = new Map<string, Map<string, string>>();
+    for (const row of this.#said.all()) {
+      const version = String(row["version"]);
+      let of = said.get(version);
+      if (of === undefined) said.set(version, (of = new Map()));
+      const predicate = String(row["predicate"]);
+      if (!of.has(predicate)) of.set(predicate, String(row["object"]));
+    }
+    db.exec("DELETE FROM temp.entry_rows_at");
+    const rows = new Map<string, EntryRow>();
+    for (const [entry, of] of members)
+      rows.set(
+        entry,
+        rowOf(entry, of, befores.get(entry) ?? [], (member) =>
+          valuesOf(member.kind, said.get(member.version) ?? new Map()),
+        ),
+      );
+    return rows;
+  }
+}
+
+/** An entry's row from its members, the Befores among them, and what each member's current version says. */
+function rowOf(
+  entry: string,
+  members: readonly Member[],
+  befores: readonly Before[],
+  read: (member: Member) => Values | undefined,
+): EntryRow {
+  const [first] = members as [Member, ...Member[]];
+  const values = new Map(
+    members.map((member) => [member.record, read(member)]),
+  );
+  const ranked = ranking(members);
+  // The lead, as lead-member-candidates.rq and lead-members.rq choose it: of the members the person entered when the
+  // entry holds one, else of all, those a Before does not place before another member, ranked.
+  const entered = members.filter((member) => member.documented === 0);
+  const out = placedBefore(befores, members);
+  const lead =
+    ranking(
+      (entered.length > 0 ? entered : members).filter(
+        (member) => !out.has(member.revision),
+      ),
+    )[0] ??
+    ranked[0] ??
+    first;
+  // The status, as status-sources.rq takes it: from the member ranked first among those that state one.
+  const stating = ranking(
+    members.filter((member) => {
+      const said = values.get(member.record);
+      return (
+        (said?.stated != null || said?.verification === "refuted") &&
+        (member.statusOnlyFromDocuments === 0 || member.documented === 1)
+      );
+    }),
+  )[0];
+  const stated = stating === undefined ? undefined : values.get(stating.record);
+  const named = [lead, ...ranked].find(
+    (member) => values.get(member.record)?.name != null,
+  );
+  // The date comes from the member the ladder ranks first among those that state one (C7), as date-sources.rq picks it.
+  const dated = ranking(
+    members.filter((member) => values.get(member.record)?.date != null),
+  )[0];
+  const critical = members
+    .map((member) => values.get(member.record)?.criticality)
+    .filter((each): each is string => each != null)
+    .sort((a, b) => rank(a) - rank(b))[0];
+  return {
+    iri: entry,
+    kind: first.kind,
+    lead: lead.record,
+    name: named === undefined ? null : (values.get(named.record)?.name ?? null),
+    status:
+      stated === undefined
+        ? (CONTENT.get(first.kind)?.classify?.(null) ?? null)
+        : stated.verification === "refuted"
+          ? "refuted"
+          : stated.status,
+    criticality: critical ?? null,
+    date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
+    dateFrom: dated?.record ?? null,
+    statusFrom: stating?.record ?? null,
+    abatement: stated?.abatement ?? null,
+    sources: members.length,
+  };
+}
+
+/** Rows by their entry, in the order read. */
+function group<T extends { readonly entry: string }>(
+  rows: readonly T[],
+): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = grouped.get(row.entry);
+    if (list === undefined) grouped.set(row.entry, [row]);
+    else list.push(row);
+  }
+  return grouped;
+}
+
+function rank(criticality: string): number {
+  const at = CRITICALITY.indexOf(criticality);
+  return at === -1 ? CRITICALITY.length : at;
+}
+
+interface Before {
+  readonly earlier: string;
+  readonly later: string;
+}
+
+/**
+ * The revisions a person's Before places before another member's still shown, unless that one is placed before it in
+ * turn, directly or through others (C4); a Before never places a member the person entered before one read from a
+ * document.
+ */
+function placedBefore(
+  befores: readonly Before[],
+  members: readonly Member[],
+): Set<string> {
+  const documented = new Map(
+    members.map((member) => [member.revision, member.documented]),
+  );
+  const reaches = (from: string, to: string): boolean => {
+    const seen = new Set<string>();
+    const next = [from];
+    for (let at = next.pop(); at !== undefined; at = next.pop())
+      for (const { earlier, later } of befores)
+        if (earlier === at && !seen.has(later)) {
+          if (later === to) return true;
+          seen.add(later);
+          next.push(later);
+        }
+    return false;
+  };
+  return new Set(
+    befores
+      .filter(
+        ({ earlier, later }) =>
+          (documented.get(later) === 0 || documented.get(earlier) === 1) &&
+          !reaches(later, earlier),
+      )
+      .map(({ earlier }) => earlier),
+  );
+}
+
+/**
+ * Members as the ladder's last steps rank their current revisions: those at the latest source change time, with those
+ * carrying none, first; then, among those, the greatest observation time, a member whose act's clock a person discounted
+ * standing beside it (C7); then the least IRI. Instants compare as their kept keys do, as src/current.ts compares them.
+ */
+function ranking(members: readonly Member[]): Member[] {
+  const latest = members.reduce(
+    (most, { changed }) =>
+      changed !== null && changed > most ? changed : most,
+    "",
+  );
+  const atLatest = (member: Member): number =>
+    member.changed === null || member.changed === latest ? 0 : 1;
+  const latestSeen = members.reduce(
+    (most, member) =>
+      atLatest(member) === 0 &&
+      member.discounted === 0 &&
+      member.observed !== null &&
+      member.observed > most
+        ? member.observed
+        : most,
+    "",
+  );
+  const seen = (member: Member): string =>
+    member.discounted === 1 ? latestSeen : (member.observed ?? "");
+  const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  return [...members].sort(
+    (a, b) =>
+      atLatest(a) - atLatest(b) ||
+      order(seen(b), seen(a)) ||
+      order(long(a.record), long(b.record)),
+  );
+}

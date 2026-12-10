@@ -30,11 +30,9 @@ export class Placement {
     readonly filedWith: string | undefined,
     readonly forSubjectsOf: string | undefined,
     readonly fanOut: number,
-    readonly writtenBy: string | undefined,
+    /** What a page calls the records of this placement's class (dct:title). */
     readonly title: string | undefined,
     readonly storesBytes: boolean,
-    /** Whether the build writes this view at every build, not only once the pod holds a record of its kind. */
-    readonly writtenAlways: boolean = false,
     /** Whether this folder holds the records of its class, with their versions and revisions. */
     readonly holdsRecords: boolean = false,
     /** The media type of the archives of the pod's files this folder holds (cascade:holdsFilesInArchivesOfMediaType), by its IANA IRI. */
@@ -60,9 +58,6 @@ export class Layout {
   /** The layout's Turtle, whose relative IRIs resolve against a pod's address when read with it as the base. */
   readonly turtle: string;
   readonly placements: readonly Placement[];
-  readonly viewsFolder: string;
-  /** The placement of the views' folder. */
-  readonly viewsPlacement: Placement;
   /** The folder of syncs' act files (cascade:SyncFromAnotherWriter), outside the set; undefined when the layout gives none. */
   readonly syncsFolder: string | undefined;
   /** The folders of act files, the syncs' among them; a retraction (prov:invalidated) is an activity and no act. */
@@ -75,12 +70,6 @@ export class Layout {
   private constructor(turtle: string, placements: readonly Placement[]) {
     this.turtle = turtle;
     this.placements = placements;
-    const views = placements.filter(({ kind }) => kind === `${CASCADE}View`);
-    const [placement] = views;
-    if (views.length !== 1 || placement?.folder === undefined)
-      throw new Error(`${LAYOUT_FILE} gives no one folder for the views`);
-    this.viewsPlacement = placement;
-    this.viewsFolder = placement.folder;
     this.syncsFolder = placements.find(
       ({ kind, folder }) => kind === SYNC && folder !== undefined,
     )?.folder;
@@ -132,10 +121,8 @@ export class Layout {
             placed.filedWith,
             placed.forSubjectsOf,
             placed.fanOut,
-            placed.writtenBy,
             placed.title,
             placed.storesBytes,
-            placed.writtenAlways,
             placed.holdsRecords,
             placed.archivesOfMediaType,
             placed.holdsRequirements,
@@ -155,13 +142,13 @@ export class Layout {
       PREFIX cascade: <${CASCADE}>
       PREFIX solid: <${SOLID}>
       PREFIX dct: <${DCT}>
-      SELECT ?placement ?kind ?file ?folder ?filedWith ?forSubjectsOf ?fanOut ?writtenBy ?title ?storesBytes ?writtenAlways ?holdsRecords ?archives ?requirements WHERE {
+      SELECT ?placement ?kind ?file ?folder ?filedWith ?forSubjectsOf ?fanOut ?title ?storesBytes ?holdsRecords ?archives ?requirements WHERE {
         ?placement a cascade:Placement .
         OPTIONAL { ?placement solid:forClass ?kind } OPTIONAL { ?placement solid:instance ?file }
         OPTIONAL { ?placement solid:instanceContainer ?folder } OPTIONAL { ?placement cascade:filedWith ?filedWith }
         OPTIONAL { ?placement cascade:forSubjectsOf ?forSubjectsOf } OPTIONAL { ?placement cascade:subfolderPrefixLength ?fanOut }
-        OPTIONAL { ?placement cascade:writtenByQueryPath ?writtenBy } OPTIONAL { ?placement dct:title ?title }
-        OPTIONAL { ?placement cascade:storesBytes ?storesBytes } OPTIONAL { ?placement cascade:writtenAlways ?writtenAlways }
+        OPTIONAL { ?placement dct:title ?title }
+        OPTIONAL { ?placement cascade:storesBytes ?storesBytes }
         OPTIONAL { ?placement cascade:holdsRecords ?holdsRecords }
         OPTIONAL { ?placement cascade:holdsFilesInArchivesOfMediaType ?archives }
         OPTIONAL { ?placement cascade:holdsRequirementsForReadingAPod ?requirements }
@@ -190,10 +177,8 @@ export class Layout {
         value("filedWith"),
         value("forSubjectsOf"),
         Number(value("fanOut") ?? 0),
-        value("writtenBy"),
         value("title"),
         value("storesBytes") === "true",
-        value("writtenAlways") === "true",
         value("holdsRecords") === "true",
         value("archives"),
         value("requirements") === "true",
@@ -202,20 +187,13 @@ export class Layout {
     return new Layout(turtle, placements);
   }
 
-  #inViews(placement: Placement): boolean {
-    return (placement.file ?? placement.folder ?? "").startsWith(
-      this.viewsFolder,
-    );
-  }
-
   /**
    * Whether the file at the path is in a snapshot's set (cascade:Snapshot): named as N9 names a file in a folder the
-   * layout gives, the views' folder aside. A file the layout gives by itself changes in place, and is outside it, and
+   * layout gives. A file the layout gives by itself changes in place, and is outside it, and
    * so is any other file in those folders, such as a `.DS_Store`, `.acl` or `.meta`. The syncs' folder is outside it.
    */
   inSnapshotSet(path: string): boolean {
-    if (path.startsWith(this.viewsFolder) || this.inRequirements(path))
-      return false;
+    if (this.inRequirements(path)) return false;
     if (this.syncsFolder !== undefined && path.startsWith(this.syncsFolder))
       return false;
     return this.#namedInAFolder(path);
@@ -278,12 +256,12 @@ export class Layout {
   }
 
   /**
-   * Where a thing of the class is filed outside the views: by the placement for a property it states, prov:invalidated
+   * Where a thing of the class is filed: by the placement for a property it states, prov:invalidated
    * over prov:used, else by the one for its class alone; undefined when the layout files it nowhere.
    */
   find(kind: string, stating: readonly string[] = []): Placement | undefined {
     const matching = this.placements.filter(
-      (placement) => placement.kind === kind && !this.#inViews(placement),
+      (placement) => placement.kind === kind,
     );
     const stated = matching.filter(
       ({ forSubjectsOf }) =>
@@ -335,25 +313,16 @@ export class Layout {
     return this.#filedWith(`${CASCADE}revisionOf`).path(name, of.folder);
   }
 
-  /** Each view a query writes, listing the things of its class. */
-  get views(): readonly Placement[] {
+  /** Each class of record a page lists, with its title, in the layout's order. */
+  get kinds(): readonly Placement[] {
     return this.placements.filter(
-      ({ writtenBy, kind }) => writtenBy !== undefined && kind !== undefined,
+      ({ holdsRecords, title }) => holdsRecords && title !== undefined,
     );
   }
 
   /** Each file a build writes again, from the pod's other files. */
   get rebuilt(): readonly string[] {
-    return [
-      ...this.built.flatMap(({ file }) => file ?? []),
-      this.typeIndex,
-      this.manifest,
-    ];
-  }
-
-  /** Each file a query writes. */
-  get built(): readonly Placement[] {
-    return this.placements.filter(({ writtenBy }) => writtenBy !== undefined);
+    return [this.typeIndex, this.manifest];
   }
 
   /**

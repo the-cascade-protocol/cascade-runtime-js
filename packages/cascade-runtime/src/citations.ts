@@ -125,7 +125,7 @@ export interface Tie {
   readonly kind?: RecordKind;
 }
 
-export type RecordKind =
+type RecordKind =
   | "lab"
   | "observation"
   | "immunization"
@@ -139,25 +139,22 @@ const answersKind = (held: RecordKind | undefined, kind: RecordKind) =>
   ((held === "lab" || held === "observation") &&
     (kind === "lab" || kind === "observation"));
 
-/** The kind of record a pod question answers with; undefined for one that answers of several kinds. */
-export function kindOfQuestion(question: string): RecordKind | undefined {
-  if (/lab results/.test(question)) return "lab";
-  if (/observations/.test(question)) return "observation";
-  if (/immunizations/.test(question)) return "immunization";
-  if (/procedures/.test(question)) return "procedure";
-  if (/condition/.test(question)) return "condition";
-  if (/medication/.test(question)) return "medication";
-  return undefined;
-}
+/** The kind of record each `list_entries` kind word lists, for those an absence can be of. */
+const KIND_OF_WORD: Readonly<Record<string, RecordKind>> = {
+  "lab-result": "lab",
+  observation: "observation",
+  immunization: "immunization",
+  procedure: "procedure",
+  condition: "condition",
+  medication: "medication",
+};
 
-/**
- * The kind of record a pod tool call answers with; undefined for one that answers of several kinds, as a compact read
- * of every view does: its views each have their own (`kindOfQuestion`), and an absence is held to those of its kind.
- */
-export function kindOfCall(call: Call): RecordKind | undefined {
+/** The kind of record a pod tool call answers with, from its input; undefined for one that answers of several kinds. */
+function kindOfCall(call: Call): RecordKind | undefined {
   if (call.tool === "lab_series" || call.tool === "find_changes") return "lab";
   if (call.tool === "timeline") return "medication";
-  return kindOfQuestion(String(call.input.question ?? ""));
+  const word = call.input.kind;
+  return typeof word === "string" ? KIND_OF_WORD[word] : undefined;
 }
 
 /** The match an absence is held to: its own codes and words, and those of the key item it ties to. */
@@ -176,7 +173,7 @@ export type Backing =
   | { readonly backed: true }
   | { readonly backed: false; readonly reason: string };
 
-export type Mutable = { -readonly [K in keyof Fields]: string[] };
+type Mutable = { -readonly [K in keyof Fields]: string[] };
 export const fresh = (): Mutable => ({
   value: [],
   unit: [],
@@ -477,108 +474,20 @@ function clinicalText(fragment: string, json: boolean): string {
 }
 
 /** The fields of a pod row that say where it came from, not what it records: a retrieval date is not the record's. */
-const PROVENANCE = new Set(["entry", "sources"]);
-
-/** A compact read's views, each with its count, where its part starts and how many rows it shows. */
-interface CompactPage {
-  readonly views: readonly {
-    readonly question: string;
-    readonly total: number;
-    readonly offset: number;
-    readonly shown: number;
-    readonly text: string;
-  }[];
-  readonly next?: unknown;
-}
-
-/** The page an answer is, when it is one of a compact read. */
-function compactPage(answer: string): CompactPage | undefined {
-  try {
-    const value = JSON.parse(answer) as { views?: unknown };
-    return Array.isArray(value.views) ? (value as CompactPage) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The views of a page an absence is held to: those of its kind, or every one when it is of none. */
-const viewsOf = (page: CompactPage, kind: RecordKind | undefined) =>
-  page.views.filter(
-    ({ question }) =>
-      kind === undefined || answersKind(kindOfQuestion(question), kind),
-  );
-
-/** The cells of a compact view that say where a line came from, not what it records: its handle and its sources. */
-const COMPACT_PROVENANCE = new Set(["id", "from"]);
-/** An entry's handle, which may spell a word or a number by chance. */
-const HANDLES = /\b[A-Z][0-9a-f]{8,64}\b/g;
-/** The sources a part of a cell starts with. */
-const SAID_BY = /^S\d+(?:,S\d+)*(?: |$)/;
-
-/** The columns whose cells are given per source, which the sources that said a part start. */
-const PER_SOURCE = new Set([
-  "statuses",
-  "categories",
-  "narrativeTexts",
-  "reasons",
-  "record",
-  "otherRecord",
-]);
+const PROVENANCE = new Set(["id", "entry", "sources"]);
 
 /**
- * A cell without the handles it names and, in a column given per source, the sources that said it. A cell is said by
- * sources only when every part of it starts with them; a text of its own that starts "S1" is no source.
+ * Whether a tool's answer holds what an absence says is not there: any of its rows or items, each read alone without
+ * the fields that say where it came from, or else the whole answer.
  */
-function withoutHandles(cell: string, column: string): string {
-  const parts = cell.split("; ");
-  const said =
-    PER_SOURCE.has(column) && parts.every((part) => SAID_BY.test(part));
-  return (said ? parts.map((part) => part.replace(SAID_BY, "")) : parts)
-    .join("; ")
-    .replace(HANDLES, " ");
-}
-
-/** A compact view's lines, each as its cells by the header's names, its handle and sources left out. */
-function compactLines(text: string): Record<string, string>[] {
-  const [header = "", ...lines] = text.split("\n");
-  const names = header.split("\t");
-  return lines.filter(Boolean).map((line) =>
-    Object.fromEntries(
-      line
-        .split("\t")
-        .map((cell, at) => [names[at] ?? "", cell] as const)
-        .filter(([name, cell]) => cell !== "" && !COMPACT_PROVENANCE.has(name)),
-    ),
-  );
-}
-
-/**
- * Whether a tool's answer holds what an absence says is not there: any of its rows, any line of a compact read's views of
- * the absence's kind (each line read alone, so a date on another line counts for nothing), or the whole answer.
- */
-function answerHolds(
-  answer: string,
-  match: Absence["match"],
-  kind: RecordKind | undefined,
-): boolean {
-  const page = compactPage(answer);
-  if (page !== undefined)
-    return viewsOf(page, kind).some(({ text }) =>
-      compactLines(text).some(
-        (line) =>
-          !RETRACTED.test(line.status ?? "") &&
-          countsAgainst(
-            Object.entries(line)
-              .map(([column, cell]) => withoutHandles(cell, column))
-              .join("\t"),
-            match,
-          ),
-      ),
-    );
+function answerHolds(answer: string, match: Absence["match"]): boolean {
   try {
-    const { rows } = JSON.parse(answer) as { rows?: unknown };
-    if (Array.isArray(rows))
-      return rows.some((row) => {
+    const { rows = undefined, items = rows } = JSON.parse(answer) as {
+      rows?: unknown;
+      items?: unknown;
+    };
+    if (Array.isArray(items))
+      return items.some((row) => {
         const own = Object.fromEntries(
           Object.entries((row ?? {}) as Record<string, unknown>).filter(
             ([name]) => !PROVENANCE.has(name),
@@ -626,81 +535,20 @@ const lookedFor = (absence: Absence) =>
     (absence.match.terms ?? []).filter((it) => it.trim() !== "").length >
   0;
 
-/** A compact call's input without the row its page starts at: all the pages of one read share the rest. */
-const readOf = ({ offset: _, ...rest }: Call["input"]) => rest;
-
-/** The calls that ran the pages of the one compact read a query began: the same tool and input but for the row a page starts at. */
-function pagesOf(ran: readonly Ran[], query: Call): Ran[] {
-  const read = readOf(query.input);
-  return ran.filter(
-    (call) =>
-      call.ok &&
-      call.tool === query.tool &&
-      sameInput(readOf(call.input), read) &&
-      compactPage(call.answer) !== undefined,
-  );
-}
-
 /**
- * Whether the pages of one compact read hold every row of the views of the absence's kind, each from its first row to
- * its last with no gap; for an absence of no kind, every page of the read from its start to the one with no next.
+ * Whether an answer holds every row there is: a page asked from a `cursor` or with a `next` was cut short, and so was
+ * one with fewer rows than its total.
  */
-function readWhole(
-  calls: readonly Ran[],
-  kind: RecordKind | undefined,
-): boolean {
-  if (calls.some(({ input }) => input.entries !== undefined)) return false;
-  const pages = calls
-    .map((call) => ({
-      page: compactPage(call.answer)!,
-      from: Number(call.input.offset ?? 0),
-    }))
-    .sort((a, b) => a.from - b.from)
-    .filter(({ from }, at, all) => from !== all[at - 1]?.from);
-  const counted = pages.every(({ page }) =>
-    page.views.every(({ shown, text }) => compactLines(text).length === shown),
-  );
-  if (pages.length === 0 || !counted) return false;
-  if (kind === undefined)
-    return (
-      pages[0]!.from === 0 &&
-      pages.every(
-        ({ page }, at) =>
-          (page.next as { offset?: unknown } | undefined)?.offset ===
-          pages[at + 1]?.from,
-      )
-    );
-  const parts = new Map<string, { from: number; to: number }[]>();
-  const totals = new Map<string, number>();
-  for (const { page } of pages)
-    for (const { question, total, offset, shown } of viewsOf(page, kind)) {
-      parts.set(question, [
-        ...(parts.get(question) ?? []),
-        { from: offset, to: offset + shown },
-      ]);
-      totals.set(question, total);
-    }
-  return (
-    parts.size > 0 &&
-    [...parts].every(([question, held]) => {
-      let end = 0;
-      for (const part of held.sort((a, b) => a.from - b.from)) {
-        if (part.from > end) return false;
-        end = Math.max(end, part.to);
-      }
-      return end === totals.get(question);
-    })
-  );
-}
-
-/** Whether an answer that is not of a compact read holds every row there is: not cut at a row limit, nor to the entries it asked for. */
 function whole(call: Ran): boolean {
-  if (call.input.entries !== undefined) return false;
+  const cursor = call.input["cursor"];
+  if (cursor !== undefined && cursor !== null) return false;
   try {
     const value = JSON.parse(call.answer) as {
       total?: unknown;
       rows?: unknown;
+      next?: unknown;
     };
+    if (value.next !== undefined && value.next !== null) return false;
     return !(
       typeof value.total === "number" &&
       Array.isArray(value.rows) &&
@@ -761,13 +609,9 @@ export function checkAbsence(
     };
   const answered = calls.filter((call) => call.ok);
   if (answered.length === 0) return { backed: false, reason: "query refused" };
-  const compact = answered.some(
-    (call) => compactPage(call.answer) !== undefined,
-  );
-  const read = compact ? pagesOf(ran, query) : answered;
-  if (read.some((call) => answerHolds(call.answer, match, kind)))
+  if (answered.some((call) => answerHolds(call.answer, match)))
     return { backed: false, reason: "query found it" };
-  return (compact ? readWhole(read, kind) : read.some(whole))
+  return answered.some(whole)
     ? { backed: true }
     : { backed: false, reason: "query cut short" };
 }
@@ -824,7 +668,7 @@ const push = (into: string[], value: unknown) => {
   if (text !== undefined) into.push(text);
 };
 
-/** What the pod's compact read calls a code system, by how a FHIR coding (its URL) or a C-CDA code (its OID) names it. */
+/** The short name of a code system, as system:code writes it, by how a FHIR coding (its URL) or a C-CDA code (its OID) names it. */
 const SYSTEMS: Readonly<Record<string, string>> = {
   "http://loinc.org": "loinc",
   "2.16.840.1.113883.6.1": "loinc",
@@ -841,7 +685,7 @@ const SYSTEMS: Readonly<Record<string, string>> = {
 };
 
 /**
- * A code, and beside it system:code as the compact read writes it when the record names its system, so a citation may give
+ * A code, and beside it system:code when the record names its system, so a citation may give
  * either; a system the record does not name, or one not listed, gives no second form.
  */
 function pushCode(into: string[], code: unknown, system: unknown): void {
@@ -851,7 +695,7 @@ function pushCode(into: string[], code: unknown, system: unknown): void {
   if (bare !== undefined && name !== undefined) into.push(`${name}:${bare}`);
 }
 
-/** A pod's code IRI as the compact read shows it: system:code; undefined for a value that is no code IRI. */
+/** A pod's code IRI as system:code; undefined for a value that is no code IRI. */
 export function shownCode(iri: string): string | undefined {
   const plain = iri.replace(/^https:/, "http:");
   for (const [name, stem] of Object.entries(codeStems)) {
@@ -865,7 +709,7 @@ export function shownCode(iri: string): string | undefined {
   return undefined;
 }
 
-/** What the compact read calls a code system whose stem does not end in its name. */
+/** The short name of a code system whose stem does not end in its name. */
 const SHOWN_AS: Readonly<Record<string, string>> = { SNOMEDCT: "snomed" };
 
 /** A CodeableConcept's codes into `code`, and its text and displays into each of `kinds`. */
@@ -995,7 +839,7 @@ const attribute = (tag: string, name: string) =>
   new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 
 /** A C-CDA entry's fields, its reference ranges left out: value, unit, statusCode, codes, names, ids, times, text. */
-export function ccdaFields(xml: string): Fields {
+function ccdaFields(xml: string): Fields {
   const f = fresh();
   const own = xml.replace(
     /<(\w+:)?referenceRange\b[\s\S]*?<\/(\w+:)?referenceRange>/g,
@@ -1085,7 +929,7 @@ const STATUS_WORDS =
  * a unit, is a value; a range is not), its words, the dates it writes (from or started, a start; stopped, discontinued
  * or ended, an end), its status words and its id.
  */
-export function narrativeFields(xml: string): Fields {
+function narrativeFields(xml: string): Fields {
   const f = fresh();
   const text = plain(xml);
   f.text.push(text);
@@ -1294,7 +1138,6 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   clinicalStatus: ["status"],
   verificationStatus: ["status"],
   workflowStatus: ["status"],
-  lifecycle: ["status"],
   prescribedOrReported: ["status"],
   testCode: ["code"],
   conditionCode: ["code"],
@@ -1329,7 +1172,6 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   noteOrDocumentTypeCodeInOtherSystem: ["code"],
   noteOrDocumentTypeName: ["name"],
   noteOrDocumentTitle: ["name"],
-  noteOrDocumentContentStatus: ["status"],
   noteOrDocumentDate: ["when"],
   narrativeText: ["text"],
   reactionManifestationText: ["text"],
@@ -1354,7 +1196,7 @@ const MEMBER_PREFIX = /^(urn:uuid:\S+) /;
 export interface Held {
   readonly kind: keyof Fields;
   readonly value: string;
-  /** The field it is the value of, and its label when the question gives one; none for a form of a value made only to be matched. */
+  /** The field it is the value of, and its label when the fact gives one; none for a form of a value made only to be matched. */
   readonly name?: string;
   readonly label?: string;
   /** The member record that states it; none for a value of the entry as a whole, such as a merged result. */
@@ -1362,7 +1204,7 @@ export interface Held {
 }
 
 /**
- * What an entry's rows of `entry/What it shows` hold, value by value. A value on a part (a dose, a reference bound) is
+ * What an entry's facts (the store's `allFacts` rows of it) hold, value by value. A value on a part (a dose, a reference bound) is
  * of that part, never of the entry: it is held under no kind, however its field is named.
  */
 export function entryHeld(
@@ -1372,10 +1214,7 @@ export function entryHeld(
   for (const row of rows) {
     const name = (row.field ?? "").split(/[#/:]/).pop() ?? "";
     if (row.value === undefined) continue;
-    const value =
-      name === "lifecycle"
-        ? (row.value.split("#").pop() ?? "").replace(/^Medication/, "")
-        : row.value;
+    const value = row.value;
     const by =
       row.from === undefined || row.from === "" ? {} : { record: row.from };
     const shownAs = {
@@ -1395,18 +1234,18 @@ export function entryHeld(
   return held;
 }
 
-/** A row of `entry/What it shows`: a field's local name and value, the part it sits on if it sits on one, and the record that states it. */
+/** A fact of an entry: a field's local name and value, the part it sits on if it sits on one, and the record that states it. */
 export interface FieldRow {
   readonly name: string;
   readonly value: string;
-  /** The way to the part from the member's values, as the question's `?part` writes it. */
+  /** The way to the part from the member's values, as the fact's `part` writes it. */
   readonly part?: string;
   readonly record?: string;
-  /** The question's `?valueLabel`, when the value has one. */
+  /** The fact's `valueLabel`, when the value has one. */
   readonly label?: string;
 }
 
-/** An entry's rows of `entry/What it shows` by field name, whatever the field is. */
+/** An entry's facts by field name, whatever the field is. */
 export function entryFieldRows(
   rows: readonly Readonly<Record<string, string>>[],
 ): FieldRow[] {
@@ -1474,7 +1313,7 @@ export function ofProperty(
   );
 }
 
-/** What the person's row of `pod/The person this pod is about` holds: each part of a column is "<record> <value>". */
+/** What the person's row of the store's `personFacts` holds: each part of a column is "<record> <value>". */
 export function personHeld(row: Row): Held[] {
   const held: Held[] = [];
   for (const [column, cell] of Object.entries(row))
@@ -1505,7 +1344,7 @@ export const quoted = (quote: string, texts: readonly string[]): boolean =>
   quote.trim() !== "" && holds("text", quote, texts);
 
 /** The fewest words a quote shows anything with, unless the text it is found in is shorter. */
-export const QUOTE_WORDS = 3;
+const QUOTE_WORDS = 3;
 const wordsIn = (text: string) => text.match(/\S+/g)?.length ?? 0;
 
 /** Whether a quote found in one of `texts` is three words, or all of a text of fewer. */

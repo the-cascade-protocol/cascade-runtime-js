@@ -1,7 +1,11 @@
 import { openPod } from "cascade-runtime";
 import { sampleExport } from "cascade-runtime/samples";
+import { keptStore } from "cascade-runtime/store";
 
-const pod = await openPod("pods/alex", { title: "Alex Rivera" });
+const pod = await openPod("pods/alex", {
+  title: "Alex Rivera",
+  store: keptStore,
+});
 const folder = await sampleExport("alex-rivera", "x-e2");
 console.log(await pod.look(folder)); // what the export holds; writes nothing
 
@@ -9,6 +13,12 @@ console.log(await pod.look(folder)); // what the export holds; writes nothing
 const brought = await pod.import(folder, { claimProfiles: (named) => named });
 if (brought.refused) console.log(`Not brought in: ${brought.refused}`);
 
-for (const row of await pod.ask("pod/My active allergies"))
-  console.log(row.allergenName, row.criticality ?? "not stated", row.sources);
+const { items: entries } = await pod.store.entries({
+  kind: "allergy",
+  status: "active",
+});
+for (const { name, criticality, sources } of entries)
+  console.log(
+    `${name}: ${criticality ?? "criticality not stated"}, ${sources} sources`,
+  );
 await pod.close();

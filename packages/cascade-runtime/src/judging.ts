@@ -30,13 +30,11 @@ const STARTED_AT = `${PROV}startedAtTime`;
 export interface Judging {
   readonly core: Pick<
     CorePod,
-    "judge" | "select" | "selectStated" | "vocabularyShapes" | "findingKinds"
+    "judge" | "shownFrom" | "statedOf" | "vocabularyShapes" | "findingKinds"
   >;
   readonly newStore: StoreFactory;
   /** The pod's address, which the judgment's Turtle is parsed against. */
   readonly address: string;
-  /** The IRI the pod's views are under, which no judgment's member is. */
-  readonly views: string;
   readonly time: IdsAndTime;
 }
 
@@ -99,7 +97,7 @@ function failure(error: unknown): string {
  * @throws Error when the Turtle is none, holds more or less than one judgment or retraction, or `judgmentFiled` refuses it.
  */
 async function prepared(
-  { core, newStore, address, views, time }: Judging,
+  { core, newStore, address, time }: Judging,
   turtle: string,
 ): Promise<{ name: string; triples: Triple[] }> {
   let stated: Triple[];
@@ -174,10 +172,7 @@ async function prepared(
   const filed = await judgmentFiled(
     core,
     named,
-    views,
-    {
-      select: (query) => core.selectStated(query),
-    },
+    { statedOf: (subjects) => core.statedOf(subjects) },
     () => core.vocabularyShapes(),
     () => core.findingKinds(),
   );

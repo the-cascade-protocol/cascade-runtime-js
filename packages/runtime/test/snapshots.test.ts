@@ -16,6 +16,7 @@ import { cleosReplay, copied } from "./cleo.js";
 import { got, type Kept, kept } from "./kept.js";
 import { random } from "./random.js";
 import { ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
+import { storeKept } from "../src/node/store-kept.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
@@ -79,6 +80,7 @@ async function cleosWriter(pod: Files, head: Head | undefined) {
     time: { newId: randomId, now: () => "2026-03-04T08:00:00Z" },
     importers: [],
     references: () => Promise.reject(new Error("no tables")),
+    keptStore: await storeKept(),
     ...(head === undefined ? {} : { head }),
   });
 }

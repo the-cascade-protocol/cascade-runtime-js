@@ -38,10 +38,6 @@ name: perf
 #   `reopen-after-kill` and `question-after-update` scenarios), each on a copy of the pod the first import left: /perf/, /perf/runs/, the
 #   summary and the comment have a line for each under "What people do after the first import". A pull request and a push run each
 #   once and leave out `add-one-record`, on Linux and on the Windows and macOS legs alike; the nightly run runs all five three times.
-# - Every run also asks every query of the vocabulary of a copy of the pod the first import left, on the reference engine and, where
-#   the query has a SQL version, in SQL (the `each-query` scenario): /perf/, /perf/runs/, the summary and the comment say what the
-#   adapters' conversion is of the first import and what the SQL versions save, under "What each query costs". A pull request and a
-#   push, and the nightly run, ask them once and without a probe.
 # - A hand-started run can name one scenario (`fresh-first-screen,floor` is the import and its floor) and one size.
 # - Linux is not the only system a person runs this on. A push to main, the nightly run and a hand-started run that asks for
 #   `windows`, `macos` or `all` systems also run the same per-build scenario on a GitHub-hosted Windows runner and a macOS one
@@ -87,8 +83,6 @@ on:
             add-one-record,
             reopen-after-kill,
             question-after-update,
-            each-query,
-            "fresh-first-screen,each-query",
             "reimport-identical,reimport-changed,add-one-record,reopen-after-kill,question-after-update",
           ]
         default: all
@@ -98,7 +92,7 @@ on:
         options: [per-build, synthea-10y, synthea-lifetime]
         default: per-build
       large:
-        description: "Also run the large size"
+        description: "Also run the large size through the scenarios (the old build; the store timing always times it)"
         type: boolean
         default: false
       scanner:
@@ -115,6 +109,14 @@ on:
         type: choice
         options: [auto, plain]
         default: auto
+      store:
+        description: "Time the new store (#1124) alone, not the scenarios: it runs beside them on a push, the nightly run and a hand-started run of every scenario"
+        type: boolean
+        default: false
+      vocabulary:
+        description: "The store timing only: the vocabulary's branch to time against, in place of its default branch (an epic's)"
+        type: string
+        default: ""
 
 concurrency:
   group: perf-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -125,9 +127,79 @@ permissions:
 
 jobs:
   # The measurement. It writes nothing to the repository: the file is kept as an artifact for the two jobs after it.
+  # The new store (#1124) on both large records, the ten-year and the lifetime one: an import with no build taken into it,
+  # the entry calls, and what it works out. It runs on a push, every night and on a hand-started run that names no one
+  # scenario, beside the scenarios; `store` runs it alone. The scenarios' old import of the lifetime record ran past the
+  # job's two hours every night (run 48054194875); this one takes about a minute.
+  store:
+    name: store timing
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.store || inputs.scenario == '' || inputs.scenario == 'all') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CASCADE_TEST_OFFLINE: "1"
+    defaults:
+      run:
+        working-directory: cascade-runtime-js
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: cascade-runtime-js
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: cascade-runtime-js/package-lock.json
+      - uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main
+        with:
+          checkout-only: "true"
+      - name: the vocabulary's branch asked for
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.vocabulary != '' }}
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
+          BRANCH: ${{ inputs.vocabulary }}
+        run: |
+          set -euo pipefail
+          rm -rf cascade-vocabulary
+          git clone --quiet --depth 1 --branch "$BRANCH" https://github.com/the-cascade-protocol/cascade-vocabulary cascade-vocabulary
+      - run: npm ci
+      - run: npx tsc -b packages/pod-store
+      - name: the ten-year record
+        run: node packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/syn-c521b4f4b8f5b303.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: the lifetime record
+        run: node --max-old-space-size=6000 packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/synthea-lifetime-a8b18ea4.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: the lifetime record, by span
+        env:
+          CASCADE_SPANS: "1"
+        run: node --max-old-space-size=6000 packages/pod-store/dist/test/time-import.js ../cascade-bridge-adapter-fhir-r4/bench/synthea-lifetime-a8b18ea4.json.gz | tee -a "$GITHUB_STEP_SUMMARY"
+      # A note, a judgment, an entry session and a small import into a pod that holds a small, the ten-year and the lifetime record.
+      - run: npx tsc -b packages/cascade-runtime && node packages/runtime/dist/src/node/cli.js adapters
+      - name: writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          for size in small synthea-10y synthea-lifetime; do
+            node --max-old-space-size=6000 --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/time-writes.js "$size" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      # The ten-year and the lifetime record imported as an app imports them: pod.import, then pod.match, each timed, then by span.
+      - name: an app's import
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          for size in synthea-10y synthea-lifetime; do
+            node --max-old-space-size=6000 --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/time-app-import.js "$size" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
   perf:
     name: performance file
     runs-on: ubuntu-latest
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.store) }}
     timeout-minutes: 120
     outputs:
       # The day the files are kept under, decided once so that a run that crosses midnight names one folder.
@@ -232,7 +304,9 @@ jobs:
         run: |
           set -euo pipefail
           sizes="synthea-10y"
-          if [ "$EVENT" = schedule ] || [ "$LARGE" = true ]; then sizes="synthea-10y,synthea-lifetime"; fi
+          # The lifetime record through the scenarios only when a hand-started run asks for it: the old import ran past the job's
+          # limit every night, and the store timing job times the lifetime record on the new store.
+          if [ "$LARGE" = true ]; then sizes="synthea-10y,synthea-lifetime"; fi
           if [ -n "$SIZE" ] && [ "$SIZE" != per-build ]; then sizes="$SIZE"; fi
           args="--size $sizes"
           # The large size once, each job once and with no CPU profile: with the patient claimed, one fresh import of it took 39

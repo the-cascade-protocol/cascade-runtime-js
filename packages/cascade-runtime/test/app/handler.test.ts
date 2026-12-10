@@ -47,7 +47,11 @@ const {
       ) => Promise<Response>;
       headers?: Record<string, string>;
     },
-  ) => { pods(input: object): Promise<unknown> };
+  ) => {
+    pods(input: object): Promise<unknown>;
+    imports(input: object): Promise<{ items: { id: string }[] }>;
+    unheldTables(input: object): Promise<unknown>;
+  };
   PAGE_TOOLS: { name: string }[];
   TOOLS: { name: string; tier: string; opens?: true }[];
 };
@@ -97,7 +101,7 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
     before(async () => {
       folder = await mkdtemp(join(tmpdir(), "app-handler-"));
       await replayKit("alex-rivera", join(folder, "alex-rivera"), {
-        through: "E2",
+        through: "E3",
       });
       api = podApi(nodeHost({ folder }));
       const launch = newLaunch();
@@ -143,7 +147,7 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
       );
     });
 
-    it("returns the pods' names at `pods`, and a named question's rows at `answers`, to a request that holds the launch cookie", async () => {
+    it("returns the pods' names at `pods`, and a pod's imports at `imports`, to a request that holds the launch cookie", async () => {
       const pods = await post("pods", { origin, cookie });
       assert.equal(pods.status, 200);
       assert.deepEqual(
@@ -152,21 +156,38 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
         ),
         ["alex-rivera"],
       );
-      const answered = await post(
-        "answers",
+      const listed = await post(
+        "imports",
         { origin, cookie },
         { pod: "alex-rivera" },
       );
-      assert.equal(answered.status, 200);
-      const { answers } = (await answered.json()) as {
-        answers: Record<string, unknown[]>;
-      };
-      assert.ok(answers["pod/What each import brought in"]!.length > 0);
+      assert.equal(listed.status, 200);
+      const { items } = (await listed.json()) as { items: unknown[] };
+      assert.ok(items.length > 0);
+    });
+
+    it("gives through `remoteApi` the pod's imports newest first, and the table versions it was matched with that the app does not hold", async () => {
+      const remote = remoteApi(`${origin}/`, {
+        fetch,
+        headers: { origin, cookie },
+      });
+      const oldest = (await remote.imports({ pod: "alex-rivera" })).items;
+      const newest = (
+        await remote.imports({ pod: "alex-rivera", order: "desc" })
+      ).items;
+      assert.ok(oldest.length > 1);
+      assert.deepEqual(
+        newest.map(({ id }) => id),
+        oldest.map(({ id }) => id).reverse(),
+      );
+      assert.deepEqual(await remote.unheldTables({ pod: "alex-rivera" }), {
+        versions: [],
+      });
     });
 
     it("answers 400 with the rules' reason for a pod there is none of", async () => {
       const refused = await post(
-        "answers",
+        "entries",
         { origin, cookie },
         { pod: "nobody" },
       );
@@ -633,21 +654,21 @@ describe("Running the read tools over HTTP · GET /tools, POST /tools/<name>", (
 
   it("responds 400, with the tool's refusal in `refused`, for input the tool's schema refuses", async () => {
     const { request, cookie } = served();
-    const wrong = await run(request, cookie(), "ask", {
+    const wrong = await run(request, cookie(), "list_entries", {
       pod: "x",
-      question: "SELECT * WHERE {}",
+      limit: 0,
     });
     assert.equal(wrong.status, 400);
-    assert.match(
-      ((await wrong.json()) as { refused: string }).refused,
-      /must be one of/,
+    assert.equal(
+      typeof ((await wrong.json()) as { refused: string }).refused,
+      "string",
     );
   });
 
   it("responds 423 with `{ unopened, refused }`, as `/api/` does, for an encrypted pod that is not open", async () => {
     const { request, cookie } = served(
       stubApi({
-        ask: async () => {
+        store: async () => {
           throw Object.assign(new Error("the pod is sealed"), {
             name: "Unopened",
             outcome: "secret needed",
@@ -655,10 +676,7 @@ describe("Running the read tools over HTTP · GET /tools, POST /tools/<name>", (
         },
       }),
     );
-    const locked = await run(request, cookie(), "ask", {
-      pod: "sealed",
-      format: "compact",
-    });
+    const locked = await run(request, cookie(), "counts", { pod: "sealed" });
     assert.equal(locked.status, 423);
     assert.deepEqual(await locked.json(), {
       unopened: "secret needed",

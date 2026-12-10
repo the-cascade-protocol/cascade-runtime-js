@@ -1,0 +1,294 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+import { StoreHeld } from "../src/held.js";
+import { newPodStore } from "../src/node.js";
+import { fixtureStore, loadTurtle, PREFIXES, workOutAll } from "./derived.js";
+import { parsed } from "./fixtures.js";
+
+// A pod of one allergy with two revisions, the later from a document and the earlier from another, one condition entered
+// by hand, and a table series of which the pod's own files describe two versions, the second revising the first.
+// What the store holds gives each record's current revision (C2), the documents a judgment names its members by
+// (naming.feature: a Same names the document each member was shown from), and the version the pod names (M10).
+
+const POD = `
+:allergy a cascade:AllergyRecord .
+:allergyV1 prov:specializationOf :allergy .
+:allergyV2 prov:specializationOf :allergy .
+:allergyR1 a cascade:Revision ; cascade:revisionOf :allergy ; cascade:version :allergyV1 ;
+  prov:wasDerivedFrom :first ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+:allergyR2 a cascade:Revision ; cascade:revisionOf :allergy ; cascade:version :allergyV2 ; prov:wasRevisionOf :allergyR1 ;
+  prov:wasDerivedFrom :second ; cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime .
+:condition a cascade:ConditionRecord .
+:conditionV prov:specializationOf :condition .
+:conditionR a cascade:Revision ; cascade:revisionOf :condition ; cascade:version :conditionV .
+:series a cascade:ReferenceSeries .
+:table1 prov:specializationOf :series .
+:table2 prov:specializationOf :series ; prov:wasRevisionOf :table1 .
+`;
+
+describe("what the store kept beside a pod gives a step", () => {
+  let held: StoreHeld;
+  before(async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "records.ttl", POD);
+    workOutAll(store);
+    held = new StoreHeld(store);
+  });
+
+  it("gives a record the documents of its current revision, a revision its own, and one entered by hand none", () => {
+    assert.deepEqual(
+      held.shownFrom(["urn:x:allergy", "urn:x:allergyR1", "urn:x:condition"]),
+      new Map([
+        ["urn:x:allergy", new Set(["urn:x:second"])],
+        ["urn:x:allergyR1", new Set(["urn:x:first"])],
+        ["urn:x:condition", new Set()],
+      ]),
+    );
+  });
+
+  it("leaves out a name that is neither a record nor a revision", () => {
+    assert.deepEqual(held.shownFrom(["urn:x:allergyV1"]), new Map());
+  });
+
+  it("names of each series the version the pod's files describe that none of them revises", () => {
+    assert.deepEqual(
+      held.namedVersions(),
+      new Map([["urn:x:series", ["urn:x:table2"]]]),
+    );
+  });
+});
+
+// M1: the matcher takes an arrival once a matcher run is informed by it. An import, a session of hand entry, a connect to
+// a server and a sync are arrivals; a sync brought what the acts it names generated. One whose records are neither the
+// subject's (a version naming the subject as its patient) nor a server's brought nothing the matcher takes (M2).
+const ARRIVALS = `
+:me a cascade:Subject .
+:labs a cascade:LaboratoryTestResult .
+:labsV prov:specializationOf :labs ; cascade:patient :me .
+:server a cascade:Server .
+:serverV prov:specializationOf :server .
+:other a cascade:ProblemOrDiagnosis .
+:otherV prov:specializationOf :other .
+:labsR a cascade:Revision ; cascade:revisionOf :labs ; cascade:version :labsV ; prov:wasRevisionOf :taken ;
+  prov:wasGeneratedBy :late .
+:taken a cascade:Revision ; cascade:revisionOf :labs ; cascade:version :labsV ; prov:wasGeneratedBy :done .
+:serverR a cascade:Revision ; cascade:revisionOf :server ; cascade:version :serverV ; prov:wasGeneratedBy :elsewhere .
+:otherR a cascade:Revision ; cascade:revisionOf :other ; cascade:version :otherV ; prov:wasGeneratedBy :typed .
+:late a cascade:DocumentImport ; prov:startedAtTime "2026-03-01T00:00:00Z"^^xsd:dateTime .
+:done a cascade:DocumentImport ; prov:startedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .
+:sync a cascade:SyncFromAnotherWriter ; prov:wasInformedBy :elsewhere ;
+  prov:startedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .
+:elsewhere a prov:Activity .
+:typed a cascade:HandEntrySession ; prov:startedAtTime "2026-01-15T00:00:00Z"^^xsd:dateTime .
+:run a cascade:MatcherRun ; prov:wasInformedBy :done .
+`;
+
+describe("the arrivals the matcher has not taken", () => {
+  it("lists, oldest first, each arrival no matcher run is informed by that brought the subject's or a server's records", async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "acts.ttl", ARRIVALS);
+    workOutAll(store);
+    assert.deepEqual(new StoreHeld(store).notTaken(), [
+      "urn:x:sync",
+      "urn:x:late",
+    ]);
+  });
+});
+
+describe("a record's current version with files the store does not hold yet", () => {
+  it("is the ladder's pick over them too, and leaves what the store holds, and what it knows of it, as it was (C2)", async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "records.ttl", POD);
+    workOutAll(store);
+    const held = new StoreHeld(store);
+    const later = {
+      path: "later.ttl",
+      triples: await parsed(
+        `${PREFIXES}
+        :allergyV3 prov:specializationOf :allergy .
+        :allergyR3 a cascade:Revision ; cascade:revisionOf :allergy ; cascade:version :allergyV3 ;
+          prov:wasRevisionOf :allergyR2 ; prov:wasDerivedFrom :third ;
+          cascade:observedAsOf "2026-03-01T00:00:00Z"^^xsd:dateTime .`,
+        "later.ttl",
+      ),
+    };
+    const loads = store.loads;
+    assert.deepEqual(
+      held.currentWith(["urn:x:allergy"], [later]),
+      new Map([["urn:x:allergy", "urn:x:allergyV3"]]),
+    );
+    assert.deepEqual(
+      held.currentOf(["urn:x:allergy"]),
+      new Map([["urn:x:allergy", "urn:x:allergyV2"]]),
+    );
+    assert.equal(store.loads, loads);
+    // No revision the store holds is derived from :third, so a file describing it gives it no document row.
+    await loadTurtle(store, "third.ttl", `:third :says "third" .`);
+    assert.deepEqual(
+      store.db
+        .prepare("SELECT iri FROM document WHERE iri = 'urn:x:third'")
+        .all(),
+      [],
+    );
+  });
+});
+
+// M7: a matcher Same applied one version of a series; once the pod names another, that Same counts on what the version
+// it names finds. A Same whose every assertion a release retracted counts on nothing. The Same also cites the version
+// of a record it joined, which has another version since: a record is no reference series, so that one is never named.
+const USED = `
+:series a cascade:ReferenceSeries .
+:table1 prov:specializationOf :series .
+:table2 prov:specializationOf :series ; prov:wasRevisionOf :table1 .
+:allergy a cascade:AllergyOrIntolerance .
+:allergyV1 prov:specializationOf :allergy .
+:allergyV2 prov:specializationOf :allergy .
+:same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ;
+  prov:wasDerivedFrom :table1 , :allergyV1 .
+:asserted a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :same .
+:other a cascade:ReferenceSeries .
+:otherTable prov:specializationOf :other .
+:retracted a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ;
+  prov:wasDerivedFrom :otherOld .
+:otherOld prov:specializationOf :other .
+:otherTable prov:wasRevisionOf :otherOld .
+:gone a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :retracted .
+:release a prov:Activity ; prov:invalidated :gone .
+`;
+
+describe("the versions a pod names over those its matcher's Sames used", () => {
+  it("names the series' named version for a Same an assertion still keeps, and none for one retracted (M7)", async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "used.ttl", USED);
+    workOutAll(store);
+    assert.deepEqual(new StoreHeld(store).namedOverUsed(), ["urn:x:table2"]);
+  });
+});
+
+// N15: the matcher's judgments under a rule, each assertion of one that no act invalidates, with its rule list version.
+const ASSERTED = `
+:same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ;
+  cascade:matcherRule :r1 .
+:standing a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :same ; cascade:assertedUnderRuleListVersion :list2 .
+:retracted a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :same ; cascade:assertedUnderRuleListVersion :list1 .
+:release a prov:Activity ; prov:invalidated :retracted .
+:other a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ;
+  cascade:matcherRule :r2 .
+:otherAsserted a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :other ; cascade:assertedUnderRuleListVersion :list2 .
+`;
+
+describe("the standing assertions of the matcher's judgments under some rules", () => {
+  it("gives each assertion no act invalidates of a judgment under a rule asked, with its rule and rule list version (N15)", async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "judgments.ttl", ASSERTED);
+    workOutAll(store);
+    assert.deepEqual(new StoreHeld(store).standingAssertions(["urn:x:r1"]), [
+      { assertion: "urn:x:standing", rule: "urn:x:r1", version: "urn:x:list2" },
+    ]);
+  });
+});
+
+describe("whether an act in a snapshot's ancestry filed findings no person answered", () => {
+  it("is true of the findings of a pull whose clock was behind, and false of those the person acknowledged", async () => {
+    const held = new StoreHeld(await fixtureStore("a-clock-found-behind"));
+    assert.deepEqual(
+      [
+        "provenance/imports/sk/skewed-pull.ttl",
+        "provenance/imports/ea/earlier-skewed-pull.ttl",
+      ].map((path) => held.filedUnanswered("urn:x:skewedPullSnapshot", [path])),
+      [true, false],
+    );
+  });
+});
+
+describe("the profiles held back", () => {
+  it("are those a person's About stands against a counting NotAbout of no later NotAbout of that person (M2a)", async () => {
+    const held = new StoreHeld(
+      await fixtureStore(
+        "a-profile-judged-both-about-and-not-about-is-held-back",
+      ),
+    );
+    assert.deepEqual(held.heldBackProfiles(), [
+      "urn:x:claimedAgain",
+      "urn:x:threePeople",
+      "urn:x:twoParents",
+    ]);
+  });
+});
+
+describe("the patient profiles an act named", () => {
+  it("are the patients the versions of the revisions it generated name, and not another act's", async () => {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "records.ttl",
+      `:a a cascade:AllergyRecord . :aV prov:specializationOf :a ; cascade:patient :p1 .
+:aR a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV ; prov:wasGeneratedBy :import .
+:b a cascade:AllergyRecord . :bV prov:specializationOf :b ; cascade:patient :p2 .
+:bR a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV ; prov:wasGeneratedBy :import .
+:c a cascade:AllergyRecord . :cV prov:specializationOf :c ; cascade:patient :p3 .
+:cR a cascade:Revision ; cascade:revisionOf :c ; cascade:version :cV ; prov:wasGeneratedBy :later .`,
+    );
+    workOutAll(store);
+    assert.deepEqual(new StoreHeld(store).patientsNamedBy("urn:x:import"), [
+      "urn:x:p1",
+      "urn:x:p2",
+    ]);
+  });
+});
+
+describe("the sources of the subject's records", () => {
+  it("names the server a document names, else who it is attributed to by label or by the name its record states (M2)", async () => {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "records.ttl",
+      `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix foaf: <http://xmlns.com/foaf/0.1/> .
+:me a cascade:Subject .
+:a a cascade:AllergyRecord . :aV prov:specializationOf :a ; cascade:patient :me .
+:aR a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV ; prov:wasDerivedFrom :pulled .
+:b a cascade:AllergyRecord . :bV prov:specializationOf :b ; cascade:patient :me .
+:bR a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV ; prov:wasDerivedFrom :report .
+:c a cascade:AllergyRecord . :cV prov:specializationOf :c ; cascade:patient :me .
+:cR a cascade:Revision ; cascade:revisionOf :c ; cascade:version :cV ; prov:wasDerivedFrom :letter .
+:d a cascade:AllergyRecord . :dV prov:specializationOf :d ; cascade:patient :stranger .
+:dR a cascade:Revision ; cascade:revisionOf :d ; cascade:version :dV ; prov:wasDerivedFrom :elsewhere .
+:pulled a prov:Entity ; cascade:serverBaseUrl "https://fhir.example/r4" .
+:report a prov:Entity ; prov:wasAttributedTo :lab .
+:lab a prov:Organization ; rdfs:label "Northwind Genetics" .
+:letter a prov:Entity ; prov:wasAttributedTo :clinic .
+:clinicV prov:specializationOf :clinic ; foaf:name "Harbor Clinic" .
+:elsewhere a prov:Entity ; cascade:serverBaseUrl "https://other.example/r4" .`,
+    );
+    workOutAll(store);
+    const { servers, authors } = new StoreHeld(store).sourcesOf();
+    assert.deepEqual(
+      { servers, authors: [...authors].sort() },
+      {
+        servers: ["https://fhir.example/r4"],
+        authors: ["Harbor Clinic", "Northwind Genetics"],
+      },
+    );
+  });
+});
+
+describe("a record's revisions as the ladder reads them", () => {
+  it("leaves out a revision that names no version, which current-revisions.rq can never make current (C1)", async () => {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "revisions.ttl",
+      `:allergy a cascade:AllergyOrIntolerance .
+       :allergyV1 prov:specializationOf :allergy .
+       :allergyR1 a cascade:Revision ; cascade:revisionOf :allergy ; cascade:version :allergyV1 .
+       :allergyR2 a cascade:Revision ; cascade:revisionOf :allergy .`,
+    );
+    workOutAll(store);
+    assert.deepEqual(
+      new StoreHeld(store)
+        .revisionsOf(["urn:x:allergy"])
+        .revisions.map(({ revision, version }) => [revision, version]),
+      [["urn:x:allergyR1", "urn:x:allergyV1"]],
+    );
+  });
+});

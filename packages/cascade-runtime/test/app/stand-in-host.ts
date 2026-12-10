@@ -5,7 +5,6 @@ import { Unopened } from "@cascade-runtime/runtime";
 import type { PodHost } from "../../src/app/pod-api.js";
 import type { Pod } from "../../src/pod.js";
 
-type Rows = readonly Record<string, unknown>[];
 type Told = (...args: never[]) => unknown;
 
 /** What the host says of one pod. A pod the table has no entry for is not there; opening its name makes it, as a folder does. */
@@ -16,8 +15,6 @@ export interface PodTable {
   titled?: boolean;
   /** Set when the pod is encrypted: it opens only with these words. */
   secret?: string;
-  /** The rows of each named question; a function is asked at each call. */
-  answers?: Record<string, Rows | (() => Rows)>;
   /** The table versions the pod names that the app does not hold. */
   unheld?: readonly string[];
   /** What the pod's open of newer tables settles to. */
@@ -32,7 +29,7 @@ export interface PodTable {
   other?: Record<string, Told>;
 }
 
-/** One call the host or one of its pods was given, in order: `on` is `pods.open`, `pod.ask` and so on. */
+/** One call the host or one of its pods was given, in order: `on` is `pods.open`, `pod.look` and so on. */
 export interface Call {
   on: string;
   pod?: string;
@@ -44,7 +41,6 @@ export interface StandInOptions {
   tables?: unknown;
   /** The host's `tables()` throws this. */
   tablesFail?: Error;
-  compact?: PodHost["compact"];
   hospitals?: PodHost["hospitals"];
   world?: PodHost["world"];
   opensEncrypted?: boolean;
@@ -94,10 +90,6 @@ export function standIn(
   };
 
   function podOf(name: string, entry: PodTable): Pod {
-    const rowsOf = (question: string): Rows => {
-      const given = entry.answers?.[question];
-      return typeof given === "function" ? given() : (given ?? []);
-    };
     const looked = told(entry, name, "look");
     const imported = told(entry, name, "import");
     const matched = told(entry, name, "match");
@@ -117,11 +109,15 @@ export function standIn(
         return entry.titled ?? entry.title !== undefined;
       },
       head: undefined,
-      opened: entry.opened ?? Promise.resolve(undefined),
-      ask: async (question: string) => {
-        record("pod.ask", [question], name);
-        return rowsOf(question);
+      // A store that holds no entry, for the reads PodApi makes of the pod's medications and labs, and its counts; its
+      // review is `other.review`'s.
+      store: {
+        medicationHistory: () => [],
+        labResults: () => [],
+        counts: () => [],
+        review: () => other("review")?.() ?? [],
       },
+      opened: entry.opened ?? Promise.resolve(undefined),
       unheldTableVersions: async () => {
         record("pod.unheldTableVersions", [], name);
         return [...(entry.unheld ?? [])];
@@ -239,12 +235,6 @@ export function standIn(
         record("restore");
         for (const name of options.restores!) table[name] ??= {};
         return options.restores!;
-      },
-    }),
-    ...(options.compact !== undefined && {
-      compact: (...args: Parameters<NonNullable<PodHost["compact"]>>) => {
-        record("compact", [args[0], args[2]]);
-        return options.compact!(...args);
       },
     }),
     tables: async () => {

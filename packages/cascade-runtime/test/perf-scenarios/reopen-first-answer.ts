@@ -10,11 +10,12 @@ import {
   stepper,
   type TraceNote,
 } from "../perf-job.js";
+import { entriesOf, readStore } from "../perf-store.js";
 import { clockRow, type Row } from "../perf-rows.js";
 
 /** The first and the second read of a reopened pod: the bench's, so the numbers continue its. */
-export const FIRST_READ = "pod/My active conditions";
-export const SECOND_READ = "pod/My active medications";
+export const FIRST_READ = entriesOf("condition", "active");
+export const SECOND_READ = entriesOf("medication", "active");
 
 /** A pod that already holds the record is opened, asked two questions and closed. */
 export async function measureReopen(job: Job): Promise<Measured> {
@@ -29,8 +30,8 @@ export async function measureReopen(job: Job): Promise<Measured> {
       const opened = await step("open", () =>
         openedAt(job.folder, job.encrypted),
       );
-      await step("first-read", () => opened.ask(FIRST_READ));
-      await step("second-read", () => opened.ask(SECOND_READ));
+      await step("first-read", () => readStore(opened, FIRST_READ));
+      await step("second-read", () => readStore(opened, SECOND_READ));
       rssBytes = process.memoryUsage.rss();
       await step("close", () => opened.close());
     },

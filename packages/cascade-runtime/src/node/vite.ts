@@ -3,30 +3,14 @@ import { cp, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HtmlTagDescriptor, Plugin } from "vite";
-import type { Section } from "../app/said.js";
 import { acceptOptions } from "../options.js";
-import type { Pod } from "../pod.js";
-import type { Tables } from "../tables.js";
 import { aboutBody, DEMO_WORKER, demoFiles } from "./app/build.js";
 import { devOptions, under } from "./app/dev-options.js";
 
 export { DEMO_WORKER, devOptions, under };
 
-/**
- * What the pod's page asks the tables of it, asked as the page asks it, through PodApi with the app's tiles as
- * `sections`, for `samplesToPublish`'s `lookups`: the names a first visit draws before the engine. A lookup PodApi
- * swallows fails the build. An app with its own tiles gives `(pod, tables) => looks(pod, tables, { sections })`.
- */
-export async function looks(
-  pod: Pod,
-  tables: Tables,
-  options: { sections?: readonly Section[] } = {},
-): Promise<void> {
-  return (await import("./app/first-paint.js")).looks(pod, tables, options);
-}
-
 /** Where the runtime's files go under the base, as `configureRuntime({ base })` names them. */
-export const RUNTIME_FOLDER = "cascade-runtime/";
+const RUNTIME_FOLDER = "cascade-runtime/";
 
 /** The file of the browser build that lists, for each entry, the files a page loads with it. */
 const PRELOADS = "preloads.json";
@@ -36,7 +20,7 @@ const IMPORTS: Record<string, string> = {
   app: "cascade-runtime/app",
 };
 
-export interface CascadeRuntimeOptions {
+interface CascadeRuntimeOptions {
   /** Whether this is the build that runs the runtime in the page; the plugin does nothing for another. Default true. */
   browser?: boolean;
   /** Where the runtime's files go under the base. Default `RUNTIME_FOLDER`. */

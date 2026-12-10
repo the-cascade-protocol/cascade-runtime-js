@@ -1,10 +1,5 @@
 import type { AdaptersOf } from "./adapter.js";
-import {
-  BuildFailure,
-  CorePod,
-  type PodBuildOption,
-  type Performed,
-} from "./core-pod.js";
+import { CorePod, type CorePodOptions, type Performed } from "./core-pod.js";
 import { StoryTime } from "./ids.js";
 import type { Files } from "./files.js";
 import type { Importer } from "./importer.js";
@@ -12,9 +7,10 @@ import type { Layout } from "./layout.js";
 import { References } from "./references.js";
 import { savedOutputAdapter, stemsOf } from "./saved-output-adapter.js";
 import { CASCADE, type StepFile } from "./step.js";
-import type { StoreFactory } from "./store.js";
+import { type Rows, type StoreFactory, Union } from "./store.js";
+import { podFiles } from "./dataset.js";
 import type { ProposalAnswer, Step, StepKind, Story } from "./story.js";
-import { PAV, PROV } from "./words.js";
+import { PROV } from "./words.js";
 
 const FOAF = "http://xmlns.com/foaf/0.1/";
 
@@ -62,7 +58,7 @@ export interface Proposal {
 export type Proposer = (proposal: Proposal) => Promise<Performed>;
 
 /** Performs a story's step by turning it into its inputs and calling the pod's step of its kind. */
-export type Perform = (
+type Perform = (
   pod: CorePod,
   step: Step,
   story: StorySide,
@@ -79,7 +75,7 @@ function inStory(folder: string, path: string): string {
  * Whether the story saves converted output in `converted`, an import step's own folder under `bridge/`. A step whose
  * folder holds any reads it; a step whose folder holds none has its download converted.
  */
-export async function savesConvertedOutput(
+async function savesConvertedOutput(
   source: Pick<Files, "list">,
   converted: string,
 ): Promise<boolean> {
@@ -108,6 +104,7 @@ const SETTING = /<urn:cascade:revision-setting:([^>]+)>/g;
  * story's mistake, and throws.
  */
 async function revisionsNamed(
+  story: Pick<StorySide, "layout" | "newStore">,
   pod: CorePod,
   bytes: Uint8Array,
 ): Promise<Uint8Array> {
@@ -115,7 +112,9 @@ async function revisionsNamed(
   const named = new Map<string, string>();
   for (const [placeholder, version = ""] of text.matchAll(SETTING)) {
     if (named.has(placeholder)) continue;
-    const { rows } = await pod.select(
+    const { rows } = await selectedOver(
+      story,
+      pod,
       `SELECT DISTINCT ?revision WHERE { ?revision <https://ns.cascadeprotocol.org/cascade#version> <${version}> }`,
     );
     const [only] = rows;
@@ -132,6 +131,27 @@ async function revisionsNamed(
       (placeholder) => named.get(placeholder) ?? placeholder,
     ),
   );
+}
+
+/**
+ * The query's rows over every file of the writer's pod: a story names what it judges by what the pod holds, so it reads
+ * the pod whole, as no app does.
+ */
+async function selectedOver(
+  {
+    layout,
+    newStore,
+  }: { readonly layout: Layout; readonly newStore: StoreFactory },
+  pod: CorePod,
+  query: string,
+): Promise<Rows> {
+  const union = new Union(newStore());
+  try {
+    await podFiles(pod.files, layout, pod.files.iri, union);
+    return await union.select(query);
+  } finally {
+    union.store.free?.();
+  }
 }
 
 const ACT_OF_STEP = /<urn:cascade:act-of-step:([^>]+)>/g;
@@ -264,6 +284,7 @@ export const PERFORMERS: Performers = {
       const named = {
         ...judgment,
         bytes: await revisionsNamed(
+          story,
           pod,
           actsNamed(story, judgment.bytes, happened.steps),
         ),
@@ -380,10 +401,10 @@ export interface ReplayOptions {
   readonly proposer?: Proposer;
   /** The runtime performing its acts, as N7 names it. */
   readonly runtime: string;
+  /** A store kept beside each writer's pod, made over its files, which the matcher runs over (`CorePodOptions.keptStore`). */
+  readonly keptStore: CorePodOptions["keptStore"];
   /** The tables the pod is given, instead of the story's own `references/`. */
   readonly references?: () => Promise<References>;
-  /** When given, the files the build writes are rebuilt under the lens after every step and written to the pod. */
-  readonly build?: PodBuildOption;
 }
 
 /** The name the source's crate gives the folder, or else the folder's own. */
@@ -439,6 +460,7 @@ export class Replay {
       time: this.#time,
       importers: options.importers ?? [],
       runtime: options.runtime,
+      keptStore: options.keptStore,
       references:
         options.references ??
         (() =>
@@ -448,7 +470,6 @@ export class Replay {
             options.newStore,
             options.vocabulary,
           )),
-      ...(options.build === undefined ? {} : { build: options.build }),
     });
     const steps = standing?.steps ?? [];
     this.#steps = [...steps];
@@ -546,10 +567,6 @@ export class Replay {
         },
       });
     } catch (error) {
-      if (error instanceof BuildFailure) {
-        this.#record(step, error.performed);
-        throw error;
-      }
       this.#stopped = {
         step,
         why: error instanceof Error ? error.message : String(error),
@@ -574,14 +591,27 @@ export class Replay {
   /** The subject when no name is given, else the related person whose record's current version has the name. */
   async #personNamed(pod: CorePod, name: string | undefined): Promise<string> {
     if (name === undefined) return this.#options.story.subject;
-    const { rows } = await pod.select(
-      `SELECT DISTINCT ?person WHERE { ?person a <${CASCADE}RelatedPerson> ; <${PAV}hasCurrentVersion>/<${FOAF}name> ${JSON.stringify(name)} }`,
+    const { rows } = await selectedOver(
+      this.#options,
+      pod,
+      `SELECT DISTINCT ?person ?version WHERE { ?person a <${CASCADE}RelatedPerson> . ?version <${PROV}specializationOf> ?person ; <${FOAF}name> ${JSON.stringify(name)} }`,
     );
-    const [only] = rows;
-    const person = only?.get("person")?.value;
-    if (rows.length !== 1 || person === undefined)
+    const named = rows.map((row) => [
+      row.get("person")?.value ?? "",
+      row.get("version")?.value ?? "",
+    ]);
+    const current = await pod.currentOf(named.map(([person]) => person!));
+    const people = [
+      ...new Set(
+        named.flatMap(([person, version]) =>
+          current.get(person!) === version ? [person!] : [],
+        ),
+      ),
+    ];
+    const [person] = people;
+    if (people.length !== 1 || person === undefined)
       throw new Error(
-        `the pod holds ${rows.length === 0 ? "no" : String(rows.length)} related person${rows.length === 1 ? "" : "s"} named ${name}`,
+        `the pod holds ${people.length === 0 ? "no" : String(people.length)} related person${people.length === 1 ? "" : "s"} named ${name}`,
       );
     return person;
   }

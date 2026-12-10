@@ -1,0 +1,225 @@
+import type {
+  Files,
+  Layout,
+  StoreRuleList,
+  StoreTables,
+} from "@cascade-runtime/runtime";
+import { PodMatcher } from "./matcher.js";
+import { takeTables } from "./tables.js";
+import { workOutExport } from "./export.js";
+import { KINDS, Reads } from "./reads.js";
+import { PodIndex } from "./pod-index.js";
+import type { PodStore } from "./index.js";
+import { long, short } from "./terms.js";
+
+/** What the conformance command reads of a replayed pod's entries, answered by the store (#1124). */
+export interface EntriesRead {
+  /** Each entry of the kind, named as the API names kinds (`allergy`), as its members' IRIs. */
+  of(kind: string): Promise<readonly (readonly string[])[]>;
+  /** The entry holding the record, or undefined when none does. */
+  holding(record: string): Promise<string | undefined>;
+  /** What the entry holding the record shows, or undefined when none holds it. */
+  shows(record: string): Promise<EntryShows | undefined>;
+  /** The record's current version, the ladder's pick (C2), or undefined when it has none. */
+  current(record: string): Promise<string | undefined>;
+  /** Whether the judgment counts under the lens read. */
+  counts(judgment: string): Promise<boolean>;
+  /** Every judgment that counts under the lens read. */
+  counting(): Promise<readonly string[]>;
+  /** Each record an entry holds under the lens read, with that entry (cascade:inEntry). */
+  memberships(): Promise<readonly (readonly [string, string])[]>;
+  /** Whom the record is about: its current version's patient when that is a subject, else whom a counting About ties it to (P8). */
+  subjects(record: string): Promise<readonly string[]>;
+  /** Whether the matcher judgment has lapsed: nothing took it back, and a newer table or rule list stopped it counting (M7). */
+  lapsed(judgment: string): Promise<boolean>;
+  /** What `review` lists: each item's kind and the records or profiles it names. */
+  review(): Promise<readonly { kind: string; names: readonly string[] }[]>;
+  /** Why the record is in no entry, in the vocabulary's terms, each with what it is left out because of. */
+  leftOut(
+    record: string,
+  ): Promise<readonly { reason: string; because: string | null }[]>;
+}
+
+/** What an entry shows, as its row holds it: IRIs in full, values as written. */
+export interface EntryShows {
+  readonly type: string;
+  readonly status: string | null;
+  readonly criticality: string | null;
+  readonly abatement: string | null;
+  readonly statusFrom: string | null;
+  readonly lead: string;
+}
+
+const CLASSES = new Map(
+  Object.entries(KINDS).map(([kind, name]) => [name, kind] as const),
+);
+
+/**
+ * The store of the pod's files at the paths given, everything it works out worked out, read for its entries. The
+ * patient profiles' one entry is the subject's profiles that count, as `subject` gives them (P8).
+ */
+export async function entriesRead(
+  newStore: () => PodStore,
+  pod: Pick<Files, "read">,
+  address: string,
+  paths: readonly string[],
+  lens?: {
+    readonly ruleList: () => Promise<StoreRuleList | undefined>;
+    readonly tables: StoreTables;
+    readonly layout: Layout;
+  },
+  under: "everyday" | "export" = "everyday",
+): Promise<EntriesRead> {
+  const index = new PodIndex(newStore(), pod, address);
+  await index.take([...paths].sort());
+  // The everyday lens's matcher check (M7), under the tables the story holds, before the entries are read.
+  const rules = lens === undefined ? undefined : await lens.ruleList();
+  if (lens !== undefined && rules !== undefined) {
+    await takeTables(index.store, lens.tables);
+    await new PodMatcher(index.store, lens.layout, rules, {
+      index: lens.tables.index,
+    }).recheck(false);
+  }
+  index.workOutAll();
+  const { db } = index.store;
+  // Under the export lens the entries are its own; what an entry shows, the review and the left-out records are the
+  // everyday lens's, which the export lens does not change.
+  if (under === "export") workOutExport(db);
+  const members = under === "export" ? "export_member" : "entry_member";
+  const ofKind = db.prepare(
+    `SELECT member.entry, member.record FROM ${members} member
+     JOIN record ON record.iri = member.record WHERE record.kind = ? ORDER BY member.entry, member.record`,
+  );
+  const holding = db.prepare(`SELECT entry FROM ${members} WHERE record = ?`);
+  const row = db.prepare(
+    `SELECT entry.kind, entry.status, entry.criticality, entry.abatement, entry.status_from, entry.lead
+     FROM entry_member member JOIN entry ON entry.iri = member.entry WHERE member.record = ?`,
+  );
+  const leftOut = db.prepare(
+    "SELECT DISTINCT reason, because FROM left_out WHERE record = ? ORDER BY reason, because",
+  );
+  const current = db.prepare("SELECT version FROM current WHERE record = ?");
+  const lensJudgments =
+    under === "export" ? "export_judgment" : "counting_judgment";
+  const counting = db.prepare(`SELECT 1 FROM ${lensJudgments} WHERE iri = ?`);
+  const everyCounting = db.prepare(
+    `SELECT iri FROM ${lensJudgments} ORDER BY iri`,
+  );
+  const everyMember = db.prepare(
+    `SELECT record, entry FROM ${members} ORDER BY record`,
+  );
+  const lapsed = db.prepare(
+    `SELECT 1 FROM matcher_stale stale WHERE stale.judgment = ?
+       AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = stale.judgment)`,
+  );
+  const subjects = db.prepare(
+    `SELECT version.patient AS subject FROM current JOIN version ON version.iri = current.version
+     WHERE current.record = ?
+       AND EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient AND is_a.class = 'cascade:Subject')
+     UNION
+     SELECT about.about FROM current JOIN version ON version.iri = current.version
+     JOIN judgment_member member ON member.member = version.patient
+     JOIN counting_judgment about ON about.iri = member.judgment AND about.verdict = 'cascade:About'
+     WHERE current.record = ? AND about.about IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM judgment_member denied
+         JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
+         WHERE denied.member = version.patient AND not_about.about IS about.about)`,
+  );
+  const text = (value: unknown): string | null =>
+    value === null || value === undefined ? null : String(value);
+  const profiles = (): string[] =>
+    new Reads(db)
+      .subjects()
+      .flatMap(({ profiles }) => profiles)
+      .filter((profile) => profile.counted)
+      .map((profile) => profile.id);
+  return {
+    of(kind) {
+      if (kind === "patient-profile") {
+        const counted = profiles();
+        return Promise.resolve(counted.length === 0 ? [] : [counted]);
+      }
+      const found = new Map<string, string[]>();
+      for (const row of ofKind.all(CLASSES.get(kind) ?? kind)) {
+        const entry = String(row["entry"]);
+        found.set(entry, [
+          ...(found.get(entry) ?? []),
+          long(String(row["record"])),
+        ]);
+      }
+      return Promise.resolve([...found.values()]);
+    },
+    holding(record) {
+      if (profiles().includes(record)) return Promise.resolve("subject");
+      const entry = holding.get(short(record))?.["entry"];
+      return Promise.resolve(entry === undefined ? undefined : String(entry));
+    },
+    shows(record) {
+      const shown = row.get(short(record));
+      if (shown === undefined) return Promise.resolve(undefined);
+      const from = text(shown["status_from"]);
+      return Promise.resolve({
+        type: long(String(shown["kind"])),
+        status: text(shown["status"]),
+        criticality: text(shown["criticality"]),
+        abatement: text(shown["abatement"]),
+        statusFrom: from === null ? null : long(from),
+        lead: long(String(shown["lead"])),
+      });
+    },
+    current(record) {
+      const version = current.get(short(record))?.["version"];
+      return Promise.resolve(
+        version === undefined ? undefined : long(String(version)),
+      );
+    },
+    counts(judgment) {
+      return Promise.resolve(counting.get(short(judgment)) !== undefined);
+    },
+    counting() {
+      return Promise.resolve(
+        everyCounting.all().map((row) => long(String(row["iri"]))),
+      );
+    },
+    memberships() {
+      return Promise.resolve(
+        everyMember
+          .all()
+          .map(
+            (row) =>
+              [long(String(row["record"])), String(row["entry"])] as const,
+          ),
+      );
+    },
+    subjects(record) {
+      return Promise.resolve(
+        subjects
+          .all(short(record), short(record))
+          .map((row) => long(String(row["subject"]))),
+      );
+    },
+    lapsed(judgment) {
+      return Promise.resolve(lapsed.get(short(judgment)) !== undefined);
+    },
+    leftOut(record) {
+      return Promise.resolve(
+        leftOut.all(short(record)).map((each) => {
+          const because = text(each["because"]);
+          return {
+            reason: long(String(each["reason"])),
+            because: because === null ? null : long(because),
+          };
+        }),
+      );
+    },
+    review() {
+      return Promise.resolve(
+        new Reads(db).review().map(({ kind, names }) => ({
+          kind,
+          names: names.map(({ iri }) => iri),
+        })),
+      );
+    },
+  };
+}

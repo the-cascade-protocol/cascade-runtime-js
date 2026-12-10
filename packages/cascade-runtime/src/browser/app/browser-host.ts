@@ -9,12 +9,12 @@ import {
   openPod,
   podTitle,
 } from "../index.js";
-import { ANSWERS_DATABASE, DATABASE } from "../databases.js";
+import { DATABASE, STORE_DATABASE } from "../databases.js";
 
 /** How long a deletion waits before it says the pods are held open in other tabs. */
 const OTHER_TABS_MS = 2000;
 
-export interface BrowserHostOptions {
+interface BrowserHostOptions {
   /**
    * The sample pods the app publishes, by name, and the folder they are published in: a sample `<name>` is copied from
    * `<at>/<name>/pod/`. With none, the app has no samples.
@@ -64,10 +64,10 @@ export function browserHost({
       title: (name) => podTitle(name),
       open: (name, options) => openPod(name, options),
       checkSecret: (name, secret) => checkSecret(name, secret),
-      /** Deletes the pods and their answers, with `all` every answers database; never the tables. */
+      /** Deletes the pods and their stores, with `all` every store database; never the tables. */
       async remove(names, { all = false } = {}) {
         const gone = all
-          ? [...new Set([...names, ...(await databases(ANSWERS_DATABASE))])]
+          ? [...new Set([...names, ...(await databases(STORE_DATABASE))])]
           : names;
         const slow = window.setTimeout(
           () => busy("Waiting for the pods to close in your other tabs…"),
@@ -82,7 +82,9 @@ export function browserHost({
     },
     samples: samples?.names ?? [],
     copySample: (name) =>
-      openPod(name, { from: new URL(`${name}/pod/`, published).href }),
+      openPod(name, {
+        from: new URL(`${name}/pod/`, published).href,
+      }),
     tables: (pod) => appTables(pod),
     checkTables: () => checkTables(),
     unsaid,

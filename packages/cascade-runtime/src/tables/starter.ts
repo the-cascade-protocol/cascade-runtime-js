@@ -13,7 +13,7 @@ export const PUBLISHED_ROWS = ".nq.gz";
 export const LISTED = ".listed.json";
 
 /** How many of the starter's versions are read ahead while copying. */
-export const READ_AHEAD = 3;
+const READ_AHEAD = 3;
 
 const OF_A_VERSION = [PUBLISHED_ROWS, CODES, LISTED];
 
@@ -36,7 +36,7 @@ export function versionsIn(paths: readonly string[]): Map<string, string[]> {
  * The store's files of one version from the starter: `<stem>.ttl` from `<stem>.nq.gz` by `work.published`, and every
  * other file of the version as it is.
  */
-export async function versionFiles(
+async function versionFiles(
   starter: Files,
   stem: string,
   paths: readonly string[],
@@ -69,7 +69,7 @@ function settled(promise: Promise<unknown>): Promise<void> {
  * the `work` it is given; each version's files given to `write` at once, at most one write outstanding. The bytes
  * written.
  */
-export async function copyVersions(
+async function copyVersions(
   work: RowsWork,
   versions: ReadonlyMap<string, readonly string[]>,
   copy: (

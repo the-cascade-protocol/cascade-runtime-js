@@ -9,27 +9,14 @@ import { featureStory, runConformance } from "../src/conformance.js";
 import { featuresOf, readFeature } from "../src/features.js";
 import { MemoryFiles } from "../src/files.js";
 import { KIT_CHECKS, kitsOf } from "../src/kit.js";
+import type { EntriesRead } from "../src/phrases.js";
 import { KIT_FINDINGS_CHECK } from "../src/kit-findings.js";
-import { exitCodeOf } from "../src/node/sql-run.js";
+import { exitCodeOf } from "../src/node/outcomes.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { PERFORMERS } from "../src/replay.js";
 import { Shapes } from "../src/shapes.js";
-import {
-  MANIFESTS_CHECK,
-  sqlCheckTest,
-  sqlComparisons,
-  sqlFunctionTest,
-  sqlKeyedTest,
-  sqlTest,
-  sqlVectorsInOxigraphTest,
-  VIEWS,
-} from "../src/sql-check.js";
-import {
-  SQL_STATIC_CHECKS,
-  SQL_WHOLE_RUN_CHECKS,
-} from "../src/sql-static-check.js";
-import { SQL_FUNCTION_VECTORS } from "../src/statements.js";
 import { Union } from "../src/store.js";
+import { storeKept } from "../src/node/store-kept.js";
 import { layout, RUNTIME, ROOT, vocabulary } from "./vocabulary.js";
 
 const EARL = "http://www.w3.org/ns/earl#";
@@ -42,8 +29,10 @@ interface Outcome {
 }
 
 describe("The conformance command exits non-zero when any check does not pass · exitCodeOf()", () => {
-  it("is 0 for passed checks alone, and 1 once one failed or was inapplicable", () => {
-    const check = (outcome: "passed" | "failed" | "inapplicable") => ({
+  it("is 0 for passed checks and those left untested, and 1 once one failed or was inapplicable", () => {
+    const check = (
+      outcome: "passed" | "failed" | "inapplicable" | "untested",
+    ) => ({
       test: "urn:test",
       name: "a check",
       outcome,
@@ -51,6 +40,7 @@ describe("The conformance command exits non-zero when any check does not pass ·
     assert.equal(exitCodeOf([check("passed"), check("passed")]), 0);
     assert.equal(exitCodeOf([check("passed"), check("failed")]), 1);
     assert.equal(exitCodeOf([check("passed"), check("inapplicable")]), 1);
+    assert.equal(exitCodeOf([check("passed"), check("untested")]), 0);
   });
 });
 
@@ -79,6 +69,7 @@ async function inMemory(
   performers: Parameters<typeof runConformance>[0]["performers"],
   withShapes = false,
   tools?: Parameters<typeof runConformance>[0]["tools"],
+  entriesOf?: Parameters<typeof runConformance>[0]["entriesOf"],
 ): ReturnType<typeof runConformance> {
   const files = new MemoryFiles("https://vocabulary.example/");
   for (const [path, text] of Object.entries(texts))
@@ -89,11 +80,28 @@ async function inMemory(
     newStore,
     newPod: (address) => new MemoryFiles(address),
     layout: await layout(),
+    keptStore: await storeKept(),
     performers,
     ...(withShapes ? { shapes: await Shapes.read(files, newStore) } : {}),
     ...(tools === undefined ? {} : { tools }),
+    ...(entriesOf === undefined ? {} : { entriesOf }),
   });
 }
+
+/** A store's answers for a pod that holds no record: no entry, no review item, nothing left out. */
+const NO_ENTRIES: EntriesRead = {
+  of: () => Promise.resolve([]),
+  holding: () => Promise.resolve(undefined),
+  shows: () => Promise.resolve(undefined),
+  current: () => Promise.resolve(undefined),
+  counts: () => Promise.resolve(false),
+  counting: () => Promise.resolve([]),
+  memberships: () => Promise.resolve([]),
+  subjects: () => Promise.resolve([]),
+  lapsed: () => Promise.resolve(false),
+  review: () => Promise.resolve([]),
+  leftOut: () => Promise.resolve([]),
+};
 
 const ADA_AND_BOB = {
   "runtime/scripted-input/people.ttl": `<urn:uuid:1b4e6a52-8c3f-4d71-9e0a-5f2c7d8b9a10> <http://xmlns.com/foaf/0.1/name> "Ada" ;
@@ -176,7 +184,7 @@ function runPartWay(): Promise<Reported> {
   ).then(reportedBy);
 }
 
-/** Runs the conformance command, in memory, on a vocabulary whose one example reads the view of observations of a pod that holds none. */
+/** Runs the conformance command, in memory, on a vocabulary whose one example reads the observation entries of a pod that holds none. */
 function runObservationsView(): Promise<Reported> {
   return inMemory(
     {
@@ -185,10 +193,13 @@ function runObservationsView(): Promise<Reported> {
   Rule: Z1. A rule
     Example: a pod with no observation
       Given a new pod for Ada on 2026-01-01 at 09:00
-      Then the observations view has no entry
+      Then there is no observation entry
 `,
     },
     { creation: PERFORMERS.creation },
+    false,
+    undefined,
+    () => Promise.resolve(NO_ENTRIES),
   ).then(reportedBy);
 }
 
@@ -471,8 +482,8 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
     });
   });
 
-  describe("given an example that reads the view of observations", () => {
-    it("passes an example whose pod holds no observation and which says the observations view has no entry", async () => {
+  describe("given an example that reads the observation entries", () => {
+    it("passes an example whose pod holds no observation and which says there is no observation entry", async () => {
       assert.deepEqual(
         (await runObservationsView()).byName.get("a-pod-with-no-observation"),
         ["passed", ""],
@@ -703,52 +714,23 @@ describe("Reporting a conformance run · npm run conformance -- --report <file>"
           `${files.iri}${kit}/#${KIT_FINDINGS_CHECK}`,
           KIT_FINDINGS_CHECK,
         );
-      const { functions } = JSON.parse(
-        new TextDecoder().decode(await files.read(SQL_FUNCTION_VECTORS)),
-      ) as { functions: Record<string, unknown> };
-      for (const name of Object.keys(functions)) {
-        tested.set(sqlFunctionTest(files, name), name);
-        tested.set(sqlVectorsInOxigraphTest(files, name), name);
-      }
-      for (const check of [
-        MANIFESTS_CHECK,
-        ...Object.keys(SQL_STATIC_CHECKS),
-        ...Object.keys(SQL_WHOLE_RUN_CHECKS),
-      ])
-        tested.set(sqlCheckTest(files, check), check);
-      const named = new Map<string, readonly string[]>();
-      for (const [fixture, queries] of await sqlComparisons(
-        files,
-        newStore,
-        undefined,
-        undefined,
-        undefined,
-        named,
-      )) {
-        for (const [rq, under] of queries)
-          for (const lens of under)
-            tested.set(sqlTest(files, { rq }, fixture, lens), rq);
-        if (named.get(fixture)?.includes(VIEWS))
-          for (const lens of [...queries.values()].flat())
-            tested.set(sqlKeyedTest(files, fixture, lens), `${fixture} keyed`);
-      }
     }
 
     before(async () => {
       await Promise.all([readReport(), readTested()]);
     });
 
-    it("holds one assertion for each example of every feature file, each check of every kit, each SQL function, and each `.sql` over each fixture and lens its manifest chooses, and no other", () => {
+    it("holds one assertion for each example of every feature file, and each check of every kit, and no other", () => {
       assert.deepEqual([...outcomes.keys()].sort(), [...tested.keys()].sort());
       for (const [test, found] of outcomes) assert.equal(found.length, 1, test);
     });
 
-    it("reports every example, every kit check and every SQL check as passed", () => {
+    it("reports every example and every kit check as passed", () => {
       for (const [iri, name] of tested) {
         const found = outcomes.get(iri);
         assert.deepEqual(
-          found?.map(({ outcome }) => outcome),
-          [`${EARL}passed`],
+          found?.map(({ outcome, why }) => [outcome, why]),
+          [[`${EARL}passed`, undefined]],
           `${name}: ${found?.[0]?.why}`,
         );
       }

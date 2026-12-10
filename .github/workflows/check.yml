@@ -24,12 +24,11 @@ env:
   HUB_URL: https://reference.cascadeprotocol.org
 
 jobs:
-  # Which of the jobs that run after the merge a pull request runs as well. On a push, nightly and by hand every one runs;
-  # on a pull request the ones that guard the starter, the installed package and the docs site run only when the pull
-  # request touches what they guard, so that a change to the runtime's own code waits for lint, tests, conformance and
-  # the package alone. Each flag is read from the pull request's files and body at the time the job runs, so a re-run
-  # after the body gained a Depends-On line sees it. A change to this workflow does not set a flag: a pull request that
-  # edits it shows its moved jobs by `gh workflow run check.yml --ref <branch>`, which runs them all.
+  # Which of the jobs that run after the merge a pull request runs as well. On a push, nightly and by hand every one runs.
+  # On a pull request the starter and the installed package's jobs never run: they run after the merge, so a pull request
+  # waits for lint, tests, conformance, the package and, when it touches its sources, the docs site. A break they find is
+  # fixed forward on main. The docs flag is read from the pull request's files at the time the job runs. A pull request
+  # that wants the moved jobs runs them all by `gh workflow run check.yml --ref <branch>`.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -52,12 +51,6 @@ jobs:
           # guide of the packages the staged package bundles and the API and MCP pages read, `cascade-runtime.json`, the TypeScript
           # configs. The browser build's own test runs in `package`.
           DOCS: '^(scripts/|packages/(site|evals)/|packages/cascade-runtime/pack/|packages/(runtime|cascade-runtime|apple-health|ccda-download|fhir-pull|mcp)/(src|guide|tsconfig\.json)|cascade-runtime\.json$|tsconfig[^/]*\.json$)|\.md$|^package(-lock)?\.json$'
-          # starter: the action that checks the starter kit out; a Depends-On line naming a starter kit pull request is read below.
-          STARTER: '^\.github/actions/starter/'
-          # install: what is packed and installed: a manifest or lock, the pack, every Node-only source (the workers and
-          # native files find their neighbours by `import.meta.url`, which differs in the packed layout), the browser files
-          # and the database's code, the developer stories and their tests, cascade-mcp and the workflow that installs.
-          INSTALL: '(^|/)package(-lock)?\.json$|^packages/cascade-runtime/pack/|^packages/(runtime|cascade-runtime)/src/node/|^packages/runtime/src/(web/|database\.ts|pod-database\.ts)|^packages/runtime/test/developer-story\.test\.ts$|^packages/cascade-runtime/test/offline\.ts$|^developer-story/|^packages/mcp/|^\.github/workflows/installed\.yml$'
         run: |
           set -euo pipefail
           if [ "$EVENT" != pull_request ]; then
@@ -65,15 +58,11 @@ jobs:
             exit 0
           fi
           files=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PULL}/files" --jq '.[] | .filename, (.previous_filename // empty)')
-          body=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PULL}" --jq '(.body // "") | gsub("\r"; "")')
           touches() { if grep -Eq "$1" <<< "$files"; then echo true; else echo false; fi; }
-          # The line the starter action reads: the pair of pull requests is proven together before either merges.
-          starter=$(touches "$STARTER")
-          if grep -iEq '^[[:space:]]*Depends-On:[[:space:]]*(https://github\.com/)?the-cascade-protocol/cascade-starter-kit(#|/pull/)[0-9]+' <<< "$body"; then starter=true; fi
           {
             echo "docs=$(touches "$DOCS")"
-            echo "starter=$starter"
-            echo "install=$(touches "$INSTALL")"
+            echo "starter=false"
+            echo "install=false"
           } | tee -a "$GITHUB_OUTPUT"
 
   # The reference tables' and the sandbox's builds this run tests with, picked once so that every job tests, and the package
@@ -516,7 +505,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-shell
       - run: npx playwright install --only-shell chromium
         if: ${{ !cancelled() }}
-      # The pod explorer's app, run in a browser: a node opens, the log's slider hides later files, a phone's width has no sideways scroll.
+      # The explorer and story of a pod read from the store, run in a browser: an entry opens, the log hides later files, a story step opens its act, a phone's width has no sideways scroll.
       - name: Run the pod explorer
         if: ${{ !cancelled() }}
         run: npm run test:explorer
@@ -539,10 +528,6 @@ jobs:
       - name: Run the term index
         if: ${{ !cancelled() }}
         run: npm run test:terms
-      # The pipeline page's script, run in a browser: an address that names a step in a closed phase opens it and scrolls to it.
-      - name: Run the pipeline page
-        if: ${{ !cancelled() }}
-        run: npm run test:pod-site
       # The specification pages' contents, run in a browser: the marked rule follows a scroll, an address, a click and the top.
       - name: Run the specification pages
         if: ${{ !cancelled() }}
@@ -570,9 +555,9 @@ jobs:
           if-no-files-found: error
 
   # The reverse check: the starter kit's own tests and checks, run on this commit's tarball, after the merge (push, nightly and
-  # by hand) and on a pull request that names a starter kit pull request on Depends-On. A change the starter must
-  # follow lands as a pair: this pull request's body carries `Depends-On: https://github.com/the-cascade-protocol/cascade-starter-kit/pull/<n>`
-  # (the start action refuses the short form), and the starter is then taken at that pull request's head instead of its main.
+  # by hand), never on a pull request. A change the starter must follow is proven before it merges from the starter's side:
+  # the starter kit pull request names this one on Depends-On and its own CI tests against this pull request's `package`
+  # artifact.
   starter-kit:
     name: starter-kit
     if: ${{ needs.changes.outputs.starter == 'true' && !startsWith(github.base_ref, 'alpha/') }}
@@ -665,8 +650,7 @@ jobs:
           node "$STARTER/check/starter.ts" "$STARTER"/build/create-cascade-app-*.tgz --runtime "$TARBALL" ${WITH:+--with "$WITH"}
 
   # The made app on the other systems, as the deleted installed.yml `starter` job ran it: windows and macos on a push, the
-  # nightly run and by hand; windows on a pull request that `changes` says runs the starter. `compatibility` waits for it:
-  # an app that does not install on windows is no pass. The starter is taken exactly as `starter-kit` takes it; only the build of the command and the
+  # nightly run and by hand, never on a pull request. The starter is taken exactly as `starter-kit` takes it; only the build of the command and the
   # app's check run, not the starter's suites.
   starter-systems:
     name: starter (${{ matrix.os }})
@@ -675,7 +659,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
+        os: ["windows-latest", "macos-latest"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     permissions:
@@ -716,8 +700,7 @@ jobs:
           node "$STARTER/check/starter.ts" "$STARTER"/build/create-cascade-app-*.tgz --runtime "$TARBALL"
 
   # The packed package's native SQLite binding, installed from the tarball on Node 24 as an app installs it, and opened
-  # sealed with a key, on linux and macos on arm and x64, after the merge and on a pull request that changes what is
-  # packed or installed (`changes`). The app's second install is `npm ci` from
+  # sealed with a key, on linux and macos on arm and x64, after the merge, nightly and by hand, never on a pull request. The app's second install is `npm ci` from
   # the lock its first wrote, the install that ran node-gyp on the binding when it carried what builds it from source.
   database-systems:
     name: database (${{ matrix.os }})
@@ -1211,8 +1194,9 @@ jobs:
       - run: npm run test:launcher
 
   # The package, packed once, so every system below tests the same bytes: with the counterparts a pull request names on
-  # Depends-On, which the start action checks out beside it, so a pair's two pull requests prove each other; else from the
-  # head of every default branch.
+  # Depends-On, which the start action checks out beside it; else from the head of every default branch. It runs on a pull
+  # request although nothing here installs it there: a starter kit pull request that names this one on Depends-On tests
+  # against this run's `package` artifact, and the packed browser build is checked here.
   package:
     name: package
     needs: builds
@@ -1255,6 +1239,18 @@ jobs:
         run: npm run build:package
         env:
           CASCADE_PACK_SIBLINGS: ${{ github.workspace }}
+      # A run started by hand on an epic branch packs the vocabulary's branch of the same name, when it has one, so the
+      # epic's build carries the vocabulary its code is written for; else the head of the default branch, as below.
+      - if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/epic/') }}
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          vocabulary=https://github.com/the-cascade-protocol/cascade-vocabulary
+          if git ls-remote --exit-code --heads "$vocabulary" "$GITHUB_REF_NAME" >/dev/null; then
+            git clone --quiet --depth 1 --branch "$GITHUB_REF_NAME" "$vocabulary" cascade-vocabulary
+            echo "CASCADE_PACK_SIBLINGS=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          fi
       - if: ${{ github.event_name != 'pull_request' }}
         run: npm run build:package
       # The packed browser build opens a pod over IndexedDB in Chromium, retitles it and opens it again, and checks the
@@ -1290,8 +1286,8 @@ jobs:
             cascade-runtime-js/build/release-notes.md
           if-no-files-found: error
 
-  # The package installed and used as a person would, on the systems `release` waits for. After the merge, nightly and by hand,
-  # and on a pull request that changes what is packed or installed (`changes`).
+  # The package installed and used as a person would, on the systems `release` waits for. After the merge, nightly and by
+  # hand, never on a pull request.
   linux:
     needs: [package, changes]
     if: ${{ needs.changes.outputs.install == 'true' }}
@@ -1305,7 +1301,31 @@ jobs:
     if: ${{ needs.changes.outputs.install == 'true' }}
     uses: ./.github/workflows/installed.yml
     with:
-      systems: ${{ github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest", "macos-latest"]' }}
+      systems: '["windows-latest", "macos-latest"]'
+
+  # An epic branch's packed tarball, as the pre-release build-<commit>, when a run is started by hand on that branch: what a
+  # starter-kit epic branch pins while main has no build of the epic's runtime. Main's own release below is unchanged.
+  epic-build:
+    name: epic-build
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/epic/') }}
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: package
+          path: package
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-$GITHUB_SHA"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::$tag is a release already"
+            exit 0
+          fi
+          gh release create "$tag" package/cascade-runtime-*.tgz package/cascade-mcp-*.tgz             --repo "$GITHUB_REPOSITORY"             --target "$GITHUB_SHA"             --title "$tag"             --notes "A build of ${GITHUB_REF_NAME}, not of main."             --prerelease             --latest=false
 
   # The tested tarball, as the pre-release build-<commit>, never the latest.
   release:

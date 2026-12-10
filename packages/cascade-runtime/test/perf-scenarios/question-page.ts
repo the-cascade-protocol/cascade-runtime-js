@@ -8,28 +8,28 @@ import {
   samplesOf,
   type TraceNote,
 } from "../perf-job.js";
+import { entriesOf, readStore, type StoreRead } from "../perf-store.js";
 import { clockRow, part, type Row, unique } from "../perf-rows.js";
 import { FIRST_READ } from "./reopen-first-answer.js";
 
-/** The questions a page of the pod's database answers, each asked for a first page. */
-export const PAGES = [
-  "pod/My lab results",
-  "pod/My medication history",
-  "pod/My condition history",
-  "pod/My active conditions",
-  "pod/My active medications",
-  "pod/My active allergies",
-  "pod/My immunizations",
-  "pod/My procedures",
-  "pod/My genetic variants",
-  "pod/My reports, notes and documents",
-  "pod/What each import brought in",
-  "pod/What everything is called",
-  "pod/How many of each kind",
-  "pod/Which reference versions are current",
-  "pod/The person this pod is about",
-  "profile/What needs review",
-] as const;
+/** Each kind's first page of entries from the pod's store, and what waits on review. */
+export const PAGES: readonly StoreRead[] = [
+  ...[
+    "lab-result",
+    "medication",
+    "condition",
+    "allergy",
+    "immunization",
+    "procedure",
+    "variant",
+    "report",
+    "note",
+  ].map((kind) => entriesOf(kind)),
+  ["imports", (store) => store.imports()],
+  ["counts", (store) => store.counts()],
+  ["review", (store) => store.review()],
+  ["subjects", (store) => store.subjects()],
+];
 export const PAGE_SIZE = 20;
 
 /** A pod that already holds the record is opened and one page of the answer to each question is fetched. */
@@ -37,13 +37,13 @@ export async function measureQuestionPage(job: Job): Promise<Measured> {
   const seconds: Record<string, number> = {};
   const notes: TraceNote[] = [];
   const opened = await openedAt(job.folder, job.encrypted);
-  await opened.ask(FIRST_READ);
+  await readStore(opened, FIRST_READ);
   const rssBytes = process.memoryUsage.rss();
   const body = await maybeProbed(job, "question-page", notes, async () => {
-    for (const question of PAGES) {
+    for (const read of PAGES) {
       const started = performance.now();
-      await opened.askPage(question, { size: PAGE_SIZE });
-      seconds[`question:${question}`] = (performance.now() - started) / 1000;
+      await readStore(opened, read);
+      seconds[`question:${read[0]}`] = (performance.now() - started) / 1000;
     }
   });
   await opened.close();
@@ -91,13 +91,13 @@ export function questionPageRows(
       how,
     ),
   ];
-  for (const question of PAGES)
+  for (const [read] of PAGES)
     rows.push(
       clockRow(
-        `${name}/${unique(taken, `question-${part(question)}`)}`,
+        `${name}/${unique(taken, `question-${part(read)}`)}`,
         "s",
-        from((each) => each.seconds[`question:${question}`]),
-        `askPage(${question}, size ${PAGE_SIZE}); ${how}`,
+        from((each) => each.seconds[`question:${read}`]),
+        `the store's ${read}; ${how}`,
       ),
     );
   return rows;

@@ -3,10 +3,34 @@ import { counted } from "./probe.js";
 import { iri, RDF, type Triple, written } from "./rdf.js";
 import type { ShapeResult, Shapes } from "./shapes.js";
 
+/** What the pod's files state of some subjects (`HeldState.statedOf`). */
+interface StatedOf {
+  statedOf(subjects: readonly string[]): Promise<readonly Triple[]>;
+}
+
+/** The statements the pod's files make of the subjects, by subject. */
+async function statedBy(
+  stated: StatedOf,
+  subjects: readonly string[],
+): Promise<(subject: string) => readonly Triple[]> {
+  const by = new Map<string, Triple[]>();
+  for (const triple of await stated.statedOf(subjects)) {
+    const each = by.get(triple[0].value) ?? [];
+    each.push(triple);
+    by.set(triple[0].value, each);
+  }
+  return (subject) => by.get(subject) ?? [];
+}
+
+/** Whether the statements say their subject is of the class. */
+const typed = (triples: readonly Triple[], type: string): boolean =>
+  triples.some(([, p, o]) => p.value === `${RDF}type` && o.value === type);
+
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
-const PAV = "http://purl.org/pav/";
 const OA = "http://www.w3.org/ns/oa#";
+/** What the store names an entry with, the start of every entry's IRI; no judgment, note or retraction is of one. */
+const ENTRY = "urn:cascade:entry:";
 const DCT_REPLACES = "http://purl.org/dc/terms/replaces";
 /** The verdicts that say something of their members' versions, which name the document each member was shown from. */
 const SEEN = new Set(
@@ -14,35 +38,8 @@ const SEEN = new Set(
 );
 
 /** Whether the verdict says something of its members' versions. */
-export function sawVersions(verdict: string): boolean {
+function sawVersions(verdict: string): boolean {
   return SEEN.has(verdict);
-}
-
-/**
- * Of each member that has a current version, under the everyday lens, or is a revision, the documents its revision was
- * derived from, by the member: none for a member entered by hand. A member with no version is not in the map.
- */
-export async function documentsShownFrom(
-  core: Pick<CorePod, "select">,
-  members: readonly string[],
-): Promise<Map<string, Set<string>>> {
-  if (members.length === 0) return new Map();
-  const { rows } =
-    await core.select(`PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}> PREFIX pav: <${PAV}>
-      SELECT ?member ?document WHERE {
-        VALUES ?member { ${members.map((member) => `<${member}>`).join(" ")} }
-        { ?member pav:hasCurrentVersion ?version . OPTIONAL { ?member cascade:currentRevision/prov:wasDerivedFrom ?document } }
-        UNION { ?member cascade:version ?version . OPTIONAL { ?member prov:wasDerivedFrom ?document } }
-      }`);
-  const found = new Map<string, Set<string>>();
-  for (const row of rows) {
-    const [member, document] = [row.get("member"), row.get("document")];
-    if (member === undefined) continue;
-    const documents = found.get(member.value) ?? new Set<string>();
-    if (document !== undefined) documents.add(document.value);
-    found.set(member.value, documents);
-  }
-  return found;
 }
 
 /**
@@ -52,7 +49,7 @@ export async function documentsShownFrom(
  * the names in `arriving`, not in `triples`.
  */
 export async function matcherJudgmentTouched(
-  read: Pick<CorePod, "select">,
+  read: StatedOf,
   triples: readonly Triple[],
   subject: string,
   arriving: ReadonlySet<string> = new Set(),
@@ -65,14 +62,11 @@ export async function matcherJudgmentTouched(
       : [],
   );
   if (targets.length === 0) return undefined;
-  const { rows } = await read.select(`PREFIX cascade: <${CASCADE}>
-      SELECT DISTINCT ?judgment WHERE {
-        VALUES ?judgment { ${targets.map(({ target }) => `<${target}>`).join(" ")} }
-        ?judgment cascade:matcherRule ?rule
-      }`);
   const matcher = new Set([
     ...arriving,
-    ...rows.flatMap((row) => row.get("judgment")?.value ?? []),
+    ...(await read.statedOf(targets.map(({ target }) => target))).flatMap(
+      ([s, p]) => (p.value === `${CASCADE}matcherRule` ? [s.value] : []),
+    ),
   ]);
   const touched = targets.find(({ target }) => matcher.has(target));
   return touched === undefined
@@ -90,63 +84,32 @@ const PAIR_KINDS: ReadonlySet<string> = new Set(
 );
 
 /**
- * Why a judgment may not name `members`, the first of them the pod holds as a finding for review, whose name the pod
- * derives from its triples, and, for an Acknowledged (`acknowledged`), as a version, a revision, a judgment or a matcher
- * judgment assertion, which the pod also derives or an answer is not about. Nothing when it names none. A finding is a
- * file the build wrote, so `stated` holds it; `read` settles the pod, which a judgment filed inside a step that leaves
- * its rebuild must not force, and is asked only for an Acknowledged, whose other kinds are derived.
+ * Why a judgment may not name `members`, the first of them the pod's files hold as a finding for review, whose name the
+ * pod derives from its triples, and, for an Acknowledged (`acknowledged`), as a version, a revision, a judgment or a
+ * matcher judgment assertion, which an answer is not about. Nothing when it names none.
  */
 async function memberRefused(
-  read: Pick<CorePod, "select">,
-  stated: Pick<CorePod, "select">,
+  stated: StatedOf,
   members: readonly string[],
   acknowledged: boolean,
 ): Promise<string | undefined> {
   if (members.length === 0) return undefined;
-  const values = `VALUES ?member { ${members.map((member) => `<${member}>`).join(" ")} }`;
-  const flagged = (
-    rows: Awaited<ReturnType<CorePod["select"]>>["rows"],
-    variable: string,
-  ): Set<string> =>
-    new Set(
-      rows.flatMap((row) =>
-        row.get(variable)?.value === "true"
-          ? (row.get("member")?.value ?? [])
-          : [],
-      ),
-    );
-  const findings = flagged(
-    (
-      await stated.select(`PREFIX cascade: <${CASCADE}>
-        SELECT ?member ?finding WHERE {
-          ${values}
-          BIND (EXISTS { ?member a cascade:FindingForReview } AS ?finding)
-        }`)
-    ).rows,
-    "finding",
-  );
-  const rows = acknowledged
-    ? (
-        await read.select(`PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}>
-          SELECT ?member ?version ?revision ?judgment ?assertion WHERE {
-            ${values}
-            BIND (EXISTS { ?member prov:specializationOf [] } AS ?version)
-            BIND (EXISTS { ?member a cascade:Revision } AS ?revision)
-            BIND (EXISTS { ?member a cascade:Judgment } AS ?judgment)
-            BIND (EXISTS { ?member a cascade:MatcherJudgmentAssertion } AS ?assertion)
-          }`)
-      ).rows
-    : [];
-  const kinds = new Map(
-    ["version", "revision", "judgment", "assertion"].map((variable) => [
-      variable,
-      flagged(rows, variable),
-    ]),
-  );
-  const is = (member: string, variable: string): boolean =>
-    variable === "finding"
-      ? findings.has(member)
-      : (kinds.get(variable)?.has(member) ?? false);
+  const of = await statedBy(stated, members);
+  const is = (member: string, variable: string): boolean => {
+    const triples = of(member);
+    switch (variable) {
+      case "finding":
+        return typed(triples, `${CASCADE}FindingForReview`);
+      case "version":
+        return triples.some(([, p]) => p.value === `${PROV}specializationOf`);
+      case "revision":
+        return typed(triples, `${CASCADE}Revision`);
+      case "judgment":
+        return typed(triples, `${CASCADE}Judgment`);
+      default:
+        return typed(triples, `${CASCADE}MatcherJudgmentAssertion`);
+    }
+  };
   for (const member of members) {
     if (is(member, "finding"))
       return `${member} is a finding for review: a judgment never names one, whose name the pod derives, and names what it is about instead`;
@@ -169,21 +132,18 @@ async function memberRefused(
  * the pod holds it as no more than the same kind, as a retry meets, or does not hold it.
  */
 async function nameTaken(
-  read: Pick<CorePod, "select">,
+  read: StatedOf,
   name: string,
   kind: "judgment" | "note" | "retraction",
 ): Promise<string | undefined> {
-  const { rows } =
-    await read.select(`PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}> PREFIX oa: <${OA}>
-      SELECT ?judgment ?note ?retraction ?stated WHERE {
-        BIND (EXISTS { <${name}> a cascade:Judgment } AS ?judgment)
-        BIND (EXISTS { <${name}> a oa:Annotation } AS ?note)
-        BIND (EXISTS { <${name}> prov:invalidated ?target } AS ?retraction)
-        BIND (EXISTS { <${name}> ?p ?o } AS ?stated)
-      }`);
-  const [row] = rows;
-  const is = (variable: string): boolean =>
-    row?.get(variable)?.value === "true";
+  const stated = await read.statedOf([name]);
+  const said = {
+    judgment: typed(stated, `${CASCADE}Judgment`),
+    note: typed(stated, `${OA}Annotation`),
+    retraction: stated.some(([, p]) => p.value === `${PROV}invalidated`),
+    stated: stated.length > 0,
+  };
+  const is = (variable: keyof typeof said): boolean => said[variable];
   const same = is(kind);
   const other = (["judgment", "note", "retraction"] as const).some(
     (each) => each !== kind && is(each),
@@ -238,7 +198,7 @@ async function basisResults(
  */
 async function basisRefused(
   shapes: () => Promise<Pick<Shapes, "resultsOf">>,
-  stated: Pick<CorePod, "select">,
+  stated: StatedOf,
   triples: readonly Triple[],
   judgment: string,
 ): Promise<string | undefined> {
@@ -259,18 +219,11 @@ async function basisRefused(
       ),
     ),
   ];
-  const held: Triple[] = [];
-  if (authors.length > 0) {
-    const { rows } = await stated.select(`SELECT ?agent ?type WHERE {
-        VALUES ?agent { ${authors.map((agent) => `<${agent}>`).join(" ")} }
-        ?agent a ?type
-      }`);
-    for (const row of rows) {
-      const [agent, type] = [row.get("agent"), row.get("type")];
-      if (agent !== undefined && type !== undefined)
-        held.push([iri(agent.value), iri(`${RDF}type`), iri(type.value)]);
-    }
-  }
+  const held = (
+    authors.length > 0 ? await stated.statedOf(authors) : []
+  ).filter(
+    ([, p, o]) => p.value === `${RDF}type` && o.termType === "NamedNode",
+  );
   const refused = (
     await basisResults(await shapes(), judgment, [...triples, ...held])
   ).find(
@@ -284,22 +237,20 @@ async function basisRefused(
 /**
  * A person's judgment or retraction as the pod keeps it (N16), the one copy every way a judgment is filed shares: the
  * reason it is refused, for a name the pod gives something else, for replacing or retracting a matcher's judgment or,
- * for a member that is an entry of a view, an IRI under `views`, which no judgment is of, for a member that is a
+ * for a member that is an entry (an IRI the store names entries with, which no judgment is of), for a member that is a
  * finding, whatever the verdict, and for an Acknowledged, one that names no one kind of warning or a member that is a
  * version, a revision, a judgment or a matcher judgment assertion, or, of a kind that is about a pair, other than two
  * records; any other verdict that names a kind of warning; else its triples with the document each member was shown
  * from, and none the input states for the judgment itself. A member the pod does not hold is kept: it names no
  * document, and a restore or a rebuild may bring it back. `changed` is false when those are the triples it was given.
- * `stated` reads the pod's files alone, what a name is taken by and what its authors are typed as, so that a judgment
- * with nothing to read the matcher's view for builds none. `shapes` are the vocabulary's, which say whose a basis is.
+ * `stated` reads the pod's files, `held` the store kept beside the pod for the documents each member was shown from. `shapes` are the vocabulary's, which say whose a basis is.
  * `kinds` reads the kinds of warning the vocabulary names, the concepts of cascade:FindingForReviewKinds, and is called
  * only for a judgment that is an Acknowledged or names a kind.
  */
 export async function judgmentFiled(
-  read: Pick<CorePod, "select">,
+  held: Pick<CorePod, "shownFrom">,
   triples: readonly Triple[],
-  views: string,
-  stated: Pick<CorePod, "select">,
+  stated: StatedOf,
   shapes: () => Promise<Pick<Shapes, "resultsOf">>,
   kinds: () => Promise<ReadonlySet<string>>,
 ): Promise<{ refused: string } | { triples: Triple[]; changed: boolean }> {
@@ -329,7 +280,7 @@ export async function judgmentFiled(
     ...subjectsOf(DCT_REPLACES),
     ...subjectsOf(`${PROV}invalidated`),
   ])) {
-    const refused = await matcherJudgmentTouched(read, triples, subject);
+    const refused = await matcherJudgmentTouched(stated, triples, subject);
     if (refused !== undefined) return { refused };
   }
   const aimed = triples
@@ -338,10 +289,10 @@ export async function judgmentFiled(
         ? [o.value]
         : [],
     )
-    .find((target) => target.startsWith(views));
+    .find((target) => target.startsWith(ENTRY));
   if (aimed !== undefined)
     return {
-      refused: `${aimed} is a view entry: a note or a retraction is of what was stated, never of entries`,
+      refused: `${aimed} is an entry: a note or a retraction is of what was stated, never of entries`,
     };
   const judgment = judged;
   if (judgment === undefined) return { triples: [...triples], changed: false };
@@ -366,13 +317,13 @@ export async function judgmentFiled(
     return {
       refused: `${written(unnamed[2])} is no IRI: a judgment's members are named by their IRIs`,
     };
-  const entry = members.find((member) => member.startsWith(views));
+  const entry = members.find((member) => member.startsWith(ENTRY));
   if (entry !== undefined)
     return {
-      refused: `${entry} is a view entry: a judgment is of records, never entries`,
+      refused: `${entry} is an entry: a judgment is of records, never entries`,
     };
   const acknowledged = verdicts.includes(`${CASCADE}Acknowledged`);
-  const named = await memberRefused(read, stated, members, acknowledged);
+  const named = await memberRefused(stated, members, acknowledged);
   if (named !== undefined) return { refused: named };
   const answered = triples.flatMap(([s, p, o]) =>
     s.value === judgment && p.value === `${CASCADE}answersWarningOfKind`
@@ -407,7 +358,7 @@ export async function judgmentFiled(
   }
   const added: Triple[] = [];
   if (verdicts.some(sawVersions)) {
-    const shown = await documentsShownFrom(read, members);
+    const shown = await held.shownFrom(members);
     const documents = new Set([...shown.values()].flatMap((from) => [...from]));
     for (const document of documents)
       added.push([iri(judgment), iri(`${PROV}wasDerivedFrom`), iri(document)]);

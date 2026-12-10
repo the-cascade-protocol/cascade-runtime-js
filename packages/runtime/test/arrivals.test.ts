@@ -13,14 +13,7 @@ import {
   type NotCarriedRow,
 } from "../src/adapter.js";
 import { CorePod } from "../src/core-pod.js";
-import {
-  EncryptedFiles,
-  madeNewPod,
-  newHeader,
-  SealedIndex,
-} from "../src/encryption.js";
 import { type Files, MemoryFiles } from "../src/files.js";
-import { same, StepWrites } from "../src/pod.js";
 import { StoryTime } from "../src/ids.js";
 import { Graph, parseGraph } from "../src/graph.js";
 import { iri, RDF, written } from "../src/rdf.js";
@@ -29,6 +22,7 @@ import { OxigraphStore } from "../src/oxigraph-store.js";
 import { probing } from "../src/probe.js";
 import { importing, PERFORMERS, type Replayed, replay } from "../src/replay.js";
 import { adaptersOfCheckouts } from "../src/node/story-pod.js";
+import { storeKept } from "../src/node/store-kept.js";
 import type { Step, Story } from "../src/story.js";
 import {
   converting,
@@ -148,6 +142,7 @@ async function strayReplay(
     ],
   };
   return replay({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
     story,
     source,
@@ -348,6 +343,7 @@ async function threeStatesOfOneRecord(
     ],
   };
   return replay({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
     story,
     source,
@@ -398,6 +394,7 @@ async function adaImported(
     ],
   };
   const done = await replay({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
     story,
     source: files,
@@ -440,50 +437,11 @@ async function leftInPod(
     hash
       .update(`${path}\n`)
       .update(createHash("sha256").update(bytes).digest());
-    if (pod.isRdf(path))
+    // The manifest and type index are written whole after every step, and the line builder does not count them.
+    if (pod.isRdf(path) && !pod.rebuilt.includes(path))
       lines += new TextDecoder().decode(bytes).split("\n").length - 1;
   }
   return { sha256: hash.digest("hex"), files: paths.length, lines };
-}
-
-/** The bytes loaded as a record's held revision, and every file `StepWrites.add` was given, over a run. */
-interface Held {
-  readonly held: [string, Uint8Array][];
-  readonly written: Map<string, Uint8Array[]>;
-  /** The same bytes as `written`, copied when given, to show nothing changed them later. */
-  readonly writtenCopies: Map<string, Uint8Array[]>;
-}
-
-/** Runs `run`, recording each file the revisions hold (loaded as `<path>#held`) and each file the step is given to write. */
-async function heldAndWritten(run: () => Promise<Replayed>): Promise<Held> {
-  const held: [string, Uint8Array][] = [];
-  const written = new Map<string, Uint8Array[]>();
-  const writtenCopies = new Map<string, Uint8Array[]>();
-  const add = StepWrites.prototype.add;
-  const load = OxigraphStore.prototype.loadTurtle;
-  StepWrites.prototype.add = function (path, bytes, ...rest) {
-    written.set(path, [...(written.get(path) ?? []), bytes]);
-    writtenCopies.set(path, [
-      ...(writtenCopies.get(path) ?? []),
-      bytes.slice(),
-    ]);
-    return add.call(this, path, bytes, ...rest);
-  };
-  OxigraphStore.prototype.loadTurtle = function (turtle, options) {
-    if (options.graph.endsWith("#held") && typeof turtle !== "string")
-      held.push([
-        options.graph.slice("https://pod.example/".length, -"#held".length),
-        turtle,
-      ]);
-    return load.call(this, turtle, options);
-  };
-  try {
-    assert.equal((await run()).stopped, undefined);
-  } finally {
-    StepWrites.prototype.add = add;
-    OxigraphStore.prototype.loadTurtle = load;
-  }
-  return { held, written, writtenCopies };
 }
 
 /** What `leftInPod` says of the pod a run left, and how many lines the line builder built over the run. */
@@ -858,58 +816,6 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
     });
   });
 
-  describe("given a record imported twice in one step, in a pod kept as plain files and in one sealed under a key", () => {
-    let plain: Held;
-    let sealed: Held;
-
-    before(async () => {
-      plain = await heldAndWritten(() => threeStatesOfOneRecord());
-      const memory = new MemoryFiles("https://pod.example/");
-      const made = await newHeader("abacus abdomen", async (secret, salt) =>
-        crypto.subtle
-          .digest("SHA-256", new Uint8Array([...secret, ...salt]))
-          .then((digest) => new Uint8Array(digest)),
-      );
-      assert.ok(await madeNewPod(memory, made));
-      const index = await SealedIndex.open(memory, made.key);
-      sealed = await heldAndWritten(() =>
-        threeStatesOfOneRecord(
-          undefined,
-          new EncryptedFiles(memory, made.key, { index }),
-        ),
-      );
-    });
-
-    it("keeps for the revision the bytes it wrote for the record's file", () => {
-      assert.ok(plain.held.length > 0);
-      for (const [path, bytes] of plain.held)
-        assert.ok(
-          plain.written.get(path)?.some((one) => same(one, bytes)),
-          `${path}: the held copy is not the bytes written`,
-        );
-    });
-
-    it("holds the record's file as plaintext in a sealed pod, and leaves the bytes it wrote what it wrote after sealing them", () => {
-      assert.ok(sealed.held.length > 0);
-      for (const [path, bytes] of sealed.held) {
-        assert.ok(
-          bytes.length > 0 && new TextDecoder().decode(bytes).includes("<"),
-          `${path}: the held copy is not plaintext Turtle`,
-        );
-        const written = sealed.written.get(path) ?? [];
-        assert.ok(
-          written.some((one) => same(one, bytes)),
-          `${path}: the held copy is not the bytes written`,
-        );
-        assert.deepEqual(
-          written.map((one) => [...one]),
-          sealed.writtenCopies.get(path)?.map((one) => [...one]),
-          `${path}: sealing changed the bytes it was given`,
-        );
-      }
-    });
-  });
-
   describe("given one export whose document that repeats a held state describes its import as another export", () => {
     let done: Replayed;
 
@@ -972,6 +878,7 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
         ],
       };
       const done = await replay({
+        keptStore: await storeKept(),
         runtime: RUNTIME,
         story,
         source,
@@ -1065,6 +972,7 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
         ],
       };
       const done = await replay({
+        keptStore: await storeKept(),
         runtime: RUNTIME,
         story,
         source,
@@ -1336,6 +1244,7 @@ async function badInputReplay(): Promise<Replayed> {
     ],
   };
   return replay({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
     story,
     source,
@@ -1369,6 +1278,7 @@ async function importWith(
   const time = new StoryTime();
   time.begin("2026-06-01T09:00:00Z");
   const pod = new CorePod({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
     pod: files,
     address: "https://pod.example/",

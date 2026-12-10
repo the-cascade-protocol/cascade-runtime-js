@@ -8,7 +8,6 @@ import {
   readFile,
   realpath,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -19,45 +18,34 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { unpack } from "@cascade-runtime/runtime/node";
 import { type Plan } from "./perf-plan.js";
 import { explain, readGlossary } from "./perf-glossary.js";
-import { resolved } from "../src/node/resolved.js";
 import { loadPlainly } from "./perf-floor.js";
 import { rowsOfHeld } from "./perf-held.js";
 import { rowsOfJobs } from "./perf-jobs-held.js";
-import { heldQueries, rowsOfQueries } from "./perf-queries-held.js";
-import { profileOf, syntheticPull } from "./import-bench.js";
 import {
   changedBundle,
   CHANGED_ENTRIES,
   clockRow,
   commits,
   folderFingerprint,
-  openedAt,
   countRow,
   envOf,
   fileOpsAt,
   foldersCompared,
   fileOpsOnce,
   FILE_OPS,
-  FIRST_SCREEN,
   IN_FLIGHT,
-  KIT,
   parsed as parsedPlan,
   probedRows,
   refused,
   RUNTIME_ROOT,
   SCENARIOS,
   windowsScanner,
-  storedIn,
   STORED_KINDS,
   type Scanner,
   type ScannerSettings,
-  THEN,
   type Row,
-  type Stored,
-  type StoredKind,
 } from "./perf-report.js";
 
 const stacked = (await import(
@@ -110,12 +98,6 @@ const compare = (await import(
     ),
   ).href
 )) as Compare;
-
-const file = (rows: Row[]) => ({
-  env: { os: "linux", runner: "ci; cpu", cpus: 4, node: "24.0.0" },
-  commit: { runtime: "a".repeat(40) },
-  results: rows,
-});
 
 /**
  * The runtime's performance file is rows in cascade-bridge-spec's result format: the headline times come from unprobed
@@ -550,26 +532,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
     });
   });
 
-  describe("given the starter kit's own files, when its checkout is beside this one", () => {
-    it("holds the questions the harness asks as the kit's first screen", async (t) => {
-      let said: string;
-      let api: string;
-      try {
-        said = await readFile(beside(KIT, "app", "said.ts"), "utf8");
-        api = await readFile(beside(KIT, "app", "pod-api.ts"), "utf8");
-      } catch {
-        t.skip(`no ${KIT} beside this checkout`);
-        return;
-      }
-      for (const question of FIRST_SCREEN)
-        assert.ok(
-          said.includes(`"${question}"`),
-          `${question} is not in said.ts`,
-        );
-      assert.ok(api.includes(`"${THEN}"`), `${THEN} is not in pod-api.ts`);
-    });
-  });
-
   describe("given the file micro-bench, which says what one file costs on the machine it runs on", () => {
     it("times each operation per file at 1, 16 and 64 in flight and the one-file write, and leaves nothing in its folder", async () => {
       const folder = await mkdtemp(join(tmpdir(), "file-ops-test-"));
@@ -754,115 +716,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
     });
   });
 
-  describe("given the files of a pod, counted by what the pod's layout says they are", () => {
-    it("counts a real pod's files, statements and bytes as the folder holds them, whichever kinds they are in", async () => {
-      const claimProfiles = await profileOf("first");
-      const folder = await mkdtemp(join(tmpdir(), "stored-plain-"));
-      scratch.push(folder);
-      const pod = await openedAt(join(folder, "pod"), false);
-      await pod.import(syntheticPull(20), { claimProfiles });
-      await pod.close();
-      const stored = await storedIn(join(folder, "pod"), false);
-      // The oracle: the pod's files unpacked loose and the folder walked, with no notion of kinds.
-      const found: { path: string; bytes: Buffer }[] = [];
-      const walk = async (
-        at: string,
-        root: string,
-        into: { path: string; bytes: Buffer }[],
-      ): Promise<void> => {
-        for (const entry of await readdir(at, { withFileTypes: true }))
-          if (entry.isDirectory()) await walk(join(at, entry.name), root, into);
-          else
-            into.push({
-              path: join(at, entry.name)
-                .slice(root.length + 1)
-                .replaceAll("\\", "/"),
-              bytes: await readFile(join(at, entry.name)),
-            });
-      };
-      const loose = join(folder, "loose");
-      await unpack(join(folder, "pod"), loose, (await resolved()).layout);
-      await walk(loose, loose, found);
-      const sum = (pick: (each: Stored["kinds"][StoredKind]) => number) =>
-        STORED_KINDS.reduce(
-          (total, kind) => total + pick(stored.kinds[kind]),
-          0,
-        );
-      assert.equal(
-        sum((each) => each.files),
-        found.length,
-      );
-      assert.equal(
-        sum((each) => each.bytes),
-        found.reduce((total, { bytes }) => total + bytes.length, 0),
-      );
-      assert.equal(
-        sum((each) => each.statements),
-        found
-          .filter(({ path }) => !path.startsWith("attachments/"))
-          .reduce(
-            (total, { bytes }) =>
-              total + bytes.toString("utf8").split("\n").filter(Boolean).length,
-            0,
-          ),
-      );
-      const onDisk: { path: string; bytes: Buffer }[] = [];
-      await walk(join(folder, "pod"), join(folder, "pod"), onDisk);
-      assert.deepEqual(stored.onDisk.files, onDisk.length);
-      assert.ok(
-        onDisk.length < found.length / 2,
-        `the folder holds ${onDisk.length} files for the pod's ${found.length}`,
-      );
-      assert.equal(
-        stored.kinds.other.files,
-        0,
-        "every file of a plain pod is placed",
-      );
-      for (const kind of [
-        "records",
-        "versions",
-        "revisions",
-        "acts",
-        "views",
-        "creation-settings",
-      ] as const)
-        assert.ok(stored.kinds[kind].files > 0, kind);
-      assert.equal(stored.kinds["stored-documents"].files, 1);
-      assert.equal(stored.kinds["stored-documents"].statements, 0);
-      assert.equal(
-        stored.versionLinks,
-        stored.kinds.versions.files,
-        "a version file states one link to its record",
-      );
-      assert.ok(stored.podRecords >= stored.kinds.records.files);
-      assert.ok(
-        stored.podRecords <=
-          stored.kinds.records.files + stored.kinds.servers.files,
-        "a pod record is a record's file, a server's included",
-      );
-      assert.equal(
-        Object.values(stored.predicates).reduce((a, b) => a + b, 0),
-        sum((each) => each.statements),
-      );
-      assert.ok((stored.database?.file ?? 0) > 0);
-      assert.equal(
-        (await stat(join(folder, ".answers", "pod", "pod.db"))).size,
-        stored.database?.file,
-      );
-      assert.ok(stored.beside.bytes >= (stored.database?.file ?? 0));
-      assert.ok((stored.database?.statements ?? 0) > 0);
-      const { tables = 0, indexes = 0 } = stored.database ?? {};
-      assert.ok(tables > 0 && indexes > 0);
-      assert.ok(tables + indexes <= (stored.database?.file ?? 0));
-      const [first, second] = stored.database?.largest ?? [];
-      assert.ok(
-        first !== undefined &&
-          second !== undefined &&
-          first.bytes >= second.bytes,
-      );
-    });
-  });
-
   describe("given the counts of a pod written as rows", () => {
     it("names every row as the result schema takes it, once, and leaves no kind out", () => {
       const rows = rowsOfHeld();
@@ -888,7 +741,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
       assert.equal(value("count/version-links"), 10);
       assert.equal(value("statements/versions"), 600);
       assert.equal(value("predicates/cascade"), 700);
-      assert.equal(value("database/file"), 2097152);
       assert.equal(value("bytes/in-4k-blocks"), 12582912);
       assert.equal(
         rows.find((row) => row.name.endsWith("bytes/versions"))?.unit,
@@ -1030,120 +882,6 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
         explain("reopen-after-kill-synthea-10y/total") ?? "",
         /stopped|closed/i,
       );
-    });
-  });
-
-  describe("given every query of the vocabulary asked of one pod on both engines", () => {
-    const rows = rowsOfQueries();
-    const at = (name: string) =>
-      rows.find((row) => row.name === `each-query-synthea-10y/${name}`);
-
-    it("writes the time of each engine, its rows with a fingerprint, whether they agree, and the query that ran past its limit, under the name of the query's file", () => {
-      assert.deepEqual(
-        rows.filter((row) => refused(row) !== undefined),
-        [],
-      );
-      assert.equal(new Set(rows.map(({ name }) => name)).size, rows.length);
-      const lab = "questions-pod-my-lab-results.rq";
-      assert.equal(at(`sparql/${lab}`)?.value, 1.8);
-      assert.equal(at(`sparql/${lab}`)?.kind, "clock");
-      assert.equal(at(`sql/${lab}`)?.value, 0.036);
-      assert.equal(at(`page/${lab}`)?.value, 0.004);
-      assert.equal(at(`rows/${lab}`)?.value, 8100);
-      assert.equal(at(`rows/${lab}`)?.kind, "output");
-      assert.match(at(`rows/${lab}`)?.sha256 ?? "", /^[0-9a-f]{64}$/);
-      assert.equal(at(`equal/${lab}`)?.value, 1);
-      assert.equal(
-        at("equal/questions-pod-what-each-folder-holds.rq")?.value,
-        0,
-      );
-      assert.equal(at("sql/views-lab-results.rq")?.value, 0.2);
-      // A query with no .sql has its reference time and rows and no SQL row and no verdict.
-      assert.equal(at("sparql/derivations-records.rq")?.value, 0.8);
-      assert.equal(at("sql/derivations-records.rq"), undefined);
-      assert.equal(at("equal/derivations-records.rq"), undefined);
-      // The one over its limit says so, in the schema's form: seconds, an output.
-      const over = at("timeout/questions-pod-what-each-folder-holds.rq");
-      assert.equal(over?.value, 60);
-      assert.equal(over?.unit, "s");
-      assert.equal(over?.kind, "output");
-      assert.equal(at(`timeout/${lab}`), undefined);
-      // A query the pod's database cannot run is counted, says why, and is left without a time.
-      assert.equal(at("sparql/tables-agreement.rq"), undefined);
-      assert.equal(at("not-run/tables-agreement.rq")?.value, 1);
-      assert.match(
-        at("not-run/tables-agreement.rq")?.extra ?? "",
-        /reference tables/,
-      );
-      assert.match(
-        at(`sparql/${lab}`)?.extra ?? "",
-        /questions\/pod\/My lab results\.rq$/,
-      );
-      assert.equal(at("reference-load")?.value, 0.9);
-      assert.equal(at("database-load")?.value, 1.4);
-      assert.equal(at("count/queries")?.value, 6);
-      assert.equal(at("count/with-sql")?.value, 3);
-      assert.equal(at("count/without-sql")?.value, 3);
-      assert.equal(at("count/not-run")?.value, 1);
-    });
-
-    const queries$ = (name: string) =>
-      import(
-        pathToFileURL(
-          fileURLToPath(
-            new URL(`../../../../scripts/${name}`, import.meta.url),
-          ),
-        ).href
-      ) as Promise<{
-        queriesKeys(file: object): string[];
-        queriesOf(
-          file: object,
-          key: string,
-        ):
-          | {
-              lines: { id: string; text: string }[];
-              queries: { name: string; sparql?: number; sql?: number }[];
-            }
-          | undefined;
-        queriesHtml(page: object, options?: object): string;
-      }>;
-    it("says that the reference engine itself failed on a query, as that and not as a SQL version that gave no answer or a query not asked", async () => {
-      const { queriesOf, queriesHtml } = await queries$("perf-queries.mjs");
-      const failedOn = file(
-        rowsOfQueries("synthea-10y", {
-          ...heldQueries(),
-          queries: [
-            {
-              rq: "views/lab-results.rq",
-              kind: "view",
-              records: 0,
-              hasSql: true,
-              why: "the reference engine failed: out of memory",
-            },
-          ],
-        }),
-      );
-      const rows = failedOn.results as { name: string; extra?: string }[];
-      assert.equal(
-        rows.some(({ name }) => name.includes("/equal/views-lab-results.rq")),
-        false,
-        "no verdict on a SQL version that was never compared",
-      );
-      const page = queriesOf(failedOn, "synthea-10y") as unknown as {
-        lines: { id: string; text: string }[];
-      };
-      assert.equal(
-        page.lines.some((line) => line.id === "failed"),
-        false,
-        "not a SQL version that gave no answer",
-      );
-      assert.match(
-        page.lines.find((line) => line.id === "reference-failed")?.text ?? "",
-        /1 query failed on the reference engine: lab-results/,
-      );
-      const html = queriesHtml(page, { heading: "" });
-      assert.match(html, /the reference engine failed: out of memory/);
-      assert.doesNotMatch(html, /not asked: the reference engine failed/);
     });
   });
 });

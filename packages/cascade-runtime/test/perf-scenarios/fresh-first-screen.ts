@@ -13,6 +13,7 @@ import {
   stepper,
   type TraceNote,
 } from "../perf-job.js";
+import { entriesOf, readStore, type StoreRead } from "../perf-store.js";
 import {
   clockRow,
   countRow,
@@ -23,28 +24,19 @@ import {
 } from "../perf-rows.js";
 import { type Tabulated } from "../perf-rows.js";
 
-/**
- * The questions the starter kit's pod page asks first, in its order (cascade-starter-kit app/said.ts `QUESTIONS`),
- * and `THEN`, the profile's question (app/pod-api.ts `waitingForAnswer`), which the kit's `asked` starts in the same
- * breath, with `unheldTableVersions()`. Kept here because the kit is another repository; the kit's commit is in the
- * file's `commit` map when a checkout of it is beside this one, and a test fails when one of these is not in said.ts.
- */
-export const FIRST_SCREEN = [
-  "entry/Where it came from",
-  "pod/What was seen more than once",
-  "entry/What needs review",
-  "pod/My genetic variants",
-  "pod/What each report says of a variant",
-  "pod/My medication history",
-  "pod/What each import brought in",
-  "pod/My active allergies",
-  "pod/My active conditions",
-  "pod/My lab results",
-  "pod/My immunizations",
-  "pod/My procedures",
-] as const;
-/** What the kit's `waitingForAnswer` asks, with the first screen's questions. */
-export const THEN = "profile/What needs review";
+/** What the starter kit's pod page reads first from the store: its kinds, what waits on review, the imports and each kind's entries. */
+export const FIRST_SCREEN: readonly StoreRead[] = [
+  ["counts", (store) => store.counts()],
+  ["review", (store) => store.review()],
+  ["imports", (store) => store.imports()],
+  entriesOf("allergy", "active"),
+  entriesOf("condition", "active"),
+  entriesOf("medication", "active"),
+  entriesOf("lab-result"),
+  entriesOf("immunization"),
+  entriesOf("procedure"),
+  entriesOf("variant"),
+];
 
 /**
  * A new, empty pod takes the whole record in and answers the first screen, then closes: one child process, whose
@@ -85,12 +77,11 @@ export async function measureFresh(
       throw new Error(`the import was refused: ${done.refused}`);
     wrote = done.wrote.length;
     Object.assign(parts, partsOf(marks, performance.now()));
-    // All together, as the kit's `asked` starts them: the questions, the tables newer than the pod's, and the profile's.
+    // All together, as the kit's pod page starts them: its store reads and the tables newer than the pod's.
     await step("first-screen", async () => {
       await Promise.all([
         opened.unheldTableVersions(),
-        opened.ask(THEN),
-        ...FIRST_SCREEN.map((question) => opened.ask(question)),
+        ...FIRST_SCREEN.map((read) => readStore(opened, read)),
       ]);
     });
   });

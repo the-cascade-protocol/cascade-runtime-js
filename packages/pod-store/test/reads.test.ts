@@ -1,0 +1,284 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Reads } from "../src/index.js";
+import { named, newPodStore } from "../src/node.js";
+import { workOutAll } from "./derived.js";
+import { fixtureFiles, parsed, vocabulary } from "./fixtures.js";
+
+const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix : <urn:x:> .
+@prefix pav: <http://purl.org/pav/> . @prefix dct: <http://purl.org/dc/terms/> . @prefix oa: <http://www.w3.org/ns/oa#> . `;
+const X = "urn:x:";
+const C = "https://ns.cascadeprotocol.org/cascade#";
+
+async function reads(files: Readonly<Record<string, string>>): Promise<Reads> {
+  const store = newPodStore();
+  for (const [path, turtle] of Object.entries(files))
+    store.load(path, await parsed(PREFIXES + turtle, path));
+  workOutAll(store);
+  return new Reads(store.db);
+}
+
+const TWO_ALLERGIES_AND_AN_ENTRY = {
+  "a.ttl": `
+:pull a prov:Activity, cascade:DocumentImport ; rdfs:label "Larkspur download" ; prov:used :bundle ;
+  prov:startedAtTime "2026-03-01T09:00:00Z"^^xsd:dateTime ;
+  prov:qualifiedAssociation [ prov:hadPlan [ a prov:Plan ; rdfs:label "fhir-r4" ] ] .
+:entered a prov:Activity, cascade:HandEntrySession ; prov:startedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .
+:a a cascade:AllergyOrIntolerance .
+:aR1 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV1 ; prov:wasGeneratedBy :pull ;
+  prov:wasDerivedFrom :bundle ; cascade:observedAsOf "2026-03-01T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
+:b a cascade:AllergyOrIntolerance .
+:bR1 a cascade:Revision ; cascade:revisionOf :b ; cascade:observedAsOf "2026-03-01T09:00:00Z"^^xsd:dateTime ; cascade:version :bV1 ; prov:wasGeneratedBy :pull ;
+  prov:wasDerivedFrom :bundle ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
+:aR2 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV2 ; prov:wasGeneratedBy :entered ;
+  prov:wasRevisionOf :aR1 ; cascade:observedAsOf "2026-03-02T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .
+:c a cascade:AllergyOrIntolerance .
+:cR1 a cascade:Revision ; cascade:revisionOf :c ; cascade:observedAsOf "2026-03-02T09:00:00Z"^^xsd:dateTime ; cascade:version :cV1 ; prov:wasGeneratedBy :entered ;
+  prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .`,
+};
+
+test("a record's head is the revision no later one follows, and its history is every revision in the order written", async () => {
+  const read = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).record(`${X}a`, {
+    history: true,
+  });
+  assert.deepEqual(read?.heads, [`${X}aR2`]);
+  assert.deepEqual(
+    read?.revisions?.map(({ id, acts, follows }) => ({ id, acts, follows })),
+    [
+      { id: `${X}aR1`, acts: [`${X}pull`], follows: [] },
+      { id: `${X}aR2`, acts: [`${X}entered`], follows: [`${X}aR1`] },
+    ],
+  );
+});
+
+test("a record carries the ladder's pick, here the latest observed, with its version (C2) and the entry it is in", async () => {
+  const read = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).record(`${X}a`);
+  assert.deepEqual(read?.current, { revision: `${X}aR2`, version: `${X}aV2` });
+  assert.equal(read?.entry, named(`${X}a`));
+});
+
+test("counts give each kind's records, those with a current version, and its entries", async () => {
+  assert.deepEqual((await reads(TWO_ALLERGIES_AND_AN_ENTRY)).counts(), [
+    { kind: "allergy", records: 3, current: 3, entries: 3 },
+  ]);
+});
+
+test("the clinical folder holds a file per kind, each record of it as the record call gives it", async () => {
+  const read = await reads(TWO_ALLERGIES_AND_AN_ENTRY);
+  const files = read.clinical();
+  assert.deepEqual([...files.keys()], ["allergy.json"]);
+  assert.deepEqual(files.get("allergy.json"), [
+    read.record(`${X}a`),
+    read.record(`${X}b`),
+    read.record(`${X}c`),
+  ]);
+});
+
+test("a record asked for without its history leaves the revisions out", async () => {
+  const read = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).record(`${X}a`);
+  assert.equal(read?.kind, "allergy");
+  assert.equal(read?.revisions, undefined);
+});
+
+test("a record the pod does not hold is not found", async () => {
+  assert.equal(
+    (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).record(`${X}nothing`),
+    undefined,
+  );
+});
+
+test("a judgment naming a record is listed with it, and does not stand once withdrawn", async () => {
+  const pod = await reads({
+    ...TWO_ALLERGIES_AND_AN_ENTRY,
+    "j.ttl": `:same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a, :c ;
+      prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-03T09:00:00Z"^^xsd:dateTime .
+    :undo a prov:Activity ; prov:invalidated :same ; prov:wasAssociatedWith :alex .`,
+  });
+  assert.deepEqual(
+    pod.record(`${X}c`)?.judgments.map(({ id, verdict, stands }) => ({
+      id,
+      verdict,
+      stands,
+    })),
+    [{ id: `${X}same`, verdict: `${C}Same`, stands: false }],
+  );
+});
+
+test("an import counts the records it began and those it revised, and an entry session is listed beside it", async () => {
+  const { items } = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).imports();
+  assert.deepEqual(
+    items.map(({ id, kind, adapter, added, changed }) => ({
+      id,
+      kind,
+      adapter,
+      added,
+      changed,
+    })),
+    [
+      {
+        id: `${X}pull`,
+        kind: "import",
+        adapter: "fhir-r4",
+        added: 2,
+        changed: 0,
+      },
+      { id: `${X}entered`, kind: "entry", adapter: null, added: 1, changed: 1 },
+    ],
+  );
+});
+
+test("imports come a page at a time, the cursor taking up after the last", async () => {
+  const pod = await reads(TWO_ALLERGIES_AND_AN_ENTRY);
+  const first = pod.imports({ limit: 1 });
+  assert.deepEqual(
+    first.items.map(({ id }) => id),
+    [`${X}pull`],
+  );
+  const second = pod.imports({ limit: 1, cursor: first.next ?? "" });
+  assert.deepEqual(
+    second.items.map(({ id }) => id),
+    [`${X}entered`],
+  );
+  assert.equal(second.next, undefined);
+});
+
+test("imports come newest first when asked in descending order, the cursor taking up after the last", async () => {
+  const pod = await reads(TWO_ALLERGIES_AND_AN_ENTRY);
+  const first = pod.imports({ order: "desc", limit: 1 });
+  assert.deepEqual(
+    first.items.map(({ id }) => id),
+    [`${X}entered`],
+  );
+  const second = pod.imports({
+    order: "desc",
+    limit: 1,
+    cursor: first.next ?? "",
+  });
+  assert.deepEqual(
+    second.items.map(({ id }) => id),
+    [`${X}pull`],
+  );
+  assert.equal(second.next, undefined);
+});
+
+test("imports since a time leave out those that started before it", async () => {
+  const { items } = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).imports({
+    since: "2026-03-02",
+  });
+  assert.deepEqual(
+    items.map(({ id }) => id),
+    [`${X}entered`],
+  );
+});
+
+test("one import lists each record it wrote, as added or changed", async () => {
+  const read = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).import(`${X}entered`);
+  assert.deepEqual(
+    read?.records.map(({ record, arrived }) => ({ record, arrived })),
+    [
+      { record: `${X}a`, arrived: "changed" },
+      { record: `${X}c`, arrived: "added" },
+    ],
+  );
+});
+
+test("an import lists what its document held that the adapter did not carry, the place counted most first", async () => {
+  // Expected as tests/fixtures/a-document-holds-two-fields-its-adapter-did-not-carry expects it.
+  const store = newPodStore();
+  for (const [path, triples] of await fixtureFiles(
+    vocabulary.files,
+    "a-document-holds-two-fields-its-adapter-did-not-carry",
+  ))
+    store.load(path, triples);
+  assert.deepEqual(new Reads(store.db).import(`${X}import`)?.notCarried, [
+    {
+      document: `${X}allergy`,
+      place: "Annotation/authorString",
+      count: 2,
+      first: "/reaction/0/note/0/authorString",
+    },
+    {
+      document: `${X}allergy`,
+      place: "AllergyIntolerance/onsetString",
+      count: 1,
+      first: "/onsetString",
+    },
+  ]);
+});
+
+const PROFILE = `:alex a cascade:Subject, prov:Person .
+:about a cascade:Judgment ; cascade:verdict cascade:About ; prov:hadMember :profile ; cascade:subject :alex ;
+  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-01T09:00:00Z"^^xsd:dateTime .`;
+
+test("a profile a standing About ties to the subject is counted as theirs (M2)", async () => {
+  const [subject] = (await reads({ "s.ttl": PROFILE })).subjects();
+  assert.deepEqual(
+    subject?.profiles.map(({ id, counted }) => ({ id, counted })),
+    [{ id: `${X}profile`, counted: true }],
+  );
+});
+
+test("a person's standing NotAbout keeps a profile from the subject, whatever About counts (M2a)", async () => {
+  const [subject] = (
+    await reads({
+      "s.ttl": `${PROFILE}
+    :notAbout a cascade:Judgment ; cascade:verdict cascade:NotAbout ; prov:hadMember :profile ; cascade:subject :alex ;
+      prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .`,
+    })
+  ).subjects();
+  assert.equal(subject?.profiles[0]?.counted, false);
+});
+
+const CLOCK = `:skewed a prov:Activity, cascade:DocumentImport .
+:r a cascade:Revision ; cascade:revisionOf :rec ; prov:wasGeneratedBy :skewed .
+:rec a cascade:ProblemOrDiagnosis .
+:finn a prov:Person .
+:behind a cascade:FindingForReview ; oa:hasBody cascade:ClockBehind ; oa:hasTarget :r .`;
+
+test("a finding that a writer's clock was behind waits on the person, naming its revision (A19)", async () => {
+  assert.deepEqual((await reads({ "f.ttl": CLOCK })).review(), [
+    {
+      kind: "clock-behind",
+      about: `${X}behind`,
+      names: [{ iri: `${X}r`, is: "revision" }],
+    },
+  ]);
+});
+
+test("a person's acknowledgement of that kind naming the act answers the clock finding (A19)", async () => {
+  const pod = await reads({
+    "f.ttl": `${CLOCK}
+    :ack a cascade:Judgment ; cascade:verdict cascade:Acknowledged ; cascade:answersWarningOfKind cascade:ClockBehind ;
+      prov:hadMember :skewed ; prov:wasAttributedTo :finn .`,
+  });
+  assert.deepEqual(pod.review(), []);
+});
+
+test("an acknowledgement of another kind answers no clock finding (A19)", async () => {
+  const pod = await reads({
+    "f.ttl": `${CLOCK}
+    :ack a cascade:Judgment ; cascade:verdict cascade:Acknowledged ;
+      cascade:answersWarningOfKind cascade:MatcherJudgmentsNoLongerReached ;
+      prov:hadMember :skewed ; prov:wasAttributedTo :finn .`,
+  });
+  assert.equal(pod.review().length, 1);
+});
+
+test("a person's judgment another withdrew waits on the person", async () => {
+  const pod = await reads({
+    "j.ttl": `:alex a prov:Person . :sam a prov:Person .
+    :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a, :b ; prov:wasAttributedTo :alex .
+    :undo a prov:Activity ; prov:invalidated :same ; prov:wasAssociatedWith :sam .`,
+  });
+  assert.deepEqual(pod.review(), [
+    {
+      kind: "withdrawn-by-another",
+      about: `${X}same`,
+      names: [
+        { iri: `${X}a`, is: "record" },
+        { iri: `${X}b`, is: "record" },
+      ],
+    },
+  ]);
+});

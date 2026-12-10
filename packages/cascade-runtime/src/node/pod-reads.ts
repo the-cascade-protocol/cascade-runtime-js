@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { randomId, Refusal, Unopened } from "@cascade-runtime/runtime";
 import { changeTools, findChanges } from "../changes.js";
 import { checkInput } from "../check.js";
-import { compactRead } from "../compact-read.js";
 import { openPod, tablesBeside } from "../index.js";
-import type { Pod } from "../pod.js";
+import type { KeepStore, Pod } from "../pod.js";
 import type { Tables } from "../tables.js";
+import { storeRows } from "../pod-tools.js";
 import {
   CHANGE_TOOLS,
   citedLabChange,
@@ -23,14 +23,20 @@ import { acceptOptions } from "../options.js";
 export { proposer } from "./proposer.js";
 
 /** Where the pods are: their names, each opened by name, and the reference tables they are opened with. */
-export interface PodsHost {
+interface PodsHost {
   names(): Promise<string[]>;
   open(name: string): Promise<Pod>;
   tables?(): Promise<Pick<Tables, "about" | "variantClassification" | "held">>;
 }
 
-/** The pods of a folder: each folder in it that holds something and is not hidden, as `.answers/` and `.tables/` are. */
-export function podsIn(folder: string): PodsHost {
+/**
+ * The pods of a folder: each folder in it that holds something and is not hidden, as `.answers/` and `.tables/` are.
+ * Each pod is opened keeping a store beside it (#1124), which the tools read; `options.store` says how it is kept.
+ */
+export function podsIn(
+  folder: string,
+  options: { store?: KeepStore } = {},
+): PodsHost {
   return {
     async names() {
       let entries;
@@ -50,7 +56,11 @@ export function podsIn(folder: string): PodsHost {
           names.push(entry.name);
       return names.sort();
     },
-    open: (name) => openPod(join(folder, name)),
+    open: (name) =>
+      openPod(
+        join(folder, name),
+        options.store === undefined ? {} : { store: options.store },
+      ),
     tables: () => tablesBeside(folder),
   };
 }
@@ -101,21 +111,8 @@ export function podReads(
     async pods() {
       return { pods: (await host.names()).map((name) => ({ name })) };
     },
-    async ask({ pod, question, limit, offset = 0 }) {
-      const rows = await (await podNamed(pod)).ask(question);
-      return {
-        question,
-        total: rows.length,
-        ...(offset === 0 ? {} : { offset }),
-        rows: rows.slice(
-          offset,
-          limit === undefined ? undefined : offset + limit,
-        ),
-      };
-    },
-    async compact({ pod, ...input }) {
-      const asked = await podNamed(pod);
-      return compactRead((question) => asked.ask(question), input);
+    async store({ pod }) {
+      return (await podNamed(pod)).store;
     },
     async tool({ pod: name, tool: called, input = {} }) {
       unknownChangeTool(called);
@@ -189,6 +186,7 @@ export function podReads(
             variantClassification: (variant) =>
               tables.variantClassification(variant),
             agreement: () => pod.agreement(),
+            ...storeRows(pod),
           };
         },
       }),

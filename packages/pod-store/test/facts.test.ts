@@ -1,0 +1,271 @@
+import assert from "node:assert/strict";
+import { before, describe, it, test } from "node:test";
+import { Facts } from "../src/index.js";
+import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
+import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
+import { priyasPod } from "./priyas-pod.js";
+
+// Kestrel Harbor's C-CDA of Priya's (the vocabulary's conformance/priya-natarajan, E3) imported into a pod with no
+// build. What the facts calls give is what the document says of each entry's lead: its potassium result of 4.1 mmol/l
+// on 27 March 2025 (LOINC 2823-3), lisinopril 10 MG Oral Tablet from 15 June 2023 (RxNorm 314076, the translation of
+// the formulary code the source selected) and amlodipine 5 MG Oral Tablet from 1 April 2025 (RxNorm 197361), both
+// active, which rule L1 classes MedicationActive.
+
+const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const ACTIVE = "https://ns.cascadeprotocol.org/cascade#MedicationActive";
+
+describe("what a screen reads of each entry, from the store", () => {
+  let priya: Awaited<ReturnType<typeof priyasPod>>;
+  before(async () => {
+    priya = await priyasPod();
+    await priya.imported(
+      "kestrel-harbor-health-summary.xml",
+      "2025-04-03T09:20:04Z",
+    );
+  });
+
+  it("gives the potassium result's value, unit and time", () => {
+    const [potassium, ...more] = priya.index.facts.labResults();
+    assert.equal(more.length, 0);
+    assert.equal(
+      potassium?.test,
+      "Potassium [Moles/volume] in Serum or Plasma",
+    );
+    assert.ok(potassium?.code?.endsWith("2823-3"), potassium?.code);
+    assert.equal(potassium?.value, "4.1");
+    assert.equal(potassium?.unit, "mmol/l");
+    assert.ok(potassium?.performed?.startsWith("2025-03-27"));
+  });
+
+  it("gives one test's series when asked by its code, and none for a code the pod has no result for", () => {
+    const code = priya.index.facts.labResults()[0]?.code ?? "";
+    assert.notEqual(code, "");
+    assert.equal(priya.index.facts.labResults({ code }).length, 1);
+    assert.deepEqual(priya.index.facts.labResults({ code: `${code}-not` }), []);
+  });
+
+  it("gives each medication its RxNorm code, its L1 lifecycle and the day its use started", () => {
+    const shown = priya.index.facts
+      .medicationHistory()
+      .map(({ medication, code, lifecycle, started }) => ({
+        medication,
+        code,
+        lifecycle,
+        started: started?.slice(0, 10),
+      }));
+    assert.deepEqual(shown, [
+      {
+        medication: "amlodipine 5 MG Oral Tablet",
+        code: `${RXNORM}197361`,
+        lifecycle: ACTIVE,
+        started: "2025-04-01",
+      },
+      {
+        medication: "lisinopril 10 MG Oral Tablet",
+        code: `${RXNORM}314076`,
+        lifecycle: ACTIVE,
+        started: "2023-06-15",
+      },
+    ]);
+  });
+
+  it("names no table as joining an entry no matcher Same joined", () => {
+    assert.deepEqual(priya.index.facts.joinedBy(), []);
+  });
+});
+
+test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {
+  // tables/medication-classes-through-precise-ingredients.rq reads each code the lead's current version states.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "medication.ttl",
+    `:subject a cascade:Subject .
+     :lisinopril a cascade:PrescribedOrReportedMedication .
+     :lisinoprilVersion prov:specializationOf :lisinopril ; cascade:patient :subject ;
+       cascade:drugName "lisinopril 10 MG Oral Tablet" ; cascade:rxNormCode "314076" , "29046" .
+     :lisinoprilRevision a cascade:Revision ; cascade:revisionOf :lisinopril ; cascade:version :lisinoprilVersion ;
+       prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const codes = new Facts(store.db)
+    .leadStatements(`${CASCADE}PrescribedOrReportedMedication`, [
+      `${CASCADE}userSelectedCode`,
+      `${CASCADE}rxNormCode`,
+    ])
+    .map(({ lead, value, literal }) => ({ lead, value, literal }));
+  assert.deepEqual(codes, [
+    { lead: "urn:x:lisinopril", value: "29046", literal: true },
+    { lead: "urn:x:lisinopril", value: "314076", literal: true },
+  ]);
+});
+
+test("a medication's status and start come from the members the entry takes them from, not from its lead alone", async () => {
+  // An entered atorvastatin with no status (the lead, as the person entered it) joined with an active prescription
+  // that states its start: status-sources.rq and date-sources.rq take both from the prescription, as `entries` does.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "medications.ttl",
+    `:subject a cascade:Subject .
+     :person a prov:Person .
+     :entered a cascade:PrescribedOrReportedMedication .
+     :enteredVersion prov:specializationOf :entered ; cascade:patient :subject ; cascade:drugName "Atorvastatin" .
+     :enteredRevision a cascade:Revision ; cascade:revisionOf :entered ; cascade:version :enteredVersion ;
+       prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime .
+     :prescribed a cascade:PrescribedOrReportedMedication .
+     :prescribedVersion prov:specializationOf :prescribed ; cascade:patient :subject ;
+       cascade:drugName "atorvastatin 20 MG Oral Tablet" ; cascade:workflowStatus "active" ;
+       cascade:medicationUseStartDate "2025-05-01"^^xsd:date .
+     :prescribedRevision a cascade:Revision ; cascade:revisionOf :prescribed ; cascade:version :prescribedVersion ;
+       prov:wasDerivedFrom :document ;
+       prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :entered , :prescribed ;
+       prov:wasAttributedTo :person ;
+       prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
+       prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const shown = new Facts(store.db)
+    .medicationHistory()
+    .map(({ lead, status, lifecycle, started }) => ({
+      lead,
+      status,
+      lifecycle,
+      started,
+    }));
+  assert.deepEqual(shown, [
+    {
+      lead: "urn:x:entered",
+      status: "active",
+      lifecycle: ACTIVE,
+      started: "2025-05-01",
+    },
+  ]);
+  const [listed] = new EntryCalls(store.db).entries({
+    kind: "medication",
+    limit: 10,
+  }).items;
+  assert.equal(listed?.status, "active");
+});
+
+test("an entry's lead gives every test code it states, of any kind, as panel-results.rq reads it", async () => {
+  // panel-results.rq reads each cascade:testCode of the lead's current version of any entry.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "results.ttl",
+    `:subject a cascade:Subject .
+     :glucose a cascade:LaboratoryTestResult .
+     :glucoseVersion prov:specializationOf :glucose ; cascade:patient :subject ; cascade:testName "Glucose" ;
+       cascade:testCode <http://loinc.org/rdf#2345-7> , <http://loinc.org/rdf#2339-0> .
+     :glucoseRevision a cascade:Revision ; cascade:revisionOf :glucose ; cascade:version :glucoseVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :weight a cascade:Observation .
+     :weightVersion prov:specializationOf :weight ; cascade:patient :subject ; cascade:testName "Body weight" ;
+       cascade:testCode <http://loinc.org/rdf#29463-7> .
+     :weightRevision a cascade:Revision ; cascade:revisionOf :weight ; cascade:version :weightVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const codes = new Facts(store.db)
+    .leadStatements(undefined, [`${CASCADE}testCode`])
+    .map(({ lead, value }) => [lead, value])
+    .sort((a, b) => String(a).localeCompare(String(b)));
+  assert.deepEqual(codes, [
+    ["urn:x:glucose", "http://loinc.org/rdf#2339-0"],
+    ["urn:x:glucose", "http://loinc.org/rdf#2345-7"],
+    ["urn:x:weight", "http://loinc.org/rdf#29463-7"],
+  ]);
+});
+
+test("a search for a name is case-blind beyond A to Z", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "medication.ttl",
+    `:subject a cascade:Subject .
+     :folate a cascade:PrescribedOrReportedMedication .
+     :folateVersion prov:specializationOf :folate ; cascade:patient :subject ; cascade:drugName "Ácido fólico 5 mg" .
+     :folateRevision a cascade:Revision ; cascade:revisionOf :folate ; cascade:version :folateVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const found = (q: string) =>
+    new EntryCalls(store.db)
+      .entries({ kind: "medication", q, limit: 10 })
+      .items.map(({ name }) => name);
+  assert.deepEqual(found("ácido FÓLICO"), ["Ácido fólico 5 mg"]);
+});
+
+test("an entry's value the pod labels carries its label, as entry/What it shows gives ?valueLabel", async () => {
+  // What it shows: OPTIONAL { ?value rdfs:label ?valueLabel }. The pod labels one of the two condition codes.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "conditions.ttl",
+    `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+     :subject a cascade:Subject .
+     :asthma a cascade:ProblemOrDiagnosis .
+     :asthmaVersion prov:specializationOf :asthma ; cascade:patient :subject ; cascade:conditionName "Asthma" ;
+       cascade:conditionCode <http://snomed.info/id/195967001> , <http://snomed.info/id/389145006> .
+     :asthmaRevision a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :asthmaVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     <http://snomed.info/id/389145006> rdfs:label "Allergic asthma" .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const calls = new EntryCalls(store.db);
+  const [entry] = calls.entries({ kind: "condition" }).items;
+  const labelled = calls
+    .facts(entry!.id)
+    .filter(({ value }) => value.startsWith("http://snomed.info/"))
+    .map(({ value, valueLabel }) => [value, valueLabel]);
+  assert.deepEqual(labelled, [
+    ["http://snomed.info/id/195967001", undefined],
+    ["http://snomed.info/id/389145006", "Allergic asthma"],
+  ]);
+});
+
+test("a matcher's assertion is held as the judgment it asserts, so that a retraction of it can be proposed", async () => {
+  // The fixture's :twoMembersUnderRules1 asserts :twoMembers, a Same of :b1 and :b2; nothing retracts it.
+  const store = await fixtureStore(
+    "a-matcher-judgment-joins-its-members-to-the-least",
+  );
+  assert.deepEqual(
+    new Facts(store.db).judgment("urn:x:twoMembersUnderRules1"),
+    {
+      verdict: `${CASCADE}Same`,
+      members: ["urn:x:b1", "urn:x:b2"],
+      retracted: false,
+    },
+  );
+});
+
+test("a record is held for a model's judgment when it has a current version, and a revision is held as itself", async () => {
+  // A record the pod types but holds no revision of has no current version (C2): a model's judgment of it is refused.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "conditions.ttl",
+    `:subject a cascade:Subject .
+     :asthma a cascade:ProblemOrDiagnosis .
+     :asthmaVersion prov:specializationOf :asthma ; cascade:patient :subject ; cascade:conditionName "Asthma" .
+     :asthmaRevision a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :asthmaVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :bare a cascade:ProblemOrDiagnosis .`,
+  );
+  workOutAll(store);
+  const facts = new Facts(store.db);
+  assert.deepEqual(
+    ["urn:x:asthma", "urn:x:asthmaRevision", "urn:x:bare", "urn:x:none"].map(
+      (iri) => facts.holds(iri),
+    ),
+    [true, true, false, false],
+  );
+});

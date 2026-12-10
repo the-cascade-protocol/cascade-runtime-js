@@ -1,7 +1,7 @@
 import { parse } from "yaml";
 import type { AdapterView } from "./adapters.js";
 import { type Chrome, type Html, markup, shell as pageShell } from "./html.js";
-import { STYLESHEET_FILE } from "./site.js";
+import { STYLESHEET_FILE } from "./stylesheet.js";
 
 /** The folder of an adapter that holds its tables, one file for each kind of record. */
 export const TABLES_FOLDER = "tables/";
@@ -20,7 +20,7 @@ interface Row {
 }
 
 /** An adapter's table, as its file writes it, and the file. */
-export interface AdapterTable {
+interface AdapterTable {
   readonly file: string;
   readonly kind: string;
   /** Where a record of the kind stands in a source: one place, or several. */

@@ -1,22 +1,22 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   checkReply,
   type CheckedFact,
+  type PodFacts,
   downloadsSource,
   numberedReply,
-  type PodAsker,
   replyErrors,
   replySchema,
   type Ran,
   recordsReplySchema,
   type Source,
 } from "cascade-runtime";
+import type { EntryFact } from "@cascade-runtime/pod-store";
 import { checkCopiedReply } from "cascade-runtime/copied-reply";
 import { readConfig, resolveVocabulary } from "@cascade-runtime/runtime/node";
 // The package does not export it: it exists to be held to the vocabulary, which is what the last leaf does.
@@ -59,7 +59,9 @@ const shown = (
     entry: which,
     field: NS + field,
     value,
-    from,
+    record: from,
+    version: "",
+    lead: false,
   }));
 
 const WHAT_IT_SHOWS = [
@@ -98,21 +100,27 @@ const WHAT_IT_SHOWS = [
   ]),
 ];
 
-const ask = async (question: string) =>
-  question === "entry/What it shows" ? WHAT_IT_SHOWS : [];
+/** The pod of the blood clot reply: the facts of its four entries, and none of the person. */
+const BLOOD_CLOT: PodFacts = {
+  facts: async () => WHAT_IT_SHOWS,
+  person: async () => [],
+};
 
-// Priya's pod (the eval case priya-natarajan), cut to the rows the checker reads of her and of two view entries, with one
-// provenance row per document so its sources are named as a whole read of her pod names them: her hemoglobin A1c of
+// Priya's pod (the eval case priya-natarajan), cut to the facts the checker reads of her and of two entries: her
+// hemoglobin A1c of
 // 2025-09-22, which came from both her clinic (S3, Fernhill Family Clinic) and the lab (S12, Northbay Clinical
 // Laboratories), and a plan of care note two records state, each with its own date.
-const priya = read("priya.pod.json") as Record<
-  string,
-  Readonly<Record<string, string>>[]
->;
-const askPriya = async (question: string) => priya[question] ?? [];
+const priya = read("priya.facts.json") as {
+  facts: EntryFact[];
+  person: EntryFact[];
+};
+const PRIYA: PodFacts = {
+  facts: async () => priya.facts,
+  person: async () => priya.person,
+};
 const POD = "pod://62c61be2-abd9-4485-b614-87ee83666495/clinical";
-const HBA1C = "Lcd05f84f";
-const NOTE = "Nfcb7c333";
+const HBA1C = `${POD}/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712`;
+const NOTE = `${POD}/notes-and-documents.ttl#fcb7c333e0d9e541d59f84463ba670e117eb6456da13886edf00b9c1e7261e20`;
 const PERSON = "urn:uuid:a6a69b65-6745-4520-b1cd-fc8321062ab3";
 
 /** The reply of one item resting on the facts. */
@@ -122,20 +130,20 @@ const replyOf = (...facts: Record<string, unknown>[]) => ({
   items: [{ says: "…", why: "…", confidence: "high", facts }],
 });
 
-/** The facts checked against the pod that `asking` reads; none breaks the contract. */
+/** The facts checked against `pod`; none breaks the contract. */
 const pointedIn = async (
-  asking: PodAsker["ask"],
+  pod: PodFacts,
   ...facts: Record<string, unknown>[]
 ) => {
   const checked = await checkReply(replyOf(...facts), {
-    ask: asking,
+    pod,
     ran: [],
   });
   assert.deepEqual(checked.errors, []);
   return checked.items[0]!.facts;
 };
 const pointed = (...facts: Record<string, unknown>[]) =>
-  pointedIn(askPriya, ...facts);
+  pointedIn(PRIYA, ...facts);
 const fact = (entry: string, field: string, more = {}) => ({
   says: "…",
   cite: { entry },
@@ -204,46 +212,19 @@ function beyondStructuredOutput(
   ];
 }
 
-/** The field names one view's CONSTRUCT template writes; it throws, saying what to do, on a view or a prefix it cannot read. */
-function constructedBy(file: string, text: string): string[] {
-  const from = text.indexOf("CONSTRUCT {");
-  const to = text.search(/^WHERE/m);
-  if (from === -1 || to < from)
-    throw new Error(
-      `${file} has no "CONSTRUCT {" block ending at a line that starts with WHERE, so its fields cannot be read: ` +
-        `put the template in that shape, or teach this test the view's shape`,
-    );
-  const template = text.slice(from, to);
-  const prefix = /\b([A-Za-z]\w*):([A-Za-z_]\w*)/g;
-  const names: string[] = [];
-  for (const [, at, name] of template.matchAll(prefix)) {
-    if (!["cascade", "prov", "obo"].includes(at!))
-      throw new Error(
-        `${file} writes ${at}:${name}, a prefix this test does not read, so a field could be missed: ` +
-          `add "${at}" to the prefixes read in constructedBy`,
-      );
-    if (/^[a-z]|^RO_/.test(name!)) names.push(name!);
-  }
-  if (/<https?:/.test(template))
-    throw new Error(
-      `${file} writes a field by full IRI, which this test does not read: write it with a prefix`,
-    );
-  return names;
-}
-
-/** The field names the vocabulary's views construct on a view entry. */
-async function viewFields(): Promise<string[]> {
+/** The properties the vocabulary's ontology declares, by local name. */
+async function declaredProperties(): Promise<string[]> {
   const root = fileURLToPath(new URL("../../../../", import.meta.url));
   const { folder } = await resolveVocabulary(root, await readConfig(root));
-  const dir = join(folder, "queries", "views");
-  const names = new Set<string>();
-  for (const file of (await readdir(dir)).filter((it) => it.endsWith(".rq")))
-    for (const name of constructedBy(
-      file,
-      await readFile(join(dir, file), "utf8"),
-    ))
-      names.add(name);
-  return [...names].sort();
+  const text = await readFile(
+    join(folder, "ontologies", "cascade.ttl"),
+    "utf8",
+  );
+  return [
+    ...text.matchAll(/^cascade:(\w+) a owl:(?:Datatype|Object)Property\b/gm),
+  ]
+    .map(([, name]) => name!)
+    .sort();
 }
 
 /**
@@ -253,27 +234,7 @@ async function viewFields(): Promise<string[]> {
  * @rule runtime/naming.feature N13
  */
 describe("Checking a model's reply against a person's records · checkReply(), replyErrors(), replySchema, numberedReply()", () => {
-  describe("given a reply about a pod (`ask`)", () => {
-    it("checks every fact and absence of a recorded reply: its four facts hold and its one absence is backed", async () => {
-      const checked = await checkReply(reply, { ask, ran });
-      assert.deepEqual(checked.errors, []);
-      const [scan, ruledOut, dimer, later] = checked.items;
-      const facts = [...scan!.facts, ...ruledOut!.facts, ...dimer!.facts];
-      assert.deepEqual(
-        facts.map(({ verdict }) => verdict.ok),
-        [true, true, true, true],
-      );
-      assert.deepEqual(
-        later!.absences.map(({ backing }) => backing),
-        [{ backed: true }],
-      );
-    });
-
-    it("returns in `record.source` the records the cited view entry's values came from", async () => {
-      const checked = await checkReply(reply, { ask, ran });
-      assert.deepEqual(checked.items[0]!.facts[0]!.record?.source, [MEMBER]);
-    });
-
+  describe("given a reply about a pod (`pod`)", () => {
     it("returns in `filled` what the pod holds of the view entry: its IRI, its name, its value with its unit, and its date", async () => {
       const [result] = await pointed(fact(HBA1C, "value"));
       const { entry, label, value, date, dateKind } = result!.filled!;
@@ -287,57 +248,6 @@ describe("Checking a model's reply against a person's records · checkReply(), r
           dateKind: "when",
         },
       );
-    });
-
-    it("returns in `held` every value the view entry holds of the field the fact names", async () => {
-      const [result, note] = await pointed(
-        fact(HBA1C, "value"),
-        fact(NOTE, "date"),
-      );
-      assert.deepEqual(
-        result!.filled!.held,
-        [
-          {
-            records: [],
-            sources: [],
-            fields: [{ name: "resultValueText", value: "6.9" }],
-          },
-        ],
-        "one value, of the entry as a whole",
-      );
-      assert.deepEqual(
-        note!.filled!.held,
-        [
-          {
-            records: ["urn:uuid:45c4f0ee-4874-8fbf-89d3-b7d0214ae2cb"],
-            sources: ["S6"],
-            fields: [
-              { name: "noteOrDocumentDate", value: "2026-06-22T18:03:44Z" },
-            ],
-          },
-          {
-            records: ["urn:uuid:80afad1b-91cb-8766-b527-1beabf2a4158"],
-            sources: ["S3"],
-            fields: [
-              { name: "noteOrDocumentDate", value: "2026-01-05T17:12:05Z" },
-            ],
-          },
-        ],
-        "a note two records state, each with its own time and its own source",
-      );
-      assert.equal(
-        note!.filled!.date,
-        "2026-06-22",
-        "its date is the first of them",
-      );
-    });
-
-    it("lists in `sources` each source of the view entry, by its short name and who wrote it", async () => {
-      const [result] = await pointed(fact(HBA1C, "value"));
-      assert.deepEqual(result!.filled!.sources, [
-        "S3 Fernhill Family Clinic",
-        "S12 Northbay Clinical Laboratories",
-      ]);
     });
 
     it("checks a fact about the person, cited by the subject's IRI", async () => {
@@ -359,50 +269,6 @@ describe("Checking a model's reply against a person's records · checkReply(), r
   });
 
   describe("given a fact that names a `source`", () => {
-    it("returns in `held` and `sources` only what that source says", async () => {
-      const facts = await pointed(
-        fact(HBA1C, "value", { source: "S12" }),
-        fact(HBA1C, "date", { source: "S3" }),
-        fact(NOTE, "date", { source: "S6" }),
-        fact(NOTE, "date", { source: "S3" }),
-      );
-      assert.deepEqual(reasons(facts), ["ok", "ok", "ok", "ok"]);
-      assert.deepEqual(
-        facts.map(({ filled }) =>
-          filled?.held.map((item) => item.fields.map((it) => it.value)),
-        ),
-        [
-          [["6.9"]],
-          [["2025-09-22T16:15:00Z"]],
-          [["2026-06-22T18:03:44Z"]],
-          [["2026-01-05T17:12:05Z"]],
-        ],
-      );
-      assert.deepEqual(
-        facts.slice(0, 2).map(({ filled }) => filled?.sources),
-        [["S12 Northbay Clinical Laboratories"], ["S3 Fernhill Family Clinic"]],
-      );
-      assert.deepEqual(
-        facts.slice(0, 2).map(({ filled }) => {
-          const { entry, label, value, date, dateKind } = filled!;
-          return { entry, label, value, date, dateKind };
-        }),
-        Array(2).fill({
-          entry: `${POD}/lab-results.ttl#cd05f84f584f21389ebd613489d46ab9634387697c9a20caf6af151360307712`,
-          label: A1C_LABEL,
-          value: "6.9 %",
-          date: "2025-09-22",
-          dateKind: "when",
-        }),
-        "the view entry's own name, value and date, whichever source is named",
-      );
-      assert.deepEqual(
-        facts.slice(2).map(({ filled }) => filled?.date),
-        ["2026-06-22", "2026-01-05"],
-        "the note's date is that source's own",
-      );
-    });
-
     it("returns `no such source` for a source that is none of the view entry's", async () => {
       const [lacking] = await pointed(fact(HBA1C, "value", { source: "S1" }));
       assert.deepEqual(reasons([lacking!]), ["no such source: source S1"]);
@@ -417,20 +283,22 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         entry: LAB_ENTRY,
         field: NS + field,
         value,
-        from: S3,
+        record: S3,
+        version: "",
+        lead: false,
         ...(part === undefined ? {} : { part }),
       });
       const [result, high] = await pointedIn(
-        async (question) =>
-          question === "entry/What it shows"
-            ? [
-                ...priya[question]!,
-                row("referenceRangeHigh", `${LAB_ENTRY}-high`),
-                // a name a kind is mapped to, written on a part: the bound is still not the result
-                row("writtenValue", "5.6", "referenceRangeHigh"),
-                row("resultValueText", "5.6", "referenceRangeHigh"),
-              ]
-            : (priya[question] ?? []),
+        {
+          ...PRIYA,
+          facts: async () => [
+            ...priya.facts,
+            row("referenceRangeHigh", `${LAB_ENTRY}-high`),
+            // a name a kind is mapped to, written on a part: the bound is still not the result
+            row("writtenValue", "5.6", "referenceRangeHigh"),
+            row("resultValueText", "5.6", "referenceRangeHigh"),
+          ],
+        },
         fact(HBA1C, "value"),
         fact(HBA1C, "value", { property: "referenceRangeHigh" }),
       );
@@ -453,6 +321,37 @@ describe("Checking a model's reply against a person's records · checkReply(), r
       );
     });
 
+    it("holds a value by the label the pod gives it, beside its code", async () => {
+      const [route] = await pointedIn(
+        {
+          ...PRIYA,
+          facts: async () => [
+            ...priya.facts,
+            {
+              entry: HBA1C,
+              field: `${NS}dosageRouteCode`,
+              value: "http://snomed.info/id/26643006",
+              valueLabel: "Oral route",
+              record: "urn:uuid:2a2516eb-46b0-8352-9042-93639f23ae9c",
+              version: "",
+              lead: false,
+            },
+          ],
+        },
+        fact(HBA1C, "value", { property: "dosageRouteCode" }),
+      );
+      assert.deepEqual(
+        route!.filled!.held.flatMap((item) => item.fields),
+        [
+          {
+            name: "dosageRouteCode",
+            value: "http://snomed.info/id/26643006",
+            label: "Oral route",
+          },
+        ],
+      );
+    });
+
     it("returns `no such field` for a property the view entry does not hold", async () => {
       const [none] = await pointed(
         fact(HBA1C, "value", { property: "dispenseDaysSupply" }),
@@ -469,47 +368,6 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         ].map((property) => fact(HBA1C, "value", { property })),
       );
       assert.deepEqual(reasons(facts), ["ok", "ok", "ok"]);
-    });
-  });
-
-  describe("given a fact that cites by handle", () => {
-    const sha = (text: string) =>
-      createHash("sha256").update(text).digest("hex");
-    const [first, later] = [1, 2].map(
-      (n) => `urn:uuid:00000000-0000-4000-8000-00000000000${n}`,
-    );
-    const joined = `pod://p/clinical/lab-results.ttl#${sha(first!)}`;
-    const askJoined = async (question: string) =>
-      question === "entry/What it shows"
-        ? [first, later].map((from) => ({
-            entry: joined,
-            from: from!,
-            field: `${NS}testName`,
-            value: "LDL cholesterol",
-          }))
-        : [];
-
-    it("finds the view entry whose name the handle begins", async () => {
-      const [result] = await pointed(fact(HBA1C, "value"));
-      assert.match(
-        result!.filled!.entry,
-        /\/lab-results\.ttl#cd05f84f[0-9a-f]{56}$/,
-      );
-    });
-
-    it("finds, for a handle made before another record joined the view entry, the view entry that record is in now", async () => {
-      const [named] = await pointedIn(
-        askJoined,
-        fact(`L${sha(later!).slice(0, 12)}`, "name"),
-      );
-      assert.deepEqual(reasons([named!]), ["ok"]);
-      assert.equal(named!.filled?.entry, joined);
-    });
-
-    it("returns `no such record`, with nothing in `filled`, for a handle no view entry has", async () => {
-      const [none] = await pointed(fact("Lffffffff", "value"));
-      assert.deepEqual(reasons([none!]), ["no such record: entry Lffffffff"]);
-      assert.equal(none!.filled, undefined);
     });
   });
 
@@ -543,20 +401,21 @@ describe("Checking a model's reply against a person's records · checkReply(), r
 
     it("returns `ok: true` for a quote of three words or more, and for one that is the whole of a shorter text", async () => {
       const seen = entry("reports", "5ee00001");
-      const askSeen = async (question: string) =>
-        question === "entry/What it shows"
-          ? shown(seen, [
-              ["reportName", "Chest film"],
-              ["reportConclusion", "Not seen"],
-            ])
-          : [];
+      const seenPod: PodFacts = {
+        facts: async () =>
+          shown(seen, [
+            ["reportName", "Chest film"],
+            ["reportConclusion", "Not seen"],
+          ]),
+        person: async () => [],
+      };
       const [long] = await pointed(
         fact(NOTE, "text", { quote: "new diagnosis of type 2 diabetes" }),
       );
       const [whole, part] = await pointedIn(
-        askSeen,
-        fact("R5ee00001", "text", { quote: "Not seen" }),
-        fact("R5ee00001", "text", { quote: "seen" }),
+        seenPod,
+        fact(seen, "text", { quote: "Not seen" }),
+        fact(seen, "text", { quote: "seen" }),
       );
       assert.deepEqual(reasons([long!]), ["ok"], "three words or more");
       assert.deepEqual(
@@ -592,11 +451,13 @@ describe("Checking a model's reply against a person's records · checkReply(), r
           ["a fact citing a view entry", HBA1C],
           ["a fact citing the person", PERSON],
         ] as const) {
-          const failing = (question: string) =>
-            Promise.reject(new Error(`cannot read ${question}`));
+          const failing: PodFacts = {
+            facts: () => Promise.reject(new Error("cannot read the facts")),
+            person: () => Promise.reject(new Error("cannot read the person")),
+          };
           await assert.rejects(
             checkReply(replyOf(fact(cited, "value")), {
-              ask: failing,
+              pod: failing,
               ran: [],
             }),
             /cannot read/,
@@ -619,13 +480,16 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         "/items must NOT have fewer than 1 items",
       ]);
       assert.deepEqual(
-        (await checkReply(broken, { ask, ran })).errors,
+        (await checkReply(broken, { pod: BLOOD_CLOT, ran })).errors,
         await replyErrors(broken),
       );
     });
 
     it("returns no checked items", async () => {
-      assert.deepEqual((await checkReply(broken, { ask, ran })).items, []);
+      assert.deepEqual(
+        (await checkReply(broken, { pod: BLOOD_CLOT, ran })).items,
+        [],
+      );
     });
 
     it("returns an error for what `replySchema` cannot say: a blank `answer`, an eleventh item, two items numbered alike", async () => {
@@ -669,7 +533,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
       says: "…",
       why: "…",
       confidence: "high",
-      facts: [{ says: "…", cite: { entry: "Lcd05f84f" }, field: "value" }],
+      facts: [{ says: "…", cite: { entry: HBA1C }, field: "value" }],
     });
     const linked = (link: unknown) => ({
       answer: "x",
@@ -768,7 +632,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
             {
               says: "D-dimer was raised.",
               provider: "Cascade North Demo Hospital",
-              cite: { entry: "L41e35923" },
+              cite: { entry: LAB },
               name: "D-dimer",
             },
           ],
@@ -778,7 +642,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
 
     it("returns errors for a reply about a pod whose facts copy what the record says, and for a reply about downloads whose facts name a field", async () => {
       assert.notDeepEqual(
-        (await checkReply(copied, { ask, ran })).errors,
+        (await checkReply(copied, { pod: BLOOD_CLOT, ran })).errors,
         [],
         "an app's reply that copies is turned away",
       );
@@ -790,7 +654,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
     });
   });
 
-  describe("given `files` in place of `ask`, for a reply about downloads", () => {
+  describe("given `files` in place of `pod`, for a reply about downloads", () => {
     it("checks each fact's citation against the file it cites, and returns that file in `record.source`", async () => {
       const files = downloadsSource(
         fileURLToPath(
@@ -819,7 +683,7 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         replyOf({
           says: "D-dimer was raised.",
           provider: "Cascade North Demo Hospital",
-          cite: { entry: "L41e35923" },
+          cite: { entry: LAB },
           name: "D-dimer",
         }),
         { files, ran },
@@ -834,15 +698,15 @@ describe("Checking a model's reply against a person's records · checkReply(), r
     });
   });
 
-  describe("given neither `ask` nor `files`", () => {
+  describe("given neither `pod` nor `files`", () => {
     it("rejects, naming both", async () => {
       // @ts-expect-error a call names a pod to ask or the downloads to read, and at least one of them
       const neither = checkReply(reply, { ran });
-      await assert.rejects(neither, /`ask`.*`files`.*neither/);
+      await assert.rejects(neither, /`pod`.*`files`.*neither/);
     });
   });
 
-  describe("checkCopiedReply(reply, { ask, ran })", () => {
+  describe("checkCopiedReply(reply, { pod, ran })", () => {
     it("checks a reply that copies what a view entry says against the pod's rows", async () => {
       const copied = {
         answer: "…",
@@ -856,14 +720,17 @@ describe("Checking a model's reply against a person's records · checkReply(), r
               {
                 says: "D-dimer was raised.",
                 provider: "Cascade North Demo Hospital",
-                cite: { entry: "L41e35923" },
+                cite: { entry: LAB },
                 name: "D-dimer",
               },
             ],
           },
         ],
       };
-      const answered = await checkCopiedReply(copied, { ask, ran });
+      const answered = await checkCopiedReply(copied, {
+        pod: BLOOD_CLOT,
+        ran,
+      });
       assert.deepEqual(answered.errors, []);
       assert.deepEqual(
         answered.items[0]!.facts.map(({ verdict }) => verdict.ok),
@@ -909,14 +776,14 @@ describe("Checking a model's reply against a person's records · checkReply(), r
     });
   });
 
-  describe("given the fields the vocabulary's views write on a view entry", () => {
-    it("has a view that writes every field a kind is mapped to", async () => {
-      const fields = await viewFields();
-      assert.ok(fields.length > 40, "the views were read");
+  describe("given the properties the vocabulary's ontology declares", () => {
+    it("declares every field a kind is mapped to", async () => {
+      const fields = await declaredProperties();
+      assert.ok(fields.length > 40, "the ontology was read");
       assert.deepEqual(
         Object.keys(POD_FIELDS).filter((name) => !fields.includes(name)),
         [],
-        "a field no view writes is no coverage: remove it from POD_FIELDS. Any other field a view writes is cited by its name, as a `property`, with nothing to map",
+        "a field the ontology does not declare is no field of a record: remove it from POD_FIELDS",
       );
     });
   });

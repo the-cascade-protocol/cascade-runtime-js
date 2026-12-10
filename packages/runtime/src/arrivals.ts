@@ -10,7 +10,7 @@ import {
 } from "./adapter.js";
 import { Graph, parseGraph } from "./graph.js";
 import type { ExportDocument } from "./importer.js";
-import { LAYOUT_GRAPH, type Layout, type Placement } from "./layout.js";
+import type { Layout, Placement } from "./layout.js";
 import {
   canonical,
   contentName,
@@ -24,7 +24,7 @@ import {
   THIS_REVISION,
   THIS_VERSION,
 } from "./names.js";
-import type { StepWrites } from "./pod.js";
+import type { Stated, StepWrites } from "./pod.js";
 import {
   blank,
   type BlankNode,
@@ -40,6 +40,8 @@ import {
   XSD,
 } from "./rdf.js";
 import {
+  type HeldRevision,
+  type HeldState,
   type OnProgress,
   parseStepFile,
   CASCADE,
@@ -50,10 +52,7 @@ import {
   typedInPod,
 } from "./step.js";
 import type { Shapes } from "./shapes.js";
-import { podFiles } from "./dataset.js";
 import { probed, recorded, scanned, timedAside, timedSync } from "./probe.js";
-import { DERIVED, derivationsOf, QUERIES } from "./derive.js";
-import { type Dataset, Union } from "./store.js";
 
 const PROV = "http://www.w3.org/ns/prov#";
 const PAV = "http://purl.org/pav/";
@@ -70,8 +69,6 @@ const DRAFT = /^urn:cascade:output-(\d+)$/;
 const OBSERVED_AS_OF = `${CASCADE}observedAsOf`;
 const LAST_UPDATE_ON = `${PAV}lastUpdateOn`;
 const DERIVED_FROM = `${PROV}wasDerivedFrom`;
-const CURRENT_REVISIONS = `${QUERIES}derivations/current-revisions.rq`;
-const LADDER_LENS = "everyday";
 /**
  * The waves of an import's files (W1): its content-addressed files, then its revisions, then the findings that name them, then its act.
  * Two revisions of one record in a step, the second naming the first, share a wave and are written in no order, so a crash may leave the second
@@ -221,7 +218,7 @@ function notCarriedStatements(
 }
 
 /** What a document says of how it was reached. */
-export interface Reached {
+interface Reached {
   readonly retrieved?: string;
   readonly answered: boolean;
   /** Its transmitter's IRI, "" when it names none, undefined when no one IRI names its transmitter. */
@@ -295,10 +292,6 @@ function statedOnRevision(
   return arrival.statements.find(
     ([s, p]) => s.value === THIS_REVISION && p.value === property,
   )?.[2].value;
-}
-
-function key(triple: Triple): string {
-  return triple.map(written).join(" ");
 }
 
 function renamed(
@@ -424,11 +417,6 @@ function recordPlace(
   return { place, kind };
 }
 
-/** Frees what the union's store holds in Oxigraph's memory now, rather than when it is collected. */
-function freed(union: Union): void {
-  (union.store as { free?: () => void }).free?.();
-}
-
 /** What an arrival is told apart by: its version, its source version and its source change time. */
 function held(version: string, source?: string, changed?: string): string {
   return [version, source ?? "", changed ?? ""].join("\u0000");
@@ -467,27 +455,45 @@ export class Revisions {
   readonly #recordFiles = new Map<string, Set<string>>();
   /** The types the pod's record files give each record. */
   readonly #kinds = new Map<string, Set<string>>();
-  readonly #files: [string, Uint8Array][] = [];
+  readonly #files: [string, Stated][] = [];
   /** The files the step holds for each record it revised, until `write`: the record's and its new revisions'. */
-  readonly #pending = new Map<string, [string, Uint8Array][]>();
+  readonly #pending = new Map<
+    string,
+    {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+      readonly bytes: Uint8Array;
+    }[]
+  >();
   /** Each record's current version as the ladder picks it, read when an arrival needs it; dropped once the record is revised. */
   readonly #current = new Map<string, string | undefined>();
-  /** The judgments, acts and documents every reading of the ladder reads, loaded once a step needs them. */
-  #shared: Promise<Union> | undefined;
+
+  /** The store kept beside the pod that what it holds is read from, record by record as arrivals name them. */
+  readonly #store: HeldState;
+  /** The records read from the store so far. */
+  readonly #loaded = new Set<string>();
 
   private constructor(
     readonly layout: Layout,
     readonly context: Pick<
       StepContext,
-      "pod" | "newStore" | "layout" | "vocabulary" | "address" | "lastSnapshot"
+      | "pod"
+      | "newStore"
+      | "layout"
+      | "vocabulary"
+      | "address"
+      | "lastSnapshot"
+      | "held"
     >,
-  ) {}
+    store: HeldState,
+  ) {
+    this.#store = store;
+  }
 
   /**
-   * Read from the records' files in the dataset the pod keeps, which names each file by the pod's address plus its
-   * path; else from the records' files loaded into a store of their own.
+   * Read from the store kept beside the pod, record by record as arrivals name them.
    */
-  static async of(
+  static of(
     context: Pick<
       StepContext,
       | "pod"
@@ -496,106 +502,36 @@ export class Revisions {
       | "vocabulary"
       | "address"
       | "lastSnapshot"
-      | "keptDataset"
+      | "held"
     >,
-  ): Promise<Revisions> {
-    const { pod, layout } = context;
-    const folders = layout.recordPlacements.map(({ folder }) => folder ?? "");
-    const kept = await context.keptDataset();
-    let dataset: Dataset;
-    let base: string;
-    let inRecords = "";
-    if (kept === undefined) {
-      const union = new Union(context.newStore());
-      const listed = await Promise.all(
-        folders.map((folder) => pod.list(folder)),
-      );
-      await timedAside("arrivals.records.podFiles", () =>
-        podFiles(pod, layout, pod.iri, union, listed.flat()),
-      );
-      dataset = union;
-      base = pod.iri;
-    } else {
-      dataset = kept;
-      base = context.address;
-      const under = folders.map(
-        (folder) =>
-          `STRSTARTS(STR(?file), "${base}${folder === "" || folder.endsWith("/") ? folder : `${folder}/`}")`,
-      );
-      const outside = [
-        ...layout.rebuilt.map((path) => base + path),
-        LAYOUT_GRAPH,
-      ]
-        .map((graph) => `<${graph}>`)
-        .join(", ");
-      inRecords = `FILTER ((${under.join(" || ")}) && ?file NOT IN (${outside}))`;
-    }
-    const [{ rows }, { rows: files }] = await Promise.all([
-      dataset.select(`
-        PREFIX cascade: <${CASCADE}>
-        PREFIX prov: <${PROV}>
-        PREFIX pav: <${PAV}>
-        SELECT DISTINCT ?revision ?record ?version ?previous ?sourceVersion ?changed ?observed ?document WHERE {
-          GRAPH ?file {
-            ?revision a cascade:Revision ; cascade:revisionOf ?record ; cascade:version ?version .
-            OPTIONAL { ?revision prov:wasRevisionOf ?previous }
-            OPTIONAL { ?revision pav:version ?sourceVersion }
-            OPTIONAL { ?revision pav:lastUpdateOn ?changed }
-            OPTIONAL { ?revision cascade:observedAsOf ?observed }
-            OPTIONAL { ?revision prov:wasDerivedFrom ?document }
-          }
-          ${inRecords}
-        }`),
-      dataset.select(`
-        PREFIX cascade: <${CASCADE}>
-        SELECT DISTINCT ?record ?file ?kind WHERE {
-          ?revision cascade:revisionOf ?record .
-          { GRAPH ?file { ?revision cascade:revisionOf ?record } } UNION { GRAPH ?file { ?record a ?kind } }
-          ${inRecords}
-        }`),
-    ]);
-    if (kept === undefined) freed(dataset as Union);
-    const revisions = new Revisions(layout, context);
-    for (const row of files) {
-      const [record, file] = ["record", "file"].map(
-        (name) => row.get(name)?.value ?? "",
-      ) as [string, string];
-      const held = revisions.#recordFiles.get(record) ?? new Set();
-      held.add(file.slice(base.length));
-      revisions.#recordFiles.set(record, held);
-      const kind = row.get("kind")?.value;
-      if (kind !== undefined)
-        revisions.#kinds.set(
-          record,
-          (revisions.#kinds.get(record) ?? new Set()).add(kind),
-        );
-    }
-    const revised = new Set(rows.map((row) => row.get("previous")?.value));
-    for (const row of rows) {
-      const [record, revision, version] = ["record", "revision", "version"].map(
-        (name) => row.get(name)?.value ?? "",
-      ) as [string, string, string];
-      const changed = row.get("changed")?.value;
-      const observed = row.get("observed")?.value;
-      const document = row.get("document")?.value;
-      if (document !== undefined) revisions.#documents.set(revision, document);
-      revisions.#add(
-        record,
-        version,
-        row.get("sourceVersion")?.value,
-        changed,
-        revision,
-      );
-      const before = revisions.#before.get(record) ?? [];
-      if (!before.some((one) => one.revision === revision))
-        revisions.#before.set(record, [
+  ): Revisions {
+    return new Revisions(context.layout, context, context.held);
+  }
+
+  /** Takes the revisions the pod held before the step, every revision of each of their records among them. */
+  #take(held: readonly HeldRevision[]): void {
+    const revised = new Set(held.flatMap(({ previous }) => previous));
+    for (const {
+      record,
+      revision,
+      version,
+      changed,
+      observed,
+      ...one
+    } of held) {
+      for (const document of one.documents)
+        this.#documents.set(revision, document);
+      this.#add(record, version, one.sourceVersion, changed, revision);
+      const before = this.#before.get(record) ?? [];
+      if (!before.some((each) => each.revision === revision))
+        this.#before.set(record, [
           ...before,
           { revision, ...(changed === undefined ? {} : { changed }) },
         ]);
       if (revised.has(revision)) continue;
-      const heads = revisions.#heads.get(record) ?? [];
+      const heads = this.#heads.get(record) ?? [];
       if (!heads.some((head) => head.revision === revision))
-        revisions.#heads.set(record, [
+        this.#heads.set(record, [
           ...heads,
           {
             revision,
@@ -604,7 +540,27 @@ export class Revisions {
           },
         ]);
     }
-    return revisions;
+  }
+
+  /**
+   * Reads, in one batch from the store kept beside the pod, what it holds of the records not read yet: `prepare` reads
+   * an import's at once, and each read of a record its own before anything of it is added.
+   */
+  #load(records: readonly string[]): void {
+    const store = this.#store;
+    const unread = [...new Set(records)].filter(
+      (record) => !this.#loaded.has(record),
+    );
+    if (unread.length === 0) return;
+    const held = timedSync("arrivals.held.store", () =>
+      store.revisionsOf(unread),
+    );
+    for (const record of unread) this.#loaded.add(record);
+    for (const [record, files] of held.files)
+      this.#recordFiles.set(record, new Set(files));
+    for (const [record, kinds] of held.kinds)
+      this.#kinds.set(record, new Set(kinds));
+    this.#take(held.revisions);
   }
 
   /** The record's heads and the files that hold its revisions and its type, as read before the step. */
@@ -612,6 +568,7 @@ export class Revisions {
     readonly heads: readonly string[];
     readonly files: readonly string[];
   } {
+    this.#load([record]);
     return {
       heads: (this.#heads.get(record) ?? [])
         .map(({ revision }) => revision)
@@ -622,11 +579,13 @@ export class Revisions {
 
   /** The types the pod's record files give the record, as read before the step. */
   kindsOf(record: string): readonly string[] {
+    this.#load([record]);
     return [...(this.#kinds.get(record) ?? [])].sort();
   }
 
   /** Whether the record's one head is at the version (A4). */
   isCurrent(record: string, version: string): boolean {
+    this.#load([record]);
     const heads = this.#heads.get(record) ?? [];
     return heads.length === 1 && heads[0]?.version === version;
   }
@@ -651,6 +610,7 @@ export class Revisions {
 
   /** The revision of the record holding the arrival's version, source version and source change time, if one does. */
   holding(arrival: Arrival): string | undefined {
+    this.#load([arrival.record.value]);
     return this.#holding
       .get(arrival.record.value)
       ?.get(
@@ -690,6 +650,7 @@ export class Revisions {
     const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
     if (arrival.pullSource === undefined || changed === undefined) return [];
     const record = arrival.record.value;
+    this.#load([record]);
     const later = (this.#before.get(record) ?? []).filter(
       (one) => one.changed !== undefined && laterInUtc(one.changed, changed),
     );
@@ -707,71 +668,18 @@ export class Revisions {
   }
 
   /**
-   * The files of the set and the syncs every reading of the ladder reads whatever records it is for: the judgments,
-   * the acts, which hold the snapshots, and the documents, which name their transmitters and when they were retrieved.
+   * Reads, for each of the records, its current version as the ladder picks it (C2), from the store kept beside the pod:
+   * it holds the pod as it stood before the step, so the files the step holds for a record are taken in beside it.
    */
-  #sharedFiles(): Promise<Union> {
-    this.#shared ??= (async () => {
-      const { context, layout } = this;
-      const folders = [
-        ...layout.actFolders,
-        layout.place(`${CASCADE}Judgment`).folder,
-        layout.place(`${PROV}Entity`).folder,
-      ].filter((folder): folder is string => folder !== undefined);
-      const shared = (await context.pod.list(""))
-        .filter(
-          (path) => layout.inSnapshotSet(path) || layout.inSyncsFolder(path),
-        )
-        .filter((path) => folders.some((folder) => path.startsWith(folder)));
-      const union = new Union(context.newStore());
-      await timedAside("arrivals.shared.podFiles", () =>
-        podFiles(context.pod, layout, context.address, union, shared),
-      );
-      return union;
-    })();
-    return this.#shared;
-  }
-
-  /**
-   * Reads, for each of the records, its current version as the vocabulary's derivations pick it through
-   * queries/derivations/current-revisions.rq, which runs before any lens: over the judgments, acts and documents, the
-   * pod's files holding the records and their revisions, and the revisions the step holds for them.
-   */
-  async #readCurrent(records: readonly string[]): Promise<void> {
-    if (records.length === 0) return;
-    const { context } = this;
-    const union = await this.#sharedFiles();
-    const graphs: string[] = [];
-    const paths = records.flatMap((record) => [
-      ...(this.#recordFiles.get(record) ?? []),
-    ]);
-    await timedAside("arrivals.current.podFiles", () =>
-      podFiles(context.pod, this.layout, context.address, union, paths),
+  async #readCurrent(asked: readonly string[]): Promise<void> {
+    const ladder = this.#store;
+    const pending = asked.flatMap((record) => this.#pending.get(record) ?? []);
+    const current = timedSync("arrivals.current.store", () =>
+      pending.length === 0
+        ? ladder.currentOf(asked)
+        : ladder.currentWith(asked, pending),
     );
-    graphs.push(...paths.map((path) => context.address + path));
-    for (const record of records)
-      for (const [path, bytes] of this.#pending.get(record) ?? []) {
-        const graph = `${context.address}${path}#held`;
-        await union.loadTurtle(bytes, graph);
-        graphs.push(graph);
-      }
-    await (
-      await derivationsOf(context.vocabulary)
-    ).derive(union, LADDER_LENS, undefined, CURRENT_REVISIONS);
-    const { rows } = await union.select(
-      `SELECT ?record ?current WHERE {
-        VALUES ?record { ${records.map((record) => `<${record}>`).join(" ")} }
-        ?record <${PAV}hasCurrentVersion> ?current
-      }`,
-    );
-    for (const graph of [...graphs, DERIVED + LADDER_LENS])
-      await union.drop(graph);
-    for (const record of records) this.#current.set(record, undefined);
-    for (const row of rows)
-      this.#current.set(
-        row.get("record")?.value ?? "",
-        row.get("current")?.value ?? "",
-      );
+    for (const record of asked) this.#current.set(record, current.get(record));
   }
 
   /**
@@ -796,6 +704,7 @@ export class Revisions {
 
   /** Reads the ladder once for every record among the arrivals that `repeats` will read it for. */
   async prepare(arrivals: readonly Arrival[]): Promise<void> {
+    this.#load(arrivals.map(({ record }) => record.value));
     await this.#readCurrent([
       ...new Set(
         arrivals
@@ -814,6 +723,7 @@ export class Revisions {
    */
   async repeats(arrival: Arrival): Promise<boolean> {
     const record = arrival.record.value;
+    this.#load([record]);
     const version = arrival.version.value;
     if (this.#readsTheLadder(arrival)) {
       if (!this.#current.has(record)) await this.#readCurrent([record]);
@@ -833,15 +743,22 @@ export class Revisions {
   /** Adds the record and its version, and holds the revision after each of the record's heads (A2, A5) until `write`. */
   async revise(arrival: Arrival, writes: StepWrites): Promise<string> {
     const record = arrival.record.value;
-    const recordFiles: [string, Uint8Array][] =
+    this.#load([record]);
+    const recordFiles =
       arrival.recordTriples.length > 0
-        ? [[arrival.place.path(record), ntriples(arrival.recordTriples)]]
+        ? [
+            {
+              path: arrival.place.path(record),
+              triples: arrival.recordTriples,
+              bytes: ntriples(arrival.recordTriples),
+            },
+          ]
         : [];
-    for (const [path, bytes] of recordFiles)
-      writes.add(path, bytes, CONTENT_WAVE);
+    for (const { path, triples, bytes } of recordFiles)
+      writes.add(path, { bytes, triples }, CONTENT_WAVE);
     writes.add(
       this.layout.version(arrival.place, arrival.version.value),
-      ntriples(arrival.versionTriples),
+      arrival.versionTriples,
       CONTENT_WAVE,
       "version",
     );
@@ -868,11 +785,12 @@ export class Revisions {
       ]),
     ];
     const { value: name } = await named(triples, `the revision of ${record}`);
+    const stated = renamedWithin(triples, THIS_REVISION, name);
     const revision: [string, Uint8Array] = [
       this.layout.revision(arrival.place, name),
-      ntriples(renamedWithin(triples, THIS_REVISION, name)),
+      ntriples(stated),
     ];
-    this.#files.push(revision);
+    this.#files.push([revision[0], { bytes: revision[1], triples: stated }]);
     const paths = this.filesOf.get(record) ?? [];
     paths.push(
       arrival.place.path(record),
@@ -888,7 +806,10 @@ export class Revisions {
       )
         this.patients.add(object.value);
     const pending = this.#pending.get(record) ?? recordFiles;
-    this.#pending.set(record, [...pending, revision]);
+    this.#pending.set(record, [
+      ...pending,
+      { path: revision[0], triples: stated, bytes: revision[1] },
+    ]);
     this.#current.delete(record);
     const observed = arrival.observedAsOf.value;
     const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
@@ -964,34 +885,10 @@ export class Revisions {
    * no person's judgment answers: neither an Acknowledged of its kind nor a ClockDiscounted of that act stands, each
    * naming the act that filed it.
    */
-  async #firstParentsFiledUnanswered(
-    findings: ReadonlySet<string>,
-  ): Promise<boolean> {
+  #firstParentsFiledUnanswered(findings: ReadonlySet<string>): boolean {
     const head = this.context.lastSnapshot;
     if (head === undefined || findings.size === 0) return false;
-    const stands = (answer: string): string => `
-          ?${answer} prov:wasAttributedTo/a prov:Person .
-          FILTER NOT EXISTS { ?retraction prov:invalidated ?${answer} }
-          FILTER NOT EXISTS {
-            ?replacing dct:replaces ?${answer}
-            FILTER NOT EXISTS { ?undoing prov:invalidated ?replacing }
-          }`;
-    return (await this.#sharedFiles()).ask(`
-      PREFIX cascade: <${CASCADE}>
-      PREFIX dct: <http://purl.org/dc/terms/>
-      PREFIX prov: <${PROV}>
-      ASK {
-        VALUES ?path { ${[...findings].map((path) => `"${path}"`).join(" ")} }
-        <${head}> cascade:firstParentSnapshot* ?snapshot .
-        ?snapshot cascade:fileAddedToSet ?path ; prov:wasGeneratedBy ?act .
-        FILTER NOT EXISTS {
-          ?acknowledgement cascade:verdict cascade:Acknowledged ; cascade:answersWarningOfKind cascade:ClockBehind ;
-            prov:hadMember ?act .${stands("acknowledgement")}
-        }
-        FILTER NOT EXISTS {
-          ?discount cascade:verdict cascade:ClockDiscounted ; prov:hadMember ?act .${stands("discount")}
-        }
-      }`);
+    return this.#store.filedUnanswered(head, [...findings]);
   }
 
   /** Adds a finding of the kind, its subject named by its triples (cascade:FindingNamingRule). */
@@ -1002,7 +899,7 @@ export class Revisions {
     const name = await findingName(content(iri(THIS_FINDING)));
     writes.add(
       this.layout.place(FINDING).path(name),
-      ntriples(content(iri(name))),
+      content(iri(name)),
       FINDING_WAVE,
       "finding",
     );
@@ -1051,7 +948,7 @@ export class Revisions {
     );
     if (
       this.clockBehind.length > 0 &&
-      !(await this.#firstParentsFiledUnanswered(clocks))
+      !this.#firstParentsFiledUnanswered(clocks)
     )
       await this.#file(writes, (subject) => [
         ...classified(subject, CLOCK_BEHIND),
@@ -1072,19 +969,15 @@ export class Revisions {
   }
 
   /**
-   * Adds the revisions held, after every file before them (W1), then the step's findings, and frees what the ladder was
-   * read over.
+   * Adds the revisions held, after every file before them (W1), then the step's findings.
    */
   async write(
     writes: StepWrites,
     wentBack: readonly WentBack[] = [],
   ): Promise<void> {
-    for (const [path, bytes] of this.#files)
-      writes.add(path, bytes, REVISION_WAVE, "revision");
+    for (const [path, triples] of this.#files)
+      writes.add(path, triples, REVISION_WAVE, "revision");
     await this.#fileFindings(writes, wentBack);
-    const shared = this.#shared;
-    this.#shared = undefined;
-    if (shared !== undefined) freed(await shared);
   }
 }
 
@@ -1092,9 +985,10 @@ export class Revisions {
 function refuseUnaccounted(graph: Graph, document: NamedNode, where: string) {
   if (graph.match(document, TYPE, iri(`${PROV}Entity`)).length === 0)
     throw new Refusal(`${where}'s graph does not describe its document`);
-  const accounted = new Set<string>();
+  // Each triple a graph gives is one of its own `triples`, so a triple is told by itself.
+  const accounted = new Set<Triple>();
   const add = (triples: Iterable<Triple>): void => {
-    for (const triple of triples) accounted.add(key(triple));
+    for (const triple of triples) accounted.add(triple);
   };
   add(graph.closure(document));
   for (const activity of graph.subjects(USED, document))
@@ -1111,7 +1005,7 @@ function refuseUnaccounted(graph: Graph, document: NamedNode, where: string) {
       add(graph.match(record));
   }
   scanned(graph.triples.length);
-  if (graph.triples.some((triple) => !accounted.has(key(triple))))
+  if (graph.triples.some((triple) => !accounted.has(triple)))
     throw new Refusal(
       `${where}'s graph holds a statement about no record, version, arrival, document or import`,
     );
@@ -1403,9 +1297,7 @@ export async function fileExport(
         return converted;
       });
     })();
-    const held = (revisions ??= await timedAside("arrivals.revisionsOf", () =>
-      Revisions.of(context),
-    ));
+    const held = (revisions ??= Revisions.of(context));
     const graph = await timedAside("arrivals.parseGraph", () =>
       parseGraph(conversion.graph, documentIri, newStore),
     );
@@ -1457,14 +1349,14 @@ export async function fileExport(
     );
     writes.add(
       layout.place(`${PROV}Entity`).path(documentIri),
-      ntriples([
+      [
         ...graph.closure(subject),
         ...notCarriedStatements(
           subject,
           rows,
           found.mediaType.includes("json"),
         ),
-      ]),
+      ],
       CONTENT_WAVE,
     );
     kept.set(documentIri, importDescription(graph, subject, name, found.path));
@@ -1475,7 +1367,7 @@ export async function fileExport(
       if (server !== undefined)
         writes.add(
           server.place.path(server.record.value),
-          ntriples(server.triples),
+          server.triples,
           CONTENT_WAVE,
           "serverRecord",
         );
@@ -1653,7 +1545,7 @@ export async function fileEntry(
     typedInPod: await typedInPod(context, recorder),
   });
   const [at] = graph.objects(session, STARTED) as [Literal];
-  const revisions = await Revisions.of(context);
+  const revisions = Revisions.of(context);
   const records = new Map<string, NamedNode>();
   for (const draft of graph.subjects(TYPE)) {
     if (draft.termType !== "NamedNode") continue;
@@ -1813,7 +1705,7 @@ export async function fileConnect(
     }),
   ];
   const version = await named(content, "the connect's version");
-  const revisions = await Revisions.of(context);
+  const revisions = Revisions.of(context);
   const arrival: Arrival = {
     record: server.record,
     place: server.place,

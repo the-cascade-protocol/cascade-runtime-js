@@ -1,7 +1,7 @@
 name: starter
 description: >
   The starter kit checked out beside the workspace, taken as the pull request's Depends-On names it (its head while open,
-  its main once merged) or else at its main, and pinned to the runtime tarball in the downloaded `package` artifact. A run
+  its main once merged), else on an epic branch the starter kit's branch of that name when it has one, else at its main, and pinned to the runtime tarball in the downloaded `package` artifact. A run
   started by hand on a branch reads the body of that branch's open pull request, as cascade-bridge-spec's pick action does.
   The pin is swapped in the checkout and never pushed.
 inputs:
@@ -52,6 +52,10 @@ runs:
               exit 1
               ;;
           esac
+        elif [[ "${GITHUB_REF_NAME}" == epic/* ]] && git -C "$starter" fetch --quiet origin "refs/heads/${GITHUB_REF_NAME}" 2>/dev/null; then
+          # An epic branch's run takes the starter kit's branch of the same name, which follows the epic's runtime.
+          git -C "$starter" checkout --quiet FETCH_HEAD
+          what="the ${GITHUB_REF_NAME} branch of the-cascade-protocol/cascade-starter-kit"
         else
           what="the main of the-cascade-protocol/cascade-starter-kit"
         fi

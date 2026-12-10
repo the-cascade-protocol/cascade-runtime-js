@@ -17,9 +17,6 @@
       "path": "packages/site"
     },
     {
-      "path": "packages/graphdb"
-    },
-    {
       "path": "packages/cascade-runtime"
     },
     {
@@ -27,6 +24,9 @@
     },
     {
       "path": "packages/evals"
+    },
+    {
+      "path": "packages/pod-store"
     }
   ]
 }

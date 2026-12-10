@@ -6,7 +6,7 @@
   "sideEffects": [
     "./dist/src/node/index.js"
   ],
-  "description": "Files arrivals, names things, runs the matcher and the views.",
+  "description": "Files arrivals, names things and runs the matcher.",
   "license": "Apache-2.0",
   "exports": {
     ".": "./dist/src/index.js",
@@ -28,5 +28,13 @@
     "rdf-canonize": "5.0.0",
     "rdf-validate-shacl": "0.6.5",
     "tar": "8.1.5"
+  },
+  "peerDependencies": {
+    "@cascade-runtime/pod-store": "0.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@cascade-runtime/pod-store": {
+      "optional": true
+    }
   }
 }

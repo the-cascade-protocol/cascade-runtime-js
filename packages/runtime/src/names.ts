@@ -181,7 +181,7 @@ export function fileStem(name: string): string {
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 
 /** The IRI of each naming rule, by the rule term's local name less `NamingRule`. */
-export const NAMING_RULES = Object.freeze({
+const NAMING_RULES = Object.freeze({
   RecordFromServer: `${CASCADE}RecordFromServerNamingRule`,
   RecordFromDocument: `${CASCADE}RecordFromDocumentNamingRule`,
   RecordFromCcda: `${CASCADE}RecordFromCcdaNamingRule`,
@@ -194,7 +194,6 @@ export const NAMING_RULES = Object.freeze({
   Finding: `${CASCADE}FindingNamingRule`,
   TableRow: `${CASCADE}TableRowNamingRule`,
   TableVersion: `${CASCADE}TableVersionNamingRule`,
-  ViewEntry: `${CASCADE}ViewEntryNamingRule`,
   Snapshot: `${CASCADE}SnapshotNamingRule`,
   Server: `${CASCADE}ServerNamingRule`,
   Organization: `${CASCADE}OrganizationNamingRule`,
@@ -579,19 +578,6 @@ export function tableRowName(
     inputs.push(digits.replace(/^0+(?=.)/, ""));
   }
   return derivedName(NAMING_RULES.TableRow, inputs);
-}
-
-/**
- * A view entry, relative to the pod: the view's path, `#`, then the lower-case hex SHA-256 of the IRI of its least
- * member in code point order.
- */
-export async function viewEntryName(
-  view: string,
-  members: Iterable<string>,
-): Promise<string> {
-  const [least] = [...members].sort(byCodePoint);
-  if (least === undefined) throw new Error("a view entry has a member");
-  return `${view}#${hex(await sha256(new TextEncoder().encode(least)))}`;
 }
 
 const MUHASH_BITS = 3072n;

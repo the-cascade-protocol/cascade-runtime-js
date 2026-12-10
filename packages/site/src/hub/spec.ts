@@ -1,7 +1,7 @@
 import { markup, shell } from "../html.js";
 import { frontPageLink } from "../links.js";
 import type { Section } from "../sections.js";
-import { STYLESHEET_FILE } from "../site.js";
+import { STYLESHEET_FILE } from "../stylesheet.js";
 import {
   type FeatureResult,
   ranWithList,
@@ -11,7 +11,7 @@ import {
 import type { PagesContext } from "./context.js";
 
 export const SPEC_FOLDER = "spec/";
-export const CONFORMANCE_FOLDER = "conformance/";
+const CONFORMANCE_FOLDER = "conformance/";
 /** The vocabulary's principles, which every term, rule and shape is judged by. */
 const PRINCIPLES =
   "https://github.com/the-cascade-protocol/cascade-vocabulary/blob/main/PRINCIPLES.md";
@@ -20,10 +20,7 @@ const TABLE_FILE = "table.md";
 const RESULTS_FILE = "results.json";
 
 /** What the section reads of the context. */
-export type SpecContext = Pick<
-  PagesContext,
-  "vocabulary" | "report" | "chrome"
->;
+type SpecContext = Pick<PagesContext, "vocabulary" | "report" | "chrome">;
 
 const encoder = new TextEncoder();
 

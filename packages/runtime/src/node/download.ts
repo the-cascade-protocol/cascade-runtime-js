@@ -1,5 +1,5 @@
 /** Waits before the second, third and fourth try of a download, in milliseconds. */
-export const DOWNLOAD_WAITS: readonly number[] = [2000, 6000, 18000];
+const DOWNLOAD_WAITS: readonly number[] = [2000, 6000, 18000];
 
 /** A status that says GitHub's storage failed, not that the file is missing: any 5xx, 429, and the 618 it has answered. */
 const transient = (status: number): boolean => status === 429 || status >= 500;

@@ -1,6 +1,5 @@
 import { readConnect } from "@cascade-runtime/fhir-pull";
 import { arrivalInRevision, selectorNodes } from "./arrivals.js";
-import { builtFileBytes } from "./build.js";
 import type { Assertion } from "./conformance.js";
 import { type Files, readText, sameBytes } from "./files.js";
 import { Graph } from "./graph.js";
@@ -44,7 +43,6 @@ const SUBCLASS_OF = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
 const DRAFT = /^urn:cascade:output-(\d+)$/;
 const UUID_V4 =
   /^urn:uuid:([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
-const OUT_OF_PLACE = "queries/questions/pod/Which files are out of place.rq";
 /** The lens the pod at the story's last step is read under, for the kit's checks. */
 export const KIT_LENS = "everyday";
 
@@ -53,11 +51,10 @@ export const KIT_CHECKS = {
   shapes: "check-2-every-file-conforms-to-the-shapes",
   names: "check-3-every-name-follows-its-rule",
   layout: "check-4-every-file-is-where-the-layout-says",
-  address: "check-5-no-view-holds-the-pods-address",
 } as const;
 
 /** What the kit's checks read: one replay of its story, and the pod at its last step under `everyday`. */
-export interface KitRun {
+interface KitRun {
   readonly vocabulary: Files;
   /** What the replay converted for each import step, saved where the kit's step names. */
   readonly converted: Files;
@@ -118,7 +115,7 @@ function activityKinds(terms: readonly Triple[]): Set<string> {
 }
 
 /** The part of check 2 that no shape states: a subject of prov:used must be a prov:Activity, or of a subclass the terms declare. */
-export function usedByNoActivity(
+function usedByNoActivity(
   terms: readonly Triple[],
   triples: readonly Triple[],
 ): string[] {
@@ -137,19 +134,12 @@ export function usedByNoActivity(
   ].map((subject) => `<${subject}> has prov:used and is no prov:Activity`);
 }
 
-/** Check 2: every RDF file but those that name things only to label them, read together with the vocabulary's terms, and prov:used only on a prov:Activity or a subclass the vocabulary declares. */
-export async function shapeFaults(
+/** Check 2: every RDF file, read together with the vocabulary's terms, and prov:used only on a prov:Activity or a subclass the vocabulary declares. */
+async function shapeFaults(
   run: KitRun,
   pod: ReadonlyMap<string, Triple[]>,
 ): Promise<string[]> {
-  const labelled = new Set(
-    run.layout.built
-      .filter(({ kind }) => kind === undefined)
-      .map(({ file }) => file),
-  );
-  const triples = [...pod]
-    .filter(([path]) => !labelled.has(path))
-    .flatMap(([, held]) => held);
+  const triples = [...pod].flatMap(([, held]) => held);
   return [
     ...(await run.shapes.resultLines(triples)),
     ...usedByNoActivity(run.shapes.terms, triples),
@@ -778,7 +768,7 @@ async function everyInput(vocabulary: Files, kit: string): Promise<string> {
  * The last sentence of check 4: a pod that holds an archive holds the file O4 names for reading archives, with O4's bytes.
  * Read from the host's files, not from `ArchivedFiles` over them, whose listing has no archive in it.
  */
-export async function requirementFaults(
+async function requirementFaults(
   pod: Files,
   layout: Layout,
 ): Promise<string[]> {
@@ -798,20 +788,57 @@ export async function requirementFaults(
       ];
 }
 
-/** Check 4: no file the runtime wrote is out of place, by the vocabulary's question and, for stored documents, by path. */
+/**
+ * The files of a record's versions and revisions outside the folder the layout files records of its kind in, and those
+ * that state a record of one kind in another kind's folder (check 4). A record's kind is the class a file states it is
+ * of whose placement holds records; other files, a judgment's among them, may name a record anywhere.
+ */
+export function misplacedRecordFiles(
+  layout: Layout,
+  files: ReadonlyMap<string, readonly Triple[]>,
+): string[] {
+  const folderOf = new Map<string, string>();
+  for (const triples of files.values())
+    for (const [s, p, o] of triples) {
+      const folder =
+        p.value === TYPE ? layout.records(o.value)?.folder : undefined;
+      if (folder !== undefined) folderOf.set(s.value, folder);
+    }
+  const recordFolders = layout.recordPlacements.flatMap(({ folder }) =>
+    folder === undefined ? [] : [folder],
+  );
+  const faults: string[] = [];
+  for (const [path, triples] of files) {
+    const inRecords = recordFolders.some((folder) => path.startsWith(folder));
+    const records = new Set(
+      triples.flatMap(([s, p, o]) =>
+        p.value === `${PROV}specializationOf` ||
+        p.value === `${CASCADE}revisionOf`
+          ? [o.value]
+          : inRecords && p.value === TYPE
+            ? [s.value]
+            : [],
+      ),
+    );
+    for (const record of records) {
+      const folder = folderOf.get(record);
+      if (folder !== undefined && !path.startsWith(folder))
+        faults.push(`${path} holds ${record}, which is filed under ${folder}`);
+    }
+  }
+  return faults;
+}
+
+/**
+ * Check 4: no file the runtime wrote is out of place, by path: a stored document where its bytes name it, a record's
+ * file in its kind's folder; and no file breaks the layout's requirements.
+ */
 async function layoutFaults(
   run: KitRun,
   by: ReadonlyMap<string, ReplayedStep>,
+  files: ReadonlyMap<string, readonly Triple[]>,
 ): Promise<string[]> {
-  const query = await readText(run.vocabulary, OUT_OF_PLACE);
-  const { rows } = await run.final.select(query);
-  const address = run.replayed.story.address;
-  const faults = rows
-    .filter((row) => row.get("file")?.value.startsWith(address))
-    .map(
-      (row) =>
-        `${row.get("file")?.value} holds ${row.get("thing")?.value}, which the layout files at ${row.get("place")?.value}`,
-    );
+  const faults: string[] = [...misplacedRecordFiles(run.layout, files)];
   const stores = run.layout.placements.filter(({ storesBytes }) => storesBytes);
   for (const path of by.keys()) {
     if (run.layout.isRdf(path)) continue;
@@ -827,30 +854,7 @@ async function layoutFaults(
   return faults;
 }
 
-/** Each IRI the Turtle's bytes write that begins with the pod's address, in the order written. */
-export function podAddressesIn(bytes: Uint8Array, address: string): string[] {
-  return [...new TextDecoder().decode(bytes).matchAll(/<([^<>"{}|^`\s]*)>/g)]
-    .map(([, written = ""]) => written)
-    .filter((written) => written.startsWith(address));
-}
-
-/** Check 5: no view, as the runtime writes or shares it, holds the pod's address. */
-function addressFaults(
-  run: KitRun,
-  pod: ReadonlyMap<string, Triple[]>,
-): string[] {
-  const address = run.replayed.story.address;
-  return run.layout.views.flatMap(({ file = "" }) => {
-    const triples = pod.get(file);
-    if (triples === undefined) return [];
-    return podAddressesIn(
-      builtFileBytes(run.layout, address, file, triples),
-      address,
-    ).map((written) => `${address}${file} writes <${written}>`);
-  });
-}
-
-/** Checks 2 to 5 of the kit, each one assertion, named under the kit's folder. */
+/** Checks 2 to 4 of the kit, each one assertion, named under the kit's folder. */
 export async function kitChecks(run: KitRun): Promise<Assertion[]> {
   const address = run.replayed.story.address;
   const pod = await podFiles(run.final, address);
@@ -868,8 +872,7 @@ export async function kitChecks(run: KitRun): Promise<Assertion[]> {
   const checks: [string, () => Promise<string[]>][] = [
     [KIT_CHECKS.shapes, () => shapeFaults(run, pod)],
     [KIT_CHECKS.names, () => nameFaults(run, held)],
-    [KIT_CHECKS.layout, () => layoutFaults(run, by)],
-    [KIT_CHECKS.address, () => Promise.resolve(addressFaults(run, pod))],
+    [KIT_CHECKS.layout, () => layoutFaults(run, by, files)],
   ];
   const assertions: Assertion[] = [];
   for (const [check, made] of checks) {
