@@ -93,6 +93,11 @@ CREATE INDEX IF NOT EXISTS revision_file ON revision (file);
 CREATE INDEX IF NOT EXISTS version_file ON version (file);
 CREATE INDEX IF NOT EXISTS judgment_file ON judgment (file);
 CREATE INDEX IF NOT EXISTS activity_file ON activity (file);
+-- What joining records under servers currently the same looks up (src/entries.ts): the records of a source record
+-- id, and the documents an organization is custodian of.
+CREATE INDEX IF NOT EXISTS record_source_record_id ON record (source_record_id);
+CREATE INDEX IF NOT EXISTS activity_association_association ON activity_association (association);
+CREATE INDEX IF NOT EXISTS document_activity_activity ON document_activity (activity);
 
 -- What a list shows of each entry, worked out again for the entries whose members a write touched
 -- (src/entry-rows.ts). The lead is a member the person entered when the entry holds one, else the member whose current

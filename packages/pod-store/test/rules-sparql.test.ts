@@ -575,19 +575,6 @@ const KNOWN: ReadonlyMap<string, string> = new Map([
     (query) =>
       [`joins-that-lapsed ${query}`, "ReferenceSeries filter"] as const,
   ),
-  // Records under two servers currently the same are not joined (same-records-under-same-servers.rq): the store has no
-  // equivalent yet.
-  ...[
-    "records-under-servers-joined-through-a-third-server",
-    "records-under-servers-judged-one",
-    "records-under-servers-the-matcher-judged-one",
-    "server-same-custodians-judged-one-organization",
-    "server-same-records-from-two-custodians-held-apart",
-  ].flatMap((fixture) =>
-    ["derivations/entries.rq", "derivations/lead-members.rq"].map(
-      (query) => [`${fixture} ${query}`, "servers"] as const,
-    ),
-  ),
 ]);
 
 /** How many rows each rule gave, over every fixture: a rule that gives none on any compares nothing. */

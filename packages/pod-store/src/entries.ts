@@ -14,6 +14,11 @@ import { long } from "./terms.js";
  * union-find, never by listing every pair a group holds.
  *
  * A record the `left_out` view lists (the vocabulary's excluded-* derivations) is in no entry.
+ *
+ * Records under two servers that are currently the same are joined too, as same-records-under-same-servers.rq joins
+ * them: one of each server's records whose source URL holds, after the server's base URL and a /, what the other's
+ * does, and the same source record id; not a pair currently different, nor a pair whose documents name custodians that
+ * are neither one nor currently the same.
  */
 /** Up to how many records reached `Entries` looks up in the `left_out` view one by one. */
 const FEW = 1000;
@@ -41,6 +46,12 @@ export class Entries {
   readonly #was;
   readonly #dropOne;
   readonly #keep;
+  readonly #sameIds;
+  readonly #underServers;
+  readonly #underCustodians;
+  readonly #agentSames;
+  readonly #underTheirServers;
+  readonly #custodians;
 
   constructor(
     readonly db: Database,
@@ -110,44 +121,74 @@ export class Entries {
     this.#keep = db.prepare(
       `INSERT INTO ${members} (record, entry) VALUES (?, ?)`,
     );
+    // What a server's join reaches: the records of a source record id another reached has; a server's records; the
+    // records whose documents name an organization as custodian.
+    this.#sameIds = db.prepare(
+      `SELECT DISTINCT other.iri AS record FROM temp.entries_at at
+       CROSS JOIN record ON record.iri = at.record
+       CROSS JOIN record other ON other.source_record_id = record.source_record_id
+       WHERE record.source_record_id IS NOT NULL`,
+    );
+    this.#underServers = db.prepare(
+      `SELECT DISTINCT revision.record FROM temp.entries_at at
+       CROSS JOIN record_base_url server ON server.record = at.record
+       CROSS JOIN document_base_url base ON base.base_url = server.base_url
+       CROSS JOIN revision_document came ON came.document = base.document
+       CROSS JOIN revision ON revision.iri = came.revision
+       WHERE revision.record IS NOT NULL`,
+    );
+    const custodian = `JOIN association_role role ON role.association = association.iri AND role.role = 'cascade:CustodianRole'
+       JOIN activity_association qualified ON qualified.association = association.iri
+       JOIN document_activity generated ON generated.activity = qualified.activity
+       JOIN revision_document came ON came.document = generated.document
+       JOIN revision ON revision.iri = came.revision`;
+    this.#underCustodians = db.prepare(
+      `SELECT DISTINCT revision.record FROM temp.entries_at at
+       JOIN association ON association.agent = at.record ${custodian}
+       WHERE revision.record IS NOT NULL`,
+    );
+    this.#custodians = db.prepare(
+      `SELECT DISTINCT revision.record, association.agent FROM temp.entries_at at
+       JOIN revision ON revision.record = at.record
+       JOIN revision_document came ON came.revision = revision.iri
+       JOIN document_activity generated ON generated.document = came.document
+       JOIN activity_association qualified ON qualified.activity = generated.activity
+       JOIN association ON association.iri = qualified.association
+       JOIN association_role role ON role.association = association.iri AND role.role = 'cascade:CustodianRole'
+       WHERE association.agent IS NOT NULL`,
+    );
+    // Every counting Same that names a server or an organization, with its members: few, so read whole.
+    this.#agentSames = db.prepare(
+      `SELECT DISTINCT judgment.iri AS same, other.member FROM ${judgments} judgment
+       JOIN judgment_member other ON other.judgment = judgment.iri
+       WHERE judgment.verdict = 'cascade:Same' AND EXISTS (
+         SELECT 1 FROM judgment_member member JOIN is_a ON is_a.subject = member.member
+         WHERE member.judgment = judgment.iri AND is_a.class IN ('cascade:Server', 'cascade:Organization'))`,
+    );
+    // Each reached record with a source record id, under each server whose base URL a document it came from has.
+    this.#underTheirServers = db.prepare(
+      `SELECT DISTINCT record.iri AS record, record.source_record_id AS id, record.source_url AS url,
+              server.record AS server, server.base_url AS base
+       FROM temp.entries_at at
+       CROSS JOIN record ON record.iri = at.record
+       CROSS JOIN revision ON revision.record = record.iri
+       CROSS JOIN revision_document came ON came.revision = revision.iri
+       CROSS JOIN document_base_url base ON base.document = came.document
+       JOIN record_base_url server ON server.base_url = base.base_url
+       JOIN is_a ON is_a.subject = server.record AND is_a.class = 'cascade:Server'
+       WHERE record.source_record_id IS NOT NULL AND record.source_url IS NOT NULL`,
+    );
   }
 
   /** Works out again the entries of the records named and of every record a Same joins to them, or joined before. */
   workOut(records: Iterable<string>): void {
     this.db.transaction(() => {
       const { reached, sames } = this.#reached(records);
-      const parent = new Map<string, string>();
-      const find = (at: string): string => {
-        let root = at;
-        while (parent.has(root) && parent.get(root) !== root)
-          root = parent.get(root) ?? root;
-        for (let step = at; step !== root;) {
-          const up = parent.get(step) ?? root;
-          parent.set(step, root);
-          step = up;
-        }
-        return root;
-      };
-      const join = (a: string, b: string): void => {
-        const [ra, rb] = [find(a), find(b)];
-        if (ra !== rb) parent.set(ra, rb);
-      };
+      const agents = this.#agents();
       this.#fill(reached);
       const apart = this.#apart();
-      for (const members of sames.values()) {
-        const split = members.some((member) =>
-          members.some((other) => apart.has(`${member} ${other}`)),
-        );
-        if (!split) {
-          for (const member of members.slice(1))
-            join(members[0] ?? member, member);
-          continue;
-        }
-        for (const a of members)
-          for (const b of members)
-            if (a < b && !apart.has(`${a} ${b}`) && !apart.has(`${b} ${a}`))
-              join(a, b);
-      }
+      const { find, join } = joined(sames.values(), apart);
+      for (const [a, b] of this.#underSameServers(agents, apart)) join(a, b);
       const kinds = new Map(
         (reached.size > FEW ? this.#kinds : this.#kindsOfFew)
           .all()
@@ -197,6 +238,62 @@ export class Entries {
           .map((row) => String(row["iri"])),
       );
     });
+  }
+
+  /** Which servers and organizations are currently the same, directly or through each other: each one's group. */
+  #agents(): (agent: string) => string {
+    const sames = new Map<string, string[]>();
+    for (const row of this.#agentSames.all()) {
+      const [same, member] = [String(row["same"]), String(row["member"])];
+      sames.set(same, [...(sames.get(same) ?? []), member]);
+    }
+    this.#fill([...sames.values()].flat());
+    return joined(sames.values(), this.#apart()).find;
+  }
+
+  /**
+   * The pairs of reached records under two servers currently the same that are one record, both ways round: of one
+   * source record id and one path after each server's base URL, not currently different, and with no custodians that are
+   * neither one nor currently the same.
+   */
+  *#underSameServers(
+    agents: (agent: string) => string,
+    apart: ReadonlySet<string>,
+  ): Generator<[string, string]> {
+    const custodians = new Map<string, Set<string>>();
+    for (const row of this.#custodians.all()) {
+      const record = String(row["record"]);
+      const of = custodians.get(record) ?? new Set<string>();
+      of.add(String(row["agent"]));
+      custodians.set(record, of);
+    }
+    const apartByCustodians = (a: string, b: string): boolean =>
+      [...(custodians.get(a) ?? [])].some((one) =>
+        [...(custodians.get(b) ?? [])].some(
+          (other) => one !== other && agents(one) !== agents(other),
+        ),
+      );
+    const under = new Map<string, { record: string; server: string }[]>();
+    for (const row of this.#underTheirServers.all()) {
+      const [url, base] = [long(String(row["url"])), String(row["base"])];
+      const at = url.indexOf(`${base}/`);
+      const path = at < 0 ? "" : url.slice(at + base.length + 1);
+      const key = `${String(row["id"])}\n${path}`;
+      under.set(key, [
+        ...(under.get(key) ?? []),
+        { record: String(row["record"]), server: String(row["server"]) },
+      ]);
+    }
+    for (const records of under.values())
+      for (const a of records)
+        for (const b of records)
+          if (
+            a.server !== b.server &&
+            agents(a.server) === agents(b.server) &&
+            !apart.has(`${a.record} ${b.record}`) &&
+            !apartByCustodians(a.record, b.record)
+          )
+            yield [a.record, b.record];
   }
 
   /** Puts the records named, and only those, in the table each step reads. */
@@ -251,10 +348,59 @@ export class Entries {
         sames.set(same, members);
         if (!reached.has(member)) next.add(member);
       }
+      for (const query of [
+        this.#sameIds,
+        this.#underServers,
+        this.#underCustodians,
+      ])
+        for (const row of query.all()) {
+          const record = String(row["record"]);
+          if (!reached.has(record)) next.add(record);
+        }
       wave = [...next];
     }
     return { reached, sames };
   }
+}
+
+/**
+ * Groups by union-find: each Same's members joined, as same-pairs.rq joins them, but a pair currently different, which
+ * may still be joined through another member.
+ */
+function joined(
+  sames: Iterable<readonly string[]>,
+  apart: ReadonlySet<string>,
+): { find: (at: string) => string; join: (a: string, b: string) => void } {
+  const parent = new Map<string, string>();
+  const find = (at: string): string => {
+    let root = at;
+    while (parent.has(root) && parent.get(root) !== root)
+      root = parent.get(root) ?? root;
+    for (let step = at; step !== root;) {
+      const up = parent.get(step) ?? root;
+      parent.set(step, root);
+      step = up;
+    }
+    return root;
+  };
+  const join = (a: string, b: string): void => {
+    const [ra, rb] = [find(a), find(b)];
+    if (ra !== rb) parent.set(ra, rb);
+  };
+  for (const members of sames) {
+    const split = members.some((member) =>
+      members.some((other) => apart.has(`${member} ${other}`)),
+    );
+    if (!split) {
+      for (const member of members.slice(1)) join(members[0] ?? member, member);
+      continue;
+    }
+    for (const a of members)
+      for (const b of members)
+        if (a < b && !apart.has(`${a} ${b}`) && !apart.has(`${b} ${a}`))
+          join(a, b);
+  }
+  return { find, join };
 }
 
 /** An entry's name: from the least of its members, so that the same records always make the same entry. */
