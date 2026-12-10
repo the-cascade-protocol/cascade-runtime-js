@@ -151,3 +151,23 @@ test("a medication's status and start come from the members the entry takes them
   }).items;
   assert.equal(listed?.status, "active");
 });
+
+test("a search for a name is case-blind beyond A to Z", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "medication.ttl",
+    `:subject a cascade:Subject .
+     :folate a cascade:PrescribedOrReportedMedication .
+     :folateVersion prov:specializationOf :folate ; cascade:patient :subject ; cascade:drugName "Ácido fólico 5 mg" .
+     :folateRevision a cascade:Revision ; cascade:revisionOf :folate ; cascade:version :folateVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const found = (q: string) =>
+    new EntryCalls(store.db)
+      .entries({ kind: "medication", q, limit: 10 })
+      .items.map(({ name }) => name);
+  assert.deepEqual(found("ácido FÓLICO"), ["Ácido fólico 5 mg"]);
+});
