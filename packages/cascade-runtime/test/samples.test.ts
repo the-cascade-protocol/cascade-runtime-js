@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  rm,
   stat,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
+import type { FolderPack } from "@cascade-runtime/runtime";
+import { checkouts, findRoot } from "@cascade-runtime/runtime/node";
 import { openPod, Refusal } from "cascade-runtime";
 import { kitDownload, kitStory, replayKit } from "cascade-runtime/fixtures";
 import {
@@ -17,6 +22,8 @@ import {
   sampleExport,
   samplePeople,
 } from "cascade-runtime/samples";
+// `samplesToPublish` throws outside a packed package; `samplesOf` is the body it hands the packed components to.
+import { samplesOf } from "../src/node/samples.js";
 import { removed } from "./settled.js";
 
 // The made-up people the package carries: their exports, by the name of the download in their kit, and a pod made as
@@ -236,5 +243,107 @@ describe("Making a sample person's pod · loadSample(person, folder, { through }
           /empty or absent/.test(error.message),
       );
     assert.deepEqual(await readdir(held), [".DS_Store"]);
+  });
+});
+
+/** A site offers the kits' pods as samples a browser copies: each pod's files, their list and pack, and what a copy reads without the engine. */
+describe("Publishing the kits' pods as samples · samplesToPublish({ kits })", () => {
+  const components = () =>
+    checkouts(findRoot(dirname(fileURLToPath(import.meta.url))));
+  const vocabulary = async () => {
+    const found = await components();
+    return (await found.resolve(found.config.vocabulary)).folder;
+  };
+  let samples: Awaited<ReturnType<typeof samplesOf>>;
+  before(async () => {
+    samples = await samplesOf(
+      { components: await components(), runtime: "copying" },
+      { kits: ["tamsin-vale"], lookups: async () => undefined },
+    );
+  });
+
+  it("returns the name and title of every kit the vocabulary carries, when one kit is asked for", async () => {
+    const carried = (
+      await readdir(join(await vocabulary(), "conformance"), {
+        withFileTypes: true,
+      })
+    )
+      .filter((entry) => entry.isDirectory())
+      .map(({ name }) => name)
+      .sort();
+    assert.deepEqual([...samples.kits.keys()].sort(), carried);
+    for (const title of samples.kits.values()) assert.ok(title.length > 0);
+    assert.match(samples.kits.get("tamsin-vale") ?? "", /Tamsin/);
+  });
+
+  it("returns a kit's sample as the pod's files, a list of them and one pack of them, beside its `pod.json` and `lookups.json`", () => {
+    const text = (path: string): string =>
+      new TextDecoder().decode(samples.files.get(path));
+    const POD = "tamsin-vale/pod/";
+    const listed = JSON.parse(text(`${POD}files.json`)) as string[];
+    assert.ok(listed.length > 0);
+    assert.deepEqual(
+      [...samples.files.keys()].sort(),
+      [
+        "tamsin-vale/lookups.json",
+        "tamsin-vale/pod.json",
+        "tamsin-vale/pod.pack.json",
+        `${POD}files.json`,
+        ...listed.map((path) => POD + path),
+      ].sort(),
+    );
+    const pack = JSON.parse(text("tamsin-vale/pod.pack.json")) as FolderPack;
+    assert.deepEqual(pack.paths, listed);
+    assert.deepEqual(
+      Object.keys({ ...pack.text, ...pack.base64 }).sort(),
+      [...listed].sort(),
+    );
+  });
+
+  it("throws `Refusal`, naming the kits there are, for a kit the vocabulary doesn't carry", async () => {
+    await assert.rejects(
+      samplesOf(
+        { components: await components(), runtime: "copying" },
+        { kits: ["no-such-kit"] },
+      ),
+      refusedFor(/there are .*alex-rivera/),
+    );
+  });
+
+  it("throws a plain `Error`, naming the kit and the step, when a file the kit needs is missing", async () => {
+    const whole = await components();
+    const found = await whole.resolve(whole.config.vocabulary);
+    const copy = join(pods, "lacking");
+    await cp(found.folder, copy, {
+      recursive: true,
+      filter: (path) =>
+        !/(^|[\\/])(\.[^\\/]+|node_modules)([\\/]|$)/.test(
+          relative(found.folder, path),
+        ),
+    });
+    await rm(
+      join(
+        copy,
+        "conformance/tamsin-vale/scripted-input/tamsin/judgments/J1.ttl",
+      ),
+    );
+    const lacking = {
+      ...whole,
+      resolve: async (component: Parameters<typeof whole.resolve>[0]) =>
+        component === whole.config.vocabulary
+          ? { ...found, folder: copy }
+          : whole.resolve(component),
+    };
+    await assert.rejects(
+      samplesOf(
+        { components: lacking, runtime: "copying" },
+        { kits: ["tamsin-vale"] },
+      ),
+      (error) =>
+        error instanceof Error &&
+        !(error instanceof Refusal) &&
+        /tamsin-vale/.test(error.message) &&
+        /J1/.test(error.message),
+    );
   });
 });
