@@ -119,7 +119,7 @@ export class StoreHeld implements HeldState {
     this.#revisions = db.prepare(
       `SELECT revision.iri AS revision, revision.record, revision.version, revision.source_changed AS changed,
               revision.observed_as_of AS observed
-       FROM (${asked}) asked JOIN revision ON revision.record = asked.iri`,
+       FROM (${asked}) asked JOIN revision ON revision.record = asked.iri AND revision.version IS NOT NULL`,
     );
     this.#follows = db.prepare(
       `SELECT follows.revision, follows.earlier FROM (${asked}) asked
@@ -164,6 +164,7 @@ export class StoreHeld implements HeldState {
        JOIN judgment_derived_from used ON used.judgment = same.iri
        JOIN version ON version.iri = used.source
        JOIN pod_named_version named ON named.series = version.record AND named.version <> version.iri
+       JOIN is_a ON is_a.subject = named.series AND is_a.class = 'cascade:ReferenceSeries'
        WHERE same.attributed_to = 'cascade:CascadeMatcher' AND same.verdict = 'cascade:Same'
          AND EXISTS (SELECT 1 FROM matcher_assertion asserted WHERE asserted.judgment = same.iri
                      AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = asserted.iri))

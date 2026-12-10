@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type EntryRow, EntryRows } from "../src/node.js";
-import { entryOf, fixtureStore } from "./derived.js";
+import { type EntryRow, EntryRows, newPodStore } from "../src/node.js";
+import { entryOf, fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 
 // Each fact of an entry's row on the vocabulary's fixture made for it; the values are those its expected rows give.
 
@@ -43,4 +43,88 @@ test("a member whose act's clock a person discounted stands beside the one obser
     row("urn:x:migrainePulledByThemLater")?.lead,
     "urn:x:migraineNotedOnTheSkewedClock",
   );
+});
+
+/** The row of the one entry the Turtle's records are joined into by the person's Same of `members`. */
+async function joined(
+  records: string,
+  members: readonly string[],
+  more = "",
+): Promise<EntryRow | undefined> {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "records.ttl",
+    `:subject a cascade:Subject . :person a prov:Person .
+     ${records}
+     :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember ${members.map((each) => `:${each}`).join(" , ")} ;
+       prov:wasAttributedTo :person ;
+       prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
+       prov:generatedAtTime "2026-03-01T00:00:00Z"^^xsd:dateTime .
+     ${more}`,
+  );
+  workOutAll(store);
+  const rows = new EntryRows(store.db);
+  rows.workOutAll();
+  return rows.row(entryOf(store, `urn:x:${members[0] ?? ""}`) ?? "");
+}
+
+/** A condition, its version and its current revision: `says` of the version, `revision` of the revision. */
+const condition = (name: string, says: string, revision: string) =>
+  `:${name} a cascade:ProblemOrDiagnosis .
+   :${name}Version prov:specializationOf :${name} ; cascade:patient :subject ; cascade:conditionName "Asthma" ${says} .
+   :${name}Revision a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}Version ; ${revision} .`;
+
+test("the status comes from the latest change time among the members that state one, not among every member", async () => {
+  // status-sources.rq: a1 states none, so its change time of June 2025 ranks nothing; of a2 (changed January 2024)
+  // and a3 (no change time), a2 was observed last.
+  const row = await joined(
+    [
+      condition(
+        "a1",
+        "",
+        `prov:wasDerivedFrom :document ; pav:lastUpdateOn "2025-06-01T00:00:00Z"^^xsd:dateTime ;
+         cascade:observedAsOf "2025-06-02T00:00:00Z"^^xsd:dateTime`,
+      ),
+      condition(
+        "a2",
+        `; cascade:clinicalStatus "inactive"`,
+        `prov:wasDerivedFrom :document ; pav:lastUpdateOn "2024-01-01T00:00:00Z"^^xsd:dateTime ;
+         cascade:observedAsOf "2025-07-01T00:00:00Z"^^xsd:dateTime`,
+      ),
+      condition(
+        "a3",
+        `; cascade:clinicalStatus "active"`,
+        `prov:wasDerivedFrom :document ; cascade:observedAsOf "2023-01-01T00:00:00Z"^^xsd:dateTime`,
+      ),
+    ].join("\n"),
+    ["a1", "a2", "a3"],
+  );
+  assert.equal(row?.status, "inactive");
+  assert.equal(row?.statusFrom, "urn:x:a2");
+});
+
+test("of two members the person entered, a Before places one behind the other in the lead", async () => {
+  // lead-member-candidates.rq: e1, observed last, is placed before e2, so e2 leads.
+  const row = await joined(
+    [
+      condition(
+        "e1",
+        "",
+        `cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime`,
+      ),
+      condition(
+        "e2",
+        "",
+        `cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime`,
+      ),
+    ].join("\n"),
+    ["e1", "e2"],
+    `:e1First a cascade:Judgment ; cascade:verdict cascade:Before ;
+       prov:hadMember :e1Revision , :e2Revision ; cascade:earlierMember :e1Revision ;
+       prov:wasAttributedTo :person ;
+       prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
+       prov:generatedAtTime "2026-03-02T00:00:00Z"^^xsd:dateTime .`,
+  );
+  assert.equal(row?.lead, "urn:x:e2");
 });
