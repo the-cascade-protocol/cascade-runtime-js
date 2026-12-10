@@ -101,7 +101,7 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   [
     "cascade:ClinicalNoteOrDocument",
     {
-      name: "cascade:noteOrDocumentTitle",
+      name: "cascade:noteOrDocumentTypeName",
       status: "cascade:workflowStatus",
       date: "cascade:noteOrDocumentDate",
     },
