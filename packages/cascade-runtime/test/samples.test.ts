@@ -91,20 +91,14 @@ describe("Replaying a kit's story into a folder · replayKit(kit, folder, { thro
     );
   });
 
-  it(
-    "builds a pod that `openPod` opens without matching it again",
-    {
-      todo: "opening it takes in reference table versions and runs the matcher, though the replay recorded it as opened with the app's tables",
-    },
-    async () => {
-      const pod = await openPod(at());
-      try {
-        assert.equal(await pod.opened, undefined);
-      } finally {
-        await pod.close();
-      }
-    },
-  );
+  it("builds a pod that `openPod` opens without matching it again", async () => {
+    const pod = await openPod(at());
+    try {
+      assert.equal(await pod.opened, undefined);
+    } finally {
+      await pod.close();
+    }
+  });
 
   it("throws for a folder that already holds files, a kit it does not carry, or a step the story does not have", async () => {
     const empty = join(pods, "next");
@@ -196,33 +190,27 @@ describe("The sample people · samplePeople(), sampleExport(person, name)", () =
 });
 
 describe("Making a sample person's pod · loadSample(person, folder, { through })", () => {
-  it(
-    "makes the person's pod, performing their story through the step named, and returns the steps",
-    {
-      todo: "opening it takes in reference table versions and runs the matcher, though the replay recorded it as opened with the app's tables",
-    },
-    async () => {
-      const at = join(pods, "samples", "alex-rivera");
-      const steps = await loadSample("alex-rivera", at, { through: "J1" });
+  it("makes the person's pod, performing their story through the step named, and returns the steps", async () => {
+    const at = join(pods, "samples", "alex-rivera");
+    const steps = await loadSample("alex-rivera", at, { through: "J1" });
+    assert.deepEqual(
+      [steps[0]?.step, steps[0]?.kind, steps.at(-1)?.step],
+      ["E1", "creation", "J1"],
+    );
+    const pod = await openPod(at);
+    try {
+      assert.equal(await pod.opened, undefined);
       assert.deepEqual(
-        [steps[0]?.step, steps[0]?.kind, steps.at(-1)?.step],
-        ["E1", "creation", "J1"],
+        pod.store
+          .entries({ kind: "allergy" })
+          .items.map(({ name }) => name)
+          .sort(),
+        ["Codeine", "Latex", "Penicillin G", "Sulfamethoxazole"],
       );
-      const pod = await openPod(at);
-      try {
-        assert.equal(await pod.opened, undefined);
-        assert.deepEqual(
-          pod.store
-            .entries({ kind: "allergy" })
-            .items.map(({ name }) => name)
-            .sort(),
-          ["Codeine", "Latex", "Penicillin G", "Sulfamethoxazole"],
-        );
-      } finally {
-        await pod.close();
-      }
-    },
-  );
+    } finally {
+      await pod.close();
+    }
+  });
 
   it("throws `Refusal`, naming the people there are, for a person it does not carry, and writes nothing", async () => {
     const at = join(pods, "samples", "nobody");
