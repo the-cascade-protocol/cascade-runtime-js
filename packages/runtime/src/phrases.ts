@@ -107,6 +107,8 @@ export interface EntriesRead {
   current(record: string): Promise<string | undefined>;
   /** Whether the judgment counts under the lens read. */
   counts(judgment: string): Promise<boolean>;
+  /** Every judgment that counts under the lens read. */
+  counting(): Promise<readonly string[]>;
   /** Whom the record is about, as its current version's patient makes it known (P8): none when no one is known. */
   subjects(record: string): Promise<readonly string[]>;
   /** Whether the matcher judgment has lapsed (M7). */

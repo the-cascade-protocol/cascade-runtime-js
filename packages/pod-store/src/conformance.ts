@@ -24,6 +24,8 @@ export interface EntriesRead {
   current(record: string): Promise<string | undefined>;
   /** Whether the judgment counts under the lens read. */
   counts(judgment: string): Promise<boolean>;
+  /** Every judgment that counts under the lens read. */
+  counting(): Promise<readonly string[]>;
   /** Whom the record is about: its current version's patient when that is a subject, else whom a counting About ties it to (P8). */
   subjects(record: string): Promise<readonly string[]>;
   /** Whether the matcher judgment has lapsed: nothing took it back, and a newer table or rule list stopped it counting (M7). */
@@ -95,8 +97,11 @@ export async function entriesRead(
     "SELECT DISTINCT reason, because FROM left_out WHERE record = ? ORDER BY reason, because",
   );
   const current = db.prepare("SELECT version FROM current WHERE record = ?");
-  const counting = db.prepare(
-    `SELECT 1 FROM ${under === "export" ? "export_judgment" : "counting_judgment"} WHERE iri = ?`,
+  const lensJudgments =
+    under === "export" ? "export_judgment" : "counting_judgment";
+  const counting = db.prepare(`SELECT 1 FROM ${lensJudgments} WHERE iri = ?`);
+  const everyCounting = db.prepare(
+    `SELECT iri FROM ${lensJudgments} ORDER BY iri`,
   );
   const lapsed = db.prepare(
     `SELECT 1 FROM matcher_stale stale WHERE stale.judgment = ?
@@ -164,6 +169,11 @@ export async function entriesRead(
     },
     counts(judgment) {
       return Promise.resolve(counting.get(short(judgment)) !== undefined);
+    },
+    counting() {
+      return Promise.resolve(
+        everyCounting.all().map((row) => long(String(row["iri"]))),
+      );
     },
     subjects(record) {
       return Promise.resolve(
