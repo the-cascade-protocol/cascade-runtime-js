@@ -3,7 +3,7 @@ import { CurrentRevisions } from "./current.js";
 import { instantKey } from "./instant.js";
 import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
 import { long, short } from "./terms.js";
-import { fromCursor, type Page, pageLimit, toCursor } from "./paging.js";
+import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 
 /**
@@ -529,25 +529,29 @@ export class Reads {
       .sort((a, b) => a.kind.localeCompare(b.kind));
   }
 
-  /** `GET /imports`: each import and entry session, oldest first, `limit` at a time. */
+  /** `GET /imports`: each import and entry session, oldest first or with `order: "desc"` newest first, `limit` at a time. */
   imports({
     since,
+    order,
     limit: asked,
     cursor,
   }: {
     since?: string;
+    order?: "asc" | "desc";
     limit?: number;
     cursor?: string;
   } = {}): Page<ImportRow> {
     const limit = pageLimit(asked);
-    const query = { since };
+    const descending = oneOf("order", order, ["asc", "desc"]) === "desc";
+    const query = { since, order: descending ? "desc" : "asc" };
     const after = cursor === undefined ? undefined : keyOf(cursor, query, 2);
+    const direction = descending ? "DESC" : "ASC";
     const rows = this.db
       .prepare(
         `${Reads.#IMPORT_ROWS}
          AND (? IS NULL OR a.started_at_instant >= ?)
-         AND (? IS NULL OR (coalesce(a.started_at_instant, ''), a.iri) > (?, ?))
-         ORDER BY coalesce(a.started_at_instant, ''), a.iri LIMIT ?`,
+         AND (? IS NULL OR (coalesce(a.started_at_instant, ''), a.iri) ${descending ? "<" : ">"} (?, ?))
+         ORDER BY coalesce(a.started_at_instant, '') ${direction}, a.iri ${direction} LIMIT ?`,
       )
       .all(
         since ?? null,

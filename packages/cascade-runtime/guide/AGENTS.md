@@ -322,8 +322,9 @@ if (labs.next)
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins.
 - `leftOut()`: the records no entry holds, each with its `reason` and, when that reason rests on one, the judgment or
   patient profile it is `because` of.
-- `imports({ since, limit, cursor })`: the pod's imports and entry sessions, oldest first, a page at a time: when, by
-  which adapter, from which documents, and how many records each began or changed.
+- `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
+  `order: "desc"`, a page at a time: when, by which adapter, from which documents, and how many records each began or
+  changed.
 - `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
   session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
   `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it, how many

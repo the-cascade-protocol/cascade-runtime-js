@@ -143,6 +143,25 @@ test("imports come a page at a time, the cursor taking up after the last", async
   assert.equal(second.next, undefined);
 });
 
+test("imports come newest first when asked in descending order, the cursor taking up after the last", async () => {
+  const pod = await reads(TWO_ALLERGIES_AND_AN_ENTRY);
+  const first = pod.imports({ order: "desc", limit: 1 });
+  assert.deepEqual(
+    first.items.map(({ id }) => id),
+    [`${X}entered`],
+  );
+  const second = pod.imports({
+    order: "desc",
+    limit: 1,
+    cursor: first.next ?? "",
+  });
+  assert.deepEqual(
+    second.items.map(({ id }) => id),
+    [`${X}pull`],
+  );
+  assert.equal(second.next, undefined);
+});
+
 test("imports since a time leave out those that started before it", async () => {
   const { items } = (await reads(TWO_ALLERGIES_AND_AN_ENTRY)).imports({
     since: "2026-03-02",

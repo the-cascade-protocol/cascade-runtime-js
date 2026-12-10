@@ -78,6 +78,7 @@ export const INPUT_SCHEMAS = {
   imports: input({
     pod: string,
     since: string,
+    order,
     limit: positiveInteger,
     cursor: string,
   }),
@@ -89,6 +90,7 @@ export const INPUT_SCHEMAS = {
     codes: z.array(string, { error: "a list of strings" }),
   }),
   agreement: input({ pod: string }),
+  unheldTables: input({ pod: string }),
 };
 
 export type Operation = keyof typeof INPUT_SCHEMAS;

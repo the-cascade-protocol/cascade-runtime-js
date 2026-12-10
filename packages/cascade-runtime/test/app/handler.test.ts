@@ -47,7 +47,11 @@ const {
       ) => Promise<Response>;
       headers?: Record<string, string>;
     },
-  ) => { pods(input: object): Promise<unknown> };
+  ) => {
+    pods(input: object): Promise<unknown>;
+    imports(input: object): Promise<{ items: { id: string }[] }>;
+    unheldTables(input: object): Promise<unknown>;
+  };
   PAGE_TOOLS: { name: string }[];
   TOOLS: { name: string; tier: string; opens?: true }[];
 };
@@ -97,7 +101,7 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
     before(async () => {
       folder = await mkdtemp(join(tmpdir(), "app-handler-"));
       await replayKit("alex-rivera", join(folder, "alex-rivera"), {
-        through: "E2",
+        through: "E3",
       });
       api = podApi(nodeHost({ folder }));
       const launch = newLaunch();
@@ -160,6 +164,25 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
       assert.equal(listed.status, 200);
       const { items } = (await listed.json()) as { items: unknown[] };
       assert.ok(items.length > 0);
+    });
+
+    it("gives through `remoteApi` the pod's imports newest first, and the table versions it was matched with that the app does not hold", async () => {
+      const remote = remoteApi(`${origin}/`, {
+        fetch,
+        headers: { origin, cookie },
+      });
+      const oldest = (await remote.imports({ pod: "alex-rivera" })).items;
+      const newest = (
+        await remote.imports({ pod: "alex-rivera", order: "desc" })
+      ).items;
+      assert.ok(oldest.length > 1);
+      assert.deepEqual(
+        newest.map(({ id }) => id),
+        oldest.map(({ id }) => id).reverse(),
+      );
+      assert.deepEqual(await remote.unheldTables({ pod: "alex-rivera" }), {
+        versions: [],
+      });
     });
 
     it("answers 400 with the rules' reason for a pod there is none of", async () => {

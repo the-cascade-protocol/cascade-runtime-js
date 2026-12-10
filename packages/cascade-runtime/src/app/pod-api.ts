@@ -207,6 +207,7 @@ export const INPUTS: Readonly<
   imports: {
     pod: string,
     since: string,
+    order,
     limit: positiveInteger,
     cursor: string,
   },
@@ -215,6 +216,7 @@ export const INPUTS: Readonly<
   subject: { pod: string },
   codes: { pod: string, codes: strings },
   agreement: { pod: string },
+  unheldTables: { pod: string },
 };
 
 /** The operations a client may call, which is every member of `podApi(host)` but `close`. */
@@ -604,6 +606,11 @@ export function podApi(
     /** How each report that states an ACMG classification stands to the ClinVar row its variant finds (`Pod.agreement`). */
     async agreement({ pod }: Input<"agreement">) {
       return { rows: await (await podNamed(await known(pod))).agreement() };
+    },
+    /** The current table versions the pod was matched with that the app's tables do not hold (`Pod.unheldTableVersions`). */
+    async unheldTables({ pod: given }: Input<"unheldTables">) {
+      const pod = await podNamed(await known(given));
+      return { versions: (await pod.unheldTableVersions()) ?? [] };
     },
   };
 
