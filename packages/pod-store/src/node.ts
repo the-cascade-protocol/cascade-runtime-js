@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -8,9 +9,9 @@ import {
 } from "node:fs";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Files } from "@cascade-runtime/runtime";
+import { type Files, Refusal } from "@cascade-runtime/runtime";
 import { openDatabase } from "@cascade-runtime/runtime/node";
 import { PodStore, Reads } from "./index.js";
 import { type EntriesRead, entriesRead } from "./conformance.js";
@@ -105,9 +106,29 @@ const withLogs = (path: string): string[] => [
   `${path}-shm`,
 ];
 
+/**
+ * Refuses a store's file, or a log of it, that is a symbolic link, as a pod's other files refuse one (`FolderFiles`'
+ * `refuseLinks`): SQLite would read and write whatever it points at, outside the folder kept beside the pod.
+ */
+function refusingLinks(path: string): void {
+  for (const each of withLogs(path)) {
+    let link = false;
+    try {
+      link = lstatSync(each).isSymbolicLink();
+    } catch {
+      // Not there.
+    }
+    if (link)
+      throw new Refusal(
+        `${basename(each)} is a link: the store kept beside a pod is never read or written through one.`,
+      );
+  }
+}
+
 /** Where Node keeps a store: in a file. */
 const fileShelf: StoreShelf = {
   async open(path, by, revision) {
+    refusingLinks(path);
     if (!existsSync(path)) return undefined;
     let db: ReturnType<typeof openDatabase> | undefined;
     try {
@@ -136,6 +157,7 @@ const fileShelf: StoreShelf = {
   },
   make(path) {
     if (path === undefined) return newPodStore();
+    refusingLinks(path);
     mkdirSync(dirname(path), { recursive: true });
     const store = newPodStore(path);
     store.db.exec("PRAGMA synchronous=OFF");
