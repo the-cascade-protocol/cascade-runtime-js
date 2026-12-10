@@ -101,7 +101,7 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
     before(async () => {
       folder = await mkdtemp(join(tmpdir(), "app-handler-"));
       await replayKit("alex-rivera", join(folder, "alex-rivera"), {
-        through: "E2",
+        through: "E3",
       });
       api = podApi(nodeHost({ folder }));
       const launch = newLaunch();

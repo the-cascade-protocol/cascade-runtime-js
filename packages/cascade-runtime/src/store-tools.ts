@@ -32,6 +32,9 @@ export const STORE_READS = {
   imports: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
     store.imports({
       ...pick(asked, "since", "cursor"),
+      ...(asked["order"] === undefined
+        ? {}
+        : { order: asked["order"] as "asc" }),
       ...(asked["limit"] === undefined
         ? {}
         : { limit: asked["limit"] as number }),
@@ -177,11 +180,16 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "list_imports",
-    "The pod's imports and entry sessions, oldest first, a page at a time: when, by which adapter, from which documents, and how many records each began or changed.",
+    "The pod's imports and entry sessions, oldest first or newest first, a page at a time: when, by which adapter, from which documents, and how many records each began or changed.",
     {
       since: {
         type: "string",
         description: "Only those started at or after this time.",
+      },
+      order: {
+        type: "string",
+        enum: ["asc", "desc"],
+        description: "asc, oldest first, if left out.",
       },
       limit: LIMIT,
       cursor: CURSOR,
