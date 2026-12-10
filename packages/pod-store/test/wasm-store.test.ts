@@ -106,7 +106,7 @@ test("a store made in memory takes in the tables' rows and is kept at once, and 
   ];
 
   const made = await keptOn(shelf, SQL, files, ADDRESS, beside, {
-    tables: async () => tables,
+    matcher: async () => ({ tables, ruleList: async () => undefined }),
   });
   assert.equal(made.made, true);
   assert.deepEqual(made.reads.codeNames([ASPIRIN]), named);

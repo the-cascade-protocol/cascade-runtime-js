@@ -250,14 +250,15 @@ export class TableRows {
        JOIN other kind ON kind.subject = version.record AND kind.predicate = 'cascade:tableKind' AND kind.object = ?
        ORDER BY version.record, version.iri`,
     );
-    // M10: the version the pod names current (`pod_named_version`), else its series' default, else (an app's) the end
-    // of its line.
+    // M10: the version the pod names current (`pod_named_version`), else its series' default, as the newest index the
+    // store took gives it, else (an app's) the end of its line.
     this.#current = db.prepare(
       `SELECT
          (SELECT group_concat(named.version, ' ') FROM pod_named_version named
           WHERE named.series = version.record) AS named,
          (SELECT shipped.object FROM other shipped
-          WHERE shipped.subject = version.record AND shipped.predicate = 'cascade:defaultTableVersion' LIMIT 1) AS shipped,
+          WHERE shipped.subject = version.record AND shipped.predicate = 'cascade:defaultTableVersion'
+          ORDER BY shipped.file DESC LIMIT 1) AS shipped,
          EXISTS (SELECT 1 FROM other later WHERE later.predicate = 'prov:wasRevisionOf' AND later.object = version.iri)
            AS revised
        FROM version WHERE version.iri = ?`,

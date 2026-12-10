@@ -48,7 +48,7 @@ function derived(index: PodIndex): string[] {
   );
 }
 
-/** A store built whole from the files, everything it works out worked out at once, the recheck run when asked. */
+/** A store built whole from the files, everything it works out worked out at once, and again after the recheck when asked. */
 async function whole(
   fixture: string,
   files: readonly File[],
@@ -56,8 +56,9 @@ async function whole(
 ): Promise<PodIndex> {
   const index = new PodIndex(newPodStore(), unread, ADDRESS);
   for (const [path, triples] of files) index.store.load(path, triples);
-  if (recheck) await rechecked(index, fixture);
   index.workOutAll();
+  // The recheck reads the current versions, as it does after a store takes the pod's files in.
+  if (recheck && (await rechecked(index, fixture))) index.workOutAll();
   return index;
 }
 

@@ -32,6 +32,7 @@ import {
   type Store,
   type StoreFactory,
   storeMatcherInputs,
+  type StoreRuleList,
   type StoreTables,
   type Triple,
   Union,
@@ -148,20 +149,27 @@ export type KeepStore = (
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: StoreBeside,
-  making?: StoreMaking,
+  inputs?: StoreInputs,
 ) => Promise<KeptStore & { readonly reads: StoreCalls }>;
 
-/** What a store made from the pod's files takes in beside them: the tables' rows the pod's codes find. */
-interface StoreMaking {
-  tables?(): Promise<StoreTables>;
+/**
+ * What a store kept beside a pod is given beside its files: what the matcher reads, the tables whose rows the pod's
+ * codes find and the rule list its check (M7) runs under, and the layout, whose rebuilt files it does not hold.
+ */
+interface StoreInputs {
+  matcher?(): Promise<{
+    readonly tables: StoreTables;
+    readonly ruleList: () => Promise<StoreRuleList | undefined>;
+  }>;
+  readonly layout?: Layout;
 }
 
-/** The tables a store made at an open takes in, as a matcher run under `references` reads them. */
-function storeMaking(parts: Parts, references: References): StoreMaking {
+/** What a store kept beside a pod reads under `references`, as a read reads it. */
+function storeInputs(parts: Parts, references: References): StoreInputs {
   return {
-    tables: async () =>
-      storeMatcherInputs(references, parts.vocabulary, false, parts.newStore)
-        .tables,
+    matcher: async () =>
+      storeMatcherInputs(references, parts.vocabulary, false, parts.newStore),
+    layout: parts.layout,
   };
 }
 
@@ -1343,7 +1351,7 @@ export async function openPodWith(
       files,
       address,
       storeBeside(parts, folder, files, address, encrypted),
-      storeMaking(parts, references),
+      storeInputs(parts, references),
     );
     const core = coreOver(
       parts,
@@ -1403,7 +1411,7 @@ export async function openPodWith(
     files,
     address,
     storeBeside(parts, folder, files, address, encrypted),
-    storeMaking(parts, references),
+    storeInputs(parts, references),
   );
   const core = coreOver(
     parts,

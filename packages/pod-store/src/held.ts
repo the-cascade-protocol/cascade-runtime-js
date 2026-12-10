@@ -419,19 +419,12 @@ export class StoreHeld implements HeldState {
   ): ReadonlyMap<string, string> {
     const { db } = this.#store;
     const held = db.prepare("SELECT 1 FROM file WHERE path = ?");
-    let found: ReadonlyMap<string, string> = new Map();
-    try {
-      db.transaction(() => {
-        for (const { path, triples } of files)
-          if (held.get(path) === undefined) this.#store.load(path, triples);
-        new CurrentRevisions(db).workOut(records.map(short));
-        found = this.currentOf(records);
-        throw LEFT_AS_IT_WAS;
-      });
-    } catch (error) {
-      if (error !== LEFT_AS_IT_WAS) throw error;
-    }
-    return found;
+    return this.#store.undone(() => {
+      for (const { path, triples } of files)
+        if (held.get(path) === undefined) this.#store.load(path, triples);
+      new CurrentRevisions(db).workOut(records.map(short));
+      return this.currentOf(records);
+    });
   }
 
   namedOverUsed(): readonly string[] {
@@ -492,9 +485,6 @@ export class StoreHeld implements HeldState {
     );
   }
 }
-
-/** Thrown to undo what `currentWith` took in. */
-const LEFT_AS_IT_WAS = new Error("left as it was");
 
 /** What the lens check depends on besides the pod: the rule list version and the tables' index. */
 function basis(rules: StoreRuleList, tables: StoreTables): string {

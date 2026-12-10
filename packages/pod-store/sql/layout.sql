@@ -29,7 +29,7 @@
 -- A statement is kept in a column only when it fits exactly: the subject states the property once, in the file its
 -- row came from, with a value of the form the column holds. A later file that states the same of the subject is
 -- noted in `restated`. Every other statement is kept whole in `other`, so what comes back out is always what went
--- in. No rule reads `other`. Files are loaded in a fixed order, so which file a row came from is too.
+-- in; rules read it for what no column holds. Files are loaded in a fixed order, so which file a row came from is too.
 --
 -- A vocabulary's term is kept short (`cascade:Same`), every other IRI whole. A blank node is `_:`, its file's number
 -- and its label, so two files' blank nodes never meet.
