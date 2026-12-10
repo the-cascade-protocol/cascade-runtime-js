@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { keptStore } from "../src/node.js";
+import { vocabulary } from "./fixtures.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // A store kept in a file beside a pod between sessions: opened as it is while the pod is at the revision it was kept at,
@@ -104,4 +105,21 @@ test("a store that took in files no step then gave it, as a matcher run's for a 
   const next = await keptStore(files, ADDRESS, beside);
   assert.equal(next.made, true);
   await next.close?.();
+});
+
+test("a pod copied through macOS, with an AppleDouble file beside a record, opens with the store holding what it did", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const inputs = { layout: vocabulary.layout };
+  const before = await keptStore(files, ADDRESS, undefined, inputs);
+  const listed = names(before.reads.entries({ kind: "allergy" }));
+  await before.close?.();
+
+  // An AppleDouble file's header: its magic number and version, then filler, which no Turtle parser reads.
+  const appleDouble = new Uint8Array(82);
+  appleDouble.set([0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00]);
+  await files.write("records/ab/._x.ttl", appleDouble);
+  const after = await keptStore(files, ADDRESS, undefined, inputs);
+  assert.deepEqual(names(after.reads.entries({ kind: "allergy" })), listed);
+  await after.close?.();
 });
