@@ -796,3 +796,64 @@ describe("Saying the small things every page says · listed(), capitalised(), im
     );
   });
 });
+
+/**
+ * A lab change is a test's results before and after the day a medication was prescribed, started or stopped. The
+ * sentences the app says of one say which way the results moved after which day, and never why.
+ */
+describe("Saying what changed after a medication · CHANGED, changeSaid()", () => {
+  const CAUSES =
+    /because|caus|due to|effect|led to|improv|worsen|thanks to|\bworks?\b/i;
+  const days = ["was prescribed", "started", "stopped"];
+
+  it("says, in every sentence `CHANGED` gives, which way the test moved after the medication's day, and never why", () => {
+    const changed = said.CHANGED as Record<
+      string,
+      (test: string, medication: string, day: string) => string
+    >;
+    assert.deepEqual(
+      Object.entries(changed).flatMap(([direction, say]) =>
+        days.map((day) => [direction, say("LDL", "Atorvastatin", day)]),
+      ),
+      [
+        ["down", "LDL was lower after Atorvastatin was prescribed."],
+        ["down", "LDL was lower after Atorvastatin started."],
+        ["down", "LDL was lower after Atorvastatin stopped."],
+        ["up", "LDL was higher after Atorvastatin was prescribed."],
+        ["up", "LDL was higher after Atorvastatin started."],
+        ["up", "LDL was higher after Atorvastatin stopped."],
+      ],
+    );
+    for (const say of Object.values(changed))
+      for (const day of days)
+        assert.doesNotMatch(say("Test", "Medication", day), CAUSES);
+  });
+
+  it("says a finding by its direction, its test's and medication's names and which of the medication's days it is", () => {
+    const finding = (
+      direction: string,
+      dateIs: string,
+      medication: Record<string, string> = { name: "Atorvastatin" },
+    ) => ({
+      direction,
+      test: { code: `${codeStems.LOINC}18262-6`, name: "LDL" },
+      medication: { ...medication, date: "2024-01-05", dateIs },
+    });
+    assert.deepEqual(
+      [
+        finding("down", "start of use"),
+        finding("up", "end of use"),
+        finding("down", "prescription written"),
+        finding("up", "start of use", { notation: "617310" }),
+        finding("up", "start of use", {}),
+      ].map((each) => said.changeSaid(each, new Map())),
+      [
+        "LDL was lower after Atorvastatin started.",
+        "LDL was higher after Atorvastatin stopped.",
+        "LDL was lower after Atorvastatin was prescribed.",
+        "LDL was higher after 617310 started.",
+        "LDL was higher after an unnamed medication started.",
+      ],
+    );
+  });
+});
