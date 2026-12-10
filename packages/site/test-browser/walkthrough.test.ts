@@ -161,7 +161,7 @@ describe("Walking the site as a newcomer · walk(), walkFromReadmes()", () => {
     );
 
     it(
-      "reaches the front page from each README's Docs block in one click, and the quick start in a second",
+      "reaches the front page from each README's link to it in one click, and the quick start in a second",
       { skip },
       async () => {
         assert.ok(site);
