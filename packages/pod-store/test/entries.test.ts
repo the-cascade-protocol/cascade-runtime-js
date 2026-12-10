@@ -4,6 +4,7 @@ import { CurrentRevisions } from "../src/index.js";
 import { Entries, named } from "../src/node.js";
 import { entries, entryOf, fixtureStore, loadTurtle } from "./derived.js";
 import { newPodStore } from "../src/node.js";
+import { fixtureFiles, vocabulary } from "./fixtures.js";
 
 // Each fact of the entry derivations on the fixture made for it; the groups are those its manifest expects.
 
@@ -72,4 +73,23 @@ test("one Same of 600 lab results makes one entry", async () => {
   new Entries(store.db).workOut(["urn:x:r300"]);
   assert.equal(entries(store).length, 1);
   assert.equal(entryOf(store, "urn:x:r599"), named("urn:x:r000"));
+});
+
+test("a Same of two servers, written later, is worked out from one server and joins the records under both", async () => {
+  const fixture = "records-under-servers-judged-one";
+  const store = await fixtureStore(fixture, ["judgments.ttl"]);
+  const judgments = (await fixtureFiles(vocabulary.files, fixture)).get(
+    "judgments.ttl",
+  );
+  store.load("judgments.ttl", judgments ?? []);
+  new Entries(store.db).workOut([
+    "urn:uuid:302e31f3-700b-8db9-b523-9bde7ea71b66",
+  ]);
+  const [oldA1, newA1, clinicA1] = [
+    "urn:uuid:fa930b35-e0db-86a1-b23c-90fc2c6b0dba",
+    "urn:uuid:ef5b6fbf-f412-872f-8bf1-129f07d79429",
+    "urn:uuid:eeec6b1e-b538-87ac-bebb-839281f51375",
+  ].map((record) => entryOf(store, record));
+  assert.equal(newA1, oldA1);
+  assert.notEqual(clinicA1, oldA1);
 });
