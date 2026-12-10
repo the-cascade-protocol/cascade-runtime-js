@@ -120,8 +120,9 @@ CREATE TABLE IF NOT EXISTS entry (
 CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, name, iri);
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, date_key, iri);
 
--- A record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts in none,
--- with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version; one
+-- A clinical record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts
+-- in none, with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version,
+-- for naming no patient, and because of each person's standing Erroneous that names one of its revisions; one
 -- whose current version its source marks entered in error, or an allergy refuted; one a counting Erroneous names, or
 -- whose current revision an import brought that a counting Erroneous names, because of that judgment; one whose current
 -- version names no patient; and one whose current version names a patient not known to be the subject, because of that
@@ -130,8 +131,17 @@ CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, date_key, iri);
 -- otherwise, and not claimed when none names it. A patient is known to be the subject when it is a subject itself or a
 -- counting About ties it to a subject with no counting NotAbout over it for them.
 CREATE VIEW IF NOT EXISTS left_out AS
-SELECT record.iri AS record, 'cascade:NoCurrentVersion' AS reason, NULL AS because FROM record
+SELECT record.iri AS record, 'cascade:NoPatient' AS reason, NULL AS because FROM record
+JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
 WHERE NOT EXISTS (SELECT 1 FROM current WHERE current.record = record.iri)
+  AND (EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
+       OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri))
+UNION ALL
+SELECT revision.record, 'cascade:JudgedErroneous', judgment.iri FROM persons_judgment judgment
+JOIN judgment_member member ON member.judgment = judgment.iri
+JOIN revision ON revision.iri = member.member
+WHERE judgment.verdict = 'cascade:Erroneous'
+  AND NOT EXISTS (SELECT 1 FROM current WHERE current.record = revision.record)
 UNION ALL
 SELECT current.record,
        CASE WHEN said.object = 'refuted' THEN 'cascade:RefutedAtSource' ELSE 'cascade:EnteredInErrorAtSource' END,
@@ -183,6 +193,8 @@ SELECT current.record,
        END,
        version.patient
 FROM current
+JOIN record ON record.iri = current.record
+JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
 JOIN version ON version.iri = current.version
 WHERE (version.patient IS NULL
        OR NOT EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient AND is_a.class = 'cascade:Subject'))

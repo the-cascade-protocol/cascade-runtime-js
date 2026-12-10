@@ -898,8 +898,7 @@ export class Reads {
   leftOut(): LeftOut[] {
     return this.db
       .prepare(
-        `SELECT DISTINCT record, reason, because FROM left_out
-         WHERE reason <> 'cascade:NoCurrentVersion' ORDER BY record, reason, because`,
+        "SELECT DISTINCT record, reason, because FROM left_out ORDER BY record, reason, because",
       )
       .all()
       .map((row) => ({
