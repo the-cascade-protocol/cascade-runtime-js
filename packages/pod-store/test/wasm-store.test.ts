@@ -210,3 +210,44 @@ for (const [name, made] of [
     assert.deepEqual(files(), ["d.ttl", "e.ttl", "f.ttl"]);
     store.db.close();
   });
+
+// On SQLITE_FULL, IOERR, NOMEM or BUSY SQLite may roll the whole transaction back itself, the savepoints in it with it.
+for (const [name, made] of [
+  ["the native binding", () => Promise.resolve(newPodStore())],
+  [
+    "SQLite's WebAssembly build",
+    async () => PodStore.made(openWasmDatabase(await sqlite()), layoutSql()),
+  ],
+] as const) {
+  test(`on ${name}, a step whose transaction SQLite took back whole throws the transaction's own error, and its store is not kept`, async () => {
+    const store = await made();
+    await assert.rejects(
+      store.step(async () => {
+        store.transaction(() => {
+          store.load("a.ttl", []);
+          store.db.exec("ROLLBACK");
+          throw new Error("disk full");
+        });
+      }),
+      /disk full/,
+    );
+    assert.equal(store.spoiled, true);
+    store.transaction(() => store.load("b.ttl", []));
+    assert.equal(store.loads, 1);
+    store.db.close();
+  });
+
+  test(`on ${name}, a step that goes on after SQLite took its savepoint back gives what it did, and its store is not kept`, async () => {
+    const store = await made();
+    const done = await store.step(async () => {
+      store.load("a.ttl", []);
+      store.db.exec("ROLLBACK");
+      return "landed";
+    });
+    assert.equal(done, "landed");
+    assert.equal(store.spoiled, true);
+    store.transaction(() => store.load("b.ttl", []));
+    assert.equal(store.loads, 1);
+    store.db.close();
+  });
+}

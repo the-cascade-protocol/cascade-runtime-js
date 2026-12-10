@@ -50,7 +50,10 @@ export async function priyasPod() {
     }),
   });
   const claimed = new Set<string>();
-  /** Imports the export or download named at `when`, and takes what it wrote into the store. */
+  /**
+   * Imports the export or download named at `when`, and takes what it wrote into the store: what the import did, and
+   * what taking its files took.
+   */
   const imported = async (folder: string, when: string) => {
     time.begin(when);
     const done = await pod.import(
@@ -59,7 +62,7 @@ export async function priyasPod() {
       adaptersOfCheckouts,
     );
     assert.equal(done.refused, undefined, done.refused);
-    await index.take(taken.splice(0));
+    const took = await index.take(taken.splice(0));
     // Priya says each profile the import names is hers, as her kit's J1 to J3 do: her records are the subject's.
     for (const profile of done.profilesNamed ?? []) {
       if (claimed.has(profile)) continue;
@@ -70,7 +73,7 @@ export async function priyasPod() {
       assert.equal(about.refused, undefined, about.refused);
       await index.take(taken.splice(0));
     }
-    return done;
+    return { ...done, took };
   };
   return { files, index, imported };
 }

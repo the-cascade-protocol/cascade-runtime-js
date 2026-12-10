@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { priyasPod } from "./priyas-pod.js";
+
+// The store works out again only the records a step's files touch: a file the pod held before the step, which the step
+// writes again with the same bytes (a server's record, a stored document, a version named by its content), touches none.
+
+/**
+ * Priya's downloads, imported in her kit's order: the later ones bring a few new versions of records she holds. The
+ * last is one she imported already, which changes nothing.
+ */
+const IMPORTS: readonly (readonly [string, string])[] = [
+  ["x-e2/apple_health_export", "2025-03-29T18:45:04Z"],
+  ["kestrel-harbor-health-summary.xml", "2025-04-03T09:20:04Z"],
+  ["kestrel-harbor-health-summary-2.xml", "2025-04-10T09:20:04Z"],
+  ["kestrel-harbor-health-summary-3.xml", "2025-04-17T09:20:04Z"],
+  ["fernhill-family-clinic-summary.xml", "2025-04-24T09:20:04Z"],
+  ["x-e8/apple_health_export", "2025-06-12T18:45:04Z"],
+  ["kestrel-harbor-health-summary-3.xml", "2025-06-19T09:20:04Z"],
+];
+
+test("each of Priya's imports works out only the records the files it added are of", async () => {
+  const { files, index, imported } = await priyasPod();
+  /** The records that a record, revision or version in the files at these paths is of. */
+  const recordsIn = (paths: ReadonlySet<string>) =>
+    new Set(
+      index.store.db
+        .prepare(
+          `SELECT record.iri AS record, file.path FROM record JOIN file ON file.id = record.file
+           UNION SELECT revision.record, file.path FROM revision JOIN file ON file.id = revision.file
+             WHERE revision.record IS NOT NULL
+           UNION SELECT version.record, file.path FROM version JOIN file ON file.id = version.file
+             WHERE version.record IS NOT NULL`,
+        )
+        .all()
+        .filter((row) => paths.has(String(row["path"])))
+        .map((row) => String(row["record"])),
+    );
+  for (const [download, when] of IMPORTS) {
+    const before = new Set(await files.list(""));
+    const { took } = await imported(download, when);
+    const added = new Set(
+      (await files.list("")).filter((path) => !before.has(path)),
+    );
+    assert.equal(took.records, recordsIn(added).size, download);
+  }
+});
