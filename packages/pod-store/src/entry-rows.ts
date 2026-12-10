@@ -119,7 +119,10 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
 /** What a version of a kind says a list shows. */
 interface Values {
   readonly name: string | null;
+  /** The status as the API gives it: a medication's or a dispense's classed, one that states none "unknown". */
   readonly status: string | null;
+  /** The status as written, when the version states one. */
+  readonly stated: string | null;
   readonly verification: string | null;
   readonly criticality: string | null;
   readonly date: string | null;
@@ -158,6 +161,7 @@ function valuesOf(
       content.classify === undefined
         ? of(content.status)
         : content.classify(of(content.status)),
+    stated: of(content.status),
     verification: of(content.verification),
     criticality: of(content.criticality),
     date: of(content.date) ?? of(content.dateOtherwise),
@@ -174,6 +178,8 @@ export interface EntryRow {
   readonly status: string | null;
   readonly criticality: string | null;
   readonly date: string | null;
+  /** The member the date comes from, or null when no member states one. */
+  readonly dateFrom: string | null;
   /** The member the status comes from (C6), or null when no member states one. */
   readonly statusFrom: string | null;
   /** The abatement date of the member the status comes from, for a condition. */
@@ -259,8 +265,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, date_key, status_from, abatement, sources)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, date_key, date_from, status_from, abatement, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -295,6 +301,7 @@ export class EntryRows {
             row.criticality,
             row.date,
             row.date === null ? null : dateKey(row.date),
+            row.dateFrom,
             row.statusFrom,
             row.abatement,
             row.sources,
@@ -375,7 +382,7 @@ function rowOf(
   const stating = ranked.find((member) => {
     const said = values.get(member.record);
     return (
-      (said?.status != null || said?.verification === "refuted") &&
+      (said?.stated != null || said?.verification === "refuted") &&
       (member.statusOnlyFromDocuments === 0 || member.documented === 1)
     );
   });
@@ -398,12 +405,13 @@ function rowOf(
     name: named === undefined ? null : (values.get(named.record)?.name ?? null),
     status:
       stated === undefined
-        ? null
+        ? (CONTENT.get(first.kind)?.classify?.(null) ?? null)
         : stated.verification === "refuted"
           ? "refuted"
           : stated.status,
     criticality: critical ?? null,
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
+    dateFrom: dated?.record ?? null,
     statusFrom: stating?.record ?? null,
     abatement: stated?.abatement ?? null,
     sources: members.length,
