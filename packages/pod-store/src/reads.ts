@@ -1188,9 +1188,9 @@ export class Reads {
       });
     }
     // R16, R17: a finding of two results at one instant, while both are at the versions it compared (a record with no
-    // current version is at none), until a person
-    // acknowledges it naming the two and no other, or judges them the same or different; and not while a counting Same
-    // of R18 joins them and the current version of one says it was corrected or amended.
+    // current version is at none), until a person acknowledges it naming the two and no other, or judges them the same
+    // or different; and not while a counting Same of R18 joins them and the current version of one says it was
+    // corrected or amended.
     for (const row of this.db
       .prepare(
         `SELECT f.subject AS finding, body.object AS body, pair.a, pair.b FROM is_a f
