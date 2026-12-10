@@ -191,7 +191,10 @@ describe("The tool list a model is offered · TOOLS, NEVER", () => {
     });
 
     it("refuses a panel's bare notation, naming the full code to give", async () => {
-      await assert.rejects(opened("24326-1"), /http:\/\/loinc\.org\/rdf\/24326-1/);
+      await assert.rejects(
+        opened("24326-1"),
+        /http:\/\/loinc\.org\/rdf\/24326-1/,
+      );
     });
   });
 

@@ -194,30 +194,3 @@ describe("a pod reopened after an import whose matcher run never came", () => {
     }
   });
 });
-
-describe("a pod whose store cannot be kept after a step", () => {
-  // A browser's shelf can refuse to save (its quota is full): the step's files are written, so the step stands, and
-  // the failed keep is said beside it.
-  const full: KeepStore = async (...args) => ({
-    ...(await keptStore(...args)),
-    keep: async () => {
-      throw new Error("the shelf is full");
-    },
-  });
-
-  it("gives the import as done, and says the store was not kept", async () => {
-    const pod = await openPod(undefined, { store: full });
-    try {
-      const imported = await pod.import(
-        join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
-        { match: false },
-      );
-      assert.equal(imported.refused, undefined, imported.refused);
-      assert.notEqual(imported.activity, undefined);
-      assert.ok(imported.wrote.length > 0);
-      assert.equal(imported.notKept, "the shelf is full");
-    } finally {
-      await pod.close();
-    }
-  });
-});

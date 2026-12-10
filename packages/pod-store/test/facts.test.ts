@@ -233,16 +233,18 @@ test("an entry's value the pod labels carries its label, as entry/What it shows 
 });
 
 test("a matcher's assertion is held as the judgment it asserts, so that a retraction of it can be proposed", async () => {
-  // The fixture's :samePenicillinUnderRules2 asserts :samePenicillin, a Same of :penicillin and :bicillin; nothing
-  // retracts it.
+  // The fixture's :twoMembersUnderRules1 asserts :twoMembers, a Same of :b1 and :b2; nothing retracts it.
   const store = await fixtureStore(
-    "a-later-run-asserts-a-held-judgment-under-a-new-version",
+    "a-matcher-judgment-joins-its-members-to-the-least",
   );
-  assert.deepEqual(new Facts(store.db).judgment("urn:x:samePenicillinUnderRules2"), {
-    verdict: `${CASCADE}Same`,
-    members: ["urn:x:bicillin", "urn:x:penicillin"],
-    retracted: false,
-  });
+  assert.deepEqual(
+    new Facts(store.db).judgment("urn:x:twoMembersUnderRules1"),
+    {
+      verdict: `${CASCADE}Same`,
+      members: ["urn:x:b1", "urn:x:b2"],
+      retracted: false,
+    },
+  );
 });
 
 test("a record is held for a model's judgment when it has a current version, and a revision is held as itself", async () => {
