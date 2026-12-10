@@ -518,7 +518,7 @@ async function viewsCommand(args: string[]): Promise<number> {
     "keptStore",
     "writeClinical",
   );
-  const kept = await keptStore(pod, address);
+  const kept = await keptStore(pod, address, undefined, { layout });
   try {
     const written = writeClinical(
       (kept as unknown as { index: { store: unknown } }).index.store,

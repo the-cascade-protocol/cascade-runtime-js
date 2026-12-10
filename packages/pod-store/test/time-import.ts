@@ -224,13 +224,17 @@ const beside = {
   revision: () => Promise.resolve("kept"),
 };
 since = performance.now();
-const made = await keptStore(files, ADDRESS, beside);
+const made = await keptStore(files, ADDRESS, beside, {
+  layout: vocabulary.layout,
+});
 console.log(`open, the store made from the pod's files: ${ms(since)}`);
 since = performance.now();
 await made.close?.();
 console.log(`  close, the store kept: ${ms(since)}`);
 since = performance.now();
-const reopened = await keptStore(files, ADDRESS, beside);
+const reopened = await keptStore(files, ADDRESS, beside, {
+  layout: vocabulary.layout,
+});
 console.log(
   `open again, the store as it was kept: ${ms(since)} (made again: ${String(reopened.made)})`,
 );

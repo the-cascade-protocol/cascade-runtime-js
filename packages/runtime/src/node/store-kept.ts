@@ -1,11 +1,18 @@
 import type { ConformanceOptions } from "../conformance.js";
+import type { Files } from "../files.js";
+import type { Layout } from "../layout.js";
 
 /** What makes the pod store kept beside a replayed pod. */
 export type KeptStore = NonNullable<ConformanceOptions["keptStore"]>;
 
 /** What the commands read of `@cascade-runtime/pod-store/node`. */
 interface PodStoreNode {
-  readonly keptStore?: KeptStore;
+  readonly keptStore?: (
+    pod: Files,
+    address: string,
+    beside: undefined,
+    inputs: { readonly layout: Layout },
+  ) => ReturnType<KeptStore>;
   readonly conformanceEntries?: ConformanceOptions["entriesOf"];
   readonly writeClinical?: (store: unknown, folder: string) => string[];
 }
@@ -39,5 +46,6 @@ export async function podStoreNode<Key extends keyof PodStoreNode>(
 /** The pod store kept beside each replayed pod, in memory, which the matcher runs over (#1124). */
 export async function storeKept(): Promise<KeptStore> {
   const { keptStore } = await podStoreNode("keptStore");
-  return (pod, address) => keptStore(pod, address);
+  return (pod, address, layout) =>
+    keptStore(pod, address, undefined, { layout });
 }

@@ -85,7 +85,11 @@ export interface CorePodOptions {
    * The store kept beside the pod, made over the pod's files when a step or read first needs it, which is told of every
    * file a step writes and which the matcher runs over. A fork or a new writer makes its own over its copy of the files.
    */
-  readonly keptStore: (pod: Files, address: string) => Promise<KeptStore>;
+  readonly keptStore: (
+    pod: Files,
+    address: string,
+    layout: Layout,
+  ) => Promise<KeptStore>;
 }
 
 /** A writer's last snapshot: its name and its set hash, and what it keeps of the set it hashed. */
@@ -1054,8 +1058,8 @@ export class CorePod {
 
   /** The store `keptStore` makes, made once. */
   #keptStore(): Promise<KeptStore> {
-    const { keptStore, pod, address } = this.#options;
-    const making = (this.#besideStore ??= keptStore(pod, address));
+    const { keptStore, pod, address, layout } = this.#options;
+    const making = (this.#besideStore ??= keptStore(pod, address, layout));
     making.catch(() => {
       if (this.#besideStore === making) this.#besideStore = undefined;
     });

@@ -50,7 +50,9 @@ describe("the explorer of a pod read from the store", () => {
       vocabulary.layout,
       new OxigraphStore(),
     );
-    const kept = await keptStore(files, address);
+    const kept = await keptStore(files, address, undefined, {
+      layout: vocabulary.layout,
+    });
     ({ data } = await explorerBuild({
       vocabulary: vocabulary.files,
       layout: vocabulary.layout,

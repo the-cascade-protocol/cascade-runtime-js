@@ -14,6 +14,8 @@ const ADDRESS = "https://pod.example/";
 const folder = mkdtempSync(join(tmpdir(), "kept-store-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 
+const inputs = { layout: vocabulary.layout };
+
 const names = (page: { items: readonly { name: string | null }[] }) =>
   page.items.map(({ name }) => name);
 
@@ -24,19 +26,19 @@ test("a store kept at the pod's revision opens as it was kept, and one kept at a
   let revision = "one";
   const beside = { path, revision: () => Promise.resolve(revision) };
 
-  const first = await keptStore(files, ADDRESS, beside);
+  const first = await keptStore(files, ADDRESS, beside, inputs);
   assert.equal(first.made, true);
   const listed = names(first.reads.entries({ kind: "allergy" }));
   assert.ok(listed.length > 0);
   await first.close?.();
 
-  const again = await keptStore(files, ADDRESS, beside);
+  const again = await keptStore(files, ADDRESS, beside, inputs);
   assert.equal(again.made, false);
   assert.deepEqual(names(again.reads.entries({ kind: "allergy" })), listed);
   await again.close?.();
 
   revision = "two";
-  const changed = await keptStore(files, ADDRESS, beside);
+  const changed = await keptStore(files, ADDRESS, beside, inputs);
   assert.equal(changed.made, true);
   assert.deepEqual(names(changed.reads.entries({ kind: "allergy" })), listed);
   await changed.close?.();
@@ -48,9 +50,9 @@ test("a store a session left without closing is made again, while that session s
   const path = join(folder, "left-open.db");
   const beside = { path, revision: () => Promise.resolve("one") };
 
-  const open = await keptStore(files, ADDRESS, beside);
+  const open = await keptStore(files, ADDRESS, beside, inputs);
   const listed = names(open.reads.entries({ kind: "allergy" }));
-  const again = await keptStore(files, ADDRESS, beside);
+  const again = await keptStore(files, ADDRESS, beside, inputs);
   assert.equal(again.made, true);
   assert.deepEqual(names(again.reads.entries({ kind: "allergy" })), listed);
   await again.close?.();
@@ -64,10 +66,12 @@ test("a kept store that cannot be removed leaves the file alone, and this open's
   const path = join(folder, "held.db");
   mkdirSync(path);
   writeFileSync(join(path, "inside"), "");
-  const store = await keptStore(files, ADDRESS, {
-    path,
-    revision: () => Promise.resolve("one"),
-  });
+  const store = await keptStore(
+    files,
+    ADDRESS,
+    { path, revision: () => Promise.resolve("one") },
+    inputs,
+  );
   assert.equal(store.made, true);
   assert.ok(names(store.reads.entries({ kind: "allergy" })).length > 0);
   await store.close?.();
@@ -79,14 +83,14 @@ test("a store a step's files failed to land in is not kept at the pod's revision
   const path = join(folder, "failed-take.db");
   const beside = { path, revision: () => Promise.resolve("one") };
 
-  await (await keptStore(files, ADDRESS, beside)).close?.();
-  const opened = await keptStore(files, ADDRESS, beside);
+  await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+  const opened = await keptStore(files, ADDRESS, beside, inputs);
   assert.equal(opened.made, false);
   await assert.rejects(opened.written([{ path: "records/not-written.ttl" }]));
   await opened.written([]);
   await opened.close?.();
 
-  const next = await keptStore(files, ADDRESS, beside);
+  const next = await keptStore(files, ADDRESS, beside, inputs);
   assert.equal(next.made, true);
   await next.close?.();
 });
@@ -97,12 +101,12 @@ test("a store that took in files no step then gave it, as a matcher run's for a 
   const path = join(folder, "flushed.db");
   const beside = { path, revision: () => Promise.resolve("one") };
 
-  await (await keptStore(files, ADDRESS, beside)).close?.();
-  const opened = await keptStore(files, ADDRESS, beside);
+  await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+  const opened = await keptStore(files, ADDRESS, beside, inputs);
   opened.index.store.load("judgments/never-committed.ttl", []);
   await opened.close?.();
 
-  const next = await keptStore(files, ADDRESS, beside);
+  const next = await keptStore(files, ADDRESS, beside, inputs);
   assert.equal(next.made, true);
   await next.close?.();
 });
@@ -110,7 +114,6 @@ test("a store that took in files no step then gave it, as a matcher run's for a 
 test("a pod copied through macOS, with an AppleDouble file beside a record, opens with the store holding what it did", async () => {
   const { files, imported } = await priyasPod();
   await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
-  const inputs = { layout: vocabulary.layout };
   const before = await keptStore(files, ADDRESS, undefined, inputs);
   const listed = names(before.reads.entries({ kind: "allergy" }));
   await before.close?.();

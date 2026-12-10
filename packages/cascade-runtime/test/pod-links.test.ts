@@ -81,10 +81,12 @@ describe("Refusing a link as the store kept beside a pod · keptStore(), storeBe
       throw error;
     }
     await assert.rejects(
-      keptStore(new MemoryFiles("urn:x:pod/"), "urn:x:pod/", {
-        path,
-        revision: async () => "r1",
-      }),
+      keptStore(
+        new MemoryFiles("urn:x:pod/"),
+        "urn:x:pod/",
+        { path, revision: async () => "r1" },
+        { layout: (await resolved()).layout },
+      ),
       Refusal,
     );
     assert.deepEqual(await readdir(outside), ["secret.txt"]);

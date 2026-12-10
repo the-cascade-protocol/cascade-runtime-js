@@ -148,8 +148,8 @@ export function acceptImportOptions(options: ImportOptions): void {
 export type KeepStore = (
   pod: Pick<Files, "read" | "list">,
   address: string,
-  beside?: StoreBeside,
-  inputs?: StoreInputs,
+  beside: StoreBeside | undefined,
+  inputs: StoreInputs,
 ) => Promise<KeptStore & { readonly reads: StoreCalls }>;
 
 /**
@@ -161,7 +161,7 @@ interface StoreInputs {
     readonly tables: StoreTables;
     readonly ruleList: () => Promise<StoreRuleList | undefined>;
   }>;
-  readonly layout?: Layout;
+  readonly layout: Layout;
 }
 
 /** What a store kept beside a pod reads under `references`, as a read reads it. */

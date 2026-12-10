@@ -5,7 +5,7 @@ import { derivedSql, keptStore, layoutSql } from "../src/node.js";
 import { openWasmDatabase, sqlite } from "../src/wasm-database.js";
 import { type StoreImages, wasmShelf } from "../src/wasm-shelf.js";
 import { PREFIXES } from "./derived.js";
-import { parsed } from "./fixtures.js";
+import { parsed, vocabulary } from "./fixtures.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // The store a browser keeps, over SQLite's WebAssembly build, run here on that build's Node module: it answers what the
@@ -13,6 +13,7 @@ import { priyasPod } from "./priyas-pod.js";
 
 const ADDRESS = "https://pod.example/";
 const SQL = { layout: layoutSql(), derived: derivedSql(), build: "test" };
+const { layout } = vocabulary;
 
 /** Images kept in a map, as a browser keeps them in IndexedDB. */
 function inMemory(): StoreImages & { readonly held: Map<string, Uint8Array> } {
@@ -29,12 +30,14 @@ test("on SQLite's WebAssembly build the store answers the calls as it does on th
   const { files, imported } = await priyasPod();
   await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
   await imported("kestrel-harbor-health-summary.xml", "2025-04-03T09:20:04Z");
-  const native = await keptStore(files, ADDRESS);
+  const native = await keptStore(files, ADDRESS, undefined, { layout });
   const wasm = await keptOn(
     wasmShelf(await sqlite(), SQL, inMemory()),
     SQL,
     files,
     ADDRESS,
+    undefined,
+    { layout },
   );
   for (const kind of ["allergy", "medication", "condition", "lab-result"])
     assert.deepEqual(
@@ -60,20 +63,20 @@ test("a store kept as its database file opens again as it was kept, and is made 
   let revision = "one";
   const beside = { path: "priya", revision: () => Promise.resolve(revision) };
 
-  const first = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  const first = await keptOn(shelf, SQL, files, ADDRESS, beside, { layout });
   assert.equal(first.made, true);
   const listed = first.reads.entries({ kind: "allergy" });
   assert.ok(listed.items.length > 0);
   await first.close?.();
   assert.ok(images.held.has("priya"));
 
-  const again = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  const again = await keptOn(shelf, SQL, files, ADDRESS, beside, { layout });
   assert.equal(again.made, false);
   assert.deepEqual(again.reads.entries({ kind: "allergy" }), listed);
   await again.close?.();
 
   revision = "two";
-  const changed = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  const changed = await keptOn(shelf, SQL, files, ADDRESS, beside, { layout });
   assert.equal(changed.made, true);
   assert.deepEqual(changed.reads.entries({ kind: "allergy" }), listed);
   await changed.close?.();
@@ -107,17 +110,18 @@ test("a store made in memory takes in the tables' rows and is kept at once, and 
 
   const made = await keptOn(shelf, SQL, files, ADDRESS, beside, {
     matcher: async () => ({ tables, ruleList: async () => undefined }),
+    layout,
   });
   assert.equal(made.made, true);
   assert.deepEqual(made.reads.codeNames([ASPIRIN]), named);
-  const opened = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  const opened = await keptOn(shelf, SQL, files, ADDRESS, beside, { layout });
   assert.equal(opened.made, false, "kept as it was made, before any close");
   assert.deepEqual(opened.reads.codeNames([ASPIRIN]), named);
   await opened.close?.();
 
   revision = "two";
   await made.keep?.();
-  const after = await keptOn(shelf, SQL, files, ADDRESS, beside);
+  const after = await keptOn(shelf, SQL, files, ADDRESS, beside, { layout });
   assert.equal(after.made, false, "kept again at the revision after the step");
   await after.close?.();
   await made.close?.();
