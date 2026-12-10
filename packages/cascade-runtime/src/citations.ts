@@ -1172,7 +1172,6 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   noteOrDocumentTypeCodeInOtherSystem: ["code"],
   noteOrDocumentTypeName: ["name"],
   noteOrDocumentTitle: ["name"],
-  noteOrDocumentContentStatus: ["status"],
   noteOrDocumentDate: ["when"],
   narrativeText: ["text"],
   reactionManifestationText: ["text"],
