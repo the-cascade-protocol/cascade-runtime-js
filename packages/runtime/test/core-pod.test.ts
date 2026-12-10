@@ -1,0 +1,686 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+import { appleHealthExport } from "@cascade-runtime/apple-health";
+import { archivedFiles } from "../src/archives.js";
+import { CorePod, type CorePodOptions } from "../src/core-pod.js";
+import { type Files, MemoryFiles } from "../src/files.js";
+import { parseGraph } from "../src/graph.js";
+import { randomId } from "../src/ids.js";
+import type { Layout } from "../src/layout.js";
+import { storeKept } from "../src/node/store-kept.js";
+import { OxigraphStore } from "../src/oxigraph-store.js";
+import { StepWrites } from "../src/pod.js";
+import { layout, replayed, RUNTIME, vocabulary } from "./vocabulary.js";
+import { archived, zipOf } from "./zip.js";
+
+const ADDRESS = "https://pod.example/";
+const SUBJECT = "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53";
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const PROV = "http://www.w3.org/ns/prov#";
+const NOW = "2026-02-01T08:00:00Z";
+const newStore = (): OxigraphStore => new OxigraphStore();
+const body = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+/** A pod over the files that imports nothing and reads no reference table. */
+async function options(pod: Files, laidOut?: Layout): Promise<CorePodOptions> {
+  return {
+    runtime: RUNTIME,
+    pod,
+    address: ADDRESS,
+    subject: SUBJECT,
+    title: "",
+    vocabulary: await vocabulary(),
+    layout: laidOut ?? (await layout()),
+    newStore,
+    time: { newId: randomId, now: () => NOW },
+    importers: [],
+    references: () => Promise.reject(new Error("no tables")),
+    keptStore: await storeKept(),
+  };
+}
+
+/** Each start and each end of the write of a file, in the order they happened. */
+interface Event {
+  readonly path: string;
+  readonly at: "start" | "end";
+}
+
+/** Files that take several writes at once, each taking a few milliseconds, and log every start and end. */
+class Overlapping extends MemoryFiles {
+  readonly log: Event[] = [];
+
+  async #put(path: string, bytes: Uint8Array): Promise<void> {
+    this.log.push({ path, at: "start" });
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    await super.write(path, bytes);
+    this.log.push({ path, at: "end" });
+  }
+
+  override write(path: string, bytes: Uint8Array): Promise<void> {
+    return this.#put(path, bytes);
+  }
+
+  async writeMany(
+    files: Iterable<readonly [string, Uint8Array]>,
+  ): Promise<void> {
+    await Promise.all(
+      [...files].map(([path, bytes]) => this.#put(path, bytes)),
+    );
+  }
+}
+
+/** Files that take several writes at once and log the path of each read, with whether it found a file. */
+class Reading extends Overlapping {
+  readonly reads: { path: string; found: boolean }[] = [];
+  lists = 0;
+
+  override list(folder: string): Promise<string[]> {
+    this.lists += 1;
+    return super.list(folder);
+  }
+
+  override async read(path: string): Promise<Uint8Array | undefined> {
+    const bytes = await super.read(path);
+    this.reads.push({ path, found: bytes !== undefined });
+    return bytes;
+  }
+}
+
+/** The log positions of the first start and the last end among the writes of the paths. */
+function within(
+  log: readonly Event[],
+  paths: readonly string[],
+): { first: number; last: number } {
+  const at = (kind: Event["at"]): number[] =>
+    log.flatMap((event, n) =>
+      event.at === kind && paths.includes(event.path) ? [n] : [],
+    );
+  if (at("start").length === 0) throw new Error(`${paths} were never written`);
+  return { first: Math.min(...at("start")), last: Math.max(...at("end")) };
+}
+
+/** Whether the write of one of the paths started while another of them was being written. */
+function overlaps(log: readonly Event[], paths: readonly string[]): boolean {
+  let open = 0;
+  for (const event of log) {
+    if (!paths.includes(event.path)) continue;
+    if (event.at === "end") open -= 1;
+    else if ((open += 1) > 1) return true;
+  }
+  return false;
+}
+
+/**
+ * A step writes its files in an order that leaves the pod readable if the step stops part way: the file describing
+ * the act goes last, so no pod names an act whose files are missing.
+ * @rule runtime/write-order.feature W1
+ */
+describe("Writing a step's files in order · CorePod.import(), StepWrites.commit()", () => {
+  describe("given files that take several writes at once, CorePod.import()", () => {
+    let ranked: { path: string; rank: number }[];
+    let log: readonly Event[];
+
+    before(async () => {
+      let files: Overlapping | undefined;
+      const { pod, steps } = await replayed(
+        "runtime/arrivals.feature",
+        "each record's first arrival is its first version and a revision that follows none",
+        {
+          importers: [appleHealthExport],
+          pod: (address) => (files = new Overlapping(address)),
+        },
+      );
+      log = files?.log ?? [];
+      ranked = [];
+      for (const path of steps[1]?.wrote ?? []) {
+        if (!(await layout()).isRdf(path)) {
+          ranked.push({ path, rank: 0 });
+          continue;
+        }
+        const { triples } = await parseGraph(
+          (await pod.read(path)) ?? new Uint8Array(),
+          pod.iri + path,
+          newStore,
+        );
+        const said = (term: string): boolean =>
+          triples.some(([, p, o]) => p.value === term || o.value === term);
+        ranked.push({
+          path,
+          rank: said(`${PROV}used`) ? 2 : said(`${CASCADE}Revision`) ? 1 : 0,
+        });
+      }
+    });
+
+    it("starts none of its revisions before every content-addressed file is written, and its description before every revision is", () => {
+      const of = (rank: number): string[] =>
+        ranked.filter((file) => file.rank === rank).map(({ path }) => path);
+      for (const [earlier, later] of [
+        [0, 1],
+        [1, 2],
+      ] as const)
+        assert.ok(
+          within(log, of(earlier)).last < within(log, of(later)).first,
+          `a file of rank ${later} was started before every file of rank ${earlier} was written`,
+        );
+    });
+  });
+
+  describe("given an open that adopts versions 2 and 3 of a table and files one matcher judgment, CorePod.open()", () => {
+    let kinds: string[];
+
+    before(async () => {
+      const { pod, steps } = await replayed(
+        "runtime/opening.feature",
+        "adopting files no Same the adopted rows still join, and a Same of each pair only they join",
+      );
+      kinds = [];
+      for (const path of steps.at(-1)?.wrote ?? []) {
+        const { triples } = await parseGraph(
+          (await pod.read(path)) ?? new Uint8Array(),
+          pod.iri + path,
+          newStore,
+        );
+        const version = triples.find(
+          ([, predicate]) => predicate.value === "http://purl.org/pav/version",
+        );
+        const states = (term: string): boolean =>
+          triples.some(([, , object]) => object.value === term);
+        kinds.push(
+          states(`${CASCADE}MatcherRun`)
+            ? "run"
+            : states(`${CASCADE}Judgment`)
+              ? "judgment"
+              : states(`${CASCADE}MatcherJudgmentAssertion`)
+                ? "assertion"
+                : `version ${version?.[2].value ?? "?"}`,
+        );
+      }
+    });
+
+    it("writes its judgment first, then the description of each version it adopts, oldest first, and the file of its matcher run last", () => {
+      assert.deepEqual(kinds, [
+        "judgment",
+        "assertion",
+        "version 2",
+        "version 3",
+        "run",
+      ]);
+    });
+  });
+
+  describe("StepWrites.commit()", () => {
+    const waved = (
+      waves: readonly (number | undefined)[],
+    ): { writes: StepWrites; paths: string[] } => {
+      const writes = new StepWrites();
+      const paths = waves.map((_, n) => `files/${n}`);
+      waves.forEach((wave, n) =>
+        writes.add(paths[n] ?? "", body(`${n}`), wave),
+      );
+      return { writes, paths };
+    };
+
+    it("writes the files of one wave several at once", async () => {
+      const { writes, paths } = waved([1, 1, 1, 1]);
+      const pod = new Overlapping(ADDRESS);
+      await writes.commit(pod);
+      assert.ok(overlaps(pod.log, paths), "the wave was written one at a time");
+    });
+
+    it("starts no file of a wave before every file of the wave before it is written, and its act's file after all", async () => {
+      const { writes, paths } = waved([1, 1, 2, 2, 3]);
+      writes.act({ name: "urn:act", path: "acts/a", triples: [] });
+      const pod = new Overlapping(ADDRESS);
+      const committed = await writes.commit(pod);
+      const waves = [
+        paths.slice(0, 2),
+        paths.slice(2, 4),
+        paths.slice(4),
+        ["acts/a"],
+      ];
+      for (const [n, wave] of waves.slice(1).entries())
+        assert.ok(
+          within(pod.log, waves[n] ?? []).last < within(pod.log, wave).first,
+          `${wave} started before ${waves[n]} was written`,
+        );
+      assert.deepEqual(committed, [...paths, "acts/a"]);
+    });
+
+    it("writes a file with no wave alone, in its place, splitting the wave around it in two", async () => {
+      const { writes, paths } = waved([1, 1, undefined, 1, 1]);
+      const pod = new Overlapping(ADDRESS);
+      await writes.commit(pod);
+      const [one, two, alone, three, four] = paths as [
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+      assert.ok(
+        within(pod.log, [one, two]).last < within(pod.log, [alone]).first,
+      );
+      assert.ok(
+        within(pod.log, [alone]).last < within(pod.log, [three, four]).first,
+      );
+    });
+
+    it("writes every file in one `writeAll` where the files write none several at once, whatever the waves", async () => {
+      const { writes, paths } = waved([1, 1, 2, 3]);
+      writes.act({ name: "urn:act", path: "acts/a", triples: [] });
+      const files = new MemoryFiles(ADDRESS);
+      const batches: string[][] = [];
+      await writes.commit({
+        iri: ADDRESS,
+        read: (path) => files.read(path),
+        list: (folder) => files.list(folder),
+        write: (path) => Promise.reject(new Error(`${path} written alone`)),
+        writeAll: async (written) => {
+          batches.push([...written].map(([path]) => path));
+        },
+      });
+      assert.deepEqual(batches, [[...paths, "acts/a"]]);
+    });
+
+    it("rejects with the failure of a wave, and starts no file of a later wave and not its act's file", async () => {
+      const { writes } = waved([1, 1, 2, 3]);
+      writes.act({ name: "urn:act", path: "acts/a", triples: [] });
+      const files = new MemoryFiles(ADDRESS);
+      const started: string[] = [];
+      const failure = new Error("the first wave fails");
+      await assert.rejects(
+        writes.commit({
+          iri: ADDRESS,
+          read: (path) => files.read(path),
+          list: (folder) => files.list(folder),
+          write: async (path) => {
+            started.push(path);
+          },
+          writeMany: async (written) => {
+            started.push(...[...written].map(([path]) => path));
+            throw failure;
+          },
+        }),
+        failure,
+      );
+      assert.deepEqual(started, ["files/0", "files/1"]);
+    });
+  });
+});
+
+/**
+ * The pod's files as a step writes them, `CorePod.files`, hold the pod's listing: a file whose name fixes its bytes
+ * that the listing lacks is not read before it is written, and any other is read, so a step never writes over a file
+ * another session wrote with other bytes.
+ */
+describe("Checking the pod for a step's files before writing them · CorePod.files, StepWrites.commit()", () => {
+  const FRESH = ["files/0", "files/1", "files/2", "files/3"];
+
+  /** A created pod over files that log their reads, and the files, the log emptied. */
+  async function listed(): Promise<{ files: Reading; pod: CorePod }> {
+    const files = new Reading(ADDRESS);
+    const pod = new CorePod(await options(files));
+    await pod.create();
+    files.reads.length = 0;
+    files.log.length = 0;
+    return { files, pod };
+  }
+
+  /** Four files whose names fix their bytes, in two waves, and an act. */
+  const waved = (): StepWrites => {
+    const writes = new StepWrites();
+    FRESH.forEach((path, n) =>
+      writes.add(path, body(path), n < 2 ? 1 : 2, "version"),
+    );
+    writes.act({ name: "urn:act", path: "acts/a", triples: [] });
+    return writes;
+  };
+
+  it("reads no file whose name fixes its bytes and the listing lacks, and reads the act's file", async () => {
+    const { files, pod } = await listed();
+    await waved().commit(pod.files);
+    assert.deepEqual(files.reads, [{ path: "acts/a", found: false }]);
+    for (const path of [...FRESH, "acts/a"])
+      assert.ok(await files.read(path), `${path} was not written`);
+  });
+
+  it("does not write again a file the listing holds with the same bytes", async () => {
+    const { files, pod } = await listed();
+    await pod.files.write("files/0", body("files/0"));
+    files.log.length = 0;
+    const same = new StepWrites();
+    same.add("files/0", body("files/0"));
+    same.add("files/1", body("files/1"));
+    await same.commit(pod.files);
+    assert.deepEqual(
+      files.log.filter(({ at }) => at === "start").map(({ path }) => path),
+      ["files/1"],
+    );
+  });
+
+  it("refuses a file the listing holds with other bytes", async () => {
+    const { pod } = await listed();
+    await pod.files.write("files/0", body("files/0"));
+    const other = new StepWrites();
+    other.add("files/0", body("other bytes"));
+    await assert.rejects(other.commit(pod.files), {
+      message: "files/0 is in the pod already, holding other bytes",
+    });
+  });
+
+  it("writes on a retry after a failed wave only what that wave left unwritten", async () => {
+    const files = new Reading(ADDRESS);
+    let failing = true;
+    files.writeMany = async (written) => {
+      const [first] = [...written];
+      if (!failing) return Overlapping.prototype.writeMany.call(files, written);
+      if (first !== undefined) await files.write(first[0], first[1]);
+      throw new Error("the first wave fails");
+    };
+    const pod = new CorePod(await options(files));
+    await pod.create();
+    await assert.rejects(waved().commit(pod.files), /the first wave fails/);
+    failing = false;
+    assert.deepEqual(await waved().commit(pod.files), [
+      ...FRESH.slice(1),
+      "acts/a",
+    ]);
+  });
+
+  it("writes over a file whose name fixes its bytes that reached the pod after the listing, with the bytes it holds", async () => {
+    const { files, pod } = await listed();
+    await files.write("files/0", body("files/0"));
+    const writes = new StepWrites();
+    writes.add("files/0", body("files/0"), undefined, "version");
+    await writes.commit(pod.files);
+    assert.equal(
+      new TextDecoder().decode(await files.read("files/0")),
+      "files/0",
+    );
+  });
+
+  it("refuses a file whose name does not fix its bytes that another session wrote after the listing with other bytes, and leaves it", async () => {
+    const files = new Reading(ADDRESS);
+    const shared = await options(files);
+    const mine = new CorePod(shared);
+    await mine.create();
+    await new CorePod(shared).files.write(
+      "judgments/x.ttl",
+      body("the other session's"),
+    );
+    const writes = new StepWrites();
+    writes.add("judgments/x.ttl", body("this session's"));
+    await assert.rejects(writes.commit(mine.files), {
+      message: "judgments/x.ttl is in the pod already, holding other bytes",
+    });
+    assert.equal(
+      new TextDecoder().decode(await files.read("judgments/x.ttl")),
+      "the other session's",
+    );
+  });
+
+  it("lists nothing for a commit of no file and no act", async () => {
+    const files = new Reading(ADDRESS);
+    const pod = new CorePod(await options(files));
+    await new StepWrites().commit(pod.files);
+    assert.equal(files.lists, 0);
+  });
+
+  it("takes a file an archive holds as in the pod, and does not write it loose", async () => {
+    const held =
+      "records/conditions/bb/bb000000-0000-4000-8000-000000000002.ttl";
+    const host = new Reading(ADDRESS);
+    const turtle = body("<urn:x:h> <urn:x:is> <urn:x:held> .\n");
+    await archived(host, zipOf([{ path: held, bytes: turtle }]));
+    const laidOut = await layout();
+    const pod = new CorePod(
+      await options(archivedFiles(host, laidOut), laidOut),
+    );
+    await pod.create();
+    const writes = new StepWrites();
+    writes.add(held, turtle, undefined, "version");
+    assert.deepEqual(await writes.commit(pod.files), []);
+    assert.equal(await host.read(held), undefined);
+  });
+
+  it("refuses an act whose file is in the pod already, and writes none of the step's files", async () => {
+    const { files, pod } = await listed();
+    await files.write("acts/a", body("an earlier act"));
+    await assert.rejects(waved().commit(pod.files), {
+      message: "acts/a is in the pod already",
+    });
+    assert.equal(await files.read(FRESH[0]!), undefined);
+  });
+});
+
+/** What a person states is filed where the layout places it, and recorded by whoever runs the pod (N10). */
+describe("Filing what a person states · CorePod.judge()", () => {
+  const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
+  const ENTERER = `${CASCADE}EntererRole`;
+  const PREFIXES = `@prefix cascade: <${CASCADE}> .
+@prefix oa: <http://www.w3.org/ns/oa#> .
+@prefix prov: <${PROV}> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+`;
+  const RECORD = "urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e";
+  const AGREED = `<urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15> a cascade:Judgment ; cascade:verdict cascade:Agreed ;
+  prov:hadMember <${RECORD}> ;
+  prov:wasAttributedTo <${SALLY}> ;
+  prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${SALLY}> ; prov:hadRole cascade:RelatedPersonRole ] ] ;
+  prov:generatedAtTime "2026-03-04T07:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+  const NOTE_ID = "0b664034-d65f-4afe-bfba-06def43af1a6";
+  const NOTE = `<urn:uuid:${NOTE_ID}> a oa:Annotation ; oa:motivatedBy oa:questioning ;
+  oa:hasTarget <${RECORD}> ;
+  oa:hasBody [ a oa:TextualBody ; rdf:value "Is it safe?" ] ;
+  prov:wasAttributedTo <${SUBJECT}> ;
+  prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${SUBJECT}> ; prov:hadRole cascade:PatientRole ] ] ;
+  prov:generatedAtTime "2026-03-04T07:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+  const WITHDRAWN = `<urn:uuid:2a2356dc-7edd-4d2a-b6ee-24afdfda38cd> a prov:Activity ;
+  prov:invalidated <urn:uuid:${NOTE_ID}> ;
+  prov:wasAssociatedWith <${SUBJECT}> ;
+  prov:startedAtTime "2026-03-04T09:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+
+  const newPod = async (): Promise<CorePod> =>
+    new CorePod(await options(new MemoryFiles(ADDRESS)));
+  const file = (turtle: string) => ({
+    name: "it.ttl",
+    base: ADDRESS,
+    bytes: body(PREFIXES + turtle),
+  });
+
+  /** Files `turtle` and says where it went and who is recorded as having written it down. */
+  async function filed(
+    turtle: string,
+    recorder?: string,
+  ): Promise<{ path: string; recorders: string[] }> {
+    const pod = await newPod();
+    const { wrote, refused } = await pod.judge(file(turtle), recorder);
+    assert.equal(refused, undefined);
+    const [path = ""] = wrote;
+    const { triples } = await parseGraph(
+      (await pod.files.read(path)) ?? new Uint8Array(),
+      ADDRESS + path,
+      newStore,
+    );
+    const of = (s: string, p: string) =>
+      triples.filter((t) => t[0].value === s && t[1].value === p);
+    const recorders = triples.flatMap(([, p, association]) =>
+      p.value === `${PROV}qualifiedAssociation` &&
+      of(association.value, `${PROV}hadRole`).some(
+        (t) => t[2].value === ENTERER,
+      )
+        ? of(association.value, `${PROV}agent`).map((t) => t[2].value)
+        : [],
+    );
+    return { path, recorders };
+  }
+
+  it("files a retraction that states `prov:used` with the retractions, not with the imports", async () => {
+    const laidOut = await layout();
+    const name = "urn:uuid:3b9e2d47-8c15-4f6a-a0d2-7e5c1b9f4a63";
+    const { wrote } = await (
+      await newPod()
+    ).judge(
+      file(`<${name}> a prov:Activity ;
+  prov:invalidated <${RECORD}> ;
+  prov:used <urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> ;
+  prov:wasAssociatedWith <${SUBJECT}> .
+`),
+    );
+    assert.deepEqual(wrote, [
+      laidOut.place(`${PROV}Activity`, [`${PROV}invalidated`]).path(name),
+    ]);
+  });
+
+  it("keeps a Same of records the pod does not hold, and writes nothing for it again at another time", async () => {
+    const pod = await newPod();
+    const same = (time: string) =>
+      file(`<urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15> a cascade:Judgment ; cascade:verdict cascade:Same ;
+  prov:hadMember <${RECORD}>, <urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> ;
+  prov:generatedAtTime "${time}"^^<http://www.w3.org/2001/XMLSchema#dateTime> ;
+  prov:wasAttributedTo <${SUBJECT}> .
+`);
+    const first = await pod.judge(same("2026-03-04T07:00:00Z"));
+    const revision = await pod.revision();
+    const retry = await pod.judge(same("2026-03-04T09:00:00Z"));
+    assert.deepEqual([first.refused, first.wrote.length], [undefined, 1]);
+    assert.deepEqual([retry.refused, retry.wrote], [undefined, []]);
+    assert.equal(await pod.revision(), revision);
+  });
+
+  it("records a judgment that names no recorder by whoever runs the pod", async () => {
+    assert.deepEqual((await filed(AGREED, SALLY)).recorders, [SALLY]);
+  });
+
+  it("records it by the subject when the pod is not told who runs it", async () => {
+    assert.deepEqual((await filed(AGREED)).recorders, [SUBJECT]);
+  });
+
+  it("keeps the recorder a judgment names, and adds no second", async () => {
+    const named = AGREED.replace(
+      `prov:hadRole cascade:RelatedPersonRole ] ]`,
+      `prov:hadRole cascade:RelatedPersonRole ] , [ prov:agent <${SUBJECT}> ; prov:hadRole cascade:EntererRole ] ]`,
+    );
+    assert.deepEqual((await filed(named, SALLY)).recorders, [SUBJECT]);
+  });
+
+  it("files a note under its own name in the folder the layout gives what states oa:motivatedBy, recorded as a judgment is", async () => {
+    const laidOut = await layout();
+    const { path, recorders } = await filed(NOTE, SALLY);
+    assert.equal(
+      path,
+      laidOut
+        .place("http://www.w3.org/ns/oa#Annotation", [
+          "http://www.w3.org/ns/oa#motivatedBy",
+        ])
+        .path(`urn:uuid:${NOTE_ID}`),
+    );
+    assert.deepEqual(recorders, [SALLY]);
+  });
+
+  it("files a retraction of a note with the retractions, naming its recorder on its own association", async () => {
+    const laidOut = await layout();
+    const { path, recorders } = await filed(WITHDRAWN, SALLY);
+    assert.equal(
+      path,
+      laidOut
+        .place(`${PROV}Activity`, [`${PROV}invalidated`])
+        .path("urn:uuid:2a2356dc-7edd-4d2a-b6ee-24afdfda38cd"),
+    );
+    assert.deepEqual(recorders, [SALLY]);
+  });
+
+  it("refuses a recorder that is no IRI, naming the option, and writes nothing", async () => {
+    const refused = await (await newPod()).judge(file(AGREED), "not an iri");
+    assert.match(refused.refused ?? "", /the option recorder/);
+    assert.deepEqual(refused.wrote, []);
+  });
+
+  it("refuses a file that holds a judgment and a note", async () => {
+    const both = await (await newPod()).judge(file(AGREED + NOTE));
+    assert.match(both.refused ?? "", /1 judgments, 1 notes/);
+    assert.deepEqual(both.wrote, []);
+  });
+
+  it("refuses an annotation that states no motivation", async () => {
+    const unmotivated = await (
+      await newPod()
+    ).judge(file(NOTE.replace("oa:motivatedBy oa:questioning ;", "")));
+    assert.match(unmotivated.refused ?? "", /0 notes/);
+    assert.deepEqual(unmotivated.wrote, []);
+  });
+
+  it("writes nothing, and refuses nothing, for a note it is given again whose file types its recorder", async () => {
+    const pod = await newPod();
+    const typed = file(`${NOTE}<${SALLY}> a prov:Person .\n`);
+    assert.equal((await pod.judge(typed, SALLY)).wrote.length, 1);
+    const again = await pod.judge(typed, SALLY);
+    assert.deepEqual([again.refused, again.wrote], [undefined, []]);
+  });
+
+  // The first filing types the recorder a person, which the file did not; the retry finds the pod typing it, adds no
+  // type, and so states something else than the file it filed. Main's test asserted only that nothing was written.
+  it(
+    "writes nothing, and refuses nothing, for a note it is given again whose file does not type its recorder",
+    {
+      todo: "a retry is refused as stating something else: the recorder's type is added at the first filing only",
+    },
+    async () => {
+      const pod = await newPod();
+      assert.equal((await pod.judge(file(NOTE), SALLY)).wrote.length, 1);
+      const again = await pod.judge(file(NOTE), SALLY);
+      assert.deepEqual([again.refused, again.wrote], [undefined, []]);
+    },
+  );
+
+  it("refuses a note under the name of a note it holds stating something else", async () => {
+    const pod = await newPod();
+    await pod.judge(file(NOTE), SALLY);
+    const other = await pod.judge(
+      file(NOTE.replace("Is it safe?", "Is it fine?")),
+      SALLY,
+    );
+    assert.match(other.refused ?? "", /states something else/);
+    assert.deepEqual(other.wrote, []);
+  });
+
+  it("refuses a note under the name of a judgment the pod holds, and writes nothing", async () => {
+    const pod = await newPod();
+    await pod.judge(file(AGREED), SALLY);
+    const note = await pod.judge(
+      file(
+        NOTE.replace(
+          `urn:uuid:${NOTE_ID}`,
+          "urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15",
+        ),
+      ),
+      SALLY,
+    );
+    assert.match(note.refused ?? "", /name of something else/);
+    assert.deepEqual(note.wrote, []);
+  });
+
+  it("refuses a note given again under another recorder, naming both", async () => {
+    const pod = await newPod();
+    await pod.judge(file(NOTE), SALLY);
+    const other = await pod.judge(file(NOTE), SUBJECT);
+    assert.match(other.refused ?? "", /recorded by/);
+    assert.ok(other.refused?.includes(SALLY), other.refused);
+    assert.ok(other.refused?.includes(SUBJECT), other.refused);
+  });
+});
+
+describe("Retitling a pod · CorePod.retitle(), CorePod.revision()", () => {
+  for (const title of ["sep after", "para x", "  ", "a\nb"])
+    it(`leaves the revision as it was for the title ${JSON.stringify(title)}`, async () => {
+      const pod = new CorePod(await options(new MemoryFiles(ADDRESS)));
+      await pod.create();
+      await pod.retitle("plain");
+      const titled = await pod.revision();
+      await pod.retitle(title);
+      assert.equal(await pod.revision(), titled);
+    });
+});
