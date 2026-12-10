@@ -1135,7 +1135,6 @@ export class Reads {
     // M19, O1: each pair of records of a lapsed matcher Same, one the M7 check found stale that nothing took back, now in
     // two entries, not judged different and not acknowledged as no longer reached, with the Same of least IRI that names
     // it. A Same whose assertions a release retracted is never stale, so its pair is not offered back (N15).
-    const listed = new Set<string>();
     for (const row of this.db
       .prepare(
         `SELECT pair.a, pair.b, MIN(pair.judgment) AS judgment FROM (
@@ -1152,7 +1151,6 @@ export class Reads {
          GROUP BY pair.a, pair.b ORDER BY pair.a, pair.b`,
       )
       .all()) {
-      listed.add(`${String(row["a"])} ${String(row["b"])}`);
       items.push({
         kind: "no-longer-joined",
         about: long(String(row["judgment"])),
@@ -1160,7 +1158,8 @@ export class Reads {
       });
     }
     // M16: two medications in two entries whose current versions share an RxNorm code or an NDC, once, unless judged
-    // different or listed above as no longer joined.
+    // different or joined by a lapsed Same: that pair is listed above until answered, and an acknowledgement leaves it
+    // apart (M19).
     for (const row of this.db
       .prepare(
         `SELECT DISTINCT pair.a, pair.b FROM (
@@ -1173,19 +1172,24 @@ export class Reads {
          JOIN entry_member ea ON ea.record = pair.a
          JOIN entry_member eb ON eb.record = pair.b
          WHERE ea.entry <> eb.entry AND NOT ${over("cascade:Different", false)}
+           AND NOT EXISTS (SELECT 1 FROM judgment j
+                           JOIN judgment_member ja ON ja.judgment = j.iri AND ja.member = pair.a
+                           JOIN judgment_member jb ON jb.judgment = j.iri AND jb.member = pair.b
+                           JOIN matcher_stale stale ON stale.judgment = j.iri
+                           WHERE j.verdict = 'cascade:Same' AND ${STANDS("j.iri")})
          ORDER BY pair.a, pair.b`,
       )
       .all()) {
-      if (listed.has(`${String(row["a"])} ${String(row["b"])}`)) continue;
       items.push({
         kind: "possibly-same-medication",
         about: long(String(row["a"])),
         names: [long(String(row["a"])), long(String(row["b"]))],
       });
     }
-    // R16, R17: a finding of two results at one instant, while both are at the versions it compared, until a person
-    // acknowledges it naming the two and no other, or judges them the same or different; and not while a counting Same
-    // of R18 joins them and the current version of one says it was corrected or amended.
+    // R16, R17: a finding of two results at one instant, while both are at the versions it compared (a record with no
+    // current version is at none), until a person acknowledges it naming the two and no other, or judges them the same
+    // or different; and not while a counting Same of R18 joins them and the current version of one says it was
+    // corrected or amended.
     for (const row of this.db
       .prepare(
         `SELECT f.subject AS finding, body.object AS body, pair.a, pair.b FROM is_a f
@@ -1195,9 +1199,9 @@ export class Reads {
                JOIN other tb ON tb.subject = ta.subject AND tb.predicate = 'oa:hasTarget' AND tb.object > ta.object
                WHERE ta.predicate = 'oa:hasTarget') pair ON pair.finding = f.subject
          WHERE f.class = 'cascade:FindingForReview'
-           AND NOT EXISTS (SELECT 1 FROM current c WHERE c.record IN (pair.a, pair.b)
-                           AND NOT EXISTS (SELECT 1 FROM other d WHERE d.subject = f.subject
-                                           AND d.predicate = 'prov:wasDerivedFrom' AND d.object = c.version))
+           AND (SELECT COUNT(*) FROM current c WHERE c.record IN (pair.a, pair.b)
+                AND EXISTS (SELECT 1 FROM other d WHERE d.subject = f.subject
+                            AND d.predicate = 'prov:wasDerivedFrom' AND d.object = c.version)) = 2
            AND NOT ${over("cascade:Acknowledged", true, "AND v.answers_warning_of_kind = body.object")}
            AND NOT ${over("cascade:Same", false, `AND ${IS_PERSON("v.attributed_to")}`)}
            AND NOT ${over("cascade:Different", false)}

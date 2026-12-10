@@ -55,7 +55,8 @@ const EARL = "http://www.w3.org/ns/earl#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 const COUNTS_UNDER_LENS =
   "https://ns.cascadeprotocol.org/cascade#countsUnderLens";
-/** The graph the judgments that count under the lens are said to in. */
+const IN_ENTRY = "https://ns.cascadeprotocol.org/cascade#inEntry";
+/** The graph the lens's derived state, as the store reads it, is said to in. */
 const LENS_GRAPH = "urn:cascade:counts-under-lens";
 const DOAP = "http://usefulinc.com/ns/doap#";
 const DCT = "http://purl.org/dc/terms/";
@@ -384,6 +385,7 @@ function lazyEntries(make: () => Promise<EntriesRead>): EntriesRead {
     current: async (record) => (await read()).current(record),
     counts: async (judgment) => (await read()).counts(judgment),
     counting: async () => (await read()).counting(),
+    memberships: async () => (await read()).memberships(),
     lapsed: async (judgment) => (await read()).lapsed(judgment),
     subjects: async (record) => (await read()).subjects(record),
   };
@@ -456,13 +458,13 @@ class Run {
     names?: readonly string[],
     folder?: string,
     tools?: ToolsDoor,
-    counting?: () => Promise<readonly string[]>,
+    derived?: Pick<EntriesRead, "counting" | "memberships">,
   ): Promise<Dataset> {
     const key = JSON.stringify([
       lens,
       names,
       folder,
-      counting !== undefined,
+      derived !== undefined,
       ...(tools === undefined ? [] : [tools]),
     ]);
     let found = node.datasets.get(key);
@@ -490,15 +492,24 @@ class Run {
                 if (tables !== undefined)
                   await addTables(union, tables, rowsOf(tables), added);
                 if (tools !== undefined) await this.#addTools(union, tools);
-                // Each judgment that counts under the lens, as the store reads it, says so (cascade:countsUnderLens), as
-                // the vocabulary's derivations read a judgment that counts.
-                if (counting !== undefined)
+                // Each judgment that counts under the lens, as the store reads it, says so (cascade:countsUnderLens),
+                // and each record the entry that holds it (cascade:inEntry), as the vocabulary's derivations say them.
+                if (derived !== undefined)
                   await union.add(
-                    (await counting()).map((judgment) => [
-                      iri(judgment),
-                      iri(COUNTS_UNDER_LENS),
-                      literal("true", `${XSD}boolean`),
-                    ]),
+                    [
+                      ...(await derived.counting()).map((judgment): Triple => [
+                        iri(judgment),
+                        iri(COUNTS_UNDER_LENS),
+                        literal("true", `${XSD}boolean`),
+                      ]),
+                      ...(await derived.memberships()).map(
+                        ([record, entry]): Triple => [
+                          iri(record),
+                          iri(IN_ENTRY),
+                          iri(entry),
+                        ],
+                      ),
+                    ],
                     LENS_GRAPH,
                   );
                 return union;
@@ -638,7 +649,7 @@ class Run {
         replayed.steps.map(({ step }) => step.name),
         person.folder,
         compiled.toolsListed,
-        entries === undefined ? undefined : () => entries.counting(),
+        entries,
       ),
     );
     let handles = this.#handles.get(feature.folder);
