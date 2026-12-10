@@ -415,7 +415,7 @@ function revisedBy(references: References, version: string): Set<string> {
 /**
  * The rule list version migration (N15): the retractions given, each filed where the layout files what states
  * prov:invalidated, and the act, a cascade:RuleListVersionMigration named by a new random ID that prov:used each release
- * the retractions name (N7). Gives the act.
+ * the retractions name, and whose own file says each retraction prov:wasInformedBy it (N7). Gives the act.
  */
 export function migrateRuleListVersions(
   context: StepContext,
@@ -446,6 +446,11 @@ export function migrateRuleListVersions(
       ...[...new Set(retractions.map(({ release }) => release))].map(
         (release): Triple => [act, iri(`${PROV}used`), iri(release)],
       ),
+      ...retractions.map(({ name: retraction }): Triple => [
+        iri(retraction),
+        iri(`${PROV}wasInformedBy`),
+        act,
+      ]),
     ],
   });
   return name;

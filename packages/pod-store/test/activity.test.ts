@@ -103,17 +103,38 @@ test("the runtime's own acts each have their kind, and what has no time has no r
   );
 });
 
-test("a release's retraction is listed from the earliest migration that used its release, said by the release", async () => {
+test("a release's retraction is listed from the earliest migration it was informed by, said by the release by its name", async () => {
   const rows = await activity("the-runtimes-own-acts-take-their-class-labels");
   const retraction = rows.find((row) => bare(row.id) === "releaseRetraction");
   assert.deepEqual(
     retraction && [
       retraction.started,
-      retraction.saidBy.map((agent) => bare(agent.id)),
+      retraction.saidBy.map((agent) => [bare(agent.id), agent.name]),
       bare(retraction.cause),
       retraction.records,
     ],
-    ["2026-03-04T06:00:00Z", ["ruleListVersion"], "migration", 1],
+    [
+      "2026-03-04T06:00:00Z",
+      [["ruleListVersion", "Matcher rules 0b"]],
+      "migration",
+      1,
+    ],
+  );
+});
+
+test("a release's retraction is listed at the migration that wrote it, not at an earlier one on its release", async () => {
+  const rows = await activity(
+    "a-release-retraction-is-listed-at-the-migration-that-wrote-it",
+  );
+  assert.deepEqual(
+    rows
+      .filter((row) => row.kind === "retraction")
+      .map((row) => [bare(row.id), row.started, bare(row.cause)]),
+    [
+      ["firstRetraction", "2026-05-01T09:00:00Z", "firstMigration"],
+      ["secondRetraction", "2026-05-06T10:00:00Z", "syncMigration"],
+      ["thirdRetraction", "2026-05-07T09:00:00Z", "migrationA"],
+    ],
   );
 });
 
