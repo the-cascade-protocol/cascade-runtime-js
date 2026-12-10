@@ -48,7 +48,7 @@ export const STORE_READS = {
     }),
   import: (store: StoreCalls, id: unknown) =>
     found(store.import(String(id ?? "")), "import", id),
-  subject: (store: StoreCalls) => ({ subject: store.subject() ?? null }),
+  subjects: (store: StoreCalls) => ({ subjects: store.subjects() }),
 };
 
 /** The string fields of `asked` that are named, each once it is given. */
@@ -212,10 +212,10 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
     (store, input) => STORE_READS.import(store, input["import"]),
   ),
   tool(
-    "subject",
-    "Whom the pod is about, and each patient profile a judgment ties to them or unties, counted as theirs or not; null when no one is known.",
+    "list_subjects",
+    "Whom the pod is about: each subject, with each patient profile a judgment ties to them or unties, counted as theirs or not; none when no one is known.",
     {},
     [],
-    (store) => STORE_READS.subject(store),
+    (store) => STORE_READS.subjects(store),
   ),
 ];

@@ -331,8 +331,8 @@ if (labs.next)
   `records` it touched and a matcher run's `cause`.
 - `import(id)`: one import: each record it wrote, as added or changed, what its documents held that the adapter did
   not carry, and its findings.
-- `subject()`: whom the pod is about, and each patient profile a judgment ties to them or unties, counted as theirs or
-  not.
+- `subjects()`: whom the pod is about, each subject with each patient profile a judgment ties to them or unties,
+  counted as theirs or not.
 
 To write, an app calls the pod: `import`, `connect`, `enter`, `judge` and `match`. Each settles once the store holds
 what it wrote, so a read after it sees it.
@@ -353,7 +353,7 @@ A model reads a pod through tools on the same calls. `STORE_TOOLS` of `cascade-r
 - `list_imports`: `imports`.
 - `list_activity`: `activity`.
 - `get_import`: `import`.
-- `subject`: `subject`.
+- `list_subjects`: `subjects`.
 
 ## Enter what the person wrote
 
