@@ -890,16 +890,21 @@ export class Reads {
     return { ...this.#importRow(row), records, notCarried, findings };
   }
 
-  /** `GET /subject`: whom the pod is about, and each patient profile a judgment ties to them or unties. */
-  subject(): Subject | undefined {
-    const row = this.db
+  /**
+   * `GET /subjects`: whom the pod is about, each subject with each patient profile a judgment ties to them or unties,
+   * counted for that subject alone.
+   */
+  subjects(): Subject[] {
+    return this.db
       .prepare(
         `SELECT i.subject, (SELECT label FROM agent WHERE iri = i.subject) AS name
-         FROM is_a i WHERE i.class = 'cascade:Subject' ORDER BY i.subject LIMIT 1`,
+         FROM is_a i WHERE i.class = 'cascade:Subject' ORDER BY i.subject`,
       )
-      .get();
-    if (row === undefined) return undefined;
-    const subject = String(row["subject"]);
+      .all()
+      .map((row) => this.#subject(String(row["subject"]), text(row, "name")));
+  }
+
+  #subject(subject: string, name: string | null): Subject {
     const profiles = this.db
       .prepare(
         `SELECT DISTINCT m.member FROM judgment j JOIN judgment_member m ON m.judgment = j.iri
@@ -930,7 +935,7 @@ export class Reads {
           judgments,
         };
       });
-    return { id: long(subject), name: text(row, "name"), profiles };
+    return { id: long(subject), name, profiles };
   }
 
   /**

@@ -1067,11 +1067,15 @@ class OpenPod implements Pod {
    * one it counts as the subject's is an About's, any other a NotAbout's (M2, M2a).
    */
   #profilesAnswered(): Map<string, "About" | "NotAbout"> {
-    const subject = this.store.subject() as StoreSubject | undefined;
     const by = new Map<string, "About" | "NotAbout">();
-    for (const { id, counted, judgments } of subject?.profiles ?? [])
-      if (counted) by.set(id, "About");
-      else if (judgments.some(({ stands }) => stands)) by.set(id, "NotAbout");
+    for (const subject of this.store.subjects() as StoreSubject[])
+      for (const { id, counted, judgments } of subject.profiles)
+        if (counted) by.set(id, "About");
+        else if (
+          by.get(id) !== "About" &&
+          judgments.some(({ stands }) => stands)
+        )
+          by.set(id, "NotAbout");
     return by;
   }
 

@@ -1126,7 +1126,7 @@ export async function explorerBuild(
       ["counts", store.counts()],
       ["imports", everyImport(store)],
       ["review", store.review()],
-      ["subject", [store.subject() ?? {}].filter((row) => "id" in row)],
+      ["subject", store.subjects()],
     ] as const
   ).map(([call, rows]) => {
     const columns = [
@@ -1139,9 +1139,9 @@ export async function explorerBuild(
       call,
       ...(query === undefined ? {} : { query }),
       columns,
-      rows: (rows as readonly Record<string, unknown>[]).map((row) =>
-        columns.map((column) => cellOf(row[column])),
-      ),
+      rows: (
+        rows as readonly object[] as readonly Record<string, unknown>[]
+      ).map((row) => columns.map((column) => cellOf(row[column]))),
     };
   });
 

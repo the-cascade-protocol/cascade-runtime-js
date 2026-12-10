@@ -193,26 +193,28 @@ export class EntryCalls {
   }
 
   /**
-   * What the pod says of whom it is about: each statement of the current version of every profile counted as theirs
-   * (M2, M2a), as `EntryFact`s whose `entry` is the subject. Empty when the pod names no subject.
+   * What the pod says of whom it is about: each statement of the current version of every profile counted as a
+   * subject's (M2, M2a), as `EntryFact`s whose `entry` is that subject. Empty when the pod names no subject.
    */
   personFacts(): EntryFact[] {
-    const subject = this.#reads.subject();
-    if (subject === undefined) return [];
-    return subject.profiles
-      .filter(({ counted }) => counted)
-      .flatMap(({ id }) => {
-        const current = this.#reads.record(id)?.current;
-        if (current == null) return [];
-        return this.#statements.all(current.version).map((said): EntryFact => ({
-          entry: subject.id,
-          field: long(String(said["predicate"])),
-          ...this.#valueOf(said),
-          record: id,
-          version: current.version,
-          lead: false,
-        }));
-      });
+    return this.#reads.subjects().flatMap((subject) =>
+      subject.profiles
+        .filter(({ counted }) => counted)
+        .flatMap(({ id }) => {
+          const current = this.#reads.record(id)?.current;
+          if (current == null) return [];
+          return this.#statements
+            .all(current.version)
+            .map((said): EntryFact => ({
+              entry: subject.id,
+              field: long(String(said["predicate"])),
+              ...this.#valueOf(said),
+              record: id,
+              version: current.version,
+              lead: false,
+            }));
+        }),
+    );
   }
 
   /** `facts` of every entry the pod holds. */

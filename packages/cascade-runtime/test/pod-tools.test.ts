@@ -62,7 +62,7 @@ const RUNS: Record<string, [Record<string, unknown>, string]> = {
   list_imports: [{ pod: "p" }, "store"],
   list_activity: [{ pod: "p" }, "store"],
   get_import: [{ pod: "p", import: "i" }, "store"],
-  subject: [{ pod: "p" }, "store"],
+  list_subjects: [{ pod: "p" }, "store"],
   reference_table_checks: [{ pod: "p" }, "tables"],
 };
 
@@ -307,9 +307,9 @@ describe("pod-tools.test.ts", () => {
           "list_entries",
           "list_imports",
           "list_pods",
+          "list_subjects",
           "reference_table_checks",
           "review",
-          "subject",
           "timeline",
         ]);
       });

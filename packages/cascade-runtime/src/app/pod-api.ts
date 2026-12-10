@@ -213,7 +213,7 @@ export const INPUTS: Readonly<
   },
   activity: { pod: string, limit: positiveInteger, cursor: string },
   import: { pod: string, import: string },
-  subject: { pod: string },
+  subjects: { pod: string },
   codes: { pod: string, codes: strings },
   agreement: { pod: string },
   unheldTables: { pod: string },
@@ -570,8 +570,8 @@ export function podApi(
     async import({ pod, import: id }: Input<"import">) {
       return STORE_READS.import(await storeOf(pod), id);
     },
-    async subject({ pod }: Input<"subject">) {
-      return STORE_READS.subject(await storeOf(pod));
+    async subjects({ pod }: Input<"subjects">) {
+      return STORE_READS.subjects(await storeOf(pod));
     },
     /**
      * What the pod's tables say of each code: its name in the current names tables, and whether a current retired codes

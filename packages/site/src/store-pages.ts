@@ -31,9 +31,11 @@ export function storePages(
     ({ records }) => records > 0,
   );
   const imports = everyImport(store);
-  const subject = store.subject();
-  const title = named ?? subject?.name ?? "The pod";
-  const profiles = subject?.profiles ?? [];
+  const subjects = store.subjects();
+  const title = named ?? subjects[0]?.name ?? "The pod";
+  const profiles = subjects.flatMap(({ id, name, profiles: theirs }) =>
+    theirs.map((profile) => ({ ...profile, of: name ?? short(id) })),
+  );
 
   const entriesOf = new Map<string, EntryListed[]>();
   for (const { kind, entries } of counts)
@@ -68,8 +70,9 @@ ${
   profiles.length > 0 &&
   markup`<h2>Whose it is</h2>
 ${table(
-  ["profile", "counted as theirs"],
+  ["subject", "profile", "counted as theirs"],
   profiles.map((profile) => [
+    profile.of,
     recordLink(profile.id),
     profile.counted ? "yes" : "no",
   ]),

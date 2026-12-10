@@ -50,7 +50,7 @@ Apps and models read it through calls shaped like a plain REST API, in
 | `counts`            | each kind's records and entries                                               |
 | `review`            | what waits on the person, one list with a kind on each item                   |
 | `imports`, `import` | the imports a page at a time, and one with what it wrote and did not carry    |
-| `subject`           | whom the pod is about, and which profiles count as theirs                     |
+| `subjects`          | whom the pod is about, and which profiles count as each one's                 |
 | `exportLens`        | the judgments that count when records are sent elsewhere                      |
 
 Writes (a judgment, its withdrawal, a note, an entry the person types) are

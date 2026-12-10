@@ -20,7 +20,7 @@ const STORE = {
   import: () => undefined,
   activity: (options: object) => (asked.push(options), { items: [] }),
   entries: (options: object) => (asked.push(options), { items: [] }),
-  subject: () => undefined,
+  subjects: () => [],
 } as unknown as StoreCalls;
 const reads = (store: StoreCalls): PodReads =>
   ({
@@ -89,8 +89,8 @@ test("list_entries refuses a sort it does not take", async () => {
   await assert.rejects(run("list_entries", { sort: "size" }), /name, date/);
 });
 
-test("subject answers null when no one is known", async () => {
-  assert.deepEqual(await run("subject", {}), { subject: null });
+test("list_subjects answers no subject when no one is known", async () => {
+  assert.deepEqual(await run("list_subjects", {}), { subjects: [] });
 });
 
 test("input the schema does not allow is refused", async () => {

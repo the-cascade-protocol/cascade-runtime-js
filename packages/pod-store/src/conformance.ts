@@ -129,7 +129,9 @@ export async function entriesRead(
   const text = (value: unknown): string | null =>
     value === null || value === undefined ? null : String(value);
   const profiles = (): string[] =>
-    (new Reads(db).subject()?.profiles ?? [])
+    new Reads(db)
+      .subjects()
+      .flatMap(({ profiles }) => profiles)
       .filter((profile) => profile.counted)
       .map((profile) => profile.id);
   return {

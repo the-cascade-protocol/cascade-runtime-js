@@ -212,7 +212,7 @@ const PROFILE = `:alex a cascade:Subject, prov:Person .
   prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-01T09:00:00Z"^^xsd:dateTime .`;
 
 test("a profile a standing About ties to the subject is counted as theirs (M2)", async () => {
-  const subject = (await reads({ "s.ttl": PROFILE })).subject();
+  const [subject] = (await reads({ "s.ttl": PROFILE })).subjects();
   assert.deepEqual(
     subject?.profiles.map(({ id, counted }) => ({ id, counted })),
     [{ id: `${X}profile`, counted: true }],
@@ -220,13 +220,13 @@ test("a profile a standing About ties to the subject is counted as theirs (M2)",
 });
 
 test("a person's standing NotAbout keeps a profile from the subject, whatever About counts (M2a)", async () => {
-  const subject = (
+  const [subject] = (
     await reads({
       "s.ttl": `${PROFILE}
     :notAbout a cascade:Judgment ; cascade:verdict cascade:NotAbout ; prov:hadMember :profile ; cascade:subject :alex ;
       prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .`,
     })
-  ).subject();
+  ).subjects();
   assert.equal(subject?.profiles[0]?.counted, false);
 });
 

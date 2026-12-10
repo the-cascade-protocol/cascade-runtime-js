@@ -84,7 +84,7 @@ export const INPUT_SCHEMAS = {
   }),
   activity: input({ pod: string, limit: positiveInteger, cursor: string }),
   import: input({ pod: string, import: string }),
-  subject: input({ pod: string }),
+  subjects: input({ pod: string }),
   codes: input({
     pod: string,
     codes: z.array(string, { error: "a list of strings" }),
