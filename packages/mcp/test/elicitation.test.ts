@@ -193,6 +193,17 @@ describe("elicitation.test.ts", () => {
         }
       });
 
+      it("names in its instructions only tools it lists, and no named question, which no tool asks", async () => {
+        const said = asks.client.getInstructions() ?? "";
+        assert.match(said, /list_pods/);
+        const listed = new Set(
+          (await asks.client.listTools()).tools.map(({ name }) => name),
+        );
+        for (const named of said.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [])
+          assert.ok(listed.has(named), named);
+        assert.doesNotMatch(said, /\b[a-z]+\/[A-Z]/);
+      });
+
       it("no longer says it is read only, in its description or its instructions", () => {
         const said = JSON.stringify([
           asks.client.getServerVersion(),
