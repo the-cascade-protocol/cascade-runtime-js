@@ -120,6 +120,7 @@ export class PodStore {
   readonly #names = new Map<string, Set<string> | undefined>();
   /** `#statements`' reads, by their SQL: a few for each table, of every subject or of those asked, prepared once. */
   readonly #reads = new Map<string, Statement>();
+  #spoiled = false;
 
   /** Over a database the layout has been run in. */
   constructor(
@@ -240,7 +241,9 @@ export class PodStore {
 
   /**
    * Runs a pod's step, whose work waits on the pod's files, in one savepoint: what it wrote to the store is kept, or,
-   * when it throws, undone, and so is what the store keeps in memory of the rows. Nothing else writes while it runs.
+   * when it throws, undone, and so is what the store keeps in memory of the rows. The pod runs one step at a time, so
+   * no other step writes meanwhile; but a read made while the step waits, as the model's tools make, is not queued
+   * behind it, and sees the rows the step has written so far, which it may yet undo.
    */
   async step<T>(work: () => Promise<T>): Promise<T> {
     this.db.exec("SAVEPOINT step");
@@ -248,12 +251,27 @@ export class PodStore {
     try {
       done = await work();
     } catch (error) {
-      this.db.exec("ROLLBACK TO step; RELEASE step");
-      this.#forget();
+      try {
+        this.db.exec("ROLLBACK TO step; RELEASE step");
+      } catch {
+        // SQLite may have rolled the whole transaction back itself (on SQLITE_FULL, IOERR, NOMEM or BUSY), the
+        // savepoint with it, and what the step wrote after that was not in it: the store is not what it was.
+        this.#spoiled = true;
+      } finally {
+        this.#forget();
+      }
       throw error;
     }
     this.db.exec("RELEASE step");
     return done;
+  }
+
+  /**
+   * Whether a step that threw could not be undone through its savepoint, so the store may hold some of what the step
+   * wrote: it is not kept as holding the pod, and is made again at the next open.
+   */
+  get spoiled(): boolean {
+    return this.#spoiled;
   }
 
   /** Runs `work` and undoes what it wrote, leaving the database and what the store keeps in memory as they were. */

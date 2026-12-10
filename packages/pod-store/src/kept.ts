@@ -174,7 +174,10 @@ export async function keptOn(
   const made = found === "held" || found === undefined;
   const store = made ? shelf.make(kept?.path) : found;
   const index = new PodIndex(store, pod, address, inputs.layout);
-  /** Whether the store holds what the pod does: not during a take, nor ever after one that failed. */
+  /**
+   * Whether the store holds what the pod does: not during a take, nor ever after one that failed or a step that failed
+   * once its files began to land.
+   */
   let matches = true;
   /** How many files the store had taken in when it last matched the pod. */
   let synced = 0;
@@ -203,10 +206,13 @@ export async function keptOn(
     await shelf.save?.(store, kept.path, by, revision);
   /**
    * The revision to keep the store at: the pod's as it stands, unless the store took in files no successful step gave
-   * it (a matcher run's files for a step that then failed) or a take failed, when none: it is made again at the next open.
+   * it (a matcher run's files for a step that then failed), a take failed or a step could not be undone, when none: it
+   * is made again at the next open.
    */
   const keptAt = async (place: { revision(): Promise<string> }) =>
-    matches && store.loads === synced ? await place.revision() : "";
+    matches && store.loads === synced && !store.spoiled
+      ? await place.revision()
+      : "";
   const { calls, reads, facts } = index;
   let tables: TableRows | undefined;
   /** The store's one `TableRows`, made at its first read, its current versions found again at each: a step may name others. */
@@ -228,6 +234,9 @@ export async function keptOn(
       matches = matched;
     },
     step: (work) => store.step(work),
+    missed() {
+      matches = false;
+    },
     // A store in memory is copied out after each step, once its manifest is written; any store is kept as the pod
     // closes, after the last file it writes. A session that ends between a step's files and its keep leaves an older
     // revision, and the next open makes the store again.
