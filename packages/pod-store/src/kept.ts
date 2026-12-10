@@ -227,6 +227,7 @@ export async function keptOn(
       synced = store.loads;
       matches = matched;
     },
+    step: (work) => store.step(work),
     // A store in memory is copied out after each step, once its manifest is written; any store is kept as the pod
     // closes, after the last file it writes. A session that ends between a step's files and its keep leaves an older
     // revision, and the next open makes the store again.

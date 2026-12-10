@@ -238,6 +238,24 @@ export class PodStore {
     }
   }
 
+  /**
+   * Runs a pod's step, whose work waits on the pod's files, in one savepoint: what it wrote to the store is kept, or,
+   * when it throws, undone, and so is what the store keeps in memory of the rows. Nothing else writes while it runs.
+   */
+  async step<T>(work: () => Promise<T>): Promise<T> {
+    this.db.exec("SAVEPOINT step");
+    let done: T;
+    try {
+      done = await work();
+    } catch (error) {
+      this.db.exec("ROLLBACK TO step; RELEASE step");
+      this.#forget();
+      throw error;
+    }
+    this.db.exec("RELEASE step");
+    return done;
+  }
+
   /** Runs `work` and undoes what it wrote, leaving the database and what the store keeps in memory as they were. */
   undone<T>(work: () => T): T {
     let done: { readonly value: T } | undefined;

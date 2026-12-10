@@ -1149,7 +1149,9 @@ export class CorePod {
     const kept = await this.#keptStore();
     const writes = new StepWrites();
     let performed: Performed;
-    try {
+    // What the step does to the store, the matcher's files among it, is undone when the step throws: a step the pod
+    // did not take leaves the store as it was, so a run made again files what this one would have.
+    const run = async (): Promise<Performed> => {
       const activity = await timedAside("core-pod.step.perform", () =>
         perform({
           address: options.address,
@@ -1199,8 +1201,10 @@ export class CorePod {
           }),
         );
       }
-      performed =
-        typeof activity === "string" ? { wrote, activity } : { wrote };
+      return typeof activity === "string" ? { wrote, activity } : { wrote };
+    };
+    try {
+      performed = await (kept.step === undefined ? run() : kept.step(run));
     } catch (error) {
       if (!(error instanceof Refusal) || error instanceof Unopened) throw error;
       performed = { wrote: [], refused: error.message };

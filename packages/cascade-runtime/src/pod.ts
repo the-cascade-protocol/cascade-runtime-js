@@ -1229,6 +1229,7 @@ function coreOver(
     keptStore: async () => ({
       held: kept.held,
       written: (files) => kept.written(files),
+      step: (work) => kept.step?.(work) ?? work(),
     }),
     pod,
     address,

@@ -54,6 +54,11 @@ export interface WrittenFile {
 export interface KeptStore {
   readonly held: HeldState;
   written(files: readonly WrittenFile[]): Promise<void>;
+  /**
+   * Runs a step's work, from its perform to `written`: when it throws, what it did to the store is undone, so a step the
+   * pod did not take (a failed write, a refusal) leaves the store as it was.
+   */
+  step?<T>(work: () => Promise<T>): Promise<T>;
   /** Keeps the store, where it is kept between sessions, at the pod's revision now: the pod calls it after each step. */
   keep?(): Promise<void>;
   /** Lets go of what the store holds open, a file it is kept in among it; the pod calls it as it closes, last. */
