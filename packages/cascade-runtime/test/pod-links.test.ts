@@ -10,8 +10,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { Refusal } from "@cascade-runtime/runtime";
-import { besideFolder, filesBeside, resolved } from "../src/node/resolved.js";
+import { MemoryFiles, Refusal } from "@cascade-runtime/runtime";
+import {
+  besideFolder,
+  filesBeside,
+  resolved,
+  storeBeside,
+} from "../src/node/resolved.js";
+import { keptStore } from "../src/node/store.js";
 
 // A pod's folder, and the folder of what is kept beside it, `.answers/<name>`, each hold a link to a folder outside
 // them. The files a pod is opened with refuse to follow either link, so nothing outside is read or written.
@@ -61,4 +67,26 @@ describe("Refusing links out of a pod's folders · resolved().folder(), filesBes
       assert.deepEqual(await readdir(outside), ["secret.txt"]);
     });
   }
+});
+
+describe("Refusing a link as the store kept beside a pod · keptStore(), storeBeside()", () => {
+  it("throws Refusal when the store's file is a link out of the folder, and makes nothing outside", async (t) => {
+    const path = storeBeside(pod);
+    try {
+      await symlink(join(outside, "store.db"), path, "file");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EPERM" || code === "EACCES")
+        return t.skip("a file symbolic link needs a privilege");
+      throw error;
+    }
+    await assert.rejects(
+      keptStore(new MemoryFiles("urn:x:pod/"), "urn:x:pod/", {
+        path,
+        revision: async () => "r1",
+      }),
+      Refusal,
+    );
+    assert.deepEqual(await readdir(outside), ["secret.txt"]);
+  });
 });
