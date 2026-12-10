@@ -123,13 +123,17 @@ describe("a record's current version with files the store does not hold yet", ()
 });
 
 // M7: a matcher Same applied one version of a series; once the pod names another, that Same counts on what the version
-// it names finds. A Same whose every assertion a release retracted counts on nothing.
+// it names finds. A Same whose every assertion a release retracted counts on nothing. The Same also cites the version
+// of a record it joined, which has another version since: a record is no reference series, so that one is never named.
 const USED = `
 :series a cascade:ReferenceSeries .
 :table1 prov:specializationOf :series .
 :table2 prov:specializationOf :series ; prov:wasRevisionOf :table1 .
+:allergy a cascade:AllergyOrIntolerance .
+:allergyV1 prov:specializationOf :allergy .
+:allergyV2 prov:specializationOf :allergy .
 :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ;
-  prov:wasDerivedFrom :table1 .
+  prov:wasDerivedFrom :table1 , :allergyV1 .
 :asserted a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment :same .
 :other a cascade:ReferenceSeries .
 :otherTable prov:specializationOf :other .
@@ -253,6 +257,27 @@ describe("the sources of the subject's records", () => {
         servers: ["https://fhir.example/r4"],
         authors: ["Harbor Clinic", "Northwind Genetics"],
       },
+    );
+  });
+});
+
+describe("a record's revisions as the ladder reads them", () => {
+  it("leaves out a revision that names no version, which current-revisions.rq can never make current (C1)", async () => {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "revisions.ttl",
+      `:allergy a cascade:AllergyOrIntolerance .
+       :allergyV1 prov:specializationOf :allergy .
+       :allergyR1 a cascade:Revision ; cascade:revisionOf :allergy ; cascade:version :allergyV1 .
+       :allergyR2 a cascade:Revision ; cascade:revisionOf :allergy .`,
+    );
+    workOutAll(store);
+    assert.deepEqual(
+      new StoreHeld(store)
+        .revisionsOf(["urn:x:allergy"])
+        .revisions.map(({ revision, version }) => [revision, version]),
+      [["urn:x:allergyR1", "urn:x:allergyV1"]],
     );
   });
 });
