@@ -62,6 +62,8 @@ export interface EntryFact {
   readonly version: string;
   readonly lead: boolean;
   readonly part?: string;
+  /** The value's `rdfs:label`, as the pod states it, when the value is a thing the pod labels. */
+  readonly valueLabel?: string;
 }
 
 /** `GET /entries/{id}`: the entry as a list shows it, and each member, its lead's first. */
@@ -127,10 +129,30 @@ export class EntryCalls {
       "SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object",
     );
     this.#ids = db.prepare("SELECT iri FROM entry ORDER BY iri");
+    // A label is in the table of what it names (an activity, an agent) or else in `other`.
+    this.#label = db.prepare(
+      `SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?),
+         (SELECT object FROM other WHERE subject = ? AND predicate = 'rdfs:label' ORDER BY object LIMIT 1)) AS label`,
+    );
   }
 
   readonly #statements;
   readonly #ids;
+  readonly #label;
+
+  /** A statement's object, with its `rdfs:label` when it is a thing the pod labels. */
+  #valueOf(said: Record<string, unknown>): {
+    value: string;
+    valueLabel?: string;
+  } {
+    const value = objectOf(said);
+    if (!isNode(said)) return { value };
+    const thing = String(said["object"]);
+    const label = this.#label.get(thing, thing, thing)?.["label"];
+    return label === null || label === undefined
+      ? { value }
+      : { value, valueLabel: String(label) };
+  }
 
   /**
    * Every value an entry shows (`EntryFact`): each statement of each member's current version, the lead's first, and
@@ -155,14 +177,14 @@ export class EntryCalls {
       for (const said of this.#statements.all(version)) {
         const field = long(String(said["predicate"]));
         const value = objectOf(said);
-        facts.push({ ...of, field, value });
+        facts.push({ ...of, field, ...this.#valueOf(said) });
         if (value === version || !isNode(said)) continue;
         const part = field.split(/[#/]/).pop() ?? field;
         for (const under of this.#statements.all(String(said["object"])))
           facts.push({
             ...of,
             field: long(String(under["predicate"])),
-            value: objectOf(under),
+            ...this.#valueOf(under),
             part,
           });
       }
@@ -185,7 +207,7 @@ export class EntryCalls {
         return this.#statements.all(current.version).map((said): EntryFact => ({
           entry: subject.id,
           field: long(String(said["predicate"])),
-          value: objectOf(said),
+          ...this.#valueOf(said),
           record: id,
           version: current.version,
           lead: false,

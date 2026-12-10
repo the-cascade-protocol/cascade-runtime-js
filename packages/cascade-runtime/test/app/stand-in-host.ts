@@ -115,7 +115,7 @@ export function standIn(
         medicationHistory: () => [],
         labResults: () => [],
         counts: () => [],
-        review: async () => (await other("review")?.()) ?? [],
+        review: () => other("review")?.() ?? [],
       },
       opened: entry.opened ?? Promise.resolve(undefined),
       unheldTableVersions: async () => {

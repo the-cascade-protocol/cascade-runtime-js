@@ -120,9 +120,10 @@ export class Facts {
   readonly #joinedBy;
   readonly #variants;
   readonly #reports;
-  readonly #isRecord;
+  readonly #hasCurrent;
   readonly #isRevision;
   readonly #judgment;
+  readonly #asserted;
   readonly #members;
   readonly #retracted;
   readonly #label;
@@ -203,9 +204,12 @@ export class Facts {
        GROUP BY entry.iri, about.entry
        ORDER BY about.entry, COALESCE(date, '') DESC, entry.iri`,
     );
-    this.#isRecord = db.prepare(`SELECT 1 FROM record WHERE iri = ?`);
+    this.#hasCurrent = db.prepare(`SELECT 1 FROM current WHERE record = ?`);
     this.#isRevision = db.prepare(`SELECT 1 FROM revision WHERE iri = ?`);
     this.#judgment = db.prepare(`SELECT verdict FROM judgment WHERE iri = ?`);
+    this.#asserted = db.prepare(
+      `SELECT judgment FROM matcher_assertion WHERE iri = ?`,
+    );
     this.#members = db.prepare(
       `SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member`,
     );
@@ -388,18 +392,30 @@ export class Facts {
     );
   }
 
-  /** Whether the pod holds `iri` as a record or a revision. */
+  /** Whether the pod holds `iri` as a record with a current version, or as a revision. */
   holds(iri: string): boolean {
     const name = short(iri);
     return (
-      this.#isRecord.get(name) !== undefined ||
+      this.#hasCurrent.get(name) !== undefined ||
       this.#isRevision.get(name) !== undefined
     );
   }
 
-  /** The judgment `iri` as the pod holds it; none when it holds no such judgment. */
+  /**
+   * The judgment `iri` as the pod holds it; none when it holds no such judgment. A matcher's assertion is held as the
+   * judgment it asserts, its verdict and members, and is retracted when it is itself taken back.
+   */
   judgment(iri: string): JudgmentHeld | undefined {
     const name = short(iri);
+    const asserted = this.#asserted.get(name)?.["judgment"];
+    if (asserted !== undefined && asserted !== null) {
+      const held = this.judgment(long(String(asserted)));
+      return {
+        members: held?.members ?? [],
+        ...(held?.verdict !== undefined && { verdict: held.verdict }),
+        retracted: this.#retracted.get(name) !== undefined,
+      };
+    }
     const row = this.#judgment.get(name);
     if (row === undefined) return undefined;
     const verdict = row["verdict"];

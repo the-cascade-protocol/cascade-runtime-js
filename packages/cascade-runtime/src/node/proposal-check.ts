@@ -6,6 +6,7 @@ import {
   RDF,
   type Triple,
 } from "@cascade-runtime/runtime";
+import type { StoreCalls } from "@cascade-runtime/pod-store";
 import type { Pod } from "../pod.js";
 import {
   type ProposalCheck,
@@ -87,20 +88,7 @@ function entryLines(
 }
 
 /** What the proposal checks read of the pod's store (#1124). */
-interface Held {
-  holds(iri: string): boolean;
-  judgment(
-    iri: string,
-  ):
-    | { verdict?: string; members: readonly string[]; retracted: boolean }
-    | undefined;
-  recordFrom(iri: string): { label?: string; from: readonly string[] };
-}
-
-/** The pod's store, as the checks read it. */
-function heldIn(pod: Pod): Held {
-  return pod.store as unknown as Held;
-}
+type Held = Pick<StoreCalls, "holds" | "judgment" | "recordFrom">;
 
 /**
  * The first member of a model's judgment that the pod holds as no record or revision. A person's or an app's statement
@@ -190,7 +178,7 @@ export async function checkProposal(
   let verdict: Verdict | undefined;
   let members: readonly string[];
   if (proposal.kind === "retraction") {
-    const held = judgmentHeld(heldIn(pod), proposal.judgment);
+    const held = judgmentHeld(pod.store, proposal.judgment);
     if (!held.held)
       return {
         refused: `the pod holds no judgment ${proposal.judgment} to retract`,
@@ -203,7 +191,7 @@ export async function checkProposal(
     verdict = held.verdict;
   } else {
     members = proposal.members;
-    const unheld = unheldMember(heldIn(pod), members);
+    const unheld = unheldMember(pod.store, members);
     if (unheld !== undefined)
       return {
         refused: `${unheld} has no current version in the pod: a model proposes a judgment of records the pod holds`,
@@ -212,7 +200,7 @@ export async function checkProposal(
   const refused = await pod.checkJudgment(proposedTurtle(proposal, recording));
   if (refused !== undefined) return { refused };
   return {
-    shown: members.map((member) => recordLine(heldIn(pod), member)),
+    shown: members.map((member) => recordLine(pod.store, member)),
     ...(verdict === undefined ? {} : { verdict }),
   };
 }

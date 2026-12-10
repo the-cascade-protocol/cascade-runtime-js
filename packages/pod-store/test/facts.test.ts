@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { before, describe, it, test } from "node:test";
 import { Facts } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
-import { loadTurtle, workOutAll } from "./derived.js";
+import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // Kestrel Harbor's C-CDA of Priya's (the vocabulary's conformance/priya-natarajan, E3) imported into a pod with no
@@ -201,4 +201,71 @@ test("a search for a name is case-blind beyond A to Z", async () => {
       .entries({ kind: "medication", q, limit: 10 })
       .items.map(({ name }) => name);
   assert.deepEqual(found("ácido FÓLICO"), ["Ácido fólico 5 mg"]);
+});
+
+test("an entry's value the pod labels carries its label, as entry/What it shows gives ?valueLabel", async () => {
+  // What it shows: OPTIONAL { ?value rdfs:label ?valueLabel }. The pod labels one of the two condition codes.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "conditions.ttl",
+    `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+     :subject a cascade:Subject .
+     :asthma a cascade:ProblemOrDiagnosis .
+     :asthmaVersion prov:specializationOf :asthma ; cascade:patient :subject ; cascade:conditionName "Asthma" ;
+       cascade:conditionCode <http://snomed.info/id/195967001> , <http://snomed.info/id/389145006> .
+     :asthmaRevision a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :asthmaVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     <http://snomed.info/id/389145006> rdfs:label "Allergic asthma" .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const calls = new EntryCalls(store.db);
+  const [entry] = calls.entries({ kind: "condition" }).items;
+  const labelled = calls
+    .facts(entry!.id)
+    .filter(({ value }) => value.startsWith("http://snomed.info/"))
+    .map(({ value, valueLabel }) => [value, valueLabel]);
+  assert.deepEqual(labelled, [
+    ["http://snomed.info/id/195967001", undefined],
+    ["http://snomed.info/id/389145006", "Allergic asthma"],
+  ]);
+});
+
+test("a matcher's assertion is held as the judgment it asserts, so that a retraction of it can be proposed", async () => {
+  // The fixture's :twoMembersUnderRules1 asserts :twoMembers, a Same of :b1 and :b2; nothing retracts it.
+  const store = await fixtureStore(
+    "a-matcher-judgment-joins-its-members-to-the-least",
+  );
+  assert.deepEqual(
+    new Facts(store.db).judgment("urn:x:twoMembersUnderRules1"),
+    {
+      verdict: `${CASCADE}Same`,
+      members: ["urn:x:b1", "urn:x:b2"],
+      retracted: false,
+    },
+  );
+});
+
+test("a record is held for a model's judgment when it has a current version, and a revision is held as itself", async () => {
+  // A record the pod types but holds no revision of has no current version (C2): a model's judgment of it is refused.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "conditions.ttl",
+    `:subject a cascade:Subject .
+     :asthma a cascade:ProblemOrDiagnosis .
+     :asthmaVersion prov:specializationOf :asthma ; cascade:patient :subject ; cascade:conditionName "Asthma" .
+     :asthmaRevision a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :asthmaVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :bare a cascade:ProblemOrDiagnosis .`,
+  );
+  workOutAll(store);
+  const facts = new Facts(store.db);
+  assert.deepEqual(
+    ["urn:x:asthma", "urn:x:asthmaRevision", "urn:x:bare", "urn:x:none"].map(
+      (iri) => facts.holds(iri),
+    ),
+    [true, true, false, false],
+  );
 });

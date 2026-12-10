@@ -495,6 +495,24 @@ describe("Locking when no request comes for `IDLE_LOCK_MS`", () => {
     assert.deepEqual(s.of("pod.close"), []);
   });
 
+  it("keeps an encrypted pod open while the model's tools read its store and its tables within the time of the call before", async () => {
+    const { s, api, pod, pass } = await clocked();
+    pass(IDLE_LOCK_MS - 1);
+    await api.store({ pod });
+    pass(IDLE_LOCK_MS - 1);
+    await api.tables({ pod });
+    pass(IDLE_LOCK_MS - 1);
+    await api.counts({ pod });
+    assert.deepEqual(s.of("pod.close"), []);
+  });
+
+  it("closes the pod when the model's tools read its store after the time, before they read it", async () => {
+    const { s, api, pod, pass } = await clocked();
+    pass(IDLE_LOCK_MS);
+    assert.ok(unopened(await caught(api.store({ pod })), "secret needed"));
+    assert.equal(s.of("pod.close").length, 1);
+  });
+
   it("closes the pod when a request comes after the time, before it answers it", async () => {
     const { s, api, pod, pass } = await clocked();
     pass(IDLE_LOCK_MS);

@@ -454,6 +454,32 @@ describe("Checking the pod for a step's files before writing them · CorePod.fil
 });
 
 /** What a person states is filed where the layout places it, and recorded by whoever runs the pod (N10). */
+describe("Keeping the store after a step · CorePod.create()", () => {
+  // A browser's shelf can refuse to save (its quota is full) once the step's files are written: the step stands, and
+  // the failed keep is said beside it.
+  it("gives the step as done, its files written, and says why the store was not kept", async () => {
+    const kept = await storeKept();
+    const files = new MemoryFiles(ADDRESS);
+    const pod = new CorePod({
+      ...(await options(files)),
+      keptStore: async (...args) => ({
+        ...(await kept(...args)),
+        keep: () => Promise.reject(new Error("the shelf is full")),
+      }),
+    });
+    const created = await pod.create();
+    assert.equal(created.refused, undefined);
+    assert.ok(created.wrote.length > 0);
+    assert.deepEqual(
+      (await files.list(""))
+        .filter((path) => created.wrote.includes(path))
+        .sort(),
+      [...created.wrote].sort(),
+    );
+    assert.equal(created.notKept, "the shelf is full");
+  });
+});
+
 describe("Filing what a person states · CorePod.judge()", () => {
   const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
   const ENTERER = `${CASCADE}EntererRole`;

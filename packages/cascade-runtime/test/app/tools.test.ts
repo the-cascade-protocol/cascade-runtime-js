@@ -25,7 +25,7 @@ const RUNS: Record<string, [Record<string, unknown>, string[]]> = {
   open_trend: [{ pod: "p", test: "t", medication: "m" }, ["trend"]],
   open_entry: [{ pod: "p", entry: "e" }, ["entry"]],
   open_classes: [{ pod: "p" }, ["pod"]],
-  open_panel: [{ pod: "p", panel: "24326-1" }, ["pod"]],
+  open_panel: [{ pod: "p", panel: "http://loinc.org/rdf/24326-1" }, ["pod"]],
   open_table: [{ table: "t" }, ["table"]],
   make_pod: [{ person: "Ann", encrypt: true }, ["makePod"]],
   check_tables: [{}, ["checkTables"]],
@@ -158,6 +158,43 @@ describe("The tool list a model is offered · TOOLS, NEVER", () => {
             false,
             `${name} calls ${op}`,
           );
+    });
+  });
+
+  /** `api.panel` matches a panel by its full LOINC code, as the kit links one: the tool takes the same. */
+  describe("open_panel", () => {
+    const panelTool = TOOLS.find(({ name }) => name === "open_panel")!;
+    const opened = async (panel: string) => {
+      const at: string[] = [];
+      await panelTool.run(
+        { pod: async () => ({}) } as never,
+        { pod: "p", panel },
+        {
+          open: async (address: string) => void at.push(address),
+          address: {
+            pod: address,
+            trend: address,
+            entry: address,
+            classes: address,
+            panel: (pod: string, code: string) => `${pod} ${code}`,
+            table: address,
+          },
+        } as never,
+      );
+      return at;
+    };
+
+    it("opens the panel by its full LOINC code", async () => {
+      assert.deepEqual(await opened("http://loinc.org/rdf/24326-1"), [
+        "p http://loinc.org/rdf/24326-1",
+      ]);
+    });
+
+    it("refuses a panel's bare notation, naming the full code to give", async () => {
+      await assert.rejects(
+        opened("24326-1"),
+        /http:\/\/loinc\.org\/rdf\/24326-1/,
+      );
     });
   });
 

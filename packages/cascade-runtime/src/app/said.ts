@@ -393,13 +393,6 @@ export function personName(pod: string, titles?: Titles): string {
   );
 }
 
-/** A patient profile no one has said whether it is the subject's, with a hospital whose records name it and how many. */
-export interface Waiting {
-  readonly profile: string;
-  readonly label?: string;
-  readonly hospital?: string;
-  readonly records: number;
-}
 /** How many of each kind, in words, from `look`'s counts: `1 allergy, 2 conditions, 3 lab results`. */
 export function counted(records: Readonly<Record<string, number>>): string {
   return Object.entries(records)
