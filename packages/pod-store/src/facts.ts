@@ -5,8 +5,10 @@ import { valuesReader } from "./entry-rows.js";
 import { long, short } from "./terms.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
-// code, and which reference tables joined an entry. Each is read from the entry's lead's current version, as the
-// entry's own fields are (src/entry-rows.ts).
+// code, and which reference tables joined an entry. Each is read from the entry's lead's current version, but for a
+// medication's status and end of use, read from the member its status comes from (status-sources.rq), and its start
+// of use and the day it was prescribed, read from the member its date comes from (date-sources.rq), as the entry's own
+// fields are (src/entry-rows.ts).
 
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
@@ -22,7 +24,7 @@ type LabResult = {
   readonly status?: string;
 };
 
-/** A medication entry: its lead's current version's name, code, status, lifecycle (L1) and dates. */
+/** A medication entry: its name and code, its status, lifecycle (L1) and dates, read as the header says. */
 type MedicationHistory = {
   readonly entry: string;
   readonly lead: string;
@@ -86,6 +88,11 @@ interface JoinedBy {
 const pick = (column: string, property: string) =>
   `MIN(CASE WHEN said.predicate = '${property}' THEN said.object END) AS ${column}`;
 
+/** The first statement of `property` by the current version of `member` (a joined `current`), to a column. */
+const from = (column: string, member: string, property: string) =>
+  `(SELECT MIN(value.object) FROM other value WHERE value.subject = ${member}.version
+    AND value.predicate = '${property}') AS ${column}`;
+
 /** A value of the node the version states by `via`: the quantity, ratio parts or range ends of a result. */
 const nested = (column: string, via: string, property: string) =>
   `(SELECT value.object FROM other node JOIN other value ON value.subject = node.object AND value.predicate = '${property}'
@@ -145,13 +152,16 @@ export class Facts {
     );
     this.#medications = db.prepare(
       `SELECT entry.iri AS entry, entry.lead,
-              ${pick("medication", "cascade:drugName")}, ${pick("status", "cascade:workflowStatus")},
-              ${pick("started", "cascade:medicationUseStartDate")}, ${pick("written", "cascade:prescriptionWrittenDate")},
-              ${pick("ended", "cascade:medicationUseEndDate")}, ${pick("selected", "cascade:userSelectedCode")},
+              ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
+              ${from("started", "dating", "cascade:medicationUseStartDate")},
+              ${from("written", "dating", "cascade:prescriptionWrittenDate")},
+              ${from("ended", "stating", "cascade:medicationUseEndDate")}, ${pick("selected", "cascade:userSelectedCode")},
               COUNT(DISTINCT CASE WHEN said.predicate = 'cascade:rxNormCode' THEN said.object END) AS codes,
               ${pick("rxnorm", "cascade:rxNormCode")}
        FROM entry
        JOIN current ON current.record = entry.lead
+       LEFT JOIN current stating ON stating.record = entry.status_from
+       LEFT JOIN current dating ON dating.record = entry.date_from
        LEFT JOIN other said ON said.subject = current.version
        WHERE entry.kind = 'cascade:PrescribedOrReportedMedication'
        GROUP BY entry.iri
