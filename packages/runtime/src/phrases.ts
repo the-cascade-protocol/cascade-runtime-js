@@ -1608,6 +1608,9 @@ const DEFINITIONS: Definition[] = [
       const failures: string[] = [];
       /** Each row found, shown once the table's words are read, which names its records. */
       const found: (() => string)[] = [];
+      const migrations = held
+        .subjects(`${RDF}type`, iri(`${CASCADE}RuleListVersionMigration`))
+        .map(({ value }) => value);
       for (const retraction of held.subjects(`${PROV}invalidated`)) {
         const [assertion = ""] = held
           .objects(retraction, `${PROV}invalidated`)
@@ -1624,6 +1627,9 @@ const DEFINITIONS: Definition[] = [
           `${RDF}type <${PROV}Activity>`,
           `${PROV}invalidated <${assertion}>`,
           `${PROV}used <${release}>`,
+          ...migrations.map(
+            (migration) => `${PROV}wasInformedBy <${migration}>`,
+          ),
         ].sort();
         if (described.join("\n") !== wanted.join("\n"))
           failures.push(`${retraction.value} states ${described.join("; ")}`);

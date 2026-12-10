@@ -580,7 +580,8 @@ export class Reads {
    * one from when it started, a row for each of those classes it has; a judgment, note or question from when it was
    * generated, said by whom it is attributed to; a retraction, an act that took something back, from when it started,
    * said by whom it is associated with. A release's retraction, which has no time and no one (N15), is listed from when
-   * the earliest migration that used its release started, said by the release, with that migration as its cause. An
+   * the earliest migration it was informed by started, said by the release, with that migration as its cause; the
+   * migration's own file says the retraction was informed by it, so that statement is in `other`. An
    * import is said by whoever each document it used is attributed to, a matcher
    * run by the Cascade matcher, any other act by its author; each is written down by its recorder, if it names one.
    * At one instant an act with no cause comes before one with a cause, so a matcher run comes after the act it took.
@@ -597,7 +598,14 @@ export class Reads {
       .prepare(
         `WITH kinds(class, kind) AS (VALUES ('cascade:DocumentImport', 'import'), ('cascade:HandEntrySession', 'entry'),
            ('cascade:ConnectToServer', 'connect'), ('cascade:SyncFromAnotherWriter', 'sync'),
-           ('cascade:MatcherRun', 'matcher'), ('cascade:RuleListVersionMigration', 'migration'))
+           ('cascade:MatcherRun', 'matcher'), ('cascade:RuleListVersionMigration', 'migration')),
+         migrated(retraction, migration, started_at, started_at_instant) AS (
+           SELECT informed.activity, m.iri, m.started_at, m.started_at_instant
+           FROM (SELECT activity, earlier FROM activity_informed_by
+                 UNION SELECT subject, object FROM other WHERE predicate = 'prov:wasInformedBy' AND datatype = '')
+                informed
+           JOIN is_a mi ON mi.subject = informed.earlier AND mi.class = 'cascade:RuleListVersionMigration'
+           JOIN activity m ON m.iri = informed.earlier AND m.started_at IS NOT NULL)
          SELECT a.iri, kinds.kind, a.started_at AS started, a.started_at_instant AS instant, a.label,
            NULL AS release, NULL AS migration
          FROM activity a JOIN is_a i ON i.subject = a.iri JOIN kinds ON kinds.class = i.class
@@ -616,18 +624,15 @@ export class Reads {
            AND EXISTS (SELECT 1 FROM activity_invalidated WHERE activity = a.iri)
            AND EXISTS (SELECT 1 FROM activity_agent WHERE activity = a.iri)
          UNION ALL
-         SELECT DISTINCT taken.activity, 'retraction', m.started_at, m.started_at_instant, NULL, used.used, m.iri
+         SELECT DISTINCT taken.activity, 'retraction', m.started_at, m.started_at_instant, NULL, used.used, m.migration
          FROM activity_invalidated taken
          JOIN activity_used used ON used.activity = taken.activity
-         JOIN activity_used adopted ON adopted.used = used.used
-         JOIN is_a mi ON mi.subject = adopted.activity AND mi.class = 'cascade:RuleListVersionMigration'
-         JOIN activity m ON m.iri = adopted.activity AND m.started_at IS NOT NULL
+         JOIN migrated m ON m.retraction = taken.activity
          WHERE NOT EXISTS (
-           SELECT 1 FROM activity_used other JOIN activity e ON e.iri = other.activity
-           JOIN is_a ei ON ei.subject = e.iri AND ei.class = 'cascade:RuleListVersionMigration'
-           WHERE other.used = used.used AND e.started_at IS NOT NULL
+           SELECT 1 FROM migrated e
+           WHERE e.retraction = m.retraction
              AND (e.started_at_instant < m.started_at_instant
-                  OR (e.started_at_instant = m.started_at_instant AND e.iri < m.iri)))`,
+                  OR (e.started_at_instant = m.started_at_instant AND e.migration < m.migration)))`,
       )
       .all()
       .map((row) => {
@@ -808,7 +813,8 @@ export class Reads {
 
   /**
    * An agent by its name: the patient, for the subject; else its label; else, for a record such as a hospital's
-   * organization, the name its current version gives.
+   * organization, the name its current version gives; else, for a version of a reference series such as a release,
+   * its series' label and its pav:version ("Matcher rules 0b").
    */
   #agent(agent: string): Agent {
     const row =
@@ -817,15 +823,21 @@ export class Reads {
           `SELECT EXISTS (SELECT 1 FROM is_a WHERE subject = ? AND class = 'cascade:Subject') AS subject,
              (SELECT label FROM agent WHERE iri = ?) AS label,
              (SELECT o.object FROM current c JOIN other o ON o.subject = c.version AND o.predicate = 'foaf:name'
-              WHERE c.record = ? ORDER BY o.object LIMIT 1) AS named`,
+              WHERE c.record = ? ORDER BY o.object LIMIT 1) AS named,
+             (SELECT series.object || ' ' || number.object FROM version
+              JOIN other number ON number.subject = version.iri AND number.predicate = 'pav:version'
+              JOIN other series ON series.subject = version.record AND series.predicate = 'rdfs:label'
+              WHERE version.iri = ? ORDER BY 1 LIMIT 1) AS versioned`,
         )
-        .get(agent, agent, agent) ?? {};
+        .get(agent, agent, agent, agent) ?? {};
     return {
       id: long(agent),
       name:
         Number(row["subject"]) === 1
           ? "the patient"
-          : (text(row, "label") ?? text(row, "named")),
+          : (text(row, "label") ??
+            text(row, "named") ??
+            text(row, "versioned")),
     };
   }
 
