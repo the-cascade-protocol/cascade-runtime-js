@@ -535,8 +535,13 @@ const lookedFor = (absence: Absence) =>
     (absence.match.terms ?? []).filter((it) => it.trim() !== "").length >
   0;
 
-/** Whether an answer holds every row there is: a page with a `next` was cut short, and so was one with fewer rows than its total. */
+/**
+ * Whether an answer holds every row there is: a page asked from a `cursor` or with a `next` was cut short, and so was
+ * one with fewer rows than its total.
+ */
 function whole(call: Ran): boolean {
+  const cursor = call.input["cursor"];
+  if (cursor !== undefined && cursor !== null) return false;
   try {
     const value = JSON.parse(call.answer) as {
       total?: unknown;
