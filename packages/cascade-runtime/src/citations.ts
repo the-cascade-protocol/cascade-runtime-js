@@ -1313,7 +1313,7 @@ export function ofProperty(
   );
 }
 
-/** What the person's row of `pod/The person this pod is about` holds: each part of a column is "<record> <value>". */
+/** What the person's row of the store's `personFacts` holds: each part of a column is "<record> <value>". */
 export function personHeld(row: Row): Held[] {
   const held: Held[] = [];
   for (const [column, cell] of Object.entries(row))

@@ -10,13 +10,22 @@ import type { Layout } from "../src/layout.js";
 import { storeKept } from "../src/node/store-kept.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { StepWrites } from "../src/pod.js";
-import { layout, replayed, RUNTIME, vocabulary } from "./vocabulary.js";
+import type { Triple } from "../src/rdf.js";
+import { References } from "../src/references.js";
+import {
+  layout,
+  replayed,
+  RUNTIME,
+  storyFrom,
+  vocabulary,
+} from "./vocabulary.js";
 import { archived, zipOf } from "./zip.js";
 
 const ADDRESS = "https://pod.example/";
 const SUBJECT = "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
+const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const NOW = "2026-02-01T08:00:00Z";
 const newStore = (): OxigraphStore => new OxigraphStore();
 const body = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -453,6 +462,113 @@ describe("Checking the pod for a step's files before writing them · CorePod.fil
   });
 });
 
+/** Files whose writes fail while `failing` is set, as a Solid server's 5xx or a dropped connection fails them. */
+class Unwritable extends MemoryFiles {
+  failing = false;
+
+  #check(): void {
+    if (this.failing) throw new Error("the server is down");
+  }
+
+  override async write(path: string, bytes: Uint8Array): Promise<void> {
+    this.#check();
+    return super.write(path, bytes);
+  }
+
+  override async writeNew(path: string, bytes: Uint8Array): Promise<boolean> {
+    this.#check();
+    return super.writeNew(path, bytes);
+  }
+
+  override async replace(
+    path: string,
+    bytes: Uint8Array,
+    holds: Uint8Array | undefined,
+  ): Promise<boolean> {
+    this.#check();
+    return super.replace(path, bytes, holds);
+  }
+}
+
+/**
+ * A matcher run whose files the pod fails to take leaves the store as it was: the run made again files what the rule
+ * gives, as though the first had never run.
+ * @rule runtime/matcher.feature M3
+ */
+describe("Running the matcher again after a run the pod failed to write · CorePod.match(), CorePod.matchWithTheOwed()", () => {
+  // Cleo's entry brings Aspirin, Bayer aspirin and Ecotrin, all RxNorm 1191: two Sames by code (M3's example).
+  it("files the run's Sames in the pod", async () => {
+    const files = await vocabulary();
+    const { story, folder } = await storyFrom(
+      "runtime/matcher.feature",
+      "three records of one code are two judgments, each record compared with those taken before it",
+    );
+    const pod = new Unwritable(story.address);
+    const core = new CorePod({
+      ...(await options(pod)),
+      address: story.address,
+      subject: story.subject,
+      references: () =>
+        References.of(files, `${folder}/references/`, newStore, files),
+    });
+    assert.equal((await core.create()).refused, undefined);
+    const path = "runtime/scripted-input/cleo/entries/entry.ttl";
+    const entered = await core.enter({
+      bytes: (await files.read(path)) ?? new Uint8Array(),
+      base: files.iri + path,
+      name: path,
+    });
+    assert.equal(entered.refused, undefined);
+    pod.failing = true;
+    await assert.rejects(core.match(entered.activity), /the server is down/);
+    pod.failing = false;
+    assert.equal((await core.matchWithTheOwed()).refused, undefined);
+
+    const triples: Triple[] = [];
+    for (const at of await pod.list(""))
+      if (at.endsWith(".ttl"))
+        triples.push(
+          ...(
+            await parseGraph(
+              (await pod.read(at)) ?? new Uint8Array(),
+              story.address + at,
+              newStore,
+            )
+          ).triples,
+        );
+    const objects = (subject: string, property: string) =>
+      triples
+        .filter(([s, p]) => s.value === subject && p.value === property)
+        .map(([, , o]) => o.value);
+    const name = new Map(
+      triples
+        .filter(([, p]) => p.value === `${CASCADE}allergenName`)
+        .flatMap(([version, , named]) =>
+          objects(version.value, `${PROV}specializationOf`).map(
+            (record) => [record, named.value] as const,
+          ),
+        ),
+    );
+    const aspirins = new Set(["Aspirin", "Bayer aspirin", "Ecotrin"]);
+    const sames = triples
+      .filter(
+        ([, p, o]) =>
+          p.value === `${CASCADE}verdict` && o.value === `${CASCADE}Same`,
+      )
+      .map(([same]) =>
+        objects(same.value, `${PROV}hadMember`)
+          .map((member) => name.get(member) ?? member)
+          .sort(),
+      )
+      .filter((members) => members.every((member) => aspirins.has(member)))
+      .sort();
+    assert.deepEqual(sames, [
+      ["Aspirin", "Bayer aspirin"],
+      ["Bayer aspirin", "Ecotrin"],
+    ]);
+  });
+});
+
 /** What a person states is filed where the layout places it, and recorded by whoever runs the pod (N10). */
 describe("Keeping the store after a step · CorePod.create()", () => {
   // A browser's shelf can refuse to save (its quota is full) once the step's files are written: the step stands, and
@@ -477,6 +593,73 @@ describe("Keeping the store after a step · CorePod.create()", () => {
       [...created.wrote].sort(),
     );
     assert.equal(created.notKept, "the shelf is full");
+  });
+
+  // The store can fail to take a step's files (a SQLite error) once the act is in the pod: the writer's next act still
+  // chains from that act's snapshot, so the pod's history does not branch.
+  it("chains the writer's next act from an act whose files the store failed to take", async () => {
+    const kept = await storeKept();
+    const files = new MemoryFiles(ADDRESS);
+    let fail = false;
+    const pod = new CorePod({
+      ...(await options(files)),
+      keptStore: async (...args) => {
+        const store = await kept(...args);
+        return {
+          ...store,
+          written: (written) =>
+            fail
+              ? Promise.reject(new Error("the store failed"))
+              : store.written(written),
+        };
+      },
+    });
+    const entry = async (name: string) => {
+      const source = await vocabulary();
+      const path = `runtime/scripted-input/cleo/entries/${name}.ttl`;
+      return {
+        bytes: (await source.read(path)) ?? new Uint8Array(),
+        base: source.iri + path,
+        name: path,
+      };
+    };
+    assert.equal((await pod.create()).refused, undefined);
+    assert.equal((await pod.enter(await entry("entry"))).refused, undefined);
+    fail = true;
+    await assert.rejects(
+      pod.enter(await entry("second-entry")),
+      /the store failed/,
+    );
+    fail = false;
+    assert.equal(
+      (await pod.enter(await entry("third-entry"))).refused,
+      undefined,
+    );
+
+    const snapshots = new Set<string>();
+    const parents = new Set<string>();
+    for (const path of await files.list(""))
+      if (path.endsWith(".ttl")) {
+        const { triples } = await parseGraph(
+          (await files.read(path)) ?? new Uint8Array(),
+          ADDRESS + path,
+          newStore,
+        );
+        for (const [s, p, o] of triples) {
+          if (p.value === RDF_TYPE && o.value === `${CASCADE}Snapshot`)
+            snapshots.add(s.value);
+          if (
+            p.value === `${CASCADE}firstParentSnapshot` ||
+            p.value === `${CASCADE}mergedParentSnapshot`
+          )
+            parents.add(o.value);
+        }
+      }
+    assert.equal(snapshots.size, 3);
+    assert.deepEqual(
+      [...snapshots].filter((snapshot) => !parents.has(snapshot)),
+      [pod.head?.snapshot],
+    );
   });
 });
 

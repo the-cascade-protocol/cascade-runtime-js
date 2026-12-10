@@ -181,7 +181,7 @@ async function buildExampleSite(
   const pod = archivedFiles(given, layout, () => new OxigraphStore());
   const stated = await podStated(pod, layout, new OxigraphStore());
   const title = stated.title ?? name;
-  const kept = await keptStore(pod, stated.address);
+  const kept = await keptStore(pod, stated.address, undefined, { layout });
   const kit = `conformance/${name}`;
   const paths = new Paths();
   const hasKit = !own && (await kitsOf(vocabularyFiles)).includes(kit);

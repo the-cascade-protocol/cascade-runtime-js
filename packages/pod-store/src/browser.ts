@@ -58,7 +58,7 @@ const IN_INDEXEDDB: StoreImages = {
 };
 
 /**
- * A store kept beside a pod in a browser, for `openPod`'s store: every RDF file the pod holds taken in when it opens,
+ * A store kept beside a pod in a browser, for `openPod`'s store: every file of the pod a build loads taken in when it opens,
  * then every file a step writes as the step writes it. Given `beside`, the store is kept between sessions in IndexedDB;
  * one kept at the pod's revision now is opened as it is, and any other is made again from the pod's files. Without it
  * (a pod in memory, or an encrypted one, whose store is never written in the clear) the store is in memory.
@@ -66,8 +66,8 @@ const IN_INDEXEDDB: StoreImages = {
 export async function keptStore(
   pod: Pick<Files, "read" | "list">,
   address: string,
-  beside?: { readonly path: string; revision(): Promise<string> },
-  inputs?: StoreInputs,
+  beside: { readonly path: string; revision(): Promise<string> } | undefined,
+  inputs: StoreInputs,
 ): Promise<Kept> {
   return keptOn(
     wasmShelf(await sqlite(), SQL, IN_INDEXEDDB),

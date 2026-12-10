@@ -307,7 +307,7 @@ export class Facts {
     return this.#medications.all().map((row) => {
       const { selected, rxnorm, codes, ...rest } = row;
       // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
-      // that code's IRI, as `pod/My medication history` gives it.
+      // that code's IRI.
       const asIri = (value: unknown): string =>
         String(value).includes("://")
           ? long(String(value))

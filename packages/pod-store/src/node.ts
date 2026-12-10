@@ -170,7 +170,7 @@ const fileShelf: StoreShelf = {
 };
 
 /**
- * A store kept beside a pod, for `openPod`'s `store` option: every RDF file the pod holds taken in when it opens, then
+ * A store kept beside a pod, for `openPod`'s `store` option: every file of the pod a build loads taken in when it opens, then
  * every file a step writes as the step writes it; read for what the pod holds of the records a step names, and by the
  * store's calls. Given `beside`, the store is kept in its file between sessions: one kept at the pod's revision now is
  * opened as it is, and any other is made again from the pod's files. Without it the store is in memory.
@@ -178,8 +178,8 @@ const fileShelf: StoreShelf = {
 export function keptStore(
   pod: Pick<Files, "read" | "list">,
   address: string,
-  beside?: { readonly path: string; revision(): Promise<string> },
-  inputs?: StoreInputs,
+  beside: { readonly path: string; revision(): Promise<string> } | undefined,
+  inputs: StoreInputs,
 ): Promise<Kept> {
   return keptOn(fileShelf, sqlOf(), pod, address, beside, inputs);
 }

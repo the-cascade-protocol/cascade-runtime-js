@@ -85,7 +85,11 @@ export interface CorePodOptions {
    * The store kept beside the pod, made over the pod's files when a step or read first needs it, which is told of every
    * file a step writes and which the matcher runs over. A fork or a new writer makes its own over its copy of the files.
    */
-  readonly keptStore: (pod: Files, address: string) => Promise<KeptStore>;
+  readonly keptStore: (
+    pod: Files,
+    address: string,
+    layout: Layout,
+  ) => Promise<KeptStore>;
 }
 
 /** A writer's last snapshot: its name and its set hash, and what it keeps of the set it hashed. */
@@ -1054,8 +1058,8 @@ export class CorePod {
 
   /** The store `keptStore` makes, made once. */
   #keptStore(): Promise<KeptStore> {
-    const { keptStore, pod, address } = this.#options;
-    const making = (this.#besideStore ??= keptStore(pod, address));
+    const { keptStore, pod, address, layout } = this.#options;
+    const making = (this.#besideStore ??= keptStore(pod, address, layout));
     making.catch(() => {
       if (this.#besideStore === making) this.#besideStore = undefined;
     });
@@ -1145,7 +1149,9 @@ export class CorePod {
     const kept = await this.#keptStore();
     const writes = new StepWrites();
     let performed: Performed;
-    try {
+    // What the step does to the store, the matcher's files among it, is undone when the step throws: a step the pod
+    // did not take leaves the store as it was, so a run made again files what this one would have.
+    const run = async (): Promise<Performed> => {
       const activity = await timedAside("core-pod.step.perform", () =>
         perform({
           address: options.address,
@@ -1175,6 +1181,17 @@ export class CorePod {
         ),
       );
       for (const [path, file] of this.#writing) this.#chain.set(path, file);
+      // The act is in the pod: the writer's head moves to it before the store takes the files, so a take that fails
+      // leaves the next act chained from this one.
+      if (head !== undefined) {
+        this.#head = head;
+        this.#headHeld = true;
+        const set = await timedAside("core-pod.step.keptAfter", () =>
+          this.#keptAfter(hashed),
+        );
+        if (set !== undefined) this.#head = head = { ...head, set };
+        await options.keepHead?.(head).catch(() => undefined);
+      }
       if (writes.committed.length > 0) {
         const stated = writes.stated;
         await kept.written(
@@ -1184,17 +1201,10 @@ export class CorePod {
           }),
         );
       }
-      if (head !== undefined) {
-        this.#head = head;
-        this.#headHeld = true;
-        const kept = await timedAside("core-pod.step.keptAfter", () =>
-          this.#keptAfter(hashed),
-        );
-        if (kept !== undefined) this.#head = head = { ...head, set: kept };
-        await options.keepHead?.(head).catch(() => undefined);
-      }
-      performed =
-        typeof activity === "string" ? { wrote, activity } : { wrote };
+      return typeof activity === "string" ? { wrote, activity } : { wrote };
+    };
+    try {
+      performed = await (kept.step === undefined ? run() : kept.step(run));
     } catch (error) {
       if (!(error instanceof Refusal) || error instanceof Unopened) throw error;
       performed = { wrote: [], refused: error.message };

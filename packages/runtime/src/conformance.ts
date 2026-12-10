@@ -1,4 +1,5 @@
 import type { AdaptersOf } from "./adapter.js";
+import type { CorePodOptions } from "./core-pod.js";
 import { dataset, filesRead } from "./dataset.js";
 import {
   type Example,
@@ -45,7 +46,6 @@ import {
   CASCADE,
   type StoreRuleList,
   type StoreTables,
-  type KeptStore,
 } from "./step.js";
 import type { Dataset, StoreFactory, Union } from "./store.js";
 import type { Step, ToolsDoor } from "./story.js";
@@ -195,7 +195,7 @@ export interface ConformanceOptions {
     under?: "everyday" | "export",
   ) => Promise<EntriesRead>;
   /** A store kept beside each replayed pod, made over its files, which the matcher runs over, as for a pod the app opens. */
-  readonly keptStore: (pod: Files, address: string) => Promise<KeptStore>;
+  readonly keptStore: CorePodOptions["keptStore"];
   /** The feature files to run, by their paths; every one of the vocabulary when not given. */
   readonly features?: readonly string[];
 }

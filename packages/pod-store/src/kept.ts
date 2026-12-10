@@ -145,12 +145,12 @@ export interface StoreInputs {
     readonly tables: StoreTables;
     readonly ruleList: () => Promise<StoreRuleList | undefined>;
   }>;
-  /** The pod's layout: the files it writes again from the others, which the store does not hold, and the matcher's. */
-  readonly layout?: Layout;
+  /** The pod's layout: the files a build loads, which the store takes, and the matcher's. */
+  readonly layout: Layout;
 }
 
 /**
- * A store kept beside a pod on `shelf`: every RDF file the pod holds taken in when it opens, then every file a step writes
+ * A store kept beside a pod on `shelf`: every file of the pod a build loads taken in when it opens, then every file a step writes
  * as the step writes it. Given `beside`, the store is kept between sessions: one kept at the pod's revision now is opened
  * as it is, and any other is made again from the pod's files and the tables, and kept at once, so the next open reads it
  * as it is; `keep` keeps it again after a step. Without it the store is in memory.
@@ -160,8 +160,8 @@ export async function keptOn(
   sql: StoreSql,
   pod: Pick<Files, "read" | "list">,
   address: string,
-  beside?: { readonly path: string; revision(): Promise<string> },
-  inputs: StoreInputs = {},
+  beside: { readonly path: string; revision(): Promise<string> } | undefined,
+  inputs: StoreInputs,
 ): Promise<Kept> {
   const by = madeBy(sql);
   const revision = await beside?.revision();
@@ -173,12 +173,7 @@ export async function keptOn(
   const kept = found === "held" ? undefined : beside;
   const made = found === "held" || found === undefined;
   const store = made ? shelf.make(kept?.path) : found;
-  const index = new PodIndex(
-    store,
-    pod,
-    address,
-    new Set(inputs.layout?.rebuilt),
-  );
+  const index = new PodIndex(store, pod, address, inputs.layout);
   /** Whether the store holds what the pod does: not during a take, nor ever after one that failed. */
   let matches = true;
   /** How many files the store had taken in when it last matched the pod. */
@@ -192,7 +187,7 @@ export async function keptOn(
       await takeTables(store, matcher.tables);
       const rules = await matcher.ruleList();
       // The everyday lens counts no matcher Same the check finds stale, from the first read.
-      if (rules !== undefined && inputs.layout !== undefined)
+      if (rules !== undefined)
         await new PodMatcher(store, inputs.layout, rules, {
           index: matcher.tables.index,
         }).recheck(false);
@@ -232,6 +227,7 @@ export async function keptOn(
       synced = store.loads;
       matches = matched;
     },
+    step: (work) => store.step(work),
     // A store in memory is copied out after each step, once its manifest is written; any store is kept as the pod
     // closes, after the last file it writes. A session that ends between a step's files and its keep leaves an older
     // revision, and the next open makes the store again.

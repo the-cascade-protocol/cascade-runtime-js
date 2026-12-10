@@ -1,5 +1,6 @@
 import {
   type Files,
+  type Layout,
   OxigraphStore,
   type Triple,
   type WrittenFile,
@@ -40,6 +41,7 @@ export class PodIndex {
   readonly #rows: EntryRows;
   readonly #medications: Medications;
   readonly #parser = new OxigraphStore();
+  readonly #loads: (path: string) => boolean;
 
   constructor(
     readonly store: PodStore,
@@ -47,9 +49,17 @@ export class PodIndex {
     readonly pod: Pick<Files, "read">,
     /** The pod's address, which a file's relative names are read against. */
     readonly address: string,
-    /** The files the runtime writes again from the others, the type index and the manifest: the store holds none. */
-    readonly rebuilt: ReadonlySet<string> = new Set(),
+    /**
+     * The pod's layout: the store takes a file a build loads, never an AppleDouble `._` file nor a requirement's, and
+     * none the runtime writes again from the others, the type index and the manifest. Without it, every Turtle file.
+     */
+    layout?: Pick<Layout, "loads" | "rebuilt">,
   ) {
+    const rebuilt = new Set(layout?.rebuilt);
+    this.#loads =
+      layout === undefined
+        ? (path) => path.endsWith(".ttl")
+        : (path) => layout.loads(path) && !rebuilt.has(path);
     this.calls = new EntryCalls(store.db);
     this.reads = new Reads(store.db);
     this.facts = new Facts(store.db);
@@ -73,7 +83,7 @@ export class PodIndex {
     for (const file of files) {
       const { path, triples } =
         typeof file === "string" ? { path: file } : file;
-      if (!path.endsWith(".ttl") || this.rebuilt.has(path)) continue;
+      if (!this.#loads(path)) continue;
       const id = held.get(path)?.["id"];
       if (id !== undefined) {
         loaded.push(Number(id));

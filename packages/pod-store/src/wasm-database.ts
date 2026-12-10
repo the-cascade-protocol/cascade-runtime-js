@@ -57,6 +57,8 @@ export function openWasmDatabase(
   const row = (statement: PreparedStatement): DatabaseRow =>
     statement.get({}) as DatabaseRow;
   let depth = 0;
+  /** Whether no transaction is open: none `transaction` began, nor a savepoint the caller made. */
+  const outside = () => sqlite3.capi.sqlite3_get_autocommit(db) !== 0;
   return {
     prepare(sql): Statement {
       // Compiled now, so SQL that does not compile throws here, as it does on Node.
@@ -91,10 +93,10 @@ export function openWasmDatabase(
       };
     },
     exec: (sql) => void db.exec(sql),
-    // Nested work runs in a savepoint, as better-sqlite3's transactions nest on Node.
+    // Work inside a transaction, or a savepoint the caller made, runs in a savepoint, as better-sqlite3's do on Node.
     transaction<T>(work: () => T): T {
       const savepoint = `nested_${depth}`;
-      const outer = depth === 0;
+      const outer = outside();
       db.exec(outer ? "BEGIN" : `SAVEPOINT ${savepoint}`);
       depth += 1;
       let done: T;
