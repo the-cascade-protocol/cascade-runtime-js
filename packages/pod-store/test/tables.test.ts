@@ -44,6 +44,25 @@ test("a series' current version is the one the pod names, over its default (M10)
   assert.deepEqual(await current(series(true), v1 + v2), [V2]);
 });
 
+test("a series' default is the one the newest tables' index gives, when an index with another default was taken before (M10)", async () => {
+  const store = newPodStore();
+  const index = async (shipped: string) =>
+    parsed(
+      `${PREFIXES}:ingredients a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ;
+         cascade:defaultTableVersion <${shipped}> .
+       ${v1} ${v2}`,
+      "references.ttl",
+    );
+  const rows = async () => [];
+  await takeTables(store, { index: await index(V1), rows });
+  await takeTables(store, { index: await index(V2), rows });
+  const table = new TableRows(store.db);
+  assert.deepEqual(
+    [V1, V2].filter((version) => table.current(version)),
+    [V2],
+  );
+});
+
 test("the version the pod names is the one no version its files describe revises, though the tables list a later one (M10)", async () => {
   assert.deepEqual(await current(series(false), v1), [V1]);
 });

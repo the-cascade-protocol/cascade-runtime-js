@@ -4,7 +4,7 @@ import type { Files } from "@cascade-runtime/runtime";
 import { IndexedDbFiles } from "@cascade-runtime/runtime/web";
 import layout from "../../sql/layout.sql";
 import derived from "../../sql/derived.sql";
-import { type Kept, keptOn, type Making, type StoreSql } from "./kept.js";
+import { type Kept, keptOn, type StoreInputs, type StoreSql } from "./kept.js";
 import { sqlite } from "./wasm-database.js";
 import { type StoreImages, wasmShelf } from "./wasm-shelf.js";
 
@@ -67,7 +67,7 @@ export async function keptStore(
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: { readonly path: string; revision(): Promise<string> },
-  making?: Making,
+  inputs?: StoreInputs,
 ): Promise<Kept> {
   return keptOn(
     wasmShelf(await sqlite(), SQL, IN_INDEXEDDB),
@@ -75,6 +75,6 @@ export async function keptStore(
     pod,
     address,
     beside,
-    making,
+    inputs,
   );
 }

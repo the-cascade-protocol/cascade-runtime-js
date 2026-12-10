@@ -9,6 +9,7 @@ import {
   type Triple,
 } from "@cascade-runtime/runtime";
 import { Entries } from "./entries.js";
+import { EntryRows } from "./entry-rows.js";
 import type { PodStore } from "./index.js";
 import {
   type Found,
@@ -784,6 +785,7 @@ class RunMemo {
 
 export class PodMatcher {
   readonly #entries;
+  readonly #entryRows;
   readonly #taken;
   readonly #said;
   readonly #held;
@@ -819,6 +821,7 @@ export class PodMatcher {
   ) {
     const { db } = store;
     this.#entries = new Entries(db);
+    this.#entryRows = new EntryRows(db);
     db.exec(
       "CREATE TEMP TABLE IF NOT EXISTS matcher_taken (record TEXT PRIMARY KEY) WITHOUT ROWID",
     );
@@ -932,6 +935,15 @@ export class PodMatcher {
     );
   }
 
+  /**
+   * The entries of every record a filed or stale judgment names, worked out once for the run, not once a judgment: their
+   * members, and the rows of every entry whose members changed.
+   */
+  #workOutEntries(): void {
+    if (this.#run.touched.size === 0) return;
+    this.#entryRows.workOut(this.#entries.workOut(this.#run.touched).entries);
+  }
+
   /** Runs every rule on the records named and returns the files it wrote, which the caller puts in the pod. */
   async run(
     records: Iterable<string>,
@@ -992,9 +1004,8 @@ export class PodMatcher {
           else
             written.push(...(await this.#file(record, rule, others, origin)));
         }
-    // The entries of every record a filed judgment names, worked out once for the run, not once a judgment.
     this.#flush();
-    if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
+    this.#workOutEntries();
     this.#run = new RunMemo();
     // After every judgment, so a run stopped between them finishes when run again (W1); a run that matched nothing
     // files nothing but its act, and describes nothing (M1, M8).
@@ -1182,7 +1193,7 @@ export class PodMatcher {
     }
     this.#flush();
     this.#judgeStale(judged, staleBefore, runsItsQuery);
-    if (this.#run.touched.size > 0) this.#entries.workOut(this.#run.touched);
+    this.#workOutEntries();
     this.#run = new RunMemo();
     if (noLongerReached) written.push(...(await this.#noLongerReached()));
     this.#flush();

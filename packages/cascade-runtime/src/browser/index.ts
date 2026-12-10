@@ -960,7 +960,8 @@ export async function openPod(
       );
     const files = database.at(pod.address);
     // A store kept at the pod's revision opens without the engine; one made again waits for the engine's parser, takes
-    // in the tables' rows its codes find, and is kept, so the next page opens it without the engine.
+    // in the tables' rows its codes find, works out the matcher's check (M7), and is kept, so the next page opens it
+    // without the engine.
     const early = await keptStore(
       files,
       pod.address,
@@ -970,15 +971,16 @@ export async function openPod(
       },
       {
         parsing: resolved,
-        tables: async () => {
+        matcher: async () => {
           const { tables, vocabulary, newStore } = await resolved();
           return storeMatcherInputs(
             await tables.references(),
             vocabulary,
             false,
             newStore,
-          ).tables;
+          );
         },
+        layout: read.layout,
       },
     );
     keeping = { keepStore: () => Promise.resolve(early) };

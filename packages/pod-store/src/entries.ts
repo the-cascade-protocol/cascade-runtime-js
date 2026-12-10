@@ -34,6 +34,12 @@ const EVERYDAY: Lens = {
   members: "entry_member",
 };
 
+/** What a working out changed: the records whose entry changed, and every entry one of them left or joined. */
+export interface Moved {
+  readonly records: Set<string>;
+  readonly entries: Set<string>;
+}
+
 export class Entries {
   readonly #person;
   readonly #personsSame;
@@ -180,9 +186,12 @@ export class Entries {
     );
   }
 
-  /** Works out again the entries of the records named and of every record a Same joins to them, or joined before. */
-  workOut(records: Iterable<string>): void {
-    this.db.transaction(() => {
+  /**
+   * Works out again the entries of the records named and of every record a Same joins to them, or joined before. Gives
+   * the records whose entry changed, and the entries they left and joined: every entry whose members changed.
+   */
+  workOut(records: Iterable<string>): Moved {
+    return this.db.transaction(() => {
       const { reached, sames } = this.#reached(records);
       const agents = this.#agents();
       this.#fill(reached);
@@ -207,6 +216,7 @@ export class Entries {
           .all()
           .map((row) => [String(row["record"]), String(row["entry"])] as const),
       );
+      const moved: Moved = { records: new Set(), entries: new Set() };
       const names = new Map<string, string>();
       for (const [record, kind] of kinds) {
         const lead = least.get(`${find(record)} ${kind}`) ?? record;
@@ -215,14 +225,23 @@ export class Entries {
           entry = named(lead);
           names.set(lead, entry);
         }
-        if (was.get(record) === entry) {
-          was.delete(record);
-          continue;
+        const before = was.get(record);
+        was.delete(record);
+        if (before === entry) continue;
+        if (before !== undefined) {
+          this.#dropOne.run(record);
+          moved.entries.add(before);
         }
-        if (was.delete(record)) this.#dropOne.run(record);
         this.#keep.run(record, entry);
+        moved.records.add(record);
+        moved.entries.add(entry);
       }
-      for (const record of was.keys()) this.#dropOne.run(record);
+      for (const [record, entry] of was) {
+        this.#dropOne.run(record);
+        moved.records.add(record);
+        moved.entries.add(entry);
+      }
+      return moved;
     });
   }
 

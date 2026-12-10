@@ -1,7 +1,14 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
-import type { Files, KeptStore, StoreTables } from "@cascade-runtime/runtime";
+import type {
+  Files,
+  KeptStore,
+  Layout,
+  StoreRuleList,
+  StoreTables,
+} from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
+import { PodMatcher } from "./matcher.js";
 import { PodIndex } from "./pod-index.js";
 import { Reads } from "./reads.js";
 import { TableRows, takeTables } from "./tables.js";
@@ -126,12 +133,20 @@ export type Kept = KeptStore & {
   readonly made: boolean;
 };
 
-/** What making a store from the pod's files waits for: the parser, and the tables whose rows the pod's codes find. */
-export interface Making {
+/** What a store kept beside a pod is given beside the pod's files. */
+export interface StoreInputs {
   /** Settles once the pod's files can be parsed: a browser's parser loads with its engine. */
   parsing?(): Promise<unknown>;
-  /** The tables, as the matcher reads them: a store made takes in the rows its codes find, as a matcher run would. */
-  tables?(): Promise<StoreTables>;
+  /**
+   * What the matcher reads, as a read reads it: the tables, which a store made takes in the rows its codes find of, as a
+   * matcher run would, and the rule list, under which it works out the everyday lens's check (M7), as a recheck does.
+   */
+  matcher?(): Promise<{
+    readonly tables: StoreTables;
+    readonly ruleList: () => Promise<StoreRuleList | undefined>;
+  }>;
+  /** The pod's layout: the files it writes again from the others, which the store does not hold, and the matcher's. */
+  readonly layout?: Layout;
 }
 
 /**
@@ -146,7 +161,7 @@ export async function keptOn(
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: { readonly path: string; revision(): Promise<string> },
-  making: Making = {},
+  inputs: StoreInputs = {},
 ): Promise<Kept> {
   const by = madeBy(sql);
   const revision = await beside?.revision();
@@ -158,17 +173,30 @@ export async function keptOn(
   const kept = found === "held" ? undefined : beside;
   const made = found === "held" || found === undefined;
   const store = made ? shelf.make(kept?.path) : found;
-  const index = new PodIndex(store, pod, address);
-  /** Whether the store holds what the pod does: not after a take that failed. */
+  const index = new PodIndex(
+    store,
+    pod,
+    address,
+    new Set(inputs.layout?.rebuilt),
+  );
+  /** Whether the store holds what the pod does: not during a take, nor ever after one that failed. */
   let matches = true;
   /** How many files the store had taken in when it last matched the pod. */
   let synced = 0;
   if (made) {
     // Making the store parses the pod's files, which needs the parser ready: a browser's loads with its engine.
-    await making.parsing?.();
+    await inputs.parsing?.();
     await index.take((await pod.list("")).sort());
-    const tables = await making.tables?.();
-    if (tables !== undefined) await takeTables(store, tables);
+    const matcher = await inputs.matcher?.();
+    if (matcher !== undefined) {
+      await takeTables(store, matcher.tables);
+      const rules = await matcher.ruleList();
+      // The everyday lens counts no matcher Same the check finds stale, from the first read.
+      if (rules !== undefined && inputs.layout !== undefined)
+        await new PodMatcher(store, inputs.layout, rules, {
+          index: matcher.tables.index,
+        }).recheck(false);
+    }
   }
   synced = store.loads;
   // A store kept in a file is the file itself: until this session keeps it, it says it holds no revision, so a session
@@ -196,11 +224,13 @@ export async function keptOn(
     index,
     made,
     held: index.held,
+    // A take that failed leaves the store missing files the pod holds, so it matches the pod no more this session.
     async written(files) {
+      const matched = matches;
       matches = false;
       await index.take(files);
       synced = store.loads;
-      matches = true;
+      matches = matched;
     },
     // A store in memory is copied out after each step, once its manifest is written; any store is kept as the pod
     // closes, after the last file it writes. A session that ends between a step's files and its keep leaves an older

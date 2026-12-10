@@ -294,7 +294,7 @@ const TITLE_LINE =
   /(?<=^|\n)\S+ <http:\/\/purl\.org\/dc\/terms\/title> [^\n]*\n?/g;
 
 /**
- * The hash of the pod's address, the files it holds but the type index and the manifest, and the manifest's bytes but its
+ * The hash of the pod's address, the files it loads but the type index and the manifest, and the manifest's bytes but its
  * title, which a retitle changes and nothing the store keeps depends on; nothing is parsed.
  */
 export async function podRevision(
@@ -306,7 +306,9 @@ export async function podRevision(
   const listing = new TextEncoder().encode(
     JSON.stringify([
       address,
-      (await pod.list("")).filter((path) => !rebuilt.has(path)).sort(),
+      (await pod.list(""))
+        .filter((path) => layout.loads(path) && !rebuilt.has(path))
+        .sort(),
     ]),
   );
   const written = await pod.read(layout.manifest);

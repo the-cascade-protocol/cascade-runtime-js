@@ -23,6 +23,8 @@ export type { Kept, StoreCalls } from "./kept.js";
 export type { EntryFact } from "./calls.js";
 
 const TYPE = "rdf:type";
+/** Thrown to undo what `undone`'s work wrote. */
+const UNDONE = Symbol("undone");
 const WHOLE_NUMBER = /^(0|-?[1-9][0-9]{0,14})$/;
 
 type Cell = string | number | null;
@@ -110,6 +112,7 @@ export class PodStore {
   readonly #other: Statement;
   readonly #othersOf: Statement;
   readonly #unother: Statement;
+  readonly #lastFile: Statement;
   /**
    * The names each column that names subjects into a table holds (`<table>.<column>`), read from the database once, on
    * first use, and kept as rows are added: so whether a row names a subject is looked up in memory, not asked per file.
@@ -184,6 +187,7 @@ export class PodStore {
     this.#othersOf = db.prepare(
       "SELECT predicate, object, datatype, lang, file FROM other WHERE subject = ? ORDER BY file",
     );
+    this.#lastFile = db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM file");
     this.#unother = db.prepare(
       "DELETE FROM other WHERE subject = ? AND predicate = ? AND object = ? AND datatype = ? AND lang = ? AND file = ?",
     );
@@ -214,21 +218,55 @@ export class PodStore {
   }
 
   /**
-   * Puts the statements of the file at `path` in. A path is loaded once: a second file at it is refused. Load a
-   * pod's files in a fixed order, so which file each row came from is fixed too.
+   * The number of the last file the store holds: it grows with each file `load` takes in, and a load a transaction undid
+   * leaves it as it was. A kept store compares it to see what it has not kept.
    */
-  /** How many files `load` has taken in since the store opened: a kept store compares it to see what it has not kept. */
   get loads(): number {
-    return this.#loads;
+    return Number(this.#lastFile.get()?.["id"]);
   }
 
-  #loads = 0;
+  /**
+   * Runs `work` in one transaction. When it throws, what it wrote is undone, and so is what the store keeps in memory of
+   * the rows.
+   */
+  transaction<T>(work: () => T): T {
+    try {
+      return this.db.transaction(work);
+    } catch (error) {
+      this.#forget();
+      throw error;
+    }
+  }
 
+  /** Runs `work` and undoes what it wrote, leaving the database and what the store keeps in memory as they were. */
+  undone<T>(work: () => T): T {
+    let done: { readonly value: T } | undefined;
+    try {
+      this.transaction(() => {
+        done = { value: work() };
+        throw UNDONE;
+      });
+    } catch (error) {
+      if (error !== UNDONE) throw error;
+    }
+    if (done === undefined) throw new Error("undone: the work did not run");
+    return done.value;
+  }
+
+  /** Forgets the names read from the database, to read them again when next asked. */
+  #forget(): void {
+    for (const held of this.#names.keys()) this.#names.set(held, undefined);
+  }
+
+  /**
+   * Puts the statements of the file at `path` in, a statement the file makes twice once. A path is loaded once: a second
+   * file at it is refused. Load a pod's files in a fixed order, so which file each row came from is fixed too.
+   */
   load(path: string, triples: Iterable<Triple>): void {
-    this.#loads += 1;
-    this.db.transaction(() => {
+    this.transaction(() => {
       const file = Number(this.#newFile.get(path)?.["id"]);
       const bySubject = new Map<string, Said[]>();
+      const seen = new Set<string>();
       for (const [subject, predicate, object] of triples) {
         const named = kept(subject, file);
         const said: Said =
@@ -245,6 +283,9 @@ export class PodStore {
                 datatype: "",
                 lang: "",
               };
+        const key = JSON.stringify([named, said]);
+        if (seen.has(key)) continue;
+        seen.add(key);
         const each = bySubject.get(named);
         if (each === undefined) bySubject.set(named, [said]);
         else each.push(said);

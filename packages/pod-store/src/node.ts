@@ -19,7 +19,7 @@ import {
   type Kept,
   keptBy,
   keptOn,
-  type Making,
+  type StoreInputs,
   noteKept,
   type StoreShelf,
   type StoreSql,
@@ -179,9 +179,9 @@ export function keptStore(
   pod: Pick<Files, "read" | "list">,
   address: string,
   beside?: { readonly path: string; revision(): Promise<string> },
-  making?: Making,
+  inputs?: StoreInputs,
 ): Promise<Kept> {
-  return keptOn(fileShelf, sqlOf(), pod, address, beside, making);
+  return keptOn(fileShelf, sqlOf(), pod, address, beside, inputs);
 }
 
 /** The conformance command's reading of a replayed pod's entries, from a store in memory (#1124). */

@@ -47,6 +47,8 @@ export class PodIndex {
     readonly pod: Pick<Files, "read">,
     /** The pod's address, which a file's relative names are read against. */
     readonly address: string,
+    /** The files the runtime writes again from the others, the type index and the manifest: the store holds none. */
+    readonly rebuilt: ReadonlySet<string> = new Set(),
   ) {
     this.calls = new EntryCalls(store.db);
     this.reads = new Reads(store.db);
@@ -71,7 +73,7 @@ export class PodIndex {
     for (const file of files) {
       const { path, triples } =
         typeof file === "string" ? { path: file } : file;
-      if (!path.endsWith(".ttl")) continue;
+      if (!path.endsWith(".ttl") || this.rebuilt.has(path)) continue;
       const id = held.get(path)?.["id"];
       if (id !== undefined) {
         loaded.push(Number(id));
@@ -94,7 +96,7 @@ export class PodIndex {
     let records: string[] = [];
     let load = 0;
     // One transaction: the files and everything worked out from them land together, or none of it does.
-    db.transaction(() => {
+    this.store.transaction(() => {
       const first = Number(
         db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM file").get()?.[
           "n"
@@ -104,26 +106,11 @@ export class PodIndex {
       records = touched(this.store, Math.min(first, ...loaded));
       load = performance.now() - started;
       started = performance.now();
-      const before = this.#rows.entriesOf(records);
       this.#current.workOut(records);
-      this.#entries.workOut(records);
+      const moved = this.#entries.workOut(records);
       // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).
-      this.#medications.workOut(records);
-      const after = this.#rows.entriesOf([
-        ...records,
-        ...db
-          .prepare(
-            `SELECT record FROM entry_member WHERE entry IN (SELECT value FROM json_each(?))`,
-          )
-          .all(JSON.stringify([...before]))
-          .map((row) => String(row["record"])),
-      ]);
-      this.#rows.workOut(new Set([...before, ...after]));
-      // An entry the matcher joined into another as it filed has no member left, and so no row.
-      if (loaded.length > 0)
-        db.exec(
-          "DELETE FROM entry WHERE NOT EXISTS (SELECT 1 FROM entry_member WHERE entry_member.entry = entry.iri)",
-        );
+      this.#medications.workOut([...records, ...moved.records]);
+      this.#rows.workOut([...moved.entries, ...this.#rows.entriesOf(records)]);
     });
     return {
       files: parsed.length,
@@ -146,32 +133,38 @@ export class PodIndex {
 }
 
 /**
- * The records the files from number `first` on touch: those their revisions and versions are of, and those named by a
- * judgment they file, take back (an act that invalidates it) or replace, directly or by a revision of theirs; and those
- * whose current version names a patient profile such a judgment names, or whose current revision an act it names
- * brought, since whether those are left out of every entry turns on it.
+ * The records the files from number `first` on touch: those their records, revisions and versions are of; those named by
+ * a judgment they file, take back (an act that invalidates it) or replace, or by a judgment of an agent they say is a
+ * person, directly or by a revision of theirs; those with a revision an act such a judgment names brought, since a
+ * ClockDiscounted may make that revision current (C7); and those whose current version names a patient profile such a
+ * judgment names, or one they say is the subject, since whether those are left out of every entry turns on it.
  */
 function touched(store: PodStore, first: number): string[] {
   return store.db
     .prepare(
       `WITH judged(iri) AS (
          SELECT iri FROM judgment WHERE file >= ?
+         UNION SELECT judgment.iri FROM is_a JOIN judgment ON judgment.attributed_to = is_a.subject
+               WHERE is_a.file >= ? AND is_a.class = 'prov:Person'
          UNION SELECT invalidated.thing FROM activity JOIN activity_invalidated invalidated
                ON invalidated.activity = activity.iri WHERE activity.file >= ?
          UNION SELECT replaces.replaced FROM judgment JOIN judgment_replaces replaces
                ON replaces.judgment = judgment.iri WHERE judgment.file >= ?),
        named(member) AS (
          SELECT member.member FROM judged JOIN judgment_member member ON member.judgment = judged.iri)
-       SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL
+       SELECT iri AS record FROM record WHERE file >= ?
+       UNION SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL
        UNION SELECT record FROM version WHERE file >= ? AND record IS NOT NULL
        UNION SELECT record.iri FROM named JOIN record ON record.iri = named.member
        UNION SELECT revision.record FROM named JOIN revision ON revision.iri = named.member
              WHERE revision.record IS NOT NULL
        UNION SELECT current.record FROM named JOIN version ON version.patient = named.member
              JOIN current ON current.version = version.iri
-       UNION SELECT current.record FROM named JOIN revision_activity brought ON brought.activity = named.member
-             JOIN current ON current.revision = brought.revision`,
+       UNION SELECT current.record FROM is_a JOIN version ON version.patient = is_a.subject
+             JOIN current ON current.version = version.iri WHERE is_a.file >= ? AND is_a.class = 'cascade:Subject'
+       UNION SELECT revision.record FROM named JOIN revision_activity brought ON brought.activity = named.member
+             JOIN revision ON revision.iri = brought.revision WHERE revision.record IS NOT NULL`,
     )
-    .all(first, first, first, first, first)
+    .all(...Array<number>(8).fill(first))
     .map((row) => String(row["record"]));
 }
