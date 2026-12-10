@@ -563,19 +563,7 @@ async function derivedOver(
  * The differences known, each with the work that fixes it: `fixture query`. A known difference that no longer differs
  * fails, so the list is kept to what still differs.
  */
-const KNOWN: ReadonlyMap<string, string> = new Map([
-  // A Same that used a version of a series the tables do not hold by its rule's kind does not lapse when the series is
-  // revised (the ReferenceSeries filter).
-  ...[
-    "lenses/everyday.rq",
-    "derivations/lapsed-sames.rq",
-    "derivations/entries.rq",
-    "derivations/lead-members.rq",
-  ].map(
-    (query) =>
-      [`joins-that-lapsed ${query}`, "ReferenceSeries filter"] as const,
-  ),
-]);
+const KNOWN: ReadonlyMap<string, string> = new Map([]);
 
 /** How many rows each rule gave, over every fixture: a rule that gives none on any compares nothing. */
 const given = new Map<string, number>();
