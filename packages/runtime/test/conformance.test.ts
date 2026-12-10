@@ -95,6 +95,7 @@ const NO_ENTRIES: EntriesRead = {
   shows: () => Promise.resolve(undefined),
   current: () => Promise.resolve(undefined),
   counts: () => Promise.resolve(false),
+  counting: () => Promise.resolve([]),
   subjects: () => Promise.resolve([]),
   lapsed: () => Promise.resolve(false),
   review: () => Promise.resolve([]),
