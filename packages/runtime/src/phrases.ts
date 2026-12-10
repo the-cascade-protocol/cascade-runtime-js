@@ -139,26 +139,12 @@ interface ReviewLine {
   readonly names: readonly string[];
 }
 
-/** The kind, as the store's API names it, whose entries a view of the old build listed. */
-const VIEW_KINDS: Readonly<Record<string, string>> = {
-  allergies: "allergy",
-  conditions: "condition",
-  immunizations: "immunization",
-  procedures: "procedure",
-  medications: "medication",
-  "lab-results": "lab-result",
-  observations: "observation",
-  "patient-profile": "patient-profile",
-  variants: "variant",
-  "variant-interpretations": "variant-interpretation",
-};
-
-/** Each entry the view lists, as its members, as the store answers them. */
-async function viewEntries(
+/** Each entry of the kind, named as the store's API names kinds, as its members. */
+async function entriesOfKind(
   reading: Reading,
-  view: unknown,
+  kind: unknown,
 ): Promise<(readonly string[])[]> {
-  return [...(await entriesOf(reading).of(VIEW_KINDS[String(view)] ?? ""))];
+  return [...(await entriesOf(reading).of(String(kind)))];
 }
 
 /** Whether an entry holds the record, as the store answers it. */
@@ -254,8 +240,8 @@ parameter("count", /no file|1 file|\d+ files/, (text) =>
   text === "no file" ? 0 : Number.parseInt(text, 10),
 );
 parameter(
-  "view",
-  /allergies|conditions|immunizations|procedures|medications|lab-results|observations|patient-profile|variants|variant-interpretations/,
+  "kind",
+  /allergy|condition|immunization|procedure|medication|lab-result|observation|patient-profile|variant|variant-interpretation/,
 );
 parameter("lens", /[a-z]+/);
 parameter("writer", /the first writer|the second writer/, (text) =>
@@ -1890,7 +1876,7 @@ const DEFINITIONS: Definition[] = [
         },
     ),
   ),
-  then("the {view} view holds these entries:", ([view], stated) => {
+  then("the {kind} entries include these:", ([kind], stated) => {
     const rows = table(stated, ["members"]);
     return async (reading) => {
       const expected: string[] = [];
@@ -1907,7 +1893,7 @@ const DEFINITIONS: Definition[] = [
       }
       return compared(
         expected,
-        (await viewEntries(reading, view))
+        (await entriesOfKind(reading, kind))
           .filter((members) => members.some((member) => held.has(member)))
           .map((members) =>
             members
@@ -1919,10 +1905,10 @@ const DEFINITIONS: Definition[] = [
     };
   }),
   then(
-    "the {view} view has no entry",
-    ([view]) =>
+    "there is no {kind} entry",
+    ([kind]) =>
       async (reading) =>
-        (await viewEntries(reading, view)).length > 0
+        (await entriesOfKind(reading, kind)).length > 0
           ? "it has an entry"
           : undefined,
   ),
@@ -1947,7 +1933,7 @@ const DEFINITIONS: Definition[] = [
   then("the review lists:", reviewLists("table")),
   then("the review lists nothing", reviewLists("nothing")),
   then("the review lists no {name}", reviewLists("kind")),
-  then("{records} is/are in no view", ([words]) => async (reading) => {
+  then("{records} is/are in no entry", ([words]) => async (reading) => {
     const shown: string[] = [];
     for (const thing of listed(words as string)) {
       const name = await reading.words.thing(thing);
@@ -1955,7 +1941,7 @@ const DEFINITIONS: Definition[] = [
     }
     return shown.length === 0 ? undefined : `in a view: ${shown.join(", ")}`;
   }),
-  then("these records are in no view, for these reasons:", (_args, stated) => {
+  then("these records are in no entry, for these reasons:", (_args, stated) => {
     const rows = table(stated, ["record", "reason", "because"]);
     return async (reading) => {
       const expected: string[] = [];

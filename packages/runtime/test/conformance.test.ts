@@ -182,7 +182,7 @@ function runPartWay(): Promise<Reported> {
   ).then(reportedBy);
 }
 
-/** Runs the conformance command, in memory, on a vocabulary whose one example reads the view of observations of a pod that holds none. */
+/** Runs the conformance command, in memory, on a vocabulary whose one example reads the observation entries of a pod that holds none. */
 function runObservationsView(): Promise<Reported> {
   return inMemory(
     {
@@ -191,7 +191,7 @@ function runObservationsView(): Promise<Reported> {
   Rule: Z1. A rule
     Example: a pod with no observation
       Given a new pod for Ada on 2026-01-01 at 09:00
-      Then the observations view has no entry
+      Then there is no observation entry
 `,
     },
     { creation: PERFORMERS.creation },
@@ -480,8 +480,8 @@ describe("Running a feature's examples and a kit's checks on a runtime · runCon
     });
   });
 
-  describe("given an example that reads the view of observations", () => {
-    it("passes an example whose pod holds no observation and which says the observations view has no entry", async () => {
+  describe("given an example that reads the observation entries", () => {
+    it("passes an example whose pod holds no observation and which says there is no observation entry", async () => {
       assert.deepEqual(
         (await runObservationsView()).byName.get("a-pod-with-no-observation"),
         ["passed", ""],

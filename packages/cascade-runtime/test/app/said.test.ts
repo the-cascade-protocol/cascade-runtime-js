@@ -118,7 +118,7 @@ describe("Saying what ClinVar says of a variant and of each report · rowSaid()"
  * A pod is a folder named from a person's name, and its screens show that name, and the places records came from,
  * as a person would say them rather than as a folder or an import states them. `gradePerson()` grades how surely a
  * hospital's patient is the pod's subject, so the app can warn before another person's records are brought in.
- * `waitingSaid()` says what waits for an answer, so a person is told when a profile's records are in no view.
+ * `waitingSaid()` says what waits for an answer, so a person is told when a profile's records are in no entry.
  */
 describe("Naming pods, people and places as a person says them · slug(), personName(), demoPeople(), familyFirst(), gradePerson()", () => {
   const north = { name: "Cascade North Demo Hospital", fhirBase: "https://n" };
