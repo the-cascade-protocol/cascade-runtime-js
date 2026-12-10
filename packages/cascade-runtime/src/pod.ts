@@ -1,5 +1,6 @@
 import {
   clock,
+  codeIri,
   CorePod,
   type DeriveKey,
   EncryptedFiles,
@@ -472,6 +473,8 @@ const QUERIES = "queries/";
 /** The medicines in a class are asked of the tables the app holds, beside the verdicts. */
 const CLASSES_QUERY = `${QUERIES}tables/medication-classes-through-precise-ingredients.rq`;
 const RXNORM_CODE = "https://ns.cascadeprotocol.org/cascade#rxNormCode";
+const SELECTED_CODE = "https://ns.cascadeprotocol.org/cascade#userSelectedCode";
+const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
 /** A person's results in a panel are asked of the tables the app holds the same way. */
 const PANEL_RESULTS_QUERY = `${QUERIES}tables/panel-results.rq`;
@@ -1086,13 +1089,12 @@ class OpenPod implements Pod {
    */
   async #medicationClasses(): Promise<TextRow[]> {
     const { vocabulary, newStore, tables } = this.#parts;
-    const history = this.store.medicationHistory();
     const text = await tableQueryText(vocabulary, CLASSES_QUERY);
     const entries: Triple[] = [];
     const codes = new Set<string>();
-    // Each entry as the derived state holds it: its lead, its lifecycle, and the lead's current version's name and code.
-    for (const { entry, lead, lifecycle, medication, code } of history) {
-      if (code === undefined || medication === undefined) continue;
+    // Each entry as the derived state holds it: its lead and its lifecycle, and each name and code the lead's current
+    // version states, the one the source selected and each it carries, a literal read as that RxNorm code's IRI.
+    for (const { entry, lead, lifecycle } of this.store.medicationHistory()) {
       const version = iri(`${lead}#current`);
       entries.push(
         [iri(entry), iri(`${CASCADE}leadMember`), iri(lead)],
@@ -1102,8 +1104,6 @@ class OpenPod implements Pod {
           iri(`${CASCADE}PrescribedOrReportedMedication`),
         ],
         [iri(lead), iri(`${PAV}hasCurrentVersion`), version],
-        [version, iri(`${CASCADE}drugName`), literal(medication)],
-        [version, iri(RXNORM_CODE), iri(code)],
       );
       if (lifecycle !== undefined)
         entries.push([
@@ -1111,7 +1111,25 @@ class OpenPod implements Pod {
           iri(`${CASCADE}statusLifecycle`),
           iri(lifecycle),
         ]);
-      codes.add(code);
+    }
+    for (const {
+      lead,
+      predicate,
+      value,
+      literal: asText,
+    } of this.store.leadStatements(`${CASCADE}PrescribedOrReportedMedication`, [
+      `${CASCADE}drugName`,
+      SELECTED_CODE,
+      RXNORM_CODE,
+    ])) {
+      entries.push([
+        iri(`${lead}#current`),
+        iri(predicate),
+        asText ? literal(value) : iri(value),
+      ]);
+      const code = asText ? codeIri(RXNORM, value) : value;
+      if (predicate !== `${CASCADE}drugName` && code.startsWith(RXNORM))
+        codes.add(code);
     }
     if (codes.size === 0) return [];
     const union = new Union(newStore());

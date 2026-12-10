@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { before, describe, it } from "node:test";
+import { before, describe, it, test } from "node:test";
+import { Facts } from "../src/index.js";
+import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
+import { loadTurtle, workOutAll } from "./derived.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // Kestrel Harbor's C-CDA of Priya's (the vocabulary's conformance/priya-natarajan, E3) imported into a pod with no
@@ -9,6 +12,7 @@ import { priyasPod } from "./priyas-pod.js";
 // active, which rule L1 classes MedicationActive.
 
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const ACTIVE = "https://ns.cascadeprotocol.org/cascade#MedicationActive";
 
 describe("what a screen reads of each entry, from the store", () => {
@@ -69,4 +73,81 @@ describe("what a screen reads of each entry, from the store", () => {
   it("names no table as joining an entry no matcher Same joined", () => {
     assert.deepEqual(priya.index.facts.joinedBy(), []);
   });
+});
+
+test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {
+  // tables/medication-classes-through-precise-ingredients.rq reads each code the lead's current version states.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "medication.ttl",
+    `:subject a cascade:Subject .
+     :lisinopril a cascade:PrescribedOrReportedMedication .
+     :lisinoprilVersion prov:specializationOf :lisinopril ; cascade:patient :subject ;
+       cascade:drugName "lisinopril 10 MG Oral Tablet" ; cascade:rxNormCode "314076" , "29046" .
+     :lisinoprilRevision a cascade:Revision ; cascade:revisionOf :lisinopril ; cascade:version :lisinoprilVersion ;
+       prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const codes = new Facts(store.db)
+    .leadStatements(`${CASCADE}PrescribedOrReportedMedication`, [
+      `${CASCADE}userSelectedCode`,
+      `${CASCADE}rxNormCode`,
+    ])
+    .map(({ lead, value, literal }) => ({ lead, value, literal }));
+  assert.deepEqual(codes, [
+    { lead: "urn:x:lisinopril", value: "29046", literal: true },
+    { lead: "urn:x:lisinopril", value: "314076", literal: true },
+  ]);
+});
+
+test("a medication's status and start come from the members the entry takes them from, not from its lead alone", async () => {
+  // An entered atorvastatin with no status (the lead, as the person entered it) joined with an active prescription
+  // that states its start: status-sources.rq and date-sources.rq take both from the prescription, as `entries` does.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "medications.ttl",
+    `:subject a cascade:Subject .
+     :person a prov:Person .
+     :entered a cascade:PrescribedOrReportedMedication .
+     :enteredVersion prov:specializationOf :entered ; cascade:patient :subject ; cascade:drugName "Atorvastatin" .
+     :enteredRevision a cascade:Revision ; cascade:revisionOf :entered ; cascade:version :enteredVersion ;
+       prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime .
+     :prescribed a cascade:PrescribedOrReportedMedication .
+     :prescribedVersion prov:specializationOf :prescribed ; cascade:patient :subject ;
+       cascade:drugName "atorvastatin 20 MG Oral Tablet" ; cascade:workflowStatus "active" ;
+       cascade:medicationUseStartDate "2025-05-01"^^xsd:date .
+     :prescribedRevision a cascade:Revision ; cascade:revisionOf :prescribed ; cascade:version :prescribedVersion ;
+       prov:wasDerivedFrom :document ;
+       prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :entered , :prescribed ;
+       prov:wasAttributedTo :person ;
+       prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
+       prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const shown = new Facts(store.db)
+    .medicationHistory()
+    .map(({ lead, status, lifecycle, started }) => ({
+      lead,
+      status,
+      lifecycle,
+      started,
+    }));
+  assert.deepEqual(shown, [
+    {
+      lead: "urn:x:entered",
+      status: "active",
+      lifecycle: ACTIVE,
+      started: "2025-05-01",
+    },
+  ]);
+  const [listed] = new EntryCalls(store.db).entries({
+    kind: "medication",
+    limit: 10,
+  }).items;
+  assert.equal(listed?.status, "active");
 });

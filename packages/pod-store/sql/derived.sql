@@ -112,6 +112,8 @@ CREATE TABLE IF NOT EXISTS entry (
   -- The date as a UTC instant (src/instant.ts dateKey), which `sort=date` orders by: a year or a month reads as its first
   -- day, a value with no zone as if in UTC; none for a date that is no date.
   date_key    TEXT,
+  -- The member the date comes from (date-sources.rq's cascade:dateFrom).
+  date_from   TEXT,
   -- The member the status comes from, and its abatement date, for a condition.
   status_from TEXT,
   abatement   TEXT,
