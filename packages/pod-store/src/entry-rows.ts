@@ -119,7 +119,10 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
 /** What a version of a kind says a list shows. */
 interface Values {
   readonly name: string | null;
+  /** The status as the API gives it: a medication's or a dispense's classed, one that states none "unknown". */
   readonly status: string | null;
+  /** The status as written, when the version states one. */
+  readonly stated: string | null;
   readonly verification: string | null;
   readonly criticality: string | null;
   readonly date: string | null;
@@ -158,6 +161,7 @@ function valuesOf(
       content.classify === undefined
         ? of(content.status)
         : content.classify(of(content.status)),
+    stated: of(content.status),
     verification: of(content.verification),
     criticality: of(content.criticality),
     date: of(content.date) ?? of(content.dateOtherwise),
@@ -174,6 +178,8 @@ export interface EntryRow {
   readonly status: string | null;
   readonly criticality: string | null;
   readonly date: string | null;
+  /** The member the date comes from, or null when no member states one. */
+  readonly dateFrom: string | null;
   /** The member the status comes from (C6), or null when no member states one. */
   readonly statusFrom: string | null;
   /** The abatement date of the member the status comes from, for a condition. */
@@ -259,8 +265,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, date_key, status_from, abatement, sources)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, date_key, date_from, status_from, abatement, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -295,6 +301,7 @@ export class EntryRows {
             row.criticality,
             row.date,
             row.date === null ? null : dateKey(row.date),
+            row.dateFrom,
             row.statusFrom,
             row.abatement,
             row.sources,
@@ -366,19 +373,28 @@ function rowOf(
     members.map((member) => [member.record, read(member)]),
   );
   const ranked = ranking(members);
-  const out = placedBefore(befores);
+  // The lead, as lead-member-candidates.rq and lead-members.rq choose it: of the members the person entered when the
+  // entry holds one, else of all, those a Before does not place before another member, ranked.
+  const entered = members.filter((member) => member.documented === 0);
+  const out = placedBefore(befores, members);
   const lead =
-    ranked.find((member) => member.documented === 0) ??
-    ranked.find((member) => !out.has(member.revision)) ??
+    ranking(
+      (entered.length > 0 ? entered : members).filter(
+        (member) => !out.has(member.revision),
+      ),
+    )[0] ??
     ranked[0] ??
     first;
-  const stating = ranked.find((member) => {
-    const said = values.get(member.record);
-    return (
-      (said?.status != null || said?.verification === "refuted") &&
-      (member.statusOnlyFromDocuments === 0 || member.documented === 1)
-    );
-  });
+  // The status, as status-sources.rq takes it: from the member ranked first among those that state one.
+  const stating = ranking(
+    members.filter((member) => {
+      const said = values.get(member.record);
+      return (
+        (said?.stated != null || said?.verification === "refuted") &&
+        (member.statusOnlyFromDocuments === 0 || member.documented === 1)
+      );
+    }),
+  )[0];
   const stated = stating === undefined ? undefined : values.get(stating.record);
   const named = [lead, ...ranked].find(
     (member) => values.get(member.record)?.name != null,
@@ -398,12 +414,13 @@ function rowOf(
     name: named === undefined ? null : (values.get(named.record)?.name ?? null),
     status:
       stated === undefined
-        ? null
+        ? (CONTENT.get(first.kind)?.classify?.(null) ?? null)
         : stated.verification === "refuted"
           ? "refuted"
           : stated.status,
     criticality: critical ?? null,
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
+    dateFrom: dated?.record ?? null,
     statusFrom: stating?.record ?? null,
     abatement: stated?.abatement ?? null,
     sources: members.length,
@@ -434,10 +451,17 @@ interface Before {
 }
 
 /**
- * The revisions a person's Before places before another still shown, unless that one is placed before it in turn,
- * directly or through others (C4).
+ * The revisions a person's Before places before another member's still shown, unless that one is placed before it in
+ * turn, directly or through others (C4); a Before never places a member the person entered before one read from a
+ * document.
  */
-function placedBefore(befores: readonly Before[]): Set<string> {
+function placedBefore(
+  befores: readonly Before[],
+  members: readonly Member[],
+): Set<string> {
+  const documented = new Map(
+    members.map((member) => [member.revision, member.documented]),
+  );
   const reaches = (from: string, to: string): boolean => {
     const seen = new Set<string>();
     const next = [from];
@@ -452,15 +476,19 @@ function placedBefore(befores: readonly Before[]): Set<string> {
   };
   return new Set(
     befores
-      .filter(({ earlier, later }) => !reaches(later, earlier))
+      .filter(
+        ({ earlier, later }) =>
+          (documented.get(later) === 0 || documented.get(earlier) === 1) &&
+          !reaches(later, earlier),
+      )
       .map(({ earlier }) => earlier),
   );
 }
 
 /**
  * Members as the ladder's last steps rank their current revisions: those at the latest source change time, with those
- * carrying none, first; then the greatest observation time, a member whose act's clock a person discounted standing
- * beside it (C7); then the least IRI.
+ * carrying none, first; then, among those, the greatest observation time, a member whose act's clock a person discounted
+ * standing beside it (C7); then the least IRI. Instants compare as their kept keys do, as src/current.ts compares them.
  */
 function ranking(members: readonly Member[]): Member[] {
   const latest = members.reduce(
@@ -471,18 +499,22 @@ function ranking(members: readonly Member[]): Member[] {
   const atLatest = (member: Member): number =>
     member.changed === null || member.changed === latest ? 0 : 1;
   const latestSeen = members.reduce(
-    (most, { observed, discounted }) =>
-      discounted === 0 && observed !== null && observed > most
-        ? observed
+    (most, member) =>
+      atLatest(member) === 0 &&
+      member.discounted === 0 &&
+      member.observed !== null &&
+      member.observed > most
+        ? member.observed
         : most,
     "",
   );
   const seen = (member: Member): string =>
     member.discounted === 1 ? latestSeen : (member.observed ?? "");
+  const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   return [...members].sort(
     (a, b) =>
       atLatest(a) - atLatest(b) ||
-      seen(b).localeCompare(seen(a)) ||
-      (long(a.record) < long(b.record) ? -1 : 1),
+      order(seen(b), seen(a)) ||
+      order(long(a.record), long(b.record)),
   );
 }
