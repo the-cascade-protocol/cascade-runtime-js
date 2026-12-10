@@ -580,7 +580,7 @@ export function trendOfFinding({
 /**
  * The test and medication a trend shows, from what an address asked for: both as asked; with no test, the strongest
  * change's, else the pod's first test; none when the pod holds no lab row. `changes` is `changesIn`'s answer and `labs`
- * the rows of `pod/My lab results`.
+ * the store's `labResults` rows.
  */
 export function trendInput(
   {
@@ -1045,7 +1045,7 @@ export async function classesSaid(
 }
 
 /**
- * Of the `medications` (rows of `pod/My active medications`) in no class of `rows`, those whose code is in no class
+ * Of the `medications` (the store's `medicationHistory` rows of active medications) in no class of `rows`, those whose code is in no class
  * though FDA classes a different form of its ingredient, by the code: the names of those ingredients. Says nothing
  * when the tables cannot say.
  */

@@ -32,7 +32,7 @@ export type AgreementVerdict =
 
 /** A row of `Pod.agreement()`: how a report stands to the ClinVar row its variant finds, in a version. */
 export interface Agreement {
-  /** The variant interpretation record. */
+  /** The report's entry. */
   readonly report: string;
   /** The ClinVar row its variant finds. */
   readonly row: string;

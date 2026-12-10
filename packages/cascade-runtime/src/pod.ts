@@ -193,7 +193,7 @@ export interface Pod {
   readonly owner: string;
   /**
    * What the open gives the pod: the app's newer tables (O1, O2), and a matcher run for each arrival no run is informed
-   * by (`pod/Which arrivals has the matcher not taken`), an import, entry session, connect or sync a stop left
+   * by (the store's `notTaken`), an import, entry session, connect or sync a stop left
    * unmatched. Settled to undefined, by the time the first call made on the pod returns, when the tables had not changed
    * and the store kept beside the pod names no arrival owed: that is one read of it, made before any call is
    * answered, which every read waits for as it waits for the store. A run the rules refuse does not stop the other

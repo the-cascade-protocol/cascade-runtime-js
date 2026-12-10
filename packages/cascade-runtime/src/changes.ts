@@ -329,8 +329,8 @@ function therapies(medications: readonly Row[]) {
 }
 
 /**
- * What changed in the results after each medication started or stopped, from the rows of `pod/My medication history`
- * and `pod/My lab results`: every medication's day against every test with results on both sides of it. A result on
+ * What changed in the results after each medication started or stopped, from the store's `medicationHistory`
+ * and `labResults` rows: every medication's day against every test with results on both sides of it. A result on
  * the day is before it. Changes come first, by score; then pairs with too few results; at most `options.limit`.
  *
  * @throws Refusal when `options` names a medication or a test the rows do not hold.
