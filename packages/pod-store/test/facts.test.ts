@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { before, describe, it } from "node:test";
+import { before, describe, it, test } from "node:test";
+import { Facts } from "../src/index.js";
+import { EntryRows, newPodStore } from "../src/node.js";
+import { loadTurtle, workOutAll } from "./derived.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // Kestrel Harbor's C-CDA of Priya's (the vocabulary's conformance/priya-natarajan, E3) imported into a pod with no
@@ -9,6 +12,7 @@ import { priyasPod } from "./priyas-pod.js";
 // active, which rule L1 classes MedicationActive.
 
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const ACTIVE = "https://ns.cascadeprotocol.org/cascade#MedicationActive";
 
 describe("what a screen reads of each entry, from the store", () => {
@@ -69,4 +73,31 @@ describe("what a screen reads of each entry, from the store", () => {
   it("names no table as joining an entry no matcher Same joined", () => {
     assert.deepEqual(priya.index.facts.joinedBy(), []);
   });
+});
+
+test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {
+  // tables/medication-classes-through-precise-ingredients.rq reads each code the lead's current version states.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "medication.ttl",
+    `:subject a cascade:Subject .
+     :lisinopril a cascade:PrescribedOrReportedMedication .
+     :lisinoprilVersion prov:specializationOf :lisinopril ; cascade:patient :subject ;
+       cascade:drugName "lisinopril 10 MG Oral Tablet" ; cascade:rxNormCode "314076" , "29046" .
+     :lisinoprilRevision a cascade:Revision ; cascade:revisionOf :lisinopril ; cascade:version :lisinoprilVersion ;
+       prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const codes = new Facts(store.db)
+    .leadStatements(`${CASCADE}PrescribedOrReportedMedication`, [
+      `${CASCADE}userSelectedCode`,
+      `${CASCADE}rxNormCode`,
+    ])
+    .map(({ lead, value, literal }) => ({ lead, value, literal }));
+  assert.deepEqual(codes, [
+    { lead: "urn:x:lisinopril", value: "29046", literal: true },
+    { lead: "urn:x:lisinopril", value: "314076", literal: true },
+  ]);
 });

@@ -54,6 +54,15 @@ type VariantReport = {
   readonly labName?: string;
 };
 
+/** A statement of an entry's lead's current version: its property, and its value as an IRI or a literal's text. */
+export type LeadStatement = {
+  readonly entry: string;
+  readonly lead: string;
+  readonly predicate: string;
+  readonly value: string;
+  readonly literal: boolean;
+};
+
 /** A judgment the pod holds: its verdict and members, and whether an act took it back. */
 interface JudgmentHeld {
   readonly verdict?: string;
@@ -309,6 +318,34 @@ export class Facts {
         code,
       });
     });
+  }
+
+  /**
+   * Every statement by one of `predicates` (full IRIs) of the current version of the lead of each entry of `kind`: what a
+   * table query reads of an entry, each value it states.
+   */
+  leadStatements(kind: string, predicates: readonly string[]): LeadStatement[] {
+    return this.db
+      .prepare(
+        `SELECT entry.iri AS entry, entry.lead, said.predicate, said.object, said.datatype, said.lang
+         FROM entry JOIN current ON current.record = entry.lead
+         JOIN other said ON said.subject = current.version
+         WHERE entry.kind = ? AND said.predicate IN (${predicates.map(() => "?").join(", ")})
+         ORDER BY entry.iri, said.predicate, said.object`,
+      )
+      .all(short(kind), ...predicates.map(short))
+      .map((row) => {
+        const literal =
+          String(row["datatype"] ?? "") !== "" ||
+          String(row["lang"] ?? "") !== "";
+        return {
+          entry: long(String(row["entry"])),
+          lead: long(String(row["lead"])),
+          predicate: long(String(row["predicate"])),
+          value: literal ? String(row["object"]) : long(String(row["object"])),
+          literal,
+        };
+      });
   }
 
   /** Every genetic variant entry's codes (`Variant`). */
