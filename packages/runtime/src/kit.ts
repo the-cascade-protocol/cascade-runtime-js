@@ -788,12 +788,50 @@ async function requirementFaults(
       ];
 }
 
-/** Check 4: no stored document the runtime wrote is out of place, by path, and no file breaks the layout's requirements. */
+/**
+ * The files that hold a record, a version of one or a revision of one outside the folder the layout files records of its
+ * kind in (check 4): a record's kind is the class a file states it is of whose placement holds records.
+ */
+export function misplacedRecordFiles(
+  layout: Layout,
+  files: ReadonlyMap<string, readonly Triple[]>,
+): string[] {
+  const folderOf = new Map<string, string>();
+  for (const triples of files.values())
+    for (const [s, p, o] of triples) {
+      const folder =
+        p.value === TYPE ? layout.records(o.value)?.folder : undefined;
+      if (folder !== undefined) folderOf.set(s.value, folder);
+    }
+  const faults: string[] = [];
+  for (const [path, triples] of files) {
+    const records = new Set(
+      triples.flatMap(([s, p, o]) =>
+        p.value === `${PROV}specializationOf` ||
+        p.value === `${CASCADE}revisionOf`
+          ? [o.value]
+          : [s.value],
+      ),
+    );
+    for (const record of records) {
+      const folder = folderOf.get(record);
+      if (folder !== undefined && !path.startsWith(folder))
+        faults.push(`${path} holds ${record}, which is filed under ${folder}`);
+    }
+  }
+  return faults;
+}
+
+/**
+ * Check 4: no file the runtime wrote is out of place, by path: a stored document where its bytes name it, a record's
+ * file in its kind's folder; and no file breaks the layout's requirements.
+ */
 async function layoutFaults(
   run: KitRun,
   by: ReadonlyMap<string, ReplayedStep>,
+  files: ReadonlyMap<string, readonly Triple[]>,
 ): Promise<string[]> {
-  const faults: string[] = [];
+  const faults: string[] = [...misplacedRecordFiles(run.layout, files)];
   const stores = run.layout.placements.filter(({ storesBytes }) => storesBytes);
   for (const path of by.keys()) {
     if (run.layout.isRdf(path)) continue;
@@ -827,7 +865,7 @@ export async function kitChecks(run: KitRun): Promise<Assertion[]> {
   const checks: [string, () => Promise<string[]>][] = [
     [KIT_CHECKS.shapes, () => shapeFaults(run, pod)],
     [KIT_CHECKS.names, () => nameFaults(run, held)],
-    [KIT_CHECKS.layout, () => layoutFaults(run, by)],
+    [KIT_CHECKS.layout, () => layoutFaults(run, by, files)],
   ];
   const assertions: Assertion[] = [];
   for (const [check, made] of checks) {
