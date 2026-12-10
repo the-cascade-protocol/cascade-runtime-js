@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { appleHealthExport } from "@cascade-runtime/apple-health";
 import { archivedFiles } from "../src/archives.js";
-import { CorePod, type CorePodOptions } from "../src/core-pod.js";
+import { CorePod, type CorePodOptions, podRevision } from "../src/core-pod.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { parseGraph } from "../src/graph.js";
 import { randomId } from "../src/ids.js";
@@ -701,4 +701,17 @@ describe("Retitling a pod · CorePod.retitle(), CorePod.revision()", () => {
       await pod.retitle(title);
       assert.equal(await pod.revision(), titled);
     });
+});
+
+describe("The pod's revision · podRevision()", () => {
+  it("changes with a file the pod loads, and not with one it does not, as a browser's pod.json", async () => {
+    const pod = new MemoryFiles(ADDRESS);
+    const laidOut = await layout();
+    await pod.write("records/a.ttl", body("<urn:x:a> <urn:x:b> <urn:x:c> ."));
+    const first = await podRevision(pod, laidOut, ADDRESS);
+    await pod.write("pod.json", body("{}"));
+    assert.equal(await podRevision(pod, laidOut, ADDRESS), first);
+    await pod.write("records/b.ttl", body("<urn:x:a> <urn:x:b> <urn:x:d> ."));
+    assert.notEqual(await podRevision(pod, laidOut, ADDRESS), first);
+  });
 });
