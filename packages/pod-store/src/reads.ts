@@ -121,7 +121,10 @@ export interface ActivityRow {
   readonly writtenDownBy: readonly Agent[];
   /** The records it revised; for a judgment or a note, the records it names; for a retraction, what it took back. */
   readonly records: number;
-  /** For a matcher run, the act whose records it took; none at an open or a recheck. */
+  /**
+   * For a matcher run, the act whose records it took, none at an open or a recheck; for a release's retraction, the
+   * migration that adopted the release.
+   */
   readonly cause: string | null;
 }
 
@@ -208,6 +211,11 @@ export interface ReviewItem {
   readonly names: readonly ReviewName[];
   /** For a patient profile, how many records' current versions name it. */
   readonly records?: number;
+  /**
+   * For a `no-longer-joined` pair whose Same a release withdrew, the release: the rule list version that declared the
+   * Same's rule wrong (N15). None for a pair whose Same lapsed.
+   */
+  readonly release?: string;
 }
 
 /** A thing a review item names: a record, a revision of one, or a patient profile (of a `profile-*` item). */
@@ -310,6 +318,13 @@ const STANDS = (judgment: string): string =>
 
 const IS_PERSON = (agent: string): string =>
   `EXISTS (SELECT 1 FROM is_a WHERE subject = ${agent} AND class = 'prov:Person')`;
+
+/** Whether a matcher judgment is withdrawn: a release retracted an assertion of it, and every one is retracted (N15). */
+const WITHDRAWN = (judgment: string): string =>
+  `(EXISTS (SELECT 1 FROM matcher_assertion wa JOIN activity_invalidated wi ON wi.thing = wa.iri
+            JOIN activity_used wu ON wu.activity = wi.activity WHERE wa.judgment = ${judgment})
+    AND NOT EXISTS (SELECT 1 FROM matcher_assertion wk WHERE wk.judgment = ${judgment}
+                    AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = wk.iri)))`;
 
 /** One revision of a record: the version it carries, the documents it was read from, and whether it is current. */
 interface RevisionRead {
@@ -560,7 +575,9 @@ export class Reads {
    * queries/reads/activity.rq). An import, entry session, connect, sync, matcher run or rule list version migration is
    * one from when it started, a row for each of those classes it has; a judgment, note or question from when it was
    * generated, said by whom it is attributed to; a retraction, an act that took something back, from when it started,
-   * said by whom it is associated with. An import is said by whoever each document it used is attributed to, a matcher
+   * said by whom it is associated with. A release's retraction, which has no time and no one (N15), is listed from when
+   * the earliest migration that used its release started, said by the release, with that migration as its cause. An
+   * import is said by whoever each document it used is attributed to, a matcher
    * run by the Cascade matcher, any other act by its author; each is written down by its recorder, if it names one.
    * At one instant an act with no cause comes before one with a cause, so a matcher run comes after the act it took.
    */
@@ -577,22 +594,36 @@ export class Reads {
         `WITH kinds(class, kind) AS (VALUES ('cascade:DocumentImport', 'import'), ('cascade:HandEntrySession', 'entry'),
            ('cascade:ConnectToServer', 'connect'), ('cascade:SyncFromAnotherWriter', 'sync'),
            ('cascade:MatcherRun', 'matcher'), ('cascade:RuleListVersionMigration', 'migration'))
-         SELECT a.iri, kinds.kind, a.started_at AS started, a.started_at_instant AS instant, a.label
+         SELECT a.iri, kinds.kind, a.started_at AS started, a.started_at_instant AS instant, a.label,
+           NULL AS release, NULL AS migration
          FROM activity a JOIN is_a i ON i.subject = a.iri JOIN kinds ON kinds.class = i.class
          WHERE a.started_at IS NOT NULL
          UNION ALL
-         SELECT j.iri, 'judgment', j.generated_at, j.generated_at_instant, NULL FROM judgment j
+         SELECT j.iri, 'judgment', j.generated_at, j.generated_at_instant, NULL, NULL, NULL FROM judgment j
          WHERE j.generated_at IS NOT NULL AND j.attributed_to IS NOT NULL
          UNION ALL
-         SELECT n.subject, 'note', t.object, t.datatype, NULL FROM is_a n
+         SELECT n.subject, 'note', t.object, t.datatype, NULL, NULL, NULL FROM is_a n
          JOIN other t ON t.subject = n.subject AND t.predicate = 'prov:generatedAtTime'
          WHERE n.class = 'oa:Annotation'
            AND EXISTS (SELECT 1 FROM other WHERE subject = n.subject AND predicate = 'prov:wasAttributedTo')
          UNION ALL
-         SELECT a.iri, 'retraction', a.started_at, a.started_at_instant, a.label FROM activity a
+         SELECT a.iri, 'retraction', a.started_at, a.started_at_instant, a.label, NULL, NULL FROM activity a
          WHERE a.started_at IS NOT NULL
            AND EXISTS (SELECT 1 FROM activity_invalidated WHERE activity = a.iri)
-           AND EXISTS (SELECT 1 FROM activity_agent WHERE activity = a.iri)`,
+           AND EXISTS (SELECT 1 FROM activity_agent WHERE activity = a.iri)
+         UNION ALL
+         SELECT DISTINCT taken.activity, 'retraction', m.started_at, m.started_at_instant, NULL, used.used, m.iri
+         FROM activity_invalidated taken
+         JOIN activity_used used ON used.activity = taken.activity
+         JOIN activity_used adopted ON adopted.used = used.used
+         JOIN is_a mi ON mi.subject = adopted.activity AND mi.class = 'cascade:RuleListVersionMigration'
+         JOIN activity m ON m.iri = adopted.activity AND m.started_at IS NOT NULL
+         WHERE NOT EXISTS (
+           SELECT 1 FROM activity_used other JOIN activity e ON e.iri = other.activity
+           JOIN is_a ei ON ei.subject = e.iri AND ei.class = 'cascade:RuleListVersionMigration'
+           WHERE other.used = used.used AND e.started_at IS NOT NULL
+             AND (e.started_at_instant < m.started_at_instant
+                  OR (e.started_at_instant = m.started_at_instant AND e.iri < m.iri)))`,
       )
       .all()
       .map((row) => {
@@ -600,7 +631,9 @@ export class Reads {
         const kind = String(row["kind"]) as ActivityRow["kind"];
         const started = String(row["started"]);
         const cause =
-          kind === "matcher" ? text(causeOf.get(act) ?? {}, "earlier") : null;
+          kind === "matcher"
+            ? text(causeOf.get(act) ?? {}, "earlier")
+            : text(row, "migration");
         // A note's time is in `other`, with its datatype in the column an act's instant is in.
         const instant =
           kind === "note"
@@ -611,6 +644,7 @@ export class Reads {
           kind,
           started,
           label: text(row, "label"),
+          release: text(row, "release"),
           cause,
           key: [instant, cause === null ? "0" : "1", act, kind],
         };
@@ -629,6 +663,7 @@ export class Reads {
         one.started,
         one.label,
         one.cause === null ? null : long(one.cause),
+        one.release,
       ),
     );
     const last = page[page.length - 1];
@@ -643,6 +678,7 @@ export class Reads {
     started: string,
     label: string | null,
     cause: string | null,
+    release: string | null,
   ): ActivityRow {
     const agents = (sql: string, ...values: string[]): Agent[] =>
       this.db
@@ -746,12 +782,14 @@ export class Reads {
             )
           : kind === "matcher"
             ? [this.#agent("cascade:CascadeMatcher")]
-            : kind === "retraction"
-              ? agents(
-                  "SELECT agent FROM activity_agent WHERE activity = ? ORDER BY agent",
-                  act,
-                )
-              : roled(act, "cascade:AuthorRole"),
+            : release !== null
+              ? [this.#agent(release)]
+              : kind === "retraction"
+                ? agents(
+                    "SELECT agent FROM activity_agent WHERE activity = ? ORDER BY agent",
+                    act,
+                  )
+                : roled(act, "cascade:AuthorRole"),
       writtenDownBy:
         kind === "matcher" ? [] : roled(act, "cascade:EntererRole"),
       records: count(
@@ -1132,17 +1170,23 @@ export class Reads {
         names: [long(profile)],
         records: Number(naming.get(profile)?.["records"] ?? 0),
       });
-    // M19, O1: each pair of records of a lapsed matcher Same, one the M7 check found stale that nothing took back, now in
-    // two entries, not judged different and not acknowledged as no longer reached, with the Same of least IRI that names
-    // it. A Same whose assertions a release retracted is never stale, so its pair is not offered back (N15).
+    // M19, O1, N15: each pair of records of a matcher Same that lapsed, one the M7 check found stale that nothing took
+    // back, or that a release withdrew, now in two entries, not judged different and not acknowledged as no longer
+    // reached, with the Same of least IRI that names it, and the release, the least, when a release withdrew that one.
+    const releaseOf = this.db.prepare(
+      `SELECT MIN(u.used) AS release FROM matcher_assertion a
+       JOIN activity_invalidated i ON i.thing = a.iri JOIN activity_used u ON u.activity = i.activity
+       WHERE a.judgment = ? AND ${WITHDRAWN("a.judgment")}`,
+    );
     for (const row of this.db
       .prepare(
         `SELECT pair.a, pair.b, MIN(pair.judgment) AS judgment FROM (
            SELECT j.iri AS judgment, ma.member AS a, mb.member AS b FROM judgment j
            JOIN judgment_member ma ON ma.judgment = j.iri
            JOIN judgment_member mb ON mb.judgment = j.iri AND mb.member > ma.member
-           JOIN matcher_stale stale ON stale.judgment = j.iri
-           WHERE j.verdict = 'cascade:Same' AND ${STANDS("j.iri")}) pair
+           WHERE j.verdict = 'cascade:Same'
+             AND ((EXISTS (SELECT 1 FROM matcher_stale stale WHERE stale.judgment = j.iri) AND ${STANDS("j.iri")})
+                  OR (j.attributed_to = 'cascade:CascadeMatcher' AND ${WITHDRAWN("j.iri")}))) pair
          JOIN entry_member ea ON ea.record = pair.a
          JOIN entry_member eb ON eb.record = pair.b
          WHERE ea.entry <> eb.entry
@@ -1151,15 +1195,18 @@ export class Reads {
          GROUP BY pair.a, pair.b ORDER BY pair.a, pair.b`,
       )
       .all()) {
+      const judgment = String(row["judgment"]);
+      const release = text(releaseOf.get(judgment) ?? {}, "release");
       items.push({
         kind: "no-longer-joined",
-        about: long(String(row["judgment"])),
+        about: long(judgment),
         names: [long(String(row["a"])), long(String(row["b"]))],
+        ...(release === null ? {} : { release: long(release) }),
       });
     }
     // M16: two medications in two entries whose current versions share an RxNorm code or an NDC, once, unless judged
-    // different or joined by a lapsed Same: that pair is listed above until answered, and an acknowledgement leaves it
-    // apart (M19).
+    // different or joined by a lapsed or withdrawn Same: that pair is listed above until answered, and an acknowledgement
+    // leaves it apart (M19).
     for (const row of this.db
       .prepare(
         `SELECT DISTINCT pair.a, pair.b FROM (
@@ -1175,8 +1222,10 @@ export class Reads {
            AND NOT EXISTS (SELECT 1 FROM judgment j
                            JOIN judgment_member ja ON ja.judgment = j.iri AND ja.member = pair.a
                            JOIN judgment_member jb ON jb.judgment = j.iri AND jb.member = pair.b
-                           JOIN matcher_stale stale ON stale.judgment = j.iri
-                           WHERE j.verdict = 'cascade:Same' AND ${STANDS("j.iri")})
+                           WHERE j.verdict = 'cascade:Same'
+                             AND ((EXISTS (SELECT 1 FROM matcher_stale stale WHERE stale.judgment = j.iri)
+                                   AND ${STANDS("j.iri")})
+                                  OR (j.attributed_to = 'cascade:CascadeMatcher' AND ${WITHDRAWN("j.iri")})))
          ORDER BY pair.a, pair.b`,
       )
       .all()) {

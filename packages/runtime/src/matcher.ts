@@ -328,6 +328,8 @@ function adoptionOf(
 /** A release's retraction of an assertion (N15), as its file states it. */
 export interface ReleaseRetraction {
   readonly name: string;
+  /** The rule list version that declared the rule wrong, which the retraction and its migration prov:used. */
+  readonly release: string;
   readonly triples: readonly Triple[];
 }
 
@@ -387,6 +389,7 @@ export async function releaseRetractions(
       const retraction = iri(name);
       taken.set(assertion, {
         name,
+        release,
         triples: [
           [retraction, iri(TYPE), iri(`${PROV}Activity`)],
           [retraction, iri(`${PROV}invalidated`), iri(assertion)],
@@ -411,7 +414,8 @@ function revisedBy(references: References, version: string): Set<string> {
 
 /**
  * The rule list version migration (N15): the retractions given, each filed where the layout files what states
- * prov:invalidated, and the act, a cascade:RuleListVersionMigration named by a new random ID (N7). Gives the act.
+ * prov:invalidated, and the act, a cascade:RuleListVersionMigration named by a new random ID that prov:used each release
+ * the retractions name (N7). Gives the act.
  */
 export function migrateRuleListVersions(
   context: StepContext,
@@ -439,6 +443,9 @@ export function migrateRuleListVersions(
       [act, iri(TYPE), iri(`${PROV}Activity`)],
       [act, iri(TYPE), iri(`${CASCADE}RuleListVersionMigration`)],
       [act, iri(`${PROV}startedAtTime`), literal(time.now(), `${XSD}dateTime`)],
+      ...[...new Set(retractions.map(({ release }) => release))].map(
+        (release): Triple => [act, iri(`${PROV}used`), iri(release)],
+      ),
     ],
   });
   return name;
