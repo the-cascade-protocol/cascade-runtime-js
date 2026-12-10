@@ -1179,6 +1179,17 @@ export class CorePod {
         ),
       );
       for (const [path, file] of this.#writing) this.#chain.set(path, file);
+      // The act is in the pod: the writer's head moves to it before the store takes the files, so a take that fails
+      // leaves the next act chained from this one.
+      if (head !== undefined) {
+        this.#head = head;
+        this.#headHeld = true;
+        const set = await timedAside("core-pod.step.keptAfter", () =>
+          this.#keptAfter(hashed),
+        );
+        if (set !== undefined) this.#head = head = { ...head, set };
+        await options.keepHead?.(head).catch(() => undefined);
+      }
       if (writes.committed.length > 0) {
         const stated = writes.stated;
         await kept.written(
@@ -1187,15 +1198,6 @@ export class CorePod {
             return triples === undefined ? { path } : { path, triples };
           }),
         );
-      }
-      if (head !== undefined) {
-        this.#head = head;
-        this.#headHeld = true;
-        const kept = await timedAside("core-pod.step.keptAfter", () =>
-          this.#keptAfter(hashed),
-        );
-        if (kept !== undefined) this.#head = head = { ...head, set: kept };
-        await options.keepHead?.(head).catch(() => undefined);
       }
       performed =
         typeof activity === "string" ? { wrote, activity } : { wrote };
