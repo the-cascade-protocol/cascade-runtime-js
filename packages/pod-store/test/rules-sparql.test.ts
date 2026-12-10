@@ -564,11 +564,6 @@ async function derivedOver(
  * fails, so the list is kept to what still differs.
  */
 const KNOWN: ReadonlyMap<string, string> = new Map([
-  // A note's status is read from cascade:noteOrDocumentContentStatus, not its cascade:workflowStatus (entry-rows.ts).
-  [
-    "narrative-text-of-an-entry derivations/status-sources.rq",
-    "status sources",
-  ],
   // A Same that used a version of a series the tables do not hold by its rule's kind does not lapse when the series is
   // revised (the ReferenceSeries filter).
   ...[
