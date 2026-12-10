@@ -53,15 +53,6 @@ export interface Store {
   add(triples: Iterable<Triple>, options: LoadOptions): Promise<void>;
   /** Removes a graph and its triples. */
   drop(graph: string): Promise<void>;
-  /**
-   * Removes from the graph every triple whose subject is one of the IRIs. Counting what it removes costs a query on
-   * each batch, so it gives how many only for `count`, else 0.
-   */
-  removeSubjects(
-    graph: string,
-    subjects: Iterable<string>,
-    options?: { count?: boolean },
-  ): Promise<number>;
   select(query: string, union: ReadonlySet<string>): Promise<Rows>;
   ask(query: string, union: ReadonlySet<string>): Promise<boolean>;
   construct(query: string, union: ReadonlySet<string>): Promise<Triple[]>;
@@ -70,21 +61,6 @@ export interface Store {
     triples: readonly Triple[],
     union: ReadonlySet<string>,
   ): Promise<boolean[]>;
-  /**
-   * A store of its own holding every graph this one lists, each blank node under the label it has here; this one is
-   * freed, before the new one is filled where it can be.
-   */
-  renewed(): Promise<Store>;
-  /**
-   * Every graph the store lists and every triple of each, as bytes `restore` reads into an empty store: what a store
-   * holds, kept outside it. Throws, writing nothing, for a graph it cannot name in them.
-   */
-  dump(): Promise<Uint8Array>;
-  /**
-   * Fills this store, which holds nothing, with what `dump` wrote: each graph listed, each triple in its graph, each
-   * blank node one node wherever it was, under a label of its own. Throws for bytes `dump` did not write.
-   */
-  restore(bytes: Uint8Array): Promise<void>;
   /** Releases what the store holds; a store freed is never read again. */
   free?(): void;
 }
@@ -146,23 +122,6 @@ export class Union implements Dataset {
   async add(triples: Iterable<Triple>, graph: string): Promise<void> {
     await timedAside("union.add", () => this.store.add(triples, { graph }));
     this.#graphs.add(graph);
-  }
-
-  /** Removes a graph and its triples, and takes it out of the union. */
-  async drop(graph: string): Promise<void> {
-    await timedAside("union.drop", () => this.store.drop(graph));
-    this.#graphs.delete(graph);
-  }
-
-  /** Removes from the graph every triple whose subject is one of the IRIs; gives how many it removed for `count`, else 0. */
-  removeSubjects(
-    graph: string,
-    subjects: Iterable<string>,
-    options?: { count?: boolean },
-  ): Promise<number> {
-    return timedAside("union.removeSubjects", () =>
-      this.store.removeSubjects(graph, subjects, options),
-    );
   }
 
   select(query: string): Promise<Rows> {
