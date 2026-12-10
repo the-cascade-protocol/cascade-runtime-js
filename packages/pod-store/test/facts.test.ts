@@ -182,3 +182,23 @@ test("an entry's lead gives every test code it states, of any kind, as panel-res
     ["urn:x:weight", "http://loinc.org/rdf#29463-7"],
   ]);
 });
+
+test("a search for a name is case-blind beyond A to Z", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "medication.ttl",
+    `:subject a cascade:Subject .
+     :folate a cascade:PrescribedOrReportedMedication .
+     :folateVersion prov:specializationOf :folate ; cascade:patient :subject ; cascade:drugName "Ácido fólico 5 mg" .
+     :folateRevision a cascade:Revision ; cascade:revisionOf :folate ; cascade:version :folateVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const found = (q: string) =>
+    new EntryCalls(store.db)
+      .entries({ kind: "medication", q, limit: 10 })
+      .items.map(({ name }) => name);
+  assert.deepEqual(found("ácido FÓLICO"), ["Ácido fólico 5 mg"]);
+});

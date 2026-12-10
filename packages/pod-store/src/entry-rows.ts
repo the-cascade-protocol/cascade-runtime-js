@@ -169,6 +169,14 @@ function valuesOf(
   };
 }
 
+/**
+ * A name or a search for one as the entries call compares them, case-blind in any script: SQLite's lower() folds A-Z
+ * alone, so "Ácido fólico" would never find "ácido fólico".
+ */
+export function searchKey(text: string): string {
+  return text.normalize("NFC").toLowerCase();
+}
+
 /** An entry's fields worked out from its members' current versions. */
 export interface EntryRow {
   readonly iri: string;
@@ -265,8 +273,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, status, criticality, date, date_key, date_from, status_from, abatement, sources)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -297,6 +305,7 @@ export class EntryRows {
             row.kind,
             row.lead,
             row.name,
+            row.name === null ? null : searchKey(row.name),
             row.status,
             row.criticality,
             row.date,

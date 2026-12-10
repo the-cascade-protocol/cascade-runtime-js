@@ -1,5 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { valuesReader } from "./entry-rows.js";
+import { searchKey, valuesReader } from "./entry-rows.js";
 import { KINDS, type MemberRead, Reads } from "./reads.js";
 import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
 import { long } from "./terms.js";
@@ -221,8 +221,8 @@ export class EntryCalls {
       values.push(asked.status);
     }
     if (asked.q !== undefined && asked.q !== "") {
-      where.push("instr(lower(name), lower(?)) > 0");
-      values.push(asked.q);
+      where.push("instr(name_key, ?) > 0");
+      values.push(searchKey(asked.q));
     }
     const sort = oneOf("sort", asked.sort, ["name", "date"]) ?? "name";
     const descending = oneOf("order", asked.order, ["asc", "desc"]) === "desc";

@@ -110,6 +110,8 @@ CREATE TABLE IF NOT EXISTS entry (
   kind        TEXT NOT NULL,
   lead        TEXT NOT NULL,
   name        TEXT,
+  -- The name as a search reads it (src/entry-rows.ts searchKey): its letters in lower case, in any script.
+  name_key    TEXT,
   status      TEXT,
   criticality TEXT,
   -- The date the entry sorts by: the one stated by the member the ladder ranks first among those that state one (C7).
