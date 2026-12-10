@@ -26,6 +26,8 @@ export interface EntriesRead {
   counts(judgment: string): Promise<boolean>;
   /** Every judgment that counts under the lens read. */
   counting(): Promise<readonly string[]>;
+  /** Each record an entry holds under the lens read, with that entry (cascade:inEntry). */
+  memberships(): Promise<readonly (readonly [string, string])[]>;
   /** Whom the record is about: its current version's patient when that is a subject, else whom a counting About ties it to (P8). */
   subjects(record: string): Promise<readonly string[]>;
   /** Whether the matcher judgment has lapsed: nothing took it back, and a newer table or rule list stopped it counting (M7). */
@@ -103,6 +105,9 @@ export async function entriesRead(
   const everyCounting = db.prepare(
     `SELECT iri FROM ${lensJudgments} ORDER BY iri`,
   );
+  const everyMember = db.prepare(
+    `SELECT record, entry FROM ${members} ORDER BY record`,
+  );
   const lapsed = db.prepare(
     `SELECT 1 FROM matcher_stale stale WHERE stale.judgment = ?
        AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = stale.judgment)`,
@@ -173,6 +178,16 @@ export async function entriesRead(
     counting() {
       return Promise.resolve(
         everyCounting.all().map((row) => long(String(row["iri"]))),
+      );
+    },
+    memberships() {
+      return Promise.resolve(
+        everyMember
+          .all()
+          .map(
+            (row) =>
+              [long(String(row["record"])), String(row["entry"])] as const,
+          ),
       );
     },
     subjects(record) {
