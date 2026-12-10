@@ -51,15 +51,12 @@ async function rowsOf(expected: Expected): Promise<string[][]> {
     .sort();
 }
 
-/** The `left_out` view's rows for the clinical records, each as record, reason and because. */
+/** The `left_out` view's rows, each as record, reason and because. */
 async function leftOut(fixture: string): Promise<string[][]> {
   const store = await fixtureStore(fixture);
   return store.db
     .prepare(
-      `SELECT DISTINCT left_out.record, left_out.reason, COALESCE(left_out.because, '') AS because FROM left_out
-       JOIN record ON record.iri = left_out.record
-       JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
-       WHERE left_out.reason <> 'cascade:NoCurrentVersion'`,
+      "SELECT DISTINCT record, reason, COALESCE(because, '') AS because FROM left_out",
     )
     .all()
     .map((row) =>
