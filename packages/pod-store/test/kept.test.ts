@@ -179,9 +179,9 @@ const held = (kept: Kept) =>
 
 /**
  * A pod of Priya's in memory whose disk fills partway through an entry, its store kept beside it at `place`, else in
- * memory: the entry's step fails with its first file in the pod, then is made again and lands.
+ * memory: the entry's step fails with its first file in the pod, then, when `retried`, is made again and lands.
  */
-async function enteredTwice(place: string | undefined) {
+async function enteredTwice(place: string | undefined, retried = true) {
   const subject = "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70";
   const files = new FillingFiles(ADDRESS);
   const time = new StoryTime();
@@ -219,9 +219,11 @@ async function enteredTwice(place: string | undefined) {
   files.room = 1;
   await assert.rejects(pod.enter(entry), /disk full/);
   files.room = Infinity;
-  time.begin("2026-01-05T09:11:00Z");
-  const entered = await pod.enter(entry);
-  assert.equal(entered.refused, undefined, entered.refused);
+  if (retried) {
+    time.begin("2026-01-05T09:11:00Z");
+    const entered = await pod.enter(entry);
+    assert.equal(entered.refused, undefined, entered.refused);
+  }
   return { files, kept: kept!, beside };
 }
 
@@ -243,5 +245,19 @@ test("a store a step's retry wrote to holds every file of the step, those an ear
   const fromFiles = await keptStore(files, ADDRESS, undefined, inputs);
   assert.deepEqual(held(kept), held(fromFiles));
   await kept.close?.();
+  await fromFiles.close?.();
+});
+
+test("a store kept after a step whose files landed in part is made again at the next open", async () => {
+  const { files, kept, beside } = await enteredTwice(
+    join(folder, "partly-written-once.db"),
+    false,
+  );
+  await kept.close?.();
+
+  const reopened = await keptStore(files, ADDRESS, beside, inputs);
+  const fromFiles = await keptStore(files, ADDRESS, undefined, inputs);
+  assert.deepEqual(held(reopened), held(fromFiles));
+  await reopened.close?.();
   await fromFiles.close?.();
 });
