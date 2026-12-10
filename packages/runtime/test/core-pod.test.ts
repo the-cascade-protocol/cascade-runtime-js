@@ -10,7 +10,15 @@ import type { Layout } from "../src/layout.js";
 import { storeKept } from "../src/node/store-kept.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { StepWrites } from "../src/pod.js";
-import { layout, replayed, RUNTIME, vocabulary } from "./vocabulary.js";
+import type { Triple } from "../src/rdf.js";
+import { References } from "../src/references.js";
+import {
+  layout,
+  replayed,
+  RUNTIME,
+  storyFrom,
+  vocabulary,
+} from "./vocabulary.js";
 import { archived, zipOf } from "./zip.js";
 
 const ADDRESS = "https://pod.example/";
@@ -451,6 +459,113 @@ describe("Checking the pod for a step's files before writing them · CorePod.fil
       message: "acts/a is in the pod already",
     });
     assert.equal(await files.read(FRESH[0]!), undefined);
+  });
+});
+
+/** Files whose writes fail while `failing` is set, as a Solid server's 5xx or a dropped connection fails them. */
+class Unwritable extends MemoryFiles {
+  failing = false;
+
+  #check(): void {
+    if (this.failing) throw new Error("the server is down");
+  }
+
+  override async write(path: string, bytes: Uint8Array): Promise<void> {
+    this.#check();
+    return super.write(path, bytes);
+  }
+
+  override async writeNew(path: string, bytes: Uint8Array): Promise<boolean> {
+    this.#check();
+    return super.writeNew(path, bytes);
+  }
+
+  override async replace(
+    path: string,
+    bytes: Uint8Array,
+    holds: Uint8Array | undefined,
+  ): Promise<boolean> {
+    this.#check();
+    return super.replace(path, bytes, holds);
+  }
+}
+
+/**
+ * A matcher run whose files the pod fails to take leaves the store as it was: the run made again files what the rule
+ * gives, as though the first had never run.
+ * @rule runtime/matcher.feature M3
+ */
+describe("Running the matcher again after a run the pod failed to write · CorePod.match(), CorePod.matchWithTheOwed()", () => {
+  // Cleo's entry brings Aspirin, Bayer aspirin and Ecotrin, all RxNorm 1191: two Sames by code (M3's example).
+  it("files the run's Sames in the pod", async () => {
+    const files = await vocabulary();
+    const { story, folder } = await storyFrom(
+      "runtime/matcher.feature",
+      "three records of one code are two judgments, each record compared with those taken before it",
+    );
+    const pod = new Unwritable(story.address);
+    const core = new CorePod({
+      ...(await options(pod)),
+      address: story.address,
+      subject: story.subject,
+      references: () =>
+        References.of(files, `${folder}/references/`, newStore, files),
+    });
+    assert.equal((await core.create()).refused, undefined);
+    const path = "runtime/scripted-input/cleo/entries/entry.ttl";
+    const entered = await core.enter({
+      bytes: (await files.read(path)) ?? new Uint8Array(),
+      base: files.iri + path,
+      name: path,
+    });
+    assert.equal(entered.refused, undefined);
+    pod.failing = true;
+    await assert.rejects(core.match(entered.activity), /the server is down/);
+    pod.failing = false;
+    assert.equal((await core.matchWithTheOwed()).refused, undefined);
+
+    const triples: Triple[] = [];
+    for (const at of await pod.list(""))
+      if (at.endsWith(".ttl"))
+        triples.push(
+          ...(
+            await parseGraph(
+              (await pod.read(at)) ?? new Uint8Array(),
+              story.address + at,
+              newStore,
+            )
+          ).triples,
+        );
+    const objects = (subject: string, property: string) =>
+      triples
+        .filter(([s, p]) => s.value === subject && p.value === property)
+        .map(([, , o]) => o.value);
+    const name = new Map(
+      triples
+        .filter(([, p]) => p.value === `${CASCADE}allergenName`)
+        .flatMap(([version, , named]) =>
+          objects(version.value, `${PROV}specializationOf`).map(
+            (record) => [record, named.value] as const,
+          ),
+        ),
+    );
+    const aspirins = new Set(["Aspirin", "Bayer aspirin", "Ecotrin"]);
+    const sames = triples
+      .filter(
+        ([, p, o]) =>
+          p.value === `${CASCADE}verdict` && o.value === `${CASCADE}Same`,
+      )
+      .map(([same]) =>
+        objects(same.value, `${PROV}hadMember`)
+          .map((member) => name.get(member) ?? member)
+          .sort(),
+      )
+      .filter((members) => members.every((member) => aspirins.has(member)))
+      .sort();
+    assert.deepEqual(sames, [
+      ["Aspirin", "Bayer aspirin"],
+      ["Bayer aspirin", "Ecotrin"],
+    ]);
   });
 });
 
