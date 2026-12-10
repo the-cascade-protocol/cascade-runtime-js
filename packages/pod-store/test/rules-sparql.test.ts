@@ -564,16 +564,6 @@ async function derivedOver(
  * fails, so the list is kept to what still differs.
  */
 const KNOWN: ReadonlyMap<string, string> = new Map([
-  // A medication member that states no status is taken as the entry's status member (#1231).
-  ...[
-    "matcher-same-brand-generic",
-    "matcher-same-ndc-code",
-    "matcher-same-product-code",
-    "medication-lifecycles",
-    "medications-possibly-the-same",
-  ].map(
-    (fixture) => [`${fixture} derivations/status-sources.rq`, "#1231"] as const,
-  ),
   // A note's status is read from cascade:noteOrDocumentContentStatus, not its cascade:workflowStatus (entry-rows.ts).
   [
     "narrative-text-of-an-entry derivations/status-sources.rq",
