@@ -142,7 +142,7 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
     reads(store)
       .review()
       .flatMap((item) =>
-        item.names.map((name) => [item.kind, item.about, name]),
+        item.names.map(({ iri }) => [item.kind, item.about, iri]),
       ),
   "left-out": (store) =>
     reads(store)

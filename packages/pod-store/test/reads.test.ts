@@ -219,7 +219,11 @@ const CLOCK = `:skewed a prov:Activity, cascade:DocumentImport .
 
 test("a finding that a writer's clock was behind waits on the person, naming its revision (A19)", async () => {
   assert.deepEqual((await reads({ "f.ttl": CLOCK })).review(), [
-    { kind: "clock-behind", about: `${X}behind`, names: [`${X}r`] },
+    {
+      kind: "clock-behind",
+      about: `${X}behind`,
+      names: [{ iri: `${X}r`, is: "revision" }],
+    },
   ]);
 });
 
@@ -252,7 +256,10 @@ test("a person's judgment another withdrew waits on the person", async () => {
     {
       kind: "withdrawn-by-another",
       about: `${X}same`,
-      names: [`${X}a`, `${X}b`],
+      names: [
+        { iri: `${X}a`, is: "record" },
+        { iri: `${X}b`, is: "record" },
+      ],
     },
   ]);
 });

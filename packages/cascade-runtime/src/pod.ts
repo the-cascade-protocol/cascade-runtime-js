@@ -36,7 +36,7 @@ import {
   Union,
 } from "@cascade-runtime/runtime";
 import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
-import { storeAgreement } from "./pod-tools.js";
+import { type Agreement, storeAgreement } from "./pod-tools.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import { type Described, Description } from "./described.js";
@@ -262,7 +262,7 @@ export interface Pod {
    * Where an arrival is owed, a call made before the open's step starts (at the next timer turn) runs before it, over
    * the pod as it was.
    */
-  agreement(): Promise<TextRow[]>;
+  agreement(): Promise<Agreement[]>;
   /**
    * The classes the app's tables give each active medication of the pod
    * (`tables/medication-classes-through-precise-ingredients.rq`): the entry
@@ -763,7 +763,7 @@ class OpenPod implements Pod {
     });
   }
 
-  agreement(): Promise<TextRow[]> {
+  agreement(): Promise<Agreement[]> {
     return this.#next(() => Promise.resolve(storeAgreement(this.store)));
   }
 

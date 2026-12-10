@@ -26,12 +26,19 @@ type ClinVarSays =
       readonly genes?: readonly string[];
     };
 
+/** How a report's ACMG value stands to what one ClinVar row holds (`agreementOf`). */
+export type AgreementVerdict =
+  "labs disagree" | "agrees" | "differs" | "as ClinVar writes it";
+
 /** A row of `Pod.agreement()`: how a report stands to the ClinVar row its variant finds, in a version. */
-interface AgreementVerdict {
-  readonly report?: string;
-  readonly row?: string;
-  readonly origin?: string;
-  readonly verdict?: string;
+export interface Agreement {
+  /** The variant interpretation record. */
+  readonly report: string;
+  /** The ClinVar row its variant finds. */
+  readonly row: string;
+  /** The version of the variant classifications table that holds the row. */
+  readonly origin: string;
+  readonly verdict: AgreementVerdict;
 }
 
 /** The five ACMG classifications; sub-tiers such as low penetrance and VUS-high are not among them. */
@@ -54,7 +61,7 @@ const CONFLICTING = ["ClinVarConflicting", "ClinVarConflictingData"].map(
 export function agreementOf(
   acmg: string,
   held: readonly string[],
-): "labs disagree" | "agrees" | "differs" | "as ClinVar writes it" {
+): AgreementVerdict {
   if (held.some((each) => CONFLICTING.includes(each))) return "labs disagree";
   if (held.includes(acmg)) return "agrees";
   if (held.some((each) => ACMG.includes(each))) return "differs";
@@ -156,7 +163,7 @@ export function reportsDifferingFromClinVar(
     verdicts,
   }: {
     says: ReadonlyMap<string, ClinVarSays>;
-    verdicts: readonly AgreementVerdict[];
+    verdicts: readonly Agreement[];
   },
 ): ReportDifferingFromClinVar[] {
   const reported = reportsByVariant(reports.map(textRow));
@@ -218,7 +225,7 @@ function variantEntries(
 function reportDiffers(
   report: string,
   says: ClinVarSays | undefined,
-  verdicts: readonly AgreementVerdict[],
+  verdicts: readonly Agreement[],
 ): boolean {
   if (says?.found !== "rows") return false;
   const [row] = says.rows;

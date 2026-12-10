@@ -36,7 +36,7 @@ import { DESCRIBED, Description } from "../described.js";
 import { LOOKUPS, type Lookups, lookupsOf, withLookups } from "../lookups.js";
 import { givenSecret, podKey, secretChecked } from "../encrypted.js";
 import { acceptOptions } from "../options.js";
-import { storeAgreement } from "../pod-tools.js";
+import { type Agreement, storeAgreement } from "../pod-tools.js";
 import {
   acceptImportOptions,
   adaptersLoaded,
@@ -86,6 +86,7 @@ export { sixWords, typedWords } from "../six-words.js";
 export { codeStems, type CodeStems, terms, type Terms } from "../terms.js";
 export { finishSignIn, popupSignIn, type PopupOptions } from "./sign-in.js";
 export type { Checked, Tables } from "../tables.js";
+export type { Agreement, AgreementVerdict } from "../table-checks.js";
 export type {
   Absence,
   Backing,
@@ -705,7 +706,7 @@ class BrowserPod implements Pod {
   }
 
   /** From the store, which answers before the engine has loaded, as its other calls do. */
-  async agreement(): Promise<TextRow[]> {
+  async agreement(): Promise<Agreement[]> {
     if (this.#closed) throw new Error(`the pod at ${this.address} is closed`);
     return storeAgreement(this.store);
   }
