@@ -321,6 +321,37 @@ describe("Checking a model's reply against a person's records · checkReply(), r
       );
     });
 
+    it("holds a value by the label the pod gives it, beside its code", async () => {
+      const [route] = await pointedIn(
+        {
+          ...PRIYA,
+          facts: async () => [
+            ...priya.facts,
+            {
+              entry: HBA1C,
+              field: `${NS}dosageRouteCode`,
+              value: "http://snomed.info/id/26643006",
+              valueLabel: "Oral route",
+              record: "urn:uuid:2a2516eb-46b0-8352-9042-93639f23ae9c",
+              version: "",
+              lead: false,
+            },
+          ],
+        },
+        fact(HBA1C, "value", { property: "dosageRouteCode" }),
+      );
+      assert.deepEqual(
+        route!.filled!.held.flatMap((item) => item.fields),
+        [
+          {
+            name: "dosageRouteCode",
+            value: "http://snomed.info/id/26643006",
+            label: "Oral route",
+          },
+        ],
+      );
+    });
+
     it("returns `no such field` for a property the view entry does not hold", async () => {
       const [none] = await pointed(
         fact(HBA1C, "value", { property: "dispenseDaysSupply" }),
