@@ -110,7 +110,8 @@ export async function fileJudgment(
       context.newStore,
     );
     if (
-      statedOf(before.triples, one.value) !== statedOf(filed.triples, one.value)
+      statedOf(untyped(before.triples), one.value) !==
+      statedOf(untyped(filed.triples), one.value)
     ) {
       const [was] = recordersOf(before.triples);
       const [now] = recordersOf(filed.triples);
@@ -174,6 +175,22 @@ function recordersOf(triples: readonly Triple[]): string[] {
     .flatMap(([association]) =>
       graph.objects(association, `${PROV}agent`).map((agent) => agent.value),
     );
+}
+
+/**
+ * `triples` but the recorder's type as a person, which the first filing adds where nothing types the recorder and a
+ * retry, meeting the pod that now types it, does not.
+ */
+function untyped(triples: readonly Triple[]): Triple[] {
+  const recorders = new Set(recordersOf(triples));
+  return triples.filter(
+    ([s, p, o]) =>
+      !(
+        recorders.has(s.value) &&
+        p.value === `${RDF}type` &&
+        o.value === `${PROV}Person`
+      ),
+  );
 }
 
 /**
