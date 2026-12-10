@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+import { AdapterError, type Adapter } from "../src/adapter.js";
+import { MemoryFiles } from "../src/files.js";
+import { importersNamed } from "../src/importers.js";
+import { checkouts } from "../src/node/components.js";
+import { localVocabulary } from "../src/node/runtime.js";
+import { storeKept } from "../src/node/store-kept.js";
+import { OxigraphStore } from "../src/oxigraph-store.js";
+import { importing, PERFORMERS, replay, type Replayed } from "../src/replay.js";
+import type { Step, Story } from "../src/story.js";
+import { layout, ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
+
+// A story is a pod's address, its owner, and the dated steps that happened to it. `replay()` performs the steps in order
+// on a pod and returns what each wrote or why it was refused.
+
+const ADDRESS = "https://pod.example/";
+const SUBJECT = "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53";
+
+const storyOf = (...steps: Step[]): Story => ({
+  address: ADDRESS,
+  subject: SUBJECT,
+  steps,
+});
+
+const creation = (name: string, when: string): Step => ({
+  name,
+  when,
+  happened: { kind: "creation" },
+});
+
+/** The options every replay here shares, apart from its performers. */
+async function replaying(story: Story, pod: MemoryFiles) {
+  return {
+    runtime: RUNTIME,
+    story,
+    source: new MemoryFiles("https://vocabulary.example/"),
+    vocabulary: await vocabulary(),
+    folder: "",
+    title: "",
+    pod,
+    layout: await layout(),
+    newStore: () => new OxigraphStore(),
+    keptStore: await storeKept(),
+  };
+}
+
+describe("Replaying a story whose step is refused · replay()", () => {
+  const pod = new MemoryFiles(ADDRESS);
+  let replayed: Replayed;
+
+  before(async () => {
+    const story = storyOf(
+      creation("create", "2026-02-01T08:00:00Z"),
+      {
+        name: "refused",
+        when: "2026-02-01T08:30:00Z",
+        happened: { kind: "entry", file: "entry.ttl" },
+      },
+      {
+        name: "export",
+        when: "2026-02-02T08:00:00Z",
+        happened: { kind: "import", export: "e", converted: "c" },
+      },
+    );
+    replayed = await replay({
+      ...(await replaying(story, pod)),
+      performers: {
+        creation: PERFORMERS.creation,
+        // An entry that states a version of no draft, which A-rules refuse.
+        entry: (pod, step, { time }) => {
+          time.begin(step.when);
+          return pod.enter({
+            bytes: new TextEncoder().encode(
+              `@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:1e6c3a8d-5f27-4b90-9d4e-a7b2c8f0e513> a prov:Activity .
+<urn:cascade:output-0> a <https://ns.cascadeprotocol.org/cascade#AllergyOrIntolerance> .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  <https://ns.cascadeprotocol.org/cascade#patient> <${SUBJECT}> .
+<urn:cascade:zz-version> prov:specializationOf <urn:cascade:no-draft> .`,
+            ),
+            base: ADDRESS,
+            name: "entry.ttl",
+          });
+        },
+      },
+    });
+  });
+
+  it("returns the refused step with the sentence refusing it and no file written", () => {
+    const [, refused] = replayed.steps;
+    assert.deepEqual(
+      [refused?.step.name, refused?.wrote, refused?.refused],
+      [
+        "refused",
+        [],
+        "entry.ttl: urn:cascade:zz-version is the version of no draft",
+      ],
+    );
+  });
+
+  it("leaves the pod holding only the files the steps before the refused one wrote, and the manifest and type index every step writes (A13, A15)", async () => {
+    const [created] = replayed.steps;
+    const { manifest, typeIndex } = await layout();
+    assert.equal(created?.refused, undefined);
+    assert.deepEqual(
+      await pod.list(""),
+      [...(created?.wrote ?? []), manifest, typeIndex].sort(),
+    );
+  });
+
+  it("goes on to the step after the refused one", () => {
+    assert.equal(replayed.stopped?.step.name, "export");
+  });
+
+  it("stops at a step whose kind it is given no performer for, naming the kind", () => {
+    assert.ok(
+      replayed.stopped?.why.includes("kind import"),
+      replayed.stopped?.why,
+    );
+  });
+
+  it("returns only the steps it performed before it stopped", () => {
+    assert.deepEqual(
+      replayed.steps.map(({ step }) => step.name),
+      ["create", "refused"],
+    );
+  });
+});
+
+describe("Replaying an import of a download its only adapter does not read · replay(), importing()", () => {
+  let refused: string | undefined;
+  let kept: MemoryFiles;
+
+  before(async () => {
+    const local = await localVocabulary(ROOT);
+    const source = new MemoryFiles("https://vocabulary.example/");
+    const cda = await local.files.read(
+      "runtime/scripted-input/finn/downloads/not-a-ccda.xml",
+    );
+    assert.ok(cda !== undefined);
+    await source.write("s/downloads/not-a-ccda.xml", cda);
+    kept = new MemoryFiles(source.iri);
+    const declining: Adapter = {
+      accepts: () => Promise.resolve(false),
+      convert: () =>
+        Promise.reject(new AdapterError("document", "it is not read")),
+      free: () => Promise.resolve(),
+    };
+    const replayed = await replay({
+      ...(await replaying(
+        storyOf(creation("create", "2026-06-01T09:00:00Z"), {
+          name: "cda",
+          when: "2026-06-04T11:00:00Z",
+          happened: {
+            kind: "import",
+            export: "downloads/not-a-ccda.xml",
+            converted: "bridge/cda",
+          },
+        }),
+        new MemoryFiles(ADDRESS),
+      )),
+      source,
+      folder: "s",
+      importers: importersNamed((await checkouts(ROOT)).config.importers),
+      performers: {
+        ...PERFORMERS,
+        import: importing(() => Promise.resolve(() => [declining]), kept),
+      },
+    });
+    refused = replayed.steps.find(({ step }) => step.name === "cda")?.refused;
+  });
+
+  it("refuses the step, saying no adapter accepts the document", () => {
+    assert.match(refused ?? "", /no adapter of .* accepts it/);
+  });
+
+  it("keeps no conversion of it", async () => {
+    assert.deepEqual(await kept.list(""), []);
+  });
+});
