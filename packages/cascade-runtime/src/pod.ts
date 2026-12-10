@@ -1234,6 +1234,7 @@ function coreOver(
       held: kept.held,
       written: (files) => kept.written(files),
       step: (work) => kept.step?.(work) ?? work(),
+      missed: () => kept.missed?.(),
     }),
     pod,
     address,

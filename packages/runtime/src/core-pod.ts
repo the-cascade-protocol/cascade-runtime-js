@@ -1192,10 +1192,10 @@ export class CorePod {
         if (set !== undefined) this.#head = head = { ...head, set };
         await options.keepHead?.(head).catch(() => undefined);
       }
-      if (writes.committed.length > 0) {
+      if (writes.taken.length > 0) {
         const stated = writes.stated;
         await kept.written(
-          writes.committed.map((path) => {
+          writes.taken.map((path) => {
             const triples = stated.get(path);
             return triples === undefined ? { path } : { path, triples };
           }),
@@ -1206,6 +1206,8 @@ export class CorePod {
     try {
       performed = await (kept.step === undefined ? run() : kept.step(run));
     } catch (error) {
+      // Files of a step that failed once they began to land may be in the pod, which the store did not take.
+      if (writes.began) kept.missed?.();
       if (!(error instanceof Refusal) || error instanceof Unopened) throw error;
       performed = { wrote: [], refused: error.message };
     } finally {

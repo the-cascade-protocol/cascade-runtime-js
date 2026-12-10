@@ -59,6 +59,11 @@ export interface KeptStore {
    * pod did not take (a failed write, a refusal) leaves the store as it was.
    */
   step?<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * Told that a step failed once its files began to land: the pod may hold some of them, which the store did not take,
+   * so the store no longer matches the pod, and where it is kept it is made again at the next open.
+   */
+  missed?(): void;
   /** Keeps the store, where it is kept between sessions, at the pod's revision now: the pod calls it after each step. */
   keep?(): Promise<void>;
   /** Lets go of what the store holds open, a file it is kept in among it; the pod calls it as it closes, last. */

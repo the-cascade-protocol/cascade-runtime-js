@@ -85,11 +85,13 @@ export class StepWrites {
   readonly #fixed = new Set<string>();
   #act: Act | undefined;
   #committed: readonly string[] = [];
+  #taken: readonly string[] = [];
+  #began = false;
 
-  /** The statements of each file `commit` wrote that was given as triples, the act's among them. */
+  /** The statements of each file of `taken` that was given as triples, the act's among them. */
   get stated(): ReadonlyMap<string, readonly Triple[]> {
     const written = new Map<string, readonly Triple[]>();
-    for (const path of this.#committed) {
+    for (const path of this.#taken) {
       const triples = this.#stated.get(path);
       if (triples !== undefined) written.set(path, triples);
     }
@@ -99,6 +101,19 @@ export class StepWrites {
   /** Every file `commit` wrote, those that arrived from another writer and the act's among them. */
   get committed(): readonly string[] {
     return this.#committed;
+  }
+
+  /**
+   * Every file of the step the pod holds once `commit` is done: those it wrote, and those the pod held already with the
+   * same bytes, which a try of the step that failed partway may have left there.
+   */
+  get taken(): readonly string[] {
+    return this.#taken;
+  }
+
+  /** Whether `commit` began writing: once it has, a failure may leave some of the step's files in the pod. */
+  get began(): boolean {
+    return this.#began;
   }
 
   /**
@@ -192,8 +207,13 @@ export class StepWrites {
       this.#stated.set(act.path, triples);
       fresh.push([act.path, ntriples(triples)]);
     }
+    this.#began = true;
     await this.#write(pod, fresh);
     this.#committed = fresh.map(([path]) => path);
+    this.#taken = [
+      ...this.#files.keys(),
+      ...(act === undefined ? [] : [act.path]),
+    ];
     return fresh.flatMap(([path]) => (this.#arrived.has(path) ? [] : [path]));
   }
 

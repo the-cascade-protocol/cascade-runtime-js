@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { keptOn } from "../src/kept.js";
-import { derivedSql, keptStore, layoutSql } from "../src/node.js";
+import { PodStore } from "../src/index.js";
+import { derivedSql, keptStore, layoutSql, newPodStore } from "../src/node.js";
 import { openWasmDatabase, sqlite } from "../src/wasm-database.js";
 import { type StoreImages, wasmShelf } from "../src/wasm-shelf.js";
 import { PREFIXES } from "./derived.js";
@@ -169,3 +170,43 @@ test("a transaction whose commit fails is taken back, and the next one, nested w
   ]);
   db.close();
 });
+
+for (const [name, made] of [
+  ["the native binding", () => Promise.resolve(newPodStore())],
+  [
+    "SQLite's WebAssembly build",
+    async () => PodStore.made(openWasmDatabase(await sqlite()), layoutSql()),
+  ],
+] as const)
+  test(`on ${name}, a step's transactions nest in it, and a step that throws undoes all it wrote, leaving the next transaction clean`, async () => {
+    const store = await made();
+    const files = () =>
+      store.db
+        .prepare("SELECT path FROM file ORDER BY path")
+        .all()
+        .map((row) => row["path"]);
+    await assert.rejects(
+      store.step(async () => {
+        store.load("a.ttl", []);
+        store.transaction(() => store.load("b.ttl", []));
+        assert.throws(() =>
+          store.transaction(() => {
+            store.load("c.ttl", []);
+            throw new Error("inner");
+          }),
+        );
+        // The inner transaction that threw took back its own file alone.
+        assert.deepEqual(files(), ["a.ttl", "b.ttl"]);
+        throw new Error("step");
+      }),
+      /step/,
+    );
+    assert.deepEqual(files(), []);
+    store.transaction(() => store.load("d.ttl", []));
+    await store.step(async () => {
+      store.load("e.ttl", []);
+      store.transaction(() => store.load("f.ttl", []));
+    });
+    assert.deepEqual(files(), ["d.ttl", "e.ttl", "f.ttl"]);
+    store.db.close();
+  });
