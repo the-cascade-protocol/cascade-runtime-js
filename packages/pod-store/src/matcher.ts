@@ -1034,6 +1034,11 @@ export class PodMatcher {
     const used = db.prepare(
       "SELECT source FROM judgment_derived_from WHERE judgment = ?",
     );
+    const ofReferenceSeries = db.prepare(
+      `SELECT 1 FROM version JOIN is_a ON is_a.subject = version.record AND is_a.class = 'cascade:ReferenceSeries'
+       WHERE version.iri = ?`,
+    );
+    const versionsOf = db.prepare("SELECT iri FROM version WHERE record = ?");
     const hashes = db.prepare(
       `SELECT DISTINCT hash.object AS hash FROM matcher_assertion assertion
        JOIN other row ON row.predicate = 'cascade:rowOfRuleListVersion' AND row.object = assertion.rule_list_version
@@ -1077,21 +1082,30 @@ export class PodMatcher {
       const kindVersions = new Set(
         table === undefined ? [] : this.#rows.origins(table.table),
       );
+      // Every version of a reference series it used, of its rule's table kind or not: a revised one stops it counting
+      // unless the series' current version joins its members.
       const origins = used
         .all(same.iri)
         .map((row) => String(row["source"]))
-        .filter((source) => kindVersions.has(source));
+        .filter((source) => ofReferenceSeries.get(source) !== undefined);
+      const revisedSeries = origins
+        .filter((origin) => !this.#rows.current(origin))
+        .map((origin) => this.#rows.series(origin));
+      // One whose rule reads a table and that used no version of that table's kind is not filed again.
+      const refiled =
+        table === undefined ||
+        origins.some((origin) => kindVersions.has(origin));
       const members = this.#membersOf
         .all(same.iri)
         .map((row) => String(row["member"]));
       // Asserted under the current rule list itself, its rule runs the query it ran.
       const queryChanged = !runsItsQuery(same.iri, same.rule, short(rule.hash));
       const asked = { iri: same.iri, rule: same.rule, hash: short(rule.hash) };
-      if (table !== undefined && origins.length === 0) {
+      const revised = revisedSeries.length > 0;
+      if (!refiled && !revised) {
         judged.push({ ...asked, members, stale: false });
         continue;
       }
-      const revised = origins.some((origin) => !this.#rows.current(origin));
       // Not filing, only a revised table needs the rule asked; the query hash is read after.
       if (!file && !revised) {
         judged.push({ ...asked, members, stale: false });
@@ -1120,14 +1134,22 @@ export class PodMatcher {
           byCodePoint(arrival(b), arrival(a)) || byCodePoint(long(b), long(a)),
       );
       if (queryChanged || revised) {
-        const joined = [...now.values()].some((byOrigin) =>
-          [...byOrigin.values()].some(
-            (others) => others.length === members.length - 1,
-          ),
+        const joinedUnder = (version: string): boolean =>
+          [...now.values()].some(
+            (byOrigin) =>
+              (byOrigin.get(version)?.length ?? 0) === members.length - 1,
+          );
+        const joined = revisedSeries.every((series) =>
+          versionsOf
+            .all(series)
+            .map((row) => String(row["iri"]))
+            .some(
+              (version) => this.#rows.current(version) && joinedUnder(version),
+            ),
         );
-        // Revised, a Same the current version does not join counts no longer (M7's lens part).
+        // Revised, a Same a revised series' current version does not join counts no longer (M7's lens part).
         judged.push({ ...asked, members, stale: revised && !joined });
-        if (revised && !queryChanged && joined) continue;
+        if (!refiled || (revised && !queryChanged && joined)) continue;
         const record = latestFirst.find((member) => now.has(member));
         if (record === undefined) continue;
         for (const [origin, others] of now.get(record) ?? [])
