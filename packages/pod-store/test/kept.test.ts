@@ -72,7 +72,7 @@ test("a kept store that cannot be removed leaves the file alone, and this open's
   await store.close?.();
 });
 
-test("a store a step's files failed to land in is not kept at the pod's revision, so the next open makes it again", async () => {
+test("a store a step's files failed to land in is not kept at the pod's revision, though a later step lands, so the next open makes it again", async () => {
   const { files, imported } = await priyasPod();
   await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
   const path = join(folder, "failed-take.db");
@@ -82,6 +82,7 @@ test("a store a step's files failed to land in is not kept at the pod's revision
   const opened = await keptStore(files, ADDRESS, beside);
   assert.equal(opened.made, false);
   await assert.rejects(opened.written([{ path: "records/not-written.ttl" }]));
+  await opened.written([]);
   await opened.close?.();
 
   const next = await keptStore(files, ADDRESS, beside);

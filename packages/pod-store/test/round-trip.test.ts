@@ -126,3 +126,21 @@ test("what no fixture holds comes back out: a literal with a language, literals 
   assert.deepEqual(await differences(store, files), []);
   store.db.close();
 });
+
+test("a file that makes one statement twice loads, and the statement is held once, where it would be were it made once", async () => {
+  const path = "records/twice.ttl";
+  const once = await parsed(
+    `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix : <urn:x:> .
+     :r a cascade:AllergyOrIntolerance ; cascade:sourceRecordId "r1" ; cascade:serverBaseUrl "https://a.example" ; :says "x" .`,
+    path,
+  );
+  const store = newPodStore();
+  store.load(path, [...once, ...once]);
+  assert.deepEqual(
+    store.db.prepare("SELECT source_record_id FROM record").all(),
+    [{ source_record_id: "r1" }],
+  );
+  assert.deepEqual(await differences(store, new Map([[path, once]])), []);
+  assert.equal([...store.statements()].length, once.length);
+  store.db.close();
+});

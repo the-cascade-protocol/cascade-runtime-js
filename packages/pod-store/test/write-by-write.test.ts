@@ -3,7 +3,14 @@ import { test } from "node:test";
 import type { Triple } from "@cascade-runtime/runtime";
 import { PodMatcher } from "../src/matcher.js";
 import { newPodStore, PodIndex } from "../src/node.js";
-import { ADDRESS, fixtureFiles, fixtureNames, vocabulary } from "./fixtures.js";
+import {
+  ADDRESS,
+  fixtureFiles,
+  fixtureNames,
+  parsed,
+  vocabulary,
+} from "./fixtures.js";
+import { PREFIXES } from "./derived.js";
 import { ruleListOf } from "./rule-list.js";
 import { takeFixtureRows } from "./table-rows.js";
 
@@ -94,3 +101,41 @@ for (const fixture of await fixtureNames(vocabulary.files))
         );
     }
   });
+
+// C7, written as a person answers a clock finding: the discount after the pulls. Before it, the revision from the clock
+// that was behind is not current; filed, it stands beside the latest and the least IRI picks it; retracted, the
+// ranking is as it was.
+test("a ClockDiscounted filed after the pulls makes current a revision of the act that was not, and its retraction undoes it (C7)", async () => {
+  const index = new PodIndex(newPodStore(), unread, ADDRESS);
+  const take = async (path: string, turtle: string) =>
+    index.take([{ path, triples: await parsed(PREFIXES + turtle, path) }]);
+  const current = () =>
+    index.store.db
+      .prepare("SELECT revision FROM current WHERE record = 'urn:x:gout'")
+      .get()?.["revision"];
+  await take(
+    "records.ttl",
+    `:subject a cascade:Subject .
+:gout a cascade:ProblemOrDiagnosis .
+:goutActive prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
+:goutResolved prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
+:aSkewed a cascade:Revision ; cascade:revisionOf :gout ; cascade:version :goutActive ; prov:wasGeneratedBy :skewedPull ;
+  prov:generatedAtTime "2026-01-20T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-20T00:00:00Z"^^xsd:dateTime .
+:bLater a cascade:Revision ; cascade:revisionOf :gout ; cascade:version :goutResolved ; prov:wasGeneratedBy :theirPull ;
+  prov:generatedAtTime "2026-01-25T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-25T00:00:00Z"^^xsd:dateTime .
+:person a prov:Person .`,
+  );
+  assert.equal(current(), "urn:x:bLater");
+  await take(
+    "judgments/discounted.ttl",
+    `:discounted a cascade:Judgment ; cascade:verdict cascade:ClockDiscounted ; prov:hadMember :skewedPull ;
+  prov:wasAttributedTo :person ; prov:generatedAtTime "2026-01-26T00:00:00Z"^^xsd:dateTime .`,
+  );
+  assert.equal(current(), "urn:x:aSkewed");
+  await take(
+    "retractions/discounted.ttl",
+    `:retraction a prov:Activity ; prov:invalidated :discounted ; prov:wasAssociatedWith :person ;
+  prov:startedAtTime "2026-01-27T00:00:00Z"^^xsd:dateTime .`,
+  );
+  assert.equal(current(), "urn:x:bLater");
+});

@@ -96,7 +96,7 @@ describe("the arrivals the matcher has not taken", () => {
 });
 
 describe("a record's current version with files the store does not hold yet", () => {
-  it("is the ladder's pick over them too, and leaves what the store holds as it was (C2)", async () => {
+  it("is the ladder's pick over them too, and leaves what the store holds, and what it knows of it, as it was (C2)", async () => {
     const store = newPodStore();
     await loadTurtle(store, "records.ttl", POD);
     workOutAll(store);
@@ -107,10 +107,12 @@ describe("a record's current version with files the store does not hold yet", ()
         `${PREFIXES}
         :allergyV3 prov:specializationOf :allergy .
         :allergyR3 a cascade:Revision ; cascade:revisionOf :allergy ; cascade:version :allergyV3 ;
-          prov:wasRevisionOf :allergyR2 ; cascade:observedAsOf "2026-03-01T00:00:00Z"^^xsd:dateTime .`,
+          prov:wasRevisionOf :allergyR2 ; prov:wasDerivedFrom :third ;
+          cascade:observedAsOf "2026-03-01T00:00:00Z"^^xsd:dateTime .`,
         "later.ttl",
       ),
     };
+    const loads = store.loads;
     assert.deepEqual(
       held.currentWith(["urn:x:allergy"], [later]),
       new Map([["urn:x:allergy", "urn:x:allergyV3"]]),
@@ -118,6 +120,15 @@ describe("a record's current version with files the store does not hold yet", ()
     assert.deepEqual(
       held.currentOf(["urn:x:allergy"]),
       new Map([["urn:x:allergy", "urn:x:allergyV2"]]),
+    );
+    assert.equal(store.loads, loads);
+    // No revision the store holds is derived from :third, so a file describing it gives it no document row.
+    await loadTurtle(store, "third.ttl", `:third :says "third" .`);
+    assert.deepEqual(
+      store.db
+        .prepare("SELECT iri FROM document WHERE iri = 'urn:x:third'")
+        .all(),
+      [],
     );
   });
 });
