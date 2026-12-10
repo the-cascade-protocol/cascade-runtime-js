@@ -789,8 +789,9 @@ async function requirementFaults(
 }
 
 /**
- * The files that hold a record, a version of one or a revision of one outside the folder the layout files records of its
- * kind in (check 4): a record's kind is the class a file states it is of whose placement holds records.
+ * The files of a record's versions and revisions outside the folder the layout files records of its kind in, and those
+ * that state a record of one kind in another kind's folder (check 4). A record's kind is the class a file states it is
+ * of whose placement holds records; other files, a judgment's among them, may name a record anywhere.
  */
 export function misplacedRecordFiles(
   layout: Layout,
@@ -803,14 +804,20 @@ export function misplacedRecordFiles(
         p.value === TYPE ? layout.records(o.value)?.folder : undefined;
       if (folder !== undefined) folderOf.set(s.value, folder);
     }
+  const recordFolders = layout.recordPlacements.flatMap(({ folder }) =>
+    folder === undefined ? [] : [folder],
+  );
   const faults: string[] = [];
   for (const [path, triples] of files) {
+    const inRecords = recordFolders.some((folder) => path.startsWith(folder));
     const records = new Set(
       triples.flatMap(([s, p, o]) =>
         p.value === `${PROV}specializationOf` ||
         p.value === `${CASCADE}revisionOf`
           ? [o.value]
-          : [s.value],
+          : inRecords && p.value === TYPE
+            ? [s.value]
+            : [],
       ),
     );
     for (const record of records) {
