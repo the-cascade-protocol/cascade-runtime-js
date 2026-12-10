@@ -3,7 +3,6 @@ import { test } from "node:test";
 import {
   iri,
   literal,
-  type MatcherRule,
   OxigraphStore,
   readText,
   type Term,
