@@ -95,7 +95,23 @@ test("the runtime's own acts each have their kind, and what has no time has no r
       ["sync", "sync"],
       ["afterSync", "matcher"],
       ["migration", "migration"],
+      ["releaseRetraction", "retraction"],
+      ["laterMigration", "migration"],
     ],
+  );
+});
+
+test("a release's retraction is listed from the earliest migration that used its release, said by the release", async () => {
+  const rows = await activity("the-runtimes-own-acts-take-their-class-labels");
+  const retraction = rows.find((row) => bare(row.id) === "releaseRetraction");
+  assert.deepEqual(
+    retraction && [
+      retraction.started,
+      retraction.saidBy.map((agent) => bare(agent.id)),
+      bare(retraction.cause),
+      retraction.records,
+    ],
+    ["2026-03-04T06:00:00Z", ["ruleListVersion"], "migration", 1],
   );
 });
 
@@ -120,5 +136,7 @@ test("a page at a time, each page going on from the last", async () => {
     "sync",
     "afterSync",
     "migration",
+    "releaseRetraction",
+    "laterMigration",
   ]);
 });
