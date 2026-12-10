@@ -52,6 +52,11 @@ import type { Step, ToolsDoor } from "./story.js";
 import { peopleOf, type Person, Words } from "./words.js";
 
 const EARL = "http://www.w3.org/ns/earl#";
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+const COUNTS_UNDER_LENS =
+  "https://ns.cascadeprotocol.org/cascade#countsUnderLens";
+/** The graph the judgments that count under the lens are said to in. */
+const LENS_GRAPH = "urn:cascade:counts-under-lens";
 const DOAP = "http://usefulinc.com/ns/doap#";
 const DCT = "http://purl.org/dc/terms/";
 const REFERENCES_GRAPH = "urn:cascade:references";
@@ -378,6 +383,7 @@ function lazyEntries(make: () => Promise<EntriesRead>): EntriesRead {
     leftOut: async (record) => (await read()).leftOut(record),
     current: async (record) => (await read()).current(record),
     counts: async (judgment) => (await read()).counts(judgment),
+    counting: async () => (await read()).counting(),
     lapsed: async (judgment) => (await read()).lapsed(judgment),
     subjects: async (record) => (await read()).subjects(record),
   };
@@ -450,12 +456,15 @@ class Run {
     names?: readonly string[],
     folder?: string,
     tools?: ToolsDoor,
+    counting?: () => Promise<readonly string[]>,
   ): Promise<Dataset> {
-    const key = JSON.stringify(
-      tools === undefined
-        ? [lens, names, folder]
-        : [lens, names, folder, tools],
-    );
+    const key = JSON.stringify([
+      lens,
+      names,
+      folder,
+      counting !== undefined,
+      ...(tools === undefined ? [] : [tools]),
+    ]);
     let found = node.datasets.get(key);
     if (found === undefined) {
       const replayed = named(node.replayed, names);
@@ -481,6 +490,17 @@ class Run {
                 if (tables !== undefined)
                   await addTables(union, tables, rowsOf(tables), added);
                 if (tools !== undefined) await this.#addTools(union, tools);
+                // Each judgment that counts under the lens, as the store reads it, says so (cascade:countsUnderLens), as
+                // the vocabulary's derivations read a judgment that counts.
+                if (counting !== undefined)
+                  await union.add(
+                    (await counting()).map((judgment) => [
+                      iri(judgment),
+                      iri(COUNTS_UNDER_LENS),
+                      literal("true", `${XSD}boolean`),
+                    ]),
+                    LENS_GRAPH,
+                  );
                 return union;
               })();
       found.catch(() => undefined);
@@ -618,6 +638,7 @@ class Run {
         replayed.steps.map(({ step }) => step.name),
         person.folder,
         compiled.toolsListed,
+        entries === undefined ? undefined : () => entries.counting(),
       ),
     );
     let handles = this.#handles.get(feature.folder);
