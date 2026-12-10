@@ -331,19 +331,25 @@ export class Facts {
   }
 
   /**
-   * Every statement by one of `predicates` (full IRIs) of the current version of the lead of each entry of `kind`: what a
-   * table query reads of an entry, each value it states.
+   * Every statement by one of `predicates` (full IRIs) of the current version of the lead of each entry of `kind`, or
+   * of every kind when none is given: what a table query reads of an entry, each value it states.
    */
-  leadStatements(kind: string, predicates: readonly string[]): LeadStatement[] {
+  leadStatements(
+    kind: string | undefined,
+    predicates: readonly string[],
+  ): LeadStatement[] {
     return this.db
       .prepare(
         `SELECT entry.iri AS entry, entry.lead, said.predicate, said.object, said.datatype, said.lang
          FROM entry JOIN current ON current.record = entry.lead
          JOIN other said ON said.subject = current.version
-         WHERE entry.kind = ? AND said.predicate IN (${predicates.map(() => "?").join(", ")})
+         WHERE ${kind === undefined ? "" : "entry.kind = ? AND"} said.predicate IN (${predicates.map(() => "?").join(", ")})
          ORDER BY entry.iri, said.predicate, said.object`,
       )
-      .all(short(kind), ...predicates.map(short))
+      .all(
+        ...(kind === undefined ? [] : [short(kind)]),
+        ...predicates.map(short),
+      )
       .map((row) => {
         const literal =
           String(row["datatype"] ?? "") !== "" ||

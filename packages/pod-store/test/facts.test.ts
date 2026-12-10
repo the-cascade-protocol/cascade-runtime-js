@@ -151,3 +151,34 @@ test("a medication's status and start come from the members the entry takes them
   }).items;
   assert.equal(listed?.status, "active");
 });
+
+test("an entry's lead gives every test code it states, of any kind, as panel-results.rq reads it", async () => {
+  // panel-results.rq reads each cascade:testCode of the lead's current version of any entry.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "results.ttl",
+    `:subject a cascade:Subject .
+     :glucose a cascade:LaboratoryTestResult .
+     :glucoseVersion prov:specializationOf :glucose ; cascade:patient :subject ; cascade:testName "Glucose" ;
+       cascade:testCode <http://loinc.org/rdf#2345-7> , <http://loinc.org/rdf#2339-0> .
+     :glucoseRevision a cascade:Revision ; cascade:revisionOf :glucose ; cascade:version :glucoseVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :weight a cascade:Observation .
+     :weightVersion prov:specializationOf :weight ; cascade:patient :subject ; cascade:testName "Body weight" ;
+       cascade:testCode <http://loinc.org/rdf#29463-7> .
+     :weightRevision a cascade:Revision ; cascade:revisionOf :weight ; cascade:version :weightVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const codes = new Facts(store.db)
+    .leadStatements(undefined, [`${CASCADE}testCode`])
+    .map(({ lead, value }) => [lead, value])
+    .sort((a, b) => String(a).localeCompare(String(b)));
+  assert.deepEqual(codes, [
+    ["urn:x:glucose", "http://loinc.org/rdf#2339-0"],
+    ["urn:x:glucose", "http://loinc.org/rdf#2345-7"],
+    ["urn:x:weight", "http://loinc.org/rdf#29463-7"],
+  ]);
+});

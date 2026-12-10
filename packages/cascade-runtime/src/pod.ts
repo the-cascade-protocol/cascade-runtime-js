@@ -1155,17 +1155,24 @@ class OpenPod implements Pod {
    */
   async #panelResults(panel: string): Promise<TextRow[]> {
     const { vocabulary, newStore, tables } = this.#parts;
-    const labs = this.store.labResults();
     const text = await tableQueryText(vocabulary, PANEL_RESULTS_QUERY);
     const entries: Triple[] = [];
-    for (const lab of labs) {
-      const code = lab["code"];
-      if (code === undefined) continue;
-      const version = iri(`${lab.lead}#current`);
+    // Each entry whose lead's current version states a test code, with every code it states.
+    for (const {
+      entry,
+      lead,
+      value,
+      literal: asText,
+    } of this.store.leadStatements(undefined, [`${CASCADE}testCode`])) {
+      const version = iri(`${lead}#current`);
       entries.push(
-        [iri(lab.entry), iri(`${CASCADE}leadMember`), iri(lab.lead)],
-        [iri(lab.lead), iri(`${PAV}hasCurrentVersion`), version],
-        [version, iri(`${CASCADE}testCode`), iri(code)],
+        [iri(entry), iri(`${CASCADE}leadMember`), iri(lead)],
+        [iri(lead), iri(`${PAV}hasCurrentVersion`), version],
+        [
+          version,
+          iri(`${CASCADE}testCode`),
+          asText ? literal(value) : iri(value),
+        ],
       );
     }
     if (entries.length === 0) return [];
