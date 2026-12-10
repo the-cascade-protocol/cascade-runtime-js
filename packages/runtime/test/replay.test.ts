@@ -5,6 +5,7 @@ import { MemoryFiles } from "../src/files.js";
 import { importersNamed } from "../src/importers.js";
 import { checkouts } from "../src/node/components.js";
 import { localVocabulary } from "../src/node/runtime.js";
+import { featurePod } from "../src/node/story-pod.js";
 import { storeKept } from "../src/node/store-kept.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { importing, PERFORMERS, replay, type Replayed } from "../src/replay.js";
@@ -177,5 +178,50 @@ describe("Replaying an import of a download its only adapter does not read · re
 
   it("keeps no conversion of it", async () => {
     assert.deepEqual(await kept.list(""), []);
+  });
+});
+
+/**
+ * An import step reads the converted output its person saves in the step's own `bridge/<step>/` folder, and converts its
+ * download with the adapters where that folder holds nothing. Finn saves the output of three hand-made failure inputs
+ * that no adapter produces, and of no other step.
+ * @rule runtime/the-kit.feature Check 3
+ */
+describe("Replaying an import step by what its folder under `bridge/` saves · featurePod()", () => {
+  const ARRIVALS = "runtime/arrivals.feature";
+
+  it("converts the download of a step whose folder saves nothing, and writes what it holds", async () => {
+    const { steps } = await featurePod(
+      await localVocabulary(ROOT),
+      ARRIVALS,
+      new MemoryFiles(ADDRESS),
+      {
+        example:
+          "a pulled lab result's version is attributed to the organization its performer names",
+      },
+    );
+    const pulled = steps.find(
+      ({ step }) => step.name === "hospital-pull-with-a-lab",
+    );
+    assert.equal(pulled?.refused, undefined);
+    assert.ok((pulled?.wrote.length ?? 0) > 0, "the pull wrote files");
+  });
+
+  it("reads the hand-made graph a step's folder saves, never asking the adapters", async () => {
+    const { steps } = await featurePod(
+      await localVocabulary(ROOT),
+      ARRIVALS,
+      new MemoryFiles(ADDRESS),
+      {
+        example:
+          "a Bridge graph holding a statement about nothing the pod files",
+        adapters: () => Promise.reject(new Error("the adapters were asked")),
+      },
+    );
+    const stray = steps.find(({ step }) => step.name === "stray-statement");
+    assert.match(
+      stray?.refused ?? "",
+      /AllergyIntolerance-stray\.json's graph holds a statement about no record/,
+    );
   });
 });
