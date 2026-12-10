@@ -29,11 +29,12 @@ test("the acts are listed oldest first, a matcher run after the import it took a
       ["run", "matcher", "pull"],
       ["entered", "entry", null],
       ["same", "judgment", null],
+      ["upload", "import", null],
     ],
   );
 });
 
-test("an import is said by the hospital its document names, and the patient's acts by the patient", async () => {
+test("an import is said by the hospital its document names, one whose documents name no one by no one, and the patient's acts by the patient", async () => {
   const rows = await activity(
     "an-import-an-entry-a-judgment-and-the-matcher-run-the-import-caused",
   );
@@ -59,6 +60,7 @@ test("an import is said by the hospital its document names, and the patient's ac
         wrote: ["the patient"],
         records: 2,
       },
+      { act: "upload", said: [], wrote: ["Northgate Clinic"], records: 0 },
     ],
   );
 });
