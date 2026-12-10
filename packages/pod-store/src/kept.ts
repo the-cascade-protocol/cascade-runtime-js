@@ -105,6 +105,7 @@ export interface StoreCalls {
   personFacts: PodIndex["calls"]["personFacts"];
   labResults: PodIndex["facts"]["labResults"];
   medicationHistory: PodIndex["facts"]["medicationHistory"];
+  leadStatements: PodIndex["facts"]["leadStatements"];
   variants: PodIndex["facts"]["variants"];
   variantReports: PodIndex["facts"]["variantReports"];
   holds: PodIndex["facts"]["holds"];
@@ -228,6 +229,8 @@ export async function keptOn(
       personFacts: () => calls.personFacts(),
       labResults: (options) => facts.labResults(options),
       medicationHistory: () => facts.medicationHistory(),
+      leadStatements: (kind, predicates) =>
+        facts.leadStatements(kind, predicates),
       variants: () => facts.variants(),
       variantReports: () => facts.variantReports(),
       holds: (iri) => facts.holds(iri),
