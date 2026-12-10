@@ -183,6 +183,16 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       );
     });
 
+    it("returns `query cut short` for the last page of a list, asked with a `cursor`", () => {
+      const paged = { ...input, cursor: "Zm9v" };
+      assert.deepEqual(
+        checkAbsence({ ...colonoscopy, query: { tool: "ask", input: paged } }, [
+          asked(paged, { items: [{ name: "CT" }] }),
+        ]),
+        cut,
+      );
+    });
+
     it("reads a list's items, each without the id and sources that say where it came from", () => {
       const listed = (name: string) =>
         procedures({ items: [{ id: "urn:x:colonoscopy", name, sources: 1 }] });
