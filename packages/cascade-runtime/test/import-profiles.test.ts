@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { openPod, ownerAbout, type Pod } from "cascade-runtime";
+import {
+  type ImportOptions,
+  openPod,
+  ownerAbout,
+  type Pod,
+  pullFiles,
+} from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 
 // Priya's Kestrel Harbor C-CDA, imported again each time with another potassium value, so that each import writes a
@@ -91,6 +97,254 @@ describe("the profiles an import names, by what the person said of them", () => 
       );
     } finally {
       await fresh.close();
+    }
+  });
+});
+
+// A pull from a hospital whose records name three patients, `zeta`, `mu` and `alpha`, one allergy each: an import of it
+// names three profiles, and which of them it claims is what `claimProfiles` and the person's earlier answers say.
+
+const BASE = "https://fhir.three-patients.invalid/r4";
+const PATIENTS = ["zeta", "mu", "alpha"];
+
+/** The pull, as an app saves it. */
+const threePatients = () =>
+  pullFiles(
+    {
+      fhirBase: BASE,
+      patient: "zeta",
+      source: "Three Patients Hospital",
+      retrievedAt: "2026-11-01T09:00:00Z",
+      bundle: {
+        resourceType: "Bundle",
+        type: "collection",
+        entry: PATIENTS.map((patient) => ({
+          fullUrl: `${BASE}/AllergyIntolerance/a-${patient}`,
+          resource: {
+            resourceType: "AllergyIntolerance",
+            id: `a-${patient}`,
+            clinicalStatus: {
+              coding: [
+                {
+                  system:
+                    "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+                  code: "active",
+                },
+              ],
+            },
+            code: {
+              coding: [
+                {
+                  system: "http://snomed.info/sct",
+                  code: "91935009",
+                  display: "Peanuts",
+                },
+              ],
+            },
+            patient: { reference: `Patient/${patient}` },
+          },
+        })),
+      },
+    },
+    "pull",
+  );
+
+const claimed = (done: { claimedProfiles: readonly { profile: string }[] }) =>
+  done.claimedProfiles.map(({ profile }) => profile).sort();
+
+describe("the profiles an import claims · pod.import({ claimProfiles })", () => {
+  /** The three profiles the pull names, in the order of their IRIs. */
+  let named: string[];
+  before(async () => {
+    const pod = await openPod();
+    try {
+      named = [
+        ...(await pod.import(threePatients(), { match: false }))
+          .unclaimedProfiles,
+      ];
+    } finally {
+      await pod.close();
+    }
+  });
+  /** `claimProfiles` given to an import into a new pod, and what it claimed and left unclaimed. */
+  const claiming = async (
+    claimProfiles: ImportOptions["claimProfiles"],
+    first?: (pod: Pod) => Promise<unknown>,
+  ) => {
+    const pod = await openPod();
+    try {
+      await first?.(pod);
+      const done = await pod.import(threePatients(), {
+        claimProfiles,
+        match: false,
+      });
+      return {
+        claimed: claimed(done),
+        unclaimed: [...done.unclaimedProfiles],
+        disclaimed: [...done.disclaimedProfiles],
+        heldBack: [...done.heldBackProfiles],
+      };
+    } finally {
+      await pod.close();
+    }
+  };
+
+  it("names every patient's profile, unclaimed, in the order of their IRIs, when no list is given", () => {
+    assert.equal(named.length, 3);
+    assert.deepEqual(named, [...named].sort());
+  });
+
+  for (const [title, list, claims] of [
+    ["a list of one", (p: string[]) => [p[0]!], [0]],
+    ["a list naming one twice", (p: string[]) => [p[1]!, p[1]!], [1]],
+    ["an empty list", () => [], []],
+    [
+      "a list of a profile the import does not name",
+      () => ["urn:uuid:not-in-it"],
+      [],
+    ],
+    [
+      "a function returning all it is given",
+      () => (given: readonly string[]) => given,
+      [0, 1, 2],
+    ],
+    [
+      "a function returning one it is given and one it is not",
+      (p: string[]) => () => [p[2]!, "urn:uuid:not-in-it"],
+      [2],
+    ],
+  ] as const)
+    it(`claims, given ${title}, exactly the listed profiles the import names, once each, and leaves the rest unclaimed`, async () => {
+      const done = await claiming(
+        (list as (p: string[]) => ImportOptions["claimProfiles"])(named),
+      );
+      const expected = claims.map((at) => named[at]!).sort();
+      assert.deepEqual(done.claimed, expected);
+      assert.deepEqual(
+        done.unclaimed,
+        named.filter((profile) => !expected.includes(profile)),
+      );
+    });
+
+  it("gives a function, once, a frozen list of the profiles the import names, each once", async () => {
+    const told: (readonly string[])[] = [];
+    const done = await claiming((given) => {
+      told.push(given);
+      assert.throws(() => (given as string[]).push("urn:uuid:not-named"));
+      return given;
+    });
+    assert.deepEqual(
+      told.map((given) => [...given].sort()),
+      [named],
+    );
+    assert.deepEqual(done.claimed, named);
+  });
+
+  it("throws a TypeError for a function that returns anything but a list of IRIs, having filed the pull and claimed none of it", async () => {
+    for (const returned of [
+      undefined,
+      "urn:uuid:p",
+      [1],
+      Promise.resolve([]),
+    ]) {
+      const pod = await openPod();
+      try {
+        await assert.rejects(
+          pod.import(threePatients(), {
+            claimProfiles: (() => returned) as never,
+          }),
+          /^TypeError: pod\.import options\.claimProfiles, a function, returned /,
+        );
+        // The pull was filed before the function was asked; none of its profiles was claimed.
+        const again = await pod.import(threePatients(), { match: false });
+        assert.deepEqual(again.wrote, []);
+        const unanswered = (
+          (await pod.store.review()) as readonly { kind: string }[]
+        ).filter(({ kind }) => kind === "profile-unanswered");
+        assert.equal(unanswered.length, 3);
+      } finally {
+        await pod.close();
+      }
+    }
+  });
+
+  it("files no About for the pod's own subject, nor for a profile the owner's About already ties", async () => {
+    let subject = "";
+    const done = await claiming(
+      () => [...named, subject],
+      async (pod) => {
+        subject = pod.subject;
+        await pod.judge(ownerAbout(pod, named[0]!));
+      },
+    );
+    assert.deepEqual(done.claimed, named.slice(1));
+  });
+
+  it("claims nothing the owner's NotAbout answers, though the list names it, and gives it in `disclaimedProfiles`", async () => {
+    const done = await claiming(named, (pod) =>
+      pod.judge(ownerNotAbout(pod, named[0]!)),
+    );
+    assert.deepEqual(done.claimed, named.slice(1));
+    assert.deepEqual(done.disclaimed, [named[0]]);
+    assert.deepEqual(done.unclaimed, []);
+  });
+
+  it("claims nothing for a profile whose NotAbout an About of the owner's stands against, and gives it in `heldBackProfiles`", async () => {
+    const done = await claiming(named, async (pod) => {
+      await pod.judge(ownerNotAbout(pod, named[0]!));
+      await pod.judge(ownerAbout(pod, named[0]!));
+    });
+    assert.deepEqual(done.claimed, named.slice(1));
+    assert.deepEqual(done.heldBack, [named[0]]);
+    assert.deepEqual(done.disclaimed, []);
+  });
+});
+
+describe("telling how far an import has got · pod.import({ onProgress })", () => {
+  it("tells `loading the adapter`, `converting`, `saving` and `judging` in that order, counting the claims and the matcher's run upward", async () => {
+    const told: { part: string; done?: number; of?: number }[] = [];
+    const pod = await openPod();
+    try {
+      await pod.import(threePatients(), {
+        claimProfiles: (given) => given.slice(0, 2),
+        onProgress: (part) => void told.push({ ...part }),
+      });
+    } finally {
+      await pod.close();
+    }
+    assert.deepEqual(
+      told
+        .map(({ part }) => part)
+        .filter((part, at, parts) => part !== parts[at - 1]),
+      ["loading the adapter", "converting", "saving", "judging"],
+    );
+    assert.deepEqual(
+      told.filter(({ part }) => part === "judging"),
+      [0, 1, 2].map((done) => ({ part: "judging", done, of: 3 })),
+    );
+  });
+
+  it("throws the callback's own error when it throws at its first call, and writes nothing to the pod's folder", async () => {
+    const at = await mkdtemp(join(tmpdir(), "import-progress-"));
+    try {
+      const pod = await openPod(at);
+      const held = await readdir(at, { recursive: true });
+      const thrown = new Error("not told");
+      try {
+        await assert.rejects(
+          pod.import(threePatients(), {
+            onProgress: () => {
+              throw thrown;
+            },
+          }),
+          (error) => error === thrown,
+        );
+      } finally {
+        await pod.close();
+      }
+      assert.deepEqual(await readdir(at, { recursive: true }), held);
+    } finally {
+      await rm(at, { recursive: true, force: true });
     }
   });
 });
