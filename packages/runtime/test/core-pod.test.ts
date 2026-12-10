@@ -621,20 +621,12 @@ describe("Filing what a person states · CorePod.judge()", () => {
     assert.deepEqual([again.refused, again.wrote], [undefined, []]);
   });
 
-  // The first filing types the recorder a person, which the file did not; the retry finds the pod typing it, adds no
-  // type, and so states something else than the file it filed. Main's test asserted only that nothing was written.
-  it(
-    "writes nothing, and refuses nothing, for a note it is given again whose file does not type its recorder",
-    {
-      todo: "a retry is refused as stating something else: the recorder's type is added at the first filing only",
-    },
-    async () => {
-      const pod = await newPod();
-      assert.equal((await pod.judge(file(NOTE), SALLY)).wrote.length, 1);
-      const again = await pod.judge(file(NOTE), SALLY);
-      assert.deepEqual([again.refused, again.wrote], [undefined, []]);
-    },
-  );
+  it("writes nothing, and refuses nothing, for a note it is given again whose file does not type its recorder", async () => {
+    const pod = await newPod();
+    assert.equal((await pod.judge(file(NOTE), SALLY)).wrote.length, 1);
+    const again = await pod.judge(file(NOTE), SALLY);
+    assert.deepEqual([again.refused, again.wrote], [undefined, []]);
+  });
 
   it("refuses a note under the name of a note it holds stating something else", async () => {
     const pod = await newPod();
