@@ -109,10 +109,12 @@ export function standIn(
         return entry.titled ?? entry.title !== undefined;
       },
       head: undefined,
-      // A store that holds no entry, for the reads PodApi makes of the pod's medications and labs; its review is `other.review`'s.
+      // A store that holds no entry, for the reads PodApi makes of the pod's medications and labs, and its counts; its
+      // review is `other.review`'s.
       store: {
         medicationHistory: () => [],
         labResults: () => [],
+        counts: () => [],
         review: async () => (await other("review")?.()) ?? [],
       },
       opened: entry.opened ?? Promise.resolve(undefined),
