@@ -261,3 +261,28 @@ test("a store kept after a step whose files landed in part is made again at the 
   await reopened.close?.();
   await fromFiles.close?.();
 });
+
+test("a step whose savepoint SQLite took back with the whole transaction throws the step's own error, and its store is made again at the next open", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "savepoint-gone.db");
+  const beside = { path, revision: () => Promise.resolve("one") };
+
+  await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+  const opened = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(opened.made, false);
+  // On SQLITE_FULL, IOERR, NOMEM or BUSY SQLite may roll the whole transaction back itself, the step's savepoint with it.
+  await assert.rejects(
+    opened.step!(async () => {
+      opened.index.store.load("records/never-kept.ttl", []);
+      opened.index.store.db.exec("ROLLBACK");
+      throw new Error("disk full");
+    }),
+    /disk full/,
+  );
+  await opened.close?.();
+
+  const next = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(next.made, true);
+  await next.close?.();
+});
