@@ -47,6 +47,14 @@ const opened = (s: ReturnType<typeof standIn>, name: string) =>
   s.of("pods.open").filter(({ args }) => args[0] === name).length;
 
 describe("Reading the reference tables for their screens · api.held(), api.table()", () => {
+  it("api.unheldTables({ pod }) returns the table versions the pod was matched with that the app does not hold", async () => {
+    const { api } = over({ alex: { unheld: ["urn:x:map-2"] } });
+    assert.deepEqual(await api.unheldTables({ pod: "alex" }), {
+      versions: ["urn:x:map-2"],
+    });
+    await api.close();
+  });
+
   it("api.held() returns the series the tables hold", async () => {
     const { api } = over();
     assert.deepEqual((await api.held()).held, [SERIES]);
