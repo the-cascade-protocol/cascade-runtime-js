@@ -17,6 +17,7 @@ const ADDRESS = "https://pod.example/";
 const SUBJECT = "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
+const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const NOW = "2026-02-01T08:00:00Z";
 const newStore = (): OxigraphStore => new OxigraphStore();
 const body = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -477,6 +478,73 @@ describe("Keeping the store after a step · CorePod.create()", () => {
       [...created.wrote].sort(),
     );
     assert.equal(created.notKept, "the shelf is full");
+  });
+
+  // The store can fail to take a step's files (a SQLite error) once the act is in the pod: the writer's next act still
+  // chains from that act's snapshot, so the pod's history does not branch.
+  it("chains the writer's next act from an act whose files the store failed to take", async () => {
+    const kept = await storeKept();
+    const files = new MemoryFiles(ADDRESS);
+    let fail = false;
+    const pod = new CorePod({
+      ...(await options(files)),
+      keptStore: async (...args) => {
+        const store = await kept(...args);
+        return {
+          ...store,
+          written: (written) =>
+            fail
+              ? Promise.reject(new Error("the store failed"))
+              : store.written(written),
+        };
+      },
+    });
+    const entry = async (name: string) => {
+      const source = await vocabulary();
+      const path = `runtime/scripted-input/cleo/entries/${name}.ttl`;
+      return {
+        bytes: (await source.read(path)) ?? new Uint8Array(),
+        base: source.iri + path,
+        name: path,
+      };
+    };
+    assert.equal((await pod.create()).refused, undefined);
+    assert.equal((await pod.enter(await entry("entry"))).refused, undefined);
+    fail = true;
+    await assert.rejects(
+      pod.enter(await entry("second-entry")),
+      /the store failed/,
+    );
+    fail = false;
+    assert.equal(
+      (await pod.enter(await entry("third-entry"))).refused,
+      undefined,
+    );
+
+    const snapshots = new Set<string>();
+    const parents = new Set<string>();
+    for (const path of await files.list(""))
+      if (path.endsWith(".ttl")) {
+        const { triples } = await parseGraph(
+          (await files.read(path)) ?? new Uint8Array(),
+          ADDRESS + path,
+          newStore,
+        );
+        for (const [s, p, o] of triples) {
+          if (p.value === RDF_TYPE && o.value === `${CASCADE}Snapshot`)
+            snapshots.add(s.value);
+          if (
+            p.value === `${CASCADE}firstParentSnapshot` ||
+            p.value === `${CASCADE}mergedParentSnapshot`
+          )
+            parents.add(o.value);
+        }
+      }
+    assert.equal(snapshots.size, 3);
+    assert.deepEqual(
+      [...snapshots].filter((snapshot) => !parents.has(snapshot)),
+      [pod.head?.snapshot],
+    );
   });
 });
 
