@@ -400,6 +400,58 @@ describe("Finding a hospital and connecting to it · api.hospitals(), api.connec
   });
 });
 
+/**
+ * The world's date is a day the app can set so that the demo hospitals answer as they would have then. The host keeps
+ * it as an instant, and a connection started under it carries it.
+ */
+describe("Setting the day the demo hospitals answer as of · api.setWorldDate()", () => {
+  /** An app over a host whose world's date is `held()`. */
+  function dated() {
+    let asOf: string | undefined;
+    const world = {
+      get: () => asOf,
+      set: (to: string | undefined) => {
+        asOf = to;
+      },
+    };
+    const { api } = over({ ada: {} }, { hospitals: northHospitals(), world });
+    return { api, held: () => asOf };
+  }
+
+  it("sets the host's world date to the last second of the day given, and returns it in `asOf`", async () => {
+    const { api, held } = dated();
+    assert.deepEqual(await api.setWorldDate({ date: "2024-02-01" }), {
+      asOf: "2024-02-01T23:59:59Z",
+    });
+    assert.equal(held(), "2024-02-01T23:59:59Z");
+  });
+
+  it("clears it when `date` is empty", async () => {
+    const { api, held } = dated();
+    await api.setWorldDate({ date: "2024-02-01" });
+    assert.deepEqual(await api.setWorldDate({ date: "" }), {});
+    assert.equal(held(), undefined);
+  });
+
+  it("refuses text that is no date, saying the two forms a date takes", async () => {
+    await assert.rejects(
+      dated().api.setWorldDate({ date: "soon" }),
+      /"soon" is not a date: give a day as YYYY-MM-DD, or an instant with its timezone\./,
+    );
+  });
+
+  it("gives a connection to a demo hospital, started after it is set, that date in `asOf`", async () => {
+    const { api } = dated();
+    await api.setWorldDate({ date: "2024-02-01" });
+    const { connection } = await api.connect({
+      pod: "ada",
+      fhirBase: fhirBase(),
+    });
+    const shown = (await api.connection({ pod: "ada", connection })) as Shown;
+    assert.equal(shown.asOf, "2024-02-01T23:59:59Z");
+  });
+});
+
 describe("Bringing a pull into the pod · api.bring()", () => {
   it('returns `step: "bringing in"`, and imports the pull once: a second call returns `step: "pulled"`', async () => {
     const { s, api } = over({ ada: { import: importing(FIRST_TRY) } });
