@@ -23,6 +23,7 @@ export type {
   TextRow,
 } from "./pod.js";
 export { ownerAbout, textRow } from "./pod.js";
+export { type PodRefs } from "./refs.js";
 export type { Checked, Tables } from "./tables.js";
 export type { Agreement, AgreementVerdict } from "./table-checks.js";
 export type {

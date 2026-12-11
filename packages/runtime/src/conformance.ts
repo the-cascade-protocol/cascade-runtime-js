@@ -387,6 +387,7 @@ function lazyEntries(make: () => Promise<EntriesRead>): EntriesRead {
     counting: async () => (await read()).counting(),
     memberships: async () => (await read()).memberships(),
     lapsed: async (judgment) => (await read()).lapsed(judgment),
+    referenceOf: async (name) => (await read()).referenceOf(name),
     subjects: async (record) => (await read()).subjects(record),
   };
 }

@@ -185,6 +185,95 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
       });
     });
 
+    it("gives the references of a pod's things at `refOf`, `refResolve`, `refFind` and `refCheck`, and refuses what is not a list of strings", async () => {
+      const headers = { origin, cookie };
+      const pod = "alex-rivera";
+      const call = async <T>(operation: string, input: object) =>
+        (await (await post(operation, headers, input)).json()) as T;
+      const [first] = (
+        await call<{ items: { id: string }[] }>("entries", {
+          pod,
+          kind: "allergy",
+        })
+      ).items;
+      const [member] = (
+        await call<{ members: { record: string }[] }>("entry", {
+          pod,
+          entry: first?.id,
+        })
+      ).members;
+      const { ref } = await call<{ ref: string }>("refOf", {
+        pod,
+        iri: member?.record,
+      });
+      assert.match(ref, /^allergy@r:[0-9a-f]{12}$/);
+      // A record takes its reference where it takes its full name, and a reference to nothing is refused as a name is.
+      assert.deepEqual(
+        await call("record", { pod, record: ref }),
+        await call("record", { pod, record: member?.record }),
+      );
+      const unknown = await post("record", headers, {
+        pod,
+        record: "allergy@r:000000000000",
+      });
+      assert.equal(unknown.status, 400);
+      const record = { iri: member?.record, kind: "allergy", is: "record" };
+      assert.deepEqual(
+        (
+          await call<{ resolved: unknown }>("refResolve", {
+            pod,
+            refs: [ref, "allergy@r:000000000000"],
+          })
+        ).resolved,
+        [record, null],
+      );
+      assert.deepEqual(
+        (await call<{ resolved: unknown }>("refResolve", { pod, refs: ref }))
+          .resolved,
+        record,
+      );
+      assert.deepEqual(
+        (
+          await call<{ found: { reference: string }[] }>("refFind", {
+            text: `see [${ref}]`,
+          })
+        ).found.map((each) => each.reference),
+        [ref],
+      );
+      assert.deepEqual(
+        await call("refCheck", {
+          pod,
+          refs: [ref, "allergy:000000000000", member?.record],
+        }),
+        { invalid: ["allergy:000000000000", member?.record] },
+      );
+      assert.deepEqual(await call("refCheck", { pod, refs: [] }), {
+        invalid: [],
+      });
+      assert.deepEqual(await call("refOf", { pod, iri: "urn:x:none" }), {
+        ref: null,
+      });
+      for (const [operation, input, refused] of [
+        ["refCheck", { pod, refs: ref }, /refs must be a list of strings/],
+        ["refCheck", { pod, refs: [1] }, /refs must be a string/],
+        [
+          "refResolve",
+          { pod, refs: 7 },
+          /refs must be a reference or a list of them/,
+        ],
+        ["refFind", { text: 7 }, /text must be a string/],
+        ["refOf", { pod, iri: ["x"] }, /iri must be a string/],
+      ] as const) {
+        const answer = await post(operation, headers, input);
+        assert.equal(answer.status, 400, operation);
+        assert.match(
+          ((await answer.json()) as { refused: string }).refused,
+          refused,
+          operation,
+        );
+      }
+    });
+
     it("answers 400 with the rules' reason for a pod there is none of", async () => {
       const refused = await post(
         "entries",

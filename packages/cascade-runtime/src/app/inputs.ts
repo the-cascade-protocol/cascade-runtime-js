@@ -91,6 +91,18 @@ export const INPUT_SCHEMAS = {
   }),
   agreement: input({ pod: string }),
   unheldTables: input({ pod: string }),
+  refOf: input({ pod: string, iri: string }),
+  refResolve: input({
+    pod: string,
+    refs: z.union([string, z.array(string, { error: "a list of strings" })], {
+      error: "a reference or a list of them",
+    }),
+  }),
+  refFind: input({ text: string }),
+  refCheck: input({
+    pod: string,
+    refs: z.array(string, { error: "a list of strings" }),
+  }),
 };
 
 export type Operation = keyof typeof INPUT_SCHEMAS;
