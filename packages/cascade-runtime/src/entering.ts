@@ -199,10 +199,12 @@ const real = (year: number, month: number, day: number): boolean => {
 /** The date type a text's form shows, when it reads as a real one. */
 function dateTypeOf(text: string): string | undefined {
   let found = /^(\d{4})$/.exec(text);
-  if (found !== null) return `${XSD}gYear`;
+  if (found !== null) return Number(found[1]) >= 1 ? `${XSD}gYear` : undefined;
   found = /^(\d{4})-(\d{2})$/.exec(text);
   if (found !== null)
-    return Number(found[2]) >= 1 && Number(found[2]) <= 12
+    return Number(found[1]) >= 1 &&
+      Number(found[2]) >= 1 &&
+      Number(found[2]) <= 12
       ? `${XSD}gYearMonth`
       : undefined;
   found = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
@@ -236,6 +238,18 @@ const TEXTS = [`${XSD}string`, `${RDFS}Literal`, `${XSD}anyURI`];
 const named = (ranges: readonly string[]) =>
   ranges.map((range) => range.replace(XSD, "xsd:")).join(" or ");
 
+/** A finite number as the decimal digits it is, with no exponent and nothing lost. */
+function plain(value: number): string {
+  const [, sign = "", whole = "0", fraction = "", power = "0"] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(value))!;
+  const digits = whole + fraction;
+  const point = whole.length + Number(power);
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length)
+    return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
 /** The Turtle literal of a value of a literal property, typed by the property's range. */
 function literal(
   key: string,
@@ -265,17 +279,15 @@ function literal(
   }
   if (typeof value === "number" && Number.isFinite(value)) {
     const whole = INTEGERS.find((range) => ranges.includes(range));
-    if (Number.isInteger(value) && whole !== undefined)
-      return typed(String(value), whole);
     const decimal = REAL.find((range) => ranges.includes(range));
-    if (decimal !== undefined)
-      return typed(
-        value.toLocaleString("en-US", {
-          useGrouping: false,
-          maximumFractionDigits: 20,
-        }),
-        decimal,
-      );
+    if (Number.isInteger(value) && whole !== undefined) {
+      if (Number.isSafeInteger(value)) return typed(String(value), whole);
+      if (decimal === undefined)
+        throw refused(
+          `${plain(value)}: a whole number beyond ${Number.MAX_SAFE_INTEGER} is not one the call can write exactly`,
+        );
+    }
+    if (decimal !== undefined) return typed(plain(value), decimal);
     throw refused(String(value));
   }
   if (typeof value === "boolean" && ranges.includes(`${XSD}boolean`))
@@ -288,24 +300,29 @@ function name(
   key: string,
   vocabulary: Vocabulary,
   resolve: (reference: string) => Referred | undefined,
+  held: (iri: string) => boolean,
   value: unknown,
 ): string {
   if (typeof value === "string") {
-    if (parseReference(value) !== undefined) {
-      const found = resolve(value);
-      if (found === undefined)
-        throw new Refusal(`${value} is no valid reference`);
-      if (found.is === "version" || found.is === "entry")
-        throw new Refusal(
-          `${key} names ${found.is === "entry" ? "an" : "a"} ${found.is}, ${value}: it takes a record or a code, named by a reference or a full name`,
-        );
-      return found.iri;
-    }
-    if (!IRI.test(value))
+    const referred = parseReference(value) !== undefined;
+    if (!referred && !IRI.test(value))
       throw new Refusal(
         `${key} takes an IRI, a reference or a code in a system, not ${JSON.stringify(value)}`,
       );
-    return value;
+    const found = resolve(value);
+    if (found === undefined) {
+      if (referred) throw new Refusal(`${value} is no valid reference`);
+      if (held(value))
+        throw new Refusal(
+          `${value} is held by the pod and has no reference: ${key} takes a record or a code, named by a reference or a full name that has one`,
+        );
+      return value;
+    }
+    if (found.is === "version" || found.is === "entry")
+      throw new Refusal(
+        `${key} names ${found.is === "entry" ? "an" : "a"} ${found.is}, ${value}: it takes a record or a code, named by a reference or a full name`,
+      );
+    return found.iri;
   }
   if (
     typeof value === "object" &&
@@ -342,13 +359,15 @@ function name(
 export function entryTurtle(args: {
   vocabulary: Vocabulary;
   resolve: (reference: string) => Referred | undefined;
+  held: (iri: string) => boolean;
   id: string;
   records: readonly EnterRecord[];
   author: string;
   role: string;
   subject: string;
 }): string {
-  const { vocabulary, resolve, id, records, author, role, subject } = args;
+  const { vocabulary, resolve, held, id, records, author, role, subject } =
+    args;
   const drafts = records.map(({ kind, fields }, position) => {
     const cls = classOf(kind);
     const statements = Object.entries(fields).map(([key, value]) => {
@@ -363,11 +382,15 @@ export function entryTurtle(args: {
           `${key} holds an empty list: it holds a value or a list of them`,
         );
       return `  <${CASCADE}${key}> ${values
-        .map((each) =>
-          property.object
-            ? `<${name(key, vocabulary, resolve, each)}>`
-            : literal(key, property.ranges, each),
-        )
+        .map((each) => {
+          if (!property.object) return literal(key, property.ranges, each);
+          const iri = name(key, vocabulary, resolve, held, each);
+          if (key === "patient" && iri !== subject)
+            throw new Refusal(
+              `patient is the pod's subject, ${subject}: a record of another person is not entered here, not ${JSON.stringify(each)}`,
+            );
+          return `<${iri}>`;
+        })
         .join(" , ")} ;`;
     });
     if (!("patient" in fields))
@@ -440,6 +463,7 @@ export async function enterCall(args: {
     turtle = entryTurtle({
       vocabulary,
       resolve,
+      held: (iri) => store.classesOf(iri).length > 0,
       id: sent.id,
       records: sent.records,
       author,

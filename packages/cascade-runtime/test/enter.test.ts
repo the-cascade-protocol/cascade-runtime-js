@@ -126,13 +126,23 @@ describe("A session enters records as JSON · session.write.enter", () => {
     const asthmaFields = { conditionName: "Asthma" };
     const record = (kind: string, fields: object) => ({ kind, fields });
     const noOne = await pod.session({ requestingPerson: null });
-    const table: [string, Session, object, object][] = [
-      ["no record", session, { records: [] }, {}],
+    const medicine = (fields: object) => ({
+      records: [
+        record("medication", {
+          drugName: "Albuterol inhaler",
+          prescribedOrReported: "reportedUse",
+          ...fields,
+        }),
+      ],
+    });
+    const table: [string, Session, object, object, RegExp][] = [
+      ["no record", session, { records: [] }, {}, /at least one/],
       [
         "a field the vocabulary does not define",
         session,
         { records: [record("condition", { diagnosisName: "Asthma" })] },
         {},
+        /is no property the vocabulary defines/,
       ],
       [
         "a date that is no date",
@@ -143,6 +153,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
           ],
         },
         {},
+        /a date is written as/,
       ],
       [
         "a day that is not on the calendar",
@@ -153,24 +164,28 @@ describe("A session enters records as JSON · session.write.enter", () => {
           ],
         },
         {},
+        /a date is written as/,
       ],
       [
         "a number where the range is a string",
         session,
         { records: [record("condition", { conditionName: 5 })] },
         {},
+        /conditionName takes xsd:string, not 5/,
       ],
       [
         "a kind the pod files nowhere",
         session,
         { records: [record("symptom", asthmaFields)] },
         {},
+        /is no kind of record/,
       ],
       [
         "a medication that does not say where it came from",
         session,
         { records: [record("medication", { drugName: "Albuterol inhaler" })] },
         {},
+        /conform to the vocabulary's shapes.*once whether it came from/s,
       ],
       [
         "a code in a system the vocabulary gives no IRI form",
@@ -184,6 +199,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
           ],
         },
         {},
+        /no code system of the vocabulary/,
       ],
       [
         "a nested value",
@@ -192,6 +208,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
           records: [record("condition", { conditionName: { text: "Asthma" } })],
         },
         {},
+        /conditionName takes xsd:string, not \{/,
       ],
       [
         "a version where a record is named",
@@ -206,12 +223,14 @@ describe("A session enters records as JSON · session.write.enter", () => {
           ],
         },
         {},
+        /names a version/,
       ],
       [
         "the id of another body",
         session,
         { id: firstId, records: [record("condition", asthmaFields)] },
         {},
+        /names what another call wrote/,
       ],
       [
         "a session for no one, though the body says who said it",
@@ -221,12 +240,14 @@ describe("A session enters records as JSON · session.write.enter", () => {
           records: [record("condition", asthmaFields)],
         },
         {},
+        /has no recorder/,
       ],
       [
         "a key it does not take",
         session,
         { records: [record("condition", asthmaFields)], pod: "mine" },
         {},
+        /enter takes no pod/,
       ],
       [
         "a reference that names nothing",
@@ -241,29 +262,130 @@ describe("A session enters records as JSON · session.write.enter", () => {
           ],
         },
         { invalid: ["condition@r:000000000000"] },
+        /condition@r:000000000000/,
+      ],
+      [
+        "a patient who is not the pod's subject",
+        session,
+        {
+          records: [
+            record("condition", {
+              ...asthmaFields,
+              patient: "https://example.org/someone",
+            }),
+          ],
+        },
+        {},
+        /patient/,
+      ],
+      [
+        "a version's full name where a record is named",
+        session,
+        medicine({ reasonCondition: pod.refs.resolve(asthma.version)!.iri }),
+        {},
+        /version/,
+      ],
+      [
+        "an entry's full name where a record is named",
+        session,
+        medicine({ reasonCondition: pod.refs.resolve(asthma.entry)!.iri }),
+        {},
+        /entry/,
+      ],
+      [
+        "the full name of a thing the pod holds that has no reference",
+        session,
+        medicine({ reasonCondition: firstId }),
+        {},
+        /held by the pod/,
+      ],
+      [
+        "an integer a number cannot hold exactly",
+        session,
+        medicine({ numberOfRepeatsAllowed: 1e21 }),
+        {},
+        /exactly/,
+      ],
+      [
+        "year 0000",
+        session,
+        {
+          records: [
+            record("condition", { ...asthmaFields, onsetDate: "0000" }),
+          ],
+        },
+        {},
+        /a date is written as/,
+      ],
+      [
+        "a session for no one, with no saidBy, entering",
+        noOne,
+        { records: [record("condition", asthmaFields)] },
+        {},
+        /entry names who said it/,
       ],
     ];
-    for (const [why, on, body, invalid] of table) {
+    const problems: string[] = [];
+    for (const [why, on, body, invalid, reason] of table) {
       const call = { id: id(), ...body };
       const before = held();
       const calls = audits().length;
-      const answered = (await on.write.enter(call as never)) as Record<
-        string,
-        unknown
-      >;
-      assert.equal(answered["written"], false, why);
-      assert.equal(
-        "invalid" in invalid
-          ? answered["invalid"] !== undefined
-          : answered["refused"] !== undefined,
-        true,
-        `${why}: ${JSON.stringify(answered)}`,
-      );
-      if ("invalid" in invalid)
-        assert.deepEqual(answered["invalid"], invalid.invalid, why);
-      assert.equal(held(), before, why);
-      assert.equal(audits().length, calls + 1, why);
-      assert.equal(audits()[0]?.outcome, "refused", why);
+      try {
+        const answered = (await on.write.enter(call as never)) as Record<
+          string,
+          unknown
+        >;
+        assert.equal(answered["written"], false, why);
+        assert.equal(
+          "invalid" in invalid
+            ? answered["invalid"] !== undefined
+            : answered["refused"] !== undefined,
+          true,
+          `${why}: ${JSON.stringify(answered)}`,
+        );
+        if ("invalid" in invalid)
+          assert.deepEqual(answered["invalid"], invalid.invalid, why);
+        assert.match(
+          String(answered["refused"] ?? answered["invalid"]),
+          reason,
+          why,
+        );
+        assert.equal(held(), before, why);
+        assert.equal(audits().length, calls + 1, why);
+        assert.equal(audits()[0]?.outcome, "refused", why);
+      } catch (error) {
+        problems.push(`${why}: ${(error as Error).message.split("\n")[0]}`);
+      }
     }
+    assert.deepEqual(problems, []);
+  });
+
+  it("writes a decimal exactly, in no exponent form, however small or large", async () => {
+    const periods = [1e-21, 1.5e-7, 2e21, 0.1];
+    const answered = (await session.write.enter({
+      id: id(),
+      records: periods.map((dosageRepeatPeriod) => ({
+        kind: "medication",
+        fields: {
+          drugName: "Albuterol inhaler",
+          prescribedOrReported: "reportedUse",
+          dosageRepeatPeriod,
+        },
+      })),
+    })) as Entered;
+    assert.deepEqual(
+      answered.records.map(
+        ({ entry: ref }) =>
+          entry(ref).fields.find(({ field }) =>
+            field.endsWith("#dosageRepeatPeriod"),
+          )?.value,
+      ),
+      [
+        "0.000000000000000000001",
+        "0.00000015",
+        "2000000000000000000000",
+        "0.1",
+      ],
+    );
   });
 });

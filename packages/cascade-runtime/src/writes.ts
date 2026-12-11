@@ -396,7 +396,7 @@ export async function writeCall(
   if (said === undefined) {
     if (session.requestingPerson === null)
       return refuse(
-        "no one said it: the body names no saidBy and the session is for no one, and every judgment, note and retraction names who said it",
+        "no one said it: the body names no saidBy and the session is for no one, and every judgment, note, retraction and entry names who said it",
       );
     author = session.requestingPerson;
   } else {
