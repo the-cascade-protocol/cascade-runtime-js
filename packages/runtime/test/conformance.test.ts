@@ -100,6 +100,7 @@ const NO_ENTRIES: EntriesRead = {
   memberships: () => Promise.resolve([]),
   subjects: () => Promise.resolve([]),
   lapsed: () => Promise.resolve(false),
+  referenceOf: () => Promise.resolve(undefined),
   review: () => Promise.resolve([]),
   leftOut: () => Promise.resolve([]),
 };

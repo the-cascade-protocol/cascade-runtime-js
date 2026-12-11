@@ -45,6 +45,7 @@ import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import { type Described, Description } from "./described.js";
 import { checkJudgment, judged, type Judging } from "./judging.js";
 import { acceptOptions } from "./options.js";
+import { type PodRefs, podRefs } from "./refs.js";
 import { THIS_JUDGMENT } from "./proposals.js";
 import type { TextRow } from "./row-text.js";
 import { requestingPersonOf, type Session } from "./session.js";
@@ -190,6 +191,8 @@ export interface Pod {
   readonly address: string;
   /** The store's calls over the pod: every pod keeps a store beside it (#1124). */
   readonly store: StoreCalls;
+  /** Short references to the pod's things: one made from a full name, resolved back, found in a text, and checked. */
+  readonly refs: PodRefs;
   /** The one cascade:Subject. */
   readonly subject: string;
   /** The pod's owner, who acts in it as the subject: the subject's IRI. */
@@ -548,6 +551,7 @@ function newBase(): string {
 
 class OpenPod implements Pod {
   readonly store: StoreCalls;
+  readonly refs: PodRefs;
   readonly #kept: KeptStore;
   readonly #parts: Parts;
   readonly #core: CorePod;
@@ -582,6 +586,7 @@ class OpenPod implements Pod {
   ) {
     this.#app = app;
     this.store = kept.reads;
+    this.refs = podRefs(kept.reads);
     this.#kept = kept;
     this.#titled = titled;
     this.#parts = parts;

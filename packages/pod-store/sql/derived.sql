@@ -231,3 +231,27 @@ WHERE (version.patient IS NULL
         SELECT 1 FROM judgment_member denied
         JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
         WHERE denied.member = version.patient AND not_about.about IS about.about));
+
+-- What each short reference of the vocabulary's runtime/short-references.feature points at: the thing's kind word, the
+-- marker its kind takes ('' for none), the id worked out from its name (src/short-references.ts), and what it is: a
+-- record, a version, an entry, a document, a judgment, an annotation or a person. The ids are compared as bytes, so a
+-- reference in capitals finds nothing. Kept as the rows it is worked out from are: a take adds the things of the files
+-- it loads, and an entry's row is put and dropped with the entry's. A thing's own reference is found by the id its name
+-- gives and the rows of that id, which are few.
+CREATE TABLE IF NOT EXISTS short_reference (
+  id     TEXT NOT NULL,
+  kind   TEXT NOT NULL,
+  marker TEXT NOT NULL,
+  iri    TEXT NOT NULL,
+  what   TEXT NOT NULL,
+  PRIMARY KEY (id, kind, marker, iri)
+) STRICT, WITHOUT ROWID;
+-- What a take looks up for the records and documents it loaded (src/short-references.ts).
+CREATE INDEX IF NOT EXISTS record_file ON record (file);
+CREATE INDEX IF NOT EXISTS document_file ON document (file);
+
+-- The fault of two things of one kind, and of one marker where the kind has one, sharing an id (R6): neither of their
+-- references points at anything. Nothing is refused: the name a source gave a thing is fixed.
+CREATE VIEW IF NOT EXISTS reference_clash AS
+SELECT kind, marker, id, group_concat(iri, ' ') AS names FROM short_reference
+GROUP BY kind, marker, id HAVING count(*) > 1;

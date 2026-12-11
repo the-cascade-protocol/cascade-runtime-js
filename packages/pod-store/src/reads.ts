@@ -1,4 +1,9 @@
-import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
+import {
+  type Database,
+  type DatabaseRow,
+  referenceWritten,
+  type ReferenceMarker,
+} from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
 import { instantKey } from "./instant.js";
 import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
@@ -228,8 +233,9 @@ export interface ReviewItem {
     | "joined-on-one-day"
     | "befores-form-a-cycle"
     | "observed-later"
-    | "no-basis";
-  /** The finding or judgment it is about. */
+    | "no-basis"
+    | "reference-clash";
+  /** The finding or judgment it is about; for a `reference-clash`, the reference two things share (its kind, marker and id). */
   readonly about: string;
   /** What it names, each with what it is. */
   readonly names: readonly ReviewName[];
@@ -245,7 +251,7 @@ export interface ReviewItem {
 /** A thing a review item names: a record, a revision of one, or a patient profile (of a `profile-*` item). */
 export interface ReviewName {
   readonly iri: string;
-  readonly is: "record" | "revision" | "profile";
+  readonly is: "record" | "revision" | "profile" | "other";
 }
 
 /** A review item as `review` finds it, before each name is said to be what it is. */
@@ -1204,7 +1210,30 @@ export class Reads {
       });
     }
     // Joined, not spread into push: a lifetime record has more picks than a call takes arguments.
-    return this.#named(items.concat(this.#reviewedLater(), this.#picks()));
+    return this.#named(
+      items.concat(this.#reviewedLater(), this.#picks(), this.#clashes()),
+    );
+  }
+
+  /** R6: each short reference two things share, with the full names of the things; neither is refused. */
+  #clashes(): Listed[] {
+    return this.db
+      .prepare(
+        "SELECT kind, marker, id, names FROM reference_clash ORDER BY kind, marker, id",
+      )
+      .all()
+      .map((row) => {
+        const marker = String(row["marker"]);
+        return {
+          kind: "reference-clash",
+          about: referenceWritten({
+            kind: String(row["kind"]),
+            marker: marker === "" ? null : (marker as ReferenceMarker),
+            id: String(row["id"]),
+          }),
+          names: String(row["names"]).split(" ").sort().map(long),
+        };
+      });
   }
 
   /** C4, C5, C7: what the ladder could not settle by the Befores, the change time or ancestry. */
@@ -1590,9 +1619,11 @@ export class Reads {
         iri,
         is: item.kind.startsWith("profile-")
           ? "profile"
-          : revisions.has(iri)
-            ? "revision"
-            : "record",
+          : item.kind === "reference-clash"
+            ? "other"
+            : revisions.has(iri)
+              ? "revision"
+              : "record",
       })),
     }));
   }

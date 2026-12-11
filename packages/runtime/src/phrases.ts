@@ -115,6 +115,8 @@ export interface EntriesRead {
   subjects(record: string): Promise<readonly string[]>;
   /** Whether the matcher judgment has lapsed (M7). */
   lapsed(judgment: string): Promise<boolean>;
+  /** The short reference of the thing named, or undefined for a thing with none, or whose reference is a clash's. */
+  referenceOf(name: string): Promise<string | undefined>;
   /** What the store's `review` lists: each item's kind and the records or profiles it names. */
   review(): Promise<readonly ReviewLine[]>;
   /** Why the record is in no entry, each reason with what it is left out because of: none when it is in one. */
@@ -2000,6 +2002,25 @@ const DEFINITIONS: Definition[] = [
         if (name !== row.name)
           failures.push(
             `${row.thing ?? ""} is named ${name}, not ${row.name ?? ""}`,
+          );
+      }
+      return failures.length === 0 ? undefined : failures.join("\n");
+    };
+  }),
+  then("these are referred to:", (_args, stated) => {
+    const rows = table(stated, ["thing", "name", "reference"]);
+    return async (reading) => {
+      const failures: string[] = [];
+      for (const row of rows) {
+        const name = await reading.words.thing(row.thing ?? "");
+        if (row.name !== undefined && row.name !== "" && name !== row.name) {
+          failures.push(`${row.thing ?? ""} is named ${name}, not ${row.name}`);
+          continue;
+        }
+        const reference = (await entriesOf(reading).referenceOf(name)) ?? "";
+        if (reference !== (row.reference ?? ""))
+          failures.push(
+            `${row.thing ?? ""} is referred to as ${reference === "" ? "nothing" : reference}, not ${row.reference ?? ""}`,
           );
       }
       return failures.length === 0 ? undefined : failures.join("\n");

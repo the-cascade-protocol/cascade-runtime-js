@@ -57,6 +57,7 @@ import {
   type TextRow,
 } from "../pod.js";
 import type { Session } from "../session.js";
+import { podRefs } from "../refs.js";
 import { IN_THIS_THREAD, type RowsWork } from "../rows.js";
 import { DATABASE, STORE_DATABASE } from "./databases.js";
 import { type Kept, keptStore } from "@cascade-runtime/pod-store/browser";
@@ -79,6 +80,7 @@ export { ownerAbout, textRow } from "../pod.js";
 export type { Session } from "../session.js";
 export type { AppPackage } from "@cascade-runtime/runtime";
 export type { AuditRow } from "@cascade-runtime/pod-store";
+export { type PodRefs } from "../refs.js";
 export * from "../changes.js";
 export * from "../connect/index.js";
 export * from "../tools.js";
@@ -585,6 +587,11 @@ class BrowserPod implements Pod {
     if (store === undefined)
       throw new Error(`the pod at ${this.address} opened with no store`);
     return store;
+  }
+
+  /** Short references to the pod's things, over the store as `store` is. */
+  get refs(): Pod["refs"] {
+    return podRefs(this.store);
   }
 
   /** The lookups published with the pod it was copied from, if it was. */
