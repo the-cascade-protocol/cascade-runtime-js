@@ -33,7 +33,7 @@ async function statuses(
     limit: 100,
   });
   return Object.fromEntries(
-    entries.map(({ name, status }) => [name ?? "", status]),
+    entries.map(({ name, status }) => [name ?? "", status ?? null]),
   );
 }
 

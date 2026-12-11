@@ -1131,7 +1131,11 @@ export async function explorerBuild(
   ).map(([call, rows]) => {
     const columns = [
       ...new Set(
-        (rows as readonly object[]).flatMap((row) => Object.keys(row)),
+        (rows as readonly object[]).flatMap((row) =>
+          Object.keys(row).filter(
+            (key) => !/^(ref|[a-z][A-Za-z]*Refs?)$/.test(key),
+          ),
+        ),
       ),
     ];
     const query = queryIndex.get(`${QUERIES}reads/${call}.rq`);
@@ -1557,11 +1561,14 @@ function everyEntry(store: StoreCalls, kind: string): EntryListed[] {
   const found: EntryListed[] = [];
   let cursor: string | undefined;
   do {
-    const page = store.entries({
-      kind,
-      limit: 500,
-      ...(cursor === undefined ? {} : { cursor }),
-    });
+    const page = store.entries(
+      {
+        kind,
+        limit: 500,
+        ...(cursor === undefined ? {} : { cursor }),
+      },
+      "whole",
+    );
     found.push(...page.items);
     cursor = page.next;
   } while (cursor !== undefined);

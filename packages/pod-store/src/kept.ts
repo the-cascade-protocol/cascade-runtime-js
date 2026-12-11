@@ -280,7 +280,7 @@ export async function keptOn(
       people: () => reads.people(),
       import: (id) => reads.import(id),
       subjects: () => reads.subjects(),
-      entries: (options) => calls.entries(options),
+      entries: calls.entries.bind(calls),
       entry: (id) => calls.entry(named(id, "entry")),
       allFacts: () => calls.allFacts(),
       personFacts: () => calls.personFacts(),

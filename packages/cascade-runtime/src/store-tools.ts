@@ -7,20 +7,16 @@ import type { InputSchema } from "./check.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 
 /**
- * The store's reads as the app API and the model's tools both give them (#1124): one adapter, so a call answers alike
- * wherever it is made. A read by id refuses an id the pod does not hold; `null` is only where "none" is an answer.
+ * The store's reads as the app API gives them (#1124), with references and short rows. A read by id or reference refuses
+ * one the pod does not hold; `null` is only where "none" is an answer. The model's tools read through `TOOL_READS`.
  */
 export const STORE_READS = {
   entries: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
     store.entries({
-      ...pick(asked, "kind", "status", "q", "cursor"),
-      ...(asked["sort"] === undefined ? {} : { sort: asked["sort"] as "name" }),
-      ...(asked["order"] === undefined
+      ...entriesAsked(asked),
+      ...(asked["fields"] === undefined
         ? {}
-        : { order: asked["order"] as "asc" }),
-      ...(asked["limit"] === undefined
-        ? {}
-        : { limit: asked["limit"] as number }),
+        : { fields: asked["fields"] as string[] }),
     }),
   entry: (store: StoreCalls, id: unknown) =>
     found(store.entry(String(id ?? "")), "entry", id),
@@ -56,6 +52,51 @@ export const STORE_READS = {
   import: (store: StoreCalls, id: unknown) =>
     found(store.import(String(id ?? "")), "import", id),
   subjects: (store: StoreCalls) => ({ subjects: store.subjects() }),
+};
+
+/** What a read of entries asks for but its fields: the filters, the sort and the page. */
+function entriesAsked(asked: Readonly<Record<string, unknown>>) {
+  return {
+    ...pick(asked, "kind", "status", "q", "cursor"),
+    ...(asked["sort"] === undefined ? {} : { sort: asked["sort"] as "name" }),
+    ...(asked["order"] === undefined ? {} : { order: asked["order"] as "asc" }),
+    ...(asked["limit"] === undefined
+      ? {}
+      : { limit: asked["limit"] as number }),
+  };
+}
+
+/**
+ * A read's answer without the references the reads give beside full names (`ref`, and `entryRef`, `versionRef` and
+ * the like): the model's tools give what they gave before the reads did, until the conversation work moves them to
+ * references.
+ */
+function unreferenced<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(unreferenced) as T;
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !/^(ref|[a-z][A-Za-z]*Refs?)$/.test(key))
+      .map(([key, each]) => [key, unreferenced(each)]),
+  ) as T;
+}
+
+/** The reads as the model's tools give them: the same answers, whole rows for entries, and no reference. */
+export const TOOL_READS = {
+  ...STORE_READS,
+  entries: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
+    unreferenced(store.entries(entriesAsked(asked), "whole")),
+  entry: (store: StoreCalls, id: unknown) =>
+    unreferenced(STORE_READS.entry(store, id)),
+  record: (store: StoreCalls, id: unknown, history = false) =>
+    unreferenced(STORE_READS.record(store, id, history)),
+  review: (store: StoreCalls) => unreferenced(STORE_READS.review(store)),
+  leftOut: (store: StoreCalls) => unreferenced(STORE_READS.leftOut(store)),
+  imports: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
+    unreferenced(STORE_READS.imports(store, asked)),
+  import: (store: StoreCalls, id: unknown) =>
+    unreferenced(STORE_READS.import(store, id)),
+  subjects: (store: StoreCalls) => unreferenced(STORE_READS.subjects(store)),
 };
 
 /** The string fields of `asked` that are named, each once it is given. */
@@ -144,14 +185,14 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
       cursor: CURSOR,
     },
     [],
-    (store, { pod: _, ...input }) => STORE_READS.entries(store, input),
+    (store, { pod: _, ...input }) => TOOL_READS.entries(store, input),
   ),
   tool(
     "get_entry",
     "One entry: its records, each with its current version and the documents it came from.",
     { entry: id("entry") },
     ["entry"],
-    (store, { entry }) => STORE_READS.entry(store, entry),
+    (store, { entry }) => TOOL_READS.entry(store, entry),
   ),
   tool(
     "get_record",
@@ -162,28 +203,28 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
     },
     ["record"],
     (store, { record, history }) =>
-      STORE_READS.record(store, record, history === true),
+      TOOL_READS.record(store, record, history === true),
   ),
   tool(
     "counts",
     "How many records, records with a current version, and entries the pod holds of each kind.",
     {},
     [],
-    (store) => STORE_READS.counts(store),
+    (store) => TOOL_READS.counts(store),
   ),
   tool(
     "review",
     "What waits on the person, one list with a kind on each item: a writer's clock found behind, a source that went back to older states, a person's judgment someone else withdrew or replaced.",
     {},
     [],
-    (store) => STORE_READS.review(store),
+    (store) => TOOL_READS.review(store),
   ),
   tool(
     "left_out",
     "The records no entry holds, each with the reason it is left out and the judgment or patient profile that reason rests on.",
     {},
     [],
-    (store) => STORE_READS.leftOut(store),
+    (store) => TOOL_READS.leftOut(store),
   ),
   tool(
     "list_imports",
@@ -202,27 +243,27 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
       cursor: CURSOR,
     },
     [],
-    (store, input) => STORE_READS.imports(store, input),
+    (store, input) => TOOL_READS.imports(store, input),
   ),
   tool(
     "list_activity",
     "Every act that changed the pod, oldest first, a page at a time: each import, entry session, connect, sync, matcher run and migration, and each judgment, note, question and retraction; with when, who said it, who wrote it down, whether a model proposed it, how many records it touched and a matcher run's cause.",
     { limit: LIMIT, cursor: CURSOR },
     [],
-    (store, input) => STORE_READS.activity(store, input),
+    (store, input) => TOOL_READS.activity(store, input),
   ),
   tool(
     "get_import",
     "One import: each record it wrote, as added or changed; what its documents held that the adapter did not carry; and its findings.",
     { import: id("import") },
     ["import"],
-    (store, input) => STORE_READS.import(store, input["import"]),
+    (store, input) => TOOL_READS.import(store, input["import"]),
   ),
   tool(
     "list_subjects",
     "Whom the pod is about: each subject, with each patient profile a judgment ties to them or unties, counted as theirs or not; none when no one is known.",
     {},
     [],
-    (store) => STORE_READS.subjects(store),
+    (store) => TOOL_READS.subjects(store),
   ),
 ];

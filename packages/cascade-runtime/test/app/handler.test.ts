@@ -191,7 +191,7 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
       const call = async <T>(operation: string, input: object) =>
         (await (await post(operation, headers, input)).json()) as T;
       const [first] = (
-        await call<{ items: { id: string }[] }>("entries", {
+        await call<{ items: { ref: string }[] }>("entries", {
           pod,
           kind: "allergy",
         })
@@ -199,7 +199,7 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
       const [member] = (
         await call<{ members: { record: string }[] }>("entry", {
           pod,
-          entry: first?.id,
+          entry: first?.ref,
         })
       ).members;
       const { ref } = await call<{ ref: string }>("refOf", {

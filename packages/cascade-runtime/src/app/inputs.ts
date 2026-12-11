@@ -69,6 +69,7 @@ export const INPUT_SCHEMAS = {
     order,
     limit: positiveInteger,
     cursor: string,
+    fields: z.array(string, { error: "a list of strings" }),
   }),
   entry: input({ pod: string, entry: string }),
   record: input({ pod: string, record: string, history: boolean }),

@@ -16,6 +16,7 @@ if (brought.refused) console.log(`Not brought in: ${brought.refused}`);
 const { items: entries } = await pod.store.entries({
   kind: "allergy",
   status: "active",
+  fields: ["sources"],
 });
 for (const { name, criticality, sources } of entries)
   console.log(

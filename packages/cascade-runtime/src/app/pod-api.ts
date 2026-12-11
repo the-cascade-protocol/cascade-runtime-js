@@ -204,6 +204,7 @@ export const INPUTS: Readonly<
     order,
     limit: positiveInteger,
     cursor: string,
+    fields: strings,
   },
   entry: { pod: string, entry: string },
   record: { pod: string, record: string, history: boolean },
@@ -1459,7 +1460,7 @@ export function podApi(
     }),
     /** Not an operation: it gives functions, which cross no wire, for the tools that run where the pods are. */
     tables: live("tables", tablesFor),
-    /** Not an operation: the store's calls over the pod `pod` names, for the tools, which read them through `STORE_READS` as the operations do. */
+    /** Not an operation: the store's calls over the pod `pod` names, for the tools, which read them through `TOOL_READS`, the operations through `STORE_READS`. */
     store: live("store", ({ pod }: { pod: string }) => storeOf(pod)),
     close: async () => {
       globalThis.clearInterval(watching);

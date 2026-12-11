@@ -18,9 +18,10 @@ for (const download of argv.slice(2)) {
 const { items: entries } = await pod.store.entries({
   kind: "medication",
   status: "active",
+  fields: ["sources"],
 });
-for (const { id, name, sources } of entries)
+for (const { ref, name, sources } of entries)
   stdout.write(
-    `${JSON.stringify({ entry: id, medication: name, sources: String(sources) })}\n`,
+    `${JSON.stringify({ entry: ref, medication: name, sources: String(sources) })}\n`,
   );
 await pod.close();

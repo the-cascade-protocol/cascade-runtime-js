@@ -45,7 +45,10 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
     assert.equal(entered.refused, undefined, entered.refused);
     const refused = await judgeTurtle(session, "no Turtle at all");
     assert.notEqual(refused.refused, undefined);
-    const [medication] = pod.store.entries({ kind: "medication" }).items;
+    const [medication] = pod.store.entries({
+      kind: "medication",
+      fields: ["id"],
+    }).items;
     const record = pod.store.entry(medication?.id ?? "")?.members[0]?.record;
     const { items } = pod.store.audit();
     assert.deepEqual(
@@ -91,7 +94,10 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
 
   it("refuses an entry and a judgment on a session for no one when the Turtle names no recorder, and records each refusal as asked by no one", async () => {
     const session = await pod.session({ requestingPerson: null });
-    const [medication] = pod.store.entries({ kind: "medication" }).items;
+    const [medication] = pod.store.entries({
+      kind: "medication",
+      fields: ["id"],
+    }).items;
     const member = pod.store.entry(medication?.id ?? "")?.members[0]?.record;
     const judgment = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .

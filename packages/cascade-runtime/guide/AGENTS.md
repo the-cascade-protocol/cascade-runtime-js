@@ -287,7 +287,7 @@ An entry is what an app shows: one allergy, joining its records from every sourc
 another person's records, or ones entered in error.
 
 ```js
-const activeAllergies = (await pod.store.entries({ kind: "allergy", status: "active" })).items;
+const activeAllergies = (await pod.store.entries({ kind: "allergy", status: "active", fields: ["sources"] })).items;
 await showPerson(activeAllergies);
 
 /** The records an entry joins, its lead's first. */
@@ -317,38 +317,49 @@ if (labs.next)
 
 ### The store's calls
 
-- `entries({ kind, status, q, sort, order, limit, cursor })`: the entries, each with its `id`, `kind`, `name`,
-  `status`, `criticality`, `date` and how many records it joins (`sources`). `kind` is a word: `allergy`,
+- `entries({ kind, status, q, sort, order, limit, cursor, fields })`: the entries, each a short row: its `ref`, its
+  `name` and the one or two fields that make its kind useful (`status` and `criticality` for an allergy, `status` for a
+  condition or a medication, `status` and `date` for a dispense, `date` for a lab result, an observation, an
+  immunization, a procedure, a report, a note or a variant interpretation, `codes` for a variant). `fields` adds
+  more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `date`, `abatement`,
+  `sources` (how many records it joins) and `codes`; for a result `value`, `unit` and `flag` (its
+  `resultInterpretationCode`); or the name of any term its lead's current version states, such as `onsetDate`, a
+  single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
   `variant-interpretation`, `report`, `note`, `dispense`. Left out, every kind. `status` keeps the entries with that
   status. `q` keeps those whose name holds it, in any case. `sort` is `name` or `date`, `order` `asc` or `desc`; any
-  other word, an unknown kind, or a limit that is no whole number above 0 is refused.
-- `entry(id)`: one entry as `entries` lists it, with its `members` (each record, its current revision and version,
-  and the documents it came from, the lead's first) and its `fields` (every value it shows, each with the record and
-  version that state it). Undefined for an entry the pod does not hold.
-- `record(id, { history })`: one record: its `kind`, its `current` revision and version, the `entry` it is in, and
-  the `judgments` naming it, each with its `verdict`, who made it (`by`), when (`at`) and whether it `stands`. With
-  `history: true`, every revision in the order the pod wrote them.
+  other word, an unknown kind, a limit that is no whole number above 0, or a `fields` that is no list of words
+  (`value`, `onsetDate`) is refused.
+- `entry(ref)`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
+  `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
+  `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
+  full name too. Undefined for an entry the pod does not hold.
+- `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision and version (`versionRef`), the
+  `entry` it is in (`entryRef`), and the `judgments` naming it, each with its `ref`, `verdict`, who made it (`by`),
+  when (`at`) and whether it `stands`. With `history: true`, every revision in the order the pod wrote them, each with
+  its version's `versionRef`. It takes the record's full name too.
 - `counts()`: for each kind, how many records, how many with a current version, and how many entries.
-- `review()`: what waits on the person, one list with a `kind` on each item, the records or revisions it `names` and
-  what it is `about`: a profile no one has answered, a writer's clock found behind, a source that went back to older
+- `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
+  (a record has a `ref`; a revision or a profile none) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins.
-- `leftOut()`: the records no entry holds, each with its `reason` and, when that reason rests on one, the judgment or
-  patient profile it is `because` of.
+- `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
+  judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
-  `order: "desc"`, a page at a time: when, by which adapter, from which documents, and how many records each began or
-  changed.
+  `order: "desc"`, a page at a time: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
+  records each began or changed.
 - `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
   session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
   `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it, how many
   `records` it touched and a matcher run's `cause`.
-- `import(id)`: one import: each record it wrote, as added or changed, what its documents held that the adapter did
-  not carry, and its findings.
-- `subjects()`: whom the pod is about, each subject with each patient profile a judgment ties to them or unties,
-  counted as theirs or not.
+- `import(id)`: one import: each record it wrote (with its `ref`), as added or changed, what its documents held that
+  the adapter did not carry, and its findings. The reads of acts, `imports` and `activity`, carry no `ref`.
+- `subjects()`: whom the pod is about, each subject (with its `ref`) with each patient profile a judgment ties to them
+  or unties, counted as theirs or not.
 - `audit({ limit, cursor })`: each write made on a session, newest first: the call (`enter`, `judge`, `annotate`,
   `retract`), whether it was refused and why, the person it was made for, the app, the runtime that recorded it and
   what it wrote.
+
+A read that takes the full name of a record, an entry or an import takes its short reference too (`entry("lab-result@e:...")`).
 
 To write, an app calls the pod, `import`, `connect` and `match`, and makes a person's entries and judgments on a
 session. Each settles once the store holds what it wrote, so a read after it sees it.
@@ -380,6 +391,8 @@ A model reads a pod through tools on the same calls. `STORE_TOOLS` of `cascade-r
 app and a runner: `podReads(podsIn("pods", { app }), { runner })`, `runner` the IRI of the person who runs the pods, one
 the pod holds. Without either, the write is refused, before the person is asked. Run a tool the model called with
 `tool.run(reads, { pod, ...input })`, `pod` the name of a pod's folder.
+
+The tools give what they gave before references: whole rows and full names, no `ref`, and no `fields`.
 
 - `list_entries`: `entries`.
 - `get_entry`: `entry`.
@@ -552,7 +565,7 @@ async function joinedByTheMatcher(record) {
     ({ stands, verdict, by }) => stands && /Same$/.test(verdict ?? "") && by !== pod.owner,
   );
 }
-const oneAllergy = await recordsIn(activeAllergies.find(({ sources }) => sources > 1)?.id);
+const oneAllergy = await recordsIn(activeAllergies.find(({ sources }) => sources > 1)?.ref);
 for (const one of oneAllergy)
   if (await joinedByTheMatcher(one)) {
     await judged(same(pod, oneAllergy, "confirmed"));
@@ -562,14 +575,14 @@ for (const one of oneAllergy)
 async function sameAs(word, other, reason) {
   const [[mine], [theirs]] = [await search(word), await search(other)];
   if (!mine || !theirs) return undefined;
-  const pair = [...(await recordsIn(mine.id)), ...(await recordsIn(theirs.id))];
+  const pair = [...(await recordsIn(mine.ref)), ...(await recordsIn(theirs.ref))];
   return judged(same(pod, pair, reason));
 }
 const joined = await sameAs("high blood pressure", "hypertension", "same");
 if (joined) await judged(retraction(pod, joined, "my doctor disagrees"));
 await sameAs("bronchitis", "asthma", "the chest problem was my asthma");
 
-const neverHad = await recordsIn((await search("back pain"))[0]?.id);
+const neverHad = await recordsIn((await search("back pain"))[0]?.ref);
 for (const one of neverHad) await judged(erroneous(pod, one, "never had it"));
 ```
 
@@ -646,10 +659,10 @@ const filed = await bringIn(pickExport(), fileOnly);
 for (const profile of filed?.unclaimedProfiles ?? [])
   if (await isMine(profile)) await judged(about(pod, profile));
 if (filed?.activity) await pod.match(filed.activity);
-for (const { id } of (await pod.store.entries({ limit: 500 })).items.filter(
+for (const { ref } of (await pod.store.entries({ limit: 500, fields: ["sources"] })).items.filter(
   ({ sources }) => sources > 1,
 )) {
-  const records = await recordsIn(id);
+  const records = await recordsIn(ref);
   for (const [i, one] of records.entries())
     for (const other of records.slice(i + 1))
       if (!(await askPerson("Are these the same?", [one, other])))
