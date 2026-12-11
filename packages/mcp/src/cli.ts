@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `cascade-mcp --pods <folder>`: an MCP server on stdio over the pods in the folder, for Claude Desktop, VS Code or any
 // MCP client to start. stdout is the protocol; what it says of itself goes to stderr.
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { argv, execPath, exit, stderr, stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -75,7 +75,11 @@ if (values.settings) {
 
 function serve(pods: string, checkTables: boolean, runner?: string): void {
   configureTables({ checkOnOpen: checkTables });
-  const reads = podReads(podsIn(pods), {
+  // A write a model proposes is made through this server, as its package.json names it (#1279).
+  const app = JSON.parse(
+    readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+  ) as { name: string; version: string };
+  const reads = podReads(podsIn(pods, { app }), {
     tables: checkTables,
     ...(runner === undefined ? {} : { runner }),
   });
