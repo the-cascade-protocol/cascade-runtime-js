@@ -274,7 +274,7 @@ An entry is what an app shows: one allergy, joining its records from every sourc
 another person's records, or ones entered in error.
 
 ```js
-const activeAllergies = (await pod.store.entries({ kind: "allergy", status: "active" })).items;
+const activeAllergies = (await pod.store.entries({ kind: "allergy", status: "active", fields: ["sources"] })).items;
 await showPerson(activeAllergies);
 
 /** The records an entry joins, its lead's first. */
@@ -542,7 +542,7 @@ async function joinedByTheMatcher(record) {
     ({ stands, verdict, by }) => stands && /Same$/.test(verdict ?? "") && by !== pod.owner,
   );
 }
-const oneAllergy = await recordsIn(activeAllergies.find(({ sources }) => sources > 1)?.id);
+const oneAllergy = await recordsIn(activeAllergies.find(({ sources }) => sources > 1)?.ref);
 for (const one of oneAllergy)
   if (await joinedByTheMatcher(one)) {
     await judged(same(pod, oneAllergy, "confirmed"));
@@ -552,14 +552,14 @@ for (const one of oneAllergy)
 async function sameAs(word, other, reason) {
   const [[mine], [theirs]] = [await search(word), await search(other)];
   if (!mine || !theirs) return undefined;
-  const pair = [...(await recordsIn(mine.id)), ...(await recordsIn(theirs.id))];
+  const pair = [...(await recordsIn(mine.ref)), ...(await recordsIn(theirs.ref))];
   return judged(same(pod, pair, reason));
 }
 const joined = await sameAs("high blood pressure", "hypertension", "same");
 if (joined) await judged(retraction(pod, joined, "my doctor disagrees"));
 await sameAs("bronchitis", "asthma", "the chest problem was my asthma");
 
-const neverHad = await recordsIn((await search("back pain"))[0]?.id);
+const neverHad = await recordsIn((await search("back pain"))[0]?.ref);
 for (const one of neverHad) await judged(erroneous(pod, one, "never had it"));
 ```
 
@@ -636,10 +636,10 @@ const filed = await bringIn(pickExport(), fileOnly);
 for (const profile of filed?.unclaimedProfiles ?? [])
   if (await isMine(profile)) await judged(about(pod, profile));
 if (filed?.activity) await pod.match(filed.activity);
-for (const { id } of (await pod.store.entries({ limit: 500 })).items.filter(
+for (const { ref } of (await pod.store.entries({ limit: 500, fields: ["sources"] })).items.filter(
   ({ sources }) => sources > 1,
 )) {
-  const records = await recordsIn(id);
+  const records = await recordsIn(ref);
   for (const [i, one] of records.entries())
     for (const other of records.slice(i + 1))
       if (!(await askPerson("Are these the same?", [one, other])))

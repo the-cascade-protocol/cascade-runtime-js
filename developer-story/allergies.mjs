@@ -18,9 +18,10 @@ if (imported.activity !== undefined) await pod.match(imported.activity);
 const { items: entries } = await pod.store.entries({
   kind: "allergy",
   status: "active",
+  fields: ["sources"],
 });
-for (const { id, name, sources } of entries)
+for (const { ref, name, sources } of entries)
   stdout.write(
-    `${JSON.stringify({ entry: id, allergy: name, sources: String(sources) })}\n`,
+    `${JSON.stringify({ entry: ref, allergy: name, sources: String(sources) })}\n`,
   );
 await pod.close();
