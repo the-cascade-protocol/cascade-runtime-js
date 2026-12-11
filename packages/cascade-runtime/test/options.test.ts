@@ -59,7 +59,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
       ["openPod", (options) => openPod(undefined, options)],
       ["pod.import", (options) => pod.import("x", options)],
       ["pod.connect", (options) => pod.connect(new Map(), options)],
-      ["pod.enter", (options) => pod.enter("", options)],
+      ["pod.session", (options) => pod.session(options)],
       ["connect", (options) => connect({} as never, {} as never, options)],
       ["serverReport", (options) => serverReport({} as never, options)],
       ["pull", (options) => pull({} as never, {} as never, options)],
@@ -127,8 +127,8 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
 
     it("says only that it does not take the key, for a name another call renamed", async () => {
       assert.equal(
-        await refusedWith(() => pod.judge("", { claim: true } as never)),
-        "pod.judge does not take claim: it takes recorder.",
+        await refusedWith(() => pod.session({ claim: true } as never)),
+        "pod.session does not take claim: it takes requestingPerson.",
       );
     });
   });
@@ -170,13 +170,13 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
   });
 
   describe("given a `claimProfiles` that is neither a list of profile IRIs nor a function", () => {
-    it("throws, saying it takes the list the person confirmed or a function that returns it and naming the per-profile path, for `true`, `false`, a string, null, an object and a list holding a non-string", async () => {
+    it("throws, saying it takes the list the person confirmed or a function that returns it, for `true`, `false`, a string, null, an object and a list holding a non-string", async () => {
       for (const given of [true, false, "urn:uuid:p", null, {}, [1], [""]])
         assert.equal(
           await refusedWith(() =>
             pod.import("x", { claimProfiles: given } as never),
           ),
-          `pod.import options.claimProfiles takes the list of the profile IRIs the person confirmed, or a function of the profiles the import names that returns it, not ${JSON.stringify(given)}: an import claims no profile by itself. To claim one profile at a time, file its About with pod.judge, then call pod.match(activity).`,
+          `pod.import options.claimProfiles takes the list of the profile IRIs the person confirmed, or a function of the profiles the import names that returns it, not ${JSON.stringify(given)}: an import claims no profile by itself.`,
           JSON.stringify(given),
         );
     });
@@ -210,8 +210,8 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
     it("throws, naming the call, for a string, a number, a boolean, an array and null", async () => {
       for (const given of ["match", 1, true, [], null])
         assert.match(
-          await refusedWith(() => pod.enter("", given as never)),
-          /^pod\.enter takes an options object/,
+          await refusedWith(() => pod.session(given as never)),
+          /^pod\.session takes an options object/,
         );
     });
   });

@@ -42,6 +42,13 @@ export const STORE_READS = {
         ? {}
         : { limit: asked["limit"] as number }),
     }),
+  audit: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
+    store.audit({
+      ...pick(asked, "cursor"),
+      ...(asked["limit"] === undefined
+        ? {}
+        : { limit: asked["limit"] as number }),
+    }),
   import: (store: StoreCalls, id: unknown) =>
     found(store.import(String(id ?? "")), "import", id),
   subjects: (store: StoreCalls) => ({ subjects: store.subjects() }),

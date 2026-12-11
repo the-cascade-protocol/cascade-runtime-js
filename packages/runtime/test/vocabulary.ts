@@ -15,6 +15,7 @@ import {
 import { adaptersOfCheckouts } from "../src/node/story-pod.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { readConfig, resolveVocabulary } from "../src/node/runtime.js";
+import { appPackageUrl } from "../src/audit.js";
 import { runtimeIri } from "../src/config.js";
 import { parseGraph } from "../src/graph.js";
 import { blank, type BlankNode, type Term, type Triple } from "../src/rdf.js";
@@ -130,6 +131,12 @@ export async function storyFrom(
 /** The runtime the tests' acts name (N7): this repository at a commit no checkout is at. */
 export const RUNTIME = runtimeIri("0".repeat(40));
 
+/** The app the tests' write calls are made through (U1). */
+export const APP = appPackageUrl({
+  name: "@cascade-runtime/runtime",
+  version: "0.0.0",
+});
+
 /**
  * The example of a feature replayed on a new pod, its story's files those `source` gives for the example's folder and
  * otherwise the vocabulary's. `importers` and `performers` are the replay's.
@@ -149,6 +156,7 @@ export async function replayed(
   const { story, folder } = await storyFrom(feature, example);
   const done = await replay({
     runtime: RUNTIME,
+    app: APP,
     story,
     source:
       options.source === undefined

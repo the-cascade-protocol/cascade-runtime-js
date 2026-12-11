@@ -84,6 +84,7 @@ export const INPUT_SCHEMAS = {
     cursor: string,
   }),
   activity: input({ pod: string, limit: positiveInteger, cursor: string }),
+  audit: input({ pod: string, limit: positiveInteger, cursor: string }),
   import: input({ pod: string, import: string }),
   subjects: input({ pod: string }),
   codes: input({

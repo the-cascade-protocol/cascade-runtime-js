@@ -35,6 +35,7 @@ import {
   type StoreRuleList,
   type StoreTables,
   type Triple,
+  turtleCallId,
   Union,
 } from "@cascade-runtime/runtime";
 import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
@@ -42,11 +43,13 @@ import { type Agreement, storeAgreement } from "./pod-tools.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import { type Described, Description } from "./described.js";
-import { checkJudgment, judged } from "./judging.js";
+import { checkJudgment, judged, type Judging } from "./judging.js";
 import { acceptOptions } from "./options.js";
 import { type PodRefs, podRefs } from "./refs.js";
 import { THIS_JUDGMENT } from "./proposals.js";
 import type { TextRow } from "./row-text.js";
+import { requestingPersonOf, type Session } from "./session.js";
+import { withTurtleWrites } from "./turtle-writes.js";
 import { ofKinds, shipped, type Tables } from "./tables.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
@@ -88,8 +91,8 @@ export interface ImportOptions {
    * the pod, and these share one rebuild. It is called once, after the documents are converted and filed and before
    * the claims, and not at all for an import that is refused. What it returns that the import does not name is
    * ignored, as a list's is, and a result that is no list of IRIs throws a `TypeError`, with the import filed and no
-   * claim. It is not awaited: the profiles are in hand, and an app that must ask the person first claims with
-   * `pod.judge`.
+   * claim. It is not awaited: the profiles are in hand. An About filed later, once the person is asked, is a session's
+   * write on the internal Turtle path (`judgeTurtle` with `ownerAbout`), as the pod API's bring-in files one.
    */
   readonly claimProfiles?:
     readonly string[] | ((named: readonly string[]) => readonly string[]);
@@ -133,7 +136,7 @@ export function acceptImportOptions(options: ImportOptions): void {
     !isProfileList(claimProfiles)
   )
     throw new TypeError(
-      `pod.import options.claimProfiles takes the list of the profile IRIs the person confirmed, or a function of the profiles the import names that returns it, not ${shown(claimProfiles)}: an import claims no profile by itself. To claim one profile at a time, file its About with pod.judge, then call pod.match(activity).`,
+      `pod.import options.claimProfiles takes the list of the profile IRIs the person confirmed, or a function of the profiles the import names that returns it, not ${shown(claimProfiles)}: an import claims no profile by itself.`,
     );
   if (sourceSchema !== undefined && typeof sourceSchema !== "boolean")
     throw new TypeError(
@@ -240,25 +243,23 @@ export interface Pod {
    */
   connect(saved: Exported, options?: { match?: boolean }): Promise<Done>;
   /**
-   * An entry, matched as `connect` is. One whose session names no recorder (`cascade:EntererRole`) is recorded by
-   * `recorder`, whoever is running the pod when it is made, by the IRI that names them in the pod: the subject, or a
-   * related person's record. It is the subject unless the app says another.
+   * A session for the person `requestingPerson` names, which every write is made on: the pod's subject or a related
+   * person it holds, by a `person:` reference or IRI, or null for no one, given so on purpose. Nothing defaults, and
+   * nothing is authenticated. The pod itself writes nothing a person said: each write is a session's, and leaves an
+   * audit record naming the person, the app the pod was opened with and the call (U1), which `store.audit` lists.
+   * Throws `Refusal` for a pod opened with no app, and for a person left out, empty, or not held.
    */
-  enter(
-    turtle: string,
-    options?: { match?: boolean; recorder?: string },
-  ): Promise<Done>;
+  session(options: { requestingPerson: string | null }): Promise<Session>;
   /**
-   * What `enter` would say to the entry, writing nothing: `refused` with why when the vocabulary refuses it or it states
-   * a property the vocabulary does not declare, else its `statements` and the `labels` the vocabulary gives its terms.
+   * What an entry would be told, writing nothing: `refused` with why when the vocabulary refuses it or it states a
+   * property the vocabulary does not declare, else its `statements` and the `labels` the vocabulary gives its terms.
    */
   checkEntry(turtle: string): Promise<{
     refused?: string;
     statements?: readonly Triple[];
     labels?: ReadonlyMap<string, string>;
   }>;
-  judge(turtle: string, options?: { recorder?: string }): Promise<Done>;
-  /** Why `judge` would fail on the Turtle before the pod's rules are asked, or nothing, writing nothing. */
+  /** Why filing the judgment's Turtle would fail before the pod's rules are asked, or nothing, writing nothing. */
   checkJudgment(turtle: string): Promise<string | undefined>;
   /**
    * A matcher run taking the import, entry session or connect `activity` made, or, with none, a recheck of the pod's
@@ -525,9 +526,9 @@ function failure(error: unknown): string {
 }
 
 /**
- * The Turtle of the owner's About, the claim that `profile` is the pod's subject's by the owner's statement, for
- * `pod.judge`: what `claimProfiles` files for each profile it names, and what an app files for a profile the person says
- * is theirs, one at a time.
+ * The Turtle of the owner's About, the claim that `profile` is the pod's subject's by the owner's statement: what
+ * `claimProfiles` files for each profile it names, and what the pod API's bring-in files, on its host's session, for a
+ * profile the person says is theirs, one at a time.
  */
 export function ownerAbout(
   { subject }: { readonly subject: string },
@@ -555,6 +556,8 @@ class OpenPod implements Pod {
   readonly #parts: Parts;
   readonly #core: CorePod;
   readonly #description: Description | undefined;
+  /** The app the pod was opened with, by its package URL; none for a pod no session writes on. */
+  readonly #app: string | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   #adapters: Promise<LoadedAdapters> | undefined;
   #closed = false;
@@ -578,8 +581,10 @@ class OpenPod implements Pod {
     readonly encrypted: boolean,
     titled: boolean,
     kept: KeptStore & { readonly reads: StoreCalls },
+    app: string | undefined,
     adopting?: Adopting,
   ) {
+    this.#app = app;
     this.store = kept.reads;
     this.refs = podRefs(kept.reads);
     this.#kept = kept;
@@ -716,20 +721,52 @@ class OpenPod implements Pod {
     });
   }
 
-  async enter(
-    turtle: string,
-    options: { match?: boolean; recorder?: string } = {},
-  ): Promise<Done> {
-    acceptOptions("pod.enter", options, { match: true, recorder: true });
+  session(options: { requestingPerson: string | null }): Promise<Session> {
+    acceptOptions("pod.session", options, { requestingPerson: true });
     return this.#next(async () => {
-      const entered = await this.#core.enter(
-        {
-          bytes: new TextEncoder().encode(turtle),
-          base: this.address,
-          name: "the entry",
-        },
-        options.recorder,
-      );
+      const session: Session = Object.freeze({
+        requestingPerson: requestingPersonOf(
+          options ?? {},
+          this.store.people(),
+          this.#app,
+          (reference) => this.refs.resolve(reference)?.iri,
+        ),
+        app: this.#app!,
+      });
+      return withTurtleWrites(session, {
+        enter: (turtle, given) => this.#enter(session, turtle, given),
+        judge: (turtle) =>
+          this.#next(() =>
+            judged(this.#judging(), turtle, session.requestingPerson, session),
+          ),
+      });
+    });
+  }
+
+  /** The entry, made on the session as `enterTurtle` says. */
+  #enter(
+    session: Session,
+    turtle: string,
+    options: { match?: boolean },
+  ): Promise<Done> {
+    acceptOptions("enterTurtle", options, { match: true });
+    return this.#next(async () => {
+      const entry = {
+        bytes: new TextEncoder().encode(turtle),
+        base: this.address,
+        name: "the entry",
+      };
+      const entered = await this.#core.enter(entry, session.requestingPerson, {
+        ...session,
+        action: "enter",
+        callId: await turtleCallId(
+          "enter",
+          entry.bytes,
+          entry.base,
+          this.#parts.newStore,
+        ),
+        body: turtle,
+      });
       if (
         options.match === false ||
         entered.refused !== undefined ||
@@ -754,23 +791,18 @@ class OpenPod implements Pod {
     });
   }
 
-  judge(turtle: string, options: { recorder?: string } = {}): Promise<Done> {
-    acceptOptions("pod.judge", options, { recorder: true });
-    return this.#next(() => this.#judge(turtle, options.recorder));
+  checkJudgment(turtle: string): Promise<string | undefined> {
+    return this.#next(() => checkJudgment(this.#judging(), turtle));
   }
 
-  checkJudgment(turtle: string): Promise<string | undefined> {
-    return this.#next(() =>
-      checkJudgment(
-        {
-          core: this.#core,
-          newStore: this.#parts.newStore,
-          address: this.address,
-          time: clock,
-        },
-        turtle,
-      ),
-    );
+  /** What files a judgment in this pod, as `judged` takes it. */
+  #judging(): Judging {
+    return {
+      core: this.#core,
+      newStore: this.#parts.newStore,
+      address: this.address,
+      time: clock,
+    };
   }
 
   match(activity?: string): Promise<Done> {
@@ -1084,17 +1116,9 @@ class OpenPod implements Pod {
     return by;
   }
 
-  #judge(turtle: string, recorder?: string): Promise<Done> {
-    return judged(
-      {
-        core: this.#core,
-        newStore: this.#parts.newStore,
-        address: this.address,
-        time: clock,
-      },
-      turtle,
-      recorder,
-    );
+  /** An About `claimProfiles` files: on no session, so it leaves no audit record. */
+  #judge(turtle: string): Promise<Done> {
+    return judged(this.#judging(), turtle);
   }
 
   /**
@@ -1325,6 +1349,8 @@ export async function openPodWith(
     adopt?: boolean;
     key?: PodKey;
     index?: SealedIndex;
+    /** The app, by its package URL, that every session on the pod writes through. */
+    app?: string;
   } = {},
 ): Promise<Pod> {
   const { key } = options;
@@ -1394,6 +1420,7 @@ export async function openPodWith(
       encrypted,
       title !== undefined,
       kept,
+      options.app,
     );
     return pod;
   }
@@ -1443,6 +1470,7 @@ export async function openPodWith(
     encrypted,
     title !== undefined,
     kept,
+    options.app,
     options.adopt === false
       ? undefined
       : await tablesChanged(parts.tables, references, core, address, disk.name),

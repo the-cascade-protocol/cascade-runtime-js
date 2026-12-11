@@ -27,6 +27,8 @@ import {
   type SignIn,
 } from "../connect/index.js";
 import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
+import type { Session } from "../session.js";
+import { judgeTurtle } from "../turtle-writes.js";
 import type { Row } from "../row-text.js";
 import {
   citedLabChange,
@@ -217,6 +219,7 @@ export const INPUTS: Readonly<
     cursor: string,
   },
   activity: { pod: string, limit: positiveInteger, cursor: string },
+  audit: { pod: string, limit: positiveInteger, cursor: string },
   import: { pod: string, import: string },
   subjects: { pod: string },
   codes: { pod: string, codes: strings },
@@ -297,6 +300,11 @@ export interface PodHost {
   unsaid?(kind: string, error: Error): void;
   hospitals?: Hospitals;
   world?: World;
+  /**
+   * The session the pod API's writes to `pod` are made on, for the person using the app (#1279); none on a host that
+   * writes nothing, which refuses every write.
+   */
+  session?(pod: Pod): Promise<Session | undefined>;
 }
 
 /** Each connection to a hospital, as the operations follow it. */
@@ -339,9 +347,17 @@ async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
   return profiles.filter((profile) => waiting.has(profile));
 }
 
-/** The owner's About for `profile`: the person says the hospital's patient is them. */
-async function claim(pod: Pod, profile: string) {
-  const { refused } = await pod.judge(ownerAbout(pod, profile));
+/**
+ * The owner's About for `profile`, on the host's session for the pod: the person says the hospital's patient is them.
+ * A host that gives no session writes nothing.
+ */
+async function claim(host: PodHost, pod: Pod, profile: string) {
+  const session = await host.session?.(pod);
+  if (session === undefined)
+    throw new Refusal(
+      `the About of ${profile} is not filed: the host gives no session, so nothing is written`,
+    );
+  const { refused } = await judgeTurtle(session, ownerAbout(pod, profile));
   if (refused !== undefined)
     throw new Error(`the About of ${profile} was refused: ${refused}`);
 }
@@ -575,6 +591,9 @@ export function podApi(
     },
     async activity({ pod, ...asked }: Input<"activity">) {
       return STORE_READS.activity(await storeOf(pod), asked);
+    },
+    async audit({ pod, ...asked }: Input<"audit">) {
+      return STORE_READS.audit(await storeOf(pod), asked);
     },
     async import({ pod, import: id }: Input<"import">) {
       return STORE_READS.import(await storeOf(pod), id);
@@ -1330,7 +1349,7 @@ export function podApi(
           if (profiles.length > 0) connection.matchOwed = true;
           told({ part: "judging", done: 0, of: profiles.length + 1 });
           for (const [at, profile] of profiles.entries()) {
-            await claim(pod, profile);
+            await claim(host, pod, profile);
             told({ part: "judging", done: at + 1, of: profiles.length + 1 });
           }
           titling =
@@ -1345,8 +1364,12 @@ export function podApi(
         connection.imported = true;
         connection.broughtIn = true;
       } catch (error) {
-        globalThis.console.error(error);
-        connection.failed = NOT_BROUGHT_IN;
+        if (error instanceof Refusal)
+          connection.failed = `Refused: ${error.message}`;
+        else {
+          globalThis.console.error(error);
+          connection.failed = NOT_BROUGHT_IN;
+        }
         connection.retry = true;
       } finally {
         connection.bringing = undefined;

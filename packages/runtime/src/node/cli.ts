@@ -44,6 +44,7 @@ import {
   readConfig,
   resolveVocabulary,
   siblingsOf,
+  thisApp,
   thisRuntime,
 } from "./runtime.js";
 import { featurePod } from "./story-pod.js";
@@ -370,6 +371,7 @@ async function conformed(
   return runConformance({
     vocabulary: files,
     runtime: await thisRuntime(),
+    app: await thisApp(),
     newStore: () => new OxigraphStore(),
     newPod: (address) => new MemoryFiles(address),
     importers: importersNamed(importers),

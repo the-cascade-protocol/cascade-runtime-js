@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { keptStore } from "@cascade-runtime/pod-store/node";
 import { type KeepStore, openPod, type Pod } from "cascade-runtime";
+import { APP, enterAsSubject } from "./writing.js";
 import { kitDownload } from "cascade-runtime/fixtures";
 import type { PodReads } from "cascade-runtime/tools";
 import { STORE_TOOLS } from "cascade-runtime/tools/propose";
@@ -165,7 +166,7 @@ describe("a pod that keeps a store and matches what it imports", () => {
   // here answered by the store.
   let pod: Pod;
   before(async () => {
-    pod = await openPod();
+    pod = await openPod(undefined, { app: APP });
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
@@ -189,7 +190,7 @@ describe("a pod that keeps a store and matches what it imports", () => {
       "<urn:uuid:1df86788-b7f6-4417-87bc-5e36cd211759>",
       `<${pod.subject}>`,
     );
-    const entered = await pod.enter(typed);
+    const entered = await enterAsSubject(pod, typed);
     assert.equal(entered.refused, undefined, entered.refused);
     const page = pod.store.entries({
       kind: "medication",

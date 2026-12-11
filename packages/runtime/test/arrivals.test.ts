@@ -29,6 +29,7 @@ import {
   layout,
   replayed,
   RUNTIME,
+  APP,
   vocabulary,
 } from "./vocabulary.js";
 
@@ -144,6 +145,7 @@ async function strayReplay(
   return replay({
     keptStore: await storeKept(),
     runtime: RUNTIME,
+    app: APP,
     story,
     source,
     vocabulary: files,
@@ -345,6 +347,7 @@ async function threeStatesOfOneRecord(
   return replay({
     keptStore: await storeKept(),
     runtime: RUNTIME,
+    app: APP,
     story,
     source,
     vocabulary: files,
@@ -396,6 +399,7 @@ async function adaImported(
   const done = await replay({
     keptStore: await storeKept(),
     runtime: RUNTIME,
+    app: APP,
     story,
     source: files,
     vocabulary: files,
@@ -880,6 +884,7 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       const done = await replay({
         keptStore: await storeKept(),
         runtime: RUNTIME,
+        app: APP,
         story,
         source,
         vocabulary: await vocabulary(),
@@ -974,6 +979,7 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       const done = await replay({
         keptStore: await storeKept(),
         runtime: RUNTIME,
+        app: APP,
         story,
         source,
         vocabulary: files,
@@ -1246,6 +1252,7 @@ async function badInputReplay(): Promise<Replayed> {
   return replay({
     keptStore: await storeKept(),
     runtime: RUNTIME,
+    app: APP,
     story,
     source,
     vocabulary: await vocabulary(),

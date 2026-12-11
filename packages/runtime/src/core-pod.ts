@@ -8,6 +8,13 @@ import {
   fileEntry,
   fileExport,
 } from "./arrivals.js";
+import {
+  aMillisecondLater,
+  type WriteCall,
+  type WriteOutcome,
+  WRITE_AUDIT_RECORD,
+  writeAuditRecord,
+} from "./audit.js";
 import { counted, timedAside } from "./probe.js";
 import type { AdaptersOf, ConvertOptions } from "./adapter.js";
 import { manifest, typeIndex } from "./pod-files.js";
@@ -121,6 +128,8 @@ export interface Performed {
   readonly schemaRulesBroken?: readonly SchemaRuleBroken[];
   /** Why the store kept beside the pod could not be kept after the step, which stands: the next open makes it again. */
   readonly notKept?: string;
+  /** The path of the audit record a write call's step left after itself (U1), which `wrote` does not list. */
+  readonly audited?: string;
 }
 
 /**
@@ -656,15 +665,28 @@ export class CorePod {
 
   /**
    * An entry (A12), refused where its statements break the vocabulary's shapes. One that names no recorder is recorded
-   * by `recorder`, whoever runs the pod as the app says: the subject unless it says another.
+   * by `recorder`, whoever runs the pod as the app says: the subject unless it says another; with `null` no one is recorded as asking, and an entry that
+   * names no recorder is refused. Made as `call`, it leaves the call's audit record after it, done or refused.
    */
-  enter(
+  async enter(
     entry: StepFile,
-    recorder: string = this.#options.subject,
+    recorder: string | null = this.#options.subject,
+    call?: WriteCall,
   ): Promise<Performed> {
-    return this.#step(async (context) =>
-      fileEntry(context, entry, await this.#shapes(), recorder),
-    );
+    let revised: readonly string[] = [];
+    const performed = await this.#step(async (context) => {
+      const filed = await fileEntry(
+        context,
+        entry,
+        await this.#shapes(),
+        recorder,
+      );
+      revised = filed.revised;
+      return filed.session;
+    });
+    return call === undefined
+      ? performed
+      : this.#audited(performed, call, { action: "enter", entities: revised });
   }
 
   /** What `enter` would say to `entry`, without writing anything: why it is refused, or its statements and the vocabulary's labels. */
@@ -679,24 +701,81 @@ export class CorePod {
   /**
    * A person's judgment, note or retraction, filed as N16 keeps it (N10). One whose act names no recorder
    * (`cascade:EntererRole`) is recorded by `recorder`, whoever runs the pod as the app says: the subject unless it
-   * says another.
+   * says another; with `null`, one that names no recorder is refused. Made as `call`, it leaves the call's audit record after it, done or refused, naming what it filed, a
+   * retry's too, by the call that files its kind.
    */
-  judge(
+  async judge(
     judgment: StepFile,
-    recorder: string = this.#options.subject,
+    recorder: string | null = this.#options.subject,
+    call?: WriteCall,
   ): Promise<Performed> {
-    return this.#step(
-      (context) =>
-        fileJudgment(
-          context,
-          judgment,
-          // The store is read only for a judgment that names the documents its members were shown from.
-          { shownFrom: (members) => this.shownFrom(members) },
-          () => this.#shapes(),
-          recorder,
-        ),
-      "judge",
+    let filed: WriteOutcome | undefined;
+    const performed = await this.#step(async (context) => {
+      const { filed: thing, action } = await fileJudgment(
+        context,
+        judgment,
+        // The store is read only for a judgment that names the documents its members were shown from.
+        { shownFrom: (members) => this.shownFrom(members) },
+        () => this.#shapes(),
+        recorder,
+      );
+      filed = { action, entities: [thing] };
+    }, "judge");
+    return call === undefined
+      ? performed
+      : this.#audited(
+          performed,
+          call,
+          filed ?? { action: call.action, entities: [] },
+        );
+  }
+
+  /** A write call refused before the pod was given its input: it writes nothing but its audit record. */
+  refuseCall(why: string, call: WriteCall): Promise<Performed> {
+    return this.#audited({ wrote: [], refused: why }, call, {
+      action: call.action,
+      entities: [],
+    });
+  }
+
+  /** `performed`, and the audit record of the call it was, written after every file of its step (U1, W1). */
+  async #audited(
+    performed: Performed,
+    call: WriteCall,
+    outcome: WriteOutcome,
+  ): Promise<Performed> {
+    const audited = await this.#audit(
+      call,
+      performed.refused === undefined
+        ? outcome
+        : { ...outcome, refused: performed.refused },
     );
+    return { ...performed, audited };
+  }
+
+  /**
+   * Writes the call's audit record, a step that is no act (N14), and gives its path. It is recorded now, by the pod's
+   * clock, unless the pod holds a record of a call alike in every input at that instant: then a millisecond after that
+   * one, so each call has a record of its own (N17).
+   */
+  async #audit(call: WriteCall, outcome: WriteOutcome): Promise<string> {
+    const { layout, time, runtime, subject, pod } = this.#options;
+    const placement = layout.place(WRITE_AUDIT_RECORD);
+    for (let recorded = time.now(); ; recorded = aMillisecondLater(recorded)) {
+      const { name, triples } = await writeAuditRecord(call, outcome, {
+        recorded,
+        observer: runtime,
+        patient: subject,
+      });
+      const path = placement.path(name);
+      if ((await pod.read(path)) !== undefined) continue;
+      const written = await this.#step(async (context) => {
+        context.writes.add(path, triples);
+      }, "audit");
+      if (written.refused !== undefined)
+        throw new Error(`the audit record was refused: ${written.refused}`);
+      return path;
+    }
   }
 
   /**

@@ -1,4 +1,5 @@
 import type { AdaptersOf } from "./adapter.js";
+import { turtleCallId, type WriteCall } from "./audit.js";
 import { CorePod, type CorePodOptions, type Performed } from "./core-pod.js";
 import { StoryTime } from "./ids.js";
 import type { Files } from "./files.js";
@@ -30,6 +31,8 @@ interface StorySide {
   readonly writer: (index: number) => CorePod;
   /** Who runs the pod at this step, by IRI: the subject, until a step says another does. */
   readonly runner: string;
+  /** The app the replay's write calls are made through, by its package URL. */
+  readonly app: string;
 }
 
 /** What a runtime performs of a model's proposal: the proposal as the story gives it, and what the person answers. */
@@ -48,6 +51,8 @@ export interface Proposal {
   /** The step's time, and the names it mints. */
   readonly time: StoryTime;
   readonly newStore: StoreFactory;
+  /** The app the write is made through, by its package URL, on a session for `person`. */
+  readonly app: string;
 }
 
 /**
@@ -88,12 +93,38 @@ async function withStoryFile(
   story: StorySide,
   path: string,
   perform: (file: StepFile) => Promise<Performed>,
+  writes?: "enter" | "judge",
 ): Promise<Performed> {
   const at = inStory(story.folder, path);
   const bytes = await story.source.read(at);
-  return bytes === undefined
-    ? pod.refuse(`${story.source.iri}${at} does not exist`)
-    : perform({ bytes, base: story.source.iri + at, name: path });
+  if (bytes !== undefined)
+    return perform({ bytes, base: story.source.iri + at, name: path });
+  const why = `${story.source.iri}${at} does not exist`;
+  return writes === undefined
+    ? pod.refuse(why)
+    : pod.refuseCall(
+        why,
+        await storyCall(story, writes, {
+          bytes: new Uint8Array(),
+          base: story.source.iri + at,
+          name: path,
+        }),
+      );
+}
+
+/** The write call a story's file is, made by whoever runs the pod through the replay's app (U1). */
+async function storyCall(
+  story: StorySide,
+  action: "enter" | "judge",
+  file: StepFile,
+): Promise<WriteCall> {
+  return {
+    requestingPerson: story.runner,
+    app: story.app,
+    action,
+    callId: await turtleCallId(action, file.bytes, file.base, story.newStore),
+    body: file.bytes,
+  };
 }
 
 const SETTING = /<urn:cascade:revision-setting:([^>]+)>/g;
@@ -271,8 +302,13 @@ export const PERFORMERS: Performers = {
     const { happened } = step;
     if (happened.kind !== "entry") throw new Error("the step is no entry");
     begun(story, step);
-    return withStoryFile(pod, story, happened.file, (entry) =>
-      pod.enter(entry, story.runner),
+    return withStoryFile(
+      pod,
+      story,
+      happened.file,
+      async (entry) =>
+        pod.enter(entry, story.runner, await storyCall(story, "enter", entry)),
+      "enter",
     );
   },
   judgment: async (pod, step, story) => {
@@ -280,18 +316,28 @@ export const PERFORMERS: Performers = {
     if (happened.kind !== "judgment")
       throw new Error("the step is no judgment");
     begun(story, step);
-    return withStoryFile(pod, story, happened.file, async (judgment) => {
-      const named = {
-        ...judgment,
-        bytes: await revisionsNamed(
-          story,
-          pod,
-          actsNamed(story, judgment.bytes, happened.steps),
-        ),
-      };
-      // N16 is the pod's own (core.judge); a story differs from an app only in keeping the times and prov:used it states.
-      return pod.judge(named, story.runner);
-    });
+    return withStoryFile(
+      pod,
+      story,
+      happened.file,
+      async (judgment) => {
+        const named = {
+          ...judgment,
+          bytes: await revisionsNamed(
+            story,
+            pod,
+            actsNamed(story, judgment.bytes, happened.steps),
+          ),
+        };
+        // N16 is the pod's own (core.judge); a story differs from an app only in keeping the times and prov:used it states.
+        return pod.judge(
+          named,
+          story.runner,
+          await storyCall(story, "judge", judgment),
+        );
+      },
+      "judge",
+    );
   },
   reference: (pod, step, story) => {
     const { happened } = step;
@@ -401,6 +447,8 @@ export interface ReplayOptions {
   readonly proposer?: Proposer;
   /** The runtime performing its acts, as N7 names it. */
   readonly runtime: string;
+  /** The app the story's write calls are made through, by its package URL (U1): the runtime's own package. */
+  readonly app: string;
   /** A store kept beside each writer's pod, made over its files, which the matcher runs over (`CorePodOptions.keptStore`). */
   readonly keptStore: CorePodOptions["keptStore"];
   /** The tables the pod is given, instead of the story's own `references/`. */
@@ -503,6 +551,7 @@ export class Replay {
         layout,
         time: story.time,
         newStore: story.newStore,
+        app: story.app,
       }),
     );
   };
@@ -552,6 +601,7 @@ export class Replay {
       }
       performed = await perform!(pod, step, {
         runner,
+        app: options.app,
         source: options.source,
         folder: options.folder,
         vocabulary: options.vocabulary,
