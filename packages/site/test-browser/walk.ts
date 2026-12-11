@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright";
 
-/** What a newcomer may click to reach a thing: at most this many from a README's Docs block or the front page. */
+/** What a newcomer may click to reach a thing: at most this many from a README's link to the hub, or from the front page. */
 const CLICKS = 2;
 
 export const FRONT_TITLE = "Cascade Protocol reference";
@@ -91,7 +91,7 @@ export const ROWS: ReadonlyMap<string, readonly Target[]> = new Map([
   ["want-contribute", [{ href: "#repositories", title: FRONT_TITLE }]],
 ]);
 
-/** The repositories the front page lists and whose README opens with a Docs block. */
+/** The repositories the front page lists and whose README links the hub's front page. */
 export const REPOSITORIES: readonly string[] = [
   "cascade-vocabulary",
   "cascade-runtime-js",
@@ -207,17 +207,16 @@ export async function walk(
     assert.fail(`the walkthrough of ${site} failed:\n${problems.join("\n")}`);
 }
 
-/** Opens the repository's page on GitHub until its README's Docs heading shows, twice at most: GitHub is slow now and then. */
-async function opened(page: Page, name: string): Promise<boolean> {
-  const heading = page.getByRole("heading", {
-    name: "Docs",
-    level: 2,
-    exact: true,
-  });
+/** Opens the repository's page on GitHub until its README's `link` shows, twice at most: GitHub is slow now and then. */
+async function opened(
+  page: Page,
+  name: string,
+  link: ReturnType<Page["locator"]>,
+): Promise<boolean> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       await page.goto(`${OWNER}/${name}`, { waitUntil: "domcontentloaded" });
-      await heading.waitFor({ timeout: 30_000 });
+      await link.waitFor({ timeout: 30_000 });
       return true;
     } catch {
       // try again
@@ -227,8 +226,8 @@ async function opened(page: Page, name: string): Promise<boolean> {
 }
 
 /**
- * From each repository's page on GitHub, the first link under the README's Docs heading reaches the hub's front page in
- * one click, and a link of its table the page it names in the second.
+ * From each repository's page on GitHub, the README's first link to the hub's front page reaches it in one click, and a
+ * link of its table the page it names in the second.
  */
 export async function walkFromReadmes(
   browser: Browser,
@@ -241,13 +240,14 @@ export async function walkFromReadmes(
       const page = await context.newPage();
       page.setDefaultTimeout(30_000);
       try {
-        if (!(await opened(page, name))) {
-          problems.push(`the README of ${name} has no Docs heading on GitHub`);
+        // The README is the page's article; GitHub's own links around it are not the README's.
+        const first = page.locator(`article a[href="${site}"]`).first();
+        if (!(await opened(page, name, first))) {
+          problems.push(
+            `the README of ${name} has no link to ${site} on GitHub`,
+          );
           continue;
         }
-        const first = page
-          .getByRole("heading", { name: "Docs", level: 2, exact: true })
-          .locator("xpath=following::a[not(contains(@class, 'anchor'))][1]");
         const hub = { href: site, title: FRONT_TITLE };
         const reached = await click(page, first, hub, 1, `README of ${name}`);
         problems.push(...reached);
