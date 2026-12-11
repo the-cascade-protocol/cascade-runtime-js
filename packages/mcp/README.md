@@ -20,8 +20,9 @@ npx --no-install cascade-mcp --pods <folder>
 
 `<folder>` holds the pods, one folder each, as an app keeps them (`pods/` in a starter app). The reference tables the
 folder holds (`.tables/`) are used as they are; `--check-tables` checks their feeds for newer tables, a network call,
-when the first pod opens, and turns on `reference_table_checks`. `--runner <iri>` names the person who runs the pods: a
-write a model proposes is theirs and they are the one asked to say yes; without it, the patient's.
+when the first pod opens, and turns on `reference_table_checks`. `--runner <iri>` names the person who runs the pods, one the pods hold (the
+patient or a related person): a write a model proposes is theirs and they are the one asked to say yes. Without it,
+or with a person the pods do not hold, a write is refused before anyone is asked.
 
 - `list_pods`: the pods' names.
 - `list_entries`: a page of a pod's entries, filtered by kind, status and name, sorted by name or date. An entry is

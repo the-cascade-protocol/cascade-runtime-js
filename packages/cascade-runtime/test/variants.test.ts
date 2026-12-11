@@ -13,11 +13,13 @@ import {
   ntriples,
   OxigraphStore,
   type Triple,
+  appPackageUrl,
 } from "@cascade-runtime/runtime";
 import { checkouts, findRoot } from "@cascade-runtime/runtime/node";
 import { filesBeside, partsOf } from "../src/node/resolved.js";
 import { keptStore } from "../src/node/store.js";
 import { openPodWith, type Parts, type Pod } from "../src/pod.js";
+import { APP, enterAsSubject } from "./writing.js";
 import {
   Tables,
   type VariantAsked,
@@ -366,9 +368,14 @@ function martinPod(): Promise<Martin> {
     ]);
     const app = await appOver(held.served);
     const folder = join(scratch, "martin");
-    const pod = await openPodWith(withTables(app), folder);
+    const pod = await openPodWith(withTables(app), folder, {
+      app: appPackageUrl(APP),
+    });
     try {
-      const entered = await pod.enter(entry(CASES, pod.subject, pod.owner));
+      const entered = await enterAsSubject(
+        pod,
+        entry(CASES, pod.subject, pod.owner),
+      );
       assert.equal(entered.refused, undefined, entered.refused);
       const filesBefore = await filesOf(folder);
       const verdicts = await verdictsByGene(pod);

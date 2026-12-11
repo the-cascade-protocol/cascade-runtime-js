@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { openPod, ownerAbout, tablesBeside } from "cascade-runtime";
+import { APP, judgeAsSubject } from "./writing.js";
 import type { Pod, Tables } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 
@@ -227,15 +228,15 @@ describe("Looking into an export before importing · pod.look()", () => {
 });
 
 /** An import's records show only once the owner has said the patient they name is them (A14). */
-describe("Claiming the patient an import names · pod.import(), pod.judge()", () => {
+describe("Claiming the patient an import names · pod.import(), an About on a session", () => {
   it("shows none of an import's records until the owner claims its patient, and shows them after", async () => {
-    const pod = await openPod();
+    const pod = await openPod(undefined, { app: APP });
     const { unclaimedProfiles } = await pod.import(await kestrel(), {
       match: false,
     });
     const before = pod.store.entries().items.length;
     for (const profile of unclaimedProfiles)
-      await pod.judge(ownerAbout(pod, profile));
+      await judgeAsSubject(pod, ownerAbout(pod, profile));
     const after = pod.store.entries().items.length;
     await pod.close();
     assert.equal(unclaimedProfiles.length, 1);
@@ -244,14 +245,14 @@ describe("Claiming the patient an import names · pod.import(), pod.judge()", ()
   });
 
   it("asks again for a patient whose claim the owner retracted, at a later import naming it", async () => {
-    const pod = await openPod();
+    const pod = await openPod(undefined, { app: APP });
     const {
       unclaimedProfiles: [profile],
     } = await pod.import(await kestrel(), { match: false });
     assert.ok(profile);
-    const { judgment } = await pod.judge(ownerAbout(pod, profile));
+    const { judgment } = await judgeAsSubject(pod, ownerAbout(pod, profile));
     assert.ok(judgment);
-    await pod.judge(retraction(pod, judgment));
+    await judgeAsSubject(pod, retraction(pod, judgment));
     const later = await pod.import(
       await kitDownload(
         "priya-natarajan",

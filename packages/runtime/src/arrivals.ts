@@ -1425,7 +1425,7 @@ async function entryGraph(
   { newStore, time }: Pick<StepContext, "newStore" | "time">,
   entry: StepFile,
   shapes: Shapes,
-  recorder?: { iri: string; typedInPod: boolean },
+  recorder?: { iri: string; typedInPod: boolean } | null,
 ): Promise<{ graph: Graph; session: Triple[0] }> {
   let graph = await parseStepFile(entry, newStore);
   const activities = [
@@ -1458,14 +1458,16 @@ async function entryGraph(
       `${entry.name}'s session's start: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  if (
-    recorder !== undefined &&
-    !graph
-      .closure(session)
-      .some(
-        ([, p, o]) => p.value === `${PROV}hadRole` && o.value === ENTERER_ROLE,
-      )
-  ) {
+  const named = graph
+    .closure(session)
+    .some(
+      ([, p, o]) => p.value === `${PROV}hadRole` && o.value === ENTERER_ROLE,
+    );
+  if (recorder === null && !named)
+    throw new Refusal(
+      `${entry.name} names no recorder, and no one is recorded as asking: every entry needs an author`,
+    );
+  if (recorder != null && !named) {
     const association = blank("recorder");
     const typed =
       recorder.typedInPod ||
@@ -1532,18 +1534,27 @@ export async function entryChecked(
 
 /**
  * An entry: its session's description, and each draft as a record (N2) with its version and first revision (A12). An
- * entry that names no association in `cascade:EntererRole` is recorded by `recorder`, whoever runs the pod.
+ * entry that names no association in `cascade:EntererRole` is recorded by `recorder`, whoever runs the pod. Gives the
+ * session and each record it revised, which a version it already had as current is not.
  */
 export async function fileEntry(
   context: StepContext,
   entry: StepFile,
   shapes: Shapes,
-  recorder: string,
-): Promise<string> {
-  const { graph, session } = await entryGraph(context, entry, shapes, {
-    iri: recorderIri(recorder),
-    typedInPod: await typedInPod(context, recorder),
-  });
+  recorder: string | null,
+): Promise<{ session: string; revised: string[] }> {
+  const revised: string[] = [];
+  const { graph, session } = await entryGraph(
+    context,
+    entry,
+    shapes,
+    recorder === null
+      ? null
+      : {
+          iri: recorderIri(recorder),
+          typedInPod: await typedInPod(context, recorder),
+        },
+  );
   const [at] = graph.objects(session, STARTED) as [Literal];
   const revisions = Revisions.of(context);
   const records = new Map<string, NamedNode>();
@@ -1627,6 +1638,7 @@ export async function fileEntry(
       },
       context.writes,
     );
+    revised.push(record.value);
   }
   await revisions.write(context.writes);
   const act = graph.closure(session);
@@ -1643,7 +1655,7 @@ export async function fileEntry(
       ...described,
     ],
   });
-  return session.value;
+  return { session: session.value, revised };
 }
 
 /**

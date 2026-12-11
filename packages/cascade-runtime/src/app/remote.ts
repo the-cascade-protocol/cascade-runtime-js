@@ -92,6 +92,7 @@ export function remoteApi(base: string, options: RemoteOptions = {}) {
     leftOut: (json: In<"leftOut">) => send("leftOut", json),
     imports: (json: In<"imports">) => send("imports", json),
     activity: (json: In<"activity">) => send("activity", json),
+    audit: (json: In<"audit">) => send("audit", json),
     import: (json: In<"import">) => send("import", json),
     subjects: (json: In<"subjects">) => send("subjects", json),
     codes: (json: In<"codes">) => send("codes", json),

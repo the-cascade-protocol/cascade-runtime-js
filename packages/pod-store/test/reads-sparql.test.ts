@@ -185,6 +185,25 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
           ]),
         ),
       ),
+  audit: (store) =>
+    reads(store)
+      .audit({ limit: Number.MAX_SAFE_INTEGER })
+      .items.flatMap((one) =>
+        (one.entities.length > 0 ? one.entities : [""]).map((entity) => [
+          one.id,
+          one.recorded,
+          one.action,
+          one.outcome,
+          one.refusedBecause ?? "",
+          one.requestedBy?.id ?? "",
+          one.requestedBy?.name ?? "",
+          one.app,
+          one.observer,
+          entity,
+          one.callId ?? "",
+          one.requestBodyDigest,
+        ]),
+      ),
   "not-carried": (store) =>
     imports(store).flatMap((one) =>
       one.notCarried.map((place) => [

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { randomId, Refusal, Unopened } from "@cascade-runtime/runtime";
 import { changeTools, findChanges } from "../changes.js";
 import { checkInput } from "../check.js";
-import { openPod, tablesBeside } from "../index.js";
+import { type AppPackage, openPod, tablesBeside } from "../index.js";
 import type { KeepStore, Pod } from "../pod.js";
 import type { Tables } from "../tables.js";
 import { storeRows } from "../pod-tools.js";
@@ -17,6 +17,7 @@ import {
 } from "../pod-tools.js";
 import { checkIri } from "../proposals.js";
 import { proposedTurtle } from "../propose-tools.js";
+import { enterTurtle, judgeTurtle } from "../turtle-writes.js";
 import { checkProposal } from "./proposal-check.js";
 import { acceptOptions } from "../options.js";
 
@@ -31,11 +32,13 @@ interface PodsHost {
 
 /**
  * The pods of a folder: each folder in it that holds something and is not hidden, as `.answers/` and `.tables/` are.
- * Each pod is opened keeping a store beside it (#1124), which the tools read; `options.store` says how it is kept.
+ * Each pod is opened keeping a store beside it (#1124), which the tools read; `options.store` says how it is kept. With
+ * `options.app`, the package.json's name and version of the app the tools serve, each pod opens with it, and a write
+ * the door files is made through it; with none, the tools write nothing.
  */
 export function podsIn(
   folder: string,
-  options: { store?: KeepStore } = {},
+  options: { store?: KeepStore; app?: AppPackage } = {},
 ): PodsHost {
   return {
     async names() {
@@ -57,19 +60,30 @@ export function podsIn(
       return names.sort();
     },
     open: (name) =>
-      openPod(
-        join(folder, name),
-        options.store === undefined ? {} : { store: options.store },
-      ),
+      openPod(join(folder, name), {
+        ...(options.store === undefined ? {} : { store: options.store }),
+        ...(options.app === undefined ? {} : { app: options.app }),
+      }),
     tables: () => tablesBeside(folder),
   };
+}
+
+/** Why a write cannot be made for `runner` on `pod`: it names no one, or no person the pod holds. */
+function unrunnable(pod: Pod, runner: string | undefined): string | undefined {
+  if (runner === undefined)
+    return "no one is named as running this pod, and a write needs an author: give the `runner` option of podReads (`--runner` of cascade-mcp), the IRI of a person the pod holds";
+  return pod.store.people().includes(runner)
+    ? undefined
+    : `the runner ${runner} is no person this pod holds: give the IRI of its subject or of a related person it holds`;
 }
 
 /**
  * The reads over the pods `host` gives, each pod opened once however many calls arrive together; `close()` closes
  * them. An encrypted pod is refused. The reference tables are read only with `options.tables`. A write the door files
- * is the subject's, as asserter and recorder, unless `options.runner` names, by the IRI the pod knows them by, the
- * person who runs the pod: the write is then theirs, in the capacity of a related person when they are not the subject.
+ * is made by `options.runner`, the IRI the pod knows the person who runs it by, a person the pod holds: with none, or
+ * one it does not hold, the write is refused before the door asks.
+ * It is made on a session for that person, through the app the pod was opened with, and refused on a pod opened with
+ * none.
  */
 export function podReads(
   host: PodsHost,
@@ -131,13 +145,18 @@ export function podReads(
       return { value: found.map(citedLabChange), found };
     },
     async check({ pod: name, proposal }) {
+      const pod = await podNamed(name);
+      const unheld = unrunnable(pod, options.runner);
+      if (unheld !== undefined) return { refused: unheld };
       return {
-        ...(await checkProposal(await podNamed(name), proposal)),
+        ...(await checkProposal(pod, proposal)),
         ...(options.runner === undefined ? {} : { runner: options.runner }),
       };
     },
     async write({ pod: name, proposal, model }) {
       const pod = await podNamed(name);
+      const unheld = unrunnable(pod, options.runner);
+      if (unheld !== undefined) return { refused: unheld };
       const { refused } = await checkProposal(
         pod,
         proposal,
@@ -151,8 +170,17 @@ export function podReads(
         ...(options.runner === undefined ? {} : { by: options.runner }),
         session: randomId(),
       });
+      let session;
+      try {
+        session = await pod.session({
+          requestingPerson: options.runner!,
+        });
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        return { refused: error.message };
+      }
       if (proposal.kind === "entry") {
-        const entered = await pod.enter(turtle);
+        const entered = await enterTurtle(session, turtle);
         return {
           ...(entered.refused === undefined
             ? {}
@@ -160,14 +188,7 @@ export function podReads(
           ...(entered.activity === undefined ? {} : { id: entered.activity }),
         };
       }
-      let filed;
-      try {
-        filed = await pod.judge(turtle);
-      } catch (error) {
-        return {
-          refused: error instanceof Error ? error.message : String(error),
-        };
-      }
+      const filed = await judgeTurtle(session, turtle);
       return {
         ...(filed.refused === undefined ? {} : { refused: filed.refused }),
         ...(filed.judgment === undefined ? {} : { id: filed.judgment }),

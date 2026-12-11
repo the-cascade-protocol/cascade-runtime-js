@@ -10,7 +10,7 @@ import { storeKept } from "../src/node/store-kept.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { importing, PERFORMERS, replay, type Replayed } from "../src/replay.js";
 import type { Step, Story } from "../src/story.js";
-import { layout, ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
+import { APP, layout, ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
 
 // A story is a pod's address, its owner, and the dated steps that happened to it. `replay()` performs the steps in order
 // on a pod and returns what each wrote or why it was refused.
@@ -34,6 +34,7 @@ const creation = (name: string, when: string): Step => ({
 async function replaying(story: Story, pod: MemoryFiles) {
   return {
     runtime: RUNTIME,
+    app: APP,
     story,
     source: new MemoryFiles("https://vocabulary.example/"),
     vocabulary: await vocabulary(),

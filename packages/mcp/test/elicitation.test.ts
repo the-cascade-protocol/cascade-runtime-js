@@ -365,7 +365,7 @@ describe("elicitation.test.ts", () => {
           await client.connect(
             new StdioClientTransport({
               command: process.execPath,
-              args: [CLI, "--pods", folder],
+              args: [CLI, "--pods", folder, "--runner", subject],
             }),
           );
         },
@@ -388,6 +388,40 @@ describe("elicitation.test.ts", () => {
             ).value as { items: unknown[] }
           ).items ?? []
         ).length;
+
+      it("refuses a write without `--runner`, naming it, and never asks the person", async () => {
+        const asked: string[] = [];
+        const unrun = new Client(
+          { name: "stdio-client", version: "3.1.4" },
+          { capabilities: { elicitation: {} } },
+        );
+        unrun.setRequestHandler("elicitation/create", async (request) => {
+          asked.push(request.params.message);
+          return { action: "accept", content: { yes: true } };
+        });
+        try {
+          await unrun.connect(
+            new StdioClientTransport({
+              command: process.execPath,
+              args: [CLI, "--pods", folder],
+            }),
+          );
+          const before = await conditions();
+          const answer = await call(
+            unrun,
+            "propose_entry",
+            PROPOSALS.propose_entry!,
+          );
+          assert.match(
+            answer.refused ?? JSON.stringify(answer.value),
+            /--runner/,
+          );
+          assert.deepEqual(asked, []);
+          assert.equal(await conditions(), before);
+        } finally {
+          await unrun.close();
+        }
+      });
 
       it("writes nothing to the pod when the person declines", async () => {
         said = "decline";

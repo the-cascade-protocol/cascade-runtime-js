@@ -107,7 +107,7 @@ describe("The API page · apiSection", () => {
     });
 
     it("has a row for each call the page names bare, at an anchor the page holds once", () => {
-      for (const name of ["look", "enter", "judge", "close"]) {
+      for (const name of ["look", "session", "match", "close"]) {
         const row = calls.find(({ title }) => title === name);
         assert.equal(row?.path, `api/index.html#call-${name}`, name);
         assert.equal(api.split(`id="call-${name}"`).length, 2, name);

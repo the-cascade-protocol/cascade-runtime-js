@@ -1,4 +1,5 @@
 import { dirname, join, resolve as absolute } from "node:path";
+import { appPackageUrl, type AppPackage } from "@cascade-runtime/runtime";
 import { argon2id } from "@cascade-runtime/runtime/node";
 import { resolved } from "./node/resolved.js";
 import { acceptOptions } from "./options.js";
@@ -23,6 +24,9 @@ export type {
   TextRow,
 } from "./pod.js";
 export { ownerAbout, textRow } from "./pod.js";
+export type { Session } from "./session.js";
+export type { AppPackage } from "@cascade-runtime/runtime";
+export type { AuditRow } from "@cascade-runtime/pod-store";
 export { type PodRefs } from "./refs.js";
 export type { Checked, Tables } from "./tables.js";
 export type { Agreement, AgreementVerdict } from "./table-checks.js";
@@ -225,6 +229,8 @@ export async function openPod(
     key?: Uint8Array;
     /** The store kept beside the pod (#1124), which its matcher runs over: `keptStore` of `@cascade-runtime/pod-store/node` unless given. */
     store?: KeepStore;
+    /** The app, as its package.json names it, `{ name, version }`, that every session on the pod writes through. */
+    app?: AppPackage;
   } = {},
 ): Promise<Pod> {
   acceptOptions("openPod", options, {
@@ -232,8 +238,11 @@ export async function openPod(
     secret: true,
     key: true,
     store: true,
+    app: true,
   });
-  const { store, ...opening } = options;
+  const { store, app, ...rest } = options;
+  const opening =
+    app === undefined ? rest : { ...rest, app: appPackageUrl(app) };
   const parts = {
     ...(await resolved()),
     ...(store === undefined ? {} : { keepStore: store }),

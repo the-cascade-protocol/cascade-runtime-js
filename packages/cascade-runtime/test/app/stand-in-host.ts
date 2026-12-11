@@ -3,7 +3,9 @@
 // reads what PodApi asked of the host, and what it did with the answer.
 import { Unopened } from "@cascade-runtime/runtime";
 import type { PodHost } from "../../src/app/pod-api.js";
-import type { Pod } from "../../src/pod.js";
+import type { Done, Pod } from "../../src/pod.js";
+import type { Session } from "../../src/session.js";
+import { withTurtleWrites } from "../../src/turtle-writes.js";
 
 type Told = (...args: never[]) => unknown;
 
@@ -19,7 +21,10 @@ export interface PodTable {
   unheld?: readonly string[];
   /** What the pod's open of newer tables settles to. */
   opened?: Promise<unknown>;
-  /** What the pod answers `look`, `import`, `match`, `judge` and `connect`, given what it was asked. */
+  /**
+   * What the pod answers `look`, `import`, `match` and `connect`, given what it was asked, and `judge`, the Turtle written
+   * on the host's session for the pod.
+   */
   look?: Told;
   import?: Told;
   match?: Told;
@@ -49,6 +54,8 @@ export interface StandInOptions {
   /** The pods `restore` puts back. */
   restores?: string[];
   checked?: unknown;
+  /** Unless false, the host gives a session for each pod, on which the pod API's writes are made. */
+  writes?: boolean;
 }
 
 /** Holds each opening that is given words until `release()`; `started(n)` resolves once `n` such openings have begun. */
@@ -71,6 +78,7 @@ export function standIn(
     waiters: [number, () => void][];
   };
   let release: () => void = () => undefined;
+  const sessions = new WeakMap<Pod, Session>();
 
   /**
    * What `nodeHost` does with words that are blank: it throws a plain `Error`, not an `Unopened`, for none at all and for
@@ -145,7 +153,6 @@ export function standIn(
           heldBackProfiles: [],
         },
       match: async (activity?: unknown) => (await matched(activity)) ?? {},
-      judge: async (turtle: string) => (await judged(turtle)) ?? {},
       connect: async (files: unknown) => (await connected(files)) ?? {},
       retitle: async (title: string) => {
         record("pod.retitle", [title], name);
@@ -156,7 +163,18 @@ export function standIn(
         record("pod.close", [], name);
       },
     };
-    return pod as unknown as Pod;
+    const opened = pod as unknown as Pod;
+    sessions.set(
+      opened,
+      withTurtleWrites(
+        { requestingPerson: pod.owner, app: "pkg:npm/stand-in@0.0.0" },
+        {
+          enter: () => Promise.reject(new Error("the stand-in enters nothing")),
+          judge: async (turtle) => ((await judged(turtle)) ?? {}) as Done,
+        },
+      ),
+    );
+    return opened;
   }
 
   const host = {
@@ -249,6 +267,9 @@ export function standIn(
     opensEncrypted: options.opensEncrypted ?? true,
     ...(options.hospitals !== undefined && { hospitals: options.hospitals }),
     ...(options.world !== undefined && { world: options.world }),
+    ...(options.writes !== false && {
+      session: async (pod: Pod) => sessions.get(pod),
+    }),
   } as unknown as PodHost;
 
   return {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `cascade-mcp --pods <folder>`: an MCP server on stdio over the pods in the folder, for Claude Desktop, VS Code or any
 // MCP client to start. stdout is the protocol; what it says of itself goes to stderr.
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { argv, execPath, exit, stderr, stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -14,8 +14,9 @@ import { podServer } from "./server.js";
 const USAGE = `usage: cascade-mcp --pods <folder> [--check-tables] [--runner <iri>] [--settings]
 
   --pods <folder>   the folder whose folders are the pods, as an app keeps them
-  --runner <iri>    the person who runs the pods, by the IRI the pods know them by: a write a model proposes is
-                    theirs, and they are the one asked to say yes; without it, it is the patient's
+  --runner <iri>    the person who runs the pods, by the IRI the pods know them by, one the pods hold: a write a
+                    model proposes is theirs, and they are the one asked to say yes; without it, or with a
+                    person the pods do not hold, a write is refused
   --settings        print the block for Claude Desktop's claude_desktop_config.json, with absolute paths, and
                     start no server
   --check-tables    check the reference tables' feeds for newer tables when the first pod opens (a network call),
@@ -75,7 +76,11 @@ if (values.settings) {
 
 function serve(pods: string, checkTables: boolean, runner?: string): void {
   configureTables({ checkOnOpen: checkTables });
-  const reads = podReads(podsIn(pods), {
+  // A write a model proposes is made through this server, as its package.json names it (#1279).
+  const app = JSON.parse(
+    readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+  ) as { name: string; version: string };
+  const reads = podReads(podsIn(pods, { app }), {
     tables: checkTables,
     ...(runner === undefined ? {} : { runner }),
   });

@@ -168,7 +168,7 @@ const profileOf = (turtle: string) =>
  * A pod brought the record of another person: `imports` is what its import answers, `waiting` the profiles its review
  * lists as no one's answer yet, less those it was given an About for. A bring that fails to be tried again is, on the
  * same app or, with `restarts`, on one made again over the same host; with `disclaims`, the owner says those profiles
- * are not them in between.
+ * are not them in between. With `writes` false, the host gives no session, so nothing is written.
  */
 async function brought({
   title,
@@ -176,38 +176,43 @@ async function brought({
   waiting = [],
   restarts = false,
   disclaims = [],
+  writes = true,
 }: {
   title?: string;
   imports: Imports[];
   waiting?: string[];
   restarts?: boolean;
   disclaims?: string[];
+  writes?: boolean;
 }) {
   const pod = "rowan-ellery-marsh";
   const judged: string[] = [];
   let reviews = 0;
-  const { s, api: first } = over({
-    [pod]: {
-      ...(title !== undefined && { title }),
-      import: importing(...imports),
-      judge: (turtle: string) => void judged.push(profileOf(turtle)),
-      other: {
-        review: () => {
-          reviews += 1;
-          return waiting
-            .filter(
-              (profile) =>
-                !judged.includes(profile) && !disclaims.includes(profile),
-            )
-            .map((about) => ({
-              kind: "profile-unanswered",
-              about,
-              records: 3,
-            }));
+  const { s, api: first } = over(
+    {
+      [pod]: {
+        ...(title !== undefined && { title }),
+        import: importing(...imports),
+        judge: (turtle: string) => void judged.push(profileOf(turtle)),
+        other: {
+          review: () => {
+            reviews += 1;
+            return waiting
+              .filter(
+                (profile) =>
+                  !judged.includes(profile) && !disclaims.includes(profile),
+              )
+              .map((about) => ({
+                kind: "profile-unanswered",
+                about,
+                records: 3,
+              }));
+          },
         },
       },
     },
-  });
+    { hospitals: northHospitals(), writes },
+  );
   const logged = mock.method(console, "error", () => undefined);
   try {
     let api = first;
@@ -586,6 +591,19 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     assert.deepEqual(retried.judged, [PROFILE]);
     assert.equal(retried.title, "Ines Calloway");
     assert.equal(retried.matches.length, 1);
+  });
+
+  it("refuses the About on a retry when the host gives no session, saying nothing is written", async () => {
+    const unwritten = await brought({
+      imports: CLAIM_FAILS,
+      waiting: [PROFILE],
+      writes: false,
+    });
+    assert.match(
+      String(unwritten.shown.failed),
+      /^Refused: the About of \S+ is not filed: the host gives no session, so nothing is written$/,
+    );
+    assert.deepEqual(unwritten.judged, []);
   });
 
   it("claims on a retry only the profiles its own pull named, leaving another pull's for the person to answer", async () => {
