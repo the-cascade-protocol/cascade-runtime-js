@@ -281,7 +281,7 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
       }
     });
 
-    it("writes at `judge`, `annotate` and `retract` as the pod's owner, and answers 400 with `{ written: false }` for a call that wrote nothing", async () => {
+    it("writes at `enter`, `judge`, `annotate` and `retract` as the pod's owner, and answers 400 with `{ written: false }` for a call that wrote nothing", async () => {
       const headers = { origin, cookie };
       const pod = "alex-rivera";
       const call = async (operation: string, input: object) => {
@@ -324,6 +324,18 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
         status: 200,
         body: { retracted: written.body.annotation },
       });
+      const gout = {
+        id: "urn:uuid:3d7a9c14-e0b5-4f62-8a1d-6c2e5b9f7041",
+        records: [{ kind: "condition", fields: { conditionName: "Gout" } }],
+      };
+      const entered = await call("enter", gout);
+      assert.equal(entered.status, 200);
+      assert.match(
+        JSON.stringify(entered.body),
+        /^\{"records":\[\{"ref":"condition@r:[0-9a-f]{12}","version":"condition@v:[0-9a-f]{12}","entry":"condition@e:[0-9a-f]{12}"\}\]\}$/,
+      );
+      assert.deepEqual(await call("enter", { ...gout }), entered);
+      assert.equal((await call("enter", { ...gout, records: [] })).status, 400);
       assert.deepEqual(
         await call("judge", {
           id: "urn:uuid:c0a85e31-6b92-4d17-9e4a-5f8b3d2a1c76",

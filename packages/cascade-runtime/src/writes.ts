@@ -13,6 +13,13 @@ import {
   type WriteAction,
   type WriteCall,
 } from "@cascade-runtime/runtime";
+import {
+  type EnterRecord,
+  enterCall,
+  enteredAnswer,
+  namesIn,
+  vocabularyOf,
+} from "./entering.js";
 import { type Judging, judged } from "./judging.js";
 import type { PodRefs } from "./refs.js";
 import type { Session } from "./session.js";
@@ -67,8 +74,20 @@ export type NotWritten =
   | { readonly written: false; readonly invalid: string[] }
   | { readonly written: false; readonly refused: string };
 
+/** What `enter` takes: `kind` is a kind word or a class's full name, and `fields` the version's content, by the vocabulary's term names. */
+export interface EnterBody {
+  id: string;
+  records: { kind: string; fields: { [key: string]: unknown } }[];
+  saidBy?: string;
+}
+
 /** The calls a session writes with; each answers what it wrote, or `NotWritten`. */
 export interface SessionWrites {
+  enter(
+    body: EnterBody,
+  ): Promise<
+    { records: { ref: string; version: string; entry: string }[] } | NotWritten
+  >;
   judge(body: JudgeBody): Promise<{ judgment: string } | NotWritten>;
   annotate(body: AnnotateBody): Promise<{ annotation: string } | NotWritten>;
   retract(body: RetractBody): Promise<{ retracted: string } | NotWritten>;
@@ -84,9 +103,11 @@ export interface WriteContext {
   readonly refs: PodRefs;
   readonly store: Pick<
     StoreCalls,
-    "audit" | "people" | "classesOf" | "standingJudgment"
+    "audit" | "people" | "classesOf" | "standingJudgment" | "record"
   >;
   readonly subject: string;
+  /** The pod's store as it stands once the call has written, where `store` is the one the call began with; the same store when absent. */
+  readonly stored?: () => Promise<Pick<StoreCalls, "record">>;
   /** Told what the core answered to each file or audit record the call made, for a run that reads what it wrote. */
   readonly seen?: (performed: Performed) => void;
 }
@@ -94,6 +115,7 @@ export interface WriteContext {
 const KEYS: Readonly<
   Record<JsonCall, readonly [needed: string[], more: string[]]>
 > = {
+  enter: [["id", "records"], ["saidBy"]],
   judge: [["id", "verdict", "members"], ["saidBy"]],
   annotate: [["id", "text", "about", "purpose"], ["saidBy"]],
   retract: [["id", "what"], ["saidBy"]],
@@ -161,6 +183,7 @@ function shapeRefusal(call: JsonCall, body: unknown): string | undefined {
       ? undefined
       : `${key} is a reference or a full name, not ${JSON.stringify(body[key])}`;
   const found = [
+    call === "enter" ? recordsRefusal(body["records"]) : undefined,
     call === "judge" &&
     (JUDGE_VERDICTS as readonly unknown[]).includes(body["verdict"]) === false
       ? `verdict is one of ${JUDGE_VERDICTS.join(", ")}, not ${JSON.stringify(body["verdict"])}: another verdict is written another way`
@@ -181,6 +204,24 @@ function shapeRefusal(call: JsonCall, body: unknown): string | undefined {
     body["saidBy"] === undefined ? undefined : name("saidBy"),
   ];
   return found.find((why) => why !== undefined);
+}
+
+/** Why `records` is no list of at least one `{ kind, fields }`, or nothing when it is. */
+function recordsRefusal(records: unknown): string | undefined {
+  if (!Array.isArray(records) || records.length === 0)
+    return "records is a list of at least one { kind, fields }";
+  for (const each of records) {
+    if (
+      !object(each) ||
+      Object.keys(each).some((key) => key !== "kind" && key !== "fields")
+    )
+      return "a record is { kind, fields } and no more";
+    if (typeof each["kind"] !== "string" || each["kind"] === "")
+      return `a record's kind is a kind word or a class's full name, not ${JSON.stringify(each["kind"]) ?? "none"}`;
+    if (!object(each["fields"]))
+      return "a record's fields is an object of the vocabulary's term names and their values";
+  }
+  return undefined;
 }
 
 /** The Turtle string literal of `text`. */
@@ -269,7 +310,7 @@ export async function writeCall(
     callId: id,
     body,
   };
-  const refuse = async (refused: string) => {
+  const refuse = async (refused: string): Promise<NotWritten> => {
     const done = await core.refuseCall(refused, made);
     context.seen?.(done);
     return { written: false, refused };
@@ -291,17 +332,26 @@ export async function writeCall(
   if (first !== undefined) {
     const done = await core.retryCall(made, first.entities);
     context.seen?.(done);
-    return answer(call, sent, refs, resolve, sent.id);
+    return call === "enter"
+      ? enteredAnswer(
+          (await context.stored?.()) ?? store,
+          sent.id,
+          sent["records"] as EnterRecord[],
+        )
+      : answer(call, sent, refs, resolve, sent.id);
   }
 
   const said = typeof sent["saidBy"] === "string" ? sent["saidBy"] : undefined;
-  const things = (
-    call === "judge"
-      ? sent["members"]
-      : call === "annotate"
-        ? sent["about"]
-        : [sent["what"]]
-  ) as string[];
+  const vocabulary =
+    call === "enter" ? vocabularyOf(await core.vocabularyShapes()) : undefined;
+  const things =
+    call === "enter"
+      ? namesIn(vocabulary!, sent["records"] as EnterRecord[])
+      : ((call === "judge"
+          ? sent["members"]
+          : call === "annotate"
+            ? sent["about"]
+            : [sent["what"]]) as string[]);
   const items = [...things, ...(said === undefined ? [] : [said])];
   // A name no reference points at is invalid, unless it is a full name of something the pod holds: a thing the call does not take.
   const unreferred = (item: string) =>
@@ -324,7 +374,11 @@ export async function writeCall(
   const held = items.find(unreferred);
   if (held !== undefined)
     return refuse(
-      `${held} is held by the pod and has no reference: ${call} takes ${call === "judge" ? "records" : call === "annotate" ? "records, documents or notes" : "a judgment, a note or a record"}, named by a reference or a full name that has one`,
+      `${held} is held by the pod and has no reference: ${
+        held === said
+          ? "saidBy is the subject or a related person, named by a person: reference or a full name that has one"
+          : `${call} takes ${call === "judge" ? "records" : call === "annotate" ? "records, documents or notes" : "a judgment, a note or a record"}, named by a reference or a full name that has one`
+      }`,
     );
 
   if (carried.length > 0)
@@ -354,6 +408,17 @@ export async function writeCall(
     author = person.iri;
   }
   const role = author === context.subject ? "PatientRole" : "RelatedPersonRole";
+  if (call === "enter")
+    return enterCall({
+      context,
+      made,
+      vocabulary: vocabulary!,
+      resolve,
+      sent: sent as { id: string; records: EnterRecord[] },
+      author,
+      role,
+      refuse,
+    });
   const resolved = things.map((item) => resolve(item)!);
 
   let turtle: string;

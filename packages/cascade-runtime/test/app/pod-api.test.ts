@@ -99,10 +99,20 @@ describe("Reading the reference tables for their screens · api.held(), api.tabl
   });
 });
 
-describe("Writing a judgment, a note and a retraction · api.judge(), api.annotate(), api.retract()", () => {
+describe("Writing records, a judgment, a note and a retraction · api.enter(), api.judge(), api.annotate(), api.retract()", () => {
   it("makes each call on the host's session for the pod, the body beside the pod's name, and answers what the session answers", async () => {
     const { s, api } = over({ p: {} });
     const body = { id: "urn:uuid:7d1c2b3a-0f4e-4a5b-9c6d-8e7f6a5b4c3d" };
+    const records = [{ kind: "condition", fields: { conditionName: "Gout" } }];
+    assert.deepEqual(await api.enter({ pod: "p", ...body, records }), {
+      records: [
+        {
+          ref: "condition@r:000000000000",
+          version: "condition@v:000000000000",
+          entry: "condition@e:000000000000",
+        },
+      ],
+    });
     assert.deepEqual(await api.judge({ pod: "p", ...body, verdict: "same" }), {
       judgment: "judgment:000000000000",
     });
@@ -117,6 +127,7 @@ describe("Writing a judgment, a note and a retraction · api.judge(), api.annota
         .filter(({ on }) => on.startsWith("session.write."))
         .map(({ on, args }) => [on, args]),
       [
+        ["session.write.enter", [{ ...body, records }]],
         ["session.write.judge", [{ ...body, verdict: "same" }]],
         ["session.write.annotate", [body]],
         ["session.write.retract", [{ ...body, what: "x" }]],

@@ -744,6 +744,7 @@ class OpenPod implements Pod {
       const session: Session = Object.freeze({
         ...who,
         write: {
+          enter: call("enter"),
           judge: call("judge"),
           annotate: call("annotate"),
           retract: call("retract"),
