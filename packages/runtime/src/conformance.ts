@@ -36,6 +36,7 @@ import {
   type Performers,
   PERFORMERS,
   type Proposer,
+  type Writer,
   Replay,
   type Replayed,
   titleOf,
@@ -181,6 +182,8 @@ export interface ConformanceOptions {
     readonly OfferedTool[] | ((door: ToolsDoor) => readonly OfferedTool[]);
   /** Performs what a model proposes, which `When a model proposes` steps do; without it, a runtime cannot perform them. */
   readonly proposer?: Proposer;
+  /** Performs a JSON write, which `{someone} writes {name}` steps do; without it, a runtime cannot perform them. */
+  readonly writer?: Writer;
   /** The vocabulary's layout, when already read. */
   readonly layout?: Layout;
   /** The vocabulary's shapes, which a kit's check 2 reads; without them, no kit's checks are run. */
@@ -631,6 +634,7 @@ class Run {
           ...(options.proposer === undefined
             ? {}
             : { proposer: options.proposer }),
+          ...(options.writer === undefined ? {} : { writer: options.writer }),
           keptStore: options.keptStore,
         }),
       );

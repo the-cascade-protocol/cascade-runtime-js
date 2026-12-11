@@ -62,6 +62,30 @@ export interface Proposal {
  */
 export type Proposer = (proposal: Proposal) => Promise<Performed>;
 
+/** What a runtime performs of a JSON write the story gives: the call, its body, and whose session it is made on. */
+export interface Writing {
+  readonly pod: CorePod;
+  /** `writes/<name>.json`: the body, one JSON object. */
+  readonly file: StepFile;
+  /** The call, `enter`, `judge`, `annotate` or `retract`. */
+  readonly call: string;
+  /** The requesting person of the session, by IRI, or null for a session for no one. */
+  readonly person: string | null;
+  readonly subject: string;
+  readonly address: string;
+  readonly layout: Layout;
+  readonly time: StoryTime;
+  readonly newStore: StoreFactory;
+  /** The app the call is made through, by its package URL. */
+  readonly app: string;
+}
+
+/**
+ * Makes the JSON call the story gives, on a session for the person, at the step's time, over the pod's files as they
+ * stand, and answers what the call answered.
+ */
+export type Writer = (writing: Writing) => Promise<Performed>;
+
 /** Performs a story's step by turning it into its inputs and calling the pod's step of its kind. */
 type Perform = (
   pod: CorePod,
@@ -445,6 +469,8 @@ export interface ReplayOptions {
   readonly performers?: Performers;
   /** What performs a model's proposal, if the runtime has a tool a model proposes a write through. */
   readonly proposer?: Proposer;
+  /** What makes a JSON write, if the runtime has the calls. */
+  readonly writer?: Writer;
   /** The runtime performing its acts, as N7 names it. */
   readonly runtime: string;
   /** The app the story's write calls are made through, by its package URL (U1): the runtime's own package. */
@@ -556,6 +582,30 @@ export class Replay {
     );
   };
 
+  /** A JSON write, made by the runtime's `writer` on the file the story gives. */
+  readonly #write: Perform = (pod, step, story) => {
+    const { happened } = step;
+    if (happened.kind !== "write") throw new Error("the step is no write");
+    const { writer, story: told, layout } = this.#options;
+    if (writer === undefined)
+      throw new Error("this runtime has no JSON write calls");
+    story.time.begin(step.when);
+    return withStoryFile(pod, story, happened.file, (file) =>
+      writer({
+        pod,
+        file,
+        call: happened.call,
+        person: happened.nobody === true ? null : story.runner,
+        subject: told.subject,
+        address: told.address,
+        layout,
+        time: story.time,
+        newStore: story.newStore,
+        app: story.app,
+      }),
+    );
+  };
+
   /** Performs the step, unless the replay stopped at one it could not perform. */
   async perform(step: Step): Promise<void> {
     if (this.#stopped !== undefined) return;
@@ -571,7 +621,11 @@ export class Replay {
     const { happened } = step;
     const perform =
       (options.performers ?? PERFORMERS)[happened.kind] ??
-      (happened.kind === "proposal" ? this.#proposal : undefined);
+      (happened.kind === "proposal"
+        ? this.#proposal
+        : happened.kind === "write"
+          ? this.#write
+          : undefined);
     if (perform === undefined && happened.kind !== "runs") {
       this.#stopped = {
         step,
@@ -590,7 +644,8 @@ export class Replay {
       if (
         happened.kind === "entry" ||
         happened.kind === "judgment" ||
-        happened.kind === "proposal"
+        happened.kind === "proposal" ||
+        (happened.kind === "write" && happened.nobody !== true)
       ) {
         runner = await this.#runner(pod, writer);
         const by = await this.#personNamed(pod, happened.by);

@@ -22,6 +22,7 @@ import { checkProposal } from "./proposal-check.js";
 import { acceptOptions } from "../options.js";
 
 export { proposer } from "./proposer.js";
+export { writer } from "./writer.js";
 
 /** Where the pods are: their names, each opened by name, and the reference tables they are opened with. */
 interface PodsHost {

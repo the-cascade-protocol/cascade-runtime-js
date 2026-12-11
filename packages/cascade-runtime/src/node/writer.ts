@@ -1,0 +1,78 @@
+// What the conformance run does for `{someone} writes {name}`: it makes the JSON call the story's file gives, on a session for the
+// person, over a pod store made from the replayed pod's files as they stand.
+import {
+  type Performed,
+  type Writer,
+  parseReference,
+} from "@cascade-runtime/runtime";
+import { podRefs } from "../refs.js";
+import { type JsonCall, type WriteContext, writeCall } from "../writes.js";
+import { keptStore } from "./store.js";
+
+const NOT_NAMED = new Set(["invalid", "refused", "written"]);
+
+/**
+ * Makes the call of a story: `enter` is not among the calls this runtime makes yet, so a story that gives it is not
+ * performed. The answer is returned with the full name of each reference in it that the pod, after the call, names.
+ */
+export const writer: Writer = async ({
+  pod,
+  file,
+  call,
+  person,
+  subject,
+  address,
+  layout,
+  time,
+  newStore,
+  app,
+}) => {
+  if (call !== "judge" && call !== "annotate" && call !== "retract")
+    throw new Error(`this runtime cannot yet perform a ${call} write`);
+  const body: unknown = JSON.parse(new TextDecoder().decode(file.bytes));
+  const open = async () => {
+    const kept = await keptStore(pod.files, address, undefined, { layout });
+    return { kept, refs: podRefs(kept.reads) };
+  };
+  const { kept, refs } = await open();
+  let seen: Performed | undefined;
+  const context: WriteContext = {
+    core: pod,
+    judging: { core: pod, newStore, address, time },
+    refs,
+    store: kept.reads,
+    subject,
+    seen: (performed) => {
+      seen = performed;
+    },
+  };
+  let answer: Record<string, unknown>;
+  try {
+    answer = (await writeCall(
+      context,
+      { requestingPerson: person, app },
+      call as JsonCall,
+      body,
+    )) as Record<string, unknown>;
+  } finally {
+    await kept.close?.();
+  }
+  const after = await open();
+  try {
+    const named: Record<string, string> = {};
+    for (const [key, value] of Object.entries(answer))
+      if (!NOT_NAMED.has(key) && typeof value === "string") {
+        const { id } = body as { id: string };
+        const found =
+          key === "judgment" || key === "annotation"
+            ? { iri: id }
+            : parseReference(value) === undefined
+              ? undefined
+              : after.refs.resolve(value);
+        if (found !== undefined) named[value] = found.iri;
+      }
+    return { ...(seen ?? { wrote: [] }), answered: { answer, named } };
+  } finally {
+    await after.kept.close?.();
+  }
+};

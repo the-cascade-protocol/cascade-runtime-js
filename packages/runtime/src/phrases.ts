@@ -172,6 +172,8 @@ export interface Compiled {
   writers?: number;
   /** The writer that takes the steps that follow, numbered from 0, the pod's first. */
   writer?: number;
+  /** The write step the `it answers` steps after it read, by its name: the last step, if a write, that none of the query steps came after. */
+  written?: string;
   /** The query the last `When the query is:` or `When the query {name} is asked` gave, which the `it answers` steps after it read. */
   query?: string;
   /** Whether `When the tools offered a model are listed` came before, and for what door: the pod is then read beside the tools' graphs. */
@@ -856,6 +858,19 @@ async function queryAnswers(
   const [header = [], ...rows] = none
     ? [found.variables]
     : (stated.table ?? []);
+  const expected = await expectedRows(reading, header, rows, prefixes);
+  const why = differences({ variables: header, rows: expected }, found);
+  if (why === undefined) return undefined;
+  return shownIn(reading, why);
+}
+
+/** The rows a table gives, each cell a Turtle term or a thing in words, an empty cell leaving its variable unbound. */
+async function expectedRows(
+  reading: Reading,
+  header: readonly string[],
+  rows: readonly (readonly string[])[],
+  prefixes: Readonly<Record<string, string>>,
+): Promise<Row[]> {
   const expected: Row[] = [];
   for (const row of rows) {
     const terms = new Map<string, Term>();
@@ -869,8 +884,60 @@ async function queryAnswers(
     }
     expected.push(terms);
   }
-  const why = differences({ variables: header, rows: expected }, found);
-  if (why === undefined) return undefined;
+  return expected;
+}
+
+/** What a write answered as rows, one for each item of the list it holds, and compared with the table. */
+async function writeAnswers(
+  reading: Reading,
+  name: string,
+  stated: StatedStep,
+  none: boolean,
+): Promise<string | undefined> {
+  const done = reading.replayed.steps.find(({ step }) => step.name === name);
+  if (done?.answered === undefined) return `${name} answered nothing`;
+  const { answer, named } = done.answered;
+  const listed = ["records", "invalid"].find((key) =>
+    Array.isArray(answer[key]),
+  );
+  const term = (key: string, value: unknown): Term =>
+    typeof value === "boolean" || key === "refused"
+      ? literal(String(key === "refused" ? true : value), `${XSD}boolean`)
+      : typeof value === "number"
+        ? literal(String(value), `${XSD}integer`)
+        : typeof value === "string" && named[value] !== undefined
+          ? iri(named[value])
+          : literal(String(value));
+  const own = Object.entries(answer).filter(([key]) => key !== listed);
+  const found: Row[] = (
+    listed === undefined ? [undefined] : (answer[listed] as unknown[])
+  ).map((item) => {
+    const row = new Map<string, Term>(own.map(([k, v]) => [k, term(k, v)]));
+    if (listed === "invalid") row.set("invalid", term("invalid", item));
+    else if (listed === "records")
+      for (const [k, v] of Object.entries(item as object))
+        row.set(k, term(k, v));
+    return row;
+  });
+  const variables = [...new Set(found.flatMap((row) => [...row.keys()]))];
+  const [header = variables, ...rows] = none
+    ? [variables]
+    : (stated.table ?? []);
+  const unnamed = variables.filter((key) => !header.includes(key));
+  if (unnamed.length > 0)
+    return `the answer holds ${unnamed.join(", ")}, which the table has no column for`;
+  const why = differences(
+    {
+      variables: header,
+      rows: await expectedRows(reading, header, rows, PREFIXES),
+    },
+    { variables: header, rows: found },
+  );
+  return why === undefined ? undefined : shownIn(reading, why);
+}
+
+/** The IRIs of a message, each with the thing it names in words where the pod knows it by them. */
+function shownIn(reading: Reading, why: string): string {
   return why.replace(/<([^>]+)>/g, (whole, name: string) => {
     const shown = reading.words.shown(name);
     return shown === whole ? whole : `${shown} ${whole}`;
@@ -1100,6 +1167,9 @@ const byUnlessSubject = (
 ): { by?: string } =>
   someone === compiled.person?.name ? {} : { by: someone as string };
 
+/** The calls a write's body is made to, by the first word of its file's name. */
+const WRITE_CALLS = ["enter", "judge", "annotate", "retract"];
+
 const DEFINITIONS: Definition[] = [
   // Given and When: what happened.
   [
@@ -1157,6 +1227,30 @@ const DEFINITIONS: Definition[] = [
       });
     },
   ],
+  ...[
+    [`{someone} writes {name} on {time}`, false],
+    [`an app writes {name} with no requesting person on {time}`, true],
+  ].map(([expression, nobody]): Definition => [
+    expression as string,
+    (compiled, args, _stated, _compiling, label) => {
+      const [someone, name, when] = nobody ? [undefined, ...args] : args;
+      const call = /^[a-z]+/.exec(String(name))?.[0] ?? "";
+      if (!WRITE_CALLS.includes(call))
+        throw new Error(
+          `"${String(name)}" is no call: a write's name begins with ${WRITE_CALLS.join(", ")} or ${"retract"}`,
+        );
+      happen(compiled, label, name as string, when as string, {
+        kind: "write",
+        file: `writes/${String(name)}.json`,
+        call,
+        ...(nobody
+          ? { nobody: true as const }
+          : byUnlessSubject(compiled, someone)),
+      });
+      compiled.written = label ?? (name as string);
+      compiled.query = undefined;
+    },
+  ]),
   ...[
     ["judgment", "judgments"],
     ["note", "annotations"],
@@ -1309,6 +1403,7 @@ const DEFINITIONS: Definition[] = [
       if (stated.docString === undefined)
         throw new Error("the step gives no query beneath it");
       compiled.query = selectOnly(stated.docString);
+      compiled.written = undefined;
     },
   ],
   [
@@ -1319,6 +1414,7 @@ const DEFINITIONS: Definition[] = [
       if (bytes === undefined)
         throw new Error(`the vocabulary has no query ${path}`);
       compiled.query = selectOnly(new TextDecoder().decode(bytes));
+      compiled.written = undefined;
     },
   ],
 
@@ -2039,9 +2135,11 @@ const DEFINITIONS: Definition[] = [
   ...[false, true].map((none) =>
     then(
       none ? "it answers nothing" : "it answers:",
-      (_args, stated, { query }) => {
+      (_args, stated, { query, written }) => {
+        if (written !== undefined)
+          return (reading) => writeAnswers(reading, written, stated, none);
         if (query === undefined)
-          throw new Error("no query comes before this step");
+          throw new Error("no query or write comes before this step");
         return (reading) => queryAnswers(reading, query, stated, none);
       },
     ),
