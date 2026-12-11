@@ -207,6 +207,16 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
         iri: member?.record,
       });
       assert.match(ref, /^allergy@r:[0-9a-f]{12}$/);
+      // A record takes its reference where it takes its full name, and a reference to nothing is refused as a name is.
+      assert.deepEqual(
+        await call("record", { pod, record: ref }),
+        await call("record", { pod, record: member?.record }),
+      );
+      const unknown = await post("record", headers, {
+        pod,
+        record: "allergy@r:000000000000",
+      });
+      assert.equal(unknown.status, 400);
       const record = { iri: member?.record, kind: "allergy", is: "record" };
       assert.deepEqual(
         (

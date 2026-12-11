@@ -65,6 +65,12 @@ describe("A pod gives its things short references, and checks the ones an app or
       kind: "allergy",
       is: "record",
     });
+    // A read that takes a full name takes the reference too; one that points at nothing, or at another sort of thing, is as unknown as a name.
+    assert.deepEqual(pod.store.entry(refs[2] ?? ""), pod.store.entry(entry));
+    assert.deepEqual(pod.store.record(refs[0] ?? ""), pod.store.record(record));
+    assert.ok(pod.store.record(record));
+    for (const given of [refs[1], "allergy@r:000000000000", refs[2]])
+      assert.equal(pod.store.record(given ?? ""), undefined, given);
   });
 
   it("gives a name it holds nothing under no reference", () => {
