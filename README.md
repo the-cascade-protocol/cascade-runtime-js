@@ -86,3 +86,20 @@ checked: name only a build you made or ship, as an app's bundle or CI's fresh
 build. A run uses the native build where the file loads and is the same Oxigraph
 as the package's, and the WebAssembly build elsewhere; `CASCADE_OXIGRAPH=wasm` or
 `native` asks for one, and `native` fails where none loads.
+
+## Try references and writes
+
+After `npm ci` and `npm run build`, one command from the repository root tries them on a copy of a made-up person's
+pod, and never changes the original:
+
+```
+npm run try:refs-writes
+```
+
+It prints five steps: the pod's lab results with their references; `pod.refs.check` on a mix of valid and invalid
+references; a question written through a session for the pod's subject; the audit record that write left; and what
+references save a model in tokens, the same lab results listed as the model's `list_entries` gives them today and as
+the new list does. The tokens are counted by Anthropic's `/v1/messages/count_tokens` only when `ANTHROPIC_API_KEY` is
+set, for the model `TRY_REFS_WRITES_MODEL` names (`claude-opus-5-5` if unset), and the two lists, made-up lab results,
+are then sent to Anthropic; with no key nothing is sent and the step gives an estimate, characters / 4. The script is
+`packages/cascade-runtime/test/try-refs-writes.ts`, and the app it writes as is that package's `package.json`.
