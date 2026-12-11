@@ -8,6 +8,7 @@ import {
   parseReference,
   referenceOf,
   REFERENCE_KINDS,
+  type ReferenceMarker,
   referencesIn,
 } from "../src/short-references.js";
 import { vocabulary } from "./vocabulary.js";
@@ -30,6 +31,17 @@ interface Vectors {
   readonly invalid: readonly { text: string; why: string }[];
   readonly ids: readonly { name: string; id: string; why: string }[];
   readonly noReference: readonly { name: string; why: string }[];
+  readonly clashes: readonly {
+    kind: string;
+    marker?: string;
+    names: readonly string[];
+    reference: string;
+    why: string;
+  }[];
+  readonly noClash: readonly {
+    why: string;
+    references: readonly { reference: string; name: string }[];
+  }[];
 }
 
 describe("A short reference is worked out from a name, and read back, as the vocabulary's vectors say · short-references", () => {
@@ -57,6 +69,34 @@ describe("A short reference is worked out from a name, and read back, as the voc
       );
     for (const { text, why } of vectors.invalid)
       assert.equal(parseReference(text), undefined, `${text}: ${why}`);
+  });
+
+  it("gives the names of a clash one reference, and those of a no-clash each its own", () => {
+    for (const { kind, marker, names, reference, why } of vectors.clashes) {
+      assert.deepEqual(
+        names.map((name) =>
+          referenceOf(name, kind, marker as ReferenceMarker | undefined),
+        ),
+        names.map(() => reference),
+        why,
+      );
+      assert.equal(new Set(names).size, names.length, why);
+    }
+    for (const { references, why } of vectors.noClash) {
+      for (const { reference, name } of references) {
+        const { kind, marker } = parseReference(reference) ?? {};
+        assert.equal(
+          referenceOf(name, kind ?? "", marker ?? undefined),
+          reference,
+          why,
+        );
+      }
+      assert.equal(
+        new Set(references.map(({ reference }) => reference)).size,
+        references.length,
+        why,
+      );
+    }
   });
 
   it("makes a reference of a name and a kind, with the marker its kind takes and no other", () => {
@@ -122,6 +162,24 @@ describe("A short reference is worked out from a name, and read back, as the voc
     );
     for (const { reference, start, end } of found)
       assert.equal(text.slice(start, end), `[${reference}]`);
+    // Four citations the vectors list as invalid, each badly written in its own way, are all found.
+    const bad =
+      "[allergy@r:25a4876c-740b] [ allergy@r:0123456789ab] [lab result@r:0123456789ab] [allergy@r:0123456789ab:0123456789ab]";
+    assert.deepEqual(
+      referencesIn(bad).map(({ reference }) => reference),
+      [
+        "allergy@r:25a4876c-740b",
+        " allergy@r:0123456789ab",
+        "lab result@r:0123456789ab",
+        "allergy@r:0123456789ab:0123456789ab",
+      ],
+    );
+    assert.deepEqual(
+      referencesIn("[see https://x.example/a] [Allergy@R:0123456789AB]").map(
+        ({ reference }) => reference,
+      ),
+      ["Allergy@R:0123456789AB"],
+    );
     assert.deepEqual(referencesIn(""), []);
     assert.deepEqual(referencesIn("[]"), []);
   });

@@ -137,13 +137,16 @@ export interface ReferenceFound {
 
 /**
  * Whatever a text cites as `[reference]` (the epic's form for a model's answer and an app's screen), in the order
- * written. A bracket holds a citation when what it holds is shaped as one, a kind word and an id round a colon, whether
- * or not it is a valid reference: a badly written citation is found, so that `check` can say it is invalid. A bracket
- * of prose, or of an address, is none.
+ * written. A bracket holds a citation when what it holds is shaped as one: a word of letters, digits, spaces and hyphens
+ * in any case, optionally `@` and another, then a colon and anything up to the `]`. A badly written citation, a space
+ * inside the brackets and one of two words included, is found with its text as written, so that `check` can say it is
+ * invalid. A bracket of prose with no colon, or of an address (a colon and `//`), is none.
  */
 export function referencesIn(text: string): ReferenceFound[] {
   return [
-    ...text.matchAll(/\[([A-Za-z][A-Za-z_-]*(?:@[A-Za-z]*)*:[A-Za-z0-9]+)\]/g),
+    ...text.matchAll(
+      /\[([A-Za-z0-9 -]+(?:@[A-Za-z0-9 -]*)?:(?!\/\/)[^\]]*)\]/g,
+    ),
   ].map((match) => ({
     reference: match[1] ?? "",
     start: match.index,

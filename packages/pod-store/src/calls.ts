@@ -398,8 +398,7 @@ export class EntryCalls {
   }
 
   /** `GET /entries/{id}`: undefined for an entry the pod does not hold. */
-  entry(given: string): EntryShown | undefined {
-    const id = this.#references.iriOf(given);
+  entry(id: string): EntryShown | undefined {
     const row = this.#row.get(id);
     if (row === undefined) return undefined;
     const lead = String(row["lead"]);

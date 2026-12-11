@@ -127,12 +127,22 @@ describe("The store gives each kind of thing the reference its name works out ·
     assert.equal(pointedAt(index, "person:7c2d9e415a8b"), undefined);
     assert.equal(index.references.of(ALLERGY), undefined);
     assert.equal(index.references.of(SUBJECT), undefined);
+    // The review reports each clash: the reference, and the full names of the things that share it.
     assert.deepEqual(
-      index.store.db
-        .prepare("SELECT kind, marker, id FROM reference_clash ORDER BY kind")
-        .all()
-        .map((row) => `${row["kind"]}@${row["marker"]}:${row["id"]}`),
-      ["allergy@r:25a4876c740b", "person@:7c2d9e415a8b"],
+      index.reads
+        .review()
+        .filter(({ kind }) => kind === "reference-clash")
+        .map(({ about, names }) => [about, names.map(({ iri }) => iri)]),
+      [
+        [
+          "allergy@r:25a4876c740b",
+          ["urn:uuid:25a4876c-740b-4a1d-93e7-6c0b2f8d5e14", ALLERGY],
+        ],
+        [
+          "person:7c2d9e415a8b",
+          [SUBJECT, "urn:uuid:7c2d9e41-5a8b-8e61-a4f9-0b2c6d8e1a37"],
+        ],
+      ],
     );
     // The same id under another kind is no clash, and a record of another id is untouched.
     assert.equal(
