@@ -65,8 +65,11 @@ describe("allergies imported into the store, read by the entry calls", () => {
   });
 
   it("shows one entry with its record, its current version and the document it was read from", () => {
-    const [listed] = priya.index.calls.entries({ kind: "allergy" }).items;
-    const shown = priya.index.calls.entry(listed?.ref ?? "");
+    const [listed] = priya.index.calls.entries({
+      kind: "allergy",
+      fields: ["id"],
+    }).items;
+    const shown = priya.index.calls.entry(listed?.id ?? "");
     assert.equal(shown?.members.length, 1);
     const [member] = shown?.members ?? [];
     assert.equal(member?.lead, true);
@@ -116,8 +119,11 @@ describe("allergies imported into the store, read by the entry calls", () => {
     );
   });
   it("shows every value of its member's current version, with the record and version that state it (C6)", () => {
-    const [listed] = priya.index.calls.entries({ kind: "allergy" }).items;
-    const entry = priya.index.calls.entry(listed!.ref!)!;
+    const [listed] = priya.index.calls.entries({
+      kind: "allergy",
+      fields: ["id"],
+    }).items;
+    const entry = priya.index.calls.entry(listed!.id!)!;
     const [member] = entry.members;
     assert.ok(entry.fields.length > 0);
     for (const fact of entry.fields) {
