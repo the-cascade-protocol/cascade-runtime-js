@@ -11,6 +11,8 @@ import {
   pullOf,
 } from "./perf-data.js";
 import { openedAt } from "./perf-job.js";
+import { enterTurtle, judgeTurtle } from "../src/turtle-writes.js";
+import { subjectSession } from "./writing.js";
 
 /**
  * `node --import ./dist/test/offline.js dist/test/time-writes.js <small|synthea-10y|synthea-lifetime>`, a tool, not a
@@ -56,11 +58,16 @@ console.log(
 );
 
 const { subject } = pod;
-const conditions = pod.store.entries({ kind: "condition", limit: 2 }).items;
+const session = await subjectSession(pod);
+const conditions = pod.store.entries({
+  kind: "condition",
+  limit: 2,
+  fields: ["id"],
+}).items;
 const records = conditions.flatMap(
   ({ id }) =>
     pod.store
-      .entry(id)
+      .entry(id ?? "")
       ?.members.slice(0, 1)
       .map(({ record }) => record) ?? [],
 );
@@ -82,23 +89,32 @@ const byThePerson = `prov:wasAttributedTo <${subject}> ;
 
 const writes: Record<string, () => Promise<{ refused?: string }>> = {
   note: () =>
-    pod.judge(`${PREFIXES}
+    judgeTurtle(
+      session,
+      `${PREFIXES}
 <urn:cascade:this-judgment> a oa:Annotation ; oa:motivatedBy oa:commenting ; oa:hasTarget <${one}> ;
     oa:hasBody [ a oa:TextualBody ; rdf:value "note ${next()}" ] ;
-    ${byThePerson}`),
+    ${byThePerson}`,
+    ),
   judgment: () =>
-    pod.judge(`${PREFIXES}
+    judgeTurtle(
+      session,
+      `${PREFIXES}
 <urn:cascade:this-judgment> a cascade:Judgment ; cascade:verdict cascade:Different ; prov:hadMember <${one}>, <${two}> ;
-    ${byThePerson}`),
+    ${byThePerson}`,
+    ),
   "entry session": () =>
-    pod.enter(`${PREFIXES}
+    enterTurtle(
+      session,
+      `${PREFIXES}
 <urn:uuid:2395a875-79a6-4324-ab55-${next()}> a prov:Activity ; rdfs:label "entered by the person" ;
     prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:AuthorRole, cascade:PatientRole ] .
 <urn:cascade:output-0> a cascade:PrescribedOrReportedMedication .
 <urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
     cascade:drugName "loratadine 10 MG Oral Tablet" ;
     cascade:rxNormCode <https://ns.cascadeprotocol.org/codes/rxnorm/311372> ;
-    cascade:prescribedOrReported "reportedUse" ; cascade:workflowStatus "active" ; cascade:patient <${subject}> .`),
+    cascade:prescribedOrReported "reportedUse" ; cascade:workflowStatus "active" ; cascade:patient <${subject}> .`,
+    ),
   "small import": () => {
     const id = `0b5e7c1a-4d2f-4e8b-9a61-${next()}`;
     const added = structuredClone(condition);

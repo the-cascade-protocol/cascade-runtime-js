@@ -1,7 +1,13 @@
-import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
+import {
+  type Database,
+  type DatabaseRow,
+  referenceWritten,
+  type ReferenceMarker,
+} from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
 import { instantKey } from "./instant.js";
 import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
+import { ShortReferences } from "./short-references.js";
 import { long, short } from "./terms.js";
 import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
@@ -35,6 +41,8 @@ export const KINDS: Readonly<Record<string, string>> = {
 export interface Revision {
   readonly id: string;
   readonly version: string | null;
+  /** The reference of its version. */
+  readonly versionRef?: string;
   /** When the pod wrote it (prov:generatedAtTime). */
   readonly written: string | null;
   /** When its source says the record last changed (pav:lastUpdateOn). */
@@ -42,6 +50,8 @@ export interface Revision {
   readonly observedAsOf: string | null;
   /** The documents it was read from. */
   readonly documents: readonly string[];
+  /** The documents' references, in the same order. */
+  readonly documentRefs?: readonly string[];
   /** The acts that wrote it: an import, an entry session, a connect. */
   readonly acts: readonly string[];
   /** The heads of its record it saw when it was written. */
@@ -50,6 +60,7 @@ export interface Revision {
 
 interface JudgmentRef {
   readonly id: string;
+  readonly ref?: string;
   readonly verdict: string | null;
   readonly by: string | null;
   readonly at: string | null;
@@ -59,6 +70,8 @@ interface JudgmentRef {
 
 export interface RecordRead {
   readonly id: string;
+  /** Its reference, `kind@r:id`. */
+  readonly ref?: string;
   readonly kind: string;
   readonly sourceRecordId: string | null;
   /** Its revisions no other revision of it follows. One, unless two writers revised it apart. */
@@ -67,9 +80,13 @@ export interface RecordRead {
   readonly current: {
     readonly revision: string;
     readonly version: string;
+    /** The reference of the version, `kind@v:id`. */
+    readonly versionRef?: string;
   } | null;
   /** The entry it is in; null for a kind that has no entries. */
   readonly entry: string | null;
+  /** The reference of that entry, `kind@e:id`. */
+  readonly entryRef?: string;
   /** Every revision, in the order the pod wrote them; left out unless asked for. */
   readonly revisions?: readonly Revision[];
   /** The judgments naming it as a member, oldest first. */
@@ -84,6 +101,8 @@ export interface ImportRow {
   /** The adapter that converted it, by its plan's label; none for an entry session. */
   readonly adapter: string | null;
   readonly documents: readonly string[];
+  /** The documents' references, in the same order. */
+  readonly documentRefs?: readonly string[];
   /** Records it began. */
   readonly added: number;
   /** Records it gave a new revision of one they already had. */
@@ -94,6 +113,30 @@ export interface ImportRow {
 export interface Agent {
   readonly id: string;
   readonly name: string | null;
+}
+
+/**
+ * One write call, as `GET /audit` lists it from its audit record (U1). The person and the app are as the app declared
+ * them: nothing in it is authenticated.
+ */
+export interface AuditRow {
+  readonly id: string;
+  /** When the runtime recorded the call, by its own clock, as the record states it. */
+  readonly recorded: string;
+  readonly action: "enter" | "judge" | "annotate" | "retract";
+  readonly outcome: "succeeded" | "refused";
+  readonly refusedBecause: string | null;
+  /** The person the call was made for; null for a call made for no one. */
+  readonly requestedBy: Agent | null;
+  /** The app that made the call, by its package URL. */
+  readonly app: string;
+  /** The runtime that recorded it. */
+  readonly observer: string;
+  /** What it wrote, each once; none for a refused call. */
+  readonly entities: readonly string[];
+  /** The id the call carried, if it carried one. */
+  readonly callId: string | null;
+  readonly requestBodyDigest: string;
 }
 
 /** One act that changed the pod, as `GET /activity` lists it. */
@@ -140,6 +183,8 @@ export interface NotCarried {
 export interface ImportRead extends ImportRow {
   readonly records: readonly {
     readonly record: string;
+    /** The record's reference. */
+    readonly ref?: string;
     readonly kind: string;
     readonly revision: string;
     readonly arrived: "added" | "changed";
@@ -153,6 +198,8 @@ export type { Page } from "./paging.js";
 
 export interface Profile {
   readonly id: string;
+  /** None for a patient profile, which no kind of reference names. */
+  readonly ref?: string;
   /** Counted as the subject's: a standing About, and no standing NotAbout by a person (M2, M2a). */
   readonly counted: boolean;
   readonly judgments: readonly JudgmentRef[];
@@ -160,6 +207,8 @@ export interface Profile {
 
 export interface Subject {
   readonly id: string;
+  /** The reference of the person, `person:id`. */
+  readonly ref?: string;
   readonly name: string | null;
   readonly profiles: readonly Profile[];
 }
@@ -178,10 +227,14 @@ export interface KindCount {
 /** A record no entry holds, with the reason it is left out and what that reason rests on, when it has one. */
 export interface LeftOut {
   readonly record: string;
+  /** The record's reference. */
+  readonly ref?: string;
   /** A cascade:LeftOutReasons concept. */
   readonly reason: string;
   /** The judgment that named the record or its import erroneous, or the patient profile it names. */
   readonly because?: string;
+  /** The reference of what it rests on, where that has one. */
+  readonly becauseRef?: string;
 }
 
 /** One thing that waits on the person, of one kind. */
@@ -204,9 +257,12 @@ export interface ReviewItem {
     | "joined-on-one-day"
     | "befores-form-a-cycle"
     | "observed-later"
-    | "no-basis";
-  /** The finding or judgment it is about. */
+    | "no-basis"
+    | "reference-clash";
+  /** The finding or judgment it is about; for a `reference-clash`, the reference two things share (its kind, marker and id). */
   readonly about: string;
+  /** The reference of what it is about, where that has one. */
+  readonly aboutRef?: string;
   /** What it names, each with what it is. */
   readonly names: readonly ReviewName[];
   /** For a patient profile, how many records' current versions name it. */
@@ -221,7 +277,9 @@ export interface ReviewItem {
 /** A thing a review item names: a record, a revision of one, or a patient profile (of a `profile-*` item). */
 export interface ReviewName {
   readonly iri: string;
-  readonly is: "record" | "revision" | "profile";
+  /** The reference of what it names, where that has one. */
+  readonly ref?: string;
+  readonly is: "record" | "revision" | "profile" | "other";
 }
 
 /** A review item as `review` finds it, before each name is said to be what it is. */
@@ -235,6 +293,22 @@ const text = (row: DatabaseRow, column: string): string | null => {
 const iri = (row: DatabaseRow, column: string): string | null => {
   const value = text(row, column);
   return value === null ? null : long(value);
+};
+/** `{ [key]: reference }` of a thing that has one, else nothing. */
+const refd = (
+  key: string,
+  reference: string | undefined,
+): Record<string, string> =>
+  reference === undefined ? {} : { [key]: reference };
+/** `{ documentRefs }` of documents that all have a reference, else nothing. */
+const refsOf = (
+  references: ShortReferences,
+  documents: readonly string[],
+): { documentRefs?: string[] } => {
+  const refs = documents.map((each) => references.of(long(each)));
+  return refs.length > 0 && refs.every((each) => each !== undefined)
+    ? { documentRefs: refs as string[] }
+    : {};
 };
 const list = (rows: DatabaseRow[], column: string): string[] =>
   rows.map((row) => long(String(row[column])));
@@ -340,13 +414,17 @@ export interface MemberRead {
   readonly revision: string | null;
   readonly version: string | null;
   readonly documents: readonly string[];
+  /** The documents' references, in the same order. */
+  readonly documentRefs?: readonly string[];
 }
 
 export class Reads {
   readonly #revisionRows;
   readonly #members;
+  readonly #references;
 
   constructor(readonly db: Database) {
+    this.#references = new ShortReferences(db);
     this.#revisionRows = db.prepare(
       `SELECT revision.iri AS revision, revision.version, current.revision IS NOT NULL AS current,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
@@ -377,6 +455,7 @@ export class Reads {
       .all(short(member))
       .map((row) => ({
         id: long(String(row["iri"])),
+        ...refd("ref", this.#references.of(long(String(row["iri"])))),
         verdict: iri(row, "verdict"),
         by: iri(row, "attributed_to"),
         at: text(row, "generated_at"),
@@ -386,6 +465,11 @@ export class Reads {
 
   /** `GET /records/{id}`: the record, its heads, the judgments naming it and, asked for, its every revision. */
   record(id: string, { history = false } = {}): RecordRead | undefined {
+    return this.#record(id, history, true);
+  }
+
+  /** A record as `record` gives it, with its references only when `refs`. */
+  #record(id: string, history: boolean, refs: boolean): RecordRead | undefined {
     const key = short(id);
     const row = this.db
       .prepare(
@@ -406,8 +490,15 @@ export class Reads {
         .all(key),
       "iri",
     );
+    const refOf = (name: string | null) =>
+      !refs || name === null ? undefined : this.#references.of(long(name));
+    const version =
+      row["version"] === null || row["version"] === undefined
+        ? null
+        : long(String(row["version"]));
     return {
       id: long(key),
+      ...refd("ref", refOf(key)),
       kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
       sourceRecordId: text(row, "source_record_id"),
       heads,
@@ -417,14 +508,18 @@ export class Reads {
           : {
               revision: long(String(row["revision"])),
               version: long(String(row["version"])),
+              ...refd("versionRef", refOf(version)),
             },
       entry: text(row, "entry"),
-      ...(history ? { revisions: this.#revisions(key) } : {}),
-      judgments: this.#judgments(key),
+      ...refd("entryRef", refOf(text(row, "entry"))),
+      ...(history ? { revisions: this.#revisions(key, refs) } : {}),
+      judgments: refs
+        ? this.#judgments(key)
+        : this.#judgments(key).map(({ ref: _, ...each }) => each),
     };
   }
 
-  #revisions(record: string): Revision[] {
+  #revisions(record: string, refs: boolean): Revision[] {
     const many = (sql: string, revision: string): string[] =>
       list(this.db.prepare(sql).all(revision), "o");
     return this.db
@@ -435,16 +530,24 @@ export class Reads {
       .all(record)
       .map((row) => {
         const revision = String(row["iri"]);
+        const named = many(
+          "SELECT document AS o FROM revision_document WHERE revision = ? ORDER BY document",
+          revision,
+        );
+        const documents = {
+          documents: named,
+          ...(refs ? refsOf(this.#references, named) : {}),
+        };
         return {
           id: long(revision),
           version: iri(row, "version"),
+          ...(refs
+            ? refd("versionRef", this.#references.of(iri(row, "version") ?? ""))
+            : {}),
           written: text(row, "generated_at"),
           sourceChanged: text(row, "source_changed"),
           observedAsOf: text(row, "observed_as_of"),
-          documents: many(
-            "SELECT document AS o FROM revision_document WHERE revision = ? ORDER BY document",
-            revision,
-          ),
+          ...documents,
           acts: many(
             "SELECT activity AS o FROM revision_activity WHERE revision = ? ORDER BY activity",
             revision,
@@ -473,20 +576,22 @@ export class Reads {
 
   #importRow(row: DatabaseRow): ImportRow {
     const act = String(row["iri"]);
+    const documents = list(
+      this.db
+        .prepare(
+          "SELECT used FROM activity_used WHERE activity = ? ORDER BY used",
+        )
+        .all(act),
+      "used",
+    );
     return {
       id: long(act),
       kind: Number(row["is_import"]) === 1 ? "import" : "entry",
       started: text(row, "started_at"),
       label: text(row, "label"),
       adapter: text(row, "adapter"),
-      documents: list(
-        this.db
-          .prepare(
-            "SELECT used FROM activity_used WHERE activity = ? ORDER BY used",
-          )
-          .all(act),
-        "used",
-      ),
+      documents,
+      ...refsOf(this.#references, documents),
       added: Number(row["added"]),
       changed: Number(row["changed"]),
     };
@@ -501,7 +606,7 @@ export class Reads {
     for (const row of this.db
       .prepare("SELECT iri FROM record WHERE kind IS NOT NULL ORDER BY iri")
       .all()) {
-      const read = this.record(String(row["iri"]));
+      const read = this.#record(String(row["iri"]), false, false);
       if (read === undefined) continue;
       const name = `${read.kind.replace(/[^a-z0-9-]/gi, "-")}.json`;
       files.set(name, [...(files.get(name) ?? []), read]);
@@ -812,6 +917,147 @@ export class Reads {
   }
 
   /**
+   * `GET /audit`: each write call made on the pod, newest first, then by record, `limit` at a time (the vocabulary's
+   * queries/reads/audit.rq). The person it was made for is named "the patient" for the subject, else by their label,
+   * else by the name their record's current version gives. With `callId`, only the calls that carried that id: no
+   * operation's input, the runtime asks it to tell a retry.
+   */
+  audit({
+    limit: asked,
+    cursor,
+    callId,
+  }: {
+    limit?: number;
+    cursor?: string;
+    callId?: string;
+  } = {}): Page<AuditRow> {
+    const limit = pageLimit(asked);
+    const query = callId === undefined ? {} : { callId };
+    const after = cursor === undefined ? undefined : keyOf(cursor, query, 2);
+    const call = callId === undefined ? null : short(callId);
+    const rows = this.db
+      .prepare(
+        `SELECT a.*, coalesce(a.recorded_instant, '') AS instant,
+           (SELECT json_group_array(entity) FROM (SELECT entity FROM write_audit_entity
+            WHERE audit = a.iri ORDER BY entity)) AS entities
+         FROM write_audit_record a
+         WHERE ${call === null ? "1" : "a.call_id = ?"}
+           AND (? IS NULL OR coalesce(a.recorded_instant, '') < ?
+             OR (coalesce(a.recorded_instant, '') = ? AND a.iri > ?))
+         ORDER BY instant DESC, a.iri LIMIT ?`,
+      )
+      .all(
+        ...(call === null ? [] : [call]),
+        after?.[0] ?? null,
+        after?.[0] ?? null,
+        after?.[0] ?? null,
+        after?.[1] ?? null,
+        limit + 1,
+      );
+    const words = (term: string | null): string =>
+      (term ?? "").replace(/^cascade:/, "").replace(/WriteCall$/, "");
+    const items = rows.slice(0, limit).map((row): AuditRow => {
+      const person = text(row, "requesting_person");
+      return {
+        id: long(String(row["iri"])),
+        recorded: text(row, "recorded") ?? "",
+        action: words(text(row, "action")).toLowerCase() as AuditRow["action"],
+        outcome:
+          text(row, "outcome") === "cascade:WriteCallRefused"
+            ? "refused"
+            : "succeeded",
+        refusedBecause: text(row, "refused_because"),
+        requestedBy: person === null ? null : this.#person(person),
+        app: iri(row, "app") ?? "",
+        observer: iri(row, "observer") ?? "",
+        entities: (JSON.parse(String(row["entities"] ?? "[]")) as string[]).map(
+          long,
+        ),
+        callId: iri(row, "call_id"),
+        requestBodyDigest: iri(row, "request_body_digest") ?? "",
+      };
+    });
+    const last = rows[limit - 1];
+    return rows.length > limit && last !== undefined
+      ? {
+          items,
+          next: toCursor(query, [String(last["instant"]), String(last["iri"])]),
+        }
+      : { items };
+  }
+
+  /** The classes the pod says the thing named `name` is, each by its full name (`http://www.w3.org/ns/oa#Annotation`); none for a name with no type. */
+  classesOf(name: string): string[] {
+    return list(
+      this.db
+        .prepare("SELECT class FROM is_a WHERE subject = ? ORDER BY class")
+        .all(short(name)),
+      "class",
+    );
+  }
+
+  /**
+   * The judgment of one of `verdicts` that `author` made over exactly `members` and that stands: no other judgment
+   * replaced it, or only one an act took back. The latest where more than one stands; none when none does.
+   */
+  standingJudgment(
+    verdicts: readonly string[],
+    author: string,
+    members: readonly string[],
+  ): string | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT j.iri FROM judgment j
+         WHERE j.verdict IN (${verdicts.map(() => "?").join(", ")}) AND j.attributed_to = ?
+           AND j.iri NOT IN (SELECT judgment FROM taken_back)
+           AND (SELECT coalesce(group_concat(member, ' '), '') FROM
+                  (SELECT member FROM judgment_member WHERE judgment = j.iri ORDER BY member)) = ?
+         ORDER BY coalesce(j.generated_at_instant, '') DESC, j.iri LIMIT 1`,
+      )
+      .get(
+        ...verdicts.map(short),
+        short(author),
+        members.map(short).sort().join(" "),
+      );
+    return row === undefined ? undefined : long(String(row["iri"]));
+  }
+
+  /** Each person the pod holds, by IRI: its subject and each related person, in code unit order. */
+  people(): string[] {
+    return list(
+      this.db
+        .prepare(
+          `SELECT DISTINCT subject FROM is_a WHERE class IN ('cascade:Subject', 'cascade:RelatedPerson')
+           ORDER BY subject`,
+        )
+        .all(),
+      "subject",
+    );
+  }
+
+  /** A person by name: the patient, for the subject; else their label; else the name their record's current version gives. */
+  #person(person: string): Agent {
+    const row =
+      this.db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM is_a WHERE subject = ? AND class = 'cascade:Subject') AS subject,
+             coalesce((SELECT label FROM agent WHERE iri = ?),
+               (SELECT object FROM other WHERE subject = ? AND predicate = 'rdfs:label' ORDER BY object LIMIT 1))
+               AS label,
+             (SELECT o.object FROM current c JOIN other o ON o.subject = c.version AND o.predicate = 'foaf:name'
+              WHERE c.record = ? ORDER BY o.object LIMIT 1) AS named`,
+        )
+        .get(person, person, person, person) ?? {};
+    return {
+      id: long(person),
+      name:
+        Number(row["subject"]) === 1
+          ? "the patient"
+          : (text(row, "label") ?? text(row, "named")),
+    };
+  }
+
+  /**
    * An agent by its name: the patient, for the subject; else its label; else, for a record such as a hospital's
    * organization, the name its current version gives; else, for a version of a reference series such as a release,
    * its series' label and its pav:version ("Matcher rules 0b").
@@ -857,6 +1103,7 @@ export class Reads {
       .all(act)
       .map((each) => ({
         record: long(String(each["record"])),
+        ...refd("ref", this.#references.of(long(String(each["record"])))),
         kind: KINDS[String(each["kind"])] ?? String(each["kind"]),
         revision: long(String(each["revision"])),
         arrived:
@@ -939,6 +1186,7 @@ export class Reads {
           .get(profile, subject);
         return {
           id: long(profile),
+          ...refd("ref", this.#references.of(long(profile))),
           counted:
             notAbout === undefined &&
             judgments.some(
@@ -947,7 +1195,12 @@ export class Reads {
           judgments,
         };
       });
-    return { id: long(subject), name, profiles };
+    return {
+      id: long(subject),
+      ...refd("ref", this.#references.of(long(subject))),
+      name,
+      profiles,
+    };
   }
 
   /**
@@ -962,10 +1215,17 @@ export class Reads {
       .all()
       .map((row) => ({
         record: long(String(row["record"])),
+        ...refd("ref", this.#references.of(long(String(row["record"])))),
         reason: long(String(row["reason"])),
         ...(row["because"] == null
           ? {}
-          : { because: long(String(row["because"])) }),
+          : {
+              because: long(String(row["because"])),
+              ...refd(
+                "becauseRef",
+                this.#references.of(long(String(row["because"]))),
+              ),
+            }),
       }));
   }
 
@@ -1085,7 +1345,30 @@ export class Reads {
       });
     }
     // Joined, not spread into push: a lifetime record has more picks than a call takes arguments.
-    return this.#named(items.concat(this.#reviewedLater(), this.#picks()));
+    return this.#named(
+      items.concat(this.#reviewedLater(), this.#picks(), this.#clashes()),
+    );
+  }
+
+  /** R6: each short reference two things share, with the full names of the things; neither is refused. */
+  #clashes(): Listed[] {
+    return this.db
+      .prepare(
+        "SELECT kind, marker, id, names FROM reference_clash ORDER BY kind, marker, id",
+      )
+      .all()
+      .map((row) => {
+        const marker = String(row["marker"]);
+        return {
+          kind: "reference-clash",
+          about: referenceWritten({
+            kind: String(row["kind"]),
+            marker: marker === "" ? null : (marker as ReferenceMarker),
+            id: String(row["id"]),
+          }),
+          names: String(row["names"]).split(" ").sort().map(long),
+        };
+      });
   }
 
   /** C4, C5, C7: what the ladder could not settle by the Befores, the change time or ancestry. */
@@ -1467,13 +1750,17 @@ export class Reads {
     );
     return items.map((item) => ({
       ...item,
+      ...refd("aboutRef", this.#references.of(item.about)),
       names: item.names.map((iri) => ({
         iri,
+        ...refd("ref", this.#references.of(iri)),
         is: item.kind.startsWith("profile-")
           ? "profile"
-          : revisions.has(iri)
-            ? "revision"
-            : "record",
+          : item.kind === "reference-clash"
+            ? "other"
+            : revisions.has(iri)
+              ? "revision"
+              : "record",
       })),
     }));
   }
@@ -1490,11 +1777,17 @@ export class Reads {
 
   /** Each member of an entry as it stands now, as the vocabulary's `queries/reads/entry.rq` gives them. */
   membersOf(entry: string): MemberRead[] {
-    return this.#members.all(entry).map((row) => ({
-      record: String(row["record"]),
-      revision: row["revision"] === null ? null : String(row["revision"]),
-      version: row["version"] === null ? null : String(row["version"]),
-      documents: JSON.parse(String(row["documents"] ?? "[]")) as string[],
-    }));
+    return this.#members.all(entry).map((row) => {
+      const documents = JSON.parse(
+        String(row["documents"] ?? "[]"),
+      ) as string[];
+      return {
+        record: String(row["record"]),
+        revision: row["revision"] === null ? null : String(row["revision"]),
+        version: row["version"] === null ? null : String(row["version"]),
+        documents,
+        ...refsOf(this.#references, documents),
+      };
+    });
   }
 }

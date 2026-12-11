@@ -1,9 +1,10 @@
-// A person's judgment or retraction as a pod files it: the Turtle an app hands `pod.judge`, kept under the name, the time
+// A person's judgment or retraction as a pod files it: the Turtle of the internal path (`judgeTurtle`), kept under the name, the time
 // and the author the app gives it (N10), and for a verdict that says something of its members' versions, the document
 // each member was shown from, never a version. Shared by the pod and by the run that performs a model's proposal as a step.
 import {
   type CorePod,
   FILE_STEM,
+  Refusal,
   fileStem,
   judgmentFiled,
   type IdsAndTime,
@@ -14,6 +15,9 @@ import {
   type StoreFactory,
   type Term,
   type Triple,
+  turtleCallId,
+  type WriteCall,
+  type WriteSession,
   XSD,
 } from "@cascade-runtime/runtime";
 import { THIS_JUDGMENT } from "./proposals.js";
@@ -30,7 +34,12 @@ const STARTED_AT = `${PROV}startedAtTime`;
 export interface Judging {
   readonly core: Pick<
     CorePod,
-    "judge" | "shownFrom" | "statedOf" | "vocabularyShapes" | "findingKinds"
+    | "judge"
+    | "refuseCall"
+    | "shownFrom"
+    | "statedOf"
+    | "vocabularyShapes"
+    | "findingKinds"
   >;
   readonly newStore: StoreFactory;
   /** The pod's address, which the judgment's Turtle is parsed against. */
@@ -71,7 +80,7 @@ function datedLiteral(term: Term): Term {
     (offsetMinute ?? 0) > 59 ||
     ((offsetHour ?? 0) === 14 && (offsetMinute ?? 0) > 0)
   )
-    throw new Error(
+    throw new Refusal(
       `the judgment states a time that is no xsd:dateTime: ${term.value}`,
     );
   return term;
@@ -94,7 +103,7 @@ function failure(error: unknown): string {
  * What filing the judgment or the retraction `turtle` holds writes: under the IRI it is named by, or a new name when it
  * is named `<urn:cascade:this-judgment>`, at the time it states or else now, and as the pod keeps it (`judgmentFiled`, N16), so that a refusal is told before a step is taken.
  *
- * @throws Error when the Turtle is none, holds more or less than one judgment or retraction, or `judgmentFiled` refuses it.
+ * @throws Refusal when the Turtle is none, holds more or less than one judgment or retraction, or `judgmentFiled` refuses it.
  */
 async function prepared(
   { core, newStore, address, time }: Judging,
@@ -104,9 +113,7 @@ async function prepared(
   try {
     stated = await newStore().parse(turtle, address);
   } catch (error) {
-    throw new Error(`the judgment is no Turtle: ${failure(error)}`, {
-      cause: error,
-    });
+    throw new Refusal(`the judgment is no Turtle: ${failure(error)}`);
   }
   const judgments = stated
     .filter(([, p, o]) => p.value === TYPE && o.value === `${CASCADE}Judgment`)
@@ -127,17 +134,17 @@ async function prepared(
   const found = [...new Set([...judgments, ...notes, ...retractions])];
   const [given] = found;
   if (found.length !== 1 || given === undefined)
-    throw new Error(
+    throw new Refusal(
       `the judgment's Turtle holds ${found.length === 0 ? "no judgment, note or retraction" : found.join(", ")}; it holds one judgment, one note or one retraction`,
     );
   if (stated.some(([s]) => s.value === given && s.termType !== "NamedNode"))
-    throw new Error(
+    throw new Refusal(
       `the judgment's name is a blank node: the app names it with an IRI it minted, or with <${THIS_JUDGMENT}> to have the pod name it`,
     );
   const retracting = retractions.length > 0;
   const name = given === THIS_JUDGMENT ? time.newId() : given;
   if (!placed(name))
-    throw new Error(
+    throw new Refusal(
       `the judgment's name ${name} is no lowercase urn:uuid: IRI: the app names it with a lowercase urn:uuid: it minted, or with <${THIS_JUDGMENT}> to have the pod name it`,
     );
   const judgment = iri(name);
@@ -146,7 +153,7 @@ async function prepared(
       s.value === given && p.value === (retracting ? STARTED_AT : GENERATED_AT),
   );
   if (more.length > 0)
-    throw new Error(`the judgment states ${more.length + 1} times, not one`);
+    throw new Refusal(`the judgment states ${more.length + 1} times, not one`);
   const stamp =
     at === undefined
       ? literal(time.now(), `${XSD}dateTime`)
@@ -176,7 +183,7 @@ async function prepared(
     () => core.vocabularyShapes(),
     () => core.findingKinds(),
   );
-  if ("refused" in filed) throw new Error(filed.refused);
+  if ("refused" in filed) throw new Refusal(filed.refused);
   return {
     name,
     triples: [
@@ -187,16 +194,45 @@ async function prepared(
 }
 
 /**
- * Files the judgment or the retraction `turtle` holds, named `<urn:cascade:this-judgment>` in it.
- *
- * @throws Error as `checkJudgment` does.
+ * Files the judgment or the retraction `turtle` holds, named `<urn:cascade:this-judgment>` in it, recorded by
+ * `recorder` where it names none. Made on `session`, it is a judge call, which leaves its audit record, refused or
+ * not, its id the IRI the Turtle names what it files by. Turtle the pod cannot file is refused, writing nothing. A JSON
+ * write that built the Turtle says its own `call`: the call it is, with the id and the body the app sent.
  */
 export async function judged(
   judging: Judging,
   turtle: string,
-  recorder?: string,
+  recorder?: string | null,
+  session?: WriteSession,
+  asked?: Pick<WriteCall, "action" | "callId" | "body">,
 ): Promise<Judged> {
-  const { name, triples } = await prepared(judging, turtle);
+  const call =
+    session === undefined
+      ? undefined
+      : {
+          requestingPerson: session.requestingPerson,
+          app: session.app,
+          ...(asked ?? {
+            action: "judge" as const,
+            callId: await turtleCallId(
+              "judge",
+              turtle,
+              judging.address,
+              judging.newStore,
+            ),
+            body: turtle,
+          }),
+        };
+  let name: string;
+  let triples: Triple[];
+  try {
+    ({ name, triples } = await prepared(judging, turtle));
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    return call === undefined
+      ? { wrote: [], refused: error.message }
+      : judging.core.refuseCall(error.message, call);
+  }
   const filed = await judging.core.judge(
     {
       bytes: ntriples(triples),
@@ -204,6 +240,7 @@ export async function judged(
       name: "the judgment",
     },
     recorder,
+    call,
   );
   return filed.refused === undefined ? { ...filed, judgment: name } : filed;
 }

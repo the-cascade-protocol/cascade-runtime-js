@@ -1,0 +1,503 @@
+// `enter` (the vocabulary's runtime/writes.feature, D3): the entry a JSON body of records is, as the Turtle the core files, and what
+// the call answers. The keys of a record's fields are the vocabulary's own term names and their values are typed by the
+// ranges the vocabulary declares, which are read from the terms the pod's vocabulary gives (`Shapes.terms`), never kept here.
+import type { Referred, StoreCalls } from "@cascade-runtime/pod-store";
+import {
+  enteredRecordName,
+  kindOfClass,
+  parseReference,
+  REFERENCE_KINDS,
+  referenceOf,
+  Refusal,
+  type Shapes,
+  type Triple,
+  type WriteCall,
+} from "@cascade-runtime/runtime";
+import type { NotWritten, WriteContext } from "./writes.js";
+
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const PROV = "http://www.w3.org/ns/prov#";
+const OWL = "http://www.w3.org/2002/07/owl#";
+const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
+const VOID = "http://rdfs.org/ns/void#";
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+
+const IRI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s<>"{}|\\^`]+$/;
+const INTEGERS = [
+  "integer",
+  "int",
+  "long",
+  "short",
+  "nonNegativeInteger",
+  "positiveInteger",
+].map((name) => `${XSD}${name}`);
+const REAL = ["decimal", "double", "float"].map((name) => `${XSD}${name}`);
+
+interface Property {
+  readonly object: boolean;
+  /** The datatypes a literal property's values are of, as its range gives them: none when it gives none. */
+  readonly ranges: readonly string[];
+}
+
+/** What the pod's vocabulary says that an entry's fields need: its properties and its code systems' IRI stems. */
+export interface Vocabulary {
+  readonly properties: ReadonlyMap<string, Property>;
+  readonly stems: ReadonlyMap<string, string>;
+}
+
+const READ = new WeakMap<Shapes, Vocabulary>();
+
+/** The properties the vocabulary defines in its namespace, by local name, and each code system's `void:uriSpace` by its `cascade:codingSystemUri`. */
+export function vocabularyOf(shapes: Shapes): Vocabulary {
+  const held = READ.get(shapes);
+  if (held !== undefined) return held;
+  const by = new Map<string, Triple[]>();
+  for (const triple of shapes.terms) {
+    const key = `${triple[0].termType}:${triple[0].value}`;
+    const found = by.get(key);
+    if (found === undefined) by.set(key, [triple]);
+    else found.push(triple);
+  }
+  const of = (term: { termType: string; value: string }, predicate: string) =>
+    (by.get(`${term.termType}:${term.value}`) ?? [])
+      .filter(([, p]) => p.value === predicate)
+      .map(([, , o]) => o);
+  const list = (head: Triple[2]): Triple[2][] => {
+    const items: Triple[2][] = [];
+    for (
+      let node = head;
+      node.value !== `${RDF}nil` && items.length < 100;
+      node = of(node, `${RDF}rest`)[0] ?? iriOf(`${RDF}nil`)
+    ) {
+      const [first] = of(node, `${RDF}first`);
+      if (first !== undefined) items.push(first);
+    }
+    return items;
+  };
+  const properties = new Map<string, Property>();
+  const stems = new Map<string, string>();
+  for (const [s, p, o] of shapes.terms) {
+    if (p.value !== `${RDF}type` || s.termType !== "NamedNode") continue;
+    if (
+      s.value.startsWith(CASCADE) &&
+      (o.value === `${OWL}DatatypeProperty` ||
+        o.value === `${OWL}ObjectProperty`)
+    ) {
+      const ranges = of(s, `${RDFS}range`).flatMap((range) =>
+        range.termType === "NamedNode"
+          ? [range.value]
+          : of(range, `${OWL}unionOf`)
+              .flatMap(list)
+              .map(({ value }) => value),
+      );
+      properties.set(s.value.slice(CASCADE.length), {
+        object: o.value === `${OWL}ObjectProperty`,
+        ranges,
+      });
+    }
+    if (o.value === `${CASCADE}CodeSystem`) {
+      const [uri] = of(s, `${CASCADE}codingSystemUri`);
+      const [space] = of(s, `${VOID}uriSpace`);
+      if (uri !== undefined && space !== undefined)
+        stems.set(uri.value, space.value);
+    }
+  }
+  const read = { properties, stems };
+  READ.set(shapes, read);
+  return read;
+}
+
+const iriOf = (value: string) =>
+  ({ termType: "NamedNode", value }) as unknown as Triple[2];
+
+/** The body's records, each kind's class and fields, as `shapeRefusal` has found them well formed. */
+export interface EnterRecord {
+  kind: string;
+  fields: { [key: string]: unknown };
+}
+
+/** The class a record's `kind` names: a kind word of a clinical record or the full name of such a class. */
+function classOf(kind: string): string {
+  const word = REFERENCE_KINDS.get(kind);
+  if (word !== undefined && word.marked) return word.classes[0]!;
+  const found = IRI.test(kind) ? kindOfClass(kind) : undefined;
+  if (found !== undefined && REFERENCE_KINDS.get(found)?.marked === true)
+    return kind;
+  const words = [...REFERENCE_KINDS]
+    .filter(([, { marked }]) => marked)
+    .map(([each]) => each);
+  throw new Refusal(
+    `${JSON.stringify(kind)} is no kind of record this pod files: a kind word (${words.join(", ")}) or the full name of its class`,
+  );
+}
+
+/** The values of a field, one or a list of them. */
+const valuesOf = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : [value];
+
+/**
+ * What the fields of `records` name that is neither a full name nor a code: strings an IRI property takes as a reference,
+ * that the call checks are valid before its rules refuse anything (D1).
+ */
+export function namesIn(
+  vocabulary: Vocabulary,
+  records: readonly EnterRecord[],
+): string[] {
+  return records.flatMap(({ fields }) =>
+    Object.entries(fields).flatMap(([key, value]) =>
+      vocabulary.properties.get(key)?.object === true
+        ? valuesOf(value).filter(
+            (each): each is string =>
+              typeof each === "string" &&
+              (parseReference(each) !== undefined || !IRI.test(each)),
+          )
+        : [],
+    ),
+  );
+}
+
+/** A text as SPARQL's ENCODE_FOR_URI writes it. */
+function encoded(code: string): string {
+  return [...new TextEncoder().encode(code)]
+    .map((byte) => {
+      const character = String.fromCharCode(byte);
+      return /[A-Za-z0-9\-_.~]/.test(character)
+        ? character
+        : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+    })
+    .join("");
+}
+
+/** The Turtle string literal of `text`. */
+function quoted(text: string): string {
+  return `"${[...text]
+    .map((character) => {
+      const code = character.codePointAt(0)!;
+      if (character === "\\") return "\\\\";
+      if (character === '"') return '\\"';
+      return code < 0x20 || code === 0x7f
+        ? `\\u${code.toString(16).padStart(4, "0")}`
+        : character;
+    })
+    .join("")}"`;
+}
+
+const real = (year: number, month: number, day: number): boolean => {
+  const at = new Date(Date.UTC(2000, month - 1, day));
+  at.setUTCFullYear(year);
+  return (
+    year >= 1 &&
+    month >= 1 &&
+    month <= 12 &&
+    at.getUTCFullYear() === year &&
+    at.getUTCMonth() === month - 1 &&
+    at.getUTCDate() === day
+  );
+};
+
+/** The date type a text's form shows, when it reads as a real one. */
+function dateTypeOf(text: string): string | undefined {
+  let found = /^(\d{4})$/.exec(text);
+  if (found !== null) return Number(found[1]) >= 1 ? `${XSD}gYear` : undefined;
+  found = /^(\d{4})-(\d{2})$/.exec(text);
+  if (found !== null)
+    return Number(found[1]) >= 1 &&
+      Number(found[2]) >= 1 &&
+      Number(found[2]) <= 12
+      ? `${XSD}gYearMonth`
+      : undefined;
+  found = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (found !== null)
+    return real(Number(found[1]), Number(found[2]), Number(found[3]))
+      ? `${XSD}date`
+      : undefined;
+  found =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(
+      text,
+    );
+  if (found === null) return undefined;
+  const [y, mo, d, h, mi, s, oh, om] = found
+    .slice(1)
+    .map((part) => Number(part ?? 0));
+  return real(y!, mo!, d!) &&
+    h! <= 23 &&
+    mi! <= 59 &&
+    s! <= 59 &&
+    oh! * 60 + om! <= 14 * 60 &&
+    om! <= 59
+    ? `${XSD}dateTime`
+    : undefined;
+}
+
+const DATES = ["gYear", "gYearMonth", "date", "dateTime"].map(
+  (name) => `${XSD}${name}`,
+);
+const TEXTS = [`${XSD}string`, `${RDFS}Literal`, `${XSD}anyURI`];
+
+const named = (ranges: readonly string[]) =>
+  ranges.map((range) => range.replace(XSD, "xsd:")).join(" or ");
+
+/** A finite number as the decimal digits it is, with no exponent and nothing lost. */
+function plain(value: number): string {
+  const [, sign = "", whole = "0", fraction = "", power = "0"] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(value))!;
+  const digits = whole + fraction;
+  const point = whole.length + Number(power);
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length)
+    return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
+/** The Turtle literal of a value of a literal property, typed by the property's range. */
+function literal(
+  key: string,
+  ranges: readonly string[],
+  value: unknown,
+): string {
+  const refused = (shown: string) =>
+    new Refusal(
+      `${key} takes ${ranges.length === 0 ? "a string" : named(ranges)}, not ${shown}`,
+    );
+  const typed = (text: string, type: string) => `"${text}"^^<${type}>`;
+  if (typeof value === "string") {
+    const date = dateTypeOf(value);
+    if (date !== undefined && ranges.includes(date)) return typed(value, date);
+    if (ranges.length === 0 || ranges.some((range) => TEXTS.includes(range))) {
+      return ranges.includes(`${XSD}anyURI`) &&
+        !ranges.includes(`${XSD}string`) &&
+        !ranges.includes(`${RDFS}Literal`)
+        ? `${quoted(value)}^^<${XSD}anyURI>`
+        : quoted(value);
+    }
+    if (ranges.some((range) => DATES.includes(range)))
+      throw refused(
+        `${JSON.stringify(value)}: a date is written as 2019, 2019-04, 2019-04-12 or 2019-04-12T10:00:00Z, as its range holds`,
+      );
+    throw refused(JSON.stringify(value));
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const whole = INTEGERS.find((range) => ranges.includes(range));
+    const decimal = REAL.find((range) => ranges.includes(range));
+    if (Number.isInteger(value) && whole !== undefined) {
+      if (Number.isSafeInteger(value)) return typed(String(value), whole);
+      if (decimal === undefined)
+        throw refused(
+          `${plain(value)}: a whole number beyond ${Number.MAX_SAFE_INTEGER} is not one the call can write exactly`,
+        );
+    }
+    if (decimal !== undefined) return typed(plain(value), decimal);
+    throw refused(String(value));
+  }
+  if (typeof value === "boolean" && ranges.includes(`${XSD}boolean`))
+    return String(value);
+  throw refused(JSON.stringify(value) ?? String(value));
+}
+
+/** What a value of an IRI property is: a code's IRI, a full name, the full name a reference points at, or a code in a system. */
+function name(
+  key: string,
+  vocabulary: Vocabulary,
+  resolve: (reference: string) => Referred | undefined,
+  held: (iri: string) => boolean,
+  value: unknown,
+): string {
+  if (typeof value === "string") {
+    const referred = parseReference(value) !== undefined;
+    if (!referred && !IRI.test(value))
+      throw new Refusal(
+        `${key} takes an IRI, a reference or a code in a system, not ${JSON.stringify(value)}`,
+      );
+    const found = resolve(value);
+    if (found === undefined) {
+      if (referred) throw new Refusal(`${value} is no valid reference`);
+      if (held(value))
+        throw new Refusal(
+          `${value} is held by the pod and has no reference: ${key} takes a record or a code, named by a reference or a full name that has one`,
+        );
+      return value;
+    }
+    if (found.is === "version" || found.is === "entry")
+      throw new Refusal(
+        `${key} names ${found.is === "entry" ? "an" : "a"} ${found.is}, ${value}: it takes a record or a code, named by a reference or a full name`,
+      );
+    return found.iri;
+  }
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 2 &&
+    "system" in value &&
+    "code" in value
+  ) {
+    const { system, code } = value as { system: unknown; code: unknown };
+    if (typeof system !== "string" || typeof code !== "string" || code === "")
+      throw new Refusal(
+        `${key}: a code is { system, code }, each a string, the code at least a character`,
+      );
+    const stem = vocabulary.stems.get(system);
+    if (stem === undefined)
+      throw new Refusal(
+        `${key}: no code system of the vocabulary has the system ${system}, so a code in it has no IRI`,
+      );
+    return `${stem}${encoded(code)}`;
+  }
+  throw new Refusal(
+    `${key} takes an IRI, a reference or { system, code}: a nested value is not taken`,
+  );
+}
+
+/**
+ * The entry's Turtle (A12): a session named `id`, authored by `author` in `role`, and for each record a draft of its kind's
+ * class and its version, whose properties are the fields typed by their ranges. A version names `subject` as its patient
+ * unless its fields name one.
+ *
+ * @throws Refusal for a kind no record's class is, a key the vocabulary defines no property of, and a value its range cannot hold.
+ */
+export function entryTurtle(args: {
+  vocabulary: Vocabulary;
+  resolve: (reference: string) => Referred | undefined;
+  held: (iri: string) => boolean;
+  id: string;
+  records: readonly EnterRecord[];
+  author: string;
+  role: string;
+  subject: string;
+}): string {
+  const { vocabulary, resolve, held, id, records, author, role, subject } =
+    args;
+  const drafts = records.map(({ kind, fields }, position) => {
+    const cls = classOf(kind);
+    const statements = Object.entries(fields).map(([key, value]) => {
+      const property = vocabulary.properties.get(key);
+      if (property === undefined)
+        throw new Refusal(
+          `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE}`,
+        );
+      const values = valuesOf(value);
+      if (values.length === 0)
+        throw new Refusal(
+          `${key} holds an empty list: it holds a value or a list of them`,
+        );
+      return `  <${CASCADE}${key}> ${values
+        .map((each) => {
+          if (!property.object) return literal(key, property.ranges, each);
+          const iri = name(key, vocabulary, resolve, held, each);
+          if (key === "patient" && iri !== subject)
+            throw new Refusal(
+              `patient is the pod's subject, ${subject}: a record of another person is not entered here, not ${JSON.stringify(each)}`,
+            );
+          return `<${iri}>`;
+        })
+        .join(" , ")} ;`;
+    });
+    if (!("patient" in fields))
+      statements.push(`  <${CASCADE}patient> <${subject}> ;`);
+    return `<urn:cascade:output-${position}> a <${cls}> .
+<urn:cascade:output-${position}-version> <${PROV}specializationOf> <urn:cascade:output-${position}> ;
+${statements.join("\n").replace(/ ;$/, " .")}
+`;
+  });
+  return `<${id}> a <${PROV}Activity> ;
+  <${PROV}qualifiedAssociation> [ <${PROV}agent> <${author}> ; <${PROV}hadRole> <${CASCADE}AuthorRole> , <${CASCADE}${role}> ] .
+<${author}> a <${PROV}Person> .
+${drafts.join("")}`;
+}
+
+/** What `enter` answers: for each record of the body, in order, its reference, its first version's and the entry that holds it now. */
+export async function enteredAnswer(
+  store: Pick<StoreCalls, "record">,
+  id: string,
+  records: readonly EnterRecord[],
+): Promise<{ records: { ref: string; version: string; entry: string }[] }> {
+  const answered = [];
+  for (const [position, { kind }] of records.entries()) {
+    const word = kindOfClass(classOf(kind))!;
+    const name = await enteredRecordName(id, position);
+    const found = store.record(name, { history: true });
+    const first = found?.revisions?.[0]?.version;
+    if (
+      found === undefined ||
+      first === undefined ||
+      first === null ||
+      found.entry === null
+    )
+      throw new Error(
+        `the record ${name} of ${id} is not in the pod after it was entered`,
+      );
+    answered.push({
+      ref: referenceOf(name, word, "r")!,
+      version: referenceOf(first, word, "v")!,
+      entry: found.entryRef ?? referenceOf(found.entry, word, "e")!,
+    });
+  }
+  return { records: answered };
+}
+
+/**
+ * The call `enter` once its envelope is passed (D1, D2): the entry filed by the core on the session's person as its recorder
+ * and matched, as a pod's app has its runs, and what it answers.
+ */
+export async function enterCall(args: {
+  context: WriteContext;
+  made: WriteCall;
+  vocabulary: Vocabulary;
+  resolve: (reference: string) => Referred | undefined;
+  sent: { id: string; records: EnterRecord[] };
+  author: string;
+  role: string;
+  refuse: (why: string) => Promise<NotWritten>;
+}): Promise<Record<string, unknown>> {
+  const { context, made, vocabulary, resolve, sent, author, role, refuse } =
+    args;
+  const { core, judging, store, subject } = context;
+  const recorder = made.requestingPerson;
+  if (recorder === null)
+    return refuse(
+      "a session for no one has no recorder, so nothing is entered on it, whoever the body says said it",
+    );
+  let turtle: string;
+  try {
+    turtle = entryTurtle({
+      vocabulary,
+      resolve,
+      held: (iri) => store.classesOf(iri).length > 0,
+      id: sent.id,
+      records: sent.records,
+      author,
+      role,
+      subject,
+    });
+  } catch (error) {
+    if (error instanceof Refusal) return refuse(error.message);
+    throw error;
+  }
+  const entered = await core.enter(
+    {
+      bytes: new TextEncoder().encode(turtle),
+      base: judging.address,
+      name: "the entry",
+    },
+    recorder,
+    made,
+  );
+  if (entered.refused !== undefined) {
+    context.seen?.(entered);
+    return { written: false, refused: entered.refused };
+  }
+  const matched =
+    entered.activity === undefined
+      ? undefined
+      : await core.matchWithTheOwed(entered.activity);
+  context.seen?.({
+    ...entered,
+    wrote: [...entered.wrote, ...(matched?.wrote ?? [])],
+  });
+  return enteredAnswer(
+    (await context.stored?.()) ?? store,
+    sent.id,
+    sent.records,
+  );
+}

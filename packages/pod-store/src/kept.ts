@@ -4,13 +4,16 @@ import type {
   Files,
   KeptStore,
   Layout,
+  ParsedReference,
   StoreRuleList,
   StoreTables,
 } from "@cascade-runtime/runtime";
+import { parseReference } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { PodMatcher } from "./matcher.js";
 import { PodIndex } from "./pod-index.js";
 import { Reads } from "./reads.js";
+import type { Referred } from "./short-references.js";
 import { TableRows, takeTables } from "./tables.js";
 
 /** The store's SQL, as the package ships it: read from its files on Node, bundled in a browser. */
@@ -104,6 +107,10 @@ export interface StoreCalls {
   leftOut: Reads["leftOut"];
   imports: Reads["imports"];
   activity: Reads["activity"];
+  audit: Reads["audit"];
+  people: Reads["people"];
+  classesOf: Reads["classesOf"];
+  standingJudgment: Reads["standingJudgment"];
   import: Reads["import"];
   subjects: Reads["subjects"];
   entries: PodIndex["calls"]["entries"];
@@ -123,6 +130,10 @@ export interface StoreCalls {
   codeNames: TableRows["codeNames"];
   retiredCodes: TableRows["retiredCodes"];
   variantRows: TableRows["variantRows"];
+  /** The short reference of the thing named `iri`, or undefined for a thing with none, or whose reference is a clash's. */
+  referenceOf(iri: string): string | undefined;
+  /** What the reference points at, or undefined when nothing has it or two things do (R6). */
+  referenceTo(reference: ParsedReference): Referred | undefined;
 }
 
 /** A store a pod keeps, as `openPod`'s `store` option gives it. */
@@ -221,6 +232,17 @@ export async function keptOn(
     tables.forget();
     return tables;
   };
+  /**
+   * The full name `given` stands for: itself, or when it is the short reference of a `is` the index resolves, that
+   * thing's name. A reference that points at nothing, or at another sort of thing, stays as it is, and is unknown as a
+   * name the pod does not hold is.
+   */
+  const named = (given: string, is: Referred["is"]): string => {
+    const parsed = parseReference(given);
+    const referred =
+      parsed === undefined ? undefined : index.references.resolve(parsed);
+    return referred?.is === is ? referred.iri : given;
+  };
   return {
     index,
     made,
@@ -250,16 +272,21 @@ export async function keptOn(
       else await shelf.keep(store, kept.path, by, await keptAt(kept));
     },
     reads: {
-      record: (id, options) => reads.record(id, options),
+      record: (id, options) => reads.record(named(id, "record"), options),
       counts: () => reads.counts(),
       review: () => reads.review(),
       leftOut: () => reads.leftOut(),
       imports: (options) => reads.imports(options),
       activity: (options) => reads.activity(options),
+      audit: (options) => reads.audit(options),
+      people: () => reads.people(),
+      classesOf: (name) => reads.classesOf(name),
+      standingJudgment: (verdicts, author, members) =>
+        reads.standingJudgment(verdicts, author, members),
       import: (id) => reads.import(id),
       subjects: () => reads.subjects(),
-      entries: (options) => calls.entries(options),
-      entry: (id) => calls.entry(id),
+      entries: calls.entries.bind(calls),
+      entry: (id) => calls.entry(named(id, "entry")),
       allFacts: () => calls.allFacts(),
       personFacts: () => calls.personFacts(),
       labResults: (options) => facts.labResults(options),
@@ -276,6 +303,8 @@ export async function keptOn(
       codeNames: (codes) => tableRows().codeNames(codes),
       retiredCodes: (codes) => tableRows().retiredCodes(codes),
       variantRows: (variant) => tableRows().variantRows(variant),
+      referenceOf: (iri) => index.references.of(iri),
+      referenceTo: (reference) => index.references.resolve(reference),
     },
   };
 }

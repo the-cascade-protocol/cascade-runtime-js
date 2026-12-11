@@ -1,7 +1,7 @@
 // What the starter reads of its pods and its reference tables, once, for every host: the Node server, the browser
 // target, the chat, the MCP server and `npm run ask`. A host gives the pods, the tables and what only it knows;
 // every operation takes and gives plain JSON, and refuses bad input with a `Refusal`.
-import { Refusal, Unopened } from "@cascade-runtime/runtime";
+import { referencesIn, Refusal, Unopened } from "@cascade-runtime/runtime";
 import {
   changesIn,
   changeTools,
@@ -27,6 +27,9 @@ import {
   type SignIn,
 } from "../connect/index.js";
 import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
+import type { Session } from "../session.js";
+import { judgeTurtle } from "../turtle-writes.js";
+import type { JsonCall } from "../writes.js";
 import type { Row } from "../row-text.js";
 import {
   citedLabChange,
@@ -144,6 +147,10 @@ const strings: Check = [
   (value) =>
     Array.isArray(value) && value.every((each) => typeof each === "string"),
 ];
+const oneOrStrings: Check = [
+  "a reference or a list of them",
+  (value) => typeof value === "string" || strings[1](value),
+];
 const sortBy: Check = [
   "name or date",
   (value) => value === "name" || value === "date",
@@ -198,6 +205,7 @@ export const INPUTS: Readonly<
     order,
     limit: positiveInteger,
     cursor: string,
+    fields: strings,
   },
   entry: { pod: string, entry: string },
   record: { pod: string, record: string, history: boolean },
@@ -212,11 +220,20 @@ export const INPUTS: Readonly<
     cursor: string,
   },
   activity: { pod: string, limit: positiveInteger, cursor: string },
+  audit: { pod: string, limit: positiveInteger, cursor: string },
   import: { pod: string, import: string },
   subjects: { pod: string },
   codes: { pod: string, codes: strings },
   agreement: { pod: string },
   unheldTables: { pod: string },
+  refOf: { pod: string, iri: string },
+  refResolve: { pod: string, refs: oneOrStrings },
+  refFind: { text: string },
+  refCheck: { pod: string, refs: strings },
+  enter: { pod: string },
+  judge: { pod: string },
+  annotate: { pod: string },
+  retract: { pod: string },
 };
 
 /** The operations a client may call, which is every member of `podApi(host)` but `close`. */
@@ -288,6 +305,11 @@ export interface PodHost {
   unsaid?(kind: string, error: Error): void;
   hospitals?: Hospitals;
   world?: World;
+  /**
+   * The session the pod API's writes to `pod` are made on, for the person using the app (#1279); none on a host that
+   * writes nothing, which refuses every write.
+   */
+  session?(pod: Pod): Promise<Session | undefined>;
 }
 
 /** Each connection to a hospital, as the operations follow it. */
@@ -330,9 +352,17 @@ async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
   return profiles.filter((profile) => waiting.has(profile));
 }
 
-/** The owner's About for `profile`: the person says the hospital's patient is them. */
-async function claim(pod: Pod, profile: string) {
-  const { refused } = await pod.judge(ownerAbout(pod, profile));
+/**
+ * The owner's About for `profile`, on the host's session for the pod: the person says the hospital's patient is them.
+ * A host that gives no session writes nothing.
+ */
+async function claim(host: PodHost, pod: Pod, profile: string) {
+  const session = await host.session?.(pod);
+  if (session === undefined)
+    throw new Refusal(
+      `the About of ${profile} is not filed: the host gives no session, so nothing is written`,
+    );
+  const { refused } = await judgeTurtle(session, ownerAbout(pod, profile));
   if (refused !== undefined)
     throw new Error(`the About of ${profile} was refused: ${refused}`);
 }
@@ -567,6 +597,9 @@ export function podApi(
     async activity({ pod, ...asked }: Input<"activity">) {
       return STORE_READS.activity(await storeOf(pod), asked);
     },
+    async audit({ pod, ...asked }: Input<"audit">) {
+      return STORE_READS.audit(await storeOf(pod), asked);
+    },
     async import({ pod, import: id }: Input<"import">) {
       return STORE_READS.import(await storeOf(pod), id);
     },
@@ -607,12 +640,63 @@ export function podApi(
     async agreement({ pod }: Input<"agreement">) {
       return { rows: await (await podNamed(await known(pod))).agreement() };
     },
+    /** The short reference of a full name (`Pod.refs.of`): none, as `null`, for a name the pod holds nothing under. */
+    async refOf({ pod, iri = "" }: Input<"refOf">) {
+      return { ref: (await podNamed(await known(pod))).refs.of(iri) ?? null };
+    },
+    /** What a reference, or each of a list of them, points at (`Pod.refs.resolve`): `null` for one that points at nothing. */
+    async refResolve({ pod, refs = [] }: Input<"refResolve">) {
+      const found = (await podNamed(await known(pod))).refs;
+      return {
+        resolved:
+          typeof refs === "string"
+            ? (found.resolve(refs) ?? null)
+            : found.resolve(refs).map((each) => each ?? null),
+      };
+    },
+    /** The bracketed references of a text, with where each is (`Pod.refs.find`); it reads no pod. */
+    async refFind({ text = "" }: Input<"refFind">) {
+      return { found: referencesIn(text) };
+    },
+    /** Which of the references are not valid (`Pod.refs.check`). */
+    async refCheck({ pod, refs = [] }: Input<"refCheck">) {
+      return (await podNamed(await known(pod))).refs.check(refs);
+    },
+    /** `Session.write.enter` for the host's session on the pod. */
+    enter: ({ pod, ...body }: Input<"enter">) => written("enter", pod, body),
+    /** `Session.write.judge` for the host's session on the pod. */
+    judge: ({ pod, ...body }: Input<"judge">) => written("judge", pod, body),
+    /** `Session.write.annotate` for the host's session on the pod. */
+    annotate: ({ pod, ...body }: Input<"annotate">) =>
+      written("annotate", pod, body),
+    /** `Session.write.retract` for the host's session on the pod. */
+    retract: ({ pod, ...body }: Input<"retract">) =>
+      written("retract", pod, body),
     /** The current table versions the pod was matched with that the app's tables do not hold (`Pod.unheldTableVersions`). */
     async unheldTables({ pod: given }: Input<"unheldTables">) {
       const pod = await podNamed(await known(given));
       return { versions: (await pod.unheldTableVersions()) ?? [] };
     },
   };
+
+  /**
+   * The JSON write `call` of the host's session on the pod `given` names, which carries the person making the request
+   * (the request names none): what it wrote, or `{ written: false, ... }` and why. A host with no session writes nothing.
+   */
+  async function written(
+    call: JsonCall,
+    given: string | undefined,
+    body: object,
+  ) {
+    const pod = await podNamed(await known(given));
+    const session = await host.session?.(pod);
+    if (session === undefined)
+      return {
+        written: false as const,
+        refused: "the host gives no session, so nothing is written",
+      };
+    return (session.write[call] as (body: object) => Promise<object>)(body);
+  }
 
   /** What the tables say of `codes`; nothing when they cannot say, which the host is told. */
   function aboutCodes(codes: readonly (string | undefined)[], pod: Pod) {
@@ -1299,7 +1383,7 @@ export function podApi(
           if (profiles.length > 0) connection.matchOwed = true;
           told({ part: "judging", done: 0, of: profiles.length + 1 });
           for (const [at, profile] of profiles.entries()) {
-            await claim(pod, profile);
+            await claim(host, pod, profile);
             told({ part: "judging", done: at + 1, of: profiles.length + 1 });
           }
           titling =
@@ -1314,8 +1398,12 @@ export function podApi(
         connection.imported = true;
         connection.broughtIn = true;
       } catch (error) {
-        globalThis.console.error(error);
-        connection.failed = NOT_BROUGHT_IN;
+        if (error instanceof Refusal)
+          connection.failed = `Refused: ${error.message}`;
+        else {
+          globalThis.console.error(error);
+          connection.failed = NOT_BROUGHT_IN;
+        }
         connection.retry = true;
       } finally {
         connection.bringing = undefined;
@@ -1406,7 +1494,7 @@ export function podApi(
     }),
     /** Not an operation: it gives functions, which cross no wire, for the tools that run where the pods are. */
     tables: live("tables", tablesFor),
-    /** Not an operation: the store's calls over the pod `pod` names, for the tools, which read them through `STORE_READS` as the operations do. */
+    /** Not an operation: the store's calls over the pod `pod` names, for the tools, which read them through `TOOL_READS`, the operations through `STORE_READS`. */
     store: live("store", ({ pod }: { pod: string }) => storeOf(pod)),
     close: async () => {
       globalThis.clearInterval(watching);

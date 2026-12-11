@@ -414,6 +414,34 @@ CREATE TABLE version (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX version_record ON version (record);
 
+-- What the runtime recorded of one write call (U1): the call, how it ended, for whom, through which app, and when.
+-- rows: a cascade:WriteAuditRecord
+CREATE TABLE write_audit_record (
+  iri                 TEXT PRIMARY KEY,
+  action              TEXT,           -- cascade:auditAction
+  outcome             TEXT,           -- cascade:auditOutcome
+  refused_because     TEXT,           -- cascade:auditRefusedBecause, xsd:string
+  requesting_person   TEXT,           -- cascade:auditRequestingPerson
+  app                 TEXT,           -- cascade:auditApp
+  observer            TEXT,           -- cascade:auditObserver
+  patient             TEXT,           -- cascade:auditPatient
+  recorded            TEXT,           -- cascade:auditRecorded, xsd:dateTime
+  recorded_instant    TEXT,           -- the instant of recorded
+  call_id             TEXT,           -- cascade:auditCallId
+  request_body_digest TEXT,           -- cascade:auditRequestBodyDigest
+  file                INTEGER NOT NULL REFERENCES file
+) STRICT, WITHOUT ROWID;
+CREATE INDEX write_audit_record_recorded ON write_audit_record (recorded_instant);
+CREATE INDEX write_audit_record_call ON write_audit_record (call_id);
+
+-- What a write call wrote: the records an entry revised, or the judgment, note or retraction it filed.
+-- rows: each cascade:auditEntity of a write_audit_record
+CREATE TABLE write_audit_entity (
+  audit  TEXT NOT NULL REFERENCES write_audit_record,
+  entity TEXT NOT NULL,
+  PRIMARY KEY (audit, entity)
+) STRICT, WITHOUT ROWID;
+
 -- What the files should never say, as views that list where they do. The database refuses none of it: a file in the
 -- pod is loaded whatever it says, since files arrive in any order and the folder is the record. A view here is how
 -- what should not be there is found.

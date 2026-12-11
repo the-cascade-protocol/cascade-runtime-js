@@ -154,7 +154,11 @@ describe("Finding a story's lab change in its pull and its C-CDA document, impor
 
   it("joins each lab result and medication of the two sources into one entry of two records", () => {
     for (const kind of ["lab-result", "medication"]) {
-      const { items } = pod.store.entries({ kind, limit: 500 });
+      const { items } = pod.store.entries({
+        kind,
+        limit: 500,
+        fields: ["sources"],
+      });
       assert.ok(items.length > 0, kind);
       assert.deepEqual(
         items.filter(({ sources }) => sources !== 2).map(({ name }) => name),

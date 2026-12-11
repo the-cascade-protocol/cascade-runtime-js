@@ -49,6 +49,7 @@
     "bench:import": "tsc -b packages/cascade-runtime && node packages/runtime/dist/src/node/cli.js adapters && node --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/import-bench.js",
     "perf": "tsc -b packages/cascade-runtime && node packages/runtime/dist/src/node/cli.js adapters && node --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/perf-report.js",
     "bench:restamp": "tsc -b packages/cascade-runtime && node packages/runtime/dist/src/node/cli.js adapters && node --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/restamp-bench.js",
+    "try:refs-writes": "tsc -b packages/cascade-runtime && node packages/runtime/dist/src/node/cli.js adapters && node packages/cascade-runtime/dist/test/try-refs-writes.js",
     "story:pulls": "tsc -b && node packages/cascade-runtime/dist/test/story-pulls.js",
     "evals": "tsc -b packages/evals && node packages/evals/dist/src/cli.js",
     "evals:record": "tsc -b packages/evals && node packages/evals/dist/src/cli.js record-history",

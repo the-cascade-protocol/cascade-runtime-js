@@ -48,16 +48,17 @@ export async function fileCreation(context: StepContext): Promise<void> {
  * A person's judgment, note or retraction, filed by its name (N10), a note where the layout files what states
  * oa:motivatedBy and a retraction where it files what states prov:invalidated: as N16 keeps it (`judgmentFiled`), which
  * is its file as it is when that changes nothing, but that an act that names no association in `cascade:EntererRole`
- * is given one for `recorder`, whoever runs the pod. `store` is the store kept beside the pod.
+ * is given one for `recorder`, whoever runs the pod. `store` is the store kept beside the pod. Gives what it filed, by
+ * its name, and the write call that files that kind: a judgment's, a note's or a retraction's.
  */
 export async function fileJudgment(
   context: StepContext,
   judgment: StepFile,
   store: Pick<CorePod, "shownFrom">,
   shapes: () => Promise<Shapes>,
-  recorder: string,
-): Promise<void> {
-  recorderIri(recorder);
+  recorder: string | null,
+): Promise<{ filed: string; action: "judge" | "annotate" | "retract" }> {
+  if (recorder !== null) recorderIri(recorder);
   const graph = await parseStepFile(judgment, context.newStore);
   const stated = (kind: string, property?: string) =>
     graph
@@ -102,6 +103,15 @@ export async function fileJudgment(
     triples: recorded,
     changed: kept.changed || recorded.length !== kept.triples.length,
   };
+  const done = {
+    filed: one.value,
+    action:
+      judgments.length === 1
+        ? ("judge" as const)
+        : notes.length === 1
+          ? ("annotate" as const)
+          : ("retract" as const),
+  };
   const path = placement.path(one.value);
   const held = await context.pod.read(path);
   if (held !== undefined) {
@@ -121,9 +131,10 @@ export async function fileJudgment(
           : `${one.value} names a judgment the pod holds already, and this one states something else: a retry states the same`,
       );
     }
-    return;
+    return done;
   }
   context.writes.add(path, filed.changed ? filed.triples : judgment.bytes);
+  return done;
 }
 
 /**
@@ -136,21 +147,25 @@ async function recordedBy(
   triples: readonly Triple[],
   statement: Triple[0],
   retracting: boolean,
-  recorder: string,
+  recorder: string | null,
 ): Promise<Triple[]> {
   const graph = new Graph(triples);
   const [act] = retracting
     ? [statement]
     : graph.objects(statement, `${PROV}wasGeneratedBy`);
   const role = iri(`${CASCADE}EntererRole`);
-  if (
-    act === undefined ||
-    act.termType === "Literal" ||
+  const named =
+    act !== undefined &&
+    act.termType !== "Literal" &&
     graph
       .objects(act, `${PROV}qualifiedAssociation`)
-      .some((each) => graph.match(each, `${PROV}hadRole`, role).length > 0)
-  )
-    return [...triples];
+      .some((each) => graph.match(each, `${PROV}hadRole`, role).length > 0);
+  if (named) return [...triples];
+  if (recorder === null)
+    throw new Refusal(
+      "the judgment names no recorder, and no one is recorded as asking: every judgment, note and retraction needs an author",
+    );
+  if (act === undefined || act.termType === "Literal") return [...triples];
   const association = blank("recorder");
   const typed =
     graph.match(iri(recorder), `${RDF}type`).length > 0 ||

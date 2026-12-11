@@ -24,6 +24,8 @@ import {
   withTables,
   podRevision,
   storeMatcherInputs,
+  appPackageUrl,
+  type AppPackage,
 } from "@cascade-runtime/runtime";
 import {
   absent,
@@ -54,6 +56,8 @@ import {
   type Pod,
   type TextRow,
 } from "../pod.js";
+import type { Session } from "../session.js";
+import { podRefs } from "../refs.js";
 import { IN_THIS_THREAD, type RowsWork } from "../rows.js";
 import { DATABASE, STORE_DATABASE } from "./databases.js";
 import { type Kept, keptStore } from "@cascade-runtime/pod-store/browser";
@@ -73,6 +77,20 @@ export type {
   TextRow,
 } from "../pod.js";
 export { ownerAbout, textRow } from "../pod.js";
+export type { Session } from "../session.js";
+export type {
+  AnnotateBody,
+  EnterBody,
+  JudgeBody,
+  JudgeVerdict,
+  NotWritten,
+  Purpose,
+  RetractBody,
+  SessionWrites,
+} from "../writes.js";
+export type { AppPackage } from "@cascade-runtime/runtime";
+export type { AuditRow } from "@cascade-runtime/pod-store";
+export { type PodRefs } from "../refs.js";
 export * from "../changes.js";
 export * from "../connect/index.js";
 export * from "../tools.js";
@@ -581,6 +599,11 @@ class BrowserPod implements Pod {
     return store;
   }
 
+  /** Short references to the pod's things, over the store as `store` is. */
+  get refs(): Pod["refs"] {
+    return podRefs(this.store);
+  }
+
   /** The lookups published with the pod it was copied from, if it was. */
   lookups(): Promise<Lookups | undefined> {
     return this.#lookups();
@@ -680,21 +703,15 @@ class BrowserPod implements Pod {
     return (await this.#pod()).connect(saved, options);
   }
 
-  async enter(
-    turtle: string,
-    options?: { match?: boolean; recorder?: string },
-  ): Promise<Done> {
-    acceptOptions("pod.enter", options, { match: true, recorder: true });
-    return (await this.#pod()).enter(turtle, options);
+  async session(options: {
+    requestingPerson: string | null;
+  }): Promise<Session> {
+    acceptOptions("pod.session", options, { requestingPerson: true });
+    return (await this.#pod()).session(options);
   }
 
   async checkEntry(turtle: string) {
     return (await this.#pod()).checkEntry(turtle);
-  }
-
-  async judge(turtle: string, options?: { recorder?: string }): Promise<Done> {
-    acceptOptions("pod.judge", options, { recorder: true });
-    return (await this.#pod()).judge(turtle, options);
   }
 
   async checkJudgment(turtle: string) {
@@ -840,6 +857,8 @@ export async function openPod(
     from?: string;
     secret?: string;
     key?: Uint8Array;
+    /** The app, as its package.json names it, `{ name, version }`, that every session on the pod writes through. */
+    app?: AppPackage;
   } = {},
 ): Promise<Pod> {
   acceptOptions("openPod", options, {
@@ -847,8 +866,11 @@ export async function openPod(
     from: true,
     secret: true,
     key: true,
+    app: true,
   });
-  const { from, secret: words, key: appKey, ...rest } = options;
+  const { from, secret: words, key: appKey, app, ...given } = options;
+  const rest =
+    app === undefined ? given : { ...given, app: appPackageUrl(app) };
   // The store kept beside the pod (#1124): in memory while it is open, and in `cascade-store:<name>` between sessions.
   let keeping: { keepStore: KeepStore } = { keepStore: keptStore };
   const secret = givenSecret({ secret: words, key: appKey });

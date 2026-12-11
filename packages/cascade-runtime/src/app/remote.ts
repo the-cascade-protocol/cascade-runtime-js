@@ -38,6 +38,9 @@ async function answer<K extends Operation>(
     return parsed as Output<K>;
   }
   const body = (parsed ?? {}) as Record<string, unknown>;
+  // A write that wrote nothing is 400, and its answer is what the call answers in process.
+  if (response.status === 400 && body.written === false)
+    return body as Output<K>;
   if (typeof body.refused === "string") {
     if (response.status === 403) throw new Error(body.refused);
     if (response.status === 423)
@@ -92,11 +95,20 @@ export function remoteApi(base: string, options: RemoteOptions = {}) {
     leftOut: (json: In<"leftOut">) => send("leftOut", json),
     imports: (json: In<"imports">) => send("imports", json),
     activity: (json: In<"activity">) => send("activity", json),
+    audit: (json: In<"audit">) => send("audit", json),
     import: (json: In<"import">) => send("import", json),
     subjects: (json: In<"subjects">) => send("subjects", json),
     codes: (json: In<"codes">) => send("codes", json),
     agreement: (json: In<"agreement">) => send("agreement", json),
     unheldTables: (json: In<"unheldTables">) => send("unheldTables", json),
+    refOf: (json: In<"refOf">) => send("refOf", json),
+    refResolve: (json: In<"refResolve">) => send("refResolve", json),
+    refFind: (json: In<"refFind">) => send("refFind", json),
+    refCheck: (json: In<"refCheck">) => send("refCheck", json),
+    enter: (json: In<"enter">) => send("enter", json),
+    judge: (json: In<"judge">) => send("judge", json),
+    annotate: (json: In<"annotate">) => send("annotate", json),
+    retract: (json: In<"retract">) => send("retract", json),
     close: async () => undefined,
   };
 }

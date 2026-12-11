@@ -11,6 +11,7 @@ import {
   pullFiles,
 } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { APP, judgeAsSubject } from "./writing.js";
 
 // Priya's Kestrel Harbor C-CDA, imported again each time with another potassium value, so that each import writes a
 // revision whose version names its patient profile. What the person said of that profile before an import decides which list
@@ -51,7 +52,7 @@ describe("the profiles an import names, by what the person said of them", () => 
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
       "utf8",
     );
-    pod = await openPod();
+    pod = await openPod(undefined, { app: APP });
   });
   after(async () => {
     await pod.close();
@@ -62,9 +63,9 @@ describe("the profiles an import names, by what the person said of them", () => 
     const { unclaimedProfiles } = await imported();
     assert.equal(unclaimedProfiles.length, 1);
     const [profile] = unclaimedProfiles as [string];
-    await pod.judge(ownerNotAbout(pod, profile));
+    await judgeAsSubject(pod, ownerNotAbout(pod, profile));
     const disclaimed = await imported();
-    await pod.judge(ownerAbout(pod, profile));
+    await judgeAsSubject(pod, ownerAbout(pod, profile));
     const heldBack = await imported();
     assert.deepEqual(
       [disclaimed, heldBack].map((done) => ({
@@ -171,7 +172,7 @@ describe("the profiles an import claims · pod.import({ claimProfiles })", () =>
     claimProfiles: ImportOptions["claimProfiles"],
     first?: (pod: Pod) => Promise<unknown>,
   ) => {
-    const pod = await openPod();
+    const pod = await openPod(undefined, { app: APP });
     try {
       await first?.(pod);
       const done = await pod.import(threePatients(), {
@@ -274,7 +275,7 @@ describe("the profiles an import claims · pod.import({ claimProfiles })", () =>
       () => [...named, subject],
       async (pod) => {
         subject = pod.subject;
-        await pod.judge(ownerAbout(pod, named[0]!));
+        await judgeAsSubject(pod, ownerAbout(pod, named[0]!));
       },
     );
     assert.deepEqual(done.claimed, named.slice(1));
@@ -282,7 +283,7 @@ describe("the profiles an import claims · pod.import({ claimProfiles })", () =>
 
   it("claims nothing the owner's NotAbout answers, though the list names it, and gives it in `disclaimedProfiles`", async () => {
     const done = await claiming(named, (pod) =>
-      pod.judge(ownerNotAbout(pod, named[0]!)),
+      judgeAsSubject(pod, ownerNotAbout(pod, named[0]!)),
     );
     assert.deepEqual(done.claimed, named.slice(1));
     assert.deepEqual(done.disclaimed, [named[0]]);
@@ -291,8 +292,8 @@ describe("the profiles an import claims · pod.import({ claimProfiles })", () =>
 
   it("claims nothing for a profile whose NotAbout an About of the owner's stands against, and gives it in `heldBackProfiles`", async () => {
     const done = await claiming(named, async (pod) => {
-      await pod.judge(ownerNotAbout(pod, named[0]!));
-      await pod.judge(ownerAbout(pod, named[0]!));
+      await judgeAsSubject(pod, ownerNotAbout(pod, named[0]!));
+      await judgeAsSubject(pod, ownerAbout(pod, named[0]!));
     });
     assert.deepEqual(done.claimed, named.slice(1));
     assert.deepEqual(done.heldBack, [named[0]]);

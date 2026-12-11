@@ -1,5 +1,6 @@
 export * from "./arrivals.js";
 export * from "./adapter.js";
+export * from "./audit.js";
 export * from "./compare.js";
 export * from "./config.js";
 export * from "./conformance.js";
@@ -31,6 +32,7 @@ export * from "./rdf.js";
 export * from "./replay.js";
 export * from "./saved-output-adapter.js";
 export * from "./shapes.js";
+export * from "./short-references.js";
 export * from "./shown.js";
 export * from "./step.js";
 export * from "./store.js";

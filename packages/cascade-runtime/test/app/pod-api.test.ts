@@ -99,6 +99,53 @@ describe("Reading the reference tables for their screens · api.held(), api.tabl
   });
 });
 
+describe("Writing records, a judgment, a note and a retraction · api.enter(), api.judge(), api.annotate(), api.retract()", () => {
+  it("makes each call on the host's session for the pod, the body beside the pod's name, and answers what the session answers", async () => {
+    const { s, api } = over({ p: {} });
+    const body = { id: "urn:uuid:7d1c2b3a-0f4e-4a5b-9c6d-8e7f6a5b4c3d" };
+    const records = [{ kind: "condition", fields: { conditionName: "Gout" } }];
+    assert.deepEqual(await api.enter({ pod: "p", ...body, records }), {
+      records: [
+        {
+          ref: "condition@r:000000000000",
+          version: "condition@v:000000000000",
+          entry: "condition@e:000000000000",
+        },
+      ],
+    });
+    assert.deepEqual(await api.judge({ pod: "p", ...body, verdict: "same" }), {
+      judgment: "judgment:000000000000",
+    });
+    assert.deepEqual(await api.annotate({ pod: "p", ...body }), {
+      annotation: "annotation:000000000000",
+    });
+    assert.deepEqual(await api.retract({ pod: "p", ...body, what: "x" }), {
+      retracted: "annotation:000000000000",
+    });
+    assert.deepEqual(
+      s.calls
+        .filter(({ on }) => on.startsWith("session.write."))
+        .map(({ on, args }) => [on, args]),
+      [
+        ["session.write.enter", [{ ...body, records }]],
+        ["session.write.judge", [{ ...body, verdict: "same" }]],
+        ["session.write.annotate", [body]],
+        ["session.write.retract", [{ ...body, what: "x" }]],
+      ],
+    );
+    await api.close();
+  });
+
+  it("writes nothing, and says so, when the host gives no session", async () => {
+    const { api } = over({ p: {} }, { writes: false });
+    assert.deepEqual(await api.annotate({ pod: "p" }), {
+      written: false,
+      refused: "the host gives no session, so nothing is written",
+    });
+    await api.close();
+  });
+});
+
 describe("Reading a pod's medications by class and its labs by panel · api.classes(), api.panel()", () => {
   it("api.panel() asks the pod for the panel's results by its code, and returns them", async () => {
     const row = { entry: "urn:test:p/ldl" };

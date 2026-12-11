@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { keptStore } from "@cascade-runtime/pod-store/node";
 import { type KeepStore, openPod, type Pod } from "cascade-runtime";
+import { APP, enterAsSubject } from "./writing.js";
 import { kitDownload } from "cascade-runtime/fixtures";
 import type { PodReads } from "cascade-runtime/tools";
 import { STORE_TOOLS } from "cascade-runtime/tools/propose";
@@ -63,6 +64,100 @@ describe("a pod that keeps a store", () => {
     };
     assert.equal(entry.id, first!.id);
     assert.equal(entry.members.length, 1);
+    // The tools keep the rows they gave before references: whole, with no `ref`.
+    assert.equal("ref" in first!, false);
+    assert.equal("ref" in entry, false);
+    assert.equal("ref" in (entry.members[0] as object), false);
+    assert.equal("documentRefs" in (entry.members[0] as object), false);
+    const imports = (await run("list_imports", {})) as {
+      items: object[];
+    };
+    assert.equal("documentRefs" in imports.items[0]!, false);
+  });
+
+  const potassium = (fields?: string[]) =>
+    pod.store
+      .entries({
+        kind: "lab-result",
+        ...(fields === undefined ? {} : { fields }),
+      })
+      .items.find(({ name }) => name?.startsWith("Potassium"))!;
+
+  it("lists lab results as short rows with a reference each, and adds the fields asked for", () => {
+    const row = potassium();
+    assert.deepEqual(Object.keys(row).sort(), ["date", "name", "ref"]);
+    const entry = pod.refs.resolve(row.ref!);
+    assert.equal(entry?.is, "entry");
+    assert.equal(entry?.kind, "lab-result");
+
+    const more = potassium(["value", "unit", "flag", "date"]);
+    assert.equal(more.ref, row.ref);
+    assert.equal(more.date, row.date);
+    assert.equal(more.value, "4.1");
+    assert.equal(more.unit, "mmol/L");
+    assert.equal("id" in more, false);
+  });
+
+  it("gives an entry's members their record's and version's references, and takes a reference for a name", () => {
+    const row = potassium();
+    const entry = pod.store.entry(row.ref!);
+    assert.equal(entry?.ref, row.ref);
+    const [member] = entry!.members;
+    const record = pod.refs.resolve(member!.ref!);
+    assert.equal(record?.is, "record");
+    assert.equal(record?.iri, member!.record);
+    const version = pod.refs.resolve(member!.versionRef!);
+    assert.equal(version?.is, "version");
+    assert.equal(version?.iri, member!.version);
+    assert.deepEqual(
+      member!.documentRefs!.map((each) => pod.refs.resolve(each)?.iri),
+      member!.documents,
+    );
+    assert.equal(pod.refs.resolve(member!.documentRefs![0]!)?.is, "document");
+
+    const read = pod.store.record(member!.ref!);
+    assert.equal(read?.id, member!.record);
+    assert.equal(read?.ref, member!.ref);
+    assert.equal(read?.entryRef, row.ref);
+    assert.equal(read?.current?.versionRef, member!.versionRef);
+    assert.equal(pod.store.record(row.ref!), undefined);
+  });
+
+  it("gives the reads of the pod's people and of an import their references", () => {
+    const [subject] = pod.store.subjects();
+    assert.equal(pod.refs.resolve(subject!.ref!)?.iri, subject!.id);
+    const [started] = pod.store.imports().items;
+    assert.equal("ref" in started!, false);
+    assert.deepEqual(
+      started!.documentRefs!.map((each) => pod.refs.resolve(each)?.iri),
+      started!.documents,
+    );
+    const [lead] = pod.store.entry(potassium().ref!)!.members;
+    const revisions = pod.store.record(lead!.ref!, {
+      history: true,
+    })!.revisions!;
+    assert.deepEqual(
+      revisions[0]!.documentRefs!.map((each) => pod.refs.resolve(each)?.iri),
+      revisions[0]!.documents,
+    );
+    const [written] = pod.store.import(started!.id)!.records;
+    assert.equal(pod.refs.resolve(written!.ref!)?.iri, written!.record);
+  });
+
+  it("refuses a field list that is not one, each way once", () => {
+    const refused: [unknown, RegExp][] = [
+      ["value", /a list of field names/],
+      [[1], /a list of field names/],
+      [["Value"], /not a field name/],
+      [["a b"], /not a field name/],
+      [[""], /not a field name/],
+    ];
+    for (const [fields, why] of refused)
+      assert.throws(
+        () =>
+          pod.store.entries({ kind: "lab-result", fields: fields as string[] }),
+        why,
+      );
   });
 });
 
@@ -71,7 +166,7 @@ describe("a pod that keeps a store and matches what it imports", () => {
   // here answered by the store.
   let pod: Pod;
   before(async () => {
-    pod = await openPod();
+    pod = await openPod(undefined, { app: APP });
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
@@ -95,11 +190,12 @@ describe("a pod that keeps a store and matches what it imports", () => {
       "<urn:uuid:1df86788-b7f6-4417-87bc-5e36cd211759>",
       `<${pod.subject}>`,
     );
-    const entered = await pod.enter(typed);
+    const entered = await enterAsSubject(pod, typed);
     assert.equal(entered.refused, undefined, entered.refused);
     const page = pod.store.entries({
       kind: "medication",
       q: "loratadine",
+      fields: ["sources"],
     });
     assert.deepEqual(
       page.items.map(({ name, sources }) => ({ name, sources })),
@@ -108,7 +204,11 @@ describe("a pod that keeps a store and matches what it imports", () => {
   });
 
   it("lists Kestrel Harbor's two aspirin allergies as one entry of two sources", () => {
-    const page = pod.store.entries({ kind: "allergy", q: "aspirin" });
+    const page = pod.store.entries({
+      kind: "allergy",
+      q: "aspirin",
+      fields: ["sources"],
+    });
     assert.deepEqual(
       page.items.map(({ name, sources }) => ({ name, sources })),
       [{ name: "Aspirin", sources: 2 }],
@@ -118,7 +218,11 @@ describe("a pod that keeps a store and matches what it imports", () => {
   it("keeps the aspirin Same through a recheck over the store, whose rule list and tables are unchanged (M7)", async () => {
     const rechecked = await pod.match();
     assert.equal(rechecked.refused, undefined, rechecked.refused);
-    const page = pod.store.entries({ kind: "allergy", q: "aspirin" });
+    const page = pod.store.entries({
+      kind: "allergy",
+      q: "aspirin",
+      fields: ["sources"],
+    });
     assert.deepEqual(
       page.items.map(({ sources }) => sources),
       [2],

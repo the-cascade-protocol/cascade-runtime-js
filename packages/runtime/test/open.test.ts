@@ -13,6 +13,7 @@ import {
   layout,
   replayed,
   RUNTIME,
+  APP,
   storyFrom,
   vocabulary,
 } from "./vocabulary.js";
@@ -211,6 +212,7 @@ describe("Opening a pod with tables other than the ones it was matched with · C
       const pod = new MemoryFiles(story.address);
       await replay({
         runtime: RUNTIME,
+        app: APP,
         story: { ...story, steps: story.steps.slice(0, -1) },
         source: files,
         vocabulary: files,

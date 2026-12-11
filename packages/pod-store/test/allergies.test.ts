@@ -19,7 +19,10 @@ describe("allergies imported into the store, read by the entry calls", () => {
   });
 
   it("lists each source's aspirin allergy as an entry of its own, named by its allergen", () => {
-    const { items: entries } = priya.index.calls.entries({ kind: "allergy" });
+    const { items: entries } = priya.index.calls.entries({
+      kind: "allergy",
+      fields: ["kind", "sources"],
+    });
     assert.deepEqual(
       entries.map(({ kind, name, sources }) => ({ kind, name, sources })),
       [
@@ -58,11 +61,14 @@ describe("allergies imported into the store, read by the entry calls", () => {
     });
     assert.equal(second.items.length, 1);
     assert.equal(second.next, undefined);
-    assert.notEqual(second.items[0]?.id, first.items[0]?.id);
+    assert.notEqual(second.items[0]?.ref, first.items[0]?.ref);
   });
 
   it("shows one entry with its record, its current version and the document it was read from", () => {
-    const [listed] = priya.index.calls.entries({ kind: "allergy" }).items;
+    const [listed] = priya.index.calls.entries({
+      kind: "allergy",
+      fields: ["id"],
+    }).items;
     const shown = priya.index.calls.entry(listed?.id ?? "");
     assert.equal(shown?.members.length, 1);
     const [member] = shown?.members ?? [];
@@ -113,8 +119,11 @@ describe("allergies imported into the store, read by the entry calls", () => {
     );
   });
   it("shows every value of its member's current version, with the record and version that state it (C6)", () => {
-    const [listed] = priya.index.calls.entries({ kind: "allergy" }).items;
-    const entry = priya.index.calls.entry(listed!.id)!;
+    const [listed] = priya.index.calls.entries({
+      kind: "allergy",
+      fields: ["id"],
+    }).items;
+    const entry = priya.index.calls.entry(listed!.id!)!;
     const [member] = entry.members;
     assert.ok(entry.fields.length > 0);
     for (const fact of entry.fields) {

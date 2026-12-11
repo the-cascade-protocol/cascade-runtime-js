@@ -221,9 +221,9 @@ test("an entry's value the pod labels carries its label, as entry/What it shows 
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
   const calls = new EntryCalls(store.db);
-  const [entry] = calls.entries({ kind: "condition" }).items;
+  const [entry] = calls.entries({ kind: "condition", fields: ["id"] }).items;
   const labelled = calls
-    .facts(entry!.id)
+    .facts(entry!.id!)
     .filter(({ value }) => value.startsWith("http://snomed.info/"))
     .map(({ value, valueLabel }) => [value, valueLabel]);
   assert.deepEqual(labelled, [

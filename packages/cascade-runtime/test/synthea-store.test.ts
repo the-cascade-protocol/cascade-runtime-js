@@ -23,6 +23,7 @@ function entriesOf(pod: Pod, kind: string): string[] {
     const page = pod.store.entries({
       kind,
       limit: 500,
+      fields: ["status", "date"],
       ...(cursor !== undefined && { cursor }),
     });
     for (const { name, status, date } of page.items)

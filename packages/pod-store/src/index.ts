@@ -19,8 +19,9 @@ export * from "./terms.js";
 export * from "./matcher.js";
 export * from "./medications.js";
 export * from "./writes.js";
+export * from "./short-references.js";
 export type { Kept, StoreCalls } from "./kept.js";
-export type { EntryFact } from "./calls.js";
+export type { EntryFact, EntryListed, EntrySummary } from "./calls.js";
 
 const TYPE = "rdf:type";
 /** Thrown to undo what `undone`'s work wrote. */

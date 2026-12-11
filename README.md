@@ -86,3 +86,28 @@ checked: name only a build you made or ship, as an app's bundle or CI's fresh
 build. A run uses the native build where the file loads and is the same Oxigraph
 as the package's, and the WebAssembly build elsewhere; `CASCADE_OXIGRAPH=wasm` or
 `native` asks for one, and `native` fails where none loads.
+
+## Try references and writes
+
+Until epic #1279 merges to main, in this order:
+
+1. Clone this repository and check out `epic/1279-refs-writes`.
+2. Have `cascade-vocabulary` as a sibling directory with the epic branch checked out (the runtime reads a sibling checkout
+   before it fetches the vocabulary's `main`, which lacks the audit layout):
+
+   ```
+   git -C ../cascade-vocabulary fetch
+   git -C ../cascade-vocabulary checkout --detach origin/epic/1279-refs-writes
+   ```
+
+3. `npm ci`, then `npm run build`.
+4. `npm run try:refs-writes`, which works on a copy of a made-up person's pod and never changes the original. If the
+   vocabulary it finds lacks the audit layout it stops at once and says which one it found.
+
+It prints five steps: the pod's lab results with their references; `pod.refs.check` on a mix of valid and invalid
+references; a question written through a session for the pod's subject; the audit record that write left; and what
+references save a model in tokens, the same lab results listed as the model's `list_entries` gives them today and as
+the new list does. The tokens are counted by Anthropic's `/v1/messages/count_tokens` only when `ANTHROPIC_API_KEY` is
+set, for the model `TRY_REFS_WRITES_MODEL` names (`claude-opus-5-5` if unset), and the two lists, made-up lab results,
+are then sent to Anthropic; with no key nothing is sent and the step gives an estimate, characters / 4. The script is
+`packages/cascade-runtime/test/try-refs-writes.ts`, and the app it writes as is that package's `package.json`.

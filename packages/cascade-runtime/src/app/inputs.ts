@@ -69,6 +69,7 @@ export const INPUT_SCHEMAS = {
     order,
     limit: positiveInteger,
     cursor: string,
+    fields: z.array(string, { error: "a list of strings" }),
   }),
   entry: input({ pod: string, entry: string }),
   record: input({ pod: string, record: string, history: boolean }),
@@ -83,6 +84,7 @@ export const INPUT_SCHEMAS = {
     cursor: string,
   }),
   activity: input({ pod: string, limit: positiveInteger, cursor: string }),
+  audit: input({ pod: string, limit: positiveInteger, cursor: string }),
   import: input({ pod: string, import: string }),
   subjects: input({ pod: string }),
   codes: input({
@@ -91,7 +93,55 @@ export const INPUT_SCHEMAS = {
   }),
   agreement: input({ pod: string }),
   unheldTables: input({ pod: string }),
+  refOf: input({ pod: string, iri: string }),
+  refResolve: input({
+    pod: string,
+    refs: z.union([string, z.array(string, { error: "a list of strings" })], {
+      error: "a reference or a list of them",
+    }),
+  }),
+  refFind: input({ text: string }),
+  refCheck: input({
+    pod: string,
+    refs: z.array(string, { error: "a list of strings" }),
+  }),
+  // A write's body is checked by the write itself, which answers what is wrong with it as the feature says (D1).
+  enter: input({
+    pod: string,
+    id: z.unknown(),
+    records: z.unknown(),
+    saidBy: z.unknown(),
+  }),
+  judge: input({
+    pod: string,
+    id: z.unknown(),
+    verdict: z.unknown(),
+    members: z.unknown(),
+    saidBy: z.unknown(),
+  }),
+  annotate: input({
+    pod: string,
+    id: z.unknown(),
+    text: z.unknown(),
+    about: z.unknown(),
+    purpose: z.unknown(),
+    saidBy: z.unknown(),
+  }),
+  retract: input({
+    pod: string,
+    id: z.unknown(),
+    what: z.unknown(),
+    saidBy: z.unknown(),
+  }),
 };
+
+/** The operations that write: the body they take is a write's, and a refusal of it is `{ written: false, refused }`. */
+export const WRITE_OPERATIONS: readonly Operation[] = [
+  "enter",
+  "judge",
+  "annotate",
+  "retract",
+];
 
 export type Operation = keyof typeof INPUT_SCHEMAS;
 

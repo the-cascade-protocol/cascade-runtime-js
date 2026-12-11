@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { MemoryFiles } from "@cascade-runtime/runtime";
+import { parseReference, type ReferenceMarker } from "@cascade-runtime/runtime";
+import { newPodStore, PodIndex } from "../src/node.js";
+import { ADDRESS } from "./fixtures.js";
+
+// What the store keeps of the short references of the vocabulary's runtime/short-references.feature: each thing's id, found
+// by its kind, marker and id as bytes, and the fault of two things of one kind sharing one (R6). The names are made up.
+
+const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix pav: <http://purl.org/pav/> . @prefix oa: <http://www.w3.org/ns/oa#> . `;
+
+const ALLERGY = "urn:uuid:25a4876c-740b-8654-81ef-adf78e45f6d2";
+const ALLERGY_VERSION =
+  "ni:///sha-256;mlP4M3MU6FDEoeHJF6GRr-LuhBzOMUoqUdvgpoWlI18";
+const DOCUMENT = "ni:///sha-256;K96dQ7NMCx_qaokgjdYAocBi7_dSJVtKQmYSfWR4rRc";
+const SUBJECT = "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53";
+const RELATED = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
+const JUDGMENT = "urn:uuid:d356363e-e8cb-4420-93f8-1846894d87f2";
+const ANNOTATION = "urn:uuid:0b664034-d65f-4afe-bfba-06def43af1a6";
+
+/** A store taking the Turtle files given, one take for each, in order. */
+async function taken(...files: readonly (readonly [string, string])[]) {
+  const pod = new MemoryFiles(ADDRESS);
+  const index = new PodIndex(newPodStore(), pod, ADDRESS);
+  for (const [path, turtle] of files) {
+    await pod.write(path, new TextEncoder().encode(PREFIXES + turtle));
+    await index.take([path]);
+  }
+  return index;
+}
+
+/** The reference `text` points at, as the store answers it. */
+const pointedAt = (index: PodIndex, text: string) => {
+  const parsed = parseReference(text);
+  assert.ok(parsed, `${text} is no reference`);
+  return index.references.resolve(parsed);
+};
+
+const THINGS: readonly (readonly [string, string])[] = [
+  ["records/allergy.ttl", `<${ALLERGY}> a cascade:AllergyOrIntolerance .`],
+  [
+    "records/allergy-version.ttl",
+    `<${ALLERGY_VERSION}> prov:specializationOf <${ALLERGY}> .`,
+  ],
+  [
+    "provenance/document.ttl",
+    `<${DOCUMENT}> pav:retrievedFrom <https://hospital.example/> .`,
+  ],
+  [
+    "people/people.ttl",
+    `<${SUBJECT}> a cascade:Subject . <${RELATED}> a cascade:RelatedPerson .`,
+  ],
+  ["judgments/one.ttl", `<${JUDGMENT}> a cascade:Judgment .`],
+  ["annotations/one.ttl", `<${ANNOTATION}> a oa:Annotation .`],
+];
+
+describe("The store gives each kind of thing the reference its name works out · ShortReferences", () => {
+  it("points a reference at what it is, whatever order the files came in", async () => {
+    for (const files of [THINGS, [...THINGS].reverse()]) {
+      const index = await taken(...files);
+      for (const [text, is, iri] of [
+        ["allergy@r:25a4876c740b", "record", ALLERGY],
+        ["allergy@v:9a53f8337314", "version", ALLERGY_VERSION],
+        ["doc:2bde9d43b34c", "document", DOCUMENT],
+        ["person:7c2d9e415a8b", "person", SUBJECT],
+        ["person:143730b3312d", "person", RELATED],
+        ["judgment:d356363ee8cb", "judgment", JUDGMENT],
+        ["annotation:0b664034d65f", "annotation", ANNOTATION],
+      ] as const) {
+        const kind = text.split(/[@:]/)[0];
+        assert.deepEqual(
+          pointedAt(index, text),
+          {
+            iri,
+            kind,
+            is,
+            ...(is === "version" && { record: ALLERGY }),
+          },
+          text,
+        );
+        assert.equal(index.references.of(iri), text);
+      }
+    }
+  });
+
+  it("finds nothing for a reference of the wrong kind or marker, or a name that is not held", async () => {
+    const index = await taken(...THINGS);
+    for (const text of [
+      "allergy@v:25a4876c740b",
+      "allergy@r:9a53f8337314",
+      "condition@r:25a4876c740b",
+      "allergy@e:25a4876c740b",
+      "person:25a4876c740b",
+      "allergy@r:000000000000",
+    ])
+      assert.equal(pointedAt(index, text), undefined, text);
+    assert.equal(
+      index.references.of("urn:uuid:ffffffff-0000-4000-8000-000000000000"),
+      undefined,
+    );
+  });
+
+  it("compares an id as bytes: the same id in capitals is a different one", async () => {
+    const index = await taken(...THINGS);
+    assert.ok(pointedAt(index, "allergy@r:25a4876c740b"));
+    assert.equal(
+      index.references.resolve({
+        kind: "allergy",
+        marker: "r" as ReferenceMarker,
+        id: "25A4876C740B",
+      }),
+      undefined,
+    );
+  });
+
+  it("points nowhere with a reference two things of one kind share, and refuses neither", async () => {
+    // The first 12 digits of the UUIDs of each pair agree: two allergies, and the subject and a related person.
+    const index = await taken(...THINGS, [
+      "records/clash.ttl",
+      `<urn:uuid:25a4876c-740b-4a1d-93e7-6c0b2f8d5e14> a cascade:AllergyOrIntolerance .
+       <urn:uuid:7c2d9e41-5a8b-8e61-a4f9-0b2c6d8e1a37> a cascade:RelatedPerson .
+       <urn:uuid:25a4876c-740b-4a1d-93e7-6c0b2f8d5e15> a cascade:ProblemOrDiagnosis .`,
+    ]);
+    assert.equal(pointedAt(index, "allergy@r:25a4876c740b"), undefined);
+    assert.equal(pointedAt(index, "person:7c2d9e415a8b"), undefined);
+    assert.equal(index.references.of(ALLERGY), undefined);
+    assert.equal(index.references.of(SUBJECT), undefined);
+    // The review reports each clash: the reference, and the full names of the things that share it.
+    assert.deepEqual(
+      index.reads
+        .review()
+        .filter(({ kind }) => kind === "reference-clash")
+        .map(({ about, names }) => [about, names.map(({ iri }) => iri)]),
+      [
+        [
+          "allergy@r:25a4876c740b",
+          ["urn:uuid:25a4876c-740b-4a1d-93e7-6c0b2f8d5e14", ALLERGY],
+        ],
+        [
+          "person:7c2d9e415a8b",
+          [SUBJECT, "urn:uuid:7c2d9e41-5a8b-8e61-a4f9-0b2c6d8e1a37"],
+        ],
+      ],
+    );
+    // The same id under another kind is no clash, and a record of another id is untouched.
+    assert.equal(
+      pointedAt(index, "condition@r:25a4876c740b")?.iri,
+      "urn:uuid:25a4876c-740b-4a1d-93e7-6c0b2f8d5e15",
+    );
+    assert.ok(pointedAt(index, "allergy@v:9a53f8337314"));
+  });
+
+  it("keeps nothing of a step that fails", async () => {
+    const pod = new MemoryFiles(ADDRESS);
+    const index = new PodIndex(newPodStore(), pod, ADDRESS);
+    const paths = THINGS.slice(0, 2).map(([path]) => path);
+    for (const [path, turtle] of THINGS.slice(0, 2))
+      await pod.write(path, new TextEncoder().encode(PREFIXES + turtle));
+    await assert.rejects(
+      index.store.step(async () => {
+        await index.take(paths);
+        assert.ok(pointedAt(index, "allergy@r:25a4876c740b"));
+        assert.ok(pointedAt(index, "allergy@v:9a53f8337314"));
+        throw new Error("the step fails");
+      }),
+    );
+    assert.equal(pointedAt(index, "allergy@r:25a4876c740b"), undefined);
+    assert.equal(pointedAt(index, "allergy@v:9a53f8337314"), undefined);
+  });
+});
