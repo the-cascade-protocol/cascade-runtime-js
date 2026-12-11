@@ -987,7 +987,7 @@ export class Reads {
       : { items };
   }
 
-  /** The classes the pod says the thing named `name` is, each as kept (`oa:Annotation`); none for a name with no type. */
+  /** The classes the pod says the thing named `name` is, each by its full name (`http://www.w3.org/ns/oa#Annotation`); none for a name with no type. */
   classesOf(name: string): string[] {
     return list(
       this.db

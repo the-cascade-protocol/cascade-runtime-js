@@ -42,6 +42,8 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
   let sallyRef: string;
 
   const rows = <T extends object>(page: { items: readonly T[] }) => page.items;
+  /** The full name of an import the pod holds: a thing it holds that no reference names. */
+  const importName = () => rows(pod.store.imports())[0]!.id;
   const entryOf = (kind: string, name: string) =>
     rows(pod.store.entries({ kind, q: name, fields: ["id"] })).map(
       ({ id: entry, ref }) => {
@@ -420,9 +422,19 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /names what another call wrote/ },
         ],
         [
-          "an id that names the subject",
+          "an id that names the subject, which no call of the pod carries",
           () => judgeBody({ id: pod.subject }),
-          { refused: /names a thing no judge wrote/ },
+          { refused: /already holds.*no call/ },
+        ],
+        [
+          "an id that names an import, whatever the call",
+          () => judgeBody({ id: importName() }),
+          { refused: /already holds.*no call/ },
+        ],
+        [
+          "an import's full name for a member: held, but with no reference",
+          () => judgeBody({ members: [importName(), lisinopril[0]!.ref] }),
+          { refused: /has no reference/ },
         ],
         [
           "no one who said it",
@@ -514,6 +526,11 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         ["a version", () => body(lab.version), { refused: /is a version/ }],
         ["an entry", () => body(allergy.entry), { refused: /is an entry/ }],
         ["a person", () => body(sallyRef), { refused: /is a person/ }],
+        [
+          "an import's full name: held, but with no reference",
+          () => body(importName()),
+          { refused: /has no reference/ },
+        ],
         [
           "a question the pod does not hold",
           () => body("annotation:000000000000"),

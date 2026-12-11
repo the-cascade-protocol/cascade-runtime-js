@@ -432,6 +432,7 @@ CREATE TABLE write_audit_record (
   file                INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX write_audit_record_recorded ON write_audit_record (recorded_instant);
+CREATE INDEX write_audit_record_call ON write_audit_record (call_id);
 
 -- What a write call wrote: the records an entry revised, or the judgment, note or retraction it filed.
 -- rows: each cascade:auditEntity of a write_audit_record

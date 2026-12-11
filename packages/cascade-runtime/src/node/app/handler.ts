@@ -140,13 +140,17 @@ async function apiAnswer(
     typeof run !== "function"
   )
     return json({ refused: "no such operation" }, 404);
+  const writing = WRITE_OPERATIONS.includes(operation);
   let input: unknown;
   try {
     input = JSON.parse(body ?? "");
   } catch {
-    return json({ refused: "the body must be JSON" }, 400);
+    // A body that is no JSON names no pod, so no write call exists to leave an audit record.
+    return json(
+      { ...(writing && { written: false }), refused: "the body must be JSON" },
+      400,
+    );
   }
-  const writing = WRITE_OPERATIONS.includes(operation);
   const checked = INPUT_SCHEMAS[operation].safeParse(input);
   if (!checked.success)
     return json(

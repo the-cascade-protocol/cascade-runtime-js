@@ -228,13 +228,6 @@ const FAMILIES: Readonly<Record<JudgeVerdict, readonly JudgeVerdict[]>> = {
 const termOf = (verdict: string): string =>
   `${CASCADE}${verdict.replace(/^./, (first) => first.toUpperCase())}`;
 
-/** Where each call's thing is typed, to tell an id that names a thing of its own kind from one that names another. */
-const CLASS_OF: Readonly<Record<JsonCall, string>> = {
-  judge: "cascade:Judgment",
-  annotate: "oa:Annotation",
-  retract: "prov:Activity",
-};
-
 /** The audit records of calls that carried `id` and succeeded, newest first. */
 function succeeded(store: WriteContext["store"], id: string) {
   const found = [];
@@ -310,8 +303,14 @@ export async function writeCall(
         : [sent["what"]]
   ) as string[];
   const items = [...things, ...(said === undefined ? [] : [said])];
+  // A name no reference points at is invalid, unless it is a full name of something the pod holds: a thing the call does not take.
+  const unreferred = (item: string) =>
+    resolve(item) === undefined &&
+    parseReference(item) === undefined &&
+    IRI.test(item) &&
+    store.classesOf(item).length > 0;
   const invalid = [...new Set(items)].filter(
-    (item) => resolve(item) === undefined,
+    (item) => resolve(item) === undefined && !unreferred(item),
   );
   if (invalid.length > 0) {
     const done = await core.refuseCall(
@@ -322,13 +321,22 @@ export async function writeCall(
     return { written: false, invalid };
   }
 
+  const held = items.find(unreferred);
+  if (held !== undefined)
+    return refuse(
+      `${held} is held by the pod and has no reference: ${call} takes ${call === "judge" ? "records" : call === "annotate" ? "records, documents or notes" : "a judgment, a note or a record"}, named by a reference or a full name that has one`,
+    );
+
   if (carried.length > 0)
     return refuse(
       `${sent.id} names what another call wrote: a retry is the same call with the same body`,
     );
-  const classes = store.classesOf(sent.id);
-  if (classes.length > 0 && !classes.includes(CLASS_OF[call]))
-    return refuse(`${sent.id} names a thing no ${call} wrote`);
+  // The id names something the pod holds that no succeeded call carries: a call cut short by a crash would be finished
+  // here, which is not done yet (it is a follow-up), so such an id is refused.
+  if (store.classesOf(sent.id).length > 0)
+    return refuse(
+      `${sent.id} names something the pod already holds, and no call of this pod carries that id: a ${call} cannot reuse it`,
+    );
 
   let author: string;
   if (said === undefined) {
@@ -376,9 +384,7 @@ export async function writeCall(
       turtle = `<${sent.id}> a <${CASCADE}Judgment> ;
   <${CASCADE}verdict> <${termOf(verdict)}> ;
   <${PROV}hadMember> ${iris.map((iri) => `<${iri}>`).join(" , ")} ;
-${replaced === undefined ? "" : `  <${DCT}replaces> <${replaced}> ;\n`}${attributed(author, role)}
-<${author}> a <${PROV}Person> .
-`;
+${replaced === undefined ? "" : `  <${DCT}replaces> <${replaced}> ;\n`}${attributed(author, role)}`;
       break;
     }
     case "annotate": {
@@ -415,6 +421,7 @@ ${attributed(author, role)}`;
   <${PROV}invalidated> <${what!.iri}> ;
   <${PROV}wasAssociatedWith> <${author}> ;
   <${PROV}qualifiedAssociation> [ <${PROV}agent> <${author}> ; <${PROV}hadRole> <${CASCADE}${role}> ] .
+<${author}> a <${PROV}Person> .
 `;
       break;
     }
@@ -436,6 +443,7 @@ ${attributed(author, role)}`;
 function attributed(agent: string, role: string): string {
   return `  <${PROV}wasAttributedTo> <${agent}> ;
   <${PROV}wasGeneratedBy> [ <${PROV}qualifiedAssociation> [ <${PROV}agent> <${agent}> ; <${PROV}hadRole> <${CASCADE}${role}> ] ] .
+<${agent}> a <${PROV}Person> .
 `;
 }
 

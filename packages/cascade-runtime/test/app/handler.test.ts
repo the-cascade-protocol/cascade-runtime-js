@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { after, before, describe, it, mock } from "node:test";
 import { replayKit } from "cascade-runtime/fixtures";
+import { requestBodyDigest } from "@cascade-runtime/runtime";
 
 type Handle = (request: Request, pages?: Pages) => Promise<Response>;
 type Pages = (request: Request) => Response | Promise<Response>;
@@ -348,11 +349,53 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
         }),
         { written: false, invalid: ["allergy@r:000000000000"] },
       );
-      const noObject = await post("judge", headers, []);
-      assert.equal(noObject.status, 400);
+      // A body the write refuses answers 400 `{ written: false, refused }`. It leaves its refused audit record when the pod
+      // it is for can be named; one that names no pod (no JSON, no object, a pod that is no string) or a pod there is none
+      // of is refused before any write call exists, and leaves none.
+      const surrogate = `{"pod":"${pod}","id":"urn:uuid:7d2f9a41-5c08-4e63-b1a7-3f6e0c9d8b24","text":"\\ud800"}`;
+      const audit = async () =>
+        (
+          (await (
+            await post("audit", headers, { pod, limit: 500 })
+          ).json()) as {
+            items: { outcome: string; requestBodyDigest: string }[];
+          }
+        ).items;
+      const unwritten: [why: string, body: string, audited: boolean][] = [
+        ["a body that is no JSON", "not json", false],
+        ["JSON that is no object", "[]", false],
+        ["a pod that is no string", '{"pod":5}', false],
+        ["a pod there is none of", '{"pod":"nobody","id":"x"}', false],
+        ["no id", `{"pod":"${pod}"}`, true],
+        ["an id that is no uuid", `{"pod":"${pod}","id":"x"}`, true],
+        ["a string that is no I-JSON", surrogate, true],
+      ];
+      const failures: string[] = [];
+      for (const [why, body, audited] of unwritten) {
+        const before = (await audit()).length;
+        const answered = await fetch(`${origin}/api/judge`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body,
+        });
+        const said = (await answered.json()) as {
+          written?: boolean;
+          refused?: string;
+        };
+        const records = await audit();
+        if (
+          answered.status !== 400 ||
+          said.written !== false ||
+          typeof said.refused !== "string" ||
+          records.length - before !== (audited ? 1 : 0) ||
+          (audited && records[0]?.outcome !== "refused")
+        )
+          failures.push(`${why}: ${answered.status} ${JSON.stringify(said)}`);
+      }
+      assert.deepEqual(failures, []);
       assert.equal(
-        ((await noObject.json()) as { written: boolean }).written,
-        false,
+        (await audit())[0]?.requestBodyDigest,
+        await requestBodyDigest(undefined),
       );
     });
 
