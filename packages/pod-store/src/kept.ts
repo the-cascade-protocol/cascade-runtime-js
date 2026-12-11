@@ -264,7 +264,7 @@ export async function keptOn(
       activity: (options) => reads.activity(options),
       import: (id) => reads.import(id),
       subjects: () => reads.subjects(),
-      entries: (options) => calls.entries(options),
+      entries: calls.entries.bind(calls),
       entry: (id) => calls.entry(id),
       allFacts: () => calls.allFacts(),
       personFacts: () => calls.personFacts(),

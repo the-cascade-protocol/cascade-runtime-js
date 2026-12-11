@@ -56,11 +56,15 @@ console.log(
 );
 
 const { subject } = pod;
-const conditions = pod.store.entries({ kind: "condition", limit: 2 }).items;
+const conditions = pod.store.entries({
+  kind: "condition",
+  limit: 2,
+  fields: ["id"],
+}).items;
 const records = conditions.flatMap(
   ({ id }) =>
     pod.store
-      .entry(id)
+      .entry(id ?? "")
       ?.members.slice(0, 1)
       .map(({ record }) => record) ?? [],
 );

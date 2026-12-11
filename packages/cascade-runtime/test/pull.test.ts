@@ -112,10 +112,14 @@ describe("Importing one person's pulls from two hospitals · pod.import()", () =
   });
 
   it("joins a condition both hospitals hold into one entry of two records", () => {
-    const { items } = pod.store.entries({ kind: "condition", limit: 500 });
+    const { items } = pod.store.entries({
+      kind: "condition",
+      limit: 500,
+      fields: ["codes", "sources"],
+    });
     assert.deepEqual(
       items
-        .filter(({ codes }) => codes.includes(HYPERTENSION))
+        .filter(({ codes }) => codes?.includes(HYPERTENSION))
         .map(({ sources }) => sources),
       [2],
     );

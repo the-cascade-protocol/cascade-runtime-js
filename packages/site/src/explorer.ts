@@ -1557,11 +1557,14 @@ function everyEntry(store: StoreCalls, kind: string): EntryListed[] {
   const found: EntryListed[] = [];
   let cursor: string | undefined;
   do {
-    const page = store.entries({
-      kind,
-      limit: 500,
-      ...(cursor === undefined ? {} : { cursor }),
-    });
+    const page = store.entries(
+      {
+        kind,
+        limit: 500,
+        ...(cursor === undefined ? {} : { cursor }),
+      },
+      "whole",
+    );
     found.push(...page.items);
     cursor = page.next;
   } while (cursor !== undefined);

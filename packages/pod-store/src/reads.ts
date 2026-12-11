@@ -2,6 +2,7 @@ import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
 import { instantKey } from "./instant.js";
 import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
+import { ShortReferences } from "./short-references.js";
 import { long, short } from "./terms.js";
 import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
@@ -35,6 +36,8 @@ export const KINDS: Readonly<Record<string, string>> = {
 export interface Revision {
   readonly id: string;
   readonly version: string | null;
+  /** The reference of its version. */
+  readonly versionRef?: string;
   /** When the pod wrote it (prov:generatedAtTime). */
   readonly written: string | null;
   /** When its source says the record last changed (pav:lastUpdateOn). */
@@ -50,6 +53,7 @@ export interface Revision {
 
 interface JudgmentRef {
   readonly id: string;
+  readonly ref?: string;
   readonly verdict: string | null;
   readonly by: string | null;
   readonly at: string | null;
@@ -59,6 +63,8 @@ interface JudgmentRef {
 
 export interface RecordRead {
   readonly id: string;
+  /** Its reference, `kind@r:id`. */
+  readonly ref?: string;
   readonly kind: string;
   readonly sourceRecordId: string | null;
   /** Its revisions no other revision of it follows. One, unless two writers revised it apart. */
@@ -67,9 +73,13 @@ export interface RecordRead {
   readonly current: {
     readonly revision: string;
     readonly version: string;
+    /** The reference of the version, `kind@v:id`. */
+    readonly versionRef?: string;
   } | null;
   /** The entry it is in; null for a kind that has no entries. */
   readonly entry: string | null;
+  /** The reference of that entry, `kind@e:id`. */
+  readonly entryRef?: string;
   /** Every revision, in the order the pod wrote them; left out unless asked for. */
   readonly revisions?: readonly Revision[];
   /** The judgments naming it as a member, oldest first. */
@@ -140,6 +150,8 @@ export interface NotCarried {
 export interface ImportRead extends ImportRow {
   readonly records: readonly {
     readonly record: string;
+    /** The record's reference. */
+    readonly ref?: string;
     readonly kind: string;
     readonly revision: string;
     readonly arrived: "added" | "changed";
@@ -153,6 +165,8 @@ export type { Page } from "./paging.js";
 
 export interface Profile {
   readonly id: string;
+  /** None for a patient profile, which no kind of reference names. */
+  readonly ref?: string;
   /** Counted as the subject's: a standing About, and no standing NotAbout by a person (M2, M2a). */
   readonly counted: boolean;
   readonly judgments: readonly JudgmentRef[];
@@ -160,6 +174,8 @@ export interface Profile {
 
 export interface Subject {
   readonly id: string;
+  /** The reference of the person, `person:id`. */
+  readonly ref?: string;
   readonly name: string | null;
   readonly profiles: readonly Profile[];
 }
@@ -178,10 +194,14 @@ export interface KindCount {
 /** A record no entry holds, with the reason it is left out and what that reason rests on, when it has one. */
 export interface LeftOut {
   readonly record: string;
+  /** The record's reference. */
+  readonly ref?: string;
   /** A cascade:LeftOutReasons concept. */
   readonly reason: string;
   /** The judgment that named the record or its import erroneous, or the patient profile it names. */
   readonly because?: string;
+  /** The reference of what it rests on, where that has one. */
+  readonly becauseRef?: string;
 }
 
 /** One thing that waits on the person, of one kind. */
@@ -207,6 +227,8 @@ export interface ReviewItem {
     | "no-basis";
   /** The finding or judgment it is about. */
   readonly about: string;
+  /** The reference of what it is about, where that has one. */
+  readonly aboutRef?: string;
   /** What it names, each with what it is. */
   readonly names: readonly ReviewName[];
   /** For a patient profile, how many records' current versions name it. */
@@ -221,6 +243,8 @@ export interface ReviewItem {
 /** A thing a review item names: a record, a revision of one, or a patient profile (of a `profile-*` item). */
 export interface ReviewName {
   readonly iri: string;
+  /** The reference of what it names, where that has one. */
+  readonly ref?: string;
   readonly is: "record" | "revision" | "profile";
 }
 
@@ -236,6 +260,12 @@ const iri = (row: DatabaseRow, column: string): string | null => {
   const value = text(row, column);
   return value === null ? null : long(value);
 };
+/** `{ [key]: reference }` of a thing that has one, else nothing. */
+const refd = (
+  key: string,
+  reference: string | undefined,
+): Record<string, string> =>
+  reference === undefined ? {} : { [key]: reference };
 const list = (rows: DatabaseRow[], column: string): string[] =>
   rows.map((row) => long(String(row[column])));
 
@@ -345,8 +375,10 @@ export interface MemberRead {
 export class Reads {
   readonly #revisionRows;
   readonly #members;
+  readonly #references;
 
   constructor(readonly db: Database) {
+    this.#references = new ShortReferences(db);
     this.#revisionRows = db.prepare(
       `SELECT revision.iri AS revision, revision.version, current.revision IS NOT NULL AS current,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
@@ -377,6 +409,7 @@ export class Reads {
       .all(short(member))
       .map((row) => ({
         id: long(String(row["iri"])),
+        ...refd("ref", this.#references.of(long(String(row["iri"])))),
         verdict: iri(row, "verdict"),
         by: iri(row, "attributed_to"),
         at: text(row, "generated_at"),
@@ -386,6 +419,11 @@ export class Reads {
 
   /** `GET /records/{id}`: the record, its heads, the judgments naming it and, asked for, its every revision. */
   record(id: string, { history = false } = {}): RecordRead | undefined {
+    return this.#record(this.#references.iriOf(id), history, true);
+  }
+
+  /** A record as `record` gives it, with its references only when `refs`. */
+  #record(id: string, history: boolean, refs: boolean): RecordRead | undefined {
     const key = short(id);
     const row = this.db
       .prepare(
@@ -406,8 +444,15 @@ export class Reads {
         .all(key),
       "iri",
     );
+    const refOf = (name: string | null) =>
+      !refs || name === null ? undefined : this.#references.of(long(name));
+    const version =
+      row["version"] === null || row["version"] === undefined
+        ? null
+        : long(String(row["version"]));
     return {
       id: long(key),
+      ...refd("ref", refOf(key)),
       kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
       sourceRecordId: text(row, "source_record_id"),
       heads,
@@ -417,14 +462,18 @@ export class Reads {
           : {
               revision: long(String(row["revision"])),
               version: long(String(row["version"])),
+              ...refd("versionRef", refOf(version)),
             },
       entry: text(row, "entry"),
-      ...(history ? { revisions: this.#revisions(key) } : {}),
-      judgments: this.#judgments(key),
+      ...refd("entryRef", refOf(text(row, "entry"))),
+      ...(history ? { revisions: this.#revisions(key, refs) } : {}),
+      judgments: refs
+        ? this.#judgments(key)
+        : this.#judgments(key).map(({ ref: _, ...each }) => each),
     };
   }
 
-  #revisions(record: string): Revision[] {
+  #revisions(record: string, refs: boolean): Revision[] {
     const many = (sql: string, revision: string): string[] =>
       list(this.db.prepare(sql).all(revision), "o");
     return this.db
@@ -438,6 +487,9 @@ export class Reads {
         return {
           id: long(revision),
           version: iri(row, "version"),
+          ...(refs
+            ? refd("versionRef", this.#references.of(iri(row, "version") ?? ""))
+            : {}),
           written: text(row, "generated_at"),
           sourceChanged: text(row, "source_changed"),
           observedAsOf: text(row, "observed_as_of"),
@@ -501,7 +553,7 @@ export class Reads {
     for (const row of this.db
       .prepare("SELECT iri FROM record WHERE kind IS NOT NULL ORDER BY iri")
       .all()) {
-      const read = this.record(String(row["iri"]));
+      const read = this.#record(String(row["iri"]), false, false);
       if (read === undefined) continue;
       const name = `${read.kind.replace(/[^a-z0-9-]/gi, "-")}.json`;
       files.set(name, [...(files.get(name) ?? []), read]);
@@ -843,7 +895,7 @@ export class Reads {
 
   /** `GET /imports/{id}`: one import with every record it wrote, what it did not carry, and its findings. */
   import(id: string): ImportRead | undefined {
-    const act = short(id);
+    const act = short(this.#references.iriOf(id));
     const row = this.db.prepare(`${Reads.#IMPORT_ROWS} AND a.iri = ?`).get(act);
     if (row === undefined) return undefined;
     const records = this.db
@@ -857,6 +909,7 @@ export class Reads {
       .all(act)
       .map((each) => ({
         record: long(String(each["record"])),
+        ...refd("ref", this.#references.of(long(String(each["record"])))),
         kind: KINDS[String(each["kind"])] ?? String(each["kind"]),
         revision: long(String(each["revision"])),
         arrived:
@@ -939,6 +992,7 @@ export class Reads {
           .get(profile, subject);
         return {
           id: long(profile),
+          ...refd("ref", this.#references.of(long(profile))),
           counted:
             notAbout === undefined &&
             judgments.some(
@@ -947,7 +1001,12 @@ export class Reads {
           judgments,
         };
       });
-    return { id: long(subject), name, profiles };
+    return {
+      id: long(subject),
+      ...refd("ref", this.#references.of(long(subject))),
+      name,
+      profiles,
+    };
   }
 
   /**
@@ -962,10 +1021,17 @@ export class Reads {
       .all()
       .map((row) => ({
         record: long(String(row["record"])),
+        ...refd("ref", this.#references.of(long(String(row["record"])))),
         reason: long(String(row["reason"])),
         ...(row["because"] == null
           ? {}
-          : { because: long(String(row["because"])) }),
+          : {
+              because: long(String(row["because"])),
+              ...refd(
+                "becauseRef",
+                this.#references.of(long(String(row["because"]))),
+              ),
+            }),
       }));
   }
 
@@ -1467,8 +1533,10 @@ export class Reads {
     );
     return items.map((item) => ({
       ...item,
+      ...refd("aboutRef", this.#references.of(item.about)),
       names: item.names.map((iri) => ({
         iri,
+        ...refd("ref", this.#references.of(iri)),
         is: item.kind.startsWith("profile-")
           ? "profile"
           : revisions.has(iri)

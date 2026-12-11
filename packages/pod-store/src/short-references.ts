@@ -3,6 +3,7 @@ import {
   idOf,
   kindOfClass,
   type ParsedReference,
+  parseReference,
   type ReferenceMarker,
   referenceWritten,
   REFERENCE_KINDS,
@@ -171,5 +172,16 @@ export class ShortReferences {
       marker: marker === "" ? null : (marker as ReferenceMarker),
       id,
     });
+  }
+
+  /**
+   * The full name an input holds: of the thing a reference points at; the input as it is for a full name, and for a
+   * reference that points at nothing, which no thing is then named by.
+   */
+  iriOf(input: string): string {
+    const parsed = parseReference(input);
+    return (
+      (parsed === undefined ? undefined : this.resolve(parsed)?.iri) ?? input
+    );
   }
 }

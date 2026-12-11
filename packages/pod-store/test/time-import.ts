@@ -186,9 +186,7 @@ console.log(`  ${labs.items.length} lab result entries on the first page`);
 timed("GET /entries (every kind, first page)", () => index.calls.entries());
 const first = allergies.items[0] ?? labs.items[0];
 if (first !== undefined)
-  timed(`GET /entries/{id} (a ${first.kind})`, () =>
-    index.calls.entry(first.id),
-  );
+  timed("GET /entries/{id}", () => index.calls.entry(first.ref ?? ""));
 
 const count = (sql: string): unknown => store.db.prepare(sql).get()?.["n"];
 console.log(

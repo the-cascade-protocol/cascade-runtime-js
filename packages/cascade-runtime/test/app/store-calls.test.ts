@@ -39,7 +39,11 @@ describe("the app's API over a pod that keeps a store", () => {
   });
 
   it("lists the one aspirin allergy, active, of two sources", async () => {
-    const page = await api.entries({ pod: "priya", kind: "allergy" });
+    const page = await api.entries({
+      pod: "priya",
+      kind: "allergy",
+      fields: ["sources"],
+    });
     assert.deepEqual(
       page.items.map(({ name, status, sources }) => ({
         name,
@@ -76,7 +80,7 @@ describe("the app's API over a pod that keeps a store", () => {
   it("gives the entry with its two records, and each record with its history", async () => {
     const [listed] = (await api.entries({ pod: "priya", kind: "allergy" }))
       .items;
-    const entry = await api.entry({ pod: "priya", entry: listed!.id });
+    const entry = await api.entry({ pod: "priya", entry: listed!.ref });
     assert.equal(entry.members.length, 2);
     assert.equal(entry.members.filter(({ lead }) => lead).length, 1);
     const record = await api.record({
@@ -84,7 +88,8 @@ describe("the app's API over a pod that keeps a store", () => {
       record: entry.members[0]!.record,
       history: true,
     });
-    assert.equal(record.entry, listed!.id);
+    assert.equal(record.entry, entry.id);
+    assert.equal(record.entryRef, listed!.ref);
     assert.equal(record.revisions?.length, 1);
   });
 

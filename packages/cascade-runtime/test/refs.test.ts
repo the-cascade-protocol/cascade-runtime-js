@@ -28,7 +28,8 @@ describe("A pod gives its things short references, and checks the ones an app or
       });
       assert.equal(imported.refused, undefined, imported.refused);
     }
-    entry = pod.store.entries({ kind: "allergy" }).items[0]?.id ?? "";
+    entry =
+      pod.store.entries({ kind: "allergy", fields: ["id"] }).items[0]?.id ?? "";
     const [member] = pod.store.entry(entry)?.members ?? [];
     record = member?.record ?? "";
     version = member?.version ?? "";
@@ -122,13 +123,16 @@ describe("A pod gives its things short references, and checks the ones an app or
   });
 
   it("stops pointing an entry's reference at anything once the matcher joins it into another, and keeps its records' and versions' (R5)", async () => {
-    const entries = pod.store.entries({ kind: "allergy" }).items;
+    const entries = pod.store.entries({
+      kind: "allergy",
+      fields: ["id"],
+    }).items;
     assert.equal(entries.length, 2);
     const members = entries.flatMap(
-      (each) => pod.store.entry(each.id)?.members ?? [],
+      (each) => pod.store.entry(each.id ?? "")?.members ?? [],
     );
     const named = [
-      ...entries.map(({ id }) => id),
+      ...entries.map(({ id }) => id ?? ""),
       ...members.flatMap(({ record, version }) => [record, version ?? ""]),
     ].map((name) => pod.refs.of(name) ?? "");
     assert.ok(named.every((each) => each !== ""));

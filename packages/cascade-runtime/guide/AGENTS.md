@@ -304,24 +304,33 @@ if (labs.next)
 
 ### The store's calls
 
-- `entries({ kind, status, q, sort, order, limit, cursor })`: the entries, each with its `id`, `kind`, `name`,
-  `status`, `criticality`, `date` and how many records it joins (`sources`). `kind` is a word: `allergy`,
+- `entries({ kind, status, q, sort, order, limit, cursor, fields })`: the entries, each a short row: its `ref`, its
+  `name` and the one or two fields that make its kind useful (`status` and `criticality` for an allergy, `status` for a
+  condition or a medication, `status` and `date` for a dispense, `date` for a lab result, an observation, an
+  immunization, a procedure, a report, a note or a variant interpretation, `codes` for a variant). `fields` adds
+  more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `date`, `abatement`,
+  `sources` (how many records it joins) and `codes`; for a result `value`, `unit` and `flag` (its
+  `resultInterpretationCode`); or the name of any term its lead's current version states, such as `onsetDate`, a
+  single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
   `variant-interpretation`, `report`, `note`, `dispense`. Left out, every kind. `status` keeps the entries with that
   status. `q` keeps those whose name holds it, in any case. `sort` is `name` or `date`, `order` `asc` or `desc`; any
-  other word, an unknown kind, or a limit that is no whole number above 0 is refused.
-- `entry(id)`: one entry as `entries` lists it, with its `members` (each record, its current revision and version,
-  and the documents it came from, the lead's first) and its `fields` (every value it shows, each with the record and
-  version that state it). Undefined for an entry the pod does not hold.
-- `record(id, { history })`: one record: its `kind`, its `current` revision and version, the `entry` it is in, and
-  the `judgments` naming it, each with its `verdict`, who made it (`by`), when (`at`) and whether it `stands`. With
-  `history: true`, every revision in the order the pod wrote them.
+  other word, an unknown kind, a limit that is no whole number above 0, or a `fields` that is no list of words
+  (`value`, `onsetDate`) is refused.
+- `entry(ref)`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
+  `ref` and its current version's `versionRef`, its current revision, and the documents it came from, the lead's
+  first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
+  full name too. Undefined for an entry the pod does not hold.
+- `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision and version (`versionRef`), the
+  `entry` it is in (`entryRef`), and the `judgments` naming it, each with its `ref`, `verdict`, who made it (`by`),
+  when (`at`) and whether it `stands`. With `history: true`, every revision in the order the pod wrote them, each with
+  its version's `versionRef`. It takes the record's full name too.
 - `counts()`: for each kind, how many records, how many with a current version, and how many entries.
-- `review()`: what waits on the person, one list with a `kind` on each item, the records or revisions it `names` and
-  what it is `about`: a profile no one has answered, a writer's clock found behind, a source that went back to older
+- `review()`: what waits on the person, one list with a `kind` on each item, the records or revisions it `names` (each
+  with its `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins.
-- `leftOut()`: the records no entry holds, each with its `reason` and, when that reason rests on one, the judgment or
-  patient profile it is `because` of.
+- `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
+  judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
   `order: "desc"`, a page at a time: when, by which adapter, from which documents, and how many records each began or
   changed.
@@ -329,10 +338,12 @@ if (labs.next)
   session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
   `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it, how many
   `records` it touched and a matcher run's `cause`.
-- `import(id)`: one import: each record it wrote, as added or changed, what its documents held that the adapter did
-  not carry, and its findings.
-- `subjects()`: whom the pod is about, each subject with each patient profile a judgment ties to them or unties,
-  counted as theirs or not.
+- `import(id)`: one import: each record it wrote (with its `ref`), as added or changed, what its documents held that
+  the adapter did not carry, and its findings. The reads of acts, `imports` and `activity`, carry no `ref`.
+- `subjects()`: whom the pod is about, each subject (with its `ref`) with each patient profile a judgment ties to them
+  or unties, counted as theirs or not.
+
+A read that takes the full name of a record, an entry or an import takes its short reference too (`entry("lab-result@e:...")`).
 
 To write, an app calls the pod: `import`, `connect`, `enter`, `judge` and `match`. Each settles once the store holds
 what it wrote, so a read after it sees it.
@@ -362,6 +373,8 @@ A model reads a pod through tools on the same calls. `STORE_TOOLS` of `cascade-r
 `name`, a `description` and an `inputSchema` to offer the model. `podReads(podsIn("pods"))` of
 `cascade-runtime/tools/node` reads the pods in a folder, each kept with its store. Run a tool the model called with
 `tool.run(reads, { pod, ...input })`, `pod` the name of a pod's folder.
+
+The tools give what they gave before references: whole rows and full names, no `ref`, and no `fields`.
 
 - `list_entries`: `entries`.
 - `get_entry`: `entry`.
