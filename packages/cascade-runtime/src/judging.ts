@@ -16,6 +16,7 @@ import {
   type Term,
   type Triple,
   turtleCallId,
+  type WriteCall,
   type WriteSession,
   XSD,
 } from "@cascade-runtime/runtime";
@@ -195,27 +196,32 @@ async function prepared(
 /**
  * Files the judgment or the retraction `turtle` holds, named `<urn:cascade:this-judgment>` in it, recorded by
  * `recorder` where it names none. Made on `session`, it is a judge call, which leaves its audit record, refused or
- * not, its id the IRI the Turtle names what it files by. Turtle the pod cannot file is refused, writing nothing.
+ * not, its id the IRI the Turtle names what it files by. Turtle the pod cannot file is refused, writing nothing. A JSON
+ * write that built the Turtle says its own `call`: the call it is, with the id and the body the app sent.
  */
 export async function judged(
   judging: Judging,
   turtle: string,
   recorder?: string | null,
   session?: WriteSession,
+  asked?: Pick<WriteCall, "action" | "callId" | "body">,
 ): Promise<Judged> {
   const call =
     session === undefined
       ? undefined
       : {
-          ...session,
-          action: "judge" as const,
-          callId: await turtleCallId(
-            "judge",
-            turtle,
-            judging.address,
-            judging.newStore,
-          ),
-          body: turtle,
+          requestingPerson: session.requestingPerson,
+          app: session.app,
+          ...(asked ?? {
+            action: "judge" as const,
+            callId: await turtleCallId(
+              "judge",
+              turtle,
+              judging.address,
+              judging.newStore,
+            ),
+            body: turtle,
+          }),
         };
   let name: string;
   let triples: Triple[];

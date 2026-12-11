@@ -502,9 +502,23 @@ export class Words {
     return this.#remember(words, found[0]?.[0] ?? "");
   }
 
-  /** A note or question a person filed, by its file's name: the annotation `annotations/<name>.ttl` holds. */
+  /** What a write made, by its body's file's name: the body's `id` is the name of the judgment or the note it files. */
+  async #written(name: string): Promise<string | undefined> {
+    const bytes = await this.#vocabulary.read(
+      `${this.#person.folder}/writes/${name}.json`,
+    );
+    if (bytes === undefined) return undefined;
+    const { id } = JSON.parse(new TextDecoder().decode(bytes)) as {
+      id?: unknown;
+    };
+    return typeof id === "string" ? id : undefined;
+  }
+
+  /** A note or question a person filed, by its file's name: the annotation `annotations/<name>.ttl` holds, or the one a write made. */
   async #note(words: string, name: string): Promise<string> {
     const path = `${this.#person.folder}/annotations/${name}.ttl`;
+    const made = await this.#written(name);
+    if (made !== undefined) return this.#remember(words, made);
     const graph = new Graph(
       await this.#newStore().parse(
         await readText(this.#vocabulary, path),
@@ -574,6 +588,13 @@ export class Words {
       if (held === undefined)
         throw new Error(`"${words}" names no entry in the pod`);
       return this.#remember(words, held);
+    }
+    const judgment = /^the judgment "([^"]+)"$/.exec(words);
+    if (judgment !== null) {
+      const made = await this.#written(judgment[1] ?? "");
+      return made === undefined
+        ? this.judgment(`"${judgment[1] ?? ""}"`)
+        : this.#remember(words, made);
     }
     const note = /^the note "([^"]+)"$/.exec(words);
     if (note !== null) return this.#note(words, note[1] ?? "");

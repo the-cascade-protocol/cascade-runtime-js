@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { after, before, describe, it, mock } from "node:test";
 import { replayKit } from "cascade-runtime/fixtures";
+import { requestBodyDigest } from "@cascade-runtime/runtime";
 
 type Handle = (request: Request, pages?: Pages) => Promise<Response>;
 type Pages = (request: Request) => Response | Promise<Response>;
@@ -36,7 +37,10 @@ const {
   appHandler: (options: unknown) => Handle;
   newLaunch: () => Launch;
   launchCookie: (url: URL) => string;
-  nodeHost: (options: { folder: string }) => object;
+  nodeHost: (options: {
+    folder: string;
+    app?: { name: string; version: string };
+  }) => object;
   podApi: (host: object) => { close(): Promise<void> };
   remoteApi: (
     base: string,
@@ -51,6 +55,7 @@ const {
     pods(input: object): Promise<unknown>;
     imports(input: object): Promise<{ items: { id: string }[] }>;
     unheldTables(input: object): Promise<unknown>;
+    judge(input: object): Promise<unknown>;
   };
   PAGE_TOOLS: { name: string }[];
   TOOLS: { name: string; tier: string; opens?: true }[];
@@ -103,7 +108,9 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
       await replayKit("alex-rivera", join(folder, "alex-rivera"), {
         through: "E3",
       });
-      api = podApi(nodeHost({ folder }));
+      api = podApi(
+        nodeHost({ folder, app: { name: "handler-test", version: "0.0.0" } }),
+      );
       const launch = newLaunch();
       const handle = appHandler({
         api,
@@ -272,6 +279,124 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
           operation,
         );
       }
+    });
+
+    it("writes at `judge`, `annotate` and `retract` as the pod's owner, and answers 400 with `{ written: false }` for a call that wrote nothing", async () => {
+      const headers = { origin, cookie };
+      const pod = "alex-rivera";
+      const call = async (operation: string, input: object) => {
+        const answered = await post(operation, headers, { pod, ...input });
+        return {
+          status: answered.status,
+          body: (await answered.json()) as Record<string, unknown>,
+        };
+      };
+      const records = async (kind: string) => {
+        const [first] = (
+          (await (await post("entries", headers, { pod, kind })).json()) as {
+            items: { ref: string }[];
+          }
+        ).items;
+        const { members } = (await (
+          await post("entry", headers, { pod, entry: first?.ref })
+        ).json()) as { members: { ref: string }[] };
+        return members.map(({ ref }) => ref);
+      };
+      const [allergy] = await records("allergy");
+      const question = {
+        id: "urn:uuid:4f1b7d92-3a5c-4e08-b6d1-9c2e8a7f0b35",
+        text: "Is this still true?",
+        about: [allergy],
+        purpose: "question",
+      };
+      const written = await call("annotate", question);
+      assert.equal(written.status, 200);
+      assert.match(
+        String(written.body.annotation),
+        /^annotation:[0-9a-f]{12}$/,
+      );
+      assert.deepEqual(await call("annotate", { ...question }), written);
+      const retracted = await call("retract", {
+        id: "urn:uuid:9b3e6a10-72d4-4c5f-8a21-0d6f4e1c7b58",
+        what: written.body.annotation,
+      });
+      assert.deepEqual(retracted, {
+        status: 200,
+        body: { retracted: written.body.annotation },
+      });
+      assert.deepEqual(
+        await call("judge", {
+          id: "urn:uuid:c0a85e31-6b92-4d17-9e4a-5f8b3d2a1c76",
+          verdict: "erroneous",
+          members: ["allergy@r:000000000000"],
+        }),
+        {
+          status: 400,
+          body: { written: false, invalid: ["allergy@r:000000000000"] },
+        },
+      );
+      const refused = await call("annotate", { ...question, id: "x" });
+      assert.equal(refused.status, 400);
+      assert.equal(refused.body.written, false);
+      assert.match(String(refused.body.refused), /lower case/);
+      // `remoteApi` answers a call that wrote nothing as the pod API does in process, and throws no refusal.
+      assert.deepEqual(
+        await remoteApi(`${origin}/`, { fetch, headers }).judge({
+          pod,
+          id: "urn:uuid:c0a85e31-6b92-4d17-9e4a-5f8b3d2a1c76",
+          verdict: "erroneous",
+          members: ["allergy@r:000000000000"],
+        }),
+        { written: false, invalid: ["allergy@r:000000000000"] },
+      );
+      // A body the write refuses answers 400 `{ written: false, refused }`. It leaves its refused audit record when the pod
+      // it is for can be named; one that names no pod (no JSON, no object, a pod that is no string) or a pod there is none
+      // of is refused before any write call exists, and leaves none.
+      const surrogate = `{"pod":"${pod}","id":"urn:uuid:7d2f9a41-5c08-4e63-b1a7-3f6e0c9d8b24","text":"\\ud800"}`;
+      const audit = async () =>
+        (
+          (await (
+            await post("audit", headers, { pod, limit: 500 })
+          ).json()) as {
+            items: { outcome: string; requestBodyDigest: string }[];
+          }
+        ).items;
+      const unwritten: [why: string, body: string, audited: boolean][] = [
+        ["a body that is no JSON", "not json", false],
+        ["JSON that is no object", "[]", false],
+        ["a pod that is no string", '{"pod":5}', false],
+        ["a pod there is none of", '{"pod":"nobody","id":"x"}', false],
+        ["no id", `{"pod":"${pod}"}`, true],
+        ["an id that is no uuid", `{"pod":"${pod}","id":"x"}`, true],
+        ["a string that is no I-JSON", surrogate, true],
+      ];
+      const failures: string[] = [];
+      for (const [why, body, audited] of unwritten) {
+        const before = (await audit()).length;
+        const answered = await fetch(`${origin}/api/judge`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body,
+        });
+        const said = (await answered.json()) as {
+          written?: boolean;
+          refused?: string;
+        };
+        const records = await audit();
+        if (
+          answered.status !== 400 ||
+          said.written !== false ||
+          typeof said.refused !== "string" ||
+          records.length - before !== (audited ? 1 : 0) ||
+          (audited && records[0]?.outcome !== "refused")
+        )
+          failures.push(`${why}: ${answered.status} ${JSON.stringify(said)}`);
+      }
+      assert.deepEqual(failures, []);
+      assert.equal(
+        (await audit())[0]?.requestBodyDigest,
+        await requestBodyDigest(undefined),
+      );
     });
 
     it("answers 400 with the rules' reason for a pod there is none of", async () => {

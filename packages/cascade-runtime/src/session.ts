@@ -1,15 +1,18 @@
 // Who a pod's writes are made for, given once and carried by every write (#1279): nothing defaults, and nothing is
 // authenticated.
 import { Refusal } from "@cascade-runtime/runtime";
+import type { SessionWrites } from "./writes.js";
 
 /**
  * A session on a pod, which every write is made on: the person the writes are for, the pod's subject or a related person
  * it holds, by IRI, or null for no one, given so on purpose; and the app making them, by its package URL. It never
- * changes: another person making requests is a new session.
+ * changes: another person making requests is a new session. `write` is its JSON calls, each a body as the vocabulary's
+ * runtime/writes.feature gives it.
  */
 export interface Session {
   readonly requestingPerson: string | null;
   readonly app: string;
+  readonly write: SessionWrites;
 }
 
 /**

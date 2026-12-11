@@ -25,6 +25,15 @@ export type {
 } from "./pod.js";
 export { ownerAbout, textRow } from "./pod.js";
 export type { Session } from "./session.js";
+export type {
+  AnnotateBody,
+  JudgeBody,
+  JudgeVerdict,
+  NotWritten,
+  Purpose,
+  RetractBody,
+  SessionWrites,
+} from "./writes.js";
 export type { AppPackage } from "@cascade-runtime/runtime";
 export type { AuditRow } from "@cascade-runtime/pod-store";
 export { type PodRefs } from "./refs.js";

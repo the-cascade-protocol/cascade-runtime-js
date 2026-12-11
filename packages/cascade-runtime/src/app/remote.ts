@@ -38,6 +38,9 @@ async function answer<K extends Operation>(
     return parsed as Output<K>;
   }
   const body = (parsed ?? {}) as Record<string, unknown>;
+  // A write that wrote nothing is 400, and its answer is what the call answers in process.
+  if (response.status === 400 && body.written === false)
+    return body as Output<K>;
   if (typeof body.refused === "string") {
     if (response.status === 403) throw new Error(body.refused);
     if (response.status === 423)
@@ -102,6 +105,9 @@ export function remoteApi(base: string, options: RemoteOptions = {}) {
     refResolve: (json: In<"refResolve">) => send("refResolve", json),
     refFind: (json: In<"refFind">) => send("refFind", json),
     refCheck: (json: In<"refCheck">) => send("refCheck", json),
+    judge: (json: In<"judge">) => send("judge", json),
+    annotate: (json: In<"annotate">) => send("annotate", json),
+    retract: (json: In<"retract">) => send("retract", json),
     close: async () => undefined,
   };
 }

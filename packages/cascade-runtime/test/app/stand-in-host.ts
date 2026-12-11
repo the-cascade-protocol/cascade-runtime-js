@@ -167,7 +167,24 @@ export function standIn(
     sessions.set(
       opened,
       withTurtleWrites(
-        { requestingPerson: pod.owner, app: "pkg:npm/stand-in@0.0.0" },
+        {
+          requestingPerson: pod.owner,
+          app: "pkg:npm/stand-in@0.0.0",
+          write: {
+            judge: async (body: unknown) => {
+              record("session.write.judge", [body], name);
+              return { judgment: "judgment:000000000000" };
+            },
+            annotate: async (body: unknown) => {
+              record("session.write.annotate", [body], name);
+              return { annotation: "annotation:000000000000" };
+            },
+            retract: async (body: unknown) => {
+              record("session.write.retract", [body], name);
+              return { retracted: "annotation:000000000000" };
+            },
+          },
+        },
         {
           enter: () => Promise.reject(new Error("the stand-in enters nothing")),
           judge: async (turtle) => ((await judged(turtle)) ?? {}) as Done,
