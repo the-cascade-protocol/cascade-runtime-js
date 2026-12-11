@@ -96,6 +96,30 @@ export interface Agent {
   readonly name: string | null;
 }
 
+/**
+ * One write call, as `GET /audit` lists it from its audit record (U1). The person and the app are as the app declared
+ * them: nothing in it is authenticated.
+ */
+export interface AuditRow {
+  readonly id: string;
+  /** When the runtime recorded the call, by its own clock, as the record states it. */
+  readonly recorded: string;
+  readonly action: "enter" | "judge" | "annotate" | "retract";
+  readonly outcome: "succeeded" | "refused";
+  readonly refusedBecause: string | null;
+  /** The person the call was made for; null for a call made for no one. */
+  readonly requestedBy: Agent | null;
+  /** The app that made the call, by its package URL. */
+  readonly app: string;
+  /** The runtime that recorded it. */
+  readonly observer: string;
+  /** What it wrote, each once; none for a refused call. */
+  readonly entities: readonly string[];
+  /** The id the call carried, if it carried one. */
+  readonly callId: string | null;
+  readonly requestBodyDigest: string;
+}
+
 /** One act that changed the pod, as `GET /activity` lists it. */
 export interface ActivityRow {
   readonly id: string;
@@ -808,6 +832,101 @@ export class Reads {
              WHERE ra.activity = ?`,
       ),
       cause,
+    };
+  }
+
+  /**
+   * `GET /audit`: each write call made on the pod, newest first, then by record, `limit` at a time (the vocabulary's
+   * queries/reads/audit.rq). The person it was made for is named "the patient" for the subject, else by their label,
+   * else by the name their record's current version gives.
+   */
+  audit({
+    limit: asked,
+    cursor,
+  }: { limit?: number; cursor?: string } = {}): Page<AuditRow> {
+    const limit = pageLimit(asked);
+    const after = cursor === undefined ? undefined : keyOf(cursor, {}, 2);
+    const rows = this.db
+      .prepare(
+        `SELECT a.*, coalesce(a.recorded_instant, '') AS instant,
+           (SELECT json_group_array(entity) FROM (SELECT entity FROM write_audit_entity
+            WHERE audit = a.iri ORDER BY entity)) AS entities
+         FROM write_audit_record a
+         WHERE ? IS NULL OR coalesce(a.recorded_instant, '') < ?
+           OR (coalesce(a.recorded_instant, '') = ? AND a.iri > ?)
+         ORDER BY instant DESC, a.iri LIMIT ?`,
+      )
+      .all(
+        after?.[0] ?? null,
+        after?.[0] ?? null,
+        after?.[0] ?? null,
+        after?.[1] ?? null,
+        limit + 1,
+      );
+    const words = (term: string | null): string =>
+      (term ?? "").replace(/^cascade:/, "").replace(/WriteCall$/, "");
+    const items = rows.slice(0, limit).map((row): AuditRow => {
+      const person = text(row, "requesting_person");
+      return {
+        id: long(String(row["iri"])),
+        recorded: text(row, "recorded") ?? "",
+        action: words(text(row, "action")).toLowerCase() as AuditRow["action"],
+        outcome:
+          text(row, "outcome") === "cascade:WriteCallRefused"
+            ? "refused"
+            : "succeeded",
+        refusedBecause: text(row, "refused_because"),
+        requestedBy: person === null ? null : this.#person(person),
+        app: iri(row, "app") ?? "",
+        observer: iri(row, "observer") ?? "",
+        entities: (JSON.parse(String(row["entities"] ?? "[]")) as string[]).map(
+          long,
+        ),
+        callId: iri(row, "call_id"),
+        requestBodyDigest: iri(row, "request_body_digest") ?? "",
+      };
+    });
+    const last = rows[limit - 1];
+    return rows.length > limit && last !== undefined
+      ? {
+          items,
+          next: toCursor({}, [String(last["instant"]), String(last["iri"])]),
+        }
+      : { items };
+  }
+
+  /** Each person the pod holds, by IRI: its subject and each related person, in code unit order. */
+  people(): string[] {
+    return list(
+      this.db
+        .prepare(
+          `SELECT DISTINCT subject FROM is_a WHERE class IN ('cascade:Subject', 'cascade:RelatedPerson')
+           ORDER BY subject`,
+        )
+        .all(),
+      "subject",
+    );
+  }
+
+  /** A person by name: the patient, for the subject; else their label; else the name their record's current version gives. */
+  #person(person: string): Agent {
+    const row =
+      this.db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM is_a WHERE subject = ? AND class = 'cascade:Subject') AS subject,
+             coalesce((SELECT label FROM agent WHERE iri = ?),
+               (SELECT object FROM other WHERE subject = ? AND predicate = 'rdfs:label' ORDER BY object LIMIT 1))
+               AS label,
+             (SELECT o.object FROM current c JOIN other o ON o.subject = c.version AND o.predicate = 'foaf:name'
+              WHERE c.record = ? ORDER BY o.object LIMIT 1) AS named`,
+        )
+        .get(person, person, person, person) ?? {};
+    return {
+      id: long(person),
+      name:
+        Number(row["subject"]) === 1
+          ? "the patient"
+          : (text(row, "label") ?? text(row, "named")),
     };
   }
 
