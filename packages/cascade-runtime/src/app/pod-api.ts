@@ -230,6 +230,7 @@ export const INPUTS: Readonly<
   refResolve: { pod: string, refs: oneOrStrings },
   refFind: { text: string },
   refCheck: { pod: string, refs: strings },
+  enter: { pod: string },
   judge: { pod: string },
   annotate: { pod: string },
   retract: { pod: string },
@@ -661,6 +662,8 @@ export function podApi(
     async refCheck({ pod, refs = [] }: Input<"refCheck">) {
       return (await podNamed(await known(pod))).refs.check(refs);
     },
+    /** `Session.write.enter` for the host's session on the pod. */
+    enter: ({ pod, ...body }: Input<"enter">) => written("enter", pod, body),
     /** `Session.write.judge` for the host's session on the pod. */
     judge: ({ pod, ...body }: Input<"judge">) => written("judge", pod, body),
     /** `Session.write.annotate` for the host's session on the pod. */

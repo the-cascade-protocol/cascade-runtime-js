@@ -941,14 +941,13 @@ export class Reads {
            (SELECT json_group_array(entity) FROM (SELECT entity FROM write_audit_entity
             WHERE audit = a.iri ORDER BY entity)) AS entities
          FROM write_audit_record a
-         WHERE (? IS NULL OR a.call_id = ?)
+         WHERE ${call === null ? "1" : "a.call_id = ?"}
            AND (? IS NULL OR coalesce(a.recorded_instant, '') < ?
              OR (coalesce(a.recorded_instant, '') = ? AND a.iri > ?))
          ORDER BY instant DESC, a.iri LIMIT ?`,
       )
       .all(
-        call,
-        call,
+        ...(call === null ? [] : [call]),
         after?.[0] ?? null,
         after?.[0] ?? null,
         after?.[0] ?? null,

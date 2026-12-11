@@ -105,6 +105,7 @@ export function remoteApi(base: string, options: RemoteOptions = {}) {
     refResolve: (json: In<"refResolve">) => send("refResolve", json),
     refFind: (json: In<"refFind">) => send("refFind", json),
     refCheck: (json: In<"refCheck">) => send("refCheck", json),
+    enter: (json: In<"enter">) => send("enter", json),
     judge: (json: In<"judge">) => send("judge", json),
     annotate: (json: In<"annotate">) => send("annotate", json),
     retract: (json: In<"retract">) => send("retract", json),

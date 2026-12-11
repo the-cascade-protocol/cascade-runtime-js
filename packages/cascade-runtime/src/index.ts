@@ -27,6 +27,7 @@ export { ownerAbout, textRow } from "./pod.js";
 export type { Session } from "./session.js";
 export type {
   AnnotateBody,
+  EnterBody,
   JudgeBody,
   JudgeVerdict,
   NotWritten,

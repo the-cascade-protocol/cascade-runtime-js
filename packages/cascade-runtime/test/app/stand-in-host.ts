@@ -171,6 +171,18 @@ export function standIn(
           requestingPerson: pod.owner,
           app: "pkg:npm/stand-in@0.0.0",
           write: {
+            enter: async (body: unknown) => {
+              record("session.write.enter", [body], name);
+              return {
+                records: [
+                  {
+                    ref: "condition@r:000000000000",
+                    version: "condition@v:000000000000",
+                    entry: "condition@e:000000000000",
+                  },
+                ],
+              };
+            },
             judge: async (body: unknown) => {
               record("session.write.judge", [body], name);
               return { judgment: "judgment:000000000000" };
