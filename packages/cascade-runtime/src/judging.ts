@@ -200,7 +200,7 @@ async function prepared(
 export async function judged(
   judging: Judging,
   turtle: string,
-  recorder?: string,
+  recorder?: string | null,
   session?: WriteSession,
 ): Promise<Judged> {
   const call =

@@ -93,12 +93,23 @@ async function withStoryFile(
   story: StorySide,
   path: string,
   perform: (file: StepFile) => Promise<Performed>,
+  writes?: "enter" | "judge",
 ): Promise<Performed> {
   const at = inStory(story.folder, path);
   const bytes = await story.source.read(at);
-  return bytes === undefined
-    ? pod.refuse(`${story.source.iri}${at} does not exist`)
-    : perform({ bytes, base: story.source.iri + at, name: path });
+  if (bytes !== undefined)
+    return perform({ bytes, base: story.source.iri + at, name: path });
+  const why = `${story.source.iri}${at} does not exist`;
+  return writes === undefined
+    ? pod.refuse(why)
+    : pod.refuseCall(
+        why,
+        await storyCall(story, writes, {
+          bytes: new Uint8Array(),
+          base: story.source.iri + at,
+          name: path,
+        }),
+      );
 }
 
 /** The write call a story's file is, made by whoever runs the pod through the replay's app (U1). */
@@ -291,8 +302,13 @@ export const PERFORMERS: Performers = {
     const { happened } = step;
     if (happened.kind !== "entry") throw new Error("the step is no entry");
     begun(story, step);
-    return withStoryFile(pod, story, happened.file, async (entry) =>
-      pod.enter(entry, story.runner, await storyCall(story, "enter", entry)),
+    return withStoryFile(
+      pod,
+      story,
+      happened.file,
+      async (entry) =>
+        pod.enter(entry, story.runner, await storyCall(story, "enter", entry)),
+      "enter",
     );
   },
   judgment: async (pod, step, story) => {
@@ -300,22 +316,28 @@ export const PERFORMERS: Performers = {
     if (happened.kind !== "judgment")
       throw new Error("the step is no judgment");
     begun(story, step);
-    return withStoryFile(pod, story, happened.file, async (judgment) => {
-      const named = {
-        ...judgment,
-        bytes: await revisionsNamed(
-          story,
-          pod,
-          actsNamed(story, judgment.bytes, happened.steps),
-        ),
-      };
-      // N16 is the pod's own (core.judge); a story differs from an app only in keeping the times and prov:used it states.
-      return pod.judge(
-        named,
-        story.runner,
-        await storyCall(story, "judge", judgment),
-      );
-    });
+    return withStoryFile(
+      pod,
+      story,
+      happened.file,
+      async (judgment) => {
+        const named = {
+          ...judgment,
+          bytes: await revisionsNamed(
+            story,
+            pod,
+            actsNamed(story, judgment.bytes, happened.steps),
+          ),
+        };
+        // N16 is the pod's own (core.judge); a story differs from an app only in keeping the times and prov:used it states.
+        return pod.judge(
+          named,
+          story.runner,
+          await storyCall(story, "judge", judgment),
+        );
+      },
+      "judge",
+    );
   },
   reference: (pod, step, story) => {
     const { happened } = step;

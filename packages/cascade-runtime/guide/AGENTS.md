@@ -64,6 +64,8 @@ const pod = await openPod("pods/mine", {
 const session = await pod.session({ requestingPerson: pod.subject });
 ```
 
+(`pod.session` is async: it reads the store for the people the pod holds.)
+
 `app` is the app, by the `name` and `version` of its package.json: every write is made through it. A pod opened with
 none reads, and writes nothing. Each write is made on a session, `pod.session({ requestingPerson })`, for the person
 using the app: the pod's subject, or a related person the pod holds, by IRI or `person:` reference, or `null`, given so
@@ -374,7 +376,9 @@ answers four calls, each also the operation of the same name under `POST /api/` 
 
 A model reads a pod through tools on the same calls. `STORE_TOOLS` of `cascade-runtime/tools` lists them, each with a
 `name`, a `description` and an `inputSchema` to offer the model. `podReads(podsIn("pods"))` of
-`cascade-runtime/tools/node` reads the pods in a folder, each kept with its store. Run a tool the model called with
+`cascade-runtime/tools/node` reads the pods in a folder, each kept with its store. A write a model proposes needs the
+app and a runner: `podReads(podsIn("pods", { app }), { runner })`, `runner` the IRI of the person who runs the pods, one
+the pod holds. Without either, the write is refused, before the person is asked. Run a tool the model called with
 `tool.run(reads, { pod, ...input })`, `pod` the name of a pod's folder.
 
 - `list_entries`: `entries`.
@@ -396,7 +400,7 @@ part of the package's exports, and likely to change. Its examples, and the later
 and not run.
 
 The app names each entry session once, a new `urn:uuid:` kept in its Turtle, so
-its records keep their names on every replay; `enter` refuses
+its records keep their names on every replay; `enterTurtle` refuses
 `<urn:cascade:this-entry>`. The record is `<urn:cascade:output-0>` and its content
 `<urn:cascade:output-0-version>`.
 One template per kind; every value typed goes in through `text()`.
@@ -477,9 +481,9 @@ await entered(
 ```
 
 `criticality` is `low`, `high` or `unable-to-assess`. A condition's `status` is `active`, `recurrence`, `relapse`,
-`inactive`, `remission` or `resolved`. An allergen or condition name is never blank, else `enter` refuses it. An
+`inactive`, `remission` or `resolved`. An allergen or condition name is never blank, else `enterTurtle` refuses it. An
 allergen code, a vaccine code and a procedure's SNOMED code are each an absolute IRI in their system, else `iri()`
-throws. `enter` runs the matcher. Only a hospital's record gives an entry a status: an entered allergy joined to none
+throws. `enterTurtle` runs the matcher. Only a hospital's record gives an entry a status: an entered allergy joined to none
 has none.
 
 The session's `cascade:AuthorRole` association names who asserted what the entry states, with the capacity they
@@ -630,7 +634,7 @@ function of the profiles the import names.) Claim each `unclaimedProfiles` one w
 import's `activity`.
 
 A stop between the import and its `match` is made good by the pod. The next open, and the next `import`, `connect`,
-`enter` or `match()`, first match each arrival no matcher run took. `match()` with no argument rechecks the joins the
+`enterTurtle` or `match()`, first match each arrival no matcher run took. `match()` with no argument rechecks the joins the
 pod holds: it takes no record of an arrival by itself.
 
 Then offer each entry that joins more than one record, a pair at a time. File a Different over a pair the person
@@ -690,13 +694,17 @@ every screen of an app reads and writes through, with no framework: `podApi(host
 gives each operation of the starter's app (`pods`, `entries`, `entry`, `record`, `makePod`, `unlock`, `connect`,
 `bring` and the rest), each taking and giving plain JSON and refusing bad input with a `Refusal`, which it exports. In Node, `nodeHost({ folder })`
 is the host whose pods are the folders in `folder`, with the reference tables beside them; in a browser the same import
-gives `browserHost({ samples })`, whose pods are the IndexedDB databases. `remoteApi(base)` calls the same operations
+gives `browserHost({ samples })`, whose pods are the IndexedDB databases. Both take `app`, the package.json's name
+and version of your app, which each pod opens with; without it the API writes nothing, and `bring` and the other
+writes say the host gives no session. `remoteApi(base)` calls the same operations
 at a server's `POST /api/<operation>`. Close it once, as a pod is closed. The starter is built on it: its code shows
 the server, the page and the build around it.
 
 ```js
 import { nodeHost, podApi } from "cascade-runtime/app";
-const api = podApi(nodeHost({ folder: "pods" }));
+const api = podApi(
+  nodeHost({ folder: "pods", app: { name: "my-health-app", version: "1.0.0" } }),
+);
 const allergies = await api.entries({
   pod: "alex-rivera",
   kind: "allergy",

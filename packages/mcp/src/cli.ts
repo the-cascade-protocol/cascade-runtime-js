@@ -14,8 +14,9 @@ import { podServer } from "./server.js";
 const USAGE = `usage: cascade-mcp --pods <folder> [--check-tables] [--runner <iri>] [--settings]
 
   --pods <folder>   the folder whose folders are the pods, as an app keeps them
-  --runner <iri>    the person who runs the pods, by the IRI the pods know them by: a write a model proposes is
-                    theirs, and they are the one asked to say yes; without it, it is the patient's
+  --runner <iri>    the person who runs the pods, by the IRI the pods know them by, one the pods hold: a write a
+                    model proposes is theirs, and they are the one asked to say yes; without it, or with a
+                    person the pods do not hold, a write is refused
   --settings        print the block for Claude Desktop's claude_desktop_config.json, with absolute paths, and
                     start no server
   --check-tables    check the reference tables' feeds for newer tables when the first pod opens (a network call),

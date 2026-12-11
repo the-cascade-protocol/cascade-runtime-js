@@ -89,6 +89,35 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
     );
   });
 
+  it("refuses an entry and a judgment on a session for no one when the Turtle names no recorder, and records each refusal as asked by no one", async () => {
+    const session = await pod.session({ requestingPerson: null });
+    const [medication] = pod.store.entries({ kind: "medication" }).items;
+    const member = pod.store.entry(medication?.id ?? "")?.members[0]?.record;
+    const judgment = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:cascade:this-judgment> a cascade:Judgment ;
+    cascade:verdict cascade:Erroneous ;
+    prov:hadMember <${member}> ;
+    prov:wasAttributedTo <${pod.subject}> ;
+    prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${pod.subject}> ; prov:hadRole cascade:PatientRole ] ] .`;
+    const refused = [
+      await enterTurtle(session, entry(pod.subject)),
+      await judgeTurtle(session, judgment),
+    ].map((done) => done.refused ?? "");
+    for (const why of refused) assert.match(why, /names no recorder/);
+    assert.deepEqual(
+      pod.store
+        .audit()
+        .items.filter(({ requestedBy }) => requestedBy === null)
+        .map(({ action, outcome }) => ({ action, outcome }))
+        .sort((x, y) => (x.action < y.action ? -1 : 1)),
+      [
+        { action: "enter", outcome: "refused" },
+        { action: "judge", outcome: "refused" },
+      ],
+    );
+  });
+
   it("takes the subject by a person: reference, and no one when null is given on purpose", async () => {
     const [byReference, forNoOne] = await Promise.all([
       pod.session({ requestingPerson: pod.refs.of(pod.subject)! }),

@@ -737,12 +737,7 @@ class OpenPod implements Pod {
         enter: (turtle, given) => this.#enter(session, turtle, given),
         judge: (turtle) =>
           this.#next(() =>
-            judged(
-              this.#judging(),
-              turtle,
-              session.requestingPerson ?? undefined,
-              session,
-            ),
+            judged(this.#judging(), turtle, session.requestingPerson, session),
           ),
       });
     });
@@ -761,21 +756,17 @@ class OpenPod implements Pod {
         base: this.address,
         name: "the entry",
       };
-      const entered = await this.#core.enter(
-        entry,
-        session.requestingPerson ?? undefined,
-        {
-          ...session,
-          action: "enter",
-          callId: await turtleCallId(
-            "enter",
-            entry.bytes,
-            entry.base,
-            this.#parts.newStore,
-          ),
-          body: turtle,
-        },
-      );
+      const entered = await this.#core.enter(entry, session.requestingPerson, {
+        ...session,
+        action: "enter",
+        callId: await turtleCallId(
+          "enter",
+          entry.bytes,
+          entry.base,
+          this.#parts.newStore,
+        ),
+        body: turtle,
+      });
       if (
         options.match === false ||
         entered.refused !== undefined ||

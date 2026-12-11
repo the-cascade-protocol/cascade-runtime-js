@@ -56,9 +56,9 @@ export async function fileJudgment(
   judgment: StepFile,
   store: Pick<CorePod, "shownFrom">,
   shapes: () => Promise<Shapes>,
-  recorder: string,
+  recorder: string | null,
 ): Promise<{ filed: string; action: "judge" | "annotate" | "retract" }> {
-  recorderIri(recorder);
+  if (recorder !== null) recorderIri(recorder);
   const graph = await parseStepFile(judgment, context.newStore);
   const stated = (kind: string, property?: string) =>
     graph
@@ -147,21 +147,25 @@ async function recordedBy(
   triples: readonly Triple[],
   statement: Triple[0],
   retracting: boolean,
-  recorder: string,
+  recorder: string | null,
 ): Promise<Triple[]> {
   const graph = new Graph(triples);
   const [act] = retracting
     ? [statement]
     : graph.objects(statement, `${PROV}wasGeneratedBy`);
   const role = iri(`${CASCADE}EntererRole`);
-  if (
-    act === undefined ||
-    act.termType === "Literal" ||
+  const named =
+    act !== undefined &&
+    act.termType !== "Literal" &&
     graph
       .objects(act, `${PROV}qualifiedAssociation`)
-      .some((each) => graph.match(each, `${PROV}hadRole`, role).length > 0)
-  )
-    return [...triples];
+      .some((each) => graph.match(each, `${PROV}hadRole`, role).length > 0);
+  if (named) return [...triples];
+  if (recorder === null)
+    throw new Refusal(
+      "the judgment names no recorder, and no one is recorded as asking: every judgment, note and retraction needs an author",
+    );
+  if (act === undefined || act.termType === "Literal") return [...triples];
   const association = blank("recorder");
   const typed =
     graph.match(iri(recorder), `${RDF}type`).length > 0 ||

@@ -665,12 +665,12 @@ export class CorePod {
 
   /**
    * An entry (A12), refused where its statements break the vocabulary's shapes. One that names no recorder is recorded
-   * by `recorder`, whoever runs the pod as the app says: the subject unless it says another. Made as `call`, it leaves
-   * the call's audit record after it, done or refused.
+   * by `recorder`, whoever runs the pod as the app says: the subject unless it says another; with `null` no one is recorded as asking, and an entry that
+   * names no recorder is refused. Made as `call`, it leaves the call's audit record after it, done or refused.
    */
   async enter(
     entry: StepFile,
-    recorder: string = this.#options.subject,
+    recorder: string | null = this.#options.subject,
     call?: WriteCall,
   ): Promise<Performed> {
     let revised: readonly string[] = [];
@@ -701,12 +701,12 @@ export class CorePod {
   /**
    * A person's judgment, note or retraction, filed as N16 keeps it (N10). One whose act names no recorder
    * (`cascade:EntererRole`) is recorded by `recorder`, whoever runs the pod as the app says: the subject unless it
-   * says another. Made as `call`, it leaves the call's audit record after it, done or refused, naming what it filed, a
+   * says another; with `null`, one that names no recorder is refused. Made as `call`, it leaves the call's audit record after it, done or refused, naming what it filed, a
    * retry's too, by the call that files its kind.
    */
   async judge(
     judgment: StepFile,
-    recorder: string = this.#options.subject,
+    recorder: string | null = this.#options.subject,
     call?: WriteCall,
   ): Promise<Performed> {
     let filed: WriteOutcome | undefined;
