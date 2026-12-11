@@ -729,6 +729,7 @@ class OpenPod implements Pod {
           options ?? {},
           this.store.people(),
           this.#app,
+          (reference) => this.refs.resolve(reference)?.iri,
         ),
         app: this.#app!,
       });

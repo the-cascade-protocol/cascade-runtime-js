@@ -12,26 +12,18 @@ export interface Session {
   readonly app: string;
 }
 
-/** The person: reference id of a thing named by a `urn:uuid:`, its first 12 hex characters; none for any other name. */
-function referenceId(name: string): string | undefined {
-  const uuid =
-    /^urn:uuid:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
-      name,
-    )?.[1];
-  return uuid?.replaceAll("-", "").toLowerCase().slice(0, 12);
-}
-
 /**
  * The person `requestingPerson` names among `people`, the pod's subject and the related persons it holds: an IRI one of
- * them is, or a `person:` reference to exactly one; or null, given so on purpose.
+ * them is, or a `person:` reference that `refer` resolves to one; or null, given so on purpose.
  *
  * @throws Refusal for a pod opened with no app, for a requesting person left out, empty or no string, and for one that
- * names no person of `people`, or more than one.
+ * names no person of `people`, a reference two people share among them (R6).
  */
 export function requestingPersonOf(
   given: { readonly requestingPerson?: unknown },
   people: readonly string[],
   app: string | undefined,
+  refer: (reference: string) => string | undefined,
 ): string | null {
   if (app === undefined)
     throw new Refusal(
@@ -47,18 +39,10 @@ export function requestingPersonOf(
     throw new Refusal(
       `a session's requesting person is a person: reference or a person's IRI, or null, not ${JSON.stringify(person) ?? String(person)}`,
     );
-  const reference = /^person:([0-9a-f]{12})$/.exec(person)?.[1];
-  const named = person.startsWith("person:")
-    ? people.filter(
-        (one) => reference !== undefined && referenceId(one) === reference,
-      )
-    : people.filter((one) => one === person);
-  const [one] = named;
-  if (named.length !== 1 || one === undefined)
+  const named = person.startsWith("person:") ? refer(person) : person;
+  if (named === undefined || !people.includes(named))
     throw new Refusal(
-      named.length > 1
-        ? `${person} names ${named.length} people the pod holds, so it names none`
-        : `${person} names no person the pod holds: a session is for its subject or a related person it holds`,
+      `${person} names no person the pod holds: a session is for its subject or a related person it holds`,
     );
-  return one;
+  return named;
 }

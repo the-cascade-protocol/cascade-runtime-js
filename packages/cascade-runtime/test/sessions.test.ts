@@ -21,16 +21,14 @@ function entry(subject: string): string {
     cascade:prescribedOrReported "reportedUse" ; cascade:workflowStatus "active" ; cascade:patient <${subject}> .`;
 }
 
-/** The person: reference of the thing an IRI names, its UUID's first 12 hex characters. */
-function personReference(named: string): string {
-  return `person:${named.replace(/^urn:uuid:/, "").replaceAll("-", "").slice(0, 12)}`;
-}
-
 describe("Writing for a person, through an app · openPod({ app }), pod.session(), pod.store.audit()", () => {
   let pod: Pod;
   let noApp: Pod;
   before(async () => {
-    [pod, noApp] = await Promise.all([openPod(undefined, { app: APP }), openPod()]);
+    [pod, noApp] = await Promise.all([
+      openPod(undefined, { app: APP }),
+      openPod(),
+    ]);
   });
   after(() => Promise.all([pod.close(), noApp.close()]));
 
@@ -52,14 +50,23 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
     const { items } = pod.store.audit();
     assert.deepEqual(
       items
-        .map(({ action, outcome, refusedBecause, requestedBy, app, entities }) => ({
-          action,
-          outcome,
-          saysWhy: refusedBecause !== null,
-          requestedBy: requestedBy?.name,
-          app,
-          entities,
-        }))
+        .map(
+          ({
+            action,
+            outcome,
+            refusedBecause,
+            requestedBy,
+            app,
+            entities,
+          }) => ({
+            action,
+            outcome,
+            saysWhy: refusedBecause !== null,
+            requestedBy: requestedBy?.name,
+            app,
+            entities,
+          }),
+        )
         .sort((a, b) => (a.action < b.action ? -1 : 1)),
       [
         {
@@ -84,7 +91,7 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
 
   it("takes the subject by a person: reference, and no one when null is given on purpose", async () => {
     const [byReference, forNoOne] = await Promise.all([
-      pod.session({ requestingPerson: personReference(pod.subject) }),
+      pod.session({ requestingPerson: pod.refs.of(pod.subject)! }),
       pod.session({ requestingPerson: null }),
     ]);
     assert.deepEqual(
@@ -95,12 +102,30 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
 
   it("refuses a session for anyone the pod does not hold, for no one not named on purpose, and on a pod opened with no app", async () => {
     const asked: [string, () => Promise<unknown>][] = [
-      ["a person the pod does not hold", () => pod.session({ requestingPerson: "urn:uuid:7d1c2b3a-0f4e-4a5b-9c6d-8e7f6a5b4c3d" })],
-      ["a person: reference to no one", () => pod.session({ requestingPerson: "person:000000000000" })],
-      ["an empty requesting person", () => pod.session({ requestingPerson: "" })],
+      [
+        "a person the pod does not hold",
+        () =>
+          pod.session({
+            requestingPerson: "urn:uuid:7d1c2b3a-0f4e-4a5b-9c6d-8e7f6a5b4c3d",
+          }),
+      ],
+      [
+        "a person: reference to no one",
+        () => pod.session({ requestingPerson: "person:000000000000" }),
+      ],
+      [
+        "an empty requesting person",
+        () => pod.session({ requestingPerson: "" }),
+      ],
       ["no requesting person", () => pod.session({} as never)],
-      ["a requesting person that is no string", () => pod.session({ requestingPerson: 7 as never })],
-      ["a pod opened with no app", () => noApp.session({ requestingPerson: null })],
+      [
+        "a requesting person that is no string",
+        () => pod.session({ requestingPerson: 7 as never }),
+      ],
+      [
+        "a pod opened with no app",
+        () => noApp.session({ requestingPerson: null }),
+      ],
     ];
     const taken: string[] = [];
     for (const [what, call] of asked)
