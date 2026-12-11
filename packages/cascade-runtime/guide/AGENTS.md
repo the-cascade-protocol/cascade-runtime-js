@@ -407,96 +407,64 @@ The tools give what they gave before references: whole rows and full names, no `
 
 ## Enter what the person wrote
 
-**Writing is changing (#1279).** A session's judgments, notes and retractions are JSON calls already (see [Judge](#judge)); its
-entries are about to be. The Turtle below is what the runtime's internal path takes today, `enterTurtle(session, turtle)`:
-no part of the package's exports, and likely to change. Its example is shown and not run.
+**Writing is changing (#1279).** A session's entries, judgments, notes and retractions are JSON calls; no Turtle goes in.
+`session.write.enter({ id, records, saidBy })` files what the person said as one entry session and runs the matcher on it. It
+answers `{ records: [{ ref, version, entry }] }`, one item for each record in the order sent: the record's `@r`, its
+version's `@v` and the entry that holds it once matched, `@e`, which the lists show by the same reference.
 
-The app names each entry session once, a new `urn:uuid:` kept in its Turtle, so
-its records keep their names on every replay; `enterTurtle` refuses
-`<urn:cascade:this-entry>`. The record is `<urn:cascade:output-0>` and its content
-`<urn:cascade:output-0-version>`.
-One template per kind; every value typed goes in through `text()`.
+The app names each entry session once, with the `id`: a new lowercase `urn:uuid:` it keeps, so that sending the same body
+again answers the same references and writes nothing new (the same rules as [Judge](#judge)), and its records keep their
+names on every replay. Each record is a `kind`, a kind word (`allergy`, `condition`, `immunization`, `procedure`,
+`medication`, `lab-result`) or the full name of its class, and its `fields`: each key a property's local name in the
+vocabulary (`conditionName`, `onsetDate`), each value typed by the property's declared range:
 
-```js internal
-const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
-@prefix dct: <http://purl.org/dc/terms/> .
-@prefix prov: <http://www.w3.org/ns/prov#> .
-@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
-`;
-const text = (value) => JSON.stringify(String(value));
-const day = (value) => `${text(value)}^^xsd:date`;
-function iri(value) {
-  if (/^[a-z][a-z\d+.-]*:[^\s<>"{}|\\^`]+$/i.test(value)) return `<${value}>`;
-  throw new Error(`${text(value)} is no IRI`);
+- a string for text, a whole number for an integer, a number for a decimal, `true` or `false` for a boolean;
+- a date or a time is a string whose form picks its type: `"2019"` a year, `"2019-04"` a month, `"2019-04-12"` a day,
+  `"2019-04-12T10:00:00Z"` a moment;
+- a code or another record is its IRI, or a reference to the record, or `{ system, code }` with the `system` URI of a code
+  system the vocabulary names (`"http://snomed.info/sct"`, `"http://www.nlm.nih.gov/research/umls/rxnorm"`); and a
+  list of these for several values.
+
+A key the vocabulary defines no property of, a value its range cannot hold, a code system the vocabulary gives no IRI
+form, a nested value (a dosage, a reference range) and a kind the pod files nowhere are refused, and nothing is written.
+A medication says whether it came from a prescription or a list, `prescribedOrReported` `"prescribed"` or
+`"reportedUse"`. Each version names the pod's subject as its `patient` unless its fields name one.
+
+```js
+/** Enters one record; what the call answered, the reason shown to the person when it wrote nothing. */
+async function enterOne(kind, fields) {
+  const done = await session.write.enter({
+    id: `urn:uuid:${crypto.randomUUID()}`,
+    records: [{ kind, fields }],
+  });
+  if (done.written === false)
+    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.join(", ")} is no reference of this pod`}`);
+  return done;
 }
-
-function entrySession(pod, type, statements) {
-  const session = `urn:uuid:${crypto.randomUUID()}`;
-  return `${PREFIXES}
-<${session}> a prov:Activity ; rdfs:label "entered by the person" ;
-  prov:qualifiedAssociation [ prov:agent <${pod.owner}> ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
-<urn:cascade:output-0> a ${type} .
-<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
-  ${statements.filter(Boolean).join(" ;\n  ")} ;
-  cascade:patient <${pod.subject}> .
-`;
-}
-
-const allergy = (pod, { allergen, code, criticality, reaction }) =>
-  entrySession(pod, "cascade:AllergyOrIntolerance", [
-    `cascade:allergenName ${text(allergen)}`,
-    code && `cascade:allergenCode ${iri(code)}`,
-    criticality && `cascade:allergyCriticality ${text(criticality)}`,
-    reaction && `cascade:reactionManifestationText ${text(reaction)}`,
-  ]);
-const condition = (pod, name, status, onset) =>
-  entrySession(pod, "cascade:ProblemOrDiagnosis", [
-    `cascade:conditionName ${text(name)}`,
-    `cascade:clinicalStatus ${text(status)}`,
-    onset && `cascade:onsetDate ${day(onset)}`,
-  ]);
-const immunization = (pod, vaccine, code, given) =>
-  entrySession(pod, "cascade:Vaccination", [
-    `cascade:vaccineName ${text(vaccine)}`,
-    `cascade:vaccineCode ${iri(code)}`,
-    `cascade:vaccinationOccurrenceTime ${day(given)}`,
-  ]);
-const procedure = (pod, name, snomed, performed) =>
-  entrySession(pod, "cascade:MedicalProcedure", [
-    `cascade:procedureName ${text(name)}`,
-    `cascade:procedureCode ${iri(snomed)}`,
-    `cascade:procedureDate ${day(performed)}`,
-  ]);
-
-async function saved(step) {
-  const done = await step;
-  if (done.refused) await showPerson(`Not saved: ${done.refused}`);
-  return done.judgment;
-}
-const entered = (turtle) => saved(enterTurtle(session, turtle));
 
 const reaction = 'Hives, then "my throat closed"\nwithin minutes';
-await entered(allergy(pod, { allergen: "Peanuts", reaction }));
-await entered(condition(pod, "High blood pressure", "active", "2021-03-01"));
-await entered(
-  immunization(
-    pod,
-    "Hepatitis B",
-    "https://ns.cascadeprotocol.org/codes/cvx/08",
-    "2004-06-01",
-  ),
-);
-await entered(
-  procedure(pod, "Appendectomy", "http://snomed.info/id/80146002", "2012-07-15"),
-);
+await enterOne("allergy", { allergenName: "Peanuts", reactionManifestationText: reaction });
+await enterOne("condition", {
+  conditionName: "High blood pressure",
+  clinicalStatus: "active",
+  onsetDate: "2021-03-01",
+});
+await enterOne("immunization", {
+  vaccineName: "Hepatitis B",
+  vaccineCode: { system: "http://hl7.org/fhir/sid/cvx", code: "08" },
+  vaccinationOccurrenceTime: "2004-06-01",
+});
+await enterOne("procedure", {
+  procedureName: "Appendectomy",
+  procedureCode: { system: "http://snomed.info/sct", code: "80146002" },
+  procedureDate: "2012-07-15",
+});
 ```
 
-`criticality` is `low`, `high` or `unable-to-assess`. A condition's `status` is `active`, `recurrence`, `relapse`,
-`inactive`, `remission` or `resolved`. An allergen or condition name is never blank, else `enterTurtle` refuses it. An
-allergen code, a vaccine code and a procedure's SNOMED code are each an absolute IRI in their system, else `iri()`
-throws. `enterTurtle` runs the matcher. Only a hospital's record gives an entry a status: an entered allergy joined to none
-has none.
+`criticality` (`allergyCriticality`) is `low`, `high` or `unable-to-assess`. A condition's `clinicalStatus` is `active`,
+`recurrence`, `relapse`, `inactive`, `remission` or `resolved`. An allergen or condition name is never empty, else the
+call is refused. Over HTTP it is `POST /api/enter`, the body beside a `pod`, and a call that wrote nothing answers 400. `enter`
+runs the matcher. Only a hospital's record gives an entry a status: an entered allergy joined to none has none.
 
 The session's `cascade:AuthorRole` association names who asserted what the entry states, with the capacity they
 state it in: `cascade:PatientRole` for the subject, `cascade:RelatedPersonRole` for another person, whose record
@@ -629,7 +597,7 @@ function of the profiles the import names.) An About, that a profile is the pers
 files it, and the runtime's internal path. Then `match` the import's `activity`.
 
 A stop between the import and its `match` is made good by the pod. The next open, and the next `import`, `connect`,
-`enterTurtle` or `match()`, first match each arrival no matcher run took. `match()` with no argument rechecks the joins the
+`enter` or `match()`, first match each arrival no matcher run took. `match()` with no argument rechecks the joins the
 pod holds: it takes no record of an arrival by itself.
 
 Then offer each entry that joins more than one record, a pair at a time. File a Different over a pair the person
