@@ -1532,14 +1532,16 @@ export async function entryChecked(
 
 /**
  * An entry: its session's description, and each draft as a record (N2) with its version and first revision (A12). An
- * entry that names no association in `cascade:EntererRole` is recorded by `recorder`, whoever runs the pod.
+ * entry that names no association in `cascade:EntererRole` is recorded by `recorder`, whoever runs the pod. Gives the
+ * session and each record it revised, which a version it already had as current is not.
  */
 export async function fileEntry(
   context: StepContext,
   entry: StepFile,
   shapes: Shapes,
   recorder: string,
-): Promise<string> {
+): Promise<{ session: string; revised: string[] }> {
+  const revised: string[] = [];
   const { graph, session } = await entryGraph(context, entry, shapes, {
     iri: recorderIri(recorder),
     typedInPod: await typedInPod(context, recorder),
@@ -1627,6 +1629,7 @@ export async function fileEntry(
       },
       context.writes,
     );
+    revised.push(record.value);
   }
   await revisions.write(context.writes);
   const act = graph.closure(session);
@@ -1643,7 +1646,7 @@ export async function fileEntry(
       ...described,
     ],
   });
-  return session.value;
+  return { session: session.value, revised };
 }
 
 /**

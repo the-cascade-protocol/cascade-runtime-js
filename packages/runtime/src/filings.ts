@@ -48,7 +48,8 @@ export async function fileCreation(context: StepContext): Promise<void> {
  * A person's judgment, note or retraction, filed by its name (N10), a note where the layout files what states
  * oa:motivatedBy and a retraction where it files what states prov:invalidated: as N16 keeps it (`judgmentFiled`), which
  * is its file as it is when that changes nothing, but that an act that names no association in `cascade:EntererRole`
- * is given one for `recorder`, whoever runs the pod. `store` is the store kept beside the pod.
+ * is given one for `recorder`, whoever runs the pod. `store` is the store kept beside the pod. Gives what it filed, by
+ * its name, and the write call that files that kind: a judgment's, a note's or a retraction's.
  */
 export async function fileJudgment(
   context: StepContext,
@@ -56,7 +57,7 @@ export async function fileJudgment(
   store: Pick<CorePod, "shownFrom">,
   shapes: () => Promise<Shapes>,
   recorder: string,
-): Promise<void> {
+): Promise<{ filed: string; action: "judge" | "annotate" | "retract" }> {
   recorderIri(recorder);
   const graph = await parseStepFile(judgment, context.newStore);
   const stated = (kind: string, property?: string) =>
@@ -102,6 +103,15 @@ export async function fileJudgment(
     triples: recorded,
     changed: kept.changed || recorded.length !== kept.triples.length,
   };
+  const done = {
+    filed: one.value,
+    action:
+      judgments.length === 1
+        ? ("judge" as const)
+        : notes.length === 1
+          ? ("annotate" as const)
+          : ("retract" as const),
+  };
   const path = placement.path(one.value);
   const held = await context.pod.read(path);
   if (held !== undefined) {
@@ -121,9 +131,10 @@ export async function fileJudgment(
           : `${one.value} names a judgment the pod holds already, and this one states something else: a retry states the same`,
       );
     }
-    return;
+    return done;
   }
   context.writes.add(path, filed.changed ? filed.triples : judgment.bytes);
+  return done;
 }
 
 /**

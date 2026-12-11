@@ -164,6 +164,8 @@ export interface ConformanceOptions {
   readonly vocabulary: Files;
   /** The runtime performing the examples' acts, as N7 names it. */
   readonly runtime: string;
+  /** The app the examples' write calls are made through, by its package URL (U1). */
+  readonly app: string;
   readonly newStore: StoreFactory;
   /** An empty pod at the address, for an example to be replayed into. */
   readonly newPod: (address: string) => Files;
@@ -612,6 +614,7 @@ class Run {
           pod: options.newPod(person.address),
           layout: this.layout,
           runtime: options.runtime,
+          app: options.app,
           newStore: options.newStore,
           importers: options.importers ?? [],
           ...(options.adapters === undefined
