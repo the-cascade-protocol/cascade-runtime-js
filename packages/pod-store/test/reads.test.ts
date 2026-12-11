@@ -282,3 +282,28 @@ test("a person's judgment another withdrew waits on the person", async () => {
     },
   ]);
 });
+
+test("the audit records of one call id are found by the call id's index, and every record is listed without an id", () => {
+  const store = newPodStore();
+  const asked: string[] = [];
+  const spy = new Proxy(store.db, {
+    get: (target, key) =>
+      key === "prepare"
+        ? (sql: string) => (asked.push(sql), target.prepare(sql))
+        : Reflect.get(target, key).bind?.(target),
+  });
+  const audit = new Reads(spy);
+  audit.audit({ callId: `${X}call` });
+  audit.audit();
+  const [byId, all] = asked.filter((sql) => sql.includes("write_audit_record"));
+  const plan = (sql: string, ...values: string[]) =>
+    store.db
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...values, null, null, null, null, 1)
+      .map((row) => String(row["detail"]));
+  assert.match(
+    plan(byId!, "x").join("\n"),
+    /USING INDEX write_audit_record_call/,
+  );
+  assert.doesNotMatch(plan(all!).join("\n"), /write_audit_record_call/);
+});
