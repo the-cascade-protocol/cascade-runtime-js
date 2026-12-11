@@ -89,12 +89,20 @@ as the package's, and the WebAssembly build elsewhere; `CASCADE_OXIGRAPH=wasm` o
 
 ## Try references and writes
 
-After `npm ci` and `npm run build`, one command from the repository root tries them on a copy of a made-up person's
-pod, and never changes the original:
+Until epic #1279 merges to main, in this order:
 
-```
-npm run try:refs-writes
-```
+1. Clone this repository and check out `epic/1279-refs-writes`.
+2. Have `cascade-vocabulary` as a sibling directory with the epic branch checked out (the runtime reads a sibling checkout
+   before it fetches the vocabulary's `main`, which lacks the audit layout):
+
+   ```
+   git -C ../cascade-vocabulary fetch
+   git -C ../cascade-vocabulary checkout --detach origin/epic/1279-refs-writes
+   ```
+
+3. `npm ci`, then `npm run build`.
+4. `npm run try:refs-writes`, which works on a copy of a made-up person's pod and never changes the original. If the
+   vocabulary it finds lacks the audit layout it stops at once and says which one it found.
 
 It prints five steps: the pod's lab results with their references; `pod.refs.check` on a mix of valid and invalid
 references; a question written through a session for the pod's subject; the audit record that write left; and what

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { openPod, type Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
-import { tryRefsWrites } from "./try-refs-writes.js";
+import { lackingAuditLayout, tryRefsWrites } from "./try-refs-writes.js";
 import { APP } from "./writing.js";
 
 // `npm run try:refs-writes` on Priya's small pod: each of its five steps prints its part, and nothing is sent anywhere
@@ -79,6 +81,11 @@ describe("The script that tries references and writes prints each of its five st
       [...headings].sort((a, b) => a - b),
     );
     assert.ok(
+      said.some((line) =>
+        /for the patient \(person:[^)]+\) by pkg:npm\//.test(line),
+      ),
+    );
+    assert.ok(
       said.some((line) => /estimate, not a count: characters \/ 4/.test(line)),
     );
   });
@@ -113,5 +120,32 @@ describe("The script that tries references and writes prints each of its five st
       { key: "sk-test-key", model: "claude-test" },
     ]);
     assert.ok(said.every((line) => !line.includes("sk-test-key")));
+  });
+
+  it("stops with one line, naming the folder and the checkout, for a vocabulary whose pod layout files no audit record", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "trw-v-"));
+    try {
+      await mkdir(join(folder, "runtime"));
+      const layout = join(folder, "runtime", "pod-layout.ttl");
+      await writeFile(layout, "# no audit record here\n");
+      const message = await lackingAuditLayout({
+        folder,
+        source: "sibling",
+        commit: "0123456789abcdef",
+      });
+      assert.ok(message?.includes(folder));
+      assert.ok(message?.includes("01234567"));
+      assert.ok(
+        message?.includes("checkout --detach origin/epic/1279-refs-writes"),
+      );
+      assert.ok(!message?.includes("\n"));
+      await writeFile(layout, "cascade:WriteAuditRecord a cascade:Kind .\n");
+      assert.equal(
+        await lackingAuditLayout({ folder, source: "sibling" }),
+        undefined,
+      );
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 });

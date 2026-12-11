@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { findRoot } from "@cascade-runtime/runtime/node";
+import { checkouts, findRoot } from "@cascade-runtime/runtime/node";
 import { type AuditRow, openPod, type Pod } from "cascade-runtime";
 import { loadSample } from "cascade-runtime/samples";
 import { type PodReads, TOOLS } from "cascade-runtime/tools";
@@ -53,6 +53,25 @@ export interface TryOptions {
   /** The environment: `ANTHROPIC_API_KEY` and `TRY_REFS_WRITES_MODEL`. */
   env?: Readonly<Record<string, string | undefined>>;
   fetch?: typeof fetch;
+}
+
+const AUDIT_TERM = "WriteAuditRecord";
+
+/**
+ * Why the vocabulary found cannot be tried on, or undefined when its pod layout files the audit record: until epic
+ * #1279 merges, only the vocabulary's epic branch does.
+ */
+export async function lackingAuditLayout(found: {
+  folder: string;
+  commit?: string;
+  source: string;
+}): Promise<string | undefined> {
+  const layout = await readFile(
+    join(found.folder, "runtime", "pod-layout.ttl"),
+    "utf8",
+  ).catch(() => "");
+  if (layout.includes(AUDIT_TERM)) return undefined;
+  return `the vocabulary lacks the audit layout (no ${AUDIT_TERM} in runtime/pod-layout.ttl); it found ${found.source} ${found.folder}${found.commit === undefined ? "" : ` at ${found.commit.slice(0, 8)}`}. Check out its epic branch: git -C ../cascade-vocabulary fetch && git -C ../cascade-vocabulary checkout --detach origin/epic/1279-refs-writes`;
 }
 
 /** The tokens Anthropic counts in `text` sent as a user's message, for `model`. */
@@ -143,7 +162,7 @@ export async function tryRefsWrites({
   if (audit === undefined) say("   none");
   else
     say(
-      `   ${audit.action} ${audit.outcome} for ${audit.requestedBy?.name} by ${audit.app}, at ${audit.recorded}, wrote ${audit.entities
+      `   ${audit.action} ${audit.outcome} for ${audit.requestedBy?.name} (${audit.requestedBy === null ? "no one" : (pod.refs.of(audit.requestedBy.id) ?? audit.requestedBy.id)}) by ${audit.app}, at ${audit.recorded}, wrote ${audit.entities
         .map((entity) => pod.refs.of(entity) ?? entity)
         .join(", ")}`,
     );
@@ -223,13 +242,27 @@ async function main(): Promise<void> {
   const { name, version } = JSON.parse(
     await readFile(new URL("../../package.json", import.meta.url), "utf8"),
   ) as { name: string; version: string };
+  const components = await checkouts(findRoot(import.meta.dirname));
+  const lacking = await lackingAuditLayout(
+    await components.resolve(components.config.vocabulary),
+  );
+  if (lacking !== undefined) {
+    process.stderr.write(`${lacking}\n`);
+    process.exitCode = 1;
+    return;
+  }
   const { folder, parent } = await podCopy();
   const pod = await openPod(folder, { app: { name, version } });
   try {
     await tryRefsWrites({ pod });
   } finally {
     await pod.close();
-    await rm(parent, { recursive: true, force: true });
+    await rm(parent, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 200,
+    });
   }
 }
 
