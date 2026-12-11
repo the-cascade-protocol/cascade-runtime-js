@@ -1,0 +1,585 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import {
+  type AuditRow,
+  openPod,
+  type Pod,
+  type Session,
+} from "cascade-runtime";
+import { kitDownload } from "cascade-runtime/fixtures";
+import { requestBodyDigest } from "@cascade-runtime/runtime";
+import { canonicalJson } from "../src/writes.js";
+import { APP, enterAsSubject } from "./writing.js";
+
+// An app writes a person's judgments, notes and retractions with JSON calls on a session (the vocabulary's
+// runtime/writes.feature, D1, D2, D4-D6). Priya's kit gives the pod lab results and medications; Sally is a related
+// person her subject entered. Each thing is reached through what a read returned, and cited by the reference the pod
+// gives it. The tests run in order on one pod, each leaving what the next reads.
+
+const KIT = "priya-natarajan";
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const id = () => `urn:uuid:${crypto.randomUUID()}`;
+
+/** An entry a read lists, and its first record: by reference, by full name, and its current version's reference. */
+interface Found {
+  entry: string;
+  ref: string;
+  iri: string;
+  version: string;
+}
+
+describe("A session writes a judgment, a note and a retraction as JSON · session.write", () => {
+  let pod: Pod;
+  let session: Session;
+  let sally: Session;
+  let forNoOne: Session;
+  /** What the pod's reads gave: a lab result's record, two records of one medicine, another medicine, an allergy. */
+  let lab: Found;
+  let lisinopril: Found[];
+  let amlodipine: Found;
+  let allergy: Found;
+  let sallyRef: string;
+
+  const rows = <T extends object>(page: { items: readonly T[] }) => page.items;
+  const entryOf = (kind: string, name: string) =>
+    rows(pod.store.entries({ kind, q: name, fields: ["id"] })).map(
+      ({ id: entry, ref }) => {
+        const [member] = pod.store.entry(entry ?? "")?.members ?? [];
+        return {
+          entry: ref ?? "",
+          ref: member?.ref ?? "",
+          iri: member?.record ?? "",
+          version: member?.versionRef ?? "",
+        };
+      },
+    );
+  const audited = (call: string): AuditRow[] =>
+    rows(pod.store.audit()).filter(({ callId }) => callId === call);
+  /** What the pod holds that a write changes: its acts and what each kind counts. */
+  const held = () =>
+    JSON.stringify([rows(pod.store.activity()).length, pod.store.counts()]);
+
+  before(async () => {
+    pod = await openPod(undefined, { app: APP });
+    for (const download of [
+      join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+      await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
+    ]) {
+      const imported = await pod.import(download, {
+        match: false,
+        claimProfiles: (named) => named,
+      });
+      assert.equal(imported.refused, undefined, imported.refused);
+    }
+    const family = await enterAsSubject(
+      pod,
+      `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:5f0c2a7e-3b1d-4e8a-9c64-2d7b1e0a3f58> a prov:Activity ;
+  prov:qualifiedAssociation [ prov:agent <${pod.subject}> ; prov:hadRole cascade:AuthorRole, cascade:PatientRole ] .
+<urn:cascade:output-0> a cascade:RelatedPerson .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ; foaf:name "Sally" .
+`,
+    );
+    assert.equal(family.refused, undefined, family.refused);
+    const sallyIri = pod.store.people().find((one) => one !== pod.subject)!;
+    sallyRef = pod.refs.of(sallyIri)!;
+    [session, sally, forNoOne] = await Promise.all([
+      pod.session({ requestingPerson: pod.subject }),
+      pod.session({ requestingPerson: sallyIri }),
+      pod.session({ requestingPerson: null }),
+    ]);
+    lab = entryOf("lab-result", "")[0]!;
+    lisinopril = entryOf("medication", "lisinopril");
+    amlodipine = entryOf("medication", "amlodipine")[0]!;
+    allergy = entryOf("allergy", "")[0]!;
+  });
+  after(() => pod.close());
+
+  it("adds a question about a lab result read from a list, reads it back and finds its audit record; the same body again answers the first write", async () => {
+    const question = {
+      id: id(),
+      text: "Should I be on a statin?",
+      about: [lab.ref],
+      purpose: "question" as const,
+    };
+    const written = await session.write.annotate(question);
+    assert.match(
+      (written as { annotation: string }).annotation,
+      /^annotation:[0-9a-f]{12}$/,
+    );
+    const [note] = pod.refs.resolve([
+      (written as { annotation: string }).annotation,
+    ]);
+    assert.equal(note?.is, "annotation");
+    const acts = () =>
+      rows(pod.store.activity()).filter(({ kind }) => kind === "note");
+    const [act] = acts();
+    assert.deepEqual(
+      {
+        id: act?.id,
+        saidBy: act?.saidBy.map(({ name }) => name),
+        records: act?.records,
+      },
+      { id: note?.iri, saidBy: ["the patient"], records: 1 },
+    );
+    const [first] = audited(question.id);
+    assert.deepEqual(
+      {
+        action: first?.action,
+        outcome: first?.outcome,
+        requestedBy: first?.requestedBy?.name,
+        entities: first?.entities,
+        digest: first?.requestBodyDigest,
+      },
+      {
+        action: "annotate",
+        outcome: "succeeded",
+        requestedBy: "the patient",
+        entities: [note?.iri],
+        digest: await requestBodyDigest(canonicalJson(question)),
+      },
+    );
+
+    // Another person sends it again, its keys in another order: it is a retry, which writes nothing but its own record.
+    const reordered = Object.fromEntries(Object.entries(question).reverse());
+    assert.deepEqual(await sally.write.annotate(reordered as never), written);
+    assert.deepEqual(
+      acts().map(({ id: each, saidBy, started }) => [
+        each,
+        saidBy[0]?.name,
+        started,
+      ]),
+      [[act?.id, "the patient", act?.started]],
+    );
+    assert.deepEqual(
+      audited(question.id).map(({ outcome, entities, requestedBy }) => [
+        outcome,
+        entities,
+        requestedBy?.name,
+      ]),
+      [
+        ["succeeded", [note?.iri], "Sally"],
+        ["succeeded", [note?.iri], "the patient"],
+      ],
+    );
+  });
+
+  it("retracts the question and leaves it where it is, and says what it took back", async () => {
+    const [question] = rows(pod.store.activity()).filter(
+      ({ kind }) => kind === "note",
+    );
+    const ref = pod.refs.of(question!.id)!;
+    const called = id();
+    assert.deepEqual(await session.write.retract({ id: called, what: ref }), {
+      retracted: ref,
+    });
+    assert.equal(pod.refs.resolve(ref)?.is, "annotation");
+    const [retraction] = rows(pod.store.activity()).filter(
+      ({ kind }) => kind === "retraction",
+    );
+    assert.deepEqual(
+      {
+        records: retraction?.records,
+        saidBy: retraction?.saidBy.map(({ name }) => name),
+      },
+      { records: 1, saidBy: ["the patient"] },
+    );
+    assert.deepEqual(
+      audited(called).map(({ action, outcome }) => [action, outcome]),
+      [["retract", "succeeded"]],
+    );
+    const onVersion = await session.write.annotate({
+      id: id(),
+      text: "And this reading?",
+      about: [lab.version],
+      purpose: "comment",
+    });
+    assert.ok("annotation" in onVersion, JSON.stringify(onVersion));
+    const [again] = rows(pod.store.activity()).filter(
+      ({ kind, id: noted }) =>
+        kind === "note" &&
+        noted ===
+          pod.refs.resolve((onVersion as { annotation: string }).annotation)
+            ?.iri,
+    );
+    assert.equal(again?.records, 1);
+  });
+
+  it("judges two records the same, and joins their entry; a later answer about a medicine replaces the one before and both stay", async () => {
+    const [one, other] = lisinopril;
+    const before = rows(pod.store.entries({ kind: "medication" })).length;
+    const written = await session.write.judge({
+      id: id(),
+      verdict: "same",
+      members: [one!.ref, other!.ref],
+    });
+    assert.match(
+      (written as { judgment: string }).judgment,
+      /^judgment:[0-9a-f]{12}$/,
+    );
+    assert.equal(
+      rows(pod.store.entries({ kind: "medication" })).length,
+      before - 1,
+    );
+    assert.equal(
+      pod.store.entry(pod.store.record(one!.ref)?.entryRef ?? "")?.members
+        .length,
+      2,
+    );
+
+    const taking = await session.write.judge({
+      id: id(),
+      verdict: "taking",
+      members: [amlodipine.ref],
+    });
+    const stopped = await session.write.judge({
+      id: id(),
+      verdict: "stoppedTaking",
+      members: [amlodipine.ref],
+    });
+    const stands = pod.store
+      .record(amlodipine.ref)
+      ?.judgments.map(({ ref, verdict, stands: standing }) => [
+        ref,
+        verdict,
+        standing,
+      ]);
+    assert.deepEqual(stands, [
+      [(taking as { judgment: string }).judgment, `${CASCADE}Taking`, false],
+      [
+        (stopped as { judgment: string }).judgment,
+        `${CASCADE}StoppedTaking`,
+        true,
+      ],
+    ]);
+
+    // The answer taken back no longer replaces the one before it, which stands again.
+    await session.write.retract({
+      id: id(),
+      what: (stopped as { judgment: string }).judgment,
+    });
+    assert.deepEqual(
+      pod.store
+        .record(amlodipine.ref)
+        ?.judgments.map(({ stands: standing }) => standing),
+      [true, false],
+    );
+  });
+
+  it("attributes what Sally said to her, in her role, and writes it down as whoever runs the pod", async () => {
+    const said = await session.write.annotate({
+      id: id(),
+      text: "Mum was on this too.",
+      about: [lisinopril[0]!.ref],
+      purpose: "comment",
+      saidBy: sallyRef,
+    });
+    const own = await sally.write.annotate({
+      id: id(),
+      text: "I am writing this myself.",
+      about: [lisinopril[0]!.ref],
+      purpose: "comment",
+    });
+    const named = (answer: object) =>
+      rows(pod.store.activity()).find(
+        ({ id: each }) =>
+          each ===
+          pod.refs.resolve((answer as { annotation: string }).annotation)?.iri,
+      );
+    assert.deepEqual(
+      [named(said), named(own)].map((act) => [
+        act?.saidBy.map(({ name }) => name),
+        act?.writtenDownBy.map(({ name }) => name),
+      ]),
+      [
+        [["Sally"], ["the patient"]],
+        [["Sally"], ["Sally"]],
+      ],
+    );
+  });
+
+  describe("refuses what the rules refuse, writes nothing, and says why", () => {
+    /** Each call of `session` with `body` must answer `{ written: false, ... }`, change nothing and leave a refused audit record. */
+    async function refusedAll(
+      call: "judge" | "annotate" | "retract",
+      table: readonly [
+        why: string,
+        body: () => unknown,
+        answer: { refused: RegExp } | { invalid: string[] },
+        by?: () => Session,
+      ][],
+    ) {
+      const failures: string[] = [];
+      for (const [why, body, answer, by] of table) {
+        const before = held();
+        const asked = body();
+        const done = await (by?.() ?? session).write[call](asked as never);
+        const [latest] = rows(pod.store.audit());
+        const refusal = "refused" in answer ? answer.refused : undefined;
+        const as =
+          refusal === undefined
+            ? JSON.stringify(done) ===
+              JSON.stringify({ written: false, ...answer })
+            : (done as { written?: boolean }).written === false &&
+              refusal.test((done as { refused?: string }).refused ?? "");
+        if (
+          !as ||
+          held() !== before ||
+          latest?.outcome !== "refused" ||
+          latest.entities.length > 0
+        )
+          failures.push(`${why}: ${JSON.stringify(done)}`);
+      }
+      assert.deepEqual(failures, []);
+    }
+
+    const ids = {
+      judgment: id(),
+    };
+    const judgeBody = (over: object = {}) => ({
+      id: id(),
+      verdict: "same",
+      members: lisinopril.map(({ ref }) => ref),
+      ...over,
+    });
+
+    it("judge: a body of no shape, a thing the call does not take, and a bad name", async () => {
+      await session.write.judge({
+        id: ids.judgment,
+        verdict: "declined",
+        members: [allergy.ref],
+      });
+      const absent = "medication@r:000000000000";
+      await refusedAll("judge", [
+        [
+          "a body that is no object",
+          () => "same",
+          { refused: /no JSON object/ },
+        ],
+        [
+          "a key it does not take",
+          () => judgeBody({ replaces: "x" }),
+          { refused: /takes no replaces/ },
+        ],
+        [
+          "no members",
+          () => ({ ...judgeBody(), members: undefined }),
+          { refused: /needs members/ },
+        ],
+        [
+          "an id in capitals",
+          () => judgeBody({ id: id().toUpperCase() }),
+          { refused: /lower case/ },
+        ],
+        [
+          "a verdict of another call",
+          () => judgeBody({ verdict: "about" }),
+          { refused: /verdict is one of/ },
+        ],
+        [
+          "no member",
+          () => judgeBody({ members: [] }),
+          { refused: /at least one name/ },
+        ],
+        [
+          "an empty saidBy",
+          () => judgeBody({ saidBy: "" }),
+          { refused: /saidBy is a reference/ },
+        ],
+        [
+          "one medicine the same",
+          () => judgeBody({ members: [lisinopril[0]!.ref] }),
+          { refused: /at least two/ },
+        ],
+        [
+          "a version for a member",
+          () => judgeBody({ members: [lab.version, lisinopril[0]!.ref] }),
+          { refused: /is a version/ },
+        ],
+        [
+          "an entry for a member",
+          () => judgeBody({ members: [allergy.entry, lisinopril[1]!.ref] }),
+          { refused: /is an entry/ },
+        ],
+        [
+          "taking an allergy",
+          () => judgeBody({ verdict: "taking", members: [allergy.ref] }),
+          { refused: /whether a medication is taken/ },
+        ],
+        [
+          "said by an allergy",
+          () => judgeBody({ saidBy: allergy.ref }),
+          { refused: /no person of this pod/ },
+        ],
+        [
+          "an id another body used",
+          () => judgeBody({ id: ids.judgment }),
+          { refused: /names what another call wrote/ },
+        ],
+        [
+          "an id that names the subject",
+          () => judgeBody({ id: pod.subject }),
+          { refused: /names a thing no judge wrote/ },
+        ],
+        [
+          "no one who said it",
+          () => judgeBody(),
+          { refused: /no one said it/ },
+          () => forNoOne,
+        ],
+        [
+          "a medicine and a person the pod does not hold, each once",
+          () =>
+            judgeBody({
+              members: [absent, lisinopril[0]!.ref, absent],
+              saidBy: "person:000000000000",
+            }),
+          { invalid: [absent, "person:000000000000"] },
+        ],
+      ]);
+    });
+
+    it("annotate: a body of no shape, a thing a note is not about, and no one who said it", async () => {
+      const first = {
+        id: id(),
+        text: "Is this still right?",
+        about: [lisinopril[0]!.ref],
+        purpose: "question",
+      };
+      await session.write.annotate(first as never);
+      const body = (over: object = {}) => ({ ...first, id: id(), ...over });
+      await refusedAll("annotate", [
+        [
+          "about nothing",
+          () => body({ about: [] }),
+          { refused: /at least one name/ },
+        ],
+        [
+          "no text",
+          () => body({ text: "" }),
+          { refused: /text is at least one character/ },
+        ],
+        [
+          "text that is no string",
+          () => body({ text: 7 }),
+          { refused: /text is at least one character/ },
+        ],
+        [
+          "a purpose that is a reminder",
+          () => body({ purpose: "reminder" }),
+          { refused: /purpose is question or comment/ },
+        ],
+        [
+          "an entry",
+          () => body({ about: [allergy.entry] }),
+          { refused: /is an entry/ },
+        ],
+        [
+          "a person",
+          () => body({ about: [sallyRef] }),
+          { refused: /is a person/ },
+        ],
+        [
+          "an id with another text",
+          () => ({ ...first, text: "Reworded." }),
+          { refused: /names what another call wrote/ },
+        ],
+        [
+          "a session for no one and no saidBy",
+          () => body(),
+          { refused: /no one said it/ },
+          () => forNoOne,
+        ],
+        [
+          "a saidBy on a session for no one: the recorder is no one",
+          () => body({ saidBy: pod.refs.of(pod.subject) }),
+          { refused: /names no recorder/ },
+          () => forNoOne,
+        ],
+        [
+          "a reference to nothing",
+          () => body({ about: ["allergy@r:000000000000"] }),
+          { invalid: ["allergy@r:000000000000"] },
+        ],
+      ]);
+    });
+
+    it("retract: a body of no shape, and a thing that is no judgment, note or record", async () => {
+      const body = (what: string) => ({ id: id(), what });
+      await refusedAll("retract", [
+        ["nothing named", () => body(""), { refused: /what is a reference/ }],
+        ["a version", () => body(lab.version), { refused: /is a version/ }],
+        ["an entry", () => body(allergy.entry), { refused: /is an entry/ }],
+        ["a person", () => body(sallyRef), { refused: /is a person/ }],
+        [
+          "a question the pod does not hold",
+          () => body("annotation:000000000000"),
+          { invalid: ["annotation:000000000000"] },
+        ],
+      ]);
+    });
+
+    it("leaves the id of a write that wrote nothing free", async () => {
+      const call = id();
+      const body = {
+        id: call,
+        text: "A reminder.",
+        about: [lisinopril[0]!.ref],
+        purpose: "reminder",
+      };
+      assert.equal(
+        ((await session.write.annotate(body as never)) as { written?: boolean })
+          .written,
+        false,
+      );
+      const fixed = await session.write.annotate({
+        ...body,
+        purpose: "comment",
+      });
+      assert.match(
+        (fixed as { annotation: string }).annotation,
+        /^annotation:/,
+      );
+      assert.deepEqual(
+        audited(call).map(({ outcome }) => outcome),
+        ["succeeded", "refused"],
+      );
+    });
+  });
+
+  it("writes the body's canonical JSON: the digest of the vocabulary's worked example, and no digest for what is no I-JSON", async () => {
+    const body = {
+      id: "urn:uuid:a81f3c09-d6e2-4b7a-9c15-3e8d2f6b0a47",
+      text: "Should I be on a statin?",
+      about: ["lab-result@r:4ce8a2d917c3"],
+      purpose: "question",
+    };
+    assert.equal(
+      await requestBodyDigest(canonicalJson(body)),
+      "ni:///sha-256;5bRN7a5gkLUdiGjwrfq5qleOj9umIjdQ_y46os3gAg0",
+    );
+    assert.equal(
+      await requestBodyDigest(
+        canonicalJson({ ...body, text: "Should I stop the statin?" }),
+      ),
+      "ni:///sha-256;k14B4g0qHkptmv9LmhwSd6qTP6yBF_4RhpGDec3KwCc",
+    );
+    assert.equal(
+      canonicalJson({ b: [true, null, "é"], a: 1 }),
+      '{"a":1,"b":[true,null,"é"]}',
+    );
+    assert.deepEqual(
+      [undefined, "\ud800", { "\udc00": 1 }].map((bad) => canonicalJson(bad)),
+      [undefined, undefined, undefined],
+    );
+    const refused = await session.write.judge({
+      id: id(),
+      verdict: "same",
+      members: ["\ud800"],
+    } as never);
+    assert.match((refused as { refused: string }).refused, /I-JSON/);
+  });
+});

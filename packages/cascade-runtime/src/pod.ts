@@ -49,6 +49,7 @@ import { type PodRefs, podRefs } from "./refs.js";
 import { THIS_JUDGMENT } from "./proposals.js";
 import type { TextRow } from "./row-text.js";
 import { requestingPersonOf, type Session } from "./session.js";
+import { type JsonCall, type WriteContext, writeCall } from "./writes.js";
 import { withTurtleWrites } from "./turtle-writes.js";
 import { ofKinds, shipped, type Tables } from "./tables.js";
 
@@ -724,7 +725,7 @@ class OpenPod implements Pod {
   session(options: { requestingPerson: string | null }): Promise<Session> {
     acceptOptions("pod.session", options, { requestingPerson: true });
     return this.#next(async () => {
-      const session: Session = Object.freeze({
+      const who = {
         requestingPerson: requestingPersonOf(
           options ?? {},
           this.store.people(),
@@ -732,6 +733,21 @@ class OpenPod implements Pod {
           (reference) => this.refs.resolve(reference)?.iri,
         ),
         app: this.#app!,
+      };
+      const call =
+        (name: JsonCall) =>
+        (body: never): Promise<never> =>
+          this.#next(
+            () =>
+              writeCall(this.#writing(), session, name, body) as Promise<never>,
+          );
+      const session: Session = Object.freeze({
+        ...who,
+        write: {
+          judge: call("judge"),
+          annotate: call("annotate"),
+          retract: call("retract"),
+        },
       });
       return withTurtleWrites(session, {
         enter: (turtle, given) => this.#enter(session, turtle, given),
@@ -757,7 +773,8 @@ class OpenPod implements Pod {
         name: "the entry",
       };
       const entered = await this.#core.enter(entry, session.requestingPerson, {
-        ...session,
+        requestingPerson: session.requestingPerson,
+        app: session.app,
         action: "enter",
         callId: await turtleCallId(
           "enter",
@@ -793,6 +810,17 @@ class OpenPod implements Pod {
 
   checkJudgment(turtle: string): Promise<string | undefined> {
     return this.#next(() => checkJudgment(this.#judging(), turtle));
+  }
+
+  /** What the JSON writes of a session are made over. */
+  #writing(): WriteContext {
+    return {
+      core: this.#core,
+      judging: this.#judging(),
+      refs: this.refs,
+      store: this.store,
+      subject: this.subject,
+    };
   }
 
   /** What files a judgment in this pod, as `judged` takes it. */

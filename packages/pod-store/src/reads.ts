@@ -919,25 +919,36 @@ export class Reads {
   /**
    * `GET /audit`: each write call made on the pod, newest first, then by record, `limit` at a time (the vocabulary's
    * queries/reads/audit.rq). The person it was made for is named "the patient" for the subject, else by their label,
-   * else by the name their record's current version gives.
+   * else by the name their record's current version gives. With `callId`, only the calls that carried that id: no
+   * operation's input, the runtime asks it to tell a retry.
    */
   audit({
     limit: asked,
     cursor,
-  }: { limit?: number; cursor?: string } = {}): Page<AuditRow> {
+    callId,
+  }: {
+    limit?: number;
+    cursor?: string;
+    callId?: string;
+  } = {}): Page<AuditRow> {
     const limit = pageLimit(asked);
-    const after = cursor === undefined ? undefined : keyOf(cursor, {}, 2);
+    const query = callId === undefined ? {} : { callId };
+    const after = cursor === undefined ? undefined : keyOf(cursor, query, 2);
+    const call = callId === undefined ? null : short(callId);
     const rows = this.db
       .prepare(
         `SELECT a.*, coalesce(a.recorded_instant, '') AS instant,
            (SELECT json_group_array(entity) FROM (SELECT entity FROM write_audit_entity
             WHERE audit = a.iri ORDER BY entity)) AS entities
          FROM write_audit_record a
-         WHERE ? IS NULL OR coalesce(a.recorded_instant, '') < ?
-           OR (coalesce(a.recorded_instant, '') = ? AND a.iri > ?)
+         WHERE (? IS NULL OR a.call_id = ?)
+           AND (? IS NULL OR coalesce(a.recorded_instant, '') < ?
+             OR (coalesce(a.recorded_instant, '') = ? AND a.iri > ?))
          ORDER BY instant DESC, a.iri LIMIT ?`,
       )
       .all(
+        call,
+        call,
         after?.[0] ?? null,
         after?.[0] ?? null,
         after?.[0] ?? null,
@@ -971,9 +982,45 @@ export class Reads {
     return rows.length > limit && last !== undefined
       ? {
           items,
-          next: toCursor({}, [String(last["instant"]), String(last["iri"])]),
+          next: toCursor(query, [String(last["instant"]), String(last["iri"])]),
         }
       : { items };
+  }
+
+  /** The classes the pod says the thing named `name` is, each as kept (`oa:Annotation`); none for a name with no type. */
+  classesOf(name: string): string[] {
+    return list(
+      this.db
+        .prepare("SELECT class FROM is_a WHERE subject = ? ORDER BY class")
+        .all(short(name)),
+      "class",
+    );
+  }
+
+  /**
+   * The judgment of one of `verdicts` that `author` made over exactly `members` and that stands: no other judgment
+   * replaced it, or only one an act took back. The latest where more than one stands; none when none does.
+   */
+  standingJudgment(
+    verdicts: readonly string[],
+    author: string,
+    members: readonly string[],
+  ): string | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT j.iri FROM judgment j
+         WHERE j.verdict IN (${verdicts.map(() => "?").join(", ")}) AND j.attributed_to = ?
+           AND j.iri NOT IN (SELECT judgment FROM taken_back)
+           AND (SELECT coalesce(group_concat(member, ' '), '') FROM
+                  (SELECT member FROM judgment_member WHERE judgment = j.iri ORDER BY member)) = ?
+         ORDER BY coalesce(j.generated_at_instant, '') DESC, j.iri LIMIT 1`,
+      )
+      .get(
+        ...verdicts.map(short),
+        short(author),
+        members.map(short).sort().join(" "),
+      );
+    return row === undefined ? undefined : long(String(row["iri"]));
   }
 
   /** Each person the pod holds, by IRI: its subject and each related person, in code unit order. */

@@ -4,7 +4,12 @@
 import type { InputSchema } from "../../check.js";
 import { checkInput } from "../../check.js";
 import { withPod } from "../../pod-tools.js";
-import { INPUT_SCHEMAS, type Operation, refusalOf } from "../../app/inputs.js";
+import {
+  INPUT_SCHEMAS,
+  type Operation,
+  refusalOf,
+  WRITE_OPERATIONS,
+} from "../../app/inputs.js";
 import type { PageDoor } from "../../app/page-tools.js";
 import { PAGE_TOOLS } from "../../app/page-tools.js";
 import type { PodApi } from "../../app/pod-api.js";
@@ -103,10 +108,13 @@ async function bodyOf(request: Request): Promise<string | undefined> {
 }
 
 /** The answer to a call that threw: 400 `{ refused }` for a refusal, 423 `{ unopened, refused }` for an `Unopened`, else 500. */
-function failed(error: unknown, path: string): Response {
+function failed(error: unknown, path: string, writing = false): Response {
   if (refused(error))
     return error.outcome === undefined
-      ? json({ refused: error.message }, 400)
+      ? json(
+          { ...(writing && { written: false }), refused: error.message },
+          400,
+        )
       : json({ unopened: error.outcome, refused: error.message }, 423);
   console.error(`${path} failed:`, error);
   return json({ error: FAILED }, 500);
@@ -138,12 +146,24 @@ async function apiAnswer(
   } catch {
     return json({ refused: "the body must be JSON" }, 400);
   }
+  const writing = WRITE_OPERATIONS.includes(operation);
   const checked = INPUT_SCHEMAS[operation].safeParse(input);
-  if (!checked.success) return json({ refused: refusalOf(checked.error) }, 400);
+  if (!checked.success)
+    return json(
+      { ...(writing && { written: false }), refused: refusalOf(checked.error) },
+      400,
+    );
   try {
-    return json(await run.call(api, checked.data));
+    const answered = await run.call(api, checked.data);
+    // A write that wrote nothing answers 400, as every refusal of the API does.
+    return json(
+      answered,
+      writing && (answered as { written?: unknown }).written === false
+        ? 400
+        : 200,
+    );
   } catch (error) {
-    return failed(error, path);
+    return failed(error, path, writing);
   }
 }
 

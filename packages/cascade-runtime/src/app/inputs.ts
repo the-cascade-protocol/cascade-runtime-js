@@ -105,7 +105,36 @@ export const INPUT_SCHEMAS = {
     pod: string,
     refs: z.array(string, { error: "a list of strings" }),
   }),
+  // A write's body is checked by the write itself, which answers what is wrong with it as the feature says (D1).
+  judge: input({
+    pod: string,
+    id: z.unknown(),
+    verdict: z.unknown(),
+    members: z.unknown(),
+    saidBy: z.unknown(),
+  }),
+  annotate: input({
+    pod: string,
+    id: z.unknown(),
+    text: z.unknown(),
+    about: z.unknown(),
+    purpose: z.unknown(),
+    saidBy: z.unknown(),
+  }),
+  retract: input({
+    pod: string,
+    id: z.unknown(),
+    what: z.unknown(),
+    saidBy: z.unknown(),
+  }),
 };
+
+/** The operations that write: the body they take is a write's, and a refusal of it is `{ written: false, refused }`. */
+export const WRITE_OPERATIONS: readonly Operation[] = [
+  "judge",
+  "annotate",
+  "retract",
+];
 
 export type Operation = keyof typeof INPUT_SCHEMAS;
 

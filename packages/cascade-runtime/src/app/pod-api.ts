@@ -29,6 +29,7 @@ import {
 import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
 import type { Session } from "../session.js";
 import { judgeTurtle } from "../turtle-writes.js";
+import type { JsonCall } from "../writes.js";
 import type { Row } from "../row-text.js";
 import {
   citedLabChange,
@@ -229,6 +230,9 @@ export const INPUTS: Readonly<
   refResolve: { pod: string, refs: oneOrStrings },
   refFind: { text: string },
   refCheck: { pod: string, refs: strings },
+  judge: { pod: string },
+  annotate: { pod: string },
+  retract: { pod: string },
 };
 
 /** The operations a client may call, which is every member of `podApi(host)` but `close`. */
@@ -657,12 +661,39 @@ export function podApi(
     async refCheck({ pod, refs = [] }: Input<"refCheck">) {
       return (await podNamed(await known(pod))).refs.check(refs);
     },
+    /** `Session.write.judge` for the host's session on the pod. */
+    judge: ({ pod, ...body }: Input<"judge">) => written("judge", pod, body),
+    /** `Session.write.annotate` for the host's session on the pod. */
+    annotate: ({ pod, ...body }: Input<"annotate">) =>
+      written("annotate", pod, body),
+    /** `Session.write.retract` for the host's session on the pod. */
+    retract: ({ pod, ...body }: Input<"retract">) =>
+      written("retract", pod, body),
     /** The current table versions the pod was matched with that the app's tables do not hold (`Pod.unheldTableVersions`). */
     async unheldTables({ pod: given }: Input<"unheldTables">) {
       const pod = await podNamed(await known(given));
       return { versions: (await pod.unheldTableVersions()) ?? [] };
     },
   };
+
+  /**
+   * The JSON write `call` of the host's session on the pod `given` names, which carries the person making the request
+   * (the request names none): what it wrote, or `{ written: false, ... }` and why. A host with no session writes nothing.
+   */
+  async function written(
+    call: JsonCall,
+    given: string | undefined,
+    body: object,
+  ) {
+    const pod = await podNamed(await known(given));
+    const session = await host.session?.(pod);
+    if (session === undefined)
+      return {
+        written: false as const,
+        refused: "the host gives no session, so nothing is written",
+      };
+    return (session.write[call] as (body: object) => Promise<object>)(body);
+  }
 
   /** What the tables say of `codes`; nothing when they cannot say, which the host is told. */
   function aboutCodes(codes: readonly (string | undefined)[], pod: Pod) {

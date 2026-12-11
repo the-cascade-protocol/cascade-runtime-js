@@ -130,6 +130,11 @@ export interface Performed {
   readonly notKept?: string;
   /** The path of the audit record a write call's step left after itself (U1), which `wrote` does not list. */
   readonly audited?: string;
+  /** What a JSON write answered, with the full name of each reference in the answer that names a thing the pod holds. */
+  readonly answered?: {
+    readonly answer: Readonly<Record<string, unknown>>;
+    readonly named: Readonly<Record<string, string>>;
+  };
 }
 
 /**
@@ -735,6 +740,17 @@ export class CorePod {
     return this.#audited({ wrote: [], refused: why }, call, {
       action: call.action,
       entities: [],
+    });
+  }
+
+  /**
+   * A write call that retries one made already, the same call, id and body: it writes nothing but its own audit record,
+   * which succeeded and names `entities`, what the first call wrote (U1).
+   */
+  retryCall(call: WriteCall, entities: readonly string[]): Promise<Performed> {
+    return this.#audited({ wrote: [] }, call, {
+      action: call.action,
+      entities,
     });
   }
 

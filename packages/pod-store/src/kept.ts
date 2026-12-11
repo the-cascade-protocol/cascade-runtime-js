@@ -109,6 +109,8 @@ export interface StoreCalls {
   activity: Reads["activity"];
   audit: Reads["audit"];
   people: Reads["people"];
+  classesOf: Reads["classesOf"];
+  standingJudgment: Reads["standingJudgment"];
   import: Reads["import"];
   subjects: Reads["subjects"];
   entries: PodIndex["calls"]["entries"];
@@ -278,6 +280,9 @@ export async function keptOn(
       activity: (options) => reads.activity(options),
       audit: (options) => reads.audit(options),
       people: () => reads.people(),
+      classesOf: (name) => reads.classesOf(name),
+      standingJudgment: (verdicts, author, members) =>
+        reads.standingJudgment(verdicts, author, members),
       import: (id) => reads.import(id),
       subjects: () => reads.subjects(),
       entries: calls.entries.bind(calls),
