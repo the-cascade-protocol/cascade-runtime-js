@@ -9,6 +9,7 @@ import { takeTables } from "./tables.js";
 import { workOutExport } from "./export.js";
 import { KINDS, Reads } from "./reads.js";
 import { PodIndex } from "./pod-index.js";
+import { ShortReferences } from "./short-references.js";
 import type { PodStore } from "./index.js";
 import { long, short } from "./terms.js";
 
@@ -30,6 +31,8 @@ export interface EntriesRead {
   memberships(): Promise<readonly (readonly [string, string])[]>;
   /** Whom the record is about: its current version's patient when that is a subject, else whom a counting About ties it to (P8). */
   subjects(record: string): Promise<readonly string[]>;
+  /** The short reference of the thing named, or undefined for a thing with none (R3), or whose reference is a clash's (R6). */
+  referenceOf(name: string): Promise<string | undefined>;
   /** Whether the matcher judgment has lapsed: nothing took it back, and a newer table or rule list stopped it counting (M7). */
   lapsed(judgment: string): Promise<boolean>;
   /** What `review` lists: each item's kind and the records or profiles it names. */
@@ -126,6 +129,7 @@ export async function entriesRead(
          JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
          WHERE denied.member = version.patient AND not_about.about IS about.about)`,
   );
+  const references = new ShortReferences(db);
   const text = (value: unknown): string | null =>
     value === null || value === undefined ? null : String(value);
   const profiles = (): string[] =>
@@ -198,6 +202,9 @@ export async function entriesRead(
           .all(short(record), short(record))
           .map((row) => long(String(row["subject"]))),
       );
+    },
+    referenceOf(name) {
+      return Promise.resolve(references.of(name));
     },
     lapsed(judgment) {
       return Promise.resolve(lapsed.get(short(judgment)) !== undefined);

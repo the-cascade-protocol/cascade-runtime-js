@@ -19,6 +19,7 @@ export * from "./terms.js";
 export * from "./matcher.js";
 export * from "./medications.js";
 export * from "./writes.js";
+export * from "./short-references.js";
 export type { Kept, StoreCalls } from "./kept.js";
 export type { EntryFact } from "./calls.js";
 

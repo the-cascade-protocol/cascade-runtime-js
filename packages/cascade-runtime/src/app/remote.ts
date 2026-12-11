@@ -97,6 +97,10 @@ export function remoteApi(base: string, options: RemoteOptions = {}) {
     codes: (json: In<"codes">) => send("codes", json),
     agreement: (json: In<"agreement">) => send("agreement", json),
     unheldTables: (json: In<"unheldTables">) => send("unheldTables", json),
+    refOf: (json: In<"refOf">) => send("refOf", json),
+    refResolve: (json: In<"refResolve">) => send("refResolve", json),
+    refFind: (json: In<"refFind">) => send("refFind", json),
+    refCheck: (json: In<"refCheck">) => send("refCheck", json),
     close: async () => undefined,
   };
 }

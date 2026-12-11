@@ -32,8 +32,12 @@ describe("A pod gives its things short references, and checks the ones an app or
     const [member] = pod.store.entry(entry)?.members ?? [];
     record = member?.record ?? "";
     version = member?.version ?? "";
-    document = pod.store.imports().items.flatMap((each) => each.documents)[0] ?? "";
-    assert.ok(entry && record && version && document, "the pod reads no allergy");
+    document =
+      pod.store.imports().items.flatMap((each) => each.documents)[0] ?? "";
+    assert.ok(
+      entry && record && version && document,
+      "the pod reads no allergy",
+    );
   });
   after(() => pod.close());
 
@@ -64,7 +68,10 @@ describe("A pod gives its things short references, and checks the ones an app or
   });
 
   it("gives a name it holds nothing under no reference", () => {
-    assert.equal(pod.refs.of("urn:uuid:ffffffff-0000-4000-8000-000000000000"), undefined);
+    assert.equal(
+      pod.refs.of("urn:uuid:ffffffff-0000-4000-8000-000000000000"),
+      undefined,
+    );
     assert.equal(pod.refs.of(ref(record)), undefined);
   });
 
@@ -85,7 +92,12 @@ describe("A pod gives its things short references, and checks the ones an app or
       ["empty", ""],
     ];
     const valid = [real, ref(version), ref(entry), ref(document)];
-    const mix = [...valid, ...wrong.map(([, text]) => text), real, ...wrong.map(([, text]) => text)];
+    const mix = [
+      ...valid,
+      ...wrong.map(([, text]) => text),
+      real,
+      ...wrong.map(([, text]) => text),
+    ];
     assert.deepEqual(
       pod.refs.check(mix).invalid,
       wrong.map(([, text]) => text),
@@ -107,5 +119,25 @@ describe("A pod gives its things short references, and checks the ones an app or
     assert.deepEqual(pod.refs.check(found.map(({ reference }) => reference)), {
       invalid: [`allergy:${real.slice(-12)}`],
     });
+  });
+
+  it("stops pointing an entry's reference at anything once the matcher joins it into another, and keeps its records' and versions' (R5)", async () => {
+    const entries = pod.store.entries({ kind: "allergy" }).items;
+    assert.equal(entries.length, 2);
+    const members = entries.flatMap(
+      (each) => pod.store.entry(each.id)?.members ?? [],
+    );
+    const named = [
+      ...entries.map(({ id }) => id),
+      ...members.flatMap(({ record, version }) => [record, version ?? ""]),
+    ].map((name) => pod.refs.of(name) ?? "");
+    assert.ok(named.every((each) => each !== ""));
+    assert.deepEqual(pod.refs.check(named), { invalid: [] });
+    const matched = await pod.match();
+    assert.equal(matched.refused, undefined, matched.refused);
+    assert.equal(pod.store.entries({ kind: "allergy" }).items.length, 1);
+    const [first, second, ...kept] = named;
+    assert.equal(pod.refs.check([first ?? "", second ?? ""]).invalid.length, 1);
+    assert.deepEqual(pod.refs.check(kept), { invalid: [] });
   });
 });

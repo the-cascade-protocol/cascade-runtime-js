@@ -245,7 +245,7 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
       });
       for (const [operation, input, refused] of [
         ["refCheck", { pod, refs: ref }, /refs must be a list of strings/],
-        ["refCheck", { pod, refs: [1] }, /refs must be a list of strings/],
+        ["refCheck", { pod, refs: [1] }, /refs must be a string/],
         [
           "refResolve",
           { pod, refs: 7 },

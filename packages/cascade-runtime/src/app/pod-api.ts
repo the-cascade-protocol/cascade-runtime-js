@@ -1,7 +1,7 @@
 // What the starter reads of its pods and its reference tables, once, for every host: the Node server, the browser
 // target, the chat, the MCP server and `npm run ask`. A host gives the pods, the tables and what only it knows;
 // every operation takes and gives plain JSON, and refuses bad input with a `Refusal`.
-import { Refusal, Unopened } from "@cascade-runtime/runtime";
+import { referencesIn, Refusal, Unopened } from "@cascade-runtime/runtime";
 import {
   changesIn,
   changeTools,
@@ -144,6 +144,10 @@ const strings: Check = [
   (value) =>
     Array.isArray(value) && value.every((each) => typeof each === "string"),
 ];
+const oneOrStrings: Check = [
+  "a reference or a list of them",
+  (value) => typeof value === "string" || strings[1](value),
+];
 const sortBy: Check = [
   "name or date",
   (value) => value === "name" || value === "date",
@@ -217,6 +221,10 @@ export const INPUTS: Readonly<
   codes: { pod: string, codes: strings },
   agreement: { pod: string },
   unheldTables: { pod: string },
+  refOf: { pod: string, iri: string },
+  refResolve: { pod: string, refs: oneOrStrings },
+  refFind: { text: string },
+  refCheck: { pod: string, refs: strings },
 };
 
 /** The operations a client may call, which is every member of `podApi(host)` but `close`. */
@@ -606,6 +614,28 @@ export function podApi(
     /** How each report that states an ACMG classification stands to the ClinVar row its variant finds (`Pod.agreement`). */
     async agreement({ pod }: Input<"agreement">) {
       return { rows: await (await podNamed(await known(pod))).agreement() };
+    },
+    /** The short reference of a full name (`Pod.refs.of`): none, as `null`, for a name the pod holds nothing under. */
+    async refOf({ pod, iri = "" }: Input<"refOf">) {
+      return { ref: (await podNamed(await known(pod))).refs.of(iri) ?? null };
+    },
+    /** What a reference, or each of a list of them, points at (`Pod.refs.resolve`): `null` for one that points at nothing. */
+    async refResolve({ pod, refs = [] }: Input<"refResolve">) {
+      const found = (await podNamed(await known(pod))).refs;
+      return {
+        resolved:
+          typeof refs === "string"
+            ? (found.resolve(refs) ?? null)
+            : found.resolve(refs).map((each) => each ?? null),
+      };
+    },
+    /** The bracketed references of a text, with where each is (`Pod.refs.find`); it reads no pod. */
+    async refFind({ text = "" }: Input<"refFind">) {
+      return { found: referencesIn(text) };
+    },
+    /** Which of the references are not valid (`Pod.refs.check`). */
+    async refCheck({ pod, refs = [] }: Input<"refCheck">) {
+      return (await podNamed(await known(pod))).refs.check(refs);
     },
     /** The current table versions the pod was matched with that the app's tables do not hold (`Pod.unheldTableVersions`). */
     async unheldTables({ pod: given }: Input<"unheldTables">) {

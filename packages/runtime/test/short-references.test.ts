@@ -114,7 +114,11 @@ describe("A short reference is worked out from a name, and read back, as the voc
     const found = referencesIn(text);
     assert.deepEqual(
       found.map(({ reference }) => reference),
-      ["allergy@r:25a4876c740b", "allergy:25a4876c740b", "judgment:0f3c88e1a7b4"],
+      [
+        "allergy@r:25a4876c740b",
+        "allergy:25a4876c740b",
+        "judgment:0f3c88e1a7b4",
+      ],
     );
     for (const { reference, start, end } of found)
       assert.equal(text.slice(start, end), `[${reference}]`);

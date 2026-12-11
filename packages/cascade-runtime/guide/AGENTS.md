@@ -337,6 +337,25 @@ if (labs.next)
 To write, an app calls the pod: `import`, `connect`, `enter`, `judge` and `match`. Each settles once the store holds
 what it wrote, so a read after it sees it.
 
+### Short references
+
+A thing in a pod is named in full (`urn:uuid:...`, `ni:///sha-256;...`), which costs a model tokens. Its short reference is
+written `kind@marker:id`: the kind word, a marker for a clinical record's kinds (`r` the record, `v` a version, `e` an
+entry) and the first 12 hex characters of the thing's own name, as in `allergy@r:25a4876c740b`, `doc:2bde9d43b34c`,
+`person:7c2d9e415a8b`. The pod holds full names only; a reference is text an app, a prompt or an answer carries. `pod.refs`
+answers four calls, each also the operation of the same name under `POST /api/` (`refOf`, `refResolve`, `refFind`,
+`refCheck`):
+
+- `of(name)`: the reference of a full name, or undefined for a name the pod holds nothing under, and for a thing whose
+  reference two things of its kind share: it points at neither.
+- `resolve(reference)` or `resolve(references)`: for each, `{ iri, kind, is }` (`is` is `record`, `version`, `entry`,
+  `document`, `judgment`, `annotation` or `person`, and a version also gives its `record`), or undefined. A retracted
+  thing, or a record judged entered in error, still resolves.
+- `find(text)`: each `[reference]` the text cites, with `start` and `end`, the offsets of its brackets. A bracket
+  written as a citation is found whether it is valid or not.
+- `check(references)`: `{ invalid }`, those that are badly written, name nothing in the pod, name the wrong kind (`@v`
+  for a record, a condition's id under `lab-result`) or are a full name; each once, in the order given.
+
 ### The model's tools
 
 A model reads a pod through tools on the same calls. `STORE_TOOLS` of `cascade-runtime/tools` lists them, each with a

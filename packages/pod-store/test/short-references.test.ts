@@ -12,7 +12,8 @@ const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @
 @prefix pav: <http://purl.org/pav/> . @prefix oa: <http://www.w3.org/ns/oa#> . `;
 
 const ALLERGY = "urn:uuid:25a4876c-740b-8654-81ef-adf78e45f6d2";
-const ALLERGY_VERSION = "ni:///sha-256;mlP4M3MU6FDEoeHJF6GRr-LuhBzOMUoqUdvgpoWlI18";
+const ALLERGY_VERSION =
+  "ni:///sha-256;mlP4M3MU6FDEoeHJF6GRr-LuhBzOMUoqUdvgpoWlI18";
 const DOCUMENT = "ni:///sha-256;K96dQ7NMCx_qaokgjdYAocBi7_dSJVtKQmYSfWR4rRc";
 const SUBJECT = "urn:uuid:7c2d9e41-5a8b-4f36-b0e2-9d1a4c6f8e53";
 const RELATED = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
@@ -38,9 +39,10 @@ const pointedAt = (index: PodIndex, text: string) => {
 };
 
 const THINGS: readonly (readonly [string, string])[] = [
+  ["records/allergy.ttl", `<${ALLERGY}> a cascade:AllergyOrIntolerance .`],
   [
-    "records/allergy.ttl",
-    `<${ALLERGY}> a cascade:AllergyOrIntolerance . <${ALLERGY_VERSION}> prov:specializationOf <${ALLERGY}> .`,
+    "records/allergy-version.ttl",
+    `<${ALLERGY_VERSION}> prov:specializationOf <${ALLERGY}> .`,
   ],
   [
     "provenance/document.ttl",
@@ -94,7 +96,10 @@ describe("The store gives each kind of thing the reference its name works out ·
       "allergy@r:000000000000",
     ])
       assert.equal(pointedAt(index, text), undefined, text);
-    assert.equal(index.references.of("urn:uuid:ffffffff-0000-4000-8000-000000000000"), undefined);
+    assert.equal(
+      index.references.of("urn:uuid:ffffffff-0000-4000-8000-000000000000"),
+      undefined,
+    );
   });
 
   it("compares an id as bytes: the same id in capitals is a different one", async () => {
@@ -140,12 +145,14 @@ describe("The store gives each kind of thing the reference its name works out ·
   it("keeps nothing of a step that fails", async () => {
     const pod = new MemoryFiles(ADDRESS);
     const index = new PodIndex(newPodStore(), pod, ADDRESS);
-    const [path, turtle] = THINGS[0] ?? ["", ""];
-    await pod.write(path, new TextEncoder().encode(PREFIXES + turtle));
+    const paths = THINGS.slice(0, 2).map(([path]) => path);
+    for (const [path, turtle] of THINGS.slice(0, 2))
+      await pod.write(path, new TextEncoder().encode(PREFIXES + turtle));
     await assert.rejects(
       index.store.step(async () => {
-        await index.take([path]);
+        await index.take(paths);
         assert.ok(pointedAt(index, "allergy@r:25a4876c740b"));
+        assert.ok(pointedAt(index, "allergy@v:9a53f8337314"));
         throw new Error("the step fails");
       }),
     );

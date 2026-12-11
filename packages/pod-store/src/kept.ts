@@ -4,6 +4,7 @@ import type {
   Files,
   KeptStore,
   Layout,
+  ParsedReference,
   StoreRuleList,
   StoreTables,
 } from "@cascade-runtime/runtime";
@@ -11,6 +12,7 @@ import type { PodStore } from "./index.js";
 import { PodMatcher } from "./matcher.js";
 import { PodIndex } from "./pod-index.js";
 import { Reads } from "./reads.js";
+import type { Referred } from "./short-references.js";
 import { TableRows, takeTables } from "./tables.js";
 
 /** The store's SQL, as the package ships it: read from its files on Node, bundled in a browser. */
@@ -123,6 +125,10 @@ export interface StoreCalls {
   codeNames: TableRows["codeNames"];
   retiredCodes: TableRows["retiredCodes"];
   variantRows: TableRows["variantRows"];
+  /** The short reference of the thing named `iri`, or undefined for a thing with none, or whose reference is a clash's. */
+  referenceOf(iri: string): string | undefined;
+  /** What the reference points at, or undefined when nothing has it or two things do (R6). */
+  referenceTo(reference: ParsedReference): Referred | undefined;
 }
 
 /** A store a pod keeps, as `openPod`'s `store` option gives it. */
@@ -276,6 +282,8 @@ export async function keptOn(
       codeNames: (codes) => tableRows().codeNames(codes),
       retiredCodes: (codes) => tableRows().retiredCodes(codes),
       variantRows: (variant) => tableRows().variantRows(variant),
+      referenceOf: (iri) => index.references.of(iri),
+      referenceTo: (reference) => index.references.resolve(reference),
     },
   };
 }

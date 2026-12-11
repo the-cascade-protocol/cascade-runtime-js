@@ -502,6 +502,23 @@ export class Words {
     return this.#remember(words, found[0]?.[0] ?? "");
   }
 
+  /** A note or question a person filed, by its file's name: the annotation `annotations/<name>.ttl` holds. */
+  async #note(words: string, name: string): Promise<string> {
+    const path = `${this.#person.folder}/annotations/${name}.ttl`;
+    const graph = new Graph(
+      await this.#newStore().parse(
+        await readText(this.#vocabulary, path),
+        this.#vocabulary.iri + path,
+      ),
+    );
+    const [note] = graph.subjects(
+      `${RDF}type`,
+      iri("http://www.w3.org/ns/oa#Annotation"),
+    );
+    if (note === undefined) throw new Error(`${path} holds no annotation`);
+    return this.#remember(words, note.value);
+  }
+
   /** A version, `version N of <record>`: the record's versions are numbered in the order its revisions first name them. */
   async versions(record: string): Promise<string[]> {
     return (
@@ -558,6 +575,8 @@ export class Words {
         throw new Error(`"${words}" names no entry in the pod`);
       return this.#remember(words, held);
     }
+    const note = /^the note "([^"]+)"$/.exec(words);
+    if (note !== null) return this.#note(words, note[1] ?? "");
     const reference = await this.reference(words);
     if (reference !== undefined) return reference;
     if (
