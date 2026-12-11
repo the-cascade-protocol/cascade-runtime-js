@@ -50,6 +50,8 @@ export interface Revision {
   readonly observedAsOf: string | null;
   /** The documents it was read from. */
   readonly documents: readonly string[];
+  /** The documents' references, in the same order. */
+  readonly documentRefs?: readonly string[];
   /** The acts that wrote it: an import, an entry session, a connect. */
   readonly acts: readonly string[];
   /** The heads of its record it saw when it was written. */
@@ -99,6 +101,8 @@ export interface ImportRow {
   /** The adapter that converted it, by its plan's label; none for an entry session. */
   readonly adapter: string | null;
   readonly documents: readonly string[];
+  /** The documents' references, in the same order. */
+  readonly documentRefs?: readonly string[];
   /** Records it began. */
   readonly added: number;
   /** Records it gave a new revision of one they already had. */
@@ -272,6 +276,16 @@ const refd = (
   reference: string | undefined,
 ): Record<string, string> =>
   reference === undefined ? {} : { [key]: reference };
+/** `{ documentRefs }` of documents that all have a reference, else nothing. */
+const refsOf = (
+  references: ShortReferences,
+  documents: readonly string[],
+): { documentRefs?: string[] } => {
+  const refs = documents.map((each) => references.of(long(each)));
+  return refs.length > 0 && refs.every((each) => each !== undefined)
+    ? { documentRefs: refs as string[] }
+    : {};
+};
 const list = (rows: DatabaseRow[], column: string): string[] =>
   rows.map((row) => long(String(row[column])));
 
@@ -376,6 +390,8 @@ export interface MemberRead {
   readonly revision: string | null;
   readonly version: string | null;
   readonly documents: readonly string[];
+  /** The documents' references, in the same order. */
+  readonly documentRefs?: readonly string[];
 }
 
 export class Reads {
@@ -490,6 +506,14 @@ export class Reads {
       .all(record)
       .map((row) => {
         const revision = String(row["iri"]);
+        const named = many(
+          "SELECT document AS o FROM revision_document WHERE revision = ? ORDER BY document",
+          revision,
+        );
+        const documents = {
+          documents: named,
+          ...(refs ? refsOf(this.#references, named) : {}),
+        };
         return {
           id: long(revision),
           version: iri(row, "version"),
@@ -499,10 +523,7 @@ export class Reads {
           written: text(row, "generated_at"),
           sourceChanged: text(row, "source_changed"),
           observedAsOf: text(row, "observed_as_of"),
-          documents: many(
-            "SELECT document AS o FROM revision_document WHERE revision = ? ORDER BY document",
-            revision,
-          ),
+          ...documents,
           acts: many(
             "SELECT activity AS o FROM revision_activity WHERE revision = ? ORDER BY activity",
             revision,
@@ -531,20 +552,22 @@ export class Reads {
 
   #importRow(row: DatabaseRow): ImportRow {
     const act = String(row["iri"]);
+    const documents = list(
+      this.db
+        .prepare(
+          "SELECT used FROM activity_used WHERE activity = ? ORDER BY used",
+        )
+        .all(act),
+      "used",
+    );
     return {
       id: long(act),
       kind: Number(row["is_import"]) === 1 ? "import" : "entry",
       started: text(row, "started_at"),
       label: text(row, "label"),
       adapter: text(row, "adapter"),
-      documents: list(
-        this.db
-          .prepare(
-            "SELECT used FROM activity_used WHERE activity = ? ORDER BY used",
-          )
-          .all(act),
-        "used",
-      ),
+      documents,
+      ...refsOf(this.#references, documents),
       added: Number(row["added"]),
       changed: Number(row["changed"]),
     };
@@ -1589,11 +1612,17 @@ export class Reads {
 
   /** Each member of an entry as it stands now, as the vocabulary's `queries/reads/entry.rq` gives them. */
   membersOf(entry: string): MemberRead[] {
-    return this.#members.all(entry).map((row) => ({
-      record: String(row["record"]),
-      revision: row["revision"] === null ? null : String(row["revision"]),
-      version: row["version"] === null ? null : String(row["version"]),
-      documents: JSON.parse(String(row["documents"] ?? "[]")) as string[],
-    }));
+    return this.#members.all(entry).map((row) => {
+      const documents = JSON.parse(
+        String(row["documents"] ?? "[]"),
+      ) as string[];
+      return {
+        record: String(row["record"]),
+        revision: row["revision"] === null ? null : String(row["revision"]),
+        version: row["version"] === null ? null : String(row["version"]),
+        documents,
+        ...refsOf(this.#references, documents),
+      };
+    });
   }
 }

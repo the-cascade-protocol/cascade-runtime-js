@@ -69,7 +69,7 @@ function unreferenced<T>(value: T): T {
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([key]) => !/^(ref|[a-z][A-Za-z]*Ref)$/.test(key))
+      .filter(([key]) => !/^(ref|[a-z][A-Za-z]*Refs?)$/.test(key))
       .map(([key, each]) => [key, unreferenced(each)]),
   ) as T;
 }
@@ -85,6 +85,8 @@ export const TOOL_READS = {
     unreferenced(STORE_READS.record(store, id, history)),
   review: (store: StoreCalls) => unreferenced(STORE_READS.review(store)),
   leftOut: (store: StoreCalls) => unreferenced(STORE_READS.leftOut(store)),
+  imports: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
+    unreferenced(STORE_READS.imports(store, asked)),
   import: (store: StoreCalls, id: unknown) =>
     unreferenced(STORE_READS.import(store, id)),
   subjects: (store: StoreCalls) => unreferenced(STORE_READS.subjects(store)),

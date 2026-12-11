@@ -1131,7 +1131,11 @@ export async function explorerBuild(
   ).map(([call, rows]) => {
     const columns = [
       ...new Set(
-        (rows as readonly object[]).flatMap((row) => Object.keys(row)),
+        (rows as readonly object[]).flatMap((row) =>
+          Object.keys(row).filter(
+            (key) => !/^(ref|[a-z][A-Za-z]*Refs?)$/.test(key),
+          ),
+        ),
       ),
     ];
     const query = queryIndex.get(`${QUERIES}reads/${call}.rq`);

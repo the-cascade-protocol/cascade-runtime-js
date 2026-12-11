@@ -67,6 +67,11 @@ describe("a pod that keeps a store", () => {
     assert.equal("ref" in first!, false);
     assert.equal("ref" in entry, false);
     assert.equal("ref" in (entry.members[0] as object), false);
+    assert.equal("documentRefs" in (entry.members[0] as object), false);
+    const imports = (await run("list_imports", {})) as {
+      items: object[];
+    };
+    assert.equal("documentRefs" in imports.items[0]!, false);
   });
 
   const potassium = (fields?: string[]) =>
@@ -103,6 +108,11 @@ describe("a pod that keeps a store", () => {
     const version = pod.refs.resolve(member!.versionRef!);
     assert.equal(version?.is, "version");
     assert.equal(version?.iri, member!.version);
+    assert.deepEqual(
+      member!.documentRefs!.map((each) => pod.refs.resolve(each)?.iri),
+      member!.documents,
+    );
+    assert.equal(pod.refs.resolve(member!.documentRefs![0]!)?.is, "document");
 
     const read = pod.store.record(member!.ref!);
     assert.equal(read?.id, member!.record);
@@ -117,6 +127,18 @@ describe("a pod that keeps a store", () => {
     assert.equal(pod.refs.resolve(subject!.ref!)?.iri, subject!.id);
     const [started] = pod.store.imports().items;
     assert.equal("ref" in started!, false);
+    assert.deepEqual(
+      started!.documentRefs!.map((each) => pod.refs.resolve(each)?.iri),
+      started!.documents,
+    );
+    const [lead] = pod.store.entry(potassium().ref!)!.members;
+    const revisions = pod.store.record(lead!.ref!, {
+      history: true,
+    })!.revisions!;
+    assert.deepEqual(
+      revisions[0]!.documentRefs!.map((each) => pod.refs.resolve(each)?.iri),
+      revisions[0]!.documents,
+    );
     const [written] = pod.store.import(started!.id)!.records;
     assert.equal(pod.refs.resolve(written!.ref!)?.iri, written!.record);
   });

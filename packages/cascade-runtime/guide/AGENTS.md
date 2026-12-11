@@ -318,22 +318,22 @@ if (labs.next)
   other word, an unknown kind, a limit that is no whole number above 0, or a `fields` that is no list of words
   (`value`, `onsetDate`) is refused.
 - `entry(ref)`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
-  `ref` and its current version's `versionRef`, its current revision, and the documents it came from, the lead's
-  first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
+  `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
+  `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
   full name too. Undefined for an entry the pod does not hold.
 - `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision and version (`versionRef`), the
   `entry` it is in (`entryRef`), and the `judgments` naming it, each with its `ref`, `verdict`, who made it (`by`),
   when (`at`) and whether it `stands`. With `history: true`, every revision in the order the pod wrote them, each with
   its version's `versionRef`. It takes the record's full name too.
 - `counts()`: for each kind, how many records, how many with a current version, and how many entries.
-- `review()`: what waits on the person, one list with a `kind` on each item, the records or revisions it `names` (each
-  with its `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
+- `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
+  (a record or a revision has a `ref`, a profile none) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins.
 - `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
-  `order: "desc"`, a page at a time: when, by which adapter, from which documents, and how many records each began or
-  changed.
+  `order: "desc"`, a page at a time: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
+  records each began or changed.
 - `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
   session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
   `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it, how many
