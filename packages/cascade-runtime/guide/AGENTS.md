@@ -327,7 +327,7 @@ if (labs.next)
   its version's `versionRef`. It takes the record's full name too.
 - `counts()`: for each kind, how many records, how many with a current version, and how many entries.
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
-  (a record or a revision has a `ref`, a profile none) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
+  (a record has a `ref`; a revision or a profile none) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins.
 - `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
