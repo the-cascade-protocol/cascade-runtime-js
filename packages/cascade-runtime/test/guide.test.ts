@@ -50,7 +50,8 @@ interface Block {
 
 /**
  * Each part of the guide, by its heading, and each block fenced as js in document order; a block fenced as ts is an
- * app's configuration, shown and not run.
+ * app's configuration, and one fenced as `js internal` writes through the runtime's internal path, each shown and not
+ * run.
  */
 function read(guide: string): {
   sections: Map<string, string[]>;
@@ -64,10 +65,10 @@ function read(guide: string): {
     if (fence !== undefined) {
       if (line.startsWith("```")) {
         assert.ok(
-          ["js", "ts"].includes(fence.language),
-          `a block under "${heading}" is fenced as "${fence.language}", not js or ts`,
+          ["js", "ts", "js internal"].includes(fence.language),
+          `a block under "${heading}" is fenced as "${fence.language}", not js, js internal or ts`,
         );
-        if (fence.language === "ts") {
+        if (fence.language !== "js") {
           fence = undefined;
           continue;
         }

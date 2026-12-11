@@ -39,8 +39,8 @@ thing: it uses the templates' placeholders and the IRIs a call returned. It neve
 has not said is theirs. It opens a folder once, awaits each call, and passes no address.
 
 A result with `refused` is the rules turning the person's data down: nothing was written, so show them the reason. A
-thrown error is the app's mistake: an unknown kind, Turtle that is not one judgment, a member that names no record, a
-folder holding files but no pod, a call after `close`. Only `look` of a folder or file that is no export is the
+thrown error is the app's mistake: an unknown kind, a member that names no record, a folder holding files but no pod,
+a call after `close`. Only `look` of a folder or file that is no export is the
 person's doing, caught below.
 
 ## The starter
@@ -57,8 +57,19 @@ which an app writes itself: `pickExport()` returns the folder they chose,
 
 ```js
 import { openPod } from "cascade-runtime";
-const pod = await openPod("pods/mine", { title: "My records" });
+const pod = await openPod("pods/mine", {
+  title: "My records",
+  app: { name: "my-health-app", version: "1.0.0" },
+});
+const session = await pod.session({ requestingPerson: pod.subject });
 ```
+
+`app` is the app, by the `name` and `version` of its package.json: every write is made through it. A pod opened with
+none reads, and writes nothing. Each write is made on a session, `pod.session({ requestingPerson })`, for the person
+using the app: the pod's subject, or a related person the pod holds, by IRI or `person:` reference, or `null`, given so
+on purpose, for no one. Nothing defaults, and nothing is authenticated: the app says who the person is. A session never
+changes; another person is another session. Every write leaves an audit record, refused or not, naming the person, the
+app and the call: `pod.store.audit()` lists them, newest first.
 
 Every pod keeps a store beside it: `pod.store` gives the calls that read it (see [Read](#read)), and the store is kept
 between sessions.
@@ -333,9 +344,12 @@ if (labs.next)
   not carry, and its findings.
 - `subjects()`: whom the pod is about, each subject with each patient profile a judgment ties to them or unties,
   counted as theirs or not.
+- `audit({ limit, cursor })`: each write made on a session, newest first: the call (`enter`, `judge`, `annotate`,
+  `retract`), whether it was refused and why, the person it was made for, the app, the runtime that recorded it and
+  what it wrote.
 
-To write, an app calls the pod: `import`, `connect`, `enter`, `judge` and `match`. Each settles once the store holds
-what it wrote, so a read after it sees it.
+To write, an app calls the pod, `import`, `connect` and `match`, and makes a person's entries and judgments on a
+session. Each settles once the store holds what it wrote, so a read after it sees it.
 
 ### The model's tools
 
@@ -357,13 +371,18 @@ A model reads a pod through tools on the same calls. `STORE_TOOLS` of `cascade-r
 
 ## Enter what the person wrote
 
+**Writing is changing (#1279).** A session's entries and judgments are about to be JSON calls. The Turtle below is
+what the runtime's internal path takes today, `enterTurtle(session, turtle)` and `judgeTurtle(session, turtle)`: no
+part of the package's exports, and likely to change. Its examples, and the later ones that write with them, are shown
+and not run.
+
 The app names each entry session once, a new `urn:uuid:` kept in its Turtle, so
 its records keep their names on every replay; `enter` refuses
 `<urn:cascade:this-entry>`. The record is `<urn:cascade:output-0>` and its content
 `<urn:cascade:output-0-version>`.
 One template per kind; every value typed goes in through `text()`.
 
-```js
+```js internal
 const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
 @prefix dct: <http://purl.org/dc/terms/> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
@@ -420,7 +439,7 @@ async function saved(step) {
   if (done.refused) await showPerson(`Not saved: ${done.refused}`);
   return done.judgment;
 }
-const entered = (turtle) => saved(pod.enter(turtle));
+const entered = (turtle) => saved(enterTurtle(session, turtle));
 
 const reaction = 'Hives, then "my throat closed"\nwithin minutes';
 await entered(allergy(pod, { allergen: "Peanuts", reaction }));
@@ -447,7 +466,7 @@ has none.
 The session's `cascade:AuthorRole` association names who asserted what the entry states, with the capacity they
 state it in: `cascade:PatientRole` for the subject, `cascade:RelatedPersonRole` for another person, whose record
 (a `cascade:RelatedPerson` draft) names them. An entry that names no `cascade:EntererRole` association is
-recorded by whoever runs the pod: the subject, unless `pod.enter(turtle, { recorder })` names another person's IRI.
+recorded by the session's person.
 
 ## Judge
 
@@ -463,7 +482,7 @@ time and that author, and the same name again states the same and writes nothing
 that is no lowercase `urn:uuid:`, or that the pod has for something else, throws. A judgment of a record the pod does not hold
 is kept, not refused.
 
-```js
+```js internal
 function judgment(pod, reason, statements) {
   return `${PREFIXES}
 <urn:cascade:this-judgment> a cascade:Judgment ;
@@ -501,7 +520,7 @@ const before = (pod, earlier, later, reason) =>
     ...members([earlier, later]),
     `cascade:earlierMember <${earlier}>`,
   ]);
-const judged = (turtle) => saved(pod.judge(turtle));
+const judged = (turtle) => saved(judgeTurtle(session, turtle));
 
 /** Whether a judgment that still stands, and is not the person's, joins this record to another. */
 async function joinedByTheMatcher(record) {
@@ -556,10 +575,10 @@ A link names two records or more and the one it is from, as `cascade:fromMember`
 
 A note or a visit question is a Web Annotation: `oa:Annotation`, `oa:motivatedBy` `oa:commenting` or
 `oa:questioning`, an `oa:hasTarget` of each record it is about, and an `oa:hasBody` that is an `oa:TextualBody`. It is
-named and filed with `pod.judge`, as a judgment is.
+named and filed as a judgment is.
 
-A judgment, a note or a retraction that names no `cascade:EntererRole` association is recorded by whoever runs the
-pod: the subject, unless `pod.judge(turtle, { recorder })` names another person's IRI.
+A judgment, a note or a retraction that names no `cascade:EntererRole` association is recorded by the session's
+person.
 
 When a newer rule list stops joining pairs the matcher joined, `pod.store.review()` lists a `no-longer-joined` item
 for each pair now apart, naming its two records. Show it to the person, who answers each pair once. A Same over the
@@ -573,7 +592,7 @@ An export can carry another person's records, a child's, under a hospital the lo
 records (`holdsSubjectsRecords`). `bringIn` claims that profile too. Only `claimedProfiles`, shown to the person,
 catches it: retract the About of any profile not theirs.
 
-```js
+```js internal
 const isMine = (profile) => askPerson("Are these your records?", { profile });
 async function confirmClaims(imported) {
   for (const { profile, judgment: claim } of imported?.claimedProfiles ?? [])
@@ -598,7 +617,7 @@ pod holds: it takes no record of an arrival by itself.
 Then offer each entry that joins more than one record, a pair at a time. File a Different over a pair the person
 says no to.
 
-```js
+```js internal
 const fileOnly = { claim: false, match: false };
 const filed = await bringIn(pickExport(), fileOnly);
 for (const profile of filed?.unclaimedProfiles ?? [])
@@ -613,6 +632,11 @@ for (const { id } of (await pod.store.entries({ limit: 500 })).items.filter(
       if (!(await askPerson("Are these the same?", [one, other])))
         await judged(different(pod, [one, other], "not the same"));
 }
+```
+
+Close the pod once the app is done with it.
+
+```js
 await pod.close();
 ```
 

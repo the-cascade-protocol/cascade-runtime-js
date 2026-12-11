@@ -31,6 +31,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { resolved } from "../src/node/resolved.js";
 import { podReads, podsIn } from "cascade-runtime/tools/node";
+import { APP, enterAsSubject } from "./writing.js";
 import {
   type Door,
   offeredTools,
@@ -628,7 +629,7 @@ describe("proposals.test.ts", () => {
       owner = made.owner;
       await made.close();
       patient = subject;
-      reads = podReads(podsIn(folder));
+      reads = podReads(podsIn(folder, { app: APP }));
       const entry = await reads.write!({
         pod: "p",
         model: FILED_BY,
@@ -694,7 +695,7 @@ describe("proposals.test.ts", () => {
 
     /** What the check says of `proposal`, and what a write of it answers, over a fresh read of the pod; nothing is written. */
     async function refusedBy(proposal: Proposal) {
-      const again = podReads(podsIn(folder));
+      const again = podReads(podsIn(folder, { app: APP }));
       try {
         const before = await filesNow();
         const checked = await again.check!({ pod: "p", proposal });
@@ -813,7 +814,7 @@ describe("proposals.test.ts", () => {
     });
 
     it("passes the check of an entry, a judgment and a retraction the pod accepts, and shows each", async () => {
-      const again = podReads(podsIn(folder));
+      const again = podReads(podsIn(folder, { app: APP }));
       try {
         for (const proposal of [
           {
@@ -835,10 +836,28 @@ describe("proposals.test.ts", () => {
     it("reads a write as a related person's when the host names her as the person who runs the pod", async () => {
       const own = await mkdtemp(join(tmpdir(), "runner-"));
       try {
-        const made = await openPod(join(own, "p"));
+        // The pod holds her, a related person its subject entered, under the name the pod gave her.
+        const made = await openPod(join(own, "p"), { app: APP });
         const subject = made.subject;
-        await made.close();
-        const again = podReads(podsIn(own), { runner: SALLY });
+        let sally = "";
+        try {
+          const family = await enterAsSubject(
+            made,
+            `@prefix cascade: <${CASCADE}> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix prov: <${PROV}> .
+<urn:uuid:5f0c2a7e-3b1d-4e8a-9c64-2d7b1e0a3f58> a prov:Activity ;
+  prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:AuthorRole, cascade:PatientRole ] .
+<urn:cascade:output-0> a cascade:RelatedPerson .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ; foaf:name "Sally" .
+`,
+          );
+          assert.equal(family.refused, undefined, family.refused);
+          sally = made.store.people().find((one) => one !== subject)!;
+        } finally {
+          await made.close();
+        }
+        const again = podReads(podsIn(own, { app: APP }), { runner: sally });
         try {
           const written = await again.write!({
             pod: "p",
@@ -860,7 +879,7 @@ describe("proposals.test.ts", () => {
           // The act that wrote the entry names her as the person who said it and wrote it down.
           assert.ok(
             texts.some(
-              (text) => text.includes(written.id!) && text.includes(SALLY),
+              (text) => text.includes(written.id!) && text.includes(sally),
             ),
             "no file of the pod names her with the entry",
           );
@@ -880,7 +899,7 @@ describe("proposals.test.ts", () => {
         runner?: string,
       ) {
         const again = podReads(
-          podsIn(folder),
+          podsIn(folder, { app: APP }),
           runner === undefined ? {} : { runner },
         );
         try {

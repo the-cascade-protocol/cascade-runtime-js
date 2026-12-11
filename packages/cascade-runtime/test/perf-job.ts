@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tablesBeside } from "cascade-runtime";
+import { appPackageUrl } from "@cascade-runtime/runtime";
 import { probing, type Seen, timed } from "@cascade-runtime/runtime/probe";
 import { type Loaded } from "./perf-floor.js";
 import { type FileOpsRun } from "./perf-scenarios/file-ops.js";
@@ -14,6 +15,7 @@ import { chromeTrace } from "./perf-trace.js";
 import { openFolderPod } from "../src/node/folder-pod.js";
 import { filesBeside, resolved } from "../src/node/resolved.js";
 import { keptStore } from "../src/node/store.js";
+import { APP } from "./writing.js";
 
 export const SECRET = "t-shirt abacus yo-yo zoom drop-down felt-tip";
 
@@ -122,7 +124,12 @@ export async function openedAt(folder: string, encrypted: boolean) {
     tables: await tablesBeside(dirname(folder)),
     keepStore: keptStore,
   };
-  return openFolderPod(parts, folder, encrypted ? { secret: SECRET } : {});
+  const app = appPackageUrl(APP);
+  return openFolderPod(
+    parts,
+    folder,
+    encrypted ? { secret: SECRET, app } : { app },
+  );
 }
 
 /** A scenario at a size, the first part of the names of its rows and files. */
