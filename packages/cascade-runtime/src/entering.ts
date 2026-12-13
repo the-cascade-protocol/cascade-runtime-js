@@ -318,7 +318,7 @@ function name(
         );
       return value;
     }
-    if (found.is === "version" || found.is === "entry")
+    if (["version", "entry", "profile", "revision"].includes(found.is))
       throw new Refusal(
         `${key} names ${found.is === "entry" ? "an" : "a"} ${found.is}, ${value}: it takes a record or a code, named by a reference or a full name`,
       );

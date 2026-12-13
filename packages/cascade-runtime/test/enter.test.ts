@@ -226,6 +226,15 @@ describe("A session enters records as JSON · session.write.enter", () => {
         /names a version/,
       ],
       [
+        "a revision where a record is named",
+        session,
+        medicine({
+          reasonCondition: pod.store.record(asthma.ref)?.current?.revisionRef,
+        }),
+        {},
+        /names a revision/,
+      ],
+      [
         "the id of another body",
         session,
         { id: firstId, records: [record("condition", asthmaFields)] },

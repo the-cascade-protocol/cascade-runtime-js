@@ -234,8 +234,8 @@ WHERE (version.patient IS NULL
 
 -- What each short reference of the vocabulary's runtime/short-references.feature points at: the thing's kind word, the
 -- marker its kind takes ('' for none), the id worked out from its name (src/short-references.ts), and what it is: a
--- record, a version, an entry, a document, a judgment, an annotation or a person. The ids are compared as bytes, so a
--- reference in capitals finds nothing. Kept as the rows it is worked out from are: a take adds the things of the files
+-- record, a version, an entry, a document, a judgment, an annotation, a person, a patient profile or a revision. The
+-- ids are compared as bytes, so a reference in capitals finds nothing. Kept as the rows it is worked out from are: a take adds the things of the files
 -- it loads, and an entry's row is put and dropped with the entry's. A thing's own reference is found by the id its name
 -- gives and the rows of that id, which are few.
 CREATE TABLE IF NOT EXISTS short_reference (

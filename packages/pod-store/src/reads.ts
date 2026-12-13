@@ -40,6 +40,8 @@ export const KINDS: Readonly<Record<string, string>> = {
 
 export interface Revision {
   readonly id: string;
+  /** Its reference, `revision:id`. */
+  readonly ref?: string;
   readonly version: string | null;
   /** The reference of its version. */
   readonly versionRef?: string;
@@ -79,6 +81,8 @@ export interface RecordRead {
   /** Its current revision and that revision's version (C2); null when none of its revisions is left. */
   readonly current: {
     readonly revision: string;
+    /** The reference of the revision, `revision:id`. */
+    readonly revisionRef?: string;
     readonly version: string;
     /** The reference of the version, `kind@v:id`. */
     readonly versionRef?: string;
@@ -187,6 +191,8 @@ export interface ImportRead extends ImportRow {
     readonly ref?: string;
     readonly kind: string;
     readonly revision: string;
+    /** The revision's reference, `revision:id`. */
+    readonly revisionRef?: string;
     readonly arrived: "added" | "changed";
   }[];
   readonly notCarried: readonly NotCarried[];
@@ -198,7 +204,7 @@ export type { Page } from "./paging.js";
 
 export interface Profile {
   readonly id: string;
-  /** None for a patient profile, which no kind of reference names. */
+  /** The profile's reference, `patient-profile:id`. */
   readonly ref?: string;
   /** Counted as the subject's: a standing About, and no standing NotAbout by a person (M2, M2a). */
   readonly counted: boolean;
@@ -507,6 +513,7 @@ export class Reads {
           ? null
           : {
               revision: long(String(row["revision"])),
+              ...refd("revisionRef", refOf(String(row["revision"]))),
               version: long(String(row["version"])),
               ...refd("versionRef", refOf(version)),
             },
@@ -540,6 +547,7 @@ export class Reads {
         };
         return {
           id: long(revision),
+          ...(refs ? refd("ref", this.#references.of(long(revision))) : {}),
           version: iri(row, "version"),
           ...(refs
             ? refd("versionRef", this.#references.of(iri(row, "version") ?? ""))
@@ -1106,6 +1114,10 @@ export class Reads {
         ...refd("ref", this.#references.of(long(String(each["record"])))),
         kind: KINDS[String(each["kind"])] ?? String(each["kind"]),
         revision: long(String(each["revision"])),
+        ...refd(
+          "revisionRef",
+          this.#references.of(long(String(each["revision"]))),
+        ),
         arrived:
           Number(each["changed"]) === 1
             ? ("changed" as const)

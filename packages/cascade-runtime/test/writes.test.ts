@@ -40,6 +40,9 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
   let amlodipine: Found;
   let allergy: Found;
   let sallyRef: string;
+  /** A patient profile and a revision, each cited by the reference a read gave: things no write takes yet. */
+  let profileRef: string;
+  let revisionRef: string;
 
   const rows = <T extends object>(page: { items: readonly T[] }) => page.items;
   /** The full name of an import the pod holds: a thing it holds that no reference names. */
@@ -97,6 +100,12 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     lisinopril = entryOf("medication", "lisinopril");
     amlodipine = entryOf("medication", "amlodipine")[0]!;
     allergy = entryOf("allergy", "")[0]!;
+    profileRef = pod.store.subjects()[0]?.profiles[0]?.ref ?? "";
+    revisionRef = pod.store.record(lab.iri)?.current?.revisionRef ?? "";
+    assert.ok(
+      profileRef && revisionRef,
+      "the pod reads no profile or revision",
+    );
   });
   after(() => pod.close());
 
@@ -407,6 +416,16 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /is an entry/ },
         ],
         [
+          "a patient profile for a member",
+          () => judgeBody({ members: [profileRef, lisinopril[1]!.ref] }),
+          { refused: /is a profile/ },
+        ],
+        [
+          "a revision for a member",
+          () => judgeBody({ members: [revisionRef, lisinopril[1]!.ref] }),
+          { refused: /is a revision/ },
+        ],
+        [
           "taking an allergy",
           () => judgeBody({ verdict: "taking", members: [allergy.ref] }),
           { refused: /whether a medication is taken/ },
@@ -495,6 +514,16 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /is a person/ },
         ],
         [
+          "a patient profile",
+          () => body({ about: [profileRef] }),
+          { refused: /is a profile/ },
+        ],
+        [
+          "a revision",
+          () => body({ about: [revisionRef] }),
+          { refused: /is a revision/ },
+        ],
+        [
           "an id with another text",
           () => ({ ...first, text: "Reworded." }),
           { refused: /names what another call wrote/ },
@@ -526,6 +555,12 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         ["a version", () => body(lab.version), { refused: /is a version/ }],
         ["an entry", () => body(allergy.entry), { refused: /is an entry/ }],
         ["a person", () => body(sallyRef), { refused: /is a person/ }],
+        [
+          "a patient profile",
+          () => body(profileRef),
+          { refused: /is a profile/ },
+        ],
+        ["a revision", () => body(revisionRef), { refused: /is a revision/ }],
         [
           "an import's full name: held, but with no reference",
           () => body(importName()),

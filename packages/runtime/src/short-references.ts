@@ -48,6 +48,11 @@ export const REFERENCE_KINDS: ReadonlyMap<
     classes: [`${CASCADE}Subject`, `${CASCADE}RelatedPerson`],
     marked: false,
   })
+  .set("patient-profile", {
+    classes: [`${CASCADE}PatientProfile`],
+    marked: false,
+  })
+  .set("revision", { classes: [`${CASCADE}Revision`], marked: false })
   .set("doc", { classes: [], marked: false });
 
 const KIND_OF_CLASS: ReadonlyMap<string, string> = new Map(
@@ -56,7 +61,7 @@ const KIND_OF_CLASS: ReadonlyMap<string, string> = new Map(
   ),
 );
 
-/** The kind word of a class (its full IRI), or undefined for a class with no kind: a patient profile, an organization, a server. */
+/** The kind word of a class (its full IRI), or undefined for a class with no kind: an organization, a server. */
 export function kindOfClass(cls: string): string | undefined {
   return KIND_OF_CLASS.get(cls);
 }
