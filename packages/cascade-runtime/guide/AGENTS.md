@@ -135,7 +135,7 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
   if (claim)
     for (const profile of filed.unclaimedProfiles)
       await session.write.judge({
-        id: newId(),
+        id: `urn:uuid:${crypto.randomUUID()}`,
         verdict: "about",
         subject: pod.refs.of(pod.subject),
         members: [pod.refs.of(profile)],
@@ -281,7 +281,7 @@ if (
   else {
     for (const profile of brought.unclaimedProfiles)
       await hospitalSession.write.judge({
-        id: newId(),
+        id: `urn:uuid:${crypto.randomUUID()}`,
         verdict: "about",
         subject: hospitalPod.refs.of(hospitalPod.subject),
         members: [hospitalPod.refs.of(profile)],
