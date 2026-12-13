@@ -10,6 +10,8 @@ import { APP } from "./writing.js";
 const id = () => `urn:uuid:${crypto.randomUUID()}`;
 const RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm";
 const SNOMED = "http://snomed.info/sct";
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const V3_ROLE = "http://terminology.hl7.org/CodeSystem/v3-RoleCode";
 
 interface Entered {
   records: { ref: string; version: string; entry: string }[];
@@ -120,6 +122,134 @@ describe("A session enters records as JSON · session.write.enter", () => {
     assert.equal(said("reasonCondition"), pod.refs.resolve(asthma.ref)!.iri);
     assert.equal(said("reasonCode"), "http://snomed.info/id/195967001");
     assert.equal(said("medicationUseStartDate"), "2024-01-05T08:00:00Z");
+  });
+
+  it("enters a concern, and reads it back from the conditions list with its category, its words and its onset year", async () => {
+    await session.write.enter({
+      id: id(),
+      records: [
+        {
+          kind: "condition",
+          fields: {
+            conditionName: "Worried about her sleep",
+            conditionCategory: "health-concern",
+            narrativeText: "Wakes twice a night since the move.",
+            onsetDate: "2024",
+          },
+        },
+      ],
+    });
+    const concerns = pod.store
+      .entries({
+        kind: "condition",
+        fields: ["conditionCategory", "narrativeText", "onsetDate"],
+      })
+      .items.filter(({ conditionCategory }) => conditionCategory !== undefined);
+    assert.deepEqual(
+      concerns.map(({ name, conditionCategory, narrativeText, onsetDate }) => ({
+        name,
+        conditionCategory,
+        narrativeText,
+        onsetDate,
+      })),
+      [
+        {
+          name: "Worried about her sleep",
+          conditionCategory: "health-concern",
+          narrativeText: "Wakes twice a night since the move.",
+          onsetDate: "2024",
+        },
+      ],
+    );
+  });
+
+  it("enters a quick note as an observation of the text kind, and reads it back from the observations list with its words", async () => {
+    await session.write.enter({
+      id: id(),
+      records: [
+        {
+          kind: "observation",
+          fields: {
+            resultValueKind: `${CASCADE}TextResultValue`,
+            resultValueText: "about five hours",
+            narrativeText: "Said she felt tired.",
+          },
+        },
+      ],
+    });
+    const notes = pod.store.entries({
+      kind: "observation",
+      fields: ["resultValueText", "narrativeText"],
+    }).items;
+    assert.deepEqual(
+      notes.map(({ resultValueText, narrativeText }) => ({
+        resultValueText,
+        narrativeText,
+      })),
+      [
+        {
+          resultValueText: "about five hours",
+          narrativeText: "Said she felt tired.",
+        },
+      ],
+    );
+  });
+
+  it("enters a parent as a related person; a session opened as them files a note said by them, which activity() reads back as theirs; the same body again answers the same reference", async () => {
+    const body = {
+      id: id(),
+      records: [
+        {
+          kind: "related-person",
+          fields: {
+            name: "Sally",
+            relationshipToSubject: { system: V3_ROLE, code: "MTH" },
+            relationshipToSubjectSince: "2015",
+          },
+        },
+      ],
+    };
+    const answered = (await session.write.enter(body)) as {
+      records: { ref: string }[];
+    };
+    const [{ ref: sallyRef = "" } = {}] = answered.records;
+    assert.match(sallyRef, /^person:[0-9a-f]{12}$/);
+    assert.deepEqual(answered.records, [{ ref: sallyRef }]);
+    const sally = pod.refs.resolve(sallyRef)!.iri;
+    assert.deepEqual(
+      pod.store.people().filter((one) => one !== pod.subject),
+      [sally],
+    );
+
+    const before = held();
+    assert.deepEqual(await session.write.enter({ ...body }), answered);
+    assert.equal(held(), before);
+
+    const asSally = await pod.session({ requestingPerson: sallyRef });
+    const note = (await asSally.write.annotate({
+      id: id(),
+      text: "She has had this since she was small.",
+      about: [asthma.ref],
+      purpose: "comment",
+    })) as { annotation: string };
+    const said = await session.write.annotate({
+      id: id(),
+      text: "Mum says the same.",
+      about: [asthma.ref],
+      purpose: "comment",
+      saidBy: sallyRef,
+    });
+    const saidBy = (answer: object) =>
+      pod.store
+        .activity()
+        .items.find(
+          ({ id: each }) =>
+            each ===
+            pod.refs.resolve((answer as { annotation: string }).annotation)
+              ?.iri,
+        )
+        ?.saidBy.map(({ name }) => name);
+    assert.deepEqual([saidBy(note), saidBy(said)], [["Sally"], ["Sally"]]);
   });
 
   it("refuses what the rules refuse, and writes nothing but its audit record; a reference that names nothing is invalid", async () => {
@@ -316,6 +446,23 @@ describe("A session enters records as JSON · session.write.enter", () => {
         },
         {},
         /a date is written as/,
+      ],
+      [
+        "a related person whose relationship is in a system the vocabulary does not hold",
+        session,
+        {
+          records: [
+            record("related-person", {
+              name: "Dan",
+              relationshipToSubject: {
+                system: "http://snomed.info/sct",
+                code: "66839005",
+              },
+            }),
+          ],
+        },
+        {},
+        /conform to the vocabulary's shapes.*relationship to the subject/s,
       ],
       [
         "a session for no one, with no saidBy, entering",
