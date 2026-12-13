@@ -208,7 +208,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "get_record",
-    "One record: its kind, its current revision and version, the entry it is in, the judgments naming it, and with history every revision in the order the pod wrote them.",
+    "One record: its kind, its current revision and version, the entry it is in, the judgments naming it or one of its revisions, and with history every revision in the order the pod wrote them.",
     {
       record: id("record"),
       history: { type: "boolean", description: "Every revision too." },

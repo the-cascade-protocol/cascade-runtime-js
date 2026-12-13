@@ -379,8 +379,8 @@ if (labs.next)
   answer that stands, the newest first. The newest is picked before anything else, so where its person or judgment has no
   reference, neither key is there, and an older answer is never shown in its place. Undefined for an entry the pod does not hold.
 - `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision (`revisionRef`) and version (`versionRef`), the
-  `entry` it is in (`entryRef`), and the `judgments` naming it, each with its `ref`, `verdict`, who made it (`by`),
-  when (`at`) and whether it `stands`. With `history: true`, every revision in the order the pod wrote them, each with
+  `entry` it is in (`entryRef`), and the `judgments` naming it or one of its revisions, each with its `ref`, `verdict`,
+  who made it (`by`), when (`at`), whether it `stands` and its `members`, every record, revision or profile it names, each as a reference. With `history: true`, every revision in the order the pod wrote them, each with
   its `ref` and its version's `versionRef`. It takes the record's full name too.
 - `counts()`: for each kind, how many records, how many with a current version, and how many entries.
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
@@ -548,7 +548,11 @@ and says why:
   (`store.record(...).revisions[].ref`, or its `current.revisionRef`), two different revisions, never a record's or an
   entry's reference. It outranks every clock: the earlier state is not the record's current one while the later stands,
   and an entry whose members' current states a Before orders leads with the later's record. Revisions of two records no
-  Same joins are filed too, and change nothing. Answers `{ judgment: "judgment:..." }`.
+  Same joins are filed too, and change nothing. Answers `{ judgment: "judgment:..." }`. A Before is read back in
+  `store.record(...).judgments` of the record of each revision, once, its `earlier` (and `earlierRef`, a `revision:`
+  reference) saying which revision is the earlier, and its `members` the two revisions it names (compare with the record's
+  `current.revisionRef` or its `revisions[].ref`): the member that is not the `earlier` is the later, so two Befores of one
+  revision tell apart by it. Its `ref` is what `retract` takes, and `stands` is false once retracted.
 - `judge({ id, verdict, from, to, saidBy })` with `verdict` `givenForLink` or `isAboutLink`: that a medicine, test or
   procedure was given for conditions, or that a concern or question is about records. `from` is one record (an
   `isAboutLink`'s may be a note, its `annotation:` reference) and `to` is one or more records, none of them the `from`;

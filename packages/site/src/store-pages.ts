@@ -198,12 +198,14 @@ ${table(
     iris(revision.documents),
     markup`${revision.acts.map((act, index) => markup`${index > 0 && markup`<br>`}${importLink(act, null)}`)}`,
   ]),
-)}<h2>Judgments that name it</h2>
+)}<h2>Judgments that name it or a revision of it</h2>
 ${table(
-  ["judgment", "verdict", "by", "at", "stands"],
+  ["judgment", "verdict", "earlier", "members", "by", "at", "stands"],
   record.judgments.map((judgment) => [
     iris([judgment.id]),
     judgment.verdict === null ? null : short(judgment.verdict),
+    judgment.earlier === undefined ? null : iris([judgment.earlier]),
+    judgment.members?.join(", ") ?? null,
     judgment.by === null ? null : iris([judgment.by]),
     judgment.at,
     judgment.stands ? "yes" : "no",
