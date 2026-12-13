@@ -232,6 +232,7 @@ describe("The store gives each kind of thing the reference its name works out ·
 
   it("gives the review item of an unanswered patient profile the two bodies that answer it, and that of a related person a version names none", async () => {
     const SECOND = "urn:uuid:9a53f833-7314-4e1b-b8c6-3f2d1a0e5c47";
+    const OTHER_SUBJECT = "urn:uuid:5e0b8d27-3c61-4a94-8f12-d7b6a3c09e48";
     const SECOND_VERSION =
       "ni:///sha-256;CMVJZrtTlT-XS2y6CvRWFW3r9Pi9GmNMlC-jzs1doZs";
     const SECOND_REVISION =
@@ -267,6 +268,21 @@ describe("The store gives each kind of thing the reference its name works out ·
           { isMe: body("about"), notMe: body("notAbout") },
         ],
       ],
+    );
+    // Where two people are the pod's subjects, which one a body would say it for is no one's to choose.
+    await pod.write(
+      "people/other.ttl",
+      new TextEncoder().encode(
+        `${PREFIXES}<${OTHER_SUBJECT}> a cascade:Subject .`,
+      ),
+    );
+    await index.take(["people/other.ttl"]);
+    assert.deepEqual(
+      new Reads(store.db)
+        .review()
+        .filter(({ kind }) => kind === "profile-unanswered")
+        .map(({ answers }) => answers),
+      [undefined, undefined],
     );
   });
 

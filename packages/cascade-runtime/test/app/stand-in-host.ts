@@ -130,10 +130,11 @@ export function standIn(
         return entry.titled ?? entry.title !== undefined;
       },
       head: undefined,
-      // A reference is its kind and the name: a profile's `patient-profile:<iri>`, the subject's `person:<iri>`.
+      // A reference is its kind and the name: a profile's `patient-profile:<iri>`, the subject's `person:<iri>`, and
+      // a person's too for each name `other.related` gives.
       refs: {
         of: (iri: string) =>
-          `${iri === `urn:test:${name}/subject` ? "person" : "patient-profile"}:${iri}`,
+          `${iri === `urn:test:${name}/subject` || (other("related")?.() as string[] | undefined)?.includes(iri) ? "person" : "patient-profile"}:${iri}`,
       },
       // A store that holds no entry, for the reads PodApi makes of the pod's medications and labs, and its counts; its
       // review is `other.review`'s.

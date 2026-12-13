@@ -175,6 +175,7 @@ async function brought({
   title,
   imports,
   waiting = [],
+  related = [],
   restarts = false,
   disclaims = [],
   claimFails,
@@ -183,6 +184,7 @@ async function brought({
   title?: string;
   imports: Imports[];
   waiting?: string[];
+  related?: string[];
   restarts?: boolean;
   disclaims?: string[];
   claimFails?: "throws" | "refuses";
@@ -208,6 +210,7 @@ async function brought({
           return undefined;
         },
         other: {
+          related: () => related,
           review: () => {
             reviews += 1;
             return waiting
@@ -609,6 +612,18 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     assert.equal(disclaimed.shown.broughtIn, true);
     assert.deepEqual(disclaimed.judged, []);
     assert.deepEqual(disclaimed.retitled, []);
+  });
+
+  it("files no About over a related person the pull names as its patient, which `judge` takes none over, and leaves the pod untitled", async () => {
+    const sam = "urn:uuid:related-person-of-the-pull";
+    const brings = await brought({
+      imports: [{ ...FIRST_TRY, named: [PROFILE, sam], unclaimed: [sam] }],
+      related: [sam],
+    });
+    assert.equal(brings.shown.broughtIn, true);
+    assert.deepEqual(brings.judged, []);
+    assert.deepEqual(brings.retitled, []);
+    assert.equal(brings.matches.length, 1);
   });
 
   it("claims the profile, titles the pod and runs the matcher once, when a bring is tried again after its claim failed", async () => {
