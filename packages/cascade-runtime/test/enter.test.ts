@@ -316,7 +316,13 @@ describe("A session enters records as JSON · session.write.enter", () => {
     });
     const entering = id();
     const table: [string, Session, object, object, RegExp][] = [
-      ["no record", session, { records: [] }, {}, /at least one/],
+      [
+        "no record",
+        session,
+        { records: [] },
+        {},
+        /records is a list of at least 1/,
+      ],
       [
         "a drafting model named like the record the call enters",
         session,
