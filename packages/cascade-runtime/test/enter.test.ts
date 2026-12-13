@@ -510,6 +510,29 @@ describe("A session enters records as JSON · session.write.enter", () => {
         /a code is \{ system, code \}/,
       ],
       [
+        "a related person's givenName, which only name stands for",
+        session,
+        { records: [record("related-person", { givenName: "Dan" })] },
+        {},
+        /givenName.*related-person|related-person.*givenName/s,
+      ],
+      [
+        "a condition's givenName",
+        session,
+        {
+          records: [record("condition", { ...asthmaFields, givenName: "Foo" })],
+        },
+        {},
+        /givenName.*condition/s,
+      ],
+      [
+        "a condition's name, which only a related person has",
+        session,
+        { records: [record("condition", { ...asthmaFields, name: "Foo" })] },
+        {},
+        /name.*related person.*condition|name.*condition.*related person/s,
+      ],
+      [
         "a session for no one, with no saidBy, entering",
         noOne,
         { records: [record("condition", asthmaFields)] },

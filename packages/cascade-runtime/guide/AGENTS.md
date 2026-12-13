@@ -417,7 +417,7 @@ The app names each entry session once, with the `id`: a new lowercase `urn:uuid:
 again answers the same references and writes nothing new (the same rules as [Judge](#judge)), and its records keep their
 names on every replay. Each record is a `kind`, a kind word (`allergy`, `condition`, `immunization`, `procedure`,
 `medication`, `lab-result`) or the full name of its class, and its `fields`: each key a property's local name in the
-vocabulary (`conditionName`, `onsetDate`), or `name` for a person's `foaf:name`, each value typed by the property's declared range:
+vocabulary (`conditionName`, `onsetDate`), or `name`, the one FOAF key taken, for a related person's `foaf:name` and no other kind's, each value typed by the property's declared range:
 
 - a string for text, a whole number for an integer, a number for a decimal, `true` or `false` for a boolean;
 - a date or a time is a string whose form picks its type: `"2019"` a year, `"2019-04"` a month, `"2019-04-12"` a day,
@@ -436,7 +436,7 @@ A parent or a carer is a record of kind `related-person`, with the fields `name`
 in HL7 v3 RoleCode, `"http://terminology.hl7.org/CodeSystem/v3-RoleCode"`, or HL7 v2 table 0131, `"http://terminology.hl7.org/CodeSystem/v2-0131"`, and no
 other system), `relationshipToSubjectText` and `relationshipToSubjectSince`. It answers `{ ref }` with a `person:` reference
 and no `version` or `entry`: the person has neither. That reference is a `saidBy`, or the `requestingPerson` of
-`pod.session`.
+`pod.session`. A person entered without a `name` is filed, and `saidBy` shows its `name` as `null`, so give each one.
 
 ```js
 /** Enters one record; what the call answered, the reason shown to the person when it wrote nothing. */
