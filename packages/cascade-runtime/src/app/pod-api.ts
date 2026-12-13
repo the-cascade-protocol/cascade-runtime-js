@@ -361,7 +361,7 @@ async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
 
 /**
  * Those of `profiles` that are patient profiles, which `judge` takes an About over: a related person that a record names
- * as its patient is listed as an unanswered profile and is left for the person, as its review item carries no answers.
+ * as its patient is none, and the review lists no item for them.
  */
 function claimable(pod: Pod, profiles: readonly string[]) {
   return profiles.filter((profile) =>
