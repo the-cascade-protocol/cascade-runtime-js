@@ -34,12 +34,10 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
 
   it("names each verdict's members, how many it takes, and the family it replaces", () => {
     assert.match(API_VERSION, /^\d+\.\d+\.\d+$/);
-    assert.deepEqual(VERDICTS.same.members, {
-      key: "members",
-      named: ["recordReference", "fullName"],
-      min: 2,
-    });
-    assert.deepEqual(VERDICTS.taking.members.named, [
+    assert.deepEqual(VERDICTS.same.members, [
+      { key: "members", named: ["recordReference", "fullName"], min: 2 },
+    ]);
+    assert.deepEqual(VERDICTS.taking.members[0]?.named, [
       "medicationReference",
       "fullName",
     ]);

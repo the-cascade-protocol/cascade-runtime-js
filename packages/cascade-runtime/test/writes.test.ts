@@ -572,7 +572,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           "one record named twice the same: the rules refuse it",
           () =>
             judgeBody({ members: [lisinopril[0]!.ref, lisinopril[0]!.ref] }),
-          { refused: /at least two records/ },
+          { refused: /at least 2 records/ },
         ],
         [
           "a version for a member",
@@ -597,7 +597,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "taking an allergy",
           () => judgeBody({ verdict: "taking", members: [allergy.ref] }),
-          { refused: /whether a medication is taken/ },
+          { refused: /taking takes medications only/ },
         ],
         [
           "said by an allergy",
