@@ -465,6 +465,19 @@ describe("A session enters records as JSON · session.write.enter", () => {
         /conform to the vocabulary's shapes.*relationship to the subject/s,
       ],
       [
+        "a related person's relationship that is a code of no character",
+        session,
+        {
+          records: [
+            record("related-person", {
+              relationshipToSubject: { system: V3_ROLE, code: "" },
+            }),
+          ],
+        },
+        {},
+        /a code is \{ system, code \}/,
+      ],
+      [
         "a session for no one, with no saidBy, entering",
         noOne,
         { records: [record("condition", asthmaFields)] },
