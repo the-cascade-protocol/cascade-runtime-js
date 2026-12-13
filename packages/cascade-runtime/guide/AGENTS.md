@@ -416,19 +416,26 @@ The app names each entry session once, with the `id`: a new lowercase `urn:uuid:
 again answers the same references and writes nothing new (the same rules as [Judge](#judge)), and its records keep their
 names on every replay. Each record is a `kind`, a kind word (`allergy`, `condition`, `immunization`, `procedure`,
 `medication`, `lab-result`) or the full name of its class, and its `fields`: each key a property's local name in the
-vocabulary (`conditionName`, `onsetDate`), each value typed by the property's declared range:
+vocabulary (`conditionName`, `onsetDate`), or `name`, the one FOAF key taken, for a related person's `foaf:name` and no other kind's, each value typed by the property's declared range:
 
 - a string for text, a whole number for an integer, a number for a decimal, `true` or `false` for a boolean;
 - a date or a time is a string whose form picks its type: `"2019"` a year, `"2019-04"` a month, `"2019-04-12"` a day,
   `"2019-04-12T10:00:00Z"` a moment;
 - a code or another record is its IRI, or a reference to the record, or `{ system, code }` with the `system` URI of a code
-  system the vocabulary names (`"http://snomed.info/sct"`, `"http://www.nlm.nih.gov/research/umls/rxnorm"`); and a
-  list of these for several values.
+  system the vocabulary names (`"http://snomed.info/sct"`, `"http://www.nlm.nih.gov/research/umls/rxnorm"`); a property
+  that holds any literal (a related person's `relationshipToSubject`) takes `{ system, code }` as the code typed by that
+  URI; and a list of these for several values.
 
 A key the vocabulary defines no property of, a value its range cannot hold, a code system the vocabulary gives no IRI
 form, a nested value (a dosage, a reference range) and a kind the pod files nowhere are refused, and nothing is written.
 A medication says whether it came from a prescription or a list, `prescribedOrReported` `"prescribed"` or
-`"reportedUse"`. Each version names the pod's subject as its `patient` unless its fields name one.
+`"reportedUse"`. Each version of a clinical record names the pod's subject as its `patient` unless its fields name one.
+
+A parent or a carer is a record of kind `related-person`, with the fields `name`, `relationshipToSubject` (`{ system, code }`
+in HL7 v3 RoleCode, `"http://terminology.hl7.org/CodeSystem/v3-RoleCode"`, or HL7 v2 table 0131, `"http://terminology.hl7.org/CodeSystem/v2-0131"`, and no
+other system), `relationshipToSubjectText` and `relationshipToSubjectSince`. It answers `{ ref }` with a `person:` reference
+and no `version` or `entry`: the person has neither. That reference is a `saidBy`, or the `requestingPerson` of
+`pod.session`. A person entered without a `name` is filed, and `saidBy` shows its `name` as `null`, so give each one.
 
 ```js
 /** Enters one record; what the call answered, the reason shown to the person when it wrote nothing. */

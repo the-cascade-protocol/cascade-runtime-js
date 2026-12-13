@@ -16,6 +16,7 @@ import {
 import type { NotWritten, WriteContext } from "./writes.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const FOAF = "http://xmlns.com/foaf/0.1/";
 const PROV = "http://www.w3.org/ns/prov#";
 const OWL = "http://www.w3.org/2002/07/owl#";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -35,6 +36,8 @@ const INTEGERS = [
 const REAL = ["decimal", "double", "float"].map((name) => `${XSD}${name}`);
 
 interface Property {
+  /** The property's full name, in the namespace the vocabulary defines it in. */
+  readonly iri: string;
   readonly object: boolean;
   /** The datatypes a literal property's values are of, as its range gives them: none when it gives none. */
   readonly ranges: readonly string[];
@@ -48,7 +51,10 @@ export interface Vocabulary {
 
 const READ = new WeakMap<Shapes, Vocabulary>();
 
-/** The properties the vocabulary defines in its namespace, by local name, and each code system's `void:uriSpace` by its `cascade:codingSystemUri`. */
+/**
+ * The properties the vocabulary defines in its namespace, and in FOAF's (a person's `foaf:name`), by local name, and each
+ * code system's `void:uriSpace` by its `cascade:codingSystemUri`. A name both define is the vocabulary's.
+ */
 export function vocabularyOf(shapes: Shapes): Vocabulary {
   const held = READ.get(shapes);
   if (held !== undefined) return held;
@@ -79,10 +85,13 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
   const stems = new Map<string, string>();
   for (const [s, p, o] of shapes.terms) {
     if (p.value !== `${RDF}type` || s.termType !== "NamedNode") continue;
+    const namespace = [CASCADE, FOAF].find((each) => s.value.startsWith(each));
     if (
-      s.value.startsWith(CASCADE) &&
+      namespace !== undefined &&
       (o.value === `${OWL}DatatypeProperty` ||
-        o.value === `${OWL}ObjectProperty`)
+        o.value === `${OWL}ObjectProperty`) &&
+      (namespace === CASCADE ||
+        !properties.has(s.value.slice(namespace.length)))
     ) {
       const ranges = of(s, `${RDFS}range`).flatMap((range) =>
         range.termType === "NamedNode"
@@ -91,7 +100,8 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
               .flatMap(list)
               .map(({ value }) => value),
       );
-      properties.set(s.value.slice(CASCADE.length), {
+      properties.set(s.value.slice(namespace.length), {
+        iri: s.value,
         object: o.value === `${OWL}ObjectProperty`,
         ranges,
       });
@@ -117,16 +127,23 @@ export interface EnterRecord {
   fields: { [key: string]: unknown };
 }
 
-/** The class a record's `kind` names: a kind word of a clinical record or the full name of such a class. */
+const RELATED_PERSON = `${CASCADE}RelatedPerson`;
+
+/** The class a record's `kind` names: a kind word of a clinical record, `related-person`, or the full name of such a class. */
 function classOf(kind: string): string {
+  if (kind === "related-person" || kind === RELATED_PERSON)
+    return RELATED_PERSON;
   const word = REFERENCE_KINDS.get(kind);
   if (word !== undefined && word.marked) return word.classes[0]!;
   const found = IRI.test(kind) ? kindOfClass(kind) : undefined;
   if (found !== undefined && REFERENCE_KINDS.get(found)?.marked === true)
     return kind;
-  const words = [...REFERENCE_KINDS]
-    .filter(([, { marked }]) => marked)
-    .map(([each]) => each);
+  const words = [
+    ...[...REFERENCE_KINDS]
+      .filter(([, { marked }]) => marked)
+      .map(([each]) => each),
+    "related-person",
+  ];
   throw new Refusal(
     `${JSON.stringify(kind)} is no kind of record this pod files: a kind word (${words.join(", ")}) or the full name of its class`,
   );
@@ -250,7 +267,19 @@ function plain(value: number): string {
   return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
-/** The Turtle literal of a value of a literal property, typed by the property's range. */
+/** Whether `value` is written as a code in a system, `{ system, code }` and no more. */
+const isCode = (value: unknown): value is { system: unknown; code: unknown } =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.keys(value).length === 2 &&
+  "system" in value &&
+  "code" in value;
+
+/**
+ * The Turtle literal of a value of a literal property, typed by the property's range. A property that holds any literal
+ * (`rdfs:Literal`) takes a code in a system, as the literal of the code typed by the system's URI.
+ */
 function literal(
   key: string,
   ranges: readonly string[],
@@ -261,6 +290,19 @@ function literal(
       `${key} takes ${ranges.length === 0 ? "a string" : named(ranges)}, not ${shown}`,
     );
   const typed = (text: string, type: string) => `"${text}"^^<${type}>`;
+  if (isCode(value) && ranges.includes(`${RDFS}Literal`)) {
+    const { system, code } = value;
+    if (
+      typeof system !== "string" ||
+      !IRI.test(system) ||
+      typeof code !== "string" ||
+      code === ""
+    )
+      throw new Refusal(
+        `${key}: a code is { system, code }, the system its URI and the code at least a character`,
+      );
+    return `${quoted(code)}^^<${system}>`;
+  }
   if (typeof value === "string") {
     const date = dateTypeOf(value);
     if (date !== undefined && ranges.includes(date)) return typed(value, date);
@@ -324,15 +366,8 @@ function name(
       );
     return found.iri;
   }
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.keys(value).length === 2 &&
-    "system" in value &&
-    "code" in value
-  ) {
-    const { system, code } = value as { system: unknown; code: unknown };
+  if (isCode(value)) {
+    const { system, code } = value;
     if (typeof system !== "string" || typeof code !== "string" || code === "")
       throw new Refusal(
         `${key}: a code is { system, code }, each a string, the code at least a character`,
@@ -351,8 +386,8 @@ function name(
 
 /**
  * The entry's Turtle (A12): a session named `id`, authored by `author` in `role`, and for each record a draft of its kind's
- * class and its version, whose properties are the fields typed by their ranges. A version names `subject` as its patient
- * unless its fields name one.
+ * class and its version, whose properties are the fields typed by their ranges. A clinical record's version names `subject`
+ * as its patient unless its fields name one; a related person's names none.
  *
  * @throws Refusal for a kind no record's class is, a key the vocabulary defines no property of, and a value its range cannot hold.
  */
@@ -374,14 +409,24 @@ export function entryTurtle(args: {
       const property = vocabulary.properties.get(key);
       if (property === undefined)
         throw new Refusal(
-          `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE}`,
+          `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE} or, for a person's name, of ${FOAF}`,
         );
+      if (property.iri.startsWith(FOAF)) {
+        if (key !== "name")
+          throw new Refusal(
+            `${key} is a FOAF property and no field of a ${kind}: the only FOAF key taken is name, of a related person`,
+          );
+        if (cls !== RELATED_PERSON)
+          throw new Refusal(
+            `name is a field of a related person only: a ${kind} has no name field`,
+          );
+      }
       const values = valuesOf(value);
       if (values.length === 0)
         throw new Refusal(
           `${key} holds an empty list: it holds a value or a list of them`,
         );
-      return `  <${CASCADE}${key}> ${values
+      return `  <${property.iri}> ${values
         .map((each) => {
           if (!property.object) return literal(key, property.ranges, each);
           const iri = name(key, vocabulary, resolve, held, each);
@@ -393,11 +438,15 @@ export function entryTurtle(args: {
         })
         .join(" , ")} ;`;
     });
-    if (!("patient" in fields))
+    if (cls !== RELATED_PERSON && !("patient" in fields))
       statements.push(`  <${CASCADE}patient> <${subject}> ;`);
     return `<urn:cascade:output-${position}> a <${cls}> .
-<urn:cascade:output-${position}-version> <${PROV}specializationOf> <urn:cascade:output-${position}> ;
-${statements.join("\n").replace(/ ;$/, " .")}
+${[
+  `<urn:cascade:output-${position}-version> <${PROV}specializationOf> <urn:cascade:output-${position}> ;`,
+  ...statements,
+]
+  .join("\n")
+  .replace(/ ;$/, " .")}
 `;
   });
   return `<${id}> a <${PROV}Activity> ;
@@ -406,16 +455,32 @@ ${statements.join("\n").replace(/ ;$/, " .")}
 ${drafts.join("")}`;
 }
 
-/** What `enter` answers: for each record of the body, in order, its reference, its first version's and the entry that holds it now. */
+/**
+ * What `enter` answers: for each record of the body, in order, its reference, its first version's and the entry that holds it
+ * now; for a related person its `person:` reference alone, which has no version or entry reference.
+ */
 export async function enteredAnswer(
-  store: Pick<StoreCalls, "record">,
+  store: Pick<StoreCalls, "record" | "people">,
   id: string,
   records: readonly EnterRecord[],
-): Promise<{ records: { ref: string; version: string; entry: string }[] }> {
+): Promise<{
+  records: (
+    { ref: string } | { ref: string; version: string; entry: string }
+  )[];
+}> {
   const answered = [];
   for (const [position, { kind }] of records.entries()) {
-    const word = kindOfClass(classOf(kind))!;
+    const cls = classOf(kind);
+    const word = kindOfClass(cls)!;
     const name = await enteredRecordName(id, position);
+    if (cls === RELATED_PERSON) {
+      if (!store.people().includes(name))
+        throw new Error(
+          `the person ${name} of ${id} is not in the pod after it was entered`,
+        );
+      answered.push({ ref: referenceOf(name, word)! });
+      continue;
+    }
     const found = store.record(name, { history: true });
     const first = found?.revisions?.[0]?.version;
     if (
