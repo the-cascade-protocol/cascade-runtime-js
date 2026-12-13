@@ -36,3 +36,22 @@ describe("Choosing the files a build loads · Layout.loads()", () => {
     assert.equal(laidOut.loads(laidOut.preferences), true);
   });
 });
+
+describe("Telling an act's file from another · Layout.inActFolder()", () => {
+  it("takes the files of the imports', sessions' and syncs' folders, and no file of the retractions', messages' or records'", async () => {
+    const laidOut = await layout();
+    const stem = "dd000000-0000-4000-8000-000000000004";
+    const folders = [
+      "provenance/imports/dd",
+      "provenance/activities/dd",
+      "provenance/syncs/dd",
+      "judgments/retractions/dd",
+      "conversations/dd",
+      "records/allergies/dd",
+    ];
+    assert.deepEqual(
+      folders.filter((folder) => laidOut.inActFolder(`${folder}/${stem}.ttl`)),
+      folders.slice(0, 3),
+    );
+  });
+});
