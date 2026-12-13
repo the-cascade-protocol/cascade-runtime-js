@@ -348,7 +348,10 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
         }),
         {
           status: 400,
-          body: { written: false, invalid: ["allergy@r:000000000000"] },
+          body: {
+            written: false,
+            invalid: [{ key: "members", ref: "allergy@r:000000000000" }],
+          },
         },
       );
       const refused = await call("annotate", { ...question, id: "x" });
@@ -363,7 +366,10 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
           verdict: "erroneous",
           members: ["allergy@r:000000000000"],
         }),
-        { written: false, invalid: ["allergy@r:000000000000"] },
+        {
+          written: false,
+          invalid: [{ key: "members", ref: "allergy@r:000000000000" }],
+        },
       );
       // A body the write refuses answers 400 `{ written: false, refused }`. It leaves its refused audit record when the pod
       // it is for can be named; one that names no pod (no JSON, no object, a pod that is no string) or a pod there is none
