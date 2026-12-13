@@ -81,13 +81,25 @@ function unreferenced<T>(value: T): T {
   ) as T;
 }
 
+/**
+ * An entry without the taking answers, which name their person and judgment by reference: the model's tools give what
+ * they gave before the reads did.
+ */
+function unanswered<T extends object>(entry: T): T {
+  return Object.fromEntries(
+    Object.entries(entry).filter(
+      ([key]) => key !== "takingAnswer" && key !== "takingAnswers",
+    ),
+  ) as T;
+}
+
 /** The reads as the model's tools give them: the same answers, whole rows for entries, and no reference. */
 export const TOOL_READS = {
   ...STORE_READS,
   entries: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
     unreferenced(store.entries(entriesAsked(asked), "whole")),
   entry: (store: StoreCalls, id: unknown) =>
-    unreferenced(STORE_READS.entry(store, id)),
+    unanswered(unreferenced(STORE_READS.entry(store, id))),
   record: (store: StoreCalls, id: unknown, history = false) =>
     unreferenced(STORE_READS.record(store, id, history)),
   review: (store: StoreCalls) => unreferenced(STORE_READS.review(store)),

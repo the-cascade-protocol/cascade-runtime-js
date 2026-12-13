@@ -9,6 +9,7 @@ import {
 } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { requestBodyDigest } from "@cascade-runtime/runtime";
+import { TOOL_READS } from "../src/store-tools.js";
 import { canonicalJson } from "../src/writes.js";
 import { APP, enterAsSubject } from "./writing.js";
 
@@ -219,8 +220,13 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     assert.equal(again?.records, 1);
   });
 
-  it("judges two records the same, and joins their entry; a later answer about a medicine replaces the one before and both stay", async () => {
+  it("judges two records the same, and joins their entry; a later answer about a medicine replaces the one before and both stay, and the entry shows the answer that stands beside its status", async () => {
     const [one, other] = lisinopril;
+    const medication = (name: string) =>
+      rows(pod.store.entries({ kind: "medication", q: name }))[0]!;
+    const statusBefore = medication("amlodipine").status;
+    assert.equal(medication("amlodipine").takingAnswer, undefined);
+    assert.equal(pod.store.entry(amlodipine.entry)?.takingAnswers, undefined);
     const before = rows(pod.store.entries({ kind: "medication" })).length;
     const written = await session.write.judge({
       id: id(),
@@ -239,6 +245,50 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       pod.store.entry(pod.store.record(one!.ref)?.entryRef ?? "")?.members
         .length,
       2,
+    );
+
+    // An answer over each of the joined records, the later one a related person's: the entry's own answer is the newest,
+    // every answer that stands is in its detail, and neither touches its status.
+    const lisinoprilStatus = medication("lisinopril").status;
+    const said = await session.write.judge({
+      id: id(),
+      verdict: "taking",
+      members: [one!.ref],
+    });
+    const hers = await sally.write.judge({
+      id: id(),
+      verdict: "notSureIfTaking",
+      members: [other!.ref],
+    });
+    const mine = (said as { judgment: string }).judgment;
+    const sallys = (hers as { judgment: string }).judgment;
+    const shownAnswers = pod.store.entry(
+      medication("lisinopril").ref ?? "",
+    )?.takingAnswers;
+    assert.deepEqual(
+      shownAnswers?.map(({ answer, saidBy, judgment }) => [
+        answer,
+        saidBy,
+        judgment,
+      ]),
+      [
+        ["notSureIfTaking", sallyRef, sallys],
+        ["taking", pod.refs.of(pod.subject), mine],
+      ],
+    );
+    assert.match(shownAnswers?.[0]?.at ?? "", /^\d{4}-\d\d-\d\dT/);
+    assert.deepEqual(medication("lisinopril").takingAnswer, shownAnswers?.[0]);
+    assert.deepEqual(
+      pod.store.entry(medication("lisinopril").ref ?? "")?.takingAnswer,
+      shownAnswers?.[0],
+    );
+    assert.equal(medication("lisinopril").status, lisinoprilStatus);
+    // The model's tools are given the entry as before: the answers name a person and a judgment by reference.
+    assert.deepEqual(
+      Object.keys(
+        TOOL_READS.entry(pod.store, medication("lisinopril").ref),
+      ).filter((key) => key.startsWith("takingAnswer")),
+      [],
     );
 
     const taking = await session.write.judge({
@@ -267,6 +317,25 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       ],
     ]);
 
+    // Only the answer that stands is in the entry, the one it replaced is not, and the status is what it was.
+    const answerOf = () => ({
+      row: medication("amlodipine").takingAnswer,
+      detail: pod.store.entry(amlodipine.entry)?.takingAnswers,
+    });
+    const asked = (verdict: string, judgment: unknown) => [
+      verdict,
+      (judgment as { judgment: string }).judgment,
+    ];
+    assert.deepEqual(
+      [answerOf().row].map((row) => [row?.answer, row?.judgment]),
+      [asked("stoppedTaking", stopped)],
+    );
+    assert.deepEqual(
+      answerOf().detail?.map(({ answer, judgment }) => [answer, judgment]),
+      [asked("stoppedTaking", stopped)],
+    );
+    assert.equal(medication("amlodipine").status, statusBefore);
+
     // The answer taken back no longer replaces the one before it, which stands again.
     await session.write.retract({
       id: id(),
@@ -278,6 +347,18 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         ?.judgments.map(({ stands: standing }) => standing),
       [true, false],
     );
+    assert.deepEqual(
+      answerOf().detail?.map(({ answer, judgment }) => [answer, judgment]),
+      [asked("taking", taking)],
+    );
+
+    // Taken back too, none stands, and the entry has no answer key at all.
+    await session.write.retract({
+      id: id(),
+      what: (taking as { judgment: string }).judgment,
+    });
+    assert.deepEqual(answerOf(), { row: undefined, detail: undefined });
+    assert.equal(medication("amlodipine").status, statusBefore);
   });
 
   it("attributes what Sally said to her, in her role, and writes it down as whoever runs the pod", async () => {
