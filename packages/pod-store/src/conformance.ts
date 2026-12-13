@@ -10,6 +10,7 @@ import { workOutExport } from "./export.js";
 import { KINDS, Reads } from "./reads.js";
 import { PodIndex } from "./pod-index.js";
 import { ShortReferences } from "./short-references.js";
+import { type TakingAnswered, TakingAnswers } from "./taking-answers.js";
 import type { PodStore } from "./index.js";
 import { long, short } from "./terms.js";
 
@@ -51,6 +52,8 @@ export interface EntryShows {
   readonly abatement: string | null;
   readonly statusFrom: string | null;
   readonly lead: string;
+  /** The entry's own answer to "are you taking this?" (L3), by full names; none when no answer stands. */
+  readonly takingAnswer: TakingAnswered | null;
 }
 
 const CLASSES = new Map(
@@ -95,7 +98,7 @@ export async function entriesRead(
   );
   const holding = db.prepare(`SELECT entry FROM ${members} WHERE record = ?`);
   const row = db.prepare(
-    `SELECT entry.kind, entry.status, entry.criticality, entry.abatement, entry.status_from, entry.lead
+    `SELECT entry.iri, entry.kind, entry.status, entry.criticality, entry.abatement, entry.status_from, entry.lead
      FROM entry_member member JOIN entry ON entry.iri = member.entry WHERE member.record = ?`,
   );
   const leftOut = db.prepare(
@@ -130,6 +133,7 @@ export async function entriesRead(
          WHERE denied.member = version.patient AND not_about.about IS about.about)`,
   );
   const references = new ShortReferences(db);
+  const answers = new TakingAnswers(db);
   const text = (value: unknown): string | null =>
     value === null || value === undefined ? null : String(value);
   const profiles = (): string[] =>
@@ -170,6 +174,9 @@ export async function entriesRead(
         abatement: text(shown["abatement"]),
         statusFrom: from === null ? null : long(from),
         lead: long(String(shown["lead"])),
+        takingAnswer:
+          answers.of([String(shown["iri"])]).get(String(shown["iri"]))?.[0] ??
+          null,
       });
     },
     current(record) {

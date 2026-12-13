@@ -9,6 +9,7 @@ import {
 } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { requestBodyDigest } from "@cascade-runtime/runtime";
+import { TOOL_READS } from "../src/store-tools.js";
 import { canonicalJson } from "../src/writes.js";
 import { APP, enterAsSubject } from "./writing.js";
 
@@ -261,8 +262,9 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     });
     const mine = (said as { judgment: string }).judgment;
     const sallys = (hers as { judgment: string }).judgment;
-    const shownAnswers = pod.store.entry(medication("lisinopril").ref ?? "")
-      ?.takingAnswers;
+    const shownAnswers = pod.store.entry(
+      medication("lisinopril").ref ?? "",
+    )?.takingAnswers;
     assert.deepEqual(
       shownAnswers?.map(({ answer, saidBy, judgment }) => [
         answer,
@@ -281,6 +283,13 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       shownAnswers?.[0],
     );
     assert.equal(medication("lisinopril").status, lisinoprilStatus);
+    // The model's tools are given the entry as before: the answers name a person and a judgment by reference.
+    assert.deepEqual(
+      Object.keys(
+        TOOL_READS.entry(pod.store, medication("lisinopril").ref),
+      ).filter((key) => key.startsWith("takingAnswer")),
+      [],
+    );
 
     const taking = await session.write.judge({
       id: id(),
