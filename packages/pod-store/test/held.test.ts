@@ -50,6 +50,18 @@ describe("what the store kept beside a pod gives a step", () => {
     assert.deepEqual(held.shownFrom(["urn:x:allergyV1"]), new Map());
   });
 
+  it("counts each record the documents brought a revision of once, and none for a document that brought none", () => {
+    assert.deepEqual(
+      [
+        ["urn:x:first"],
+        ["urn:x:first", "urn:x:second"],
+        ["urn:x:elsewhere"],
+        [],
+      ].map((documents) => [...held.recordsBroughtBy(documents)]),
+      [["urn:x:allergy"], ["urn:x:allergy"], [], []],
+    );
+  });
+
   it("names of each series the version the pod's files describe that none of them revises", () => {
     assert.deepEqual(
       held.namedVersions(),

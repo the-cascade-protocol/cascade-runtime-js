@@ -1249,8 +1249,9 @@ export async function fileExport(
   readonly notCarried: readonly NotCarried[];
   readonly schemaRulesBroken: readonly SchemaRuleBroken[];
 }> {
-  const { pod, writes, newStore, time } = context;
-  let unchanged = 0;
+  const { pod, writes, newStore, time, held: store } = context;
+  const repeating = new Set<string>();
+  const keptAlready = new Set<string>();
   const changeTimesDropped: ChangeTimeDropped[] = [];
   const notCarried: NotCarried[] = [];
   const schemaRulesBroken: SchemaRuleBroken[] = [];
@@ -1264,11 +1265,11 @@ export async function fileExport(
   const served = new Set<string>();
   for (const [done, found] of documents.entries()) {
     const documentIri = await documentName(found.bytes);
-    if (
-      kept.has(documentIri) ||
-      (await pod.read(layout.storedBytes.path(documentIri))) !== undefined
-    )
+    if (kept.has(documentIri)) continue;
+    if ((await pod.read(layout.storedBytes.path(documentIri))) !== undefined) {
+      keptAlready.add(documentIri);
       continue;
+    }
     const document: AdapterDocument = {
       iri: documentIri,
       bytes: found.bytes,
@@ -1320,7 +1321,7 @@ export async function fileExport(
       );
       for (const arrival of arriving) {
         const repeated = await held.repeats(arrival);
-        if (repeated) unchanged += 1;
+        if (repeated) repeating.add(arrival.record.value);
         const older = repeated
           ? held.holding(arrival)
           : await held.revise(arrival, writes);
@@ -1377,6 +1378,10 @@ export async function fileExport(
         );
     }
   }
+  const unchanged = new Set([
+    ...repeating,
+    ...store.recordsBroughtBy([...keptAlready]),
+  ]).size;
   if (revisions === undefined || kept.size === 0)
     return {
       activity: undefined,

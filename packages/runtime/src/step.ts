@@ -149,6 +149,8 @@ export interface HeldState {
   shownFrom(
     members: readonly string[],
   ): ReadonlyMap<string, ReadonlySet<string>>;
+  /** The records that have a revision derived from one of the documents: those the documents brought a state of (A1). */
+  recordsBroughtBy(documents: readonly string[]): ReadonlySet<string>;
   /** The version of each series the pod names (M10), by series: of those its own files describe, the newest. */
   namedVersions(): ReadonlyMap<string, readonly string[]>;
   /**
