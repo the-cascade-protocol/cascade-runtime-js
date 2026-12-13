@@ -6,6 +6,7 @@
 import type { Referred, StoreCalls } from "@cascade-runtime/pod-store";
 import {
   type CorePod,
+  enteredRecordName,
   type Performed,
   referenceOf,
   requestBodyDigest,
@@ -21,6 +22,7 @@ import {
   vocabularyOf,
 } from "./entering.js";
 import { type Judging, judged } from "./judging.js";
+import { type Model, modelFiled, proposerOf } from "./proposals.js";
 import type { PodRefs } from "./refs.js";
 import type { Session } from "./session.js";
 
@@ -51,6 +53,7 @@ export interface JudgeBody {
   verdict: JudgeVerdict;
   members: string[];
   saidBy?: string;
+  draftedByModel?: Model;
 }
 
 /** What `annotate` takes: `about` are the records, documents or notes the text is about. */
@@ -60,6 +63,7 @@ export interface AnnotateBody {
   about: string[];
   purpose: Purpose;
   saidBy?: string;
+  draftedByModel?: Model;
 }
 
 /** What `retract` takes: `what` is a person's judgment, a note or a record. */
@@ -67,6 +71,7 @@ export interface RetractBody {
   id: string;
   what: string;
   saidBy?: string;
+  draftedByModel?: Model;
 }
 
 /** A call that wrote nothing: the references it names that are not valid, or why the rules refuse it. */
@@ -79,6 +84,7 @@ export interface EnterBody {
   id: string;
   records: { kind: string; fields: { [key: string]: unknown } }[];
   saidBy?: string;
+  draftedByModel?: Model;
 }
 
 /** The calls a session writes with; each answers what it wrote, or `NotWritten`. */
@@ -103,7 +109,7 @@ export interface WriteContext {
   readonly refs: PodRefs;
   readonly store: Pick<
     StoreCalls,
-    "audit" | "people" | "classesOf" | "standingJudgment" | "record"
+    "audit" | "people" | "classesOf" | "modelOf" | "standingJudgment" | "record"
   >;
   readonly subject: string;
   /** The pod's store as it stands once the call has written, where `store` is the one the call began with; the same store when absent. */
@@ -115,10 +121,22 @@ export interface WriteContext {
 const KEYS: Readonly<
   Record<JsonCall, readonly [needed: string[], more: string[]]>
 > = {
-  enter: [["id", "records"], ["saidBy"]],
-  judge: [["id", "verdict", "members"], ["saidBy"]],
-  annotate: [["id", "text", "about", "purpose"], ["saidBy"]],
-  retract: [["id", "what"], ["saidBy"]],
+  enter: [
+    ["id", "records"],
+    ["saidBy", "draftedByModel"],
+  ],
+  judge: [
+    ["id", "verdict", "members"],
+    ["saidBy", "draftedByModel"],
+  ],
+  annotate: [
+    ["id", "text", "about", "purpose"],
+    ["saidBy", "draftedByModel"],
+  ],
+  retract: [
+    ["id", "what"],
+    ["saidBy", "draftedByModel"],
+  ],
 };
 
 const UUID =
@@ -202,8 +220,36 @@ function shapeRefusal(call: JsonCall, body: unknown): string | undefined {
       : undefined,
     call === "retract" ? name("what") : undefined,
     body["saidBy"] === undefined ? undefined : name("saidBy"),
+    body["draftedByModel"] === undefined
+      ? undefined
+      : modelRefusal(body["draftedByModel"]),
   ];
   return found.find((why) => why !== undefined);
+}
+
+/** Why `model` is no `{ iri, label, version? }`: the model's full name, what it is called and its version, or nothing when it is. */
+function modelRefusal(model: unknown): string | undefined {
+  if (!object(model))
+    return `draftedByModel is an object { iri, label, version }, not ${JSON.stringify(model)}`;
+  const other = Object.keys(model).filter(
+    (key) => !["iri", "label", "version"].includes(key),
+  );
+  if (other.length > 0)
+    return `draftedByModel takes no ${other.join(" or ")}: its keys are iri, label and version`;
+  const { iri, label, version } = model;
+  if (iri === undefined)
+    return "draftedByModel needs an iri: the model's full name, which the app chooses";
+  if (label === undefined)
+    return "draftedByModel needs a label: what the model is called";
+  if (typeof iri !== "string" || !IRI.test(iri))
+    return `iri is no IRI: ${JSON.stringify(iri)}`;
+  if (typeof iri === "string" && parseReference(iri) !== undefined)
+    return `iri is a short reference, ${iri}: draftedByModel's iri is the model's full name, which the app chooses`;
+  if (typeof label !== "string" || label.trim() === "")
+    return "label is at least one character that is not a space";
+  if (version !== undefined && (typeof version !== "string" || version === ""))
+    return "version is at least one character, or left out";
+  return undefined;
 }
 
 /** Why `records` is no list of at least one `{ kind, fields }`, or nothing when it is. */
@@ -408,6 +454,25 @@ export async function writeCall(
     author = person.iri;
   }
   const role = author === context.subject ? "PatientRole" : "RelatedPersonRole";
+  const model = sent["draftedByModel"] as Model | undefined;
+  const conflict =
+    model === undefined
+      ? undefined
+      : modelConflict(
+          store,
+          model,
+          call === "enter"
+            ? [
+                sent.id,
+                ...(await Promise.all(
+                  (sent["records"] as unknown[]).map((_, at) =>
+                    enteredRecordName(sent.id, at),
+                  ),
+                )),
+              ]
+            : [sent.id],
+        );
+  if (conflict !== undefined) return refuse(conflict);
   if (call === "enter")
     return enterCall({
       context,
@@ -417,6 +482,7 @@ export async function writeCall(
       sent: sent as { id: string; records: EnterRecord[] },
       author,
       role,
+      model,
       refuse,
     });
   const resolved = things.map((item) => resolve(item)!);
@@ -449,7 +515,7 @@ export async function writeCall(
       turtle = `<${sent.id}> a <${CASCADE}Judgment> ;
   <${CASCADE}verdict> <${termOf(verdict)}> ;
   <${PROV}hadMember> ${iris.map((iri) => `<${iri}>`).join(" , ")} ;
-${replaced === undefined ? "" : `  <${DCT}replaces> <${replaced}> ;\n`}${attributed(author, role)}`;
+${replaced === undefined ? "" : `  <${DCT}replaces> <${replaced}> ;\n`}${attributed(author, role, model)}`;
       break;
     }
     case "annotate": {
@@ -473,7 +539,7 @@ ${replaced === undefined ? "" : `  <${DCT}replaces> <${replaced}> ;\n`}${attribu
   <${OA}motivatedBy> <${OA}${motive}> ;
   <${OA}hasTarget> ${[...new Set(targets)].map((iri) => `<${iri}>`).join(" , ")} ;
   <${OA}hasBody> [ a <${OA}TextualBody> ; <${RDF}value> ${literal(sent["text"] as string)} ] ;
-${attributed(author, role)}`;
+${attributed(author, role, model)}`;
       break;
     }
     case "retract": {
@@ -485,9 +551,9 @@ ${attributed(author, role)}`;
       turtle = `<${sent.id}> a <${PROV}Activity> ;
   <${PROV}invalidated> <${what!.iri}> ;
   <${PROV}wasAssociatedWith> <${author}> ;
-  <${PROV}qualifiedAssociation> [ <${PROV}agent> <${author}> ; <${PROV}hadRole> <${CASCADE}${role}> ] .
+  <${PROV}qualifiedAssociation> [ <${PROV}agent> <${author}> ; <${PROV}hadRole> <${CASCADE}${role}> ]${model === undefined ? "" : ` , ${proposerOf(model)}`} .
 <${author}> a <${PROV}Person> .
-`;
+${model === undefined ? "" : modelFiled(model)}`;
       break;
     }
   }
@@ -504,12 +570,39 @@ ${attributed(author, role)}`;
   return answer(call, sent, refs, resolve, sent.id);
 }
 
-/** The attribution a judgment or a note states: to whoever said it, by an act that names their role. */
-function attributed(agent: string, role: string): string {
+/**
+ * Why the pod cannot take `model` as the name of the model that drafted a write, or nothing when it can: its IRI names
+ * something that is no model, a name this call gives what it writes, or a model the pod already holds under another
+ * label or version. The pod keeps one label
+ * and one version for an IRI, so a model that changes either is named by another IRI.
+ */
+function modelConflict(
+  store: Pick<StoreCalls, "classesOf" | "modelOf">,
+  { iri, label, version }: Model,
+  written: readonly string[],
+): string | undefined {
+  if (written.includes(iri))
+    return `${iri} is a name this call gives what it writes, which is no model: draftedByModel's iri is the model's own name`;
+  if (store.classesOf(iri).some((held) => held !== `${PROV}SoftwareAgent`))
+    return `${iri} names something the pod holds that is no model: draftedByModel's iri is the model's own name`;
+  const held = store.modelOf(iri);
+  if (
+    held !== undefined &&
+    (held.label !== label || held.version !== (version ?? null))
+  )
+    return `the pod holds the model ${iri} ${held.label === null ? "with no label" : `as ${JSON.stringify(held.label)}`}${held.version === null ? "" : ` version ${JSON.stringify(held.version)}`}: a model with another label or version is named by another IRI`;
+  return undefined;
+}
+
+/**
+ * The attribution a judgment or a note states: to whoever said it, by an act that names their role and, when a model
+ * drafted it, the model's association (D7).
+ */
+function attributed(agent: string, role: string, model?: Model): string {
   return `  <${PROV}wasAttributedTo> <${agent}> ;
-  <${PROV}wasGeneratedBy> [ <${PROV}qualifiedAssociation> [ <${PROV}agent> <${agent}> ; <${PROV}hadRole> <${CASCADE}${role}> ] ] .
+  <${PROV}wasGeneratedBy> [ <${PROV}qualifiedAssociation> [ <${PROV}agent> <${agent}> ; <${PROV}hadRole> <${CASCADE}${role}> ]${model === undefined ? "" : ` , ${proposerOf(model)}`} ] .
 <${agent}> a <${PROV}Person> .
-`;
+${model === undefined ? "" : modelFiled(model)}`;
 }
 
 /** What a call that wrote, or retried one that did, answers: the reference of the thing it made, or of what it took back. */

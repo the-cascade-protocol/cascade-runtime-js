@@ -119,6 +119,13 @@ export interface Agent {
   readonly name: string | null;
 }
 
+/** A model that proposed an act: its IRI, and the text of its label and of its version when it states them. */
+export interface Proposer {
+  readonly id: string;
+  readonly label: string | null;
+  readonly version: string | null;
+}
+
 /**
  * One write call, as `GET /audit` lists it from its audit record (U1). The person and the app are as the app declared
  * them: nothing in it is authenticated.
@@ -164,6 +171,8 @@ export interface ActivityRow {
   readonly adapter: string | null;
   /** Whether a model proposed it (an association in cascade:ModelProposerRole). */
   readonly proposedByModel: boolean;
+  /** The model that proposed it, by its IRI, its label and its version, as that association's agent states them. */
+  readonly proposedBy: Proposer | null;
   readonly saidBy: readonly Agent[];
   readonly writtenDownBy: readonly Agent[];
   /** The records it revised; for a judgment or a note, the records it names; for a retraction, what it took back. */
@@ -824,6 +833,37 @@ export class Reads {
            WHERE aa.activity = ? AND r.role = 'cascade:ModelProposerRole'`,
         )
         .get(activity) !== undefined;
+    const proposerIn = (activities: readonly string[]): Proposer | null => {
+      if (activities.length === 0) return null;
+      const model = this.db
+        .prepare(
+          `SELECT s.agent FROM activity_association aa JOIN association s ON s.iri = aa.association
+           JOIN association_role r ON r.association = s.iri
+           WHERE aa.activity IN (${activities.map(() => "?").join(", ")}) AND r.role = 'cascade:ModelProposerRole'
+             AND s.agent IS NOT NULL
+           ORDER BY s.agent LIMIT 1`,
+        )
+        .get(...activities);
+      if (model === undefined) return null;
+      const agent = String(model["agent"]);
+      // A model that states more than one label or version is named by the one whose text sorts first.
+      const first = (column: string, predicate: string): string | null =>
+        text(
+          this.db
+            .prepare(
+              `SELECT MIN(v) AS v FROM (
+                 SELECT ${column} AS v FROM agent WHERE iri = ?
+                 UNION ALL SELECT object FROM other WHERE subject = ? AND predicate = ?)`,
+            )
+            .get(agent, agent, predicate) ?? {},
+          "v",
+        );
+      return {
+        id: long(agent),
+        label: first("label", "rdfs:label"),
+        version: first("version", "pav:version"),
+      };
+    };
     const count = (sql: string): number =>
       Number(this.db.prepare(sql).get(act)?.["n"] ?? 0);
     if (kind === "judgment" || kind === "note") {
@@ -850,6 +890,7 @@ export class Reads {
         ),
         adapter: null,
         proposedByModel: generated.some(proposedIn),
+        proposedBy: proposerIn(generated),
         saidBy:
           kind === "judgment"
             ? agents(
@@ -890,6 +931,7 @@ export class Reads {
             )
           : null,
       proposedByModel: proposedIn(act),
+      proposedBy: proposerIn([act]),
       saidBy:
         kind === "import"
           ? // A document no revision came from is not in `document`: what it is attributed to is in `other`.
@@ -1002,6 +1044,18 @@ export class Reads {
         .all(short(name)),
       "class",
     );
+  }
+
+  /** The label and the version, as the text each states, that the pod holds for the agent `name`; none for a name that is no agent of the pod. */
+  modelOf(
+    name: string,
+  ): { label: string | null; version: string | null } | undefined {
+    const row = this.db
+      .prepare("SELECT label, version FROM agent WHERE iri = ?")
+      .get(short(name));
+    return row === undefined
+      ? undefined
+      : { label: text(row, "label"), version: text(row, "version") };
   }
 
   /**
