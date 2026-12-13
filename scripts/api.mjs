@@ -76,6 +76,8 @@ const CHECKED = new Set([
   "examples",
   "pattern",
   "format",
+  "contentEncoding",
+  "contentMediaType",
   "minimum",
   "maximum",
   "exclusiveMinimum",
@@ -152,6 +154,7 @@ function objectOf(docs, file, node) {
 
 /** The TypeScript type a node describes, with the shared objects it uses added to `named`. */
 export function typeOf(docs, file, node, named) {
+  known(file, node);
   if (node.$ref !== undefined) {
     const target = follow(docs, file, node.$ref);
     const word = target.pointer.split("/").at(-1);
@@ -170,7 +173,6 @@ export function typeOf(docs, file, node, named) {
     return [
       ...new Set(options.map((one) => typeOf(docs, file, one, named))),
     ].join(" | ");
-  known(file, node);
   if (
     node.allOf !== undefined ||
     node.properties !== undefined ||
