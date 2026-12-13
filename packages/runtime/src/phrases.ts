@@ -2123,6 +2123,22 @@ const DEFINITIONS: Definition[] = [
         );
       },
   ),
+  then(
+    "the review's profile-unanswered item of {name} carries no answers",
+    ([words]) =>
+      async (reading) => {
+        const profile = await reading.words.thing(String(words));
+        const items = (await entriesOf(reading).review()).filter(
+          ({ kind, names }) =>
+            kind === "profile-unanswered" && names.includes(profile),
+        );
+        if (items.length !== 1)
+          return `the review lists ${items.length} unanswered items of ${String(words)}`;
+        return items[0]!.answers === undefined
+          ? undefined
+          : `its item carries answers: ${Object.keys(items[0]!.answers).join(", ")}`;
+      },
+  ),
   then("{records} is/are in no entry", ([words]) => async (reading) => {
     const shown: string[] = [];
     for (const thing of listed(words as string)) {
