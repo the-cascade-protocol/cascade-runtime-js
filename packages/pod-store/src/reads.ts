@@ -483,8 +483,7 @@ const IS_PERSON = (agent: string): string =>
 /**
  * The two tables of a `WITH` clause: `made(thing, kind, act)`, a record by the act that generated a revision of it, a
  * judgment or a note by the act that generated it; `used(act, thing)`, what an act used. A note has no table, and an act
- * no file gave a class or a participant has no row, so what such an act used is in `other`; so is a revision no file
- * gave the class (queries/reads/ai-involvement.rq reads it as one by its cascade:revisionOf).
+ * no file gave a class or a participant has no row, so what such an act used is in `other`.
  */
 const MADE_AND_USED = `
   used AS (SELECT activity AS act, used AS thing FROM activity_used
@@ -492,9 +491,6 @@ const MADE_AND_USED = `
   made AS (
     SELECT r.record AS thing, 'record' AS kind, ra.activity AS act
       FROM revision r JOIN revision_activity ra ON ra.revision = r.iri WHERE r.record IS NOT NULL
-    UNION SELECT rev.object, 'record', gen.object FROM other rev
-      JOIN other gen ON gen.subject = rev.subject AND gen.predicate = 'prov:wasGeneratedBy'
-      WHERE rev.predicate = 'cascade:revisionOf'
     UNION SELECT judgment, 'judgment', activity FROM judgment_activity
     UNION SELECT note.subject, 'note', gen.object FROM is_a note
       JOIN other gen ON gen.subject = note.subject AND gen.predicate = 'prov:wasGeneratedBy'
@@ -1169,11 +1165,12 @@ export class Reads {
         `SELECT m.iri, m.conversation, m.position, m.generated_at, m.said_by, m.words, m.kind,
            EXISTS (SELECT 1 FROM is_a WHERE subject = m.said_by AND class = 'cascade:Subject') AS patient,
            EXISTS (SELECT 1 FROM is_a WHERE subject = m.said_by AND class = 'cascade:AIModel') AS model,
-           (SELECT MIN(r.role) FROM message_activity ma
-              JOIN activity_association aa ON aa.activity = ma.activity
-              JOIN association s ON s.iri = aa.association
-              JOIN association_role r ON r.association = s.iri
-            WHERE ma.message = m.iri AND +s.agent = m.said_by AND r.role <> 'cascade:EntererRole') AS role
+           (SELECT MIN(r.role) FROM association_role r
+            WHERE r.association IN (SELECT aa.association FROM message_activity ma
+                                      JOIN activity_association aa ON aa.activity = ma.activity
+                                    WHERE ma.message = m.iri)
+              AND (SELECT s.agent FROM association s WHERE s.iri = r.association) = m.said_by
+              AND r.role <> 'cascade:EntererRole') AS role
          FROM message m
          WHERE m.conversation = ? AND m.position IS NOT NULL AND m.generated_at IS NOT NULL
            AND m.said_by IS NOT NULL AND m.words IS NOT NULL
