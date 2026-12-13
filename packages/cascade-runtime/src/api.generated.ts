@@ -33,7 +33,7 @@ export interface DraftedByModel {
 export type NotWritten =
   | {
       written: false;
-      /** The references that are not valid, in the order the body gave them, each once for each key it was in. Each is the key of the body it was written under (judge's subject, members, earlier, later, from or to; annotate's about; retract's what; the name of the field of an enter's record; any call's saidBy) and the reference as written. */
+      /** The references that are not valid, within each key, in the order the body gave them, each once for each key it was in. Each is the key of the body it was written under (judge's subject, members, earlier, later, from or to; annotate's about; retract's what; the name of the field of an enter's record; any call's saidBy) and the reference as written. */
       invalid: {
         key: string;
         ref: string;
@@ -869,7 +869,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
               written: { const: false },
               invalid: {
                 description:
-                  "The references that are not valid, in the order the body gave them, each once for each key it was in. Each is the key of the body it was written under (judge's subject, members, earlier, later, from or to; annotate's about; retract's what; the name of the field of an enter's record; any call's saidBy) and the reference as written.",
+                  "The references that are not valid, within each key, in the order the body gave them, each once for each key it was in. Each is the key of the body it was written under (judge's subject, members, earlier, later, from or to; annotate's about; retract's what; the name of the field of an enter's record; any call's saidBy) and the reference as written.",
                 type: "array",
                 minItems: 1,
                 items: {
