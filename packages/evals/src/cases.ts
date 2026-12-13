@@ -351,7 +351,12 @@ export async function prepare(
               sum + Object.values(it.records ?? {}).reduce((a, b) => a + b, 0),
             0,
           ),
-          ...("refused" in done ? { refused: done.refused } : {}),
+          ...("refused" in done || "invalid" in done
+            ? {
+                refused:
+                  "refused" in done ? done.refused : done.invalid.join(", "),
+              }
+            : {}),
         });
       }
     } finally {

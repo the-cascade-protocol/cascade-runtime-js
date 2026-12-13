@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   type Done,
+  type ImportAnswer,
   type NotWritten,
   openPod,
   type Pod,
@@ -35,7 +36,7 @@ export function written<T extends object>(answer: T | NotWritten): T {
 }
 
 /** Why a call on a session wrote nothing, or undefined where it wrote. */
-export function refusal(answer: object): string | undefined {
+export function refusal(answer: ImportAnswer): string | undefined {
   if (!("written" in answer)) return undefined;
   const { refused, invalid } = answer as {
     refused?: string;

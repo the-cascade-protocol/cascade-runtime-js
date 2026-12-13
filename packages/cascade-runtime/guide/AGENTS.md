@@ -109,9 +109,10 @@ and writes nothing: one source per hospital server, or per document's custodian,
 with its `name`, a FHIR source's `server`, `records` by kind, a C-CDA's entries
 per `sections` title, the times `received`, and `holdsSubjectsRecords`. Ask the person
 whether the export is theirs; `session.import` it only after a yes. On a no, call nothing: the pod keeps none of it.
-An import is a write like the others: it is a call on the session, the pod has none, and it leaves an audit record, done
+An import is a write like the others: an app brings in with `session.import`, which leaves an audit record, done
 or refused, naming the person, the app, the import and each document it kept, never a record. A refused import answers
-`{ written: false, refused }`, or `{ written: false, invalid }` for a `claimProfiles` reference that names no profile.
+`{ written: false, refused }`, or `{ written: false, invalid }` for a `claimProfiles` reference that names no profile. The pod's own `import` and
+`connect` leave no audit record and are what a host with no session uses; they leave the pod in a later step.
 
 ```js
 async function bringIn(folder, { claim = true, ...options } = {}) {
@@ -706,7 +707,7 @@ gives each operation of the starter's app (`pods`, `entries`, `entry`, `record`,
 `bring` and the rest), each taking and giving plain JSON and refusing bad input with a `Refusal`, which it exports. In Node, `nodeHost({ folder })`
 is the host whose pods are the folders in `folder`, with the reference tables beside them; in a browser the same import
 gives `browserHost({ samples })`, whose pods are the IndexedDB databases. Both take `app`, the package.json's name
-and version of your app, which each pod opens with; without it the API writes nothing, and `bring` and the other
+and version of your app, which each pod opens with; without it the API gives no session, so it brings in and connects on the pod's own call, which leaves no audit record, and its other
 writes say the host gives no session. `remoteApi(base)` calls the same operations
 at a server's `POST /api/<operation>`. Close it once, as a pod is closed. The starter is built on it: its code shows
 the server, the page and the build around it.
