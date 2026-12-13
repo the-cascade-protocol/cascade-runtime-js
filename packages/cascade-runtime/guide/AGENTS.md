@@ -133,13 +133,19 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
     return filed;
   }
   if (claim)
-    for (const profile of filed.unclaimedProfiles)
-      await session.write.judge({
-        id: `urn:uuid:${crypto.randomUUID()}`,
-        verdict: "about",
-        subject: pod.refs.of(pod.subject),
-        members: [pod.refs.of(profile)],
-      });
+    for (const item of await pod.store.review())
+      if (
+        item.kind === "profile-unanswered" &&
+        filed.unclaimedProfiles.includes(item.about) &&
+        item.answers !== undefined
+      ) {
+        const said = await session.write.judge({
+          id: `urn:uuid:${crypto.randomUUID()}`,
+          ...item.answers.isMe,
+        });
+        if (said.written === false)
+          await showPerson(`Not claimed: ${said.refused ?? said.invalid}`);
+      }
   if (options.match !== false && filed.activity) await pod.match(filed.activity);
   const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles } = filed;
   await showPerson({
@@ -158,8 +164,8 @@ The look names no patient: `holdsSubjectsRecords` means the pod holds the subjec
 from that server, or from a document that custodian wrote, not that this
 export's are theirs; a second server is a source of its own, and so is a
 hospital's custodian beside its server. `import` claims no profile: `bringIn` files the export with `match: false`, then a `judge` About for
-each profile the import names that nothing answers yet, then runs the matcher once for both (call no `match`), and writes nothing of an
-export already in. An import takes no `claimProfiles`; an app that knows the profiles beforehand files their Abouts before it imports.
+each profile the import names that nothing answers yet and whose review item carries `answers` (a related person's carries none, and is left for the person), then runs the matcher once for both (call no `match`), and writes nothing of an
+export already in. An import takes no `claimProfiles`, and no About can be filed before it: a profile is claimed after the import that names it, as the About is over a profile the pod holds.
 
 `import` with `{ sourceSchema: true }` also checks each document against the schema its format publishes (HL7's JSON
 Schema for FHIR R4, the CDA schema for C-CDA). What a document breaks is listed in the result's `schemaRulesBroken`,
@@ -390,7 +396,7 @@ if (labs.next)
 
 A read that takes the full name of a record, an entry or an import takes its short reference too (`entry("lab-result@e:...")`).
 
-To write, an app calls the pod, `import`, `connect` and `match`, and makes a person's entries and judgments on a
+To write, an app calls the pod's `match`, and brings in, connects and makes a person's entries and judgments on a
 session. Each settles once the store holds what it wrote, so a read after it sees it.
 
 ### Short references

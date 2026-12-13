@@ -5,6 +5,7 @@
 // The harness's pod work done by another build of the runtime (a run pinned to earlier commits): build a pod from a
 // case's downloads, or read its store's facts. Prints JSON: each download's import, or `{ facts, person }`.
 import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
 import process, { argv, stdout } from "node:process";
 import { pathToFileURL, URL } from "node:url";
 
@@ -61,16 +62,40 @@ if (command === "build") {
         imports.push({ path, records: 0, refused: error.message });
         continue;
       }
-      // The person said yes to every patient the download names. Filing, then an About for each, then the matcher
-      // does that on any build of the runtime, as the lists of claimProfiles do not. The About is written here, not
-      // imported: a pinned earlier build of cascade-runtime does not export `ownerAbout`. A build whose pod has no
-      // `judge`, its writes being a session's, claims them all through the import's function of the profiles it names.
-      const claiming = typeof opened.judge !== "function";
-      const done = await importer.import(path, {
+      // The person said yes to every patient the download names. A build whose import takes `claimProfiles` claims
+      // them all through it. A build that refuses the key (its answer says so, and it wrote nothing) brings in as the
+      // guide's bring-in does: the import with match false, an About through `judge` for each profile whose review
+      // item carries `answers`, then the matcher. A build with no session files each About itself: a pinned earlier
+      // build of cascade-runtime does not export `ownerAbout`.
+      const claimingOnImport = typeof opened.session === "function";
+      let done = await importer.import(path, {
         match: false,
-        ...(claiming ? { claimProfiles: (named) => named } : {}),
+        ...(claimingOnImport ? { claimProfiles: (named) => named } : {}),
       });
-      if (!claiming)
+      const keyRefused =
+        claimingOnImport &&
+        done.written === false &&
+        /^import takes no claimProfiles/.test(done.refused ?? "");
+      if (keyRefused) {
+        done = await importer.import(path, { match: false });
+        if (done.written !== false)
+          for (const item of await opened.store.review())
+            if (
+              item.kind === "profile-unanswered" &&
+              done.unclaimedProfiles.includes(item.about) &&
+              item.answers !== undefined
+            ) {
+              const said = await importer.write.judge({
+                id: `urn:uuid:${randomUUID()}`,
+                ...item.answers.isMe,
+              });
+              if (said.written === false)
+                done = {
+                  ...done,
+                  refused: `not claimed: ${said.refused ?? said.invalid.join(", ")}`,
+                };
+            }
+      } else if (!claimingOnImport)
         for (const profile of done.unclaimedProfiles)
           await opened.judge(`@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .

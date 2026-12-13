@@ -339,14 +339,23 @@ export async function prepare(
         }
         // The person said yes to every patient the download names: an import claims none by itself.
         const done = await session.import(path, { match: false });
+        const notClaimed: string[] = [];
         if (!("written" in done))
-          for (const profile of done.unclaimedProfiles)
-            await session.write.judge({
-              id: `urn:uuid:${crypto.randomUUID()}`,
-              verdict: "about",
-              subject: pod.refs.of(pod.subject) ?? pod.subject,
-              members: [pod.refs.of(profile) ?? profile],
-            });
+          for (const item of pod.store.review())
+            if (
+              item.kind === "profile-unanswered" &&
+              done.unclaimedProfiles.includes(item.about) &&
+              item.answers !== undefined
+            ) {
+              const said = await session.write.judge({
+                id: `urn:uuid:${crypto.randomUUID()}`,
+                ...item.answers.isMe,
+              });
+              if ("written" in said)
+                notClaimed.push(
+                  "refused" in said ? said.refused : said.invalid.join(", "),
+                );
+            }
         if ("activity" in done && done.activity !== undefined)
           await pod.match(done.activity);
         imports.push({
@@ -356,10 +365,14 @@ export async function prepare(
               sum + Object.values(it.records ?? {}).reduce((a, b) => a + b, 0),
             0,
           ),
-          ...("refused" in done || "invalid" in done
+          ...("refused" in done || "invalid" in done || notClaimed.length > 0
             ? {
                 refused:
-                  "refused" in done ? done.refused : done.invalid.join(", "),
+                  "refused" in done
+                    ? done.refused
+                    : "invalid" in done
+                      ? done.invalid.join(", ")
+                      : `not claimed: ${notClaimed.join("; ")}`,
               }
             : {}),
         });
