@@ -12,8 +12,9 @@ const PROV = "http://www.w3.org/ns/prov#";
 const FOAF = "http://xmlns.com/foaf/0.1/";
 const PIM = "http://www.w3.org/ns/pim/space#";
 /** Of two cascade:forSubjectsOf placements a thing states the properties of, the one that files it (cascade:Placement). */
-const PRECEDENCE = [`${PROV}invalidated`, `${PROV}used`];
+const PRECEDENCE = [`${PROV}invalidated`];
 export const SYNC = `${CASCADE}SyncFromAnotherWriter`;
+export const DOCUMENT_IMPORT = `${CASCADE}DocumentImport`;
 const ZIP = "https://www.iana.org/assignments/media-types/application/zip";
 /** An archive's name in its folder (N9): the SHA-256 of its bytes in lowercase hex, adding `.zip`. */
 export const ARCHIVE_NAME = /^[0-9a-f]{64}\.zip$/;
@@ -60,7 +61,7 @@ export class Layout {
   readonly placements: readonly Placement[];
   /** The folder of syncs' act files (cascade:SyncFromAnotherWriter), outside the set; undefined when the layout gives none. */
   readonly syncsFolder: string | undefined;
-  /** The folders of act files, the syncs' among them; a retraction (prov:invalidated) is an activity and no act. */
+  /** The folders of act files, the imports' and the syncs' among them; a retraction (prov:invalidated) is an activity and no act. */
   readonly actFolders: readonly string[];
   /** The folder of the archives that hold the pod's files (X1), always ZIP; undefined when the layout gives none. */
   readonly archivesFolder: string | undefined;
@@ -75,6 +76,7 @@ export class Layout {
     )?.folder;
     this.actFolders = placements.flatMap(({ kind, folder, forSubjectsOf }) =>
       ((kind === `${PROV}Activity` && forSubjectsOf !== `${PROV}invalidated`) ||
+        kind === DOCUMENT_IMPORT ||
         kind === SYNC) &&
       folder !== undefined
         ? [folder]
@@ -257,7 +259,7 @@ export class Layout {
 
   /**
    * Where a thing of the class is filed: by the placement for a property it states, prov:invalidated
-   * over prov:used, else by the one for its class alone; undefined when the layout files it nowhere.
+   * over any other, else by the one for its class alone; undefined when the layout files it nowhere.
    */
   find(kind: string, stating: readonly string[] = []): Placement | undefined {
     const matching = this.placements.filter(

@@ -10,7 +10,7 @@ import {
 } from "./adapter.js";
 import { Graph, parseGraph } from "./graph.js";
 import type { ExportDocument } from "./importer.js";
-import type { Layout, Placement } from "./layout.js";
+import { DOCUMENT_IMPORT, type Layout, type Placement } from "./layout.js";
 import {
   canonical,
   contentName,
@@ -78,7 +78,7 @@ const CONTENT_WAVE = 1;
 const REVISION_WAVE = 2;
 const FINDING_WAVE = 3;
 const SERVER = `${CASCADE}Server`;
-const DOCUMENT_IMPORT = `${CASCADE}DocumentImport`;
+const CONVERSATION_MESSAGE = `${CASCADE}ConversationMessage`;
 const RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label";
 const HAND_ENTRY_SESSION = `${CASCADE}HandEntrySession`;
 const ENTERER_ROLE = `${CASCADE}EntererRole`;
@@ -1402,7 +1402,7 @@ export async function fileExport(
     );
   writes.act({
     name,
-    path: layout.place(`${PROV}Activity`, [USED]).path(name),
+    path: layout.place(DOCUMENT_IMPORT).path(name),
     triples: [
       ...typedAs(descriptions[0] ?? [], iri(name), DOCUMENT_IMPORT),
       ...[...kept.keys()].map((document): Triple => [
@@ -1578,15 +1578,20 @@ export async function fileEntry(
       records.set(draft.value, draft);
   }
   const { layout } = context;
-  const sessions = layout.place(`${PROV}Activity`);
-  const stated = layout.place(
-    `${PROV}Activity`,
-    graph.match(session).map(([, p]) => p.value),
+  const used = graph.objects(session, USED);
+  const messages = new Set(
+    context.held
+      .statedOf(used.map(({ value }) => value))
+      .filter(
+        ([, p, o]) => p.value === TYPE && o.value === CONVERSATION_MESSAGE,
+      )
+      .map(([s]) => s.value),
   );
-  if (stated !== sessions)
-    throw new Refusal(
-      `${entry.name}: its session states what the layout files in ${stated.folder}, not ${sessions.folder}`,
-    );
+  for (const object of used)
+    if (object.termType !== "NamedNode" || !messages.has(object.value))
+      throw new Refusal(
+        `${entry.name}: its session states prov:used of ${object.value}, which is no message the pod holds`,
+      );
   const drafts = graph
     .subjects(SPECIALIZATION_OF)
     .sort((a, b) => (a.value < b.value ? -1 : 1));
@@ -1653,7 +1658,7 @@ export async function fileEntry(
   const described = agentsDescribed(graph, act);
   context.writes.act({
     name: session.value,
-    path: sessions.path(session.value),
+    path: layout.place(`${PROV}Activity`).path(session.value),
     triples: [
       ...typedAs(
         typedAs(act, session, `${PROV}Activity`),
