@@ -287,10 +287,26 @@ export interface ReviewItem {
   /** For a patient profile, how many records' current versions name it. */
   readonly records?: number;
   /**
+   * Of a `profile-unanswered` item whose profile is a patient profile, the two bodies of `judge` that answer it, without
+   * the `id` a screen adds. None for a related person a record names as its patient, which `judge` takes no About over,
+   * and where the pod has no one subject.
+   */
+  readonly answers?: {
+    readonly isMe: ProfileAnswer<"about">;
+    readonly notMe: ProfileAnswer<"notAbout">;
+  };
+  /**
    * For a `no-longer-joined` pair whose Same a release withdrew, the release: the rule list version that declared the
    * Same's rule wrong (N15). None for a pair whose Same lapsed.
    */
   readonly release?: string;
+}
+
+/** A body of `judge` that says a patient profile is, or is not, the pod's subject's. */
+export interface ProfileAnswer<Verdict extends "about" | "notAbout"> {
+  readonly verdict: Verdict;
+  readonly subject: string;
+  readonly members: string[];
 }
 
 /** A thing a review item names: a record, a revision of one, or a patient profile (of a `profile-*` item). */
@@ -439,11 +455,15 @@ export interface MemberRead {
 
 export class Reads {
   readonly #revisionRows;
+  readonly #subjects;
   readonly #members;
   readonly #references;
 
   constructor(readonly db: Database) {
     this.#references = new ShortReferences(db);
+    this.#subjects = db.prepare(
+      "SELECT subject FROM is_a WHERE class = 'cascade:Subject' LIMIT 2",
+    );
     this.#revisionRows = db.prepare(
       `SELECT revision.iri AS revision, revision.version, current.revision IS NOT NULL AS current,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
@@ -1824,21 +1844,48 @@ export class Reads {
         "iri",
       ),
     );
-    return items.map((item) => ({
-      ...item,
-      ...refd("aboutRef", this.#references.of(item.about)),
-      names: item.names.map((iri) => ({
-        iri,
-        ...refd("ref", this.#references.of(iri)),
-        is: item.kind.startsWith("profile-")
-          ? "profile"
-          : item.kind === "reference-clash"
-            ? "other"
-            : revisions.has(iri)
-              ? "revision"
-              : "record",
-      })),
-    }));
+    const subjects = this.#subjects.all();
+    const subject =
+      subjects.length === 1
+        ? this.#references.of(long(String(subjects[0]?.["subject"])))
+        : undefined;
+    return items.map((item) => {
+      const aboutRef = this.#references.of(item.about);
+      return {
+        ...item,
+        ...refd("aboutRef", aboutRef),
+        ...this.#answers(item, aboutRef, subject),
+        names: item.names.map((iri) => ({
+          iri,
+          ...refd("ref", this.#references.of(iri)),
+          is: item.kind.startsWith("profile-")
+            ? "profile"
+            : item.kind === "reference-clash"
+              ? "other"
+              : revisions.has(iri)
+                ? "revision"
+                : "record",
+        })),
+      };
+    });
+  }
+
+  /** The bodies of `judge` that answer an unanswered profile of the subject `subject` names, by reference. */
+  #answers(
+    { kind }: Listed,
+    profile: string | undefined,
+    subject: string | undefined,
+  ): Pick<ReviewItem, "answers"> {
+    if (
+      kind !== "profile-unanswered" ||
+      subject === undefined ||
+      !profile?.startsWith("patient-profile:")
+    )
+      return {};
+    const body = <Verdict extends "about" | "notAbout">(
+      verdict: Verdict,
+    ): ProfileAnswer<Verdict> => ({ verdict, subject, members: [profile] });
+    return { answers: { isMe: body("about"), notMe: body("notAbout") } };
   }
 
   /** Each revision of a record, the current one marked, as the vocabulary's `queries/reads/record.rq` gives them. */

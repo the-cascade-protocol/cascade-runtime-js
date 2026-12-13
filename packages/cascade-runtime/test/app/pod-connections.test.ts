@@ -110,10 +110,10 @@ async function broughtIn(api: Api, pod: string, connection: number) {
 
 /** What a pod's import answers, as the real one tells the app. */
 interface Imports {
-  /** The profiles the pull names, which `claimProfiles` is given. */
+  /** The profiles the pull names, which `claimProfiles` is given, where an import is. */
   named?: string[];
   wrote?: boolean;
-  claimed?: string[];
+  /** The profiles the import leaves no About or NotAbout answering. */
   unclaimed?: string[];
   refused?: string;
   /** Thrown once the import has told its parts. */
@@ -137,14 +137,11 @@ function importing(...script: Imports[]) {
     if (asked) options.claimProfiles!(named);
     for (const part of ["loading the adapter", "converting", "saving"])
       await options.onProgress?.({ part });
-    const claims = (step.claimed ?? []).length;
-    if (asked && claims > 0)
-      await options.onProgress?.({ part: "judging", done: 0, of: claims });
     if (step.throws !== undefined) throw step.throws;
     return {
       wrote: step.wrote === true ? ["urn:test:file"] : [],
       activity: "urn:test:import",
-      claimedProfiles: (step.claimed ?? []).map((profile) => ({ profile })),
+      claimedProfiles: [],
       unclaimedProfiles: step.unclaimed ?? [],
       ...(step.refused !== undefined && { refused: step.refused }),
     };
@@ -153,49 +150,67 @@ function importing(...script: Imports[]) {
 const FIRST_TRY: Imports = {
   named: [PROFILE],
   wrote: true,
-  claimed: [PROFILE],
+  unclaimed: [PROFILE],
 };
-/** The claim fails after the pull is filed: the first import throws; the retry files nothing and leaves the profile unclaimed. */
-const CLAIM_FAILS: Imports[] = [
+/** The claim fails after the pull is filed: the retry files nothing and leaves the profile unclaimed. */
+const CLAIM_FAILS: Imports[] = [FIRST_TRY, { unclaimed: [PROFILE] }];
+/** On a host that gives no session the claim is the import's own: the first import throws, the retry's claim is refused. */
+const IMPORT_THROWS: Imports[] = [
   { ...FIRST_TRY, throws: new Error("no room to write the About") },
   { unclaimed: [PROFILE] },
 ];
 
-/** The profile a judgment's Turtle claims. */
-const profileOf = (turtle: string) =>
-  /prov:hadMember <([^>]+)>/.exec(turtle)![1]!;
+/** The profile a `judge` About's body claims. */
+const profileOf = (body: { members: string[] }) =>
+  body.members[0]!.replace("patient-profile:", "");
 
 /**
  * A pod brought the record of another person: `imports` is what its import answers, `waiting` the profiles its review
  * lists as no one's answer yet, less those it was given an About for. A bring that fails to be tried again is, on the
  * same app or, with `restarts`, on one made again over the same host; with `disclaims`, the owner says those profiles
- * are not them in between. With `writes` false, the host gives no session, so nothing is written.
+ * are not them in between. The first About is not filed when `claimFails` throws it, or `refuses` it. With `writes`
+ * false, the host gives no session, so nothing is written.
  */
 async function brought({
   title,
   imports,
   waiting = [],
+  related = [],
   restarts = false,
   disclaims = [],
+  claimFails,
   writes = true,
 }: {
   title?: string;
   imports: Imports[];
   waiting?: string[];
+  related?: string[];
   restarts?: boolean;
   disclaims?: string[];
+  claimFails?: "throws" | "refuses";
   writes?: boolean;
 }) {
   const pod = "rowan-ellery-marsh";
   const judged: string[] = [];
   let reviews = 0;
+  let failing = claimFails;
   const { s, api: first } = over(
     {
       [pod]: {
         ...(title !== undefined && { title }),
         import: importing(...imports),
-        judge: (turtle: string) => void judged.push(profileOf(turtle)),
+        judge: (body: { members: string[] }) => {
+          const failure = failing;
+          failing = undefined;
+          if (failure === "throws")
+            throw new Error("no room to write the About");
+          if (failure === "refuses")
+            return { written: false, refused: "the About is refused" };
+          judged.push(profileOf(body));
+          return undefined;
+        },
         other: {
+          related: () => related,
           review: () => {
             reviews += 1;
             return waiting
@@ -235,6 +250,7 @@ async function brought({
     return {
       failedFirst: firstTry.failed as string | undefined,
       reviewsAtFirst,
+      order: s.calls.map(({ on }) => on),
       shown,
       judged,
       imports: s.of("session.import").length,
@@ -499,12 +515,16 @@ describe("Bringing a pull into the pod · api.bring()", () => {
   });
 
   it("runs the matcher once, over the import, on a pull that files records and claims their profile, reading no review first", async () => {
-    const { matches, reviewsAtFirst, shown } = await brought({
+    const { matches, order, reviewsAtFirst, shown } = await brought({
       imports: [FIRST_TRY],
     });
     assert.equal(shown.broughtIn, true);
     assert.deepEqual(matches, ["urn:test:import"]);
     assert.equal(reviewsAtFirst, 0);
+    assert.ok(
+      order.indexOf("session.write.judge") < order.indexOf("pod.match"),
+      order.join(", "),
+    );
   });
 
   it("runs no matcher on a second pull of the same records, which files nothing and claims nothing", async () => {
@@ -599,8 +619,37 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     assert.deepEqual(disclaimed.retitled, []);
   });
 
+  it("files no About over a related person the pull names as its patient, which `judge` takes none over, and leaves the pod untitled", async () => {
+    const sam = "urn:uuid:related-person-of-the-pull";
+    const brings = await brought({
+      imports: [{ ...FIRST_TRY, named: [PROFILE, sam], unclaimed: [sam] }],
+      related: [sam],
+    });
+    assert.equal(brings.shown.broughtIn, true);
+    assert.deepEqual(brings.judged, []);
+    assert.deepEqual(brings.retitled, []);
+    assert.equal(brings.matches.length, 1);
+  });
+
+  it("titles the pod on a first try that claims the one patient profile its pull names beside a related person", async () => {
+    const sam = "urn:uuid:related-person-of-the-pull";
+    const brings = await brought({
+      imports: [
+        { ...FIRST_TRY, named: [PROFILE, sam], unclaimed: [PROFILE, sam] },
+      ],
+      related: [sam],
+    });
+    assert.equal(brings.shown.broughtIn, true);
+    assert.deepEqual(brings.judged, [PROFILE]);
+    assert.deepEqual(brings.retitled, ["Ines Calloway"]);
+  });
+
   it("claims the profile, titles the pod and runs the matcher once, when a bring is tried again after its claim failed", async () => {
-    const retried = await brought({ imports: CLAIM_FAILS, waiting: [PROFILE] });
+    const retried = await brought({
+      imports: CLAIM_FAILS,
+      waiting: [PROFILE],
+      claimFails: "throws",
+    });
     assert.match(retried.failedFirst ?? "", /^Not brought in: /);
     assert.equal(retried.shown.broughtIn, true);
     assert.deepEqual(retried.judged, [PROFILE]);
@@ -610,7 +659,7 @@ describe("Bringing a pull into the pod · api.bring()", () => {
 
   it("brings in on the pod's own call, twice (the bring, then its retry after the claim failed), and refuses the About on the retry, when the host gives no session, saying nothing is written", async () => {
     const unwritten = await brought({
-      imports: CLAIM_FAILS,
+      imports: IMPORT_THROWS,
       waiting: [PROFILE],
       writes: false,
     });
@@ -628,6 +677,7 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     const retried = await brought({
       imports: CLAIM_FAILS,
       waiting: [PROFILE, other],
+      claimFails: "throws",
     });
     assert.deepEqual(retried.judged, [PROFILE]);
   });
@@ -636,25 +686,24 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     const retried = await brought({
       imports: [
         {
-          ...CLAIM_FAILS[0]!,
+          ...FIRST_TRY,
           named: [PROFILE, "urn:uuid:answered-before-this-pull"],
         },
         { unclaimed: [PROFILE] },
       ],
       waiting: [PROFILE],
+      claimFails: "throws",
     });
     assert.match(retried.failedFirst ?? "", /^Not brought in: /);
     assert.deepEqual(retried.judged, [PROFILE]);
     assert.equal(retried.title, "Ines Calloway");
   });
 
-  it("fails a bring, to be tried again, when the import leaves unclaimed a profile it was told to claim, and the retry claims it", async () => {
+  it("fails a bring, to be tried again, when the pod refuses the About, and the retry claims it", async () => {
     const refused = await brought({
-      imports: [
-        { named: [PROFILE], wrote: true, unclaimed: [PROFILE] },
-        { unclaimed: [PROFILE] },
-      ],
+      imports: CLAIM_FAILS,
       waiting: [PROFILE],
+      claimFails: "refuses",
     });
     assert.match(refused.failedFirst ?? "", /^Not brought in: /);
     assert.deepEqual(refused.judged, [PROFILE]);
@@ -662,9 +711,10 @@ describe("Bringing a pull into the pod · api.bring()", () => {
 
   it("claims nothing on the retry when the owner said the profile is not them after the first claim failed", async () => {
     const kept = await brought({
-      imports: [CLAIM_FAILS[0]!, { unclaimed: [] }],
+      imports: [FIRST_TRY, { unclaimed: [] }],
       waiting: [PROFILE],
       disclaims: [PROFILE],
+      claimFails: "throws",
     });
     assert.match(kept.failedFirst ?? "", /^Not brought in: /);
     assert.deepEqual(kept.judged, []);
@@ -673,9 +723,10 @@ describe("Bringing a pull into the pod · api.bring()", () => {
 
   it("claims nothing when the bring is tried again on an app opened again, which never heard what the pull named", async () => {
     const restarted = await brought({
-      imports: [CLAIM_FAILS[0]!, { named: [PROFILE] }],
+      imports: [FIRST_TRY, { named: [PROFILE] }],
       waiting: [PROFILE],
       restarts: true,
+      claimFails: "throws",
     });
     assert.match(restarted.failedFirst ?? "", /^Not brought in: /);
     assert.equal(restarted.shown.broughtIn, true);
@@ -735,7 +786,7 @@ describe("Bringing a pull into a real pod · nodeHost(), api.bring()", () => {
   const read = {} as {
     shown: Shown;
     imports: readonly unknown[];
-    entries: number;
+    entries: readonly string[];
     audited: readonly unknown[];
   };
   before(async () => {
@@ -750,7 +801,12 @@ describe("Bringing a pull into a real pod · nodeHost(), api.bring()", () => {
       const { connection } = await settledConnection(api, "ada");
       read.shown = (await broughtIn(api, "ada", connection)).shown;
       read.imports = (await api.imports({ pod: "ada" })).items;
-      read.entries = (await api.entries({ pod: "ada" })).items.length;
+      const kinds = new Map<string, number>();
+      for (const { ref } of (await api.entries({ pod: "ada" })).items) {
+        const kind = ref?.split("@")[0] ?? "";
+        kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+      }
+      read.entries = [...kinds].map(([kind, n]) => `${kind} ${n}`).sort();
       read.audited = (await api.audit({ pod: "ada" })).items
         .map(({ action, outcome, requestedBy }) => ({
           action,
@@ -764,16 +820,17 @@ describe("Bringing a pull into a real pod · nodeHost(), api.bring()", () => {
   });
   after(() => removed(folder));
 
-  it("brings the pull in, and the pod's entries hold its records", () => {
+  it("brings the pull in, and the pod's entries are those an import that claims its profile in one call made", () => {
     assert.equal(read.shown.broughtIn, true, JSON.stringify(read.shown));
-    assert.ok(read.entries > 0);
+    assert.deepEqual(read.entries, ["lab-result 6", "medication 2"]);
   });
 
-  it("holds one import for one bring-in: the pod's record of the connect is none, and each is a call on the host's session for the pod's owner, with its audit record", () => {
+  it("holds one import for one bring-in: the pod's record of the connect is none, and the connect, the import and the About of its profile are each a call on the host's session for the pod's owner, with its audit record", () => {
     assert.equal(read.imports.length, 1, JSON.stringify(read.imports));
     assert.deepEqual(read.audited, [
       { action: "connect", outcome: "succeeded", requestedBy: "the patient" },
       { action: "import", outcome: "succeeded", requestedBy: "the patient" },
+      { action: "judge", outcome: "succeeded", requestedBy: "the patient" },
     ]);
   });
 });

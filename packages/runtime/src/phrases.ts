@@ -151,6 +151,15 @@ export interface EntryShows {
 interface ReviewLine {
   readonly kind: string;
   readonly names: readonly string[];
+  /** The two bodies of `judge` an unanswered patient profile's item carries. */
+  readonly answers?: Readonly<Record<"isMe" | "notMe", ReviewAnswer>>;
+}
+
+/** A body of `judge` an item of the review carries, without its `id`. */
+interface ReviewAnswer {
+  readonly verdict: string;
+  readonly subject: string;
+  readonly members: readonly string[];
 }
 
 /** Each entry of the kind, named as the store's API names kinds, as its members. */
@@ -1101,6 +1110,10 @@ async function storeEntryShows(
     .map(([field, value]) => `${field} | ${String(value)}`);
   return compared(expected, found);
 }
+
+/** A body of `judge`, by what it says apart from its `id`. */
+const bodyShown = ({ verdict, subject, members }: ReviewAnswer): string =>
+  JSON.stringify([verdict, subject, members]);
 
 /**
  * The store's review lines, as `needs | records` with the records in words, sorted: those of the kinds the table names,
@@ -2074,6 +2087,42 @@ const DEFINITIONS: Definition[] = [
   then("the review lists:", reviewLists("table")),
   then("the review lists nothing", reviewLists("nothing")),
   then("the review lists no {name}", reviewLists("kind")),
+  then(
+    "the review's one profile-unanswered item answers with the bodies of {name} and {name}, each but for its id",
+    ([isMe, notMe]) =>
+      async (reading) => {
+        const items = (await entriesOf(reading).review()).filter(
+          ({ kind }) => kind === "profile-unanswered",
+        );
+        if (items.length !== 1)
+          return `the review lists ${items.length} unanswered profiles`;
+        const body = async (name: unknown): Promise<string> => {
+          const file = `${reading.person.folder}/writes/${String(name)}.json`;
+          const bytes = await reading.vocabulary.read(file);
+          if (bytes === undefined)
+            throw new Error(`the vocabulary has no ${file}`);
+          return bodyShown(
+            JSON.parse(new TextDecoder().decode(bytes)) as ReviewAnswer,
+          );
+        };
+        const { answers } = items[0]!;
+        const extra = Object.entries(answers ?? {}).flatMap(([which, each]) =>
+          Object.keys(each)
+            .filter((key) => !["verdict", "subject", "members"].includes(key))
+            .map((key) => `${which} carries \`${key}\``),
+        );
+        if (extra.length > 0) return extra.join(", ");
+        return compared(
+          [`isMe ${await body(isMe)}`, `notMe ${await body(notMe)}`],
+          answers === undefined
+            ? []
+            : [
+                `isMe ${bodyShown(answers.isMe)}`,
+                `notMe ${bodyShown(answers.notMe)}`,
+              ],
+        );
+      },
+  ),
   then("{records} is/are in no entry", ([words]) => async (reading) => {
     const shown: string[] = [];
     for (const thing of listed(words as string)) {

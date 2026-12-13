@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryFiles } from "@cascade-runtime/runtime";
 import { parseReference, type ReferenceMarker } from "@cascade-runtime/runtime";
+import { Reads } from "../src/index.js";
 import { newPodStore, PodIndex } from "../src/node.js";
 import { ShortReferences } from "../src/short-references.js";
 import { ADDRESS } from "./fixtures.js";
@@ -227,6 +228,62 @@ describe("The store gives each kind of thing the reference its name works out ·
       .join("\n");
     assert.match(plan, /USING (COVERING )?INDEX version_file/);
     assert.doesNotMatch(plan, /version_patient/);
+  });
+
+  it("gives the review item of an unanswered patient profile the two bodies that answer it, and that of a related person a version names none", async () => {
+    const SECOND = "urn:uuid:9a53f833-7314-4e1b-b8c6-3f2d1a0e5c47";
+    const OTHER_SUBJECT = "urn:uuid:5e0b8d27-3c61-4a94-8f12-d7b6a3c09e48";
+    const SECOND_VERSION =
+      "ni:///sha-256;CMVJZrtTlT-XS2y6CvRWFW3r9Pi9GmNMlC-jzs1doZs";
+    const SECOND_REVISION =
+      "ni:///sha-256;KaSHbHQLAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRo";
+    const store = newPodStore();
+    const pod = new MemoryFiles(ADDRESS);
+    const index = new PodIndex(store, pod, ADDRESS);
+    const files = [
+      ...THINGS,
+      [
+        "records/second.ttl",
+        `<${SECOND}> a cascade:AllergyOrIntolerance . <${SECOND_VERSION}> prov:specializationOf <${SECOND}> ; cascade:patient <${RELATED}> .
+         <${SECOND_REVISION}> a cascade:Revision ; cascade:revisionOf <${SECOND}> ; cascade:version <${SECOND_VERSION}> .`,
+      ],
+    ] as const;
+    for (const [path, turtle] of files)
+      await pod.write(path, new TextEncoder().encode(PREFIXES + turtle));
+    await index.take(files.map(([path]) => path));
+    const body = (verdict: string) => ({
+      verdict,
+      subject: "person:7c2d9e415a8b",
+      members: ["patient-profile:428ff61055f5"],
+    });
+    assert.deepEqual(
+      new Reads(store.db)
+        .review()
+        .filter(({ kind }) => kind === "profile-unanswered")
+        .map(({ aboutRef, answers }) => [aboutRef, answers]),
+      [
+        ["person:143730b3312d", undefined],
+        [
+          "patient-profile:428ff61055f5",
+          { isMe: body("about"), notMe: body("notAbout") },
+        ],
+      ],
+    );
+    // Where two people are the pod's subjects, which one a body would say it for is no one's to choose.
+    await pod.write(
+      "people/other.ttl",
+      new TextEncoder().encode(
+        `${PREFIXES}<${OTHER_SUBJECT}> a cascade:Subject .`,
+      ),
+    );
+    await index.take(["people/other.ttl"]);
+    assert.deepEqual(
+      new Reads(store.db)
+        .review()
+        .filter(({ kind }) => kind === "profile-unanswered")
+        .map(({ answers }) => answers),
+      [undefined, undefined],
+    );
   });
 
   it("keeps nothing of a step that fails", async () => {

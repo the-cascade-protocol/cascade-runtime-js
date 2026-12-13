@@ -562,54 +562,59 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     );
   });
 
-  it("makes the records of a profile an import left unanswered the person's by an About, and leaves another's out by a NotAbout, each with its audit record", async () => {
+  it("makes the records of a profile an import left unanswered the person's by the review item's isMe sent with an id, and leaves another's out by its notMe, each with its audit record", async () => {
     const unanswered = () =>
-      pod.store
-        .review()
-        .filter(({ kind }) => kind === "profile-unanswered")
-        .map(({ aboutRef }) => aboutRef ?? "");
-    const before = unanswered();
-    const pulled = await session.import(twoPatients(), { match: false });
+      pod.store.review().filter(({ kind }) => kind === "profile-unanswered");
+    const before = unanswered().map(({ aboutRef }) => aboutRef);
+    const imported = id();
+    const pulled = await session.import(twoPatients(), {
+      id: imported,
+      match: false,
+    });
     assert.ok(!("written" in pulled), JSON.stringify(pulled));
-    const [mine, theirs] = unanswered().filter((one) => !before.includes(one));
-    const subject = pod.store.subjects()[0]?.ref ?? "";
-    const leftOutFor = (profile: string) =>
-      pod.store.leftOut().filter(({ becauseRef }) => becauseRef === profile);
-    const records = leftOutFor(mine!).map(({ ref }) => ref ?? "");
+    const [mine, theirs] = unanswered().filter(
+      ({ aboutRef }) => !before.includes(aboutRef),
+    );
+    const leftOutFor = (item?: { aboutRef?: string }) =>
+      pod.store
+        .leftOut()
+        .filter(({ becauseRef }) => becauseRef === item?.aboutRef);
+    const records = leftOutFor(mine).map(({ ref }) => ref ?? "");
     assert.equal(records.length, 1);
 
     const about = id();
     const claimed = await session.write.judge({
       id: about,
-      verdict: "about",
-      subject,
-      members: [mine!],
+      ...mine!.answers!.isMe,
     });
     assert.match(
       (claimed as { judgment: string }).judgment,
       /^judgment:[0-9a-f]{12}$/,
     );
-    assert.deepEqual(leftOutFor(mine!), []);
+    assert.deepEqual(leftOutFor(mine), []);
     assert.deepEqual(
       records.map((ref) => pod.store.record(ref)?.entryRef !== undefined),
       [true],
     );
 
-    const reasons = () => leftOutFor(theirs!).map(({ reason }) => reason);
+    const reasons = () => leftOutFor(theirs).map(({ reason }) => reason);
     assert.deepEqual(reasons(), [`${CASCADE}PatientProfileNotClaimed`]);
     const notAbout = id();
-    await session.write.judge({
-      id: notAbout,
-      verdict: "notAbout",
-      subject,
-      members: [theirs!],
-    });
+    await session.write.judge({ id: notAbout, ...theirs!.answers!.notMe });
     assert.deepEqual(reasons(), [`${CASCADE}PatientProfileJudgedNotAbout`]);
     assert.deepEqual(
-      [about, notAbout].map((call) =>
-        audited(call).map(({ action, outcome }) => [action, outcome]),
+      [imported, about, notAbout].map((call) =>
+        audited(call).map(({ action, outcome, requestedBy }) => [
+          action,
+          outcome,
+          requestedBy?.name,
+        ]),
       ),
-      [[["judge", "succeeded"]], [["judge", "succeeded"]]],
+      [
+        [["import", "succeeded", "the patient"]],
+        [["judge", "succeeded", "the patient"]],
+        [["judge", "succeeded", "the patient"]],
+      ],
     );
   });
 

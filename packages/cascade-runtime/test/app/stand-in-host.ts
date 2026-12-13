@@ -3,7 +3,7 @@
 // reads what PodApi asked of the host, and what it did with the answer.
 import { Unopened } from "@cascade-runtime/runtime";
 import type { PodHost } from "../../src/app/pod-api.js";
-import type { Done, Pod } from "../../src/pod.js";
+import type { Pod } from "../../src/pod.js";
 import type { Session } from "../../src/session.js";
 import { withTurtleWrites } from "../../src/turtle-writes.js";
 
@@ -24,7 +24,8 @@ export interface PodTable {
   /**
    * What the pod answers `look` and `match`, given what it was asked, `import` and `connect` too, on the pod's own call
    * for a host that gives no session and on the host's session for the pod (a `refused` answered as a write that wrote
-   * nothing), and `judge`, the Turtle written on the session.
+   * nothing), and `judge`, the body of a `judge` written on the session, which answers `{ judgment }` unless it is
+   * told another answer, or throws.
    */
   look?: Told;
   import?: Told;
@@ -102,7 +103,6 @@ export function standIn(
     const looked = told(entry, name, "look");
     const imported = told(entry, name, "import");
     const matched = told(entry, name, "match");
-    const judged = told(entry, name, "judge");
     const connected = told(entry, name, "connect");
     const bringing =
       (on: "import" | "connect", none: object) =>
@@ -130,6 +130,12 @@ export function standIn(
         return entry.titled ?? entry.title !== undefined;
       },
       head: undefined,
+      // A reference is its kind and the name: a profile's `patient-profile:<iri>`, the subject's `person:<iri>`, and
+      // a person's too for each name `other.related` gives.
+      refs: {
+        of: (iri: string) =>
+          `${iri === `urn:test:${name}/subject` || (other("related")?.() as string[] | undefined)?.includes(iri) ? "person" : "patient-profile"}:${iri}`,
+      },
       // A store that holds no entry, for the reads PodApi makes of the pod's medications and labs, and its counts; its
       // review is `other.review`'s.
       store: {
@@ -198,7 +204,11 @@ export function standIn(
             },
             judge: async (body: unknown) => {
               record("session.write.judge", [body], name);
-              return { judgment: "judgment:000000000000" };
+              return (
+                (await (
+                  entry.judge as ((body: unknown) => unknown) | undefined
+                )?.(body)) ?? { judgment: "judgment:000000000000" }
+              );
             },
             annotate: async (body: unknown) => {
               record("session.write.annotate", [body], name);
@@ -222,7 +232,8 @@ export function standIn(
         } as unknown as Session,
         {
           enter: () => Promise.reject(new Error("the stand-in enters nothing")),
-          judge: async (turtle) => ((await judged(turtle)) ?? {}) as Done,
+          judge: () =>
+            Promise.reject(new Error("the stand-in judges nothing in Turtle")),
         },
       ),
     );

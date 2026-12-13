@@ -7,7 +7,7 @@ import type {
 import { PodMatcher } from "./matcher.js";
 import { takeTables } from "./tables.js";
 import { workOutExport } from "./export.js";
-import { KINDS, Reads } from "./reads.js";
+import { KINDS, Reads, type ReviewItem } from "./reads.js";
 import { PodIndex } from "./pod-index.js";
 import { ShortReferences } from "./short-references.js";
 import { type TakingAnswered, TakingAnswers } from "./taking-answers.js";
@@ -36,8 +36,14 @@ export interface EntriesRead {
   referenceOf(name: string): Promise<string | undefined>;
   /** Whether the matcher judgment has lapsed: nothing took it back, and a newer table or rule list stopped it counting (M7). */
   lapsed(judgment: string): Promise<boolean>;
-  /** What `review` lists: each item's kind and the records or profiles it names. */
-  review(): Promise<readonly { kind: string; names: readonly string[] }[]>;
+  /** What `review` lists: each item's kind, the records or profiles it names, and the answers it carries. */
+  review(): Promise<
+    readonly {
+      kind: string;
+      names: readonly string[];
+      answers?: ReviewItem["answers"];
+    }[]
+  >;
   /** Why the record is in no entry, in the vocabulary's terms, each with what it is left out because of. */
   leftOut(
     record: string,
@@ -229,9 +235,10 @@ export async function entriesRead(
     },
     review() {
       return Promise.resolve(
-        new Reads(db).review().map(({ kind, names }) => ({
+        new Reads(db).review().map(({ kind, names, answers }) => ({
           kind,
           names: names.map(({ iri }) => iri),
+          ...(answers !== undefined && { answers }),
         })),
       );
     },

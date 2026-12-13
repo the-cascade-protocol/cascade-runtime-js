@@ -1,7 +1,12 @@
 // What the starter reads of its pods and its reference tables, once, for every host: the Node server, the browser
 // target, the chat, the MCP server and `npm run ask`. A host gives the pods, the tables and what only it knows;
 // every operation takes and gives plain JSON, and refuses bad input with a `Refusal`.
-import { referencesIn, Refusal, Unopened } from "@cascade-runtime/runtime";
+import {
+  randomId,
+  referencesIn,
+  Refusal,
+  Unopened,
+} from "@cascade-runtime/runtime";
 import {
   changesIn,
   changeTools,
@@ -26,14 +31,8 @@ import {
   serverReport,
   type SignIn,
 } from "../connect/index.js";
-import {
-  type Imported,
-  ownerAbout,
-  type ImportProgress,
-  type Pod,
-} from "../pod.js";
+import { type Imported, type ImportProgress, type Pod } from "../pod.js";
 import type { Session } from "../session.js";
-import { judgeTurtle } from "../turtle-writes.js";
 import type { ImportAnswer, JsonCall, NotWritten } from "../writes.js";
 import type { Row } from "../row-text.js";
 import {
@@ -354,7 +353,20 @@ async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
         kind === "profile-unanswered" ? [about] : [],
       ),
   );
-  return profiles.filter((profile) => waiting.has(profile));
+  return claimable(
+    pod,
+    profiles.filter((profile) => waiting.has(profile)),
+  );
+}
+
+/**
+ * Those of `profiles` that are patient profiles, which `judge` takes an About over: a related person that a record names
+ * as its patient is listed as an unanswered profile and is left for the person, as its review item carries no answers.
+ */
+function claimable(pod: Pod, profiles: readonly string[]) {
+  return profiles.filter((profile) =>
+    pod.refs.of(profile)?.startsWith("patient-profile:"),
+  );
 }
 
 const NO_SESSION = "the host gives no session, so nothing is written";
@@ -375,15 +387,22 @@ function wroteNothing(
 }
 
 /**
- * The owner's About for `profile`, on the host's session for the pod: the person says the hospital's patient is them.
- * A host that gives no session writes nothing.
+ * The owner's About for `profile`, a `judge` on the host's session for the pod, the one the review item's `isMe` is: the
+ * person says the hospital's patient is them. A host that gives no session writes nothing.
  */
 async function claim(session: Session | undefined, pod: Pod, profile: string) {
   if (session === undefined)
     throw new Refusal(`the About of ${profile} is not filed: ${NO_SESSION}`);
-  const { refused } = await judgeTurtle(session, ownerAbout(pod, profile));
-  if (refused !== undefined)
-    throw new Error(`the About of ${profile} was refused: ${refused}`);
+  const answered = await session.write.judge({
+    id: randomId(),
+    verdict: "about",
+    subject: pod.refs.of(pod.subject) ?? pod.subject,
+    members: [pod.refs.of(profile) ?? profile],
+  });
+  if ("written" in answered)
+    throw new Error(
+      `the About of ${profile} was refused: ${refusedBy(answered)}`,
+    );
 }
 
 /** A connection's pull saved as files, or why there are none. */
@@ -1345,32 +1364,32 @@ export function podApi(
       changed(connection);
     };
     // The sign-in was the patient's, which is the person's yes to each profile the pull names, so each one a counting
-    // About or NotAbout does not already answer is claimed by the import that files it, in the one call: the import
-    // is told the profiles it names, and the pod is rebuilt once for the import and its claims. The matcher runs
-    // after. A bring retried after its import threw (`connection.profiles` holds what that import named) imports
-    // again, which files nothing, and claims what is left of those profiles one at a time, and the matcher then
-    // rechecks the whole pod. A pull that files nothing and claims nothing runs no matcher, unless an earlier try of
-    // this bring-in began one that did not finish (`matchOwed`). No hospital's other profile is claimed: the sign-in was
-    // the person's yes for this patient only. A pull the pod held before this connection's import is claimed nothing:
-    // no store read tells which import brought a pull's documents (`GET /import` names records, not documents). The pod's page lists what waits (`waiting`).
+    // About or NotAbout does not already answer is claimed, once the import has filed its records: the import is told
+    // not to match, each claim is a `judge` About of its own on the host's session, with its audit record, and the
+    // matcher runs after the claims, once, over the import (an About filed after the import does not match it again).
+    // A bring retried after a claim failed (`connection.profiles` holds what the import left unclaimed) imports again,
+    // which files nothing, and claims what is left of those profiles one at a time, and the matcher then rechecks the
+    // whole pod. A pull that files nothing and claims nothing runs no matcher, unless an earlier try of this bring-in
+    // began one that did not finish (`matchOwed`). No hospital's other profile is claimed: the sign-in was the person's
+    // yes for this patient only. A pull the pod held before this connection's import is claimed nothing: no store read
+    // tells which import brought a pull's documents (`GET /import` names records, not documents). The pod's page lists
+    // what waits (`waiting`). A host that gives no session imports on the pod's own call, which claims the profiles it
+    // names itself, in the one call, with no audit record.
     void (async () => {
       try {
         const session = await host.session?.(pod);
         const earlier = connection.profiles;
+        const inImport = earlier === undefined && session === undefined;
         const importing: NonNullable<Parameters<Pod["import"]>[1]> = {
           match: false,
           onProgress: (part) => {
-            if (
-              earlier === undefined &&
-              part.part === "judging" &&
-              part.of !== undefined
-            ) {
+            if (inImport && part.part === "judging" && part.of !== undefined) {
               if (part.done === 0) connection.claiming = part.of;
               // The matcher's run is the step after the claims.
               told({ ...part, of: part.of + 1 });
             } else told(part);
           },
-          ...(earlier === undefined && {
+          ...(inImport && {
             claimProfiles: (named: readonly string[]) => {
               connection.profiles = named;
               if (named.length > 0) connection.matchOwed = true;
@@ -1391,7 +1410,7 @@ export function podApi(
         const filed = done.wrote.length > 0;
         if (filed) connection.matchOwed = true;
         let titling: boolean;
-        if (earlier === undefined) {
+        if (inImport) {
           // A profile the import was told to claim and left unclaimed was not claimed: its About was refused. A profile
           // something already answers is not among the unclaimed. The retry claims it, and says why it cannot.
           const refused = done.unclaimedProfiles.filter((profile) =>
@@ -1406,19 +1425,27 @@ export function podApi(
           titling = claimed === 1 && done.unclaimedProfiles.length === 0;
         } else {
           const newer = done.unclaimedProfiles.filter(
-            (profile) => !earlier.includes(profile),
+            (profile) => !earlier?.includes(profile),
           );
-          connection.profiles = [...earlier, ...newer];
-          const profiles = await awaitingAnswer(pod, connection.profiles);
+          connection.profiles = [...(earlier ?? []), ...newer];
+          // The import has just listed the first try's profiles, which no review need confirm.
+          const profiles =
+            earlier === undefined
+              ? claimable(pod, done.unclaimedProfiles)
+              : await awaitingAnswer(pod, connection.profiles);
+          if (earlier === undefined) connection.claiming = profiles.length;
           if (profiles.length > 0) connection.matchOwed = true;
           told({ part: "judging", done: 0, of: profiles.length + 1 });
           for (const [at, profile] of profiles.entries()) {
             await claim(session, pod, profile);
             told({ part: "judging", done: at + 1, of: profiles.length + 1 });
           }
+          // As above, a pull of one profile the bring can claim is titled, and of two is not, a related person counting for neither.
           titling =
-            profiles.length > 0 &&
-            (connection.claiming ?? 0) + newer.length === 1;
+            earlier === undefined
+              ? profiles.length === 1
+              : profiles.length > 0 &&
+                (connection.claiming ?? 0) + claimable(pod, newer).length === 1;
         }
         if (titling) await titledAfter(name, pod, patientName(pulled!.bundle));
         if (connection.matchOwed === true) {
