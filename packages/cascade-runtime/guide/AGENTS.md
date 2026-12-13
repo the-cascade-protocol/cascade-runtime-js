@@ -147,11 +147,13 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
           await showPerson(`Not claimed: ${said.refused ?? said.invalid}`);
       }
   if (options.match !== false && filed.activity) await pod.match(filed.activity);
-  const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles } = filed;
+  const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles, unchanged } =
+    filed;
   await showPerson({
     unclaimedProfiles,
     disclaimedProfiles,
     heldBackProfiles,
+    unchanged,
   });
   return filed;
 }
@@ -182,6 +184,11 @@ Show the person all three. An export the pod already holds wrote no version, so 
 nothing and claims nothing. If a `bringIn` stopped before it claimed a profile, do not import again.
 `pod.store.review()` lists each profile a record names that no one has answered (`profile-unanswered`, with how many
 records name it), and each held back one (`profile-held-back`): claim from there, with the item's `answers`.
+
+`unchanged` is how many records the import brought that the pod already held: a record repeating a state the pod holds,
+and each record of a file the pod already keeps, which is not read again. A second import of the same files answers
+how many records they brought, so an app can show "Nothing new: you already had these 40" when `wrote` is empty and
+`unchanged` is above 0. A kept file's records are counted by the revisions the pod holds from it, so a record that file only repeated is not among them.
 
 ## Connect to a hospital
 
