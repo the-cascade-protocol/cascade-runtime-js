@@ -11,6 +11,7 @@ import { KINDS, long, type PodStore } from "../src/index.js";
 import { derivationsOf } from "./derive.js";
 import { PodMatcher } from "../src/matcher.js";
 import { EntryRows } from "../src/node.js";
+import { TakingAnswers } from "../src/taking-answers.js";
 import { fixtureStore, reads } from "./derived.js";
 import { ADDRESS, fixtureNames, vocabulary } from "./fixtures.js";
 
@@ -83,33 +84,65 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
             ]),
           ),
     ),
-  entry: (store) =>
-    each(store, "SELECT DISTINCT entry FROM entry_member", "entry").flatMap(
-      (entry) =>
-        reads(store)
-          .membersOf(entry)
-          .flatMap((one) =>
-            documentsOr(one.documents).map((document) => [
-              entry,
-              one.record,
-              one.revision ?? "",
-              one.version ?? "",
-              document,
-            ]),
-          ),
-    ),
-  entries: (store) =>
-    store.db
+  entry: (store) => {
+    const entries = each(
+      store,
+      "SELECT DISTINCT entry FROM entry_member",
+      "entry",
+    );
+    const answers = new TakingAnswers(store.db).of(entries);
+    return entries.flatMap((entry) => [
+      ...reads(store)
+        .membersOf(entry)
+        .flatMap((one) =>
+          documentsOr(one.documents).map((document) => [
+            entry,
+            one.record,
+            one.revision ?? "",
+            one.version ?? "",
+            document,
+            "",
+            "",
+            "",
+            "",
+          ]),
+        ),
+      ...(answers.get(entry) ?? []).map((one) => [
+        entry,
+        "",
+        "",
+        "",
+        "",
+        one.answer,
+        one.saidBy,
+        one.at,
+        one.judgment,
+      ]),
+    ]);
+  },
+  entries: (store) => {
+    const rows = store.db
       .prepare("SELECT iri, lead, name, status, criticality, date FROM entry")
-      .all()
-      .map((row) =>
-        ["iri", "lead", "name", "status", "criticality", "date"].map(
+      .all();
+    const answers = new TakingAnswers(store.db).of(
+      rows.map((row) => String(row["iri"])),
+    );
+    return rows.map((row) => {
+      const newest = answers.get(String(row["iri"]))?.[0];
+      return [
+        ...["iri", "lead", "name", "status", "criticality", "date"].map(
           (column) =>
             column === "iri" || column === "lead"
               ? long(String(row[column]))
               : String(row[column] ?? ""),
         ),
-      ),
+        newest?.answer ?? "",
+        newest?.saidBy ?? "",
+        newest?.at ?? "",
+        newest?.judgment ?? "",
+      ];
+    });
+  },
   counts: (store) => {
     // The call names a kind by the API's word; the vocabulary by the kind's word in its table of record kinds.
     const word = new Map(

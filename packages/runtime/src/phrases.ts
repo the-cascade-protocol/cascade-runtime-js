@@ -138,6 +138,13 @@ export interface EntryShows {
   readonly abatement: string | null;
   readonly statusFrom: string | null;
   readonly lead: string;
+  /** The entry's own answer to "are you taking this?" (L3), by full names; none when no answer stands. */
+  readonly takingAnswer: {
+    readonly answer: string;
+    readonly saidBy: string;
+    readonly at: string;
+    readonly judgment: string;
+  } | null;
 }
 
 /** One line of the store's review. */
@@ -418,6 +425,8 @@ interface Field {
   readonly of?: "record" | "version";
   /** Its values are things, which a cell names in words. */
   readonly thing?: true;
+  /** Its values are times, which a cell writes as a step's `{time}`. */
+  readonly time?: true;
   /** A value as a cell shows it, when not as itself; undefined leaves it out. */
   readonly shows?: (
     term: Term,
@@ -456,6 +465,10 @@ const FIELDS: Readonly<Record<string, Field>> = {
     entry: true,
     thing: true,
   },
+  "taking answer": { predicates: [], entry: true },
+  "taking answer said by": { predicates: [], entry: true, thing: true },
+  "taking answer at": { predicates: [], entry: true, time: true },
+  "taking answer judgment": { predicates: [], entry: true, thing: true },
   kind: {
     predicates: [`${RDF}type`],
     of: "record",
@@ -507,7 +520,11 @@ const cellShown = async (
   cell: string,
   field: Field | undefined,
 ): Promise<string> =>
-  field?.thing ? reading.words.shown(await reading.words.thing(cell)) : cell;
+  field?.thing
+    ? reading.words.shown(await reading.words.thing(cell))
+    : field?.time
+      ? cellTime(cell)
+      : cell;
 
 /** A property of a version named in words: `verification status` names any property whose local name is `verificationStatus`. */
 const propertyOf = (words: string): string =>
@@ -1045,6 +1062,17 @@ async function storeEntryShows(
 ): Promise<string | undefined> {
   const shows = await entries.shows(record);
   if (shows === undefined) return `0 entries hold ${record}`;
+  // A cell names a thing in words before the thing is read back as those words.
+  const named = new Set(rows.map((row) => row.field ?? ""));
+  const expected: string[] = [];
+  for (const row of rows)
+    if (
+      (row.value ?? "") !== "" &&
+      !(row.field === "taking answer" && row.value === "none")
+    )
+      expected.push(
+        `${row.field ?? ""} | ${await cellShown(reading, row.value ?? "", FIELDS[row.field ?? ""])}`,
+      );
   const values: Readonly<Record<string, string | null>> = {
     type: localName(shows.type),
     status: shows.status,
@@ -1053,14 +1081,18 @@ async function storeEntryShows(
     "status from":
       shows.statusFrom === null ? null : reading.words.shown(shows.statusFrom),
     "lead member": reading.words.shown(shows.lead),
+    "taking answer": shows.takingAnswer?.answer ?? null,
+    "taking answer said by":
+      shows.takingAnswer === null
+        ? null
+        : reading.words.shown(shows.takingAnswer.saidBy),
+    "taking answer at":
+      shows.takingAnswer === null ? null : shownTime(shows.takingAnswer.at),
+    "taking answer judgment":
+      shows.takingAnswer === null
+        ? null
+        : reading.words.shown(shows.takingAnswer.judgment),
   };
-  const named = new Set(rows.map((row) => row.field ?? ""));
-  const expected: string[] = [];
-  for (const row of rows)
-    if ((row.value ?? "") !== "")
-      expected.push(
-        `${row.field ?? ""} | ${await cellShown(reading, row.value ?? "", FIELDS[row.field ?? ""])}`,
-      );
   const found = Object.entries(values)
     .filter(([, value]) => value !== null && value !== "")
     .filter(([field]) =>
