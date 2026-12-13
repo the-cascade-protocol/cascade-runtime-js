@@ -107,7 +107,7 @@ export interface WriteContext {
   >;
   readonly subject: string;
   /** The pod's store as it stands once the call has written, where `store` is the one the call began with; the same store when absent. */
-  readonly stored?: () => Promise<Pick<StoreCalls, "record">>;
+  readonly stored?: () => Promise<Pick<StoreCalls, "record" | "people">>;
   /** Told what the core answered to each file or audit record the call made, for a run that reads what it wrote. */
   readonly seen?: (performed: Performed) => void;
 }
