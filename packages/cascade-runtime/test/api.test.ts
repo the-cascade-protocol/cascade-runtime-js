@@ -33,6 +33,90 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       );
   });
 
+  it("types what a schema says and refuses to guess at what it does not: a map, the keys of an allOf or a $ref, a member key named exactly, a keyword it does not know", async () => {
+    const generator = (await import(
+      pathToFileURL(join(ROOT, "scripts", "api.mjs")).href
+    )) as {
+      typeOf(
+        docs: object,
+        file: string,
+        node: object,
+        named: Map<string, unknown>,
+      ): string;
+      requestKeys(docs: object, file: string, request: object): string[];
+      armsOf(
+        docs: object,
+        file: string,
+        request: object,
+      ): { members: { key: string }[] }[];
+    };
+    const docs = {
+      "x.schema.json": {
+        $defs: {
+          base: { type: "object", properties: { id: { type: "string" } } },
+        },
+      },
+    };
+    const typed = (node: object) =>
+      generator.typeOf(docs, "x.schema.json", node, new Map());
+    assert.match(
+      typed({ type: "object", additionalProperties: { type: "string" } }),
+      /\[key: string\]: string/,
+    );
+    assert.throws(
+      () =>
+        typed({
+          type: "object",
+          properties: { a: { type: "string" } },
+          additionalProperties: { type: "string" },
+        }),
+      /x\.schema\.json.*additionalProperties/,
+    );
+    assert.throws(
+      () => typed({ type: "object", patternProperties: { "^a": {} } }),
+      /x\.schema\.json.*patternProperties/,
+    );
+    assert.deepEqual(
+      generator.requestKeys(docs, "x.schema.json", {
+        allOf: [
+          { $ref: "#/$defs/base" },
+          { properties: { more: { type: "string" } } },
+        ],
+      }),
+      ["id", "more"],
+    );
+    assert.deepEqual(
+      generator.requestKeys(docs, "x.schema.json", { $ref: "#/$defs/base" }),
+      ["id"],
+    );
+    const memberKeys = (property: string) =>
+      generator
+        .armsOf(
+          {
+            "x.schema.json": {
+              $defs: {
+                arm: {
+                  type: "object",
+                  properties: {
+                    verdict: { const: "same" },
+                    members: {
+                      type: "array",
+                      items: { "x-cascade-named-by": ["fullName"] },
+                      "x-cascade-property": property,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "x.schema.json",
+          { oneOf: [{ $ref: "#/$defs/arm" }] },
+        )[0]
+        ?.members.map((one) => one.key);
+    assert.deepEqual(memberKeys("prov:hadMember"), ["members"]);
+    assert.deepEqual(memberKeys("prov:hadMembers"), []);
+  });
+
   it("names each verdict's members, how many it takes, and the family it replaces", () => {
     assert.match(API_VERSION, /^\d+\.\d+\.\d+$/);
     assert.deepEqual(VERDICTS.same.members, [

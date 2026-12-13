@@ -460,6 +460,13 @@ describe("A session enters records as JSON · session.write.enter", () => {
         /has no recorder/,
       ],
       [
+        "a record with no fields: the key's first sentence says what it takes",
+        session,
+        { records: [{ kind: "condition" }] },
+        {},
+        /^records\[0\] takes fields: The version's content: .*the system's URI\. It got none\.$/,
+      ],
+      [
         "a key it does not take",
         session,
         { records: [record("condition", asthmaFields)], pod: "mine" },

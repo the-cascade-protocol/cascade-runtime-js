@@ -591,7 +591,26 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "a verdict of another call",
           () => judgeBody({ verdict: "about" }),
-          { refused: /verdict is one of/ },
+          {
+            refused:
+              /^verdict is one of .+, not "about"\. A verdict no arm takes is refused: it is written another way\.$/,
+          },
+        ],
+        [
+          "no verdict: the shared arm says what verdict takes",
+          () => ({ ...judgeBody(), verdict: undefined }),
+          {
+            refused:
+              /^judge takes verdict: The verdict's local name, its first letter in lower case\. It got none\.$/,
+          },
+        ],
+        [
+          "a verdict that is no string",
+          () => judgeBody({ verdict: 7 }),
+          {
+            refused:
+              /^verdict is a string: The verdict's local name, its first letter in lower case\. It got 7\.$/,
+          },
         ],
         [
           "no member",
