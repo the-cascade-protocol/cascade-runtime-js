@@ -27,7 +27,12 @@ import {
   writeAll,
   writeEach,
 } from "./files.js";
-import { fileCreation, fileJudgment, fileReference } from "./filings.js";
+import {
+  fileCreation,
+  fileJudgment,
+  fileMessage,
+  fileReference,
+} from "./filings.js";
 import type { IdsAndTime } from "./ids.js";
 import type { ExportDocument, Importer } from "./importer.js";
 import { HashedSet, type KeptSet } from "./kept-set.js";
@@ -763,6 +768,16 @@ export class CorePod {
           call,
           filed ?? { action: call.action, entities: [] },
         );
+  }
+
+  /**
+   * A message of a conversation, kept under the name its input gives it (A22). It is no act (N14) and no write call, so
+   * it leaves no snapshot and no audit record (U1).
+   */
+  keep(message: StepFile): Promise<Performed> {
+    return this.#step(async (context) => {
+      await fileMessage(context, message);
+    }, "keep");
   }
 
   /** A write call refused before the pod was given its input: it writes nothing but its audit record. */

@@ -304,7 +304,7 @@ async function stagedVocabulary(repository: string): Promise<string> {
     throw new Error(
       `${STAGE} holds no package; run npm run build:package first`,
     );
-  assertStagedCurrent(STAGE, ROOT);
+  await assertStagedCurrent(STAGE, ROOT);
   const packed = JSON.parse(await readFile(packedFile, "utf8")) as Packed;
   const commit = packed.components.find(
     (component) => component.repository === repository,

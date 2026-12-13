@@ -21,6 +21,13 @@ export type Happened =
       readonly steps?: Readonly<Record<string, string>>;
     }
   | {
+      /** A message of a conversation, the file under `messages/`, kept under the name its input gives it (A22). */
+      readonly kind: "message";
+      readonly file: string;
+      /** The related person who keeps it, by the name their record's current version has; the subject when absent. */
+      readonly by?: string;
+    }
+  | {
       readonly kind: "proposal";
       readonly file: string;
       /** What the person answers the door's question: yes, no, a dismissed question, or none before the door stops waiting. */
