@@ -28,6 +28,7 @@ import {
 } from "./rdf.js";
 import { versionsNumbered } from "./references.js";
 import type { Replayed } from "./replay.js";
+import { idOf } from "./short-references.js";
 import { type Row, selected, type Dataset } from "./store.js";
 import { CASCADE } from "./step.js";
 import type { Happened, ProposalAnswer, Step, ToolsDoor } from "./story.js";
@@ -2117,6 +2118,22 @@ const DEFINITIONS: Definition[] = [
         if (reference !== (row.reference ?? ""))
           failures.push(
             `${row.thing ?? ""} is referred to as ${reference === "" ? "nothing" : reference}, not ${row.reference ?? ""}`,
+          );
+      }
+      return failures.length === 0 ? undefined : failures.join("\n");
+    };
+  }),
+  then("these are referred to by the id of their names:", (_args, stated) => {
+    const rows = table(stated, ["thing", "kind"]);
+    return async (reading) => {
+      const failures: string[] = [];
+      for (const row of rows) {
+        const name = await reading.words.thing(row.thing ?? "");
+        const reference = (await entriesOf(reading).referenceOf(name)) ?? "";
+        const expected = `${row.kind ?? ""}:${idOf(name) ?? ""}`;
+        if (reference !== expected)
+          failures.push(
+            `${row.thing ?? ""} is referred to as ${reference === "" ? "nothing" : reference}, not ${expected}`,
           );
       }
       return failures.length === 0 ? undefined : failures.join("\n");

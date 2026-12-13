@@ -542,7 +542,7 @@ export class Words {
     ).map(([version]) => version ?? "");
   }
 
-  /** Anything in words: a record, profile or person, the subject or a related person by name; a judgment; a reference series or version; a version of a record; a document; a record's entry; or an IRI in angle brackets, which is itself. */
+  /** Anything in words: a record, profile or person, the subject or a related person by name; a judgment; a reference series or version; a version or a revision of a record, `revision N of <record>`; the patient profile its version names; a document; a record's entry; or an IRI in angle brackets, which is itself. */
   async thing(words: string): Promise<string> {
     const bare = /^<([^<>\s]+)>$/.exec(words);
     if (bare !== null) return bare[1] ?? "";
@@ -563,6 +563,31 @@ export class Words {
       const found = (await this.versions(record))[Number(version[1]) - 1];
       if (found === undefined) throw new Error(`"${words}" names no version`);
       return this.#remember(words, found);
+    }
+    const revision = /^revision (\d+) of (.+)$/.exec(words);
+    if (revision !== null) {
+      const record = await this.record(revision[2] ?? "");
+      const found = (
+        await this.#select(
+          `SELECT ?revision WHERE { ?revision <${CASCADE}revisionOf> <${record}> ; <${PROV}generatedAtTime> ?at } ORDER BY ?at ?revision`,
+        )
+      )[Number(revision[1]) - 1]?.[0];
+      if (found === undefined || found === "")
+        throw new Error(`"${words}" names no revision`);
+      return this.#remember(words, found);
+    }
+    const profile = /^the patient profile of (.+)$/.exec(words);
+    if (profile !== null) {
+      const record = await this.record(profile[1] ?? "");
+      return this.#one(
+        words,
+        `SELECT DISTINCT ?profile WHERE {
+          ?revision <${CASCADE}revisionOf> <${record}> ; <${CASCADE}version> ?version .
+          ?version <${CASCADE}patient> ?profile .
+          FILTER NOT EXISTS { ?profile a <${CASCADE}Subject> }
+        }`,
+        "profile",
+      );
     }
     const document = /^the document (?:of (.+)|"([^"]+)")$/.exec(words);
     if (document?.[2] !== undefined)
