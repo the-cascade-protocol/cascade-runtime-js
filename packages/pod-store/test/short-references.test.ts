@@ -230,7 +230,7 @@ describe("The store gives each kind of thing the reference its name works out ·
     assert.doesNotMatch(plan, /version_patient/);
   });
 
-  it("gives the review item of an unanswered patient profile the two bodies that answer it, and that of a related person a version names none", async () => {
+  it("gives the review item of an unanswered patient profile the two bodies that answer it, and lists no item for a related person a version names", async () => {
     const SECOND = "urn:uuid:9a53f833-7314-4e1b-b8c6-3f2d1a0e5c47";
     const OTHER_SUBJECT = "urn:uuid:5e0b8d27-3c61-4a94-8f12-d7b6a3c09e48";
     const SECOND_VERSION =
@@ -262,7 +262,6 @@ describe("The store gives each kind of thing the reference its name works out ·
         .filter(({ kind }) => kind === "profile-unanswered")
         .map(({ aboutRef, answers }) => [aboutRef, answers]),
       [
-        ["person:143730b3312d", undefined],
         [
           "patient-profile:428ff61055f5",
           { isMe: body("about"), notMe: body("notAbout") },
@@ -282,7 +281,7 @@ describe("The store gives each kind of thing the reference its name works out ·
         .review()
         .filter(({ kind }) => kind === "profile-unanswered")
         .map(({ answers }) => answers),
-      [undefined, undefined],
+      [undefined],
     );
   });
 
