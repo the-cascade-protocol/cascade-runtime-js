@@ -195,7 +195,7 @@ async function revisionsNamed(
     const revision = only?.get("revision")?.value;
     if (rows.length !== 1 || revision === undefined)
       throw new Error(
-        `the judgment names the revision setting ${version}, which ${rows.length} revisions set, not one`,
+        `the ${json ? "write body" : "judgment's Turtle"} names the revision setting ${version}, which ${rows.length} revisions set, not one`,
       );
     named.set(placeholder, json ? revision : `<${revision}>`);
   }

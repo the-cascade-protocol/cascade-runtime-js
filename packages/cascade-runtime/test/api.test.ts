@@ -162,8 +162,30 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
         key: "members",
         fills: ["prov:hadMember"],
         named: ["recordReference", "fullName"],
+        list: true,
         min: 2,
       },
+    ]);
+    assert.deepEqual(
+      VERDICTS.isAboutLink.names.map(({ key, fills, named, list }) => [
+        key,
+        fills,
+        named,
+        list,
+      ]),
+      [
+        [
+          "from",
+          ["cascade:fromMember", "prov:hadMember"],
+          ["recordReference", "annotationReference", "fullName"],
+          false,
+        ],
+        ["to", ["prov:hadMember"], ["recordReference", "fullName"], true],
+      ],
+    );
+    assert.deepEqual(VERDICTS.givenForLink.names[0]?.named, [
+      "recordReference",
+      "fullName",
     ]);
     assert.deepEqual(VERDICTS.taking.names[0]?.named, [
       "medicationReference",

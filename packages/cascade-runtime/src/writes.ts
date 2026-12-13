@@ -167,6 +167,7 @@ const PREFIXES: Readonly<Record<string, string>> = {
 const MEMBER = "prov:hadMember";
 const SUBJECT = "cascade:subject";
 const EARLIER = "cascade:earlierMember";
+const FROM = "cascade:fromMember";
 /** The value the runtime gives each property an arm's `x-cascade-filled` lists: a person's own statement's basis. */
 const FILLED: Readonly<Record<string, string>> = {
   "cascade:basis": "cascade:OwnerStatement",
@@ -183,39 +184,57 @@ function prefixed(name: string): string {
 
 /**
  * What a form of a name key's `x-cascade-named-by` names: what the thing it resolves to is, of which kind of record, the
- * word for such things and how the form is written. A full name names a thing of any of its key's other forms.
+ * word for such things, one or many, and how the form is written. A full name names a thing of any of its key's other
+ * forms.
  */
 const FORMS: Readonly<
   Record<
     string,
-    { is: Referred["is"]; kind?: string; noun: string; written: string }
+    {
+      is: Referred["is"];
+      kind?: string;
+      noun: string;
+      one: string;
+      written: string;
+    }
   >
 > = {
   recordReference: {
     is: "record",
     noun: "records",
+    one: "record",
     written: "an @r reference",
   },
   medicationReference: {
     is: "record",
     kind: "medication",
     noun: "records",
+    one: "record",
     written: "an @r reference",
   },
   patientProfileReference: {
     is: "profile",
     noun: "patient profiles",
+    one: "patient profile",
     written: "a patient-profile: reference",
   },
   personReference: {
     is: "person",
     noun: "people",
+    one: "person",
     written: "a person: reference",
   },
   revisionReference: {
     is: "revision",
     noun: "revisions",
+    one: "revision",
     written: "a revision: reference",
+  },
+  annotationReference: {
+    is: "annotation",
+    noun: "notes",
+    one: "note",
+    written: "an annotation: reference",
   },
 };
 
@@ -235,9 +254,18 @@ function formsOf(key: NamedKey) {
 const nounOf = (key: NamedKey) =>
   [...new Set(formsOf(key).map(({ noun }) => noun))].join(" or ");
 
-/** What a verdict's name key takes, as a refusal says it. */
+const oneOf = (key: NamedKey) =>
+  [...new Set(formsOf(key).map(({ one }) => article(one)))].join(" or ");
+
+/** What a verdict's name key takes, as a refusal says it: a list of things in the plural, one thing in the singular. */
 const takes = (verdict: string, key: NamedKey) =>
-  `${verdict}'s ${key.key} ${key.fills.includes(SUBJECT) ? "is the pod's subject" : `are ${nounOf(key)}`}`;
+  `${verdict}'s ${key.key} ${
+    key.fills.includes(SUBJECT)
+      ? "is the pod's subject"
+      : key.list
+        ? `are ${nounOf(key)}`
+        : `is ${oneOf(key)}`
+  }`;
 
 /** Each name a judge body gives, in its arm's order, with the key that gives it. */
 function judgedNames(
@@ -504,19 +532,21 @@ export async function writeCall(
       const few = arm.names.find((key) => iris(key).length < key.min);
       if (few !== undefined)
         return refuse(`${verdict} takes at least ${few.min} ${nounOf(few)}`);
-      // An earlier member is a state before the others: one thing cannot be both.
-      const earlierKey = arm.names.find((key) => key.fills.includes(EARLIER));
-      const both = named.find(
-        (one) =>
-          earlierKey !== undefined &&
-          one.key !== earlierKey &&
-          one.key.fills.includes(MEMBER) &&
-          iris(earlierKey).includes(one.iri),
-      );
-      if (earlierKey !== undefined && both !== undefined)
-        return refuse(
-          `${verdict} takes ${earlierKey.key} and ${both.key.key} that are two ${nounOf(earlierKey)}: ${both.item} is both`,
+      // An earlier member is a state before the others, and a from member is about or for them: one thing cannot be both.
+      for (const apart of [EARLIER, FROM]) {
+        const first = arm.names.find((key) => key.fills.includes(apart));
+        const both = named.find(
+          (one) =>
+            first !== undefined &&
+            one.key !== first &&
+            one.key.fills.includes(MEMBER) &&
+            iris(first).includes(one.iri),
         );
+        if (first !== undefined && both !== undefined)
+          return refuse(
+            `${verdict} takes ${first.key} and ${both.key.key} that are two ${nounOf(both.key)}: ${both.item} is both`,
+          );
+      }
       const unkinded = named
         .map((one) => ({
           ...one,

@@ -231,7 +231,6 @@ erDiagram
   judgment_derived_from }o--o| version : source
   judgment }o--o| agent : attributed_to
   judgment }o--o| revision : earlier_member
-  judgment }o--o| record : from_member
   judgment }o--o| agent : about
   matcher_assertion }o--o| judgment : judgment
   matcher_assertion }o--o| version : rule_list_version
