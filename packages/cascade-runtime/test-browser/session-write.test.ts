@@ -33,7 +33,7 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
   });
 
   describe("given a pod opened with an app", () => {
-    it("takes an enter, and answers an import of files no importer reads with why, each body held to its schema", async () => {
+    it("takes an enter and an import of a small pull, each body held to its schema", async () => {
       const seen = await page.evaluate(async () => {
         const url = "/dist/browser/index.js";
         const { openPod, deletePod } = (await import(url)) as {
@@ -79,9 +79,45 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
             ],
           }),
         );
+        const bytes = (value: object): Uint8Array =>
+          new TextEncoder().encode(JSON.stringify(value));
         const imported = await thrown(() =>
           session.import(
-            new Map([["notes/today.txt", new TextEncoder().encode("hello")]]),
+            new Map([
+              [
+                "pull/pull.json",
+                bytes({
+                  fhirBase: "https://fhir.example-hospital.invalid/r4",
+                  patient: "p1",
+                  source: "Example Hospital",
+                  retrievedAt: "2026-11-01T09:00:00Z",
+                }),
+              ],
+              [
+                "pull/bundle.json",
+                bytes({
+                  resourceType: "Bundle",
+                  type: "collection",
+                  entry: [
+                    {
+                      resource: {
+                        resourceType: "Patient",
+                        id: "p1",
+                        name: [{ family: "Example", given: ["Ada"] }],
+                      },
+                    },
+                    {
+                      resource: {
+                        resourceType: "AllergyIntolerance",
+                        id: "a1",
+                        code: { text: "Peanuts" },
+                        patient: { reference: "Patient/p1" },
+                      },
+                    },
+                  ],
+                }),
+              ],
+            ]),
           ),
         );
         await pod.close();
@@ -89,12 +125,12 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
         return { entered, imported };
       });
       assert.ok("records" in (seen.entered as object), String(seen.entered));
-      const { written, refused } = seen.imported as {
-        written: unknown;
-        refused: string;
+      const imported = seen.imported as {
+        activity?: string;
+        wrote?: string[];
       };
-      assert.equal(written, false);
-      assert.match(refused, /^no importer of .* reads /);
+      assert.equal(typeof imported.activity, "string", String(imported));
+      assert.ok((imported.wrote ?? []).length > 0, JSON.stringify(imported));
     });
   });
 });
