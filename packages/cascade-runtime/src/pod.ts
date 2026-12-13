@@ -24,8 +24,6 @@ import {
   folderBody,
   isFileBytes,
   MemoryFiles,
-  parseReference,
-  REFERENCE_KINDS,
   podRevision,
   type PodKey,
   SealedIndex,
@@ -55,11 +53,7 @@ import { acceptOptions } from "./options.js";
 import { type PodRefs, podRefs } from "./refs.js";
 import { THIS_JUDGMENT } from "./proposals.js";
 import type { TextRow } from "./row-text.js";
-import {
-  requestingPersonOf,
-  type Session,
-  type SessionImportOptions,
-} from "./session.js";
+import { requestingPersonOf, type Session } from "./session.js";
 import { bodyRefusal } from "./api-check.js";
 import type {
   ConnectAnswer,

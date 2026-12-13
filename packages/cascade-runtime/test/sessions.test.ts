@@ -198,11 +198,16 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
       await session.import(of("Tree nuts"), { match: false }),
     );
     const [profile] = named.profiles;
-    const claiming = wrote(
-      await session.import(of("Shellfish"), {
-        match: false,
-        claimProfiles: [profile?.ref ?? ""],
+    wrote(
+      await session.write.judge({
+        id: `urn:uuid:${crypto.randomUUID()}`,
+        verdict: "about",
+        subject: pod.refs.of(pod.subject) ?? pod.subject,
+        members: [profile?.ref ?? ""],
       }),
+    );
+    const claiming = wrote(
+      await session.import(of("Shellfish"), { match: false }),
     );
     const repeating = wrote(
       await session.import(of("Shellfish", "2026-11-02T09:00:00Z"), {
@@ -212,34 +217,34 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
     assert.match(profile?.ref ?? "", /^patient-profile:[0-9a-f]{12}$/);
     assert.deepEqual(
       [keptAlready, named, claiming, repeating].map(
-        ({ wrote: files, profiles, claimedProfiles, unchanged }) => ({
+        ({ wrote: files, profiles, unclaimedProfiles, unchanged }) => ({
           wrote: files.length > 0,
           profiles: profiles.map(({ ref, claimed }) => ({
             same: ref === profile?.ref,
             claimed,
           })),
-          claims: claimedProfiles.length,
+          unclaimed: unclaimedProfiles.length,
           unchanged,
         }),
       ),
       [
-        { wrote: false, profiles: [], claims: 0, unchanged: 0 },
+        { wrote: false, profiles: [], unclaimed: 0, unchanged: 0 },
         {
           wrote: true,
           profiles: [{ same: true, claimed: false }],
-          claims: 0,
+          unclaimed: 1,
           unchanged: 0,
         },
         {
           wrote: true,
           profiles: [{ same: true, claimed: true }],
-          claims: 1,
+          unclaimed: 0,
           unchanged: 0,
         },
         {
           wrote: true,
           profiles: [],
-          claims: 0,
+          unclaimed: 0,
           unchanged:
             pod.store.import(claiming.activity ?? "")?.records.length ?? -1,
         },
@@ -282,21 +287,9 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
         "refused",
       ],
       [
-        "a profile's reference that names no profile",
+        "a claim of profiles, which an import no longer makes",
         pulled(),
         { claimProfiles: ["patient-profile:000000000000"] },
-        "invalid",
-      ],
-      [
-        "a profile's reference that is malformed",
-        pulled(),
-        { claimProfiles: ["patient-profile:XYZ"] },
-        "invalid",
-      ],
-      [
-        "a reference to something that is no profile",
-        pulled(),
-        { claimProfiles: [pod.refs.of(pod.subject)] },
         "refused",
       ],
     ];
@@ -356,7 +349,7 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
         new Map([...saved].map(([path]) => [path, 7 as never] as const)),
         {},
       ],
-      ["an option it does not take", saved, { claimProfiles: [] }],
+      ["an option it does not take", saved, { matches: false }],
       ["an id that is no urn:uuid:", saved, { id: "connect-1" }],
     ];
     const refused = () =>

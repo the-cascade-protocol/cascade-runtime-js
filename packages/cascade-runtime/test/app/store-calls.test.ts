@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { nodeHost, podApi } from "cascade-runtime/app";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { claimingImport } from "../claiming.js";
 import { openWithSession, judgeAsSubject, written } from "../writing.js";
 
 // The app's API answers the store's calls (#1124) over a pod its host opens keeping a store. Priya's kit: Kestrel
@@ -25,11 +26,7 @@ describe("the app's API over a pod that keeps a store", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      written(
-        await session.import(download, {
-          claimProfiles: (named) => named,
-        }),
-      );
+      written(await claimingImport(pod, session, download));
     }
     // One write, refused: Turtle that holds no judgment.
     await judgeAsSubject(pod, "");

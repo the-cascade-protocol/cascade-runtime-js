@@ -22,9 +22,8 @@ export interface PodTable {
   /** What the pod's open of newer tables settles to. */
   opened?: Promise<unknown>;
   /**
-   * What the pod answers `look` and `match`, given what it was asked, `import` and `connect` too, on the pod's own call
-   * for a host that gives no session and on the host's session for the pod (a `refused` answered as a write that wrote
-   * nothing), and `judge`, the body of a `judge` written on the session, which answers `{ judgment }` unless it is
+   * What the pod answers `look` and `match`, given what it was asked, and what the host's session for the pod answers
+   * `import` and `connect` (a `refused` answered as a write that wrote nothing), and `judge`, the body of a `judge` written on the session, which answers `{ judgment }` unless it is
    * told another answer, or throws.
    */
   look?: Told;
@@ -101,9 +100,7 @@ export function standIn(
 
   function podOf(name: string, entry: PodTable): Pod {
     const looked = told(entry, name, "look");
-    const imported = told(entry, name, "import");
     const matched = told(entry, name, "match");
-    const connected = told(entry, name, "connect");
     const bringing =
       (on: "import" | "connect", none: object) =>
       async (...args: unknown[]) => {
@@ -163,16 +160,7 @@ export function standIn(
         return (other("agreement")?.() ?? []) as never;
       },
       look: async (files: unknown) => (await looked(files)) ?? [],
-      import: async (files: unknown, importOptions: unknown) =>
-        (await imported(files, importOptions)) ?? {
-          wrote: [],
-          claimedProfiles: [],
-          unclaimedProfiles: [],
-          disclaimedProfiles: [],
-          heldBackProfiles: [],
-        },
       match: async (activity?: unknown) => (await matched(activity)) ?? {},
-      connect: async (files: unknown) => (await connected(files)) ?? {},
       retitle: async (title: string) => {
         record("pod.retitle", [title], name);
         entry.title = title;
@@ -221,7 +209,6 @@ export function standIn(
           },
           import: bringing("import", {
             wrote: [],
-            claimedProfiles: [],
             unclaimedProfiles: [],
             disclaimedProfiles: [],
             heldBackProfiles: [],

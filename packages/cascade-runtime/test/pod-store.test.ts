@@ -12,6 +12,7 @@ import {
   subjectSession,
   written,
 } from "./writing.js";
+import { claimingImport } from "./claiming.js";
 import { checkedPod } from "./answers.js";
 import { kitDownload } from "cascade-runtime/fixtures";
 import type { PodReads } from "cascade-runtime/tools";
@@ -31,12 +32,7 @@ describe("a pod that keeps a store", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      written(
-        await session.import(download, {
-          match: false,
-          claimProfiles: (named) => named,
-        }),
-      );
+      written(await claimingImport(pod, session, download, { match: false }));
     }
   });
   after(() => pod.close());
@@ -181,11 +177,7 @@ describe("a pod that keeps a store and matches what it imports", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      written(
-        await session.import(download, {
-          claimProfiles: (named) => named,
-        }),
-      );
+      written(await claimingImport(pod, session, download));
     }
   });
   after(() => pod.close());
@@ -292,9 +284,11 @@ describe("a pod reopened after an import whose matcher run never came", () => {
       store: keptStore,
     });
     const imported = written(
-      await session.import(
+      await claimingImport(
+        first,
+        session,
         join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
-        { match: false, claimProfiles: (named) => named },
+        { match: false },
       ),
     );
     await first.close();

@@ -36,10 +36,16 @@ describe("a pod's pages from the store", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await session.import(download, {
-        claimProfiles: (named) => named,
-      });
+      const imported = await session.import(download, { match: false });
       assert.ok(!("written" in imported), JSON.stringify(imported));
+      for (const profile of imported.unclaimedProfiles)
+        await session.write.judge({
+          id: `urn:uuid:${crypto.randomUUID()}`,
+          verdict: "about",
+          subject: pod.refs.of(pod.subject) ?? pod.subject,
+          members: [pod.refs.of(profile) ?? profile],
+        });
+      if (imported.activity !== undefined) await pod.match(imported.activity);
     }
     pages = storePages(pod.store as unknown as StoreCalls);
   });

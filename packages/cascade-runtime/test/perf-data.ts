@@ -10,6 +10,7 @@ import {
   type SessionImportOptions,
 } from "cascade-runtime";
 import { componentsOf } from "@cascade-runtime/runtime/node";
+import { claimProfiles } from "./claiming.js";
 import { refusal, subjectSession } from "./writing.js";
 
 /**
@@ -172,10 +173,8 @@ export async function importedAsTheApp(
   pull: ReadonlyMap<string, Uint8Array>,
   onProgress?: SessionImportOptions["onProgress"],
 ): Promise<ImportWritten> {
-  const filed = await (
-    await subjectSession(pod)
-  ).import(pull, {
-    claimProfiles: (named) => named,
+  const session = await subjectSession(pod);
+  const filed = await session.import(pull, {
     match: false,
     ...(onProgress !== undefined && { onProgress }),
   });
@@ -184,9 +183,9 @@ export async function importedAsTheApp(
     throw new Error(`the import was refused: ${refused}`);
   const done = filed as ImportWritten;
   if (done.activity === undefined) return done;
-  // The runtime marks `judging` only when it claims a profile; the match is a step of it all the same.
-  if (done.claimedProfiles.length === 0)
-    await onProgress?.({ part: "judging", done: 0, of: 1 });
+  await claimProfiles(pod, session, done.unclaimedProfiles);
+  // An import that does not match marks no `judging`; the match is a step of it all the same.
+  await onProgress?.({ part: "judging", done: 0, of: 1 });
   const matched = await pod.match(done.activity);
   return { ...done, matched: { ...matched, wrote: [...matched.wrote] } };
 }

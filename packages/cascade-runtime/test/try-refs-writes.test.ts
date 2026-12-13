@@ -7,6 +7,7 @@ import type { Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { lackingAuditLayout, tryRefsWrites } from "./try-refs-writes.js";
 import { APP, openWithSession, written } from "./writing.js";
+import { claimingImport } from "./claiming.js";
 
 // `npm run try:refs-writes` on Priya's small pod: each of its five steps prints its part, and nothing is sent anywhere
 // unless a key is set.
@@ -20,12 +21,7 @@ describe("The script that tries references and writes prints each of its five st
       join(await kitDownload("priya-natarajan", "x-e2"), "apple_health_export"),
       await kitDownload("priya-natarajan", "kestrel-harbor-health-summary.xml"),
     ]) {
-      written(
-        await session.import(download, {
-          match: false,
-          claimProfiles: (named) => named,
-        }),
-      );
+      written(await claimingImport(pod, session, download, { match: false }));
     }
   });
   after(() => pod.close());

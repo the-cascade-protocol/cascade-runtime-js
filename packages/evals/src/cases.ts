@@ -338,10 +338,15 @@ export async function prepare(
           continue;
         }
         // The person said yes to every patient the download names: an import claims none by itself.
-        const done = await session.import(path, {
-          match: false,
-          claimProfiles: (named) => named,
-        });
+        const done = await session.import(path, { match: false });
+        if (!("written" in done))
+          for (const profile of done.unclaimedProfiles)
+            await session.write.judge({
+              id: `urn:uuid:${crypto.randomUUID()}`,
+              verdict: "about",
+              subject: pod.refs.of(pod.subject) ?? pod.subject,
+              members: [pod.refs.of(profile) ?? profile],
+            });
         if ("activity" in done && done.activity !== undefined)
           await pod.match(done.activity);
         imports.push({
