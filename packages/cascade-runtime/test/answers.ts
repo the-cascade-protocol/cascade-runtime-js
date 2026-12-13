@@ -74,16 +74,13 @@ export async function assertAnswer(
   );
 }
 
-/**
- * The call of the schema that each method of the store and of the references answers. Four reads are not held yet,
- * because the vocabulary's schemas for them lack what the runtime answers since the patient profile and the revision
- * have references (A1): `record` (`current.revisionRef`, `revisions[].ref`), `subjects` (`profiles[].ref`), `import`
- * (`records[].revisionRef`, and a `patient-profile:` name in `records[].ref`) and `resolve` (`is` takes `profile` and
- * `revision`). Each is added here when its schema names them.
- */
+/** The call of the schema that each of the sixteen methods of the store and of the references answers. */
 const STORE: Readonly<Record<string, string>> = {
   entries: "entries",
   entry: "entry",
+  record: "record",
+  subjects: "subjects",
+  import: "importRead",
   counts: "counts",
   review: "review",
   leftOut: "leftOut",
@@ -96,6 +93,7 @@ const REFS: Readonly<Record<string, string>> = {
   of: "refOf",
   find: "refFind",
   check: "refCheck",
+  resolve: "refResolve",
 };
 const WRITES: Readonly<Record<string, string>> = {
   enter: "enter",
