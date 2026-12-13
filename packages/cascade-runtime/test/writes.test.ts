@@ -78,11 +78,14 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
   let amlodipine: Found;
   let allergy: Found;
   let sallyRef: string;
-  /** A patient profile, which only About and NotAbout take, and a revision, which no write takes yet, each by the reference a read gave. */
+  /** A patient profile, which only About and NotAbout take, and a revision, which only Before takes, each by the reference a read gave. */
   let profileRef: string;
   let revisionRef: string;
 
   const rows = <T extends object>(page: { items: readonly T[] }) => page.items;
+  /** The reference of a record's current revision, as a read gives it. */
+  const currentOf = (record: string) =>
+    pod.store.record(record)?.current?.revisionRef ?? "";
   /** The full name of an import the pod holds: a thing it holds that no reference names. */
   const importName = () => rows(pod.store.imports())[0]!.id;
   const entryOf = (kind: string, name: string) =>
@@ -398,6 +401,40 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     assert.equal(medication("amlodipine").status, statusBefore);
   });
 
+  it("places one revision before another, and the entry of the records a Same joined leads with the other; revisions of records no Same joins are filed too", async () => {
+    const [one] = lisinopril;
+    const entry = () =>
+      pod.store.entry(pod.store.record(one!.ref)?.entryRef ?? "");
+    const [leading, led] = entry()?.members.map(({ ref }) => ref ?? "") ?? [];
+    assert.ok(leading && led && leading !== led, "the entry has no two members");
+
+    const written = await session.write.judge({
+      id: id(),
+      verdict: "before",
+      earlier: currentOf(leading),
+      later: currentOf(led),
+    });
+    assert.match(
+      (written as { judgment: string }).judgment,
+      /^judgment:[0-9a-f]{12}$/,
+    );
+    assert.deepEqual(
+      entry()?.members.map(({ ref }) => ref),
+      [led, leading],
+    );
+
+    const unjoined = await session.write.judge({
+      id: id(),
+      verdict: "before",
+      earlier: currentOf(amlodipine.ref),
+      later: revisionRef,
+    });
+    assert.match(
+      (unjoined as { judgment: string }).judgment,
+      /^judgment:[0-9a-f]{12}$/,
+    );
+  });
+
   it("attributes what Sally said to her, in her role, and writes it down as whoever runs the pod", async () => {
     const said = await session.write.annotate({
       id: id(),
@@ -651,6 +688,17 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         ...over,
       });
 
+    const before = (over: object = {}, without?: string) =>
+      Object.fromEntries(
+        Object.entries({
+          id: id(),
+          verdict: "before",
+          earlier: revisionRef,
+          later: currentOf(amlodipine.ref),
+          ...over,
+        }).filter(([key]) => key !== without),
+      );
+
     it("judge: a body of no shape, a thing the call does not take, and a bad name", async () => {
       await session.write.judge({
         id: ids.judgment,
@@ -788,6 +836,42 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           "a revision for a member",
           () => judgeBody({ members: [revisionRef, lisinopril[1]!.ref] }),
           { refused: /is a revision/ },
+        ],
+        [
+          "a Before that names no earlier",
+          () => before({}, "earlier"),
+          { refused: /^before takes earlier: .*It got none\.$/ },
+        ],
+        [
+          "a Before that names no later",
+          () => before({}, "later"),
+          { refused: /^before takes later: .*It got none\.$/ },
+        ],
+        [
+          "a Before with members, which it does not take",
+          () => before({ members: [lisinopril[0]!.ref, lisinopril[1]!.ref] }),
+          { refused: /^before takes no members: its keys are / },
+        ],
+        [
+          "a Before of one revision as both",
+          () => before({ later: revisionRef }),
+          {
+            refused:
+              /^before takes earlier and later that are two revisions: .* is both$/,
+          },
+        ],
+        [
+          "a Before whose earlier is a record",
+          () => before({ earlier: allergy.ref }),
+          {
+            refused:
+              /is a record: before's earlier are revisions, named by a revision: reference or a full name$/,
+          },
+        ],
+        [
+          "a Before whose later is a patient profile",
+          () => before({ later: profileRef }),
+          { refused: /is a profile: before's later are revisions/ },
         ],
         [
           "taking an allergy",
