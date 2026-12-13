@@ -175,7 +175,7 @@ The four lists are of the profiles of the versions this import wrote:
 Show the person all four. An export the pod already holds wrote no version, so a second `bringIn` of it lists
 nothing and claims nothing. If a `bringIn` stopped before it claimed a profile, do not import again.
 `pod.store.review()` lists each profile a record names that no one has answered (`profile-unanswered`, with how many
-records name it), and each held back one (`profile-held-back`): claim from there.
+records name it), and each held back one (`profile-held-back`): claim from there, with the item's `answers`.
 
 ## Connect to a hospital
 
@@ -360,7 +360,10 @@ if (labs.next)
 - `counts()`: for each kind, how many records, how many with a current version, and how many entries.
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
   (a record and a profile each have a `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
-  states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins.
+  states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins. A `profile-unanswered`
+  item of a patient profile carries `answers`: `isMe` and `notMe`, each the body of a `judge` (an About and a NotAbout
+  of the pod's subject over that profile) but for its `id`. Send one with an `id` of your own, `{ id, ...item.answers.isMe }`.
+  A related person that a record names as its patient is listed too, and has no `answers`.
 - `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
@@ -511,8 +514,8 @@ and says why:
 - `judge({ id, verdict, subject, members, saidBy })` with `verdict` `about` or `notAbout`: that a source's patient
   profile is, or is not, the pod's subject's. `subject` is the subject's `person:` reference (`store.subjects()` gives
   it), never a related person's; `members` is one profile, its `patient-profile:` reference as `store.review()`'s
-  `profile-unanswered` item or `store.subjects()` gives it. When a version names a related person as its patient, that
-  item's reference is the related person's `person:` reference, and `judge` refuses an About over it. An About makes the records naming the profile the
+  `profile-unanswered` item or `store.subjects()` gives it (the item's `answers` hold the whole body). When a version names a related person as its patient, that
+  item's reference is the related person's `person:` reference, it carries no `answers`, and `judge` refuses an About over it. An About makes the records naming the profile the
   subject's, filed as the person's own statement; a NotAbout leaves them out (`store.leftOut()`). Answers
   `{ judgment: "judgment:..." }`.
 - `judge({ id, verdict, earlier, later, saidBy })` with `verdict` `before`: that one revision is a state before another,
@@ -654,7 +657,8 @@ await confirmClaims(await bringIn(pickExport()));
 After the yes, `session.import` with `{ match: false }` and no `claimProfiles` only files. It claims nothing, so each profile
 is asked about alone. (`claimProfiles` names the profiles the person confirmed beforehand, as a list or as a
 function of the profiles the import names.) An About, that a profile is the person's, is `judge` with `verdict:
-"about"` (see [Judge](#judge)); `claimProfiles` files the same judgment. Then `match` the import's `activity`.
+"about"` (see [Judge](#judge)), which the review item of the profile carries ready as `answers.isMe`; `claimProfiles`
+files the same judgment, in the import's call, with no record of its own. Then `match` the import's `activity`.
 
 A stop between the import and its `match` is made good by the pod. The next open, and the next `import`, `connect`,
 `enter` or `match()`, first match each arrival no matcher run took. `match()` with no argument rechecks the joins the
@@ -663,11 +667,12 @@ pod holds: it takes no record of an arrival by itself.
 Then offer each entry that joins more than one record, a pair at a time. File a Different over a pair the person
 says no to.
 
-```js internal
+```js
 const fileOnly = { claim: false, match: false };
 const filed = await bringIn(pickExport(), fileOnly);
-for (const profile of filed?.unclaimedProfiles ?? [])
-  if (await isMine(profile)) await judgeTurtle(session, ownerAbout(pod, profile));
+for (const item of pod.store.review())
+  if (item.answers !== undefined && (await isMine(item.about)))
+    await session.write.judge({ id: newId(), ...item.answers.isMe });
 if (filed?.activity) await pod.match(filed.activity);
 ```
 
