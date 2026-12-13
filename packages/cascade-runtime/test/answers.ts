@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readConfig, resolveVocabulary } from "@cascade-runtime/runtime/node";
 import { schemaChecker } from "../src/api-check.js";
+import { sameTurtleWrites } from "../src/turtle-writes.js";
 
 // Every answer a test reads is held to its call's answer schema in the vocabulary's api/ folder, the one the runtime's
 // types are generated from: an answer with a property the schema lacks, or without one it requires, fails the test that
@@ -155,6 +156,33 @@ function writing(write: { [call: string]: unknown }, check: Check): void {
   }
 }
 
+/** The calls a session brings files in with, each the name of its schema. */
+const BRINGING = ["import", "connect"] as const;
+
+/**
+ * `session`, its import and connect held to their calls' answer schemas: a frozen copy, for the session is frozen, that
+ * makes the same Turtle writes.
+ */
+function bringing<T extends object>(session: T, check: Check): T {
+  const calls = session as Record<string, unknown>;
+  if (BRINGING.some((call) => typeof calls[call] !== "function"))
+    return session;
+  const held = Object.fromEntries(
+    BRINGING.map((call) => {
+      const made = calls[call] as (...given: unknown[]) => unknown;
+      return [
+        call,
+        (...given: unknown[]) =>
+          tested(check, call, made.apply(session, given)),
+      ];
+    }),
+  );
+  return sameTurtleWrites(
+    Object.freeze({ ...session, ...held }) as never,
+    session as never,
+  ) as T;
+}
+
 /**
  * `pod`, each answer of whose reads (`store`, `refs`) and of whose sessions' writes is held to its call's answer schema in
  * the vocabulary's api/ folder, so that an answer that drifts from its schema fails the test that read it.
@@ -176,7 +204,7 @@ export async function checkedPod<
         return async (...given: never[]) => {
           const session = await pod.session(...given);
           writing(session.write as { [call: string]: unknown }, check);
-          return session;
+          return bringing(session, check);
         };
       return typeof value === "function" ? value.bind(pod) : value;
     },

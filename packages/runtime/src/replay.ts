@@ -1,5 +1,5 @@
 import type { AdaptersOf } from "./adapter.js";
-import { turtleCallId, type WriteCall } from "./audit.js";
+import { folderBody, turtleCallId, type WriteCall } from "./audit.js";
 import { CorePod, type CorePodOptions, type Performed } from "./core-pod.js";
 import { StoryTime } from "./ids.js";
 import type { Files } from "./files.js";
@@ -134,6 +134,21 @@ async function withStoryFile(
           name: path,
         }),
       );
+}
+
+/** The import or the connect of the story's folder or file at `at`, made by whoever runs the pod through the replay's app with no id (U1). */
+async function bringingCall(
+  story: StorySide,
+  action: "import" | "connect",
+  at: string,
+): Promise<WriteCall> {
+  return {
+    requestingPerson: story.runner,
+    app: story.app,
+    action,
+    callId: undefined,
+    body: await folderBody(story.source, at),
+  };
 }
 
 /** The write call a story's file is, made by whoever runs the pod through the replay's app (U1). */
@@ -281,6 +296,7 @@ export function importing(
     if (happened.kind !== "import") throw new Error("the step is no import");
     const folder = inStory(story.folder, happened.export);
     const converted = inStory(story.folder, happened.converted);
+    const call = await bringingCall(story, "import", folder);
     if (
       adapters !== undefined &&
       !(await savesConvertedOutput(story.source, converted))
@@ -288,12 +304,19 @@ export function importing(
       const stems =
         kept === undefined ? undefined : await stemsOf(story.source, folder);
       begun(story, step);
-      return pod.import(story.source, folder, async () => {
-        const loaded = await adapters();
-        return kept === undefined || stems === undefined
-          ? loaded
-          : recording(loaded, kept, converted, stems);
-      });
+      return pod.import(
+        story.source,
+        folder,
+        async () => {
+          const loaded = await adapters();
+          return kept === undefined || stems === undefined
+            ? loaded
+            : recording(loaded, kept, converted, stems);
+        },
+        undefined,
+        undefined,
+        call,
+      );
     }
     const adapter = await savedOutputAdapter(story.source, {
       export: folder,
@@ -301,9 +324,14 @@ export function importing(
     });
     try {
       begun(story, step);
-      return await pod.import(story.source, folder, async () => () => [
-        adapter,
-      ]);
+      return await pod.import(
+        story.source,
+        folder,
+        async () => () => [adapter],
+        undefined,
+        undefined,
+        call,
+      );
     } finally {
       await adapter.free();
     }
@@ -316,11 +344,13 @@ export const PERFORMERS: Performers = {
     return pod.create();
   },
   import: importing(),
-  connect: (pod, step, story) => {
+  connect: async (pod, step, story) => {
     const { happened } = step;
     if (happened.kind !== "connect") throw new Error("the step is no connect");
+    const folder = inStory(story.folder, happened.folder);
+    const call = await bringingCall(story, "connect", folder);
     begun(story, step);
-    return pod.connect(story.source, inStory(story.folder, happened.folder));
+    return pod.connect(story.source, folder, call);
   },
   entry: async (pod, step, story) => {
     const { happened } = step;

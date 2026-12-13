@@ -1,5 +1,6 @@
-// A write call's audit record (runtime/audit.feature, U1; N17): what the runtime records of each enter, judge, annotate
-// and retract, filled in by itself and kept apart from what the write says of who said it.
+// A write call's audit record (runtime/audit.feature, U1; N17): what the runtime records of each enter, judge, annotate,
+// retract, import and connect, filled in by itself and kept apart from what the write says of who said it.
+import type { Files } from "./files.js";
 import { Graph } from "./graph.js";
 import { documentName, writeAuditRecordName } from "./names.js";
 import { iri, literal, RDF, type Triple, XSD } from "./rdf.js";
@@ -12,13 +13,16 @@ const TYPE = `${RDF}type`;
 
 export const WRITE_AUDIT_RECORD = `${CASCADE}WriteAuditRecord`;
 
-export type WriteAction = "enter" | "judge" | "annotate" | "retract";
+export type WriteAction =
+  "enter" | "judge" | "annotate" | "retract" | "import" | "connect";
 
 const ACTIONS: Readonly<Record<WriteAction, string>> = {
   enter: `${CASCADE}EnterWriteCall`,
   judge: `${CASCADE}JudgeWriteCall`,
   annotate: `${CASCADE}AnnotateWriteCall`,
   retract: `${CASCADE}RetractWriteCall`,
+  import: `${CASCADE}ImportWriteCall`,
+  connect: `${CASCADE}ConnectWriteCall`,
 };
 const SUCCEEDED = `${CASCADE}WriteCallSucceeded`;
 const REFUSED = `${CASCADE}WriteCallRefused`;
@@ -91,6 +95,40 @@ export function requestBodyDigest(
     typeof body === "string"
       ? new TextEncoder().encode(body)
       : (body ?? new Uint8Array()),
+  );
+}
+
+/**
+ * The body of an import or a connect (U1, `cascade:auditRequestBodyDigest`): one JSON object from each file's path to the
+ * `ni:///sha-256;` name of its bytes, as RFC 8785 writes it, its keys in code unit order. Each file is read once, one at
+ * a time, and none is kept.
+ */
+export async function filesBody(
+  files: Iterable<readonly [string, () => Promise<Uint8Array | undefined>]>,
+): Promise<string> {
+  const named: [string, string][] = [];
+  for (const [path, read] of files) {
+    const bytes = await read();
+    if (bytes !== undefined) named.push([path, await documentName(bytes)]);
+  }
+  named.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${named.map(([path, name]) => `${JSON.stringify(path)}:${JSON.stringify(name)}`).join(",")}}`;
+}
+
+/**
+ * The body of an import or a connect of the folder or the file at `at` in `files`: each file named by its path from the
+ * folder that holds `at`, so the export's, the download's or the connect's own name first.
+ */
+export async function folderBody(
+  files: Pick<Files, "read" | "list">,
+  at: string,
+): Promise<string> {
+  const from = at.lastIndexOf("/") + 1;
+  const listed = await files.list(at);
+  return filesBody(
+    (listed.length === 0 ? [at] : listed).map(
+      (path) => [path.slice(from), () => files.read(path)] as const,
+    ),
   );
 }
 

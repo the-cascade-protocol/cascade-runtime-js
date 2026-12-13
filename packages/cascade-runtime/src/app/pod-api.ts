@@ -352,16 +352,21 @@ async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
   return profiles.filter((profile) => waiting.has(profile));
 }
 
+const NO_SESSION = "the host gives no session, so nothing is written";
+
+/** Why a bring-in's or a connect's answer, from a session or from the pod's own call, wrote nothing; none when it wrote. */
+function refusedBy(answer: object): string | undefined {
+  if ("invalid" in answer) return (answer.invalid as string[]).join(", ");
+  return "refused" in answer ? (answer.refused as string) : undefined;
+}
+
 /**
  * The owner's About for `profile`, on the host's session for the pod: the person says the hospital's patient is them.
  * A host that gives no session writes nothing.
  */
-async function claim(host: PodHost, pod: Pod, profile: string) {
-  const session = await host.session?.(pod);
+async function claim(session: Session | undefined, pod: Pod, profile: string) {
   if (session === undefined)
-    throw new Refusal(
-      `the About of ${profile} is not filed: the host gives no session, so nothing is written`,
-    );
+    throw new Refusal(`the About of ${profile} is not filed: ${NO_SESSION}`);
   const { refused } = await judgeTurtle(session, ownerAbout(pod, profile));
   if (refused !== undefined)
     throw new Error(`the About of ${profile} was refused: ${refused}`);
@@ -691,10 +696,7 @@ export function podApi(
     const pod = await podNamed(await known(given));
     const session = await host.session?.(pod);
     if (session === undefined)
-      return {
-        written: false as const,
-        refused: "the host gives no session, so nothing is written",
-      };
+      return { written: false as const, refused: NO_SESSION };
     return (session.write[call] as (body: object) => Promise<object>)(body);
   }
 
@@ -1122,19 +1124,27 @@ export function podApi(
     }
   }
 
-  /** The pod's record of a connect, before its pull; a server's refusal is kept to be shown, and the pull goes on. */
+  /**
+   * The pod's record of a connect, before its pull, on the host's session for the pod, which audits it; a host that
+   * gives no session records it on the pod's own call, which leaves no audit record. A server's refusal is kept to be
+   * shown, and the pull goes on.
+   */
   async function record(
     connection: Underway,
     signed: Awaited<ReturnType<typeof connect>>,
   ) {
     try {
-      const done = (await podNamed(connection.pod)).connect(
-        connectFiles(
-          await serverReport(signed, { signal: connection.stop.signal }),
-          connection.name,
-        ),
+      const pod = await podNamed(connection.pod);
+      const session = await host.session?.(pod);
+      const files = connectFiles(
+        await serverReport(signed, { signal: connection.stop.signal }),
+        connection.name,
       );
-      const { refused } = await done;
+      const refused = refusedBy(
+        session === undefined
+          ? await pod.connect(files)
+          : await session.connect(files),
+      );
       if (refused !== undefined) connection.notRecorded = `Refused: ${refused}`;
     } catch (error) {
       if (error instanceof ConnectRefused)
@@ -1331,8 +1341,9 @@ export function podApi(
     // no store read tells which import brought a pull's documents (`GET /import` names records, not documents). The pod's page lists what waits (`waiting`).
     void (async () => {
       try {
+        const session = await host.session?.(pod);
         const earlier = connection.profiles;
-        const done = await pod.import(files, {
+        const importing: NonNullable<Parameters<Pod["import"]>[1]> = {
           match: false,
           onProgress: (part) => {
             if (
@@ -1352,12 +1363,18 @@ export function podApi(
               return named;
             },
           }),
-        });
-        if (done.refused !== undefined) {
+        };
+        const answered =
+          session === undefined
+            ? await pod.import(files, importing)
+            : await session.import(files, importing);
+        const refused = refusedBy(answered);
+        if (refused !== undefined) {
           connection.imported = true;
-          connection.failed = `Refused: ${done.refused}`;
+          connection.failed = `Refused: ${refused}`;
           return;
         }
+        const done = answered as Exclude<typeof answered, { written: false }>;
         const filed = done.wrote.length > 0;
         if (filed) connection.matchOwed = true;
         let titling: boolean;
@@ -1383,7 +1400,7 @@ export function podApi(
           if (profiles.length > 0) connection.matchOwed = true;
           told({ part: "judging", done: 0, of: profiles.length + 1 });
           for (const [at, profile] of profiles.entries()) {
-            await claim(host, pod, profile);
+            await claim(session, pod, profile);
             told({ part: "judging", done: at + 1, of: profiles.length + 1 });
           }
           titling =

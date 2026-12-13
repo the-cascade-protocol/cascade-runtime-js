@@ -134,7 +134,8 @@ export interface AuditRow {
   readonly id: string;
   /** When the runtime recorded the call, by its own clock, as the record states it. */
   readonly recorded: string;
-  readonly action: "enter" | "judge" | "annotate" | "retract";
+  readonly action:
+    "enter" | "judge" | "annotate" | "retract" | "import" | "connect";
   readonly outcome: "succeeded" | "refused";
   readonly refusedBecause: string | null;
   /** The person the call was made for; null for a call made for no one. */
