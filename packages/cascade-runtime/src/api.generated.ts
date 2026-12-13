@@ -174,7 +174,7 @@ export interface ImportWritten {
     ref: string;
     claimed: boolean;
   }[];
-  /** How many records arrived unchanged, repeating a state the pod holds, so that no revision was written for them (A3, A4). A record in a document the pod already keeps (A1) is not counted, as that document is not read: a re-import of the same file answers 0. */
+  /** How many records arrived that the pod already held. Two kinds count: a record repeating a state the pod holds, so that no revision was written for it (A3, A4); and a record of a document the pod already keeps (A1), which is not read again: the records the pod holds a revision of from that document, once each. A second import of the same files answers how many records they brought, so an app can say nothing is new and how many it already had. A record of a kept document that only repeated a state the pod held is not among them, having counted when the document first arrived. */
   unchanged: number;
 }
 
@@ -1330,7 +1330,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
           },
           unchanged: {
             description:
-              "How many records arrived unchanged, repeating a state the pod holds, so that no revision was written for them (A3, A4). A record in a document the pod already keeps (A1) is not counted, as that document is not read: a re-import of the same file answers 0.",
+              "How many records arrived that the pod already held. Two kinds count: a record repeating a state the pod holds, so that no revision was written for it (A3, A4); and a record of a document the pod already keeps (A1), which is not read again: the records the pod holds a revision of from that document, once each. A second import of the same files answers how many records they brought, so an app can say nothing is new and how many it already had. A record of a kept document that only repeated a state the pod held is not among them, having counted when the document first arrived.",
             type: "integer",
             minimum: 0,
           },

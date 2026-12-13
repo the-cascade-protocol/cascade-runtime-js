@@ -49,6 +49,7 @@ export class StoreHeld implements HeldState {
   readonly #kinds: Statement;
   readonly #current: Statement;
   readonly #shownFrom: Statement;
+  readonly #broughtBy: Statement;
   readonly #named: Statement;
   readonly #syncOf: Statement;
   readonly #made: Statement;
@@ -157,6 +158,11 @@ export class StoreHeld implements HeldState {
          JOIN revision ON revision.iri = asked.iri
          LEFT JOIN revision_document document ON document.revision = revision.iri`,
     );
+    this.#broughtBy = db.prepare(
+      `SELECT DISTINCT revision.record AS record FROM json_each(?) asked
+         JOIN revision_document document ON document.document = asked.value
+         JOIN revision ON revision.iri = document.revision`,
+    );
     db.exec(TABLES);
     // A matcher Same an assertion no act invalidated keeps, and a version of a series it used that is not the one named.
     this.#namedOverUsed = db.prepare(
@@ -250,6 +256,15 @@ export class StoreHeld implements HeldState {
       found.set(member, documents);
     }
     return found;
+  }
+
+  recordsBroughtBy(documents: readonly string[]): ReadonlySet<string> {
+    if (documents.length === 0) return new Set();
+    return new Set(
+      this.#broughtBy
+        .all(JSON.stringify(documents.map(short)))
+        .map((row) => long(String(row["record"]))),
+    );
   }
 
   namedVersions(): ReadonlyMap<string, readonly string[]> {

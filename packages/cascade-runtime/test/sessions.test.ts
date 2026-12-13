@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { Refusal } from "@cascade-runtime/runtime";
 import {
@@ -8,6 +10,7 @@ import {
   type Pod,
   pullFiles,
 } from "cascade-runtime";
+import { kitDownload } from "cascade-runtime/fixtures";
 import { enterTurtle, judgeTurtle } from "../src/turtle-writes.js";
 import { checkedPod } from "./answers.js";
 
@@ -176,80 +179,147 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
     assert.equal(items.find(({ action }) => action === "import")?.callId, id);
   });
 
-  it("answers the profiles an import's versions name, each by its reference and whether it is claimed, and how many records arrived unchanged", async () => {
-    const session = await pod.session({ requestingPerson: pod.subject });
-    const of = (allergy: string, at?: string) => pulled(at, allergy);
-    // The pull the pod keeps already, its bytes held as views of another kind than Uint8Array, at an offset in their buffer, which the reader takes.
-    const asViews = new Map(
-      [...pulled()].map(([path, file]) => {
-        const padded = new Uint8Array(file.byteLength + 7);
-        padded.set(file, 7);
-        const inside = padded.subarray(7);
-        return [
-          path,
-          new DataView(inside.buffer, inside.byteOffset, inside.byteLength),
-        ];
-      }),
-    );
-    const keptAlready = wrote(
-      await session.import(asViews as never, { match: false }),
-    );
-    const named = wrote(
-      await session.import(of("Tree nuts"), { match: false }),
-    );
-    const [profile] = named.profiles;
-    wrote(
-      await session.write.judge({
-        id: `urn:uuid:${crypto.randomUUID()}`,
-        verdict: "about",
-        subject: pod.refs.of(pod.subject) ?? pod.subject,
-        members: [profile?.ref ?? ""],
-      }),
-    );
-    const claiming = wrote(
-      await session.import(of("Shellfish"), { match: false }),
-    );
-    const repeating = wrote(
-      await session.import(of("Shellfish", "2026-11-02T09:00:00Z"), {
-        match: false,
-      }),
-    );
-    assert.match(profile?.ref ?? "", /^patient-profile:[0-9a-f]{12}$/);
-    assert.deepEqual(
-      [keptAlready, named, claiming, repeating].map(
-        ({ wrote: files, profiles, unclaimedProfiles, unchanged }) => ({
-          wrote: files.length > 0,
-          profiles: profiles.map(({ ref, claimed }) => ({
-            same: ref === profile?.ref,
-            claimed,
-          })),
-          unclaimed: unclaimedProfiles.length,
-          unchanged,
+  it("answers, for each import, the profiles its versions name, each by its reference and whether it is claimed, and how many records arrived that the pod already held, each counted once, and none for a record a kept file only repeated", async () => {
+    const fresh = await openPod(undefined, { app: APP }).then(checkedPod);
+    try {
+      const session = await fresh.session({ requestingPerson: fresh.subject });
+      const of = (allergy: string, at?: string) => pulled(at, allergy);
+      // The pull the pod keeps already, its bytes held as views of another kind than Uint8Array, at an offset in their buffer, which the reader takes.
+      const asViews = new Map(
+        [...pulled()].map(([path, file]) => {
+          const padded = new Uint8Array(file.byteLength + 7);
+          padded.set(file, 7);
+          const inside = padded.subarray(7);
+          return [
+            path,
+            new DataView(inside.buffer, inside.byteOffset, inside.byteLength),
+          ];
         }),
-      ),
-      [
-        { wrote: false, profiles: [], unclaimed: 0, unchanged: 0 },
-        {
-          wrote: true,
-          profiles: [{ same: true, claimed: false }],
-          unclaimed: 1,
-          unchanged: 0,
-        },
-        {
-          wrote: true,
-          profiles: [{ same: true, claimed: true }],
-          unclaimed: 0,
-          unchanged: 0,
-        },
-        {
-          wrote: true,
-          profiles: [],
-          unclaimed: 0,
-          unchanged:
-            pod.store.import(claiming.activity ?? "")?.records.length ?? -1,
-        },
-      ],
-    );
+      );
+      const pullsKept = wrote(await session.import(pulled(), { match: false }));
+      const keptAlready = wrote(
+        await session.import(asViews as never, { match: false }),
+      );
+      const named = wrote(
+        await session.import(of("Tree nuts"), { match: false }),
+      );
+      const [profile] = named.profiles;
+      wrote(
+        await session.write.judge({
+          id: `urn:uuid:${crypto.randomUUID()}`,
+          verdict: "about",
+          subject: fresh.refs.of(fresh.subject) ?? fresh.subject,
+          members: [profile?.ref ?? ""],
+        }),
+      );
+      const claiming = wrote(
+        await session.import(of("Shellfish"), { match: false }),
+      );
+      const repeating = wrote(
+        await session.import(of("Shellfish", "2026-11-02T09:00:00Z"), {
+          match: false,
+        }),
+      );
+      assert.match(profile?.ref ?? "", /^patient-profile:[0-9a-f]{12}$/);
+      assert.deepEqual(
+        [pullsKept, keptAlready, named, claiming, repeating].map(
+          ({ wrote: files, profiles, unclaimedProfiles, unchanged }) => ({
+            wrote: files.length > 0,
+            profiles: profiles.map(({ ref, claimed }) => ({
+              same: ref === profile?.ref,
+              claimed,
+            })),
+            unclaimed: unclaimedProfiles.length,
+            unchanged,
+          }),
+        ),
+        [
+          {
+            wrote: true,
+            profiles: [{ same: true, claimed: false }],
+            unclaimed: 1,
+            unchanged: 0,
+          },
+          { wrote: false, profiles: [], unclaimed: 0, unchanged: 1 },
+          {
+            wrote: true,
+            profiles: [{ same: true, claimed: false }],
+            unclaimed: 1,
+            unchanged: 0,
+          },
+          {
+            wrote: true,
+            profiles: [{ same: true, claimed: true }],
+            unclaimed: 0,
+            unchanged: 0,
+          },
+          {
+            wrote: true,
+            profiles: [],
+            unclaimed: 0,
+            unchanged:
+              fresh.store.import(claiming.activity ?? "")?.records.length ?? -1,
+          },
+        ],
+      );
+
+      const clinical = "apple_health_export/clinical-records/";
+      const htn = "Condition-cond-htn-1.json";
+      const download = async (name: string) => {
+        const folder = join(
+          await kitDownload("alex-rivera", name),
+          "apple_health_export",
+        );
+        const listing = await readFile(join(folder, "export.xml"), "utf8");
+        return {
+          folder,
+          listing: listing.split("\n").find((line) => line.includes(htn)) ?? "",
+          htn: () => readFile(join(folder, "clinical-records", htn)),
+        };
+      };
+      const [e2, e4, e6] = await Promise.all(
+        ["x-e2", "x-e4", "x-e6"].map(download),
+      );
+      // One folder: the kept x-e2 copy of a condition beside x-e6's changed copy of it, one record twice over.
+      const bothCopies = async () =>
+        new Map([
+          [
+            "apple_health_export/export.xml",
+            new TextEncoder().encode(
+              `<HealthData>\n${e2!.listing}\n${e6!.listing.replace(htn, `changed-${htn}`)}\n</HealthData>`,
+            ),
+          ],
+          [`${clinical}${htn}`, new Uint8Array(await e2!.htn())],
+          [`${clinical}changed-${htn}`, new Uint8Array(await e6!.htn())],
+        ]);
+      const answers: [string, number, boolean][] = [];
+      for (const [what, files] of [
+        ["x-e2", e2!.folder],
+        ["x-e2 again", e2!.folder],
+        ["x-e4", e4!.folder],
+        ["x-e2's condition and x-e6's copy of it", bothCopies],
+        ["x-e6", e6!.folder],
+        ["x-e6 again", e6!.folder],
+      ] as const) {
+        const filed = wrote(
+          await session.import(
+            typeof files === "string" ? files : ((await files()) as never),
+            { match: false },
+          ),
+        );
+        answers.push([what, filed.unchanged, filed.wrote.length > 0]);
+      }
+      assert.deepEqual(answers, [
+        ["x-e2", 0, true],
+        ["x-e2 again", 9, false],
+        ["x-e4", 9, true],
+        ["x-e2's condition and x-e6's copy of it", 1, true],
+        ["x-e6", 9, true],
+        ["x-e6 again", 16, false],
+      ]);
+    } finally {
+      await fresh.close();
+    }
   });
 
   it("refuses an import the pod cannot take, writing nothing but its audit record", async () => {
