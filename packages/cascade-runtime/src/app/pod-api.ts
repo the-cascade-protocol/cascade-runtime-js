@@ -26,10 +26,15 @@ import {
   serverReport,
   type SignIn,
 } from "../connect/index.js";
-import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
+import {
+  type Imported,
+  ownerAbout,
+  type ImportProgress,
+  type Pod,
+} from "../pod.js";
 import type { Session } from "../session.js";
 import { judgeTurtle } from "../turtle-writes.js";
-import type { JsonCall } from "../writes.js";
+import type { ImportAnswer, JsonCall, NotWritten } from "../writes.js";
 import type { Row } from "../row-text.js";
 import {
   citedLabChange,
@@ -358,6 +363,15 @@ const NO_SESSION = "the host gives no session, so nothing is written";
 function refusedBy(answer: object): string | undefined {
   if ("invalid" in answer) return (answer.invalid as string[]).join(", ");
   return "refused" in answer ? (answer.refused as string) : undefined;
+}
+
+/** Whether a bring-in's answer, from a session or from the pod's own call, wrote nothing. */
+function wroteNothing(
+  answer: Imported | ImportAnswer,
+): answer is NotWritten | (Imported & { refused: string }) {
+  return (
+    "written" in answer || ("refused" in answer && answer.refused !== undefined)
+  );
 }
 
 /**
@@ -1368,13 +1382,12 @@ export function podApi(
           session === undefined
             ? await pod.import(files, importing)
             : await session.import(files, importing);
-        const refused = refusedBy(answered);
-        if (refused !== undefined) {
+        if (wroteNothing(answered)) {
           connection.imported = true;
-          connection.failed = `Refused: ${refused}`;
+          connection.failed = `Refused: ${refusedBy(answered)}`;
           return;
         }
-        const done = answered as Exclude<typeof answered, { written: false }>;
+        const done = answered;
         const filed = done.wrote.length > 0;
         if (filed) connection.matchOwed = true;
         let titling: boolean;

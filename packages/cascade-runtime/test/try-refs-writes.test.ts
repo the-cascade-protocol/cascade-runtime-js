@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { openPod, type Pod } from "cascade-runtime";
+import type { Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { lackingAuditLayout, tryRefsWrites } from "./try-refs-writes.js";
-import { APP } from "./writing.js";
+import { APP, openWithSession, written } from "./writing.js";
 
 // `npm run try:refs-writes` on Priya's small pod: each of its five steps prints its part, and nothing is sent anywhere
 // unless a key is set.
@@ -14,16 +14,18 @@ import { APP } from "./writing.js";
 describe("The script that tries references and writes prints each of its five steps · try:refs-writes", () => {
   let pod: Pod;
   before(async () => {
-    pod = await openPod(undefined, { app: APP });
+    let session;
+    ({ pod, session } = await openWithSession());
     for (const download of [
       join(await kitDownload("priya-natarajan", "x-e2"), "apple_health_export"),
       await kitDownload("priya-natarajan", "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, {
-        match: false,
-        claimProfiles: (named) => named,
-      });
-      assert.equal(imported.refused, undefined, imported.refused);
+      written(
+        await session.import(download, {
+          match: false,
+          claimProfiles: (named) => named,
+        }),
+      );
     }
   });
   after(() => pod.close());

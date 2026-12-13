@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { openPod, ownerAbout, tablesBeside } from "cascade-runtime";
-import { APP, judgeAsSubject } from "./writing.js";
+import { judgeAsSubject, openWithSession, written } from "./writing.js";
 import type { Pod, Tables } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 
@@ -228,12 +228,14 @@ describe("Looking into an export before importing · pod.look()", () => {
 });
 
 /** An import's records show only once the owner has said the patient they name is them (A14). */
-describe("Claiming the patient an import names · pod.import(), an About on a session", () => {
+describe("Claiming the patient an import names · session.import(), an About on a session", () => {
   it("shows none of an import's records until the owner claims its patient, and shows them after", async () => {
-    const pod = await openPod(undefined, { app: APP });
-    const { unclaimedProfiles } = await pod.import(await kestrel(), {
-      match: false,
-    });
+    const { pod, session } = await openWithSession();
+    const { unclaimedProfiles } = written(
+      await session.import(await kestrel(), {
+        match: false,
+      }),
+    );
     const before = pod.store.entries().items.length;
     for (const profile of unclaimedProfiles)
       await judgeAsSubject(pod, ownerAbout(pod, profile));
@@ -245,20 +247,22 @@ describe("Claiming the patient an import names · pod.import(), an About on a se
   });
 
   it("asks again for a patient whose claim the owner retracted, at a later import naming it", async () => {
-    const pod = await openPod(undefined, { app: APP });
+    const { pod, session } = await openWithSession();
     const {
       unclaimedProfiles: [profile],
-    } = await pod.import(await kestrel(), { match: false });
+    } = written(await session.import(await kestrel(), { match: false }));
     assert.ok(profile);
     const { judgment } = await judgeAsSubject(pod, ownerAbout(pod, profile));
     assert.ok(judgment);
     await judgeAsSubject(pod, retraction(pod, judgment));
-    const later = await pod.import(
-      await kitDownload(
-        "priya-natarajan",
-        "kestrel-harbor-health-summary-2.xml",
+    const later = written(
+      await session.import(
+        await kitDownload(
+          "priya-natarajan",
+          "kestrel-harbor-health-summary-2.xml",
+        ),
+        { match: false },
       ),
-      { match: false },
     );
     await pod.close();
     assert.deepEqual(later.claimedProfiles, []);

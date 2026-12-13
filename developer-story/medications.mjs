@@ -2,16 +2,20 @@ import { argv, stderr, stdout } from "node:process";
 import { openPod } from "cascade-runtime";
 import { keptStore } from "cascade-runtime/store";
 
-const pod = await openPod("priya-pod", { store: keptStore });
+const pod = await openPod("priya-pod", {
+  store: keptStore,
+  app: { name: "my-health-app", version: "1.0.0" },
+});
+const session = await pod.session({ requestingPerson: pod.subject });
 
 for (const download of argv.slice(2)) {
   const seen = await pod.look(download);
   stderr.write(`${JSON.stringify(seen)}\n`);
 
-  const imported = await pod.import(download, {
+  const imported = await session.import(download, {
     claimProfiles: (named) => named,
   });
-  if (imported.refused)
+  if (imported.written === false)
     throw new Error(`${download} was refused: ${imported.refused}`);
 }
 

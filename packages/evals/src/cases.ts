@@ -316,10 +316,14 @@ export async function prepare(
       });
   const pod =
     env === undefined
-      ? await openPod(join(pods, id), { title: found.person.name })
+      ? await openPod(join(pods, id), {
+          title: found.person.name,
+          app: { name: "cascade-evals", version: "0.0.0" },
+        })
       : undefined;
   if (pod !== undefined)
     try {
+      const session = await pod.session({ requestingPerson: pod.subject });
       for (const name of found.imports) {
         const path = join(downloads, name);
         let sources;
@@ -334,11 +338,12 @@ export async function prepare(
           continue;
         }
         // The person said yes to every patient the download names: an import claims none by itself.
-        const done = await pod.import(path, {
+        const done = await session.import(path, {
           match: false,
           claimProfiles: (named) => named,
         });
-        if (done.activity !== undefined) await pod.match(done.activity);
+        if ("activity" in done && done.activity !== undefined)
+          await pod.match(done.activity);
         imports.push({
           download: name,
           records: sources.reduce(
@@ -346,7 +351,12 @@ export async function prepare(
               sum + Object.values(it.records ?? {}).reduce((a, b) => a + b, 0),
             0,
           ),
-          ...(done.refused ? { refused: String(done.refused) } : {}),
+          ...("refused" in done || "invalid" in done
+            ? {
+                refused:
+                  "refused" in done ? done.refused : done.invalid.join(", "),
+              }
+            : {}),
         });
       }
     } finally {

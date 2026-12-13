@@ -73,8 +73,6 @@ export async function measureFresh(
       ),
     );
     pull = undefined;
-    if (done.refused !== undefined)
-      throw new Error(`the import was refused: ${done.refused}`);
     wrote = done.wrote.length;
     Object.assign(parts, partsOf(marks, performance.now()));
     // All together, as the kit's pod page starts them: its store reads and the tables newer than the pod's.

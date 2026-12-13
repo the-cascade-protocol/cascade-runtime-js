@@ -12,15 +12,28 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { loadHospital } from "@the-cascade-protocol/sandbox/node";
-import { openPod, type Pod, type Pull, pullFiles } from "cascade-runtime";
+import {
+  type ImportAnswer,
+  openPod,
+  type Pod,
+  type Pull,
+  pullFiles,
+} from "cascade-runtime";
 import { importClaimingEveryProfile } from "./claiming.js";
 import { pulled } from "./hospitals.js";
 import { profileOf, syntheticPull } from "./import-bench.js";
 import { pinClock } from "./perf-clock.js";
 import { folderFingerprint } from "./perf-fingerprint.js";
 import { openedAt } from "./perf-job.js";
+import {
+  APP,
+  openWithSession,
+  refusal,
+  subjectSession,
+  written,
+} from "./writing.js";
 
-// `pullFiles` saves a pull as files, which `pod.look()` and `pod.import()` take as they take an export. Pulls from two
+// `pullFiles` saves a pull as files, which `pod.look()` and `session.import()` take as they take an export. Pulls from two
 // hospitals land in one pod, where the matcher joins the records both hold (M14), and a pull the pod holds is not
 // filed again (A1).
 
@@ -85,19 +98,19 @@ describe("Looking into a pull · pod.look()", () => {
   });
 });
 
-describe("Importing one person's pulls from two hospitals · pod.import()", () => {
+describe("Importing one person's pulls from two hospitals · session.import()", () => {
   let pod: Pod;
   let folder: string;
   const refused: (string | undefined)[] = [];
 
   before(async () => {
-    pod = await openPod();
+    pod = await openPod(undefined, { app: APP });
     for (const [one, name] of [
       [north, "north"],
       [south, "south"],
     ] as const)
       refused.push(
-        (await importClaimingEveryProfile(pod, pullFiles(one, name))).refused,
+        refusal(await importClaimingEveryProfile(pod, pullFiles(one, name))),
       );
     folder = await mkdtemp(join(tmpdir(), "pull-"));
   });
@@ -130,48 +143,73 @@ describe("Importing one person's pulls from two hospitals · pod.import()", () =
       await mkdir(dirname(join(folder, path)), { recursive: true });
       await writeFile(join(folder, path), bytes);
     }
-    const again = await pod.import(join(folder, "north"));
+    const again = await (
+      await subjectSession(pod)
+    ).import(join(folder, "north"));
     assert.deepEqual(
-      [again.refused, again.wrote, again.activity],
+      [refusal(again), written(again).wrote, written(again).activity],
       [undefined, [], undefined],
     );
   });
 });
 
-describe("Importing again a pull a pod in a folder holds, after the pod is opened again · pod.import()", () => {
+describe("Importing again a pull a pod in a folder holds, after the pod is opened again · session.import()", () => {
   let kept: string;
   let filesBefore: Map<string, string>;
   let filesAfter: Map<string, string>;
-  let again: Awaited<ReturnType<Pod["import"]>>;
+  let again: ImportAnswer;
 
   before(async () => {
     kept = await mkdtemp(join(tmpdir(), "pull-kept-"));
-    const first = await openPod(kept);
+    const first = await openPod(kept, { app: APP });
     await importClaimingEveryProfile(first, pullFiles(north, "north"));
     await first.close();
     filesBefore = await hashed(kept);
-    const reopened = await openPod(kept);
-    again = await reopened.import(pullFiles(north, "north"));
+    const { pod: reopened, session } = await openWithSession(kept);
+    again = await session.import(pullFiles(north, "north"));
     await reopened.close();
     filesAfter = await hashed(kept);
   });
 
   after(() => rm(kept, { recursive: true, force: true }));
 
-  it("files no activity and runs no matcher, writing nothing", () => {
+  it("files no activity and runs no matcher", () => {
     assert.deepEqual(
-      [again.refused, again.wrote, again.activity, again.matched],
+      [
+        refusal(again),
+        written(again).wrote,
+        written(again).activity,
+        written(again).matched,
+      ],
       [undefined, [], undefined, undefined],
     );
   });
 
-  it("leaves every file of the pod's folder as it was", () => {
+  it("leaves every file of the pod's folder as it was but for the one archive its audit record is kept in and the manifest that lists it", () => {
     assert.ok(filesBefore.size > 0, "the pod's folder holds no file");
-    assert.deepEqual(filesAfter, filesBefore);
+    const slashed = (paths: Iterable<string>) =>
+      [...paths].map((path) => path.replaceAll("\\", "/"));
+    assert.deepEqual(
+      slashed([...filesBefore.keys()].filter((path) => !filesAfter.has(path))),
+      [],
+    );
+    assert.deepEqual(
+      slashed(
+        [...filesBefore]
+          .filter(([path, hash]) => filesAfter.get(path) !== hash)
+          .map(([path]) => path),
+      ),
+      ["/manifest.ttl"],
+    );
+    const [archive, ...others] = slashed(
+      [...filesAfter.keys()].filter((path) => !filesBefore.has(path)),
+    );
+    assert.match(archive ?? "", /^\/archives\/[0-9a-f]+\.zip$/);
+    assert.deepEqual(others, []);
   });
 });
 
-describe("Importing the same record twice in a process whose clock is pinned · pod.import()", () => {
+describe("Importing the same record twice in a process whose clock is pinned · session.import()", () => {
   it("writes the same pod both times, which a clock left running does not", async () => {
     const claimProfiles = await profileOf("first");
     const folder = await mkdtemp(join(tmpdir(), "pinned-"));
@@ -180,7 +218,11 @@ describe("Importing the same record twice in a process whose clock is pinned · 
         const pod = await openedAt(join(folder, name, "pod"), false);
         // Not matched: a matcher run after the About would hash the About's random blank-node labels into its
         // snapshot's set hash, which the fingerprint's mask does not see.
-        await pod.import(syntheticPull(20), { claimProfiles, match: false });
+        written(
+          await (
+            await subjectSession(pod)
+          ).import(syntheticPull(20), { claimProfiles, match: false }),
+        );
         await pod.close();
         return folderFingerprint(join(folder, name, "pod"));
       };

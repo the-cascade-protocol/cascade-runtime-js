@@ -11,6 +11,7 @@ import { storePages } from "../src/store-pages.js";
 // holds one allergy entry of two records.
 
 const KIT = "priya-natarajan";
+const APP = { name: "cascade-site-tests", version: "0.0.0" };
 
 /** The cells of each body row of the page's table under the heading, as text. */
 function rowsUnder(page: string, heading: string | undefined): string[][] {
@@ -29,15 +30,16 @@ describe("a pod's pages from the store", () => {
   let pod: Pod;
   let pages: Map<string, string>;
   before(async () => {
-    pod = await openPod(undefined, { store: keptStore });
+    pod = await openPod(undefined, { store: keptStore, app: APP });
+    const session = await pod.session({ requestingPerson: pod.subject });
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, {
+      const imported = await session.import(download, {
         claimProfiles: (named) => named,
       });
-      assert.equal(imported.refused, undefined, imported.refused);
+      assert.ok(!("written" in imported), JSON.stringify(imported));
     }
     pages = storePages(pod.store as unknown as StoreCalls);
   });

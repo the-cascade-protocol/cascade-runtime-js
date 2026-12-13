@@ -4,6 +4,7 @@ import { after, before, describe, it } from "node:test";
 import { openPod, type Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { checkedPod } from "./answers.js";
+import { APP, openWithSession, subjectSession, written } from "./writing.js";
 
 // Priya's kit (the same pod as pod-store.test.ts): Kestrel Harbor sends her aspirin allergy through Apple Health (E2) and as a
 // C-CDA (E3). Each thing is reached through what a read returns, and cited by the reference the pod gives it.
@@ -21,16 +22,18 @@ describe("A pod gives its things short references, and checks the ones an app or
   let profile: string;
   let revision: string;
   before(async () => {
-    pod = await checkedPod(await openPod());
+    pod = await checkedPod(await openPod(undefined, { app: APP }));
+    const session = await subjectSession(pod);
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, {
-        match: false,
-        claimProfiles: (named) => named,
-      });
-      assert.equal(imported.refused, undefined, imported.refused);
+      written(
+        await session.import(download, {
+          match: false,
+          claimProfiles: (named) => named,
+        }),
+      );
     }
     entry =
       pod.store.entries({ kind: "allergy", fields: ["id"] }).items[0]?.id ?? "";
@@ -113,13 +116,14 @@ describe("A pod gives its things short references, and checks the ones an app or
   });
 
   it("hands out the reference of a patient profile no one has answered yet, which resolves back to it", async () => {
-    const unclaimed = await openPod();
+    const { pod: unclaimed, session } = await openWithSession();
     try {
-      const imported = await unclaimed.import(
-        join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
-        { match: false },
+      written(
+        await session.import(
+          join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+          { match: false },
+        ),
       );
-      assert.equal(imported.refused, undefined, imported.refused);
       const item = unclaimed.store
         .review()
         .find(({ kind }) => kind === "profile-unanswered");

@@ -608,7 +608,7 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     assert.equal(retried.matches.length, 1);
   });
 
-  it("brings in on the pod's own call, and refuses the About on a retry, when the host gives no session, saying nothing is written", async () => {
+  it("brings in on the pod's own call, twice (the bring, then its retry after the claim failed), and refuses the About on the retry, when the host gives no session, saying nothing is written", async () => {
     const unwritten = await brought({
       imports: CLAIM_FAILS,
       waiting: [PROFILE],
