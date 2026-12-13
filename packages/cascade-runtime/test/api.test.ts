@@ -33,7 +33,7 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       );
   });
 
-  it("types what a schema says and refuses to guess at what it does not: a map, the keys of an allOf or a $ref, a key that names things and the properties it fills, a keyword it does not know", async () => {
+  it("types what a schema says and refuses to guess at what it does not: a map, the keys of an allOf or a $ref, a key that names things and the properties it fills, a member key named exactly, a keyword it does not know, beside a $ref, a choice or a constant too", async () => {
     const generator = (await import(
       pathToFileURL(join(ROOT, "scripts", "api.mjs")).href
     )) as {
@@ -72,10 +72,33 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
         }),
       /x\.schema\.json.*additionalProperties/,
     );
+    assert.equal(
+      typed({
+        type: "object",
+        additionalProperties: {
+          type: "string",
+          contentEncoding: "base64",
+          contentMediaType: "application/octet-stream",
+        },
+      }),
+      "{ [key: string]: string }",
+    );
     assert.throws(
       () => typed({ type: "object", patternProperties: { "^a": {} } }),
       /x\.schema\.json.*patternProperties/,
     );
+    for (const early of [
+      { $ref: "#/$defs/base" },
+      { oneOf: [{ type: "string" }] },
+      { anyOf: [{ type: "string" }] },
+      { const: "a" },
+      { enum: ["a"] },
+    ])
+      assert.throws(
+        () => typed({ ...early, if: {} }),
+        /x\.schema\.json.*keyword if/,
+        JSON.stringify(early),
+      );
     assert.deepEqual(
       generator.requestKeys(docs, "x.schema.json", {
         allOf: [

@@ -4,8 +4,20 @@
 export const API_VERSION = "0.5.0";
 
 /** The calls that write, by the name of the call. */
-export const WRITE_CALLS = ["annotate", "enter", "judge", "retract"] as const;
+export const WRITE_CALLS = [
+  "annotate",
+  "connect",
+  "enter",
+  "import",
+  "judge",
+  "retract",
+] as const;
 export type WriteCallName = (typeof WRITE_CALLS)[number];
+
+/** The files import and connect bring in, the export, the download or the saved connect a person picked or an app fetched: each by its path from where they were picked, the export's own name first (apple_health_export/export.xml, summary.xml, hospital/connect.json), to its bytes. In JSON, over HTTP, a file's bytes are written in base64 (RFC 4648, section 4, padded); the JavaScript call takes the files themselves, a Map from each path to its bytes, a Uint8Array or a Blob. Whether the paths are paths and make one export is the pod's to refuse, not the schema's. The call's body digest (cascade:auditRequestBodyDigest) is over each file's digest, never over this form. */
+export interface Files {
+  [key: string]: string;
+}
 
 /** The model that drafted what the person said yes to (D7): the app names it, as the propose tools' Model does, and the runtime mints nothing. It is written as a prov:SoftwareAgent named iri, with its label and, when given, its version, the agent of an association of the act the call writes in cascade:ModelProposerRole. */
 export interface DraftedByModel {
@@ -47,6 +59,31 @@ export interface AnnotateWritten {
 
 export type AnnotateAnswer = AnnotateWritten | NotWritten;
 
+export interface ConnectBody {
+  /** The one folder the connect was saved as: connect.json, capability.json and, where the server served one, smart-configuration.json. The version of the server's record holds what they report, and the call's body digest is over each file's digest, in the order of their paths. */
+  files: Files;
+  /** The call's own id, which its audit record carries; it names nothing the connect writes, for a connect is named by a new random UUID (N7). Left out, the record carries none. */
+  id?: string;
+  /** Runs the matcher taking the server (M20), the pod's own act, which leaves no audit record; on unless false. */
+  match?: boolean;
+}
+
+/** What the connect did. A connect reporting what the server's record already says (A16) wrote nothing and made no connect; it succeeded, and its audit record names nothing. */
+export interface ConnectWritten {
+  /** The path of each file new to the pod, in the order written; its audit record is not among them. */
+  wrote: string[];
+  /** The connect, by its full name: it has no short reference. Left out where it wrote nothing. */
+  activity?: string;
+  /** The matcher run taking the server, with match on; left out where the connect wrote nothing. */
+  matched?: {
+    wrote: string[];
+    activity?: string;
+    refused?: string;
+  };
+}
+
+export type ConnectAnswer = ConnectWritten | NotWritten;
+
 export interface EnterBody {
   /** The entry session's name, from which each record is named by its position (N2). */
   id: string;
@@ -78,6 +115,73 @@ export type EnterWritten = {
 };
 
 export type EnterAnswer = EnterWritten | NotWritten;
+
+export interface ImportBody {
+  /** The export, the download or the pull: each document the import keeps is one it prov:used, and the call's body digest is over each file's digest, in the order of their paths. */
+  files: Files;
+  /** The call's own id, which its audit record carries; it names nothing the import writes, for an import is named by a new random UUID (N7). Left out, the record carries none. */
+  id?: string;
+  /** Has each document checked against the schema its format publishes, what it breaks answered in schemaRulesBroken; the import goes on. Left out, no check is made. */
+  sourceSchema?: boolean;
+  /** Runs the matcher on what the import brought, the pod's own act, which leaves no audit record; on unless false. */
+  match?: boolean;
+  /** The profiles the person confirmed are theirs: for each that a version the import wrote names, and that no counting About or NotAbout answers, the import files an About for the subject, answered in claimedProfiles. A profile the import does not name is ignored. Kept in this version of the API until a claim is a judge About call of its own. */
+  claimProfiles?: string[];
+}
+
+/** What the import did. An import of documents the pod already keeps (A1, A11) wrote nothing, made no import and names no profile; it succeeded, and its audit record names nothing. */
+export interface ImportWritten {
+  /** The path of each file new to the pod, in the order written; its audit record is not among them. */
+  wrote: string[];
+  /** The import, by its full name: it has no short reference. Left out where it kept nothing. */
+  activity?: string;
+  /** The matcher run taking the import, with match on; left out where it kept nothing. */
+  matched?: {
+    wrote: string[];
+    activity?: string;
+    refused?: string;
+  };
+  /** Each source change time an arrival stated that its revision does not carry, being no xsd:dateTime with a time zone in range: the record and the value as N-Triples writes it. Left out where there is none. */
+  changeTimesDropped?: {
+    record: string;
+    changeTime: string;
+  }[];
+  /** What each document the import brought held that its adapter does not carry (A10): the document, its file, the place in its source's schema, how many nodes stand there and the address of the first. Left out where there is none. */
+  notCarried?: {
+    document: string;
+    path: string;
+    place: string;
+    count: number;
+    first: string;
+  }[];
+  /** With sourceSchema, what each document breaks of its format's schema: the document, its file, the place in it and what the schema's checker says. Left out where there is none. */
+  schemaRulesBroken?: {
+    document: string;
+    path: string;
+    at: string;
+    message: string;
+  }[];
+  /** Each profile claimProfiles had the import claim, and the About it filed, by their full names. */
+  claimedProfiles: {
+    profile: string;
+    judgment: string;
+  }[];
+  /** The profiles of the versions the import wrote that no counting About or NotAbout answers, by their full names. */
+  unclaimedProfiles: string[];
+  /** The profiles of the versions the import wrote that a counting NotAbout answers and no person's About stands against. */
+  disclaimedProfiles: string[];
+  /** The profiles of the versions the import wrote that a person's About stands against a counting NotAbout. */
+  heldBackProfiles: string[];
+  /** Each profile the versions the import wrote name, once, by its reference, and whether it is claimed: whether, once the import and its claims are filed, a counting About says it is the subject's. A profile claimed before the import is in none of the four lists above, and here. */
+  profiles: {
+    ref: string;
+    claimed: boolean;
+  }[];
+  /** How many records arrived unchanged, repeating a state the pod holds, so that no revision was written for them (A3, A4). A record in a document the pod already keeps (A1) is not counted, as that document is not read: a re-import of the same file answers 0. */
+  unchanged: number;
+}
+
+export type ImportAnswer = ImportWritten | NotWritten;
 
 /** The members are one thing. */
 export interface SameJudgeBody {
@@ -448,7 +552,9 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
 /** Every key a call's body may carry, whichever arm. */
 export const CALL_KEYS: Readonly<Record<WriteCallName, readonly string[]>> = {
   annotate: ["id", "text", "about", "purpose", "saidBy", "draftedByModel"],
+  connect: ["files", "id", "match"],
   enter: ["id", "records", "saidBy", "draftedByModel"],
+  import: ["files", "id", "sourceSchema", "match", "claimProfiles"],
   judge: ["id", "verdict", "saidBy", "draftedByModel", "members", "subject"],
   retract: ["id", "what", "saidBy", "draftedByModel"],
 };
@@ -460,7 +566,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
     $id: "https://ns.cascadeprotocol.org/api/common.schema.json",
     title: "What the calls that write share",
     description:
-      "The forms the four calls that write (runtime/writes.feature) share: an id, a name, who said it, the forms of a short reference (runtime/short-references.feature) and what a call that wrote nothing answers. A request's key names the property it fills, by a prefix ontologies/cascade.ttl binds, @id for the name of what the call writes and @type for its class, in x-cascade-property or in x-cascade-path: x-cascade-property is a property of what the call writes (a list in it means the key fills each of those properties), and x-cascade-path is a path from it, the properties to follow in order to what the key states (annotate's text, oa:hasBody then rdf:value; judge's and annotate's draftedByModel, prov:wasGeneratedBy then prov:qualifiedAssociation, the association whose agent is the model; enter's and retract's, the association of the act itself); x-cascade-filled lists once per call what the runtime fills itself, and on an arm of judge what it fills for that verdict alone. A name's x-cascade-named-by lists the forms, $defs of this file, that name a thing of the kind its key takes; whether a name is written well, names a thing the pod holds and names one of that kind is the pod's to answer, invalid or refused, not a request schema's. The schemas of the calls that read add four keywords, explained in api/reads.schema.json: x-cascade-reads (each column of a query against the key it fills), x-cascade-runtime-adds (the keys the runtime adds that no column gives), x-cascade-default-fields (the fields an entry of a kind holds without being asked) and x-cascade-class (the class, as cascade:Name, whose cascade:refKind is the word of the arm of entries.schema.json it stands on).",
+      "The forms the six calls that write share, four of them (enter, judge, annotate and retract, runtime/writes.feature) with a JSON body and two (import and connect) with files: an id, a name, who said it, the forms of a short reference (runtime/short-references.feature) and what a call that wrote nothing answers. A request's key names the property it fills, by a prefix ontologies/cascade.ttl binds, @id for the name of what the call writes and @type for its class, in x-cascade-property or in x-cascade-path: x-cascade-property is a property of what the call writes (a list in it means the key fills each of those properties), and x-cascade-path is a path from it, the properties to follow in order to what the key states (annotate's text, oa:hasBody then rdf:value; judge's and annotate's draftedByModel, prov:wasGeneratedBy then prov:qualifiedAssociation, the association whose agent is the model; enter's and retract's, the association of the act itself); x-cascade-filled lists once per call what the runtime fills itself, and on an arm of judge what it fills for that verdict alone. A name's x-cascade-named-by lists the forms, $defs of this file, that name a thing of the kind its key takes; whether a name is written well, names a thing the pod holds and names one of that kind is the pod's to answer, invalid or refused, not a request schema's. The schemas of the calls that read add four keywords, explained in api/reads.schema.json: x-cascade-reads (each column of a query against the key it fills), x-cascade-runtime-adds (the keys the runtime adds that no column gives), x-cascade-default-fields (the fields an entry of a kind holds without being asked) and x-cascade-class (the class, as cascade:Name, whose cascade:refKind is the word of the arm of entries.schema.json it stands on).",
     $defs: {
       id: {
         description:
@@ -597,6 +703,17 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
           ],
         },
       },
+      files: {
+        description:
+          "The files import and connect bring in, the export, the download or the saved connect a person picked or an app fetched: each by its path from where they were picked, the export's own name first (apple_health_export/export.xml, summary.xml, hospital/connect.json), to its bytes. In JSON, over HTTP, a file's bytes are written in base64 (RFC 4648, section 4, padded); the JavaScript call takes the files themselves, a Map from each path to its bytes, a Uint8Array or a Blob. Whether the paths are paths and make one export is the pod's to refuse, not the schema's. The call's body digest (cascade:auditRequestBodyDigest) is over each file's digest, never over this form.",
+        type: "object",
+        additionalProperties: {
+          type: "string",
+          contentEncoding: "base64",
+          pattern:
+            "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+        },
+      },
       notWritten: {
         description:
           "What a call that wrote nothing answers, with 400 (D1): its references that are not valid, as the body wrote them, or why the rules refuse it, in the runtime's own words.",
@@ -714,6 +831,80 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
     },
   },
+  "connect.schema.json": {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $id: "https://ns.cascadeprotocol.org/api/connect.schema.json",
+    title: "connect",
+    description:
+      "session.connect(files, options): records an app's sign-in to a FHIR server on a session, from the files it saved, as one cascade:ConnectToServer and a version of the server's record (runtime/arrivals.feature, A14, A16), and leaves one audit record, done or refused (runtime/audit.feature, U1). The JavaScript call takes the files themselves as its first argument and the other keys as its options. Over HTTP the body is this request, the files written in base64. The request is $defs/request, the answer $defs/answer. It lists no x-cascade-filled: this call takes files, and the runtime fills nothing an app could have written.",
+    $ref: "#/$defs/request",
+    $defs: {
+      request: {
+        type: "object",
+        properties: {
+          files: {
+            $ref: "common.schema.json#/$defs/files",
+            description:
+              "The one folder the connect was saved as: connect.json, capability.json and, where the server served one, smart-configuration.json. The version of the server's record holds what they report, and the call's body digest is over each file's digest, in the order of their paths.",
+            "x-cascade-property": [
+              "cascade:serverBaseUrl",
+              "cascade:selfAssertedBaseUrl",
+              "cascade:serverSoftwareName",
+              "cascade:serverSoftwareVersion",
+              "cascade:authorizationEndpoint",
+              "cascade:connectClientId",
+              "cascade:auditRequestBodyDigest",
+            ],
+          },
+          id: {
+            $ref: "common.schema.json#/$defs/id",
+            description:
+              "The call's own id, which its audit record carries; it names nothing the connect writes, for a connect is named by a new random UUID (N7). Left out, the record carries none.",
+            "x-cascade-property": "cascade:auditCallId",
+          },
+          match: {
+            description:
+              "Runs the matcher taking the server (M20), the pod's own act, which leaves no audit record; on unless false.",
+            type: "boolean",
+            "x-cascade-property": [],
+          },
+        },
+        required: ["files"],
+        additionalProperties: false,
+      },
+      answer: {
+        oneOf: [
+          { $ref: "#/$defs/written" },
+          { $ref: "common.schema.json#/$defs/notWritten" },
+        ],
+      },
+      written: {
+        description:
+          "What the connect did. A connect reporting what the server's record already says (A16) wrote nothing and made no connect; it succeeded, and its audit record names nothing.",
+        type: "object",
+        properties: {
+          wrote: {
+            description:
+              "The path of each file new to the pod, in the order written; its audit record is not among them.",
+            type: "array",
+            items: { type: "string" },
+          },
+          activity: {
+            $ref: "common.schema.json#/$defs/fullName",
+            description:
+              "The connect, by its full name: it has no short reference. Left out where it wrote nothing.",
+          },
+          matched: {
+            $ref: "import.schema.json#/$defs/matcherRun",
+            description:
+              "The matcher run taking the server, with match on; left out where the connect wrote nothing.",
+          },
+        },
+        required: ["wrote"],
+        additionalProperties: false,
+      },
+    },
+  },
   "enter.schema.json": {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     $id: "https://ns.cascadeprotocol.org/api/enter.schema.json",
@@ -825,6 +1016,215 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
           },
         },
         required: ["records"],
+        additionalProperties: false,
+      },
+    },
+  },
+  "import.schema.json": {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $id: "https://ns.cascadeprotocol.org/api/import.schema.json",
+    title: "import",
+    description:
+      "session.import(files, options): brings in an export, a download or a pull on a session, as one cascade:DocumentImport (runtime/arrivals.feature, A1 to A11, A14, A17), and leaves one audit record, done or refused (runtime/audit.feature, U1). The JavaScript call takes the files themselves as its first argument and the other keys as its options, which also take onProgress, a function told as each part of the import begins, and claimProfiles as a function too; neither function has a JSON form. Over HTTP the body is this request, the files written in base64. The request is $defs/request, the answer $defs/answer; one import is read with importRead. It lists no x-cascade-filled: this call takes files, and the runtime fills nothing an app could have written.",
+    $ref: "#/$defs/request",
+    $defs: {
+      request: {
+        type: "object",
+        properties: {
+          files: {
+            $ref: "common.schema.json#/$defs/files",
+            description:
+              "The export, the download or the pull: each document the import keeps is one it prov:used, and the call's body digest is over each file's digest, in the order of their paths.",
+            "x-cascade-property": [
+              "prov:used",
+              "cascade:auditRequestBodyDigest",
+            ],
+          },
+          id: {
+            $ref: "common.schema.json#/$defs/id",
+            description:
+              "The call's own id, which its audit record carries; it names nothing the import writes, for an import is named by a new random UUID (N7). Left out, the record carries none.",
+            "x-cascade-property": "cascade:auditCallId",
+          },
+          sourceSchema: {
+            description:
+              "Has each document checked against the schema its format publishes, what it breaks answered in schemaRulesBroken; the import goes on. Left out, no check is made.",
+            type: "boolean",
+            "x-cascade-property": [],
+          },
+          match: {
+            description:
+              "Runs the matcher on what the import brought, the pod's own act, which leaves no audit record; on unless false.",
+            type: "boolean",
+            "x-cascade-property": [],
+          },
+          claimProfiles: {
+            description:
+              "The profiles the person confirmed are theirs: for each that a version the import wrote names, and that no counting About or NotAbout answers, the import files an About for the subject, answered in claimedProfiles. A profile the import does not name is ignored. Kept in this version of the API until a claim is a judge About call of its own.",
+            type: "array",
+            items: {
+              $ref: "common.schema.json#/$defs/name",
+              "x-cascade-named-by": ["patientProfileReference", "fullName"],
+            },
+            "x-cascade-property": "prov:hadMember",
+          },
+        },
+        required: ["files"],
+        additionalProperties: false,
+      },
+      answer: {
+        oneOf: [
+          { $ref: "#/$defs/written" },
+          { $ref: "common.schema.json#/$defs/notWritten" },
+        ],
+      },
+      written: {
+        description:
+          "What the import did. An import of documents the pod already keeps (A1, A11) wrote nothing, made no import and names no profile; it succeeded, and its audit record names nothing.",
+        type: "object",
+        properties: {
+          wrote: {
+            description:
+              "The path of each file new to the pod, in the order written; its audit record is not among them.",
+            type: "array",
+            items: { type: "string" },
+          },
+          activity: {
+            $ref: "common.schema.json#/$defs/fullName",
+            description:
+              "The import, by its full name: it has no short reference. Left out where it kept nothing.",
+          },
+          matched: {
+            $ref: "#/$defs/matcherRun",
+            description:
+              "The matcher run taking the import, with match on; left out where it kept nothing.",
+          },
+          changeTimesDropped: {
+            description:
+              "Each source change time an arrival stated that its revision does not carry, being no xsd:dateTime with a time zone in range: the record and the value as N-Triples writes it. Left out where there is none.",
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                record: { $ref: "common.schema.json#/$defs/fullName" },
+                changeTime: { type: "string" },
+              },
+              required: ["record", "changeTime"],
+              additionalProperties: false,
+            },
+          },
+          notCarried: {
+            description:
+              "What each document the import brought held that its adapter does not carry (A10): the document, its file, the place in its source's schema, how many nodes stand there and the address of the first. Left out where there is none.",
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                document: { $ref: "common.schema.json#/$defs/fullName" },
+                path: { type: "string" },
+                place: { type: "string" },
+                count: { type: "integer", minimum: 1 },
+                first: { type: "string" },
+              },
+              required: ["document", "path", "place", "count", "first"],
+              additionalProperties: false,
+            },
+          },
+          schemaRulesBroken: {
+            description:
+              "With sourceSchema, what each document breaks of its format's schema: the document, its file, the place in it and what the schema's checker says. Left out where there is none.",
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                document: { $ref: "common.schema.json#/$defs/fullName" },
+                path: { type: "string" },
+                at: { type: "string" },
+                message: { type: "string" },
+              },
+              required: ["document", "path", "at", "message"],
+              additionalProperties: false,
+            },
+          },
+          claimedProfiles: {
+            description:
+              "Each profile claimProfiles had the import claim, and the About it filed, by their full names.",
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                profile: { $ref: "common.schema.json#/$defs/fullName" },
+                judgment: { $ref: "common.schema.json#/$defs/fullName" },
+              },
+              required: ["profile", "judgment"],
+              additionalProperties: false,
+            },
+          },
+          unclaimedProfiles: {
+            description:
+              "The profiles of the versions the import wrote that no counting About or NotAbout answers, by their full names.",
+            type: "array",
+            items: { $ref: "common.schema.json#/$defs/fullName" },
+          },
+          disclaimedProfiles: {
+            description:
+              "The profiles of the versions the import wrote that a counting NotAbout answers and no person's About stands against.",
+            type: "array",
+            items: { $ref: "common.schema.json#/$defs/fullName" },
+          },
+          heldBackProfiles: {
+            description:
+              "The profiles of the versions the import wrote that a person's About stands against a counting NotAbout.",
+            type: "array",
+            items: { $ref: "common.schema.json#/$defs/fullName" },
+          },
+          profiles: {
+            description:
+              "Each profile the versions the import wrote name, once, by its reference, and whether it is claimed: whether, once the import and its claims are filed, a counting About says it is the subject's. A profile claimed before the import is in none of the four lists above, and here.",
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                ref: {
+                  $ref: "common.schema.json#/$defs/patientProfileReference",
+                },
+                claimed: { type: "boolean" },
+              },
+              required: ["ref", "claimed"],
+              additionalProperties: false,
+            },
+          },
+          unchanged: {
+            description:
+              "How many records arrived unchanged, repeating a state the pod holds, so that no revision was written for them (A3, A4). A record in a document the pod already keeps (A1) is not counted, as that document is not read: a re-import of the same file answers 0.",
+            type: "integer",
+            minimum: 0,
+          },
+        },
+        required: [
+          "wrote",
+          "claimedProfiles",
+          "unclaimedProfiles",
+          "disclaimedProfiles",
+          "heldBackProfiles",
+          "profiles",
+          "unchanged",
+        ],
+        additionalProperties: false,
+      },
+      matcherRun: {
+        description:
+          "A matcher run an import or a connect made: the path of each file it wrote, in order, the run by its full name, or why the rules refused it.",
+        type: "object",
+        properties: {
+          wrote: { type: "array", items: { type: "string" } },
+          activity: { $ref: "common.schema.json#/$defs/fullName" },
+          refused: { type: "string", minLength: 1 },
+        },
+        required: ["wrote"],
         additionalProperties: false,
       },
     },

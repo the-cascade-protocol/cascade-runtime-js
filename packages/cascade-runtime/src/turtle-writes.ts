@@ -22,6 +22,13 @@ export function withTurtleWrites(
   return session;
 }
 
+/** `copy`, a copy of `session` (one a test holds its answers through), making the same Turtle writes, where it makes any. */
+export function sameTurtleWrites(copy: Session, session: Session): Session {
+  const writes = WRITES.get(session);
+  if (writes !== undefined) WRITES.set(copy, writes);
+  return copy;
+}
+
 function writesOf(session: Session): TurtleWrites {
   const writes = WRITES.get(session);
   if (writes === undefined)

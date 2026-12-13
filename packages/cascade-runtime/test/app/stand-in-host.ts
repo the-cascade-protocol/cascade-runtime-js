@@ -22,8 +22,9 @@ export interface PodTable {
   /** What the pod's open of newer tables settles to. */
   opened?: Promise<unknown>;
   /**
-   * What the pod answers `look`, `import`, `match` and `connect`, given what it was asked, and `judge`, the Turtle written
-   * on the host's session for the pod.
+   * What the pod answers `look` and `match`, given what it was asked, `import` and `connect` too, on the pod's own call
+   * for a host that gives no session and on the host's session for the pod (a `refused` answered as a write that wrote
+   * nothing), and `judge`, the Turtle written on the session.
    */
   look?: Told;
   import?: Told;
@@ -103,6 +104,18 @@ export function standIn(
     const matched = told(entry, name, "match");
     const judged = told(entry, name, "judge");
     const connected = told(entry, name, "connect");
+    const bringing =
+      (on: "import" | "connect", none: object) =>
+      async (...args: unknown[]) => {
+        record(`session.${on}`, args, name);
+        const answer = (
+          entry[on] as ((...a: unknown[]) => unknown) | undefined
+        )?.(...args);
+        const done = ((await answer) ?? none) as { refused?: string };
+        return done.refused === undefined
+          ? done
+          : { written: false, refused: done.refused };
+      };
     const listed = (on: string) => async () => {
       record(on, [], name);
       return [];
@@ -196,7 +209,17 @@ export function standIn(
               return { retracted: "annotation:000000000000" };
             },
           },
-        },
+          import: bringing("import", {
+            wrote: [],
+            claimedProfiles: [],
+            unclaimedProfiles: [],
+            disclaimedProfiles: [],
+            heldBackProfiles: [],
+            profiles: [],
+            unchanged: 0,
+          }),
+          connect: bringing("connect", { wrote: [] }),
+        } as unknown as Session,
         {
           enter: () => Promise.reject(new Error("the stand-in enters nothing")),
           judge: async (turtle) => ((await judged(turtle)) ?? {}) as Done,
