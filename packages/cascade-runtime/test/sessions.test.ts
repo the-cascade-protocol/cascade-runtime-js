@@ -1,14 +1,66 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { Refusal } from "@cascade-runtime/runtime";
-import { openPod, type Pod } from "cascade-runtime";
+import {
+  connectFiles,
+  type NotWritten,
+  openPod,
+  type Pod,
+  pullFiles,
+} from "cascade-runtime";
 import { enterTurtle, judgeTurtle } from "../src/turtle-writes.js";
 import { checkedPod } from "./answers.js";
 
 // A pod an app opens names the app by its package.json, reads only, and takes every write on a session that names the
-// person it is made for. Each write leaves an audit record, a refused one too (runtime/audit.feature, U1).
+// person it is made for. Each write leaves an audit record, a refused one too (runtime/audit.feature, U1): an import
+// and a connect are writes too, made on a session.
 
 const APP = { name: "example-health", version: "0.9.0" };
+const BASE = "https://fhir.example-hospital.invalid/r4";
+
+/** A pull of one allergy of one patient, retrieved at `at`: a pull retrieved at another time is other bytes. */
+const pulled = (at = "2026-11-01T09:00:00Z", allergy = "Peanuts") =>
+  pullFiles(
+    {
+      fhirBase: BASE,
+      patient: "p1",
+      source: "Example Hospital",
+      retrievedAt: at,
+      bundle: {
+        resourceType: "Bundle",
+        type: "collection",
+        entry: [
+          {
+            fullUrl: `${BASE}/AllergyIntolerance/a1`,
+            resource: {
+              resourceType: "AllergyIntolerance",
+              id: "a1",
+              code: { text: allergy },
+              patient: { reference: "Patient/p1" },
+            },
+          },
+        ],
+      },
+    },
+    "pull",
+  );
+
+/** The connect an app saves once it has signed in to the hospital. */
+const signedIn = () =>
+  connectFiles(
+    {
+      fhirBase: BASE,
+      clientId: "example-health",
+      capability: { resourceType: "CapabilityStatement" },
+    },
+    "hospital",
+  );
+
+/** What a call that wrote answered, failing the test where it wrote nothing. */
+function wrote<T extends object>(answer: T | NotWritten): T {
+  assert.ok(!("written" in answer), JSON.stringify(answer));
+  return answer as T;
+}
 
 /** An entry of one medication, the subject's, under a session the app mints. */
 function entry(subject: string): string {
@@ -40,17 +92,25 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
     );
   });
 
-  it("records each write a session makes, a refused one too: the person, the app's package, the call and how it ended", async () => {
+  it("records each write a session makes, a refused one too, an import and a connect among them: the person, the app's package, the call, how it ended, and what it wrote, an act and the documents it kept but never their records", async () => {
     const session = await pod.session({ requestingPerson: pod.subject });
     const entered = await enterTurtle(session, entry(pod.subject));
     assert.equal(entered.refused, undefined, entered.refused);
     const refused = await judgeTurtle(session, "no Turtle at all");
     assert.notEqual(refused.refused, undefined);
+    const id = `urn:uuid:${crypto.randomUUID()}`;
+    const imported = wrote(
+      await session.import(pulled(), { match: false, id }),
+    );
+    const connected = wrote(
+      await session.connect(signedIn(), { match: false }),
+    );
     const [medication] = pod.store.entries({
       kind: "medication",
       fields: ["id"],
     }).items;
     const record = pod.store.entry(medication?.id ?? "")?.members[0]?.record;
+    const { documents = [] } = pod.store.import(imported.activity ?? "") ?? {};
     const { items } = pod.store.audit();
     assert.deepEqual(
       items
@@ -68,11 +128,19 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
             saysWhy: refusedBecause !== null,
             requestedBy: requestedBy?.name,
             app,
-            entities,
+            entities: [...entities].sort(),
           }),
         )
         .sort((a, b) => (a.action < b.action ? -1 : 1)),
       [
+        {
+          action: "connect",
+          outcome: "succeeded",
+          saysWhy: false,
+          requestedBy: "the patient",
+          app: "pkg:npm/example-health@0.9.0",
+          entities: [connected.activity],
+        },
         {
           action: "enter",
           outcome: "succeeded",
@@ -80,6 +148,14 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
           requestedBy: "the patient",
           app: "pkg:npm/example-health@0.9.0",
           entities: [record],
+        },
+        {
+          action: "import",
+          outcome: "succeeded",
+          saysWhy: false,
+          requestedBy: "the patient",
+          app: "pkg:npm/example-health@0.9.0",
+          entities: [imported.activity, ...documents].sort(),
         },
         {
           action: "judge",
@@ -91,6 +167,170 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
         },
       ],
     );
+    assert.equal(documents.length, 1);
+    assert.equal(items.find(({ action }) => action === "import")?.callId, id);
+  });
+
+  it("answers the profiles an import's versions name, each by its reference and whether it is claimed, and how many records arrived unchanged", async () => {
+    const session = await pod.session({ requestingPerson: pod.subject });
+    const of = (allergy: string, at?: string) => pulled(at, allergy);
+    const keptAlready = wrote(await session.import(pulled(), { match: false }));
+    const named = wrote(
+      await session.import(of("Tree nuts"), { match: false }),
+    );
+    const [profile] = named.profiles;
+    const claiming = wrote(
+      await session.import(of("Shellfish"), {
+        match: false,
+        claimProfiles: [profile?.ref ?? ""],
+      }),
+    );
+    const repeating = wrote(
+      await session.import(of("Shellfish", "2026-11-02T09:00:00Z"), {
+        match: false,
+      }),
+    );
+    assert.match(profile?.ref ?? "", /^patient-profile:[0-9a-f]{12}$/);
+    assert.deepEqual(
+      [keptAlready, named, claiming, repeating].map(
+        ({ wrote: files, profiles, claimedProfiles, unchanged }) => ({
+          wrote: files.length > 0,
+          profiles: profiles.map(({ ref, claimed }) => ({
+            same: ref === profile?.ref,
+            claimed,
+          })),
+          claims: claimedProfiles.length,
+          unchanged,
+        }),
+      ),
+      [
+        { wrote: false, profiles: [], claims: 0, unchanged: 0 },
+        {
+          wrote: true,
+          profiles: [{ same: true, claimed: false }],
+          claims: 0,
+          unchanged: 0,
+        },
+        {
+          wrote: true,
+          profiles: [{ same: true, claimed: true }],
+          claims: 1,
+          unchanged: 0,
+        },
+        {
+          wrote: true,
+          profiles: [],
+          claims: 0,
+          unchanged:
+            pod.store.import(claiming.activity ?? "")?.records.length ?? -1,
+        },
+      ],
+    );
+  });
+
+  it("refuses an import the pod cannot take, writing nothing but its audit record", async () => {
+    const session = await pod.session({ requestingPerson: pod.subject });
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    const asked: [string, ReadonlyMap<string, Uint8Array>, object, string][] = [
+      ["no file", new Map(), {}, "refused"],
+      [
+        "two exports",
+        new Map([
+          ["one/a.xml", bytes("<a/>")],
+          ["two/b.xml", bytes("<b/>")],
+        ]),
+        {},
+        "refused",
+      ],
+      [
+        "a file no adapter takes",
+        new Map([["note.txt", bytes("hello")]]),
+        {},
+        "refused",
+      ],
+      ["an option it does not take", pulled(), { matches: false }, "refused"],
+      ["an id that is no urn:uuid:", pulled(), { id: "import-1" }, "refused"],
+      [
+        "a sourceSchema that is no boolean",
+        pulled(),
+        { sourceSchema: "yes" },
+        "refused",
+      ],
+      [
+        "a profile's reference that names no profile",
+        pulled(),
+        { claimProfiles: ["patient-profile:000000000000"] },
+        "invalid",
+      ],
+    ];
+    const refusedBefore = pod.store
+      .audit()
+      .items.filter(
+        ({ action, outcome }) => action === "import" && outcome === "refused",
+      ).length;
+    const imports = pod.store.imports().items.length;
+    const answered: [string, string][] = [];
+    for (const [what, files, options] of asked) {
+      const answer = await session.import(files, options as never);
+      answered.push([
+        what,
+        "written" in answer
+          ? Object.keys(answer).filter((key) => key !== "written")[0]!
+          : "written",
+      ]);
+    }
+    assert.deepEqual(
+      answered,
+      asked.map(([what, , , answer]) => [what, answer]),
+    );
+    assert.equal(pod.store.imports().items.length, imports);
+    assert.equal(
+      pod.store
+        .audit()
+        .items.filter(
+          ({ action, outcome }) => action === "import" && outcome === "refused",
+        ).length - refusedBefore,
+      asked.length,
+    );
+  });
+
+  it("refuses a connect the pod cannot take, writing nothing but its audit record", async () => {
+    const session = await pod.session({ requestingPerson: pod.subject });
+    const saved = signedIn();
+    const asked: [string, ReadonlyMap<string, Uint8Array>, object][] = [
+      [
+        "two folders",
+        new Map([
+          ...saved,
+          ...[...saved].map(
+            ([path, file]) =>
+              [path.replace("hospital/", "clinic/"), file] as const,
+          ),
+        ]),
+        {},
+      ],
+      [
+        "no connect.json",
+        new Map([...saved].filter(([path]) => !path.endsWith("/connect.json"))),
+        {},
+      ],
+      ["an option it does not take", saved, { claimProfiles: [] }],
+      ["an id that is no urn:uuid:", saved, { id: "connect-1" }],
+    ];
+    const refused = () =>
+      pod.store
+        .audit()
+        .items.filter(
+          ({ action, outcome }) =>
+            action === "connect" && outcome === "refused",
+        ).length;
+    const before = refused();
+    const taken: string[] = [];
+    for (const [what, files, options] of asked)
+      if (!("written" in (await session.connect(files, options as never))))
+        taken.push(what);
+    assert.deepEqual(taken, []);
+    assert.equal(refused() - before, asked.length);
   });
 
   it("refuses an entry and a judgment on a session for no one when the Turtle names no recorder, and records each refusal as asked by no one", async () => {
