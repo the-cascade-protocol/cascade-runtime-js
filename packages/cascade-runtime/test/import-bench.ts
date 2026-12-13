@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { openPod, type Pod, pullFiles, tablesBeside } from "cascade-runtime";
 import { appPackageUrl } from "@cascade-runtime/runtime";
 import { APP, openWithSession, refusal, subjectSession } from "./writing.js";
+import { claimProfiles } from "./claiming.js";
 import { filesBeside, resolved } from "../src/node/resolved.js";
 import { openPodWith } from "../src/pod.js";
 import { keptStore } from "../src/node/store.js";
@@ -546,15 +547,23 @@ export async function importBench(
 async function importAll(
   pod: Pod,
   pulls: readonly ReadonlyMap<string, Uint8Array>[],
-  claimProfiles: readonly string[],
+  claiming: readonly string[],
 ): Promise<{ wrote: string[]; refused: string | undefined }> {
   const session = await subjectSession(pod);
   const wrote: string[] = [];
   let refused: string | undefined;
   for (const pull of pulls) {
-    const done = await session.import(pull, { claimProfiles });
+    const done = await session.import(pull, { match: false });
     if ("written" in done) refused ??= refusal(done);
-    else wrote.push(...done.wrote);
+    else {
+      wrote.push(...done.wrote);
+      await claimProfiles(
+        pod,
+        session,
+        done.unclaimedProfiles.filter((profile) => claiming.includes(profile)),
+      );
+      if (done.activity !== undefined) await pod.match(done.activity);
+    }
   }
   return { wrote, refused };
 }
@@ -577,7 +586,7 @@ async function measured(
       let refused: string | undefined;
       for (const [index, pull] of pulls.entries()) {
         const done = await session.import(pull, {
-          claimProfiles: claiming,
+          match: false,
           onProgress: ({ part, done, of }) => {
             seen();
             const name = of === undefined ? part : `${part} ${done}/${of}`;
@@ -588,7 +597,17 @@ async function measured(
           },
         });
         if ("written" in done) refused ??= refusal(done);
-        else wrote.push(...done.wrote);
+        else {
+          wrote.push(...done.wrote);
+          await claimProfiles(
+            pod,
+            session,
+            done.unclaimedProfiles.filter((profile) =>
+              claiming.includes(profile),
+            ),
+          );
+          if (done.activity !== undefined) await pod.match(done.activity);
+        }
       }
       const done = { wrote, refused };
       const imported = performance.now();

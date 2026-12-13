@@ -4,6 +4,7 @@ import { after, before, describe, it } from "node:test";
 import { gunzipSync } from "node:zlib";
 import type { Pod } from "cascade-runtime";
 import { openWithSession, subjectSession, written } from "./writing.js";
+import { claimProfiles, claimingImport } from "./claiming.js";
 import {
   atServer,
   inputOf,
@@ -58,12 +59,11 @@ describe("the ten-year Synthea record imported into a pod that keeps a store", (
     const observations = async (claiming: boolean): Promise<number> => {
       const { pod, session } = await openWithSession();
       try {
-        written(
-          await session.import(pullOf(data, few), {
-            match: false,
-            claimProfiles: (named) => (claiming ? named : []),
-          }),
+        const imported = written(
+          await session.import(pullOf(data, few), { match: false }),
         );
+        if (claiming)
+          await claimProfiles(pod, session, imported.unclaimedProfiles);
         const kinds = counts(pod);
         return (kinds.get("lab-result") ?? 0) + (kinds.get("observation") ?? 0);
       } finally {
@@ -99,14 +99,16 @@ describe("the lifetime Synthea record, whose Bundle names its entries urn:uuid:,
     const patient = generated.entry[0]!.resource.id;
     const { pod, session } = await openWithSession();
     written(
-      await session.import(
+      await claimingImport(
+        pod,
+        session,
         pullOf(
           { fhirBase: BASE, patient } as Awaited<
             ReturnType<typeof loadDataset>
           >,
           bundle,
         ),
-        { match: false, claimProfiles: (named) => named },
+        { match: false },
       ),
     );
     return pod;
@@ -119,9 +121,9 @@ describe("the lifetime Synthea record, whose Bundle names its entries urn:uuid:,
       const served = atServer(structuredClone(generated), BASE);
       pod = await podOf(served);
       const more = written(
-        await (
-          await subjectSession(pod)
-        ).import(
+        await claimingImport(
+          pod,
+          await subjectSession(pod),
           pullOf(
             {
               fhirBase: BASE,
@@ -129,7 +131,7 @@ describe("the lifetime Synthea record, whose Bundle names its entries urn:uuid:,
             } as Awaited<ReturnType<typeof loadDataset>>,
             oneMoreBundle(served).bundle,
           ),
-          { match: false, claimProfiles: (named) => named },
+          { match: false },
         ),
       );
       wrote = more.wrote.length;

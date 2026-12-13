@@ -1,17 +1,9 @@
-const CLAIM_PROFILES = {
-  to: "claimProfiles",
-  build: "build-6979c2fc",
-} as const;
 const LOOKUPS = { to: "lookups", build: "build-6979c2fc" } as const;
 
 /** What an option a call took was renamed to, and the first build that carried the new name, by call and old name. */
 const RENAMED: Readonly<
   Record<string, Readonly<Record<string, { to: string; build?: string }>>>
 > = {
-  "pod.import": {
-    aboutSubject: CLAIM_PROFILES,
-    claim: { to: CLAIM_PROFILES.to },
-  },
   samplesToPublish: { look: LOOKUPS },
   besideToPublish: { look: LOOKUPS },
 };

@@ -265,7 +265,6 @@ describe("Claiming the patient an import names · session.import(), an About on 
       ),
     );
     await pod.close();
-    assert.deepEqual(later.claimedProfiles, []);
     assert.deepEqual(later.unclaimedProfiles, [profile]);
   });
 });

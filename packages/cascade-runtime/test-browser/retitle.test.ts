@@ -77,7 +77,7 @@ describe("Retitling a pod in a browser · openPod(), pod.retitle(), podTitle()",
   });
 
   describe("given an option key the browser's calls do not take", () => {
-    it("refuses it in `configureRuntime`, `openPod` and `pod.import`, naming the call and the key, before the engine loads", async () => {
+    it("refuses it in `configureRuntime`, `openPod` and `pod.session`, naming the call and the key, before the engine loads", async () => {
       const seen = await page.evaluate(async () => {
         const url = "/dist/browser/index.js";
         const { openPod, deletePod, configureRuntime } = (await import(
@@ -87,7 +87,7 @@ describe("Retitling a pod in a browser · openPod(), pod.retitle(), podTitle()",
             name: string,
             options?: object,
           ): Promise<{
-            import(exported: string, options?: object): Promise<unknown>;
+            session(options: object): Promise<unknown>;
             close(): Promise<void>;
           }>;
           deletePod(name: string): Promise<void>;
@@ -105,20 +105,18 @@ describe("Retitling a pod in a browser · openPod(), pod.retitle(), podTitle()",
         const configured = await refusal(() => configureRuntime({ bogus: 1 }));
         const opened = await refusal(() => openPod(name, { bogus: 1 }));
         const pod = await openPod(name);
-        const imported = await refusal(() =>
-          pod.import("x", { aboutSubject: true }),
-        );
+        const session = await refusal(() => pod.session({ bogus: 1 }));
         await pod.close();
         await deletePod(name);
-        return { configured, opened, imported };
+        return { configured, opened, session };
       });
       assert.deepEqual(seen, {
         configured:
           "TypeError: configureRuntime does not take bogus: it takes base.",
         opened:
           "TypeError: openPod does not take bogus: it takes title, from, secret, key, app.",
-        imported:
-          "TypeError: pod.import does not take aboutSubject: it was renamed claimProfiles in build-6979c2fc.",
+        session:
+          "TypeError: pod.session does not take bogus: it takes requestingPerson.",
       });
     });
   });

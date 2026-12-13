@@ -21,7 +21,7 @@ import {
 } from "cascade-runtime";
 import { importClaimingEveryProfile } from "./claiming.js";
 import { pulled } from "./hospitals.js";
-import { profileOf, syntheticPull } from "./import-bench.js";
+import { syntheticPull } from "./import-bench.js";
 import { pinClock } from "./perf-clock.js";
 import { folderFingerprint } from "./perf-fingerprint.js";
 import { openedAt } from "./perf-job.js";
@@ -211,18 +211,25 @@ describe("Importing again a pull a pod in a folder holds, after the pod is opene
 
 describe("Importing the same record twice in a process whose clock is pinned · session.import()", () => {
   it("writes the same pod both times, which a clock left running does not", async () => {
-    const claimProfiles = await profileOf("first");
     const folder = await mkdtemp(join(tmpdir(), "pinned-"));
     try {
       const imported = async (name: string) => {
         const pod = await openedAt(join(folder, name, "pod"), false);
         // Not matched: a matcher run after the About would hash the About's random blank-node labels into its
         // snapshot's set hash, which the fingerprint's mask does not see.
-        written(
-          await (
-            await subjectSession(pod)
-          ).import(syntheticPull(20), { claimProfiles, match: false }),
+        const session = await subjectSession(pod);
+        const { unclaimedProfiles } = written(
+          await session.import(syntheticPull(20), { match: false }),
         );
+        for (const profile of unclaimedProfiles)
+          written(
+            await session.write.judge({
+              id: "urn:uuid:7b1d3c52-9e04-4a6f-8c21-d5f0a3e84b17",
+              verdict: "about",
+              subject: pod.refs.of(pod.subject) ?? pod.subject,
+              members: [pod.refs.of(profile) ?? profile],
+            }),
+          );
         await pod.close();
         return folderFingerprint(join(folder, name, "pod"));
       };

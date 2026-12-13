@@ -41,7 +41,7 @@ const refusedWith = async (call: () => unknown): Promise<string> => {
   return assert.fail("the call took the option");
 };
 
-describe("Refusing an option a call does not know · import(), openPod(), connect(), pull(), serverReport(), findChanges(), samplesToPublish()", () => {
+describe("Refusing an option a call does not know · openPod(), pod.session(), connect(), pull(), serverReport(), findChanges(), samplesToPublish()", () => {
   let pod: Pod;
   const scratch = mkdtempSync(join(tmpdir(), "options-"));
 
@@ -57,8 +57,6 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
   describe("given a key no call takes", () => {
     const calls: [string, (options: never) => unknown][] = [
       ["openPod", (options) => openPod(undefined, options)],
-      ["pod.import", (options) => pod.import("x", options)],
-      ["pod.connect", (options) => pod.connect(new Map(), options)],
       ["pod.session", (options) => pod.session(options)],
       ["connect", (options) => connect({} as never, {} as never, options)],
       ["serverReport", (options) => serverReport({} as never, options)],
@@ -98,22 +96,6 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
   });
 
   describe("given a key a call took under another name", () => {
-    it("names the new key and the build that renamed it, for `aboutSubject` of `pod.import()`", async () => {
-      assert.equal(
-        await refusedWith(() =>
-          pod.import("x", { aboutSubject: true } as never),
-        ),
-        "pod.import does not take aboutSubject: it was renamed claimProfiles in build-6979c2fc.",
-      );
-    });
-
-    it("names the new key, and no build, for `claim` of `pod.import()`", async () => {
-      assert.equal(
-        await refusedWith(() => pod.import("x", { claim: true } as never)),
-        "pod.import does not take claim: it takes claimProfiles.",
-      );
-    });
-
     it("names `lookups` and the build that renamed it, for `look` of `samplesToPublish()` and `besideToPublish()`", async () => {
       for (const call of [
         (options: never) => samplesToPublish(options),
@@ -141,8 +123,8 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
         JSON.parse('{"__proto__":{}}'),
       ])
         assert.match(
-          await refusedWith(() => pod.import("x", options as never)),
-          /^pod\.import does not take (toString|constructor|__proto__): it takes claimProfiles, match, onProgress, sourceSchema\.$/,
+          await refusedWith(() => pod.session(options as never)),
+          /^pod\.session does not take (toString|constructor|__proto__): it takes requestingPerson\.$/,
         );
     });
   });
@@ -150,48 +132,9 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
   describe("given an unknown key whose value is undefined", () => {
     it("throws, naming the key", async () => {
       assert.match(
-        await refusedWith(() => pod.import("x", { bogus: undefined } as never)),
-        /^pod\.import does not take bogus:/,
+        await refusedWith(() => pod.session({ bogus: undefined } as never)),
+        /^pod\.session does not take bogus:/,
       );
-    });
-  });
-
-  describe("given a `sourceSchema` that is neither true nor false", () => {
-    it("throws, naming the option, for a string, a number and null", async () => {
-      for (const given of ["yes", 1, null])
-        assert.match(
-          await refusedWith(() =>
-            pod.import("x", { sourceSchema: given } as never),
-          ),
-          /^pod\.import options\.sourceSchema is true or false, not /,
-          String(given),
-        );
-    });
-  });
-
-  describe("given a `claimProfiles` that is neither a list of profile IRIs nor a function", () => {
-    it("throws, saying it takes the list the person confirmed or a function that returns it, for `true`, `false`, a string, null, an object and a list holding a non-string", async () => {
-      for (const given of [true, false, "urn:uuid:p", null, {}, [1], [""]])
-        assert.equal(
-          await refusedWith(() =>
-            pod.import("x", { claimProfiles: given } as never),
-          ),
-          `pod.import options.claimProfiles takes the list of the profile IRIs the person confirmed, or a function of the profiles the import names that returns it, not ${JSON.stringify(given)}: an import claims no profile by itself.`,
-          JSON.stringify(given),
-        );
-    });
-
-    it("takes an empty list, a list of IRIs, a frozen list and a function", async () => {
-      for (const given of [
-        [],
-        ["urn:uuid:p"],
-        Object.freeze(["urn:uuid:p"]),
-        (named: readonly string[]) => named,
-      ])
-        assert.ok(
-          (await pod.import("x", { claimProfiles: given })).refused,
-          JSON.stringify(given),
-        );
     });
   });
 
@@ -199,9 +142,9 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
     it("names each of them, and the keys the call takes", async () => {
       assert.equal(
         await refusedWith(() =>
-          pod.import("x", { aboutSubject: true, bogus: 1 } as never),
+          pod.session({ claim: true, bogus: 1 } as never),
         ),
-        "pod.import does not take aboutSubject: it was renamed claimProfiles in build-6979c2fc. pod.import does not take bogus: it takes claimProfiles, match, onProgress, sourceSchema.",
+        "pod.session does not take claim: it takes requestingPerson. pod.session does not take bogus: it takes requestingPerson.",
       );
     });
   });

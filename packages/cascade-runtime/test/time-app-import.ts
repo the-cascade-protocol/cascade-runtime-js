@@ -6,6 +6,7 @@ import { probing, type Seen } from "@cascade-runtime/runtime/probe";
 import { type DatasetId, DATASETS, loadDataset, pullOf } from "./perf-data.js";
 import { openedAt } from "./perf-job.js";
 import { subjectSession, written } from "./writing.js";
+import { claimingImport } from "./claiming.js";
 
 /**
  * `node --import ./dist/test/offline.js dist/test/time-app-import.js <synthea-10y|synthea-lifetime>`, a tool, not a
@@ -39,10 +40,7 @@ async function imported(
   const session = await subjectSession(pod);
   let since = performance.now();
   const filed = written(
-    await session.import(pull, {
-      claimProfiles: (named) => named,
-      match: false,
-    }),
+    await claimingImport(pod, session, pull, { match: false }),
   );
   const filedMs = ms(since);
   since = performance.now();
@@ -70,7 +68,7 @@ await inEmptyPod(async (pod) => {
   const session = await subjectSession(pod);
   let since = performance.now();
   const filed = await probing(() =>
-    session.import(pull, { claimProfiles: (named) => named, match: false }),
+    claimingImport(pod, session, pull, { match: false }),
   );
   console.log(`  probed session.import: ${ms(since).toFixed(0)} ms`);
   console.log(top(filed.seen, 15));

@@ -12,7 +12,8 @@ import { kitDownload } from "cascade-runtime/fixtures";
 import { requestBodyDigest } from "@cascade-runtime/runtime";
 import { TOOL_READS } from "../src/store-tools.js";
 import { canonicalJson } from "../src/writes.js";
-import { APP, enterAsSubject, subjectSession } from "./writing.js";
+import { APP, enterAsSubject } from "./writing.js";
+import { importClaimingEveryProfile } from "./claiming.js";
 import { checkedPod } from "./answers.js";
 
 // An app writes a person's judgments, notes and retractions with JSON calls on a session (the vocabulary's
@@ -115,11 +116,8 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await (
-        await subjectSession(pod)
-      ).import(download, {
+      const imported = await importClaimingEveryProfile(pod, download, {
         match: false,
-        claimProfiles: (named) => named,
       });
       assert.ok(!("written" in imported), JSON.stringify(imported));
     }

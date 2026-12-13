@@ -5,6 +5,7 @@ import { openPod, type Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { checkedPod } from "./answers.js";
 import { APP, openWithSession, subjectSession, written } from "./writing.js";
+import { claimingImport } from "./claiming.js";
 
 // Priya's kit (the same pod as pod-store.test.ts): Kestrel Harbor sends her aspirin allergy through Apple Health (E2) and as a
 // C-CDA (E3). Each thing is reached through what a read returns, and cited by the reference the pod gives it.
@@ -28,12 +29,7 @@ describe("A pod gives its things short references, and checks the ones an app or
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      written(
-        await session.import(download, {
-          match: false,
-          claimProfiles: (named) => named,
-        }),
-      );
+      written(await claimingImport(pod, session, download, { match: false }));
     }
     entry =
       pod.store.entries({ kind: "allergy", fields: ["id"] }).items[0]?.id ?? "";

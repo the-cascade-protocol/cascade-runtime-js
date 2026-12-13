@@ -13,8 +13,6 @@ export type {
   Done,
   Exported,
   ExportSource,
-  Imported,
-  ImportOptions,
   ImportProgress,
   KeepStore,
   StoreBeside,

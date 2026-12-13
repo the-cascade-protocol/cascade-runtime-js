@@ -111,8 +111,8 @@ per `sections` title, the times `received`, and `holdsSubjectsRecords`. Ask the 
 whether the export is theirs; `session.import` it only after a yes. On a no, call nothing: the pod keeps none of it.
 An import is a write like the others: an app brings in with `session.import`, which leaves an audit record, done
 or refused, naming the person, the app, the import and each document it kept, never a record. A refused import answers
-`{ written: false, refused }`, or `{ written: false, invalid }` for a `claimProfiles` reference that names no profile. The pod's own `import` and
-`connect` leave no audit record and are what a host with no session uses; they leave the pod in a later step.
+`{ written: false, refused }`. The pod has no `import` or `connect` of its own: both are the session's, and a pod API whose host gives no session
+refuses a bring-in and a connect, saying the host gives no session, so nothing is written.
 
 ```js
 async function bringIn(folder, { claim = true, ...options } = {}) {
@@ -125,22 +125,30 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
   });
   if (sources === undefined) return undefined;
   if (!(await askPerson("Are these records yours?", sources))) return undefined;
-  // An import claims no profile by itself. The yes above is for every patient the export names, so the function returns
-  // them all: the import files an About for each it names that nothing answers yet, and the pod is rebuilt once for both.
-  const filed = await session.import(folder, {
-    ...options,
-    match: false,
-    ...(claim && { claimProfiles: (named) => named }),
-  });
+  // An import claims no profile. The yes above is for every patient the export names, so an About is filed for each
+  // it names that nothing answers yet; the matcher runs once after them, not at the import.
+  const filed = await session.import(folder, { ...options, match: false });
   if (filed.written === false) {
-    await showPerson(`Not brought in: ${filed.refused ?? filed.invalid.join(", ")}`);
+    await showPerson(`Not brought in: ${filed.refused}`);
     return filed;
   }
+  if (claim)
+    for (const item of await pod.store.review())
+      if (
+        item.kind === "profile-unanswered" &&
+        filed.unclaimedProfiles.includes(item.about) &&
+        item.answers !== undefined
+      ) {
+        const said = await session.write.judge({
+          id: `urn:uuid:${crypto.randomUUID()}`,
+          ...item.answers.isMe,
+        });
+        if (said.written === false)
+          await showPerson(`Not claimed: ${said.refused ?? said.invalid}`);
+      }
   if (options.match !== false && filed.activity) await pod.match(filed.activity);
-  const { claimedProfiles, unclaimedProfiles } = filed;
-  const { disclaimedProfiles, heldBackProfiles } = filed;
+  const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles } = filed;
   await showPerson({
-    claimedProfiles: claimedProfiles.map(({ profile }) => profile),
     unclaimedProfiles,
     disclaimedProfiles,
     heldBackProfiles,
@@ -155,24 +163,22 @@ await bringIn(pickExport());
 The look names no patient: `holdsSubjectsRecords` means the pod holds the subject's records
 from that server, or from a document that custodian wrote, not that this
 export's are theirs; a second server is a source of its own, and so is a
-hospital's custodian beside its server. `import` claims no profile by itself: `bringIn` gives `claimProfiles` a function of the profiles the
-import names, so that one call files the export and an About for every profile not yet claimed, and the pod is rebuilt once for both. Then
-`bringIn` runs the matcher (call no `match`), and writes nothing of an export already in. A list, `claimProfiles: [profile]`, claims the
-profiles it names where the app has them beforehand; an app that learns them from the import uses the function.
+hospital's custodian beside its server. `import` claims no profile: `bringIn` files the export with `match: false`, then a `judge` About for
+each profile the import names that nothing answers yet and whose review item carries `answers` (a related person's carries none, and is left for the person), then runs the matcher once for both (call no `match`), and writes nothing of an
+export already in. An import takes no `claimProfiles`, and no About can be filed before it: a profile is claimed after the import that names it, as the About is over a profile the pod holds.
 
 `import` with `{ sourceSchema: true }` also checks each document against the schema its format publishes (HL7's JSON
 Schema for FHIR R4, the CDA schema for C-CDA). What a document breaks is listed in the result's `schemaRulesBroken`,
 each with its document, its file, the place and what the checker says; the import goes on. Left out, the check is not
 made and costs nothing.
 
-The four lists are of the profiles of the versions this import wrote:
+The three lists are of the profiles of the versions this import wrote:
 
-- `claimedProfiles`: the Abouts `bringIn` filed.
 - `unclaimedProfiles`: no counting About or NotAbout answers them.
 - `disclaimedProfiles`: a counting NotAbout answers them. The person already said they are not theirs.
 - `heldBackProfiles`: a person's About stands against a counting NotAbout.
 
-Show the person all four. An export the pod already holds wrote no version, so a second `bringIn` of it lists
+Show the person all three. An export the pod already holds wrote no version, so a second `bringIn` of it lists
 nothing and claims nothing. If a `bringIn` stopped before it claimed a profile, do not import again.
 `pod.store.review()` lists each profile a record names that no one has answered (`profile-unanswered`, with how many
 records name it), and each held back one (`profile-held-back`): claim from there, with the item's `answers`.
@@ -275,13 +281,19 @@ const files = pullFiles(record, "cascade-north-1");
 if (
   await askPerson("Are these records yours?", await hospitalPod.look(files))
 ) {
-  const brought = await hospitalSession.import(files, {
-    claimProfiles: (named) => named,
-    match: false,
-  });
+  const brought = await hospitalSession.import(files, { match: false });
   if (brought.written === false)
-    await showPerson(`Not brought in: ${brought.refused ?? brought.invalid.join(", ")}`);
-  else if (brought.activity) await hospitalPod.match(brought.activity);
+    await showPerson(`Not brought in: ${brought.refused}`);
+  else {
+    for (const profile of brought.unclaimedProfiles)
+      await hospitalSession.write.judge({
+        id: `urn:uuid:${crypto.randomUUID()}`,
+        verdict: "about",
+        subject: hospitalPod.refs.of(hospitalPod.subject),
+        members: [hospitalPod.refs.of(profile)],
+      });
+    if (brought.activity) await hospitalPod.match(brought.activity);
+  }
 }
 await hospitalPod.close();
 ```
@@ -384,7 +396,7 @@ if (labs.next)
 
 A read that takes the full name of a record, an entry or an import takes its short reference too (`entry("lab-result@e:...")`).
 
-To write, an app calls the pod, `import`, `connect` and `match`, and makes a person's entries and judgments on a
+To write, an app calls the pod's `match`, and brings in, connects and makes a person's entries and judgments on a
 session. Each settles once the store holds what it wrote, so a read after it sees it.
 
 ### Short references
@@ -639,26 +651,30 @@ same person over the same records replaces the standing one: the runtime writes 
 ## When an export holds someone else's records
 
 An export can carry another person's records, a child's, under a hospital the look lists as holding the subject's
-records (`holdsSubjectsRecords`). `bringIn` claims that profile too. Only `claimedProfiles`, shown to the person,
-catches it: retract the About of any profile not theirs.
+records (`holdsSubjectsRecords`). `bringIn` claims that profile too, as it does each the import names. To ask the person of each of
+`unclaimedProfiles` before any About is filed, bring in with `claim: false` and `match: false`, then file the person's answer of each.
 
 ```js
 const isMine = (profile) => askPerson("Are these your records?", { profile });
 async function confirmClaims(imported) {
-  for (const { profile, judgment: claim } of imported?.claimedProfiles ?? [])
-    if (!(await isMine(profile))) await retract(claim);
+  for (const item of await pod.store.review())
+    if (imported?.unclaimedProfiles.includes(item.about) && item.answers)
+      await session.write.judge({
+        id: newId(),
+        ...((await isMine(item.about)) ? item.answers.isMe : item.answers.notMe),
+      });
+  if (imported?.activity) await pod.match(imported.activity);
 }
 
-await confirmClaims(await bringIn(pickExport()));
+await confirmClaims(await bringIn(pickExport(), { claim: false, match: false }));
 ```
 
 ## The steps run separately
 
-After the yes, `session.import` with `{ match: false }` and no `claimProfiles` only files. It claims nothing, so each profile
-is asked about alone. (`claimProfiles` names the profiles the person confirmed beforehand, as a list or as a
-function of the profiles the import names.) An About, that a profile is the person's, is `judge` with `verdict:
-"about"` (see [Judge](#judge)), which the review item of the profile carries ready as `answers.isMe`; `claimProfiles`
-files the same judgment, in the import's call, with no record of its own. Then `match` the import's `activity`.
+After the yes, `session.import` with `{ match: false }` only files, as every import does. It claims nothing, so each profile
+is asked about alone. An About, that a profile is the person's, is `judge` with `verdict:
+"about"` (see [Judge](#judge)), which the review item of the profile carries ready as `answers.isMe`; `bringIn` files the same
+judgment for each profile, as a call of its own with its own audit record. Then `match` the import's `activity`.
 
 A stop between the import and its `match` is made good by the pod. The next open, and the next `import`, `connect`,
 `enter` or `match()`, first match each arrival no matcher run took. `match()` with no argument rechecks the joins the
@@ -730,8 +746,8 @@ gives each operation of the starter's app (`pods`, `entries`, `entry`, `record`,
 `bring` and the rest), each taking and giving plain JSON and refusing bad input with a `Refusal`, which it exports. In Node, `nodeHost({ folder })`
 is the host whose pods are the folders in `folder`, with the reference tables beside them; in a browser the same import
 gives `browserHost({ samples })`, whose pods are the IndexedDB databases. Both take `app`, the package.json's name
-and version of your app, which each pod opens with; without it the API gives no session, so it brings in and connects on the pod's own call, which leaves no audit record, and its other
-writes say the host gives no session. `remoteApi(base)` calls the same operations
+and version of your app, which each pod opens with; without it the API gives no session, so it refuses a bring-in and a connect record, and its other
+writes say the host gives no session, so nothing is written. `remoteApi(base)` calls the same operations
 at a server's `POST /api/<operation>`. Close it once, as a pod is closed. The starter is built on it: its code shows
 the server, the page and the build around it.
 

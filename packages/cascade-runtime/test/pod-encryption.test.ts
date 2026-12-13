@@ -21,6 +21,7 @@ import {
 } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { EFF_LARGE_WORDLIST_LINES } from "../src/eff-wordlist.js";
+import { claimingImport } from "./claiming.js";
 import { openWithSession } from "./writing.js";
 
 // A pod sealed with six words a person keeps, or with a key an app holds: what it writes in the clear, how it opens and
@@ -45,9 +46,10 @@ before(async () => {
     title: TITLE,
   });
   try {
-    await session.import(
+    await claimingImport(
+      pod,
+      session,
       await kitDownload("priya-natarajan", "kestrel-harbor-health-summary.xml"),
-      { claimProfiles: (named) => named },
     );
     entries = [...pod.store.entries().items];
   } finally {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { nodeHost, podApi } from "cascade-runtime/app";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { claimingImport } from "../claiming.js";
 import { openWithSession, judgeAsSubject, written } from "../writing.js";
 
 // The app's API answers the store's calls (#1124) over a pod its host opens keeping a store. Priya's kit: Kestrel
@@ -25,11 +26,7 @@ describe("the app's API over a pod that keeps a store", () => {
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      written(
-        await session.import(download, {
-          claimProfiles: (named) => named,
-        }),
-      );
+      written(await claimingImport(pod, session, download));
     }
     // One write, refused: Turtle that holds no judgment.
     await judgeAsSubject(pod, "");
@@ -108,7 +105,7 @@ describe("the app's API over a pod that keeps a store", () => {
     assert.equal(items.length, 2);
   });
 
-  it("lists the audit record of each write of the pod, the two imports and the refused judgment, made for the patient through the app the pod was opened with", async () => {
+  it("lists the audit record of each write of the pod, the two imports, the About that claims the profile of each and the refused judgment, made for the patient through the app the pod was opened with", async () => {
     const { items } = await api.audit({ pod: "priya" });
     assert.deepEqual(
       items
@@ -118,11 +115,15 @@ describe("the app's API over a pod that keeps a store", () => {
           requestedBy: requestedBy?.name,
           app,
         }))
-        .sort((a, b) => (a.action < b.action ? -1 : 1)),
+        .sort((a, b) =>
+          `${a.action}${a.outcome}` < `${b.action}${b.outcome}` ? -1 : 1,
+        ),
       [
         { action: "import", outcome: "succeeded" },
         { action: "import", outcome: "succeeded" },
         { action: "judge", outcome: "refused" },
+        { action: "judge", outcome: "succeeded" },
+        { action: "judge", outcome: "succeeded" },
       ].map((record) => ({
         ...record,
         requestedBy: "the patient",
@@ -130,7 +131,7 @@ describe("the app's API over a pod that keeps a store", () => {
       })),
     );
     assert.deepEqual(
-      items.find(({ action }) => action === "judge")?.entities,
+      items.find(({ outcome }) => outcome === "refused")?.entities,
       [],
     );
   });

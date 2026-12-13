@@ -31,7 +31,7 @@ import {
   serverReport,
   type SignIn,
 } from "../connect/index.js";
-import { type Imported, type ImportProgress, type Pod } from "../pod.js";
+import { type ImportProgress, type Pod } from "../pod.js";
 import type { Session } from "../session.js";
 import type { ImportAnswer, JsonCall, NotWritten } from "../writes.js";
 import type { Row } from "../row-text.js";
@@ -371,19 +371,15 @@ function claimable(pod: Pod, profiles: readonly string[]) {
 
 const NO_SESSION = "the host gives no session, so nothing is written";
 
-/** Why a bring-in's or a connect's answer, from a session or from the pod's own call, wrote nothing; none when it wrote. */
+/** Why a bring-in's or a connect's answer wrote nothing; none when it wrote. */
 function refusedBy(answer: object): string | undefined {
   if ("invalid" in answer) return (answer.invalid as string[]).join(", ");
   return "refused" in answer ? (answer.refused as string) : undefined;
 }
 
-/** Whether a bring-in's answer, from a session or from the pod's own call, wrote nothing. */
-function wroteNothing(
-  answer: Imported | ImportAnswer,
-): answer is NotWritten | (Imported & { refused: string }) {
-  return (
-    "written" in answer || ("refused" in answer && answer.refused !== undefined)
-  );
+/** Whether a bring-in's answer wrote nothing. */
+function wroteNothing(answer: ImportAnswer): answer is NotWritten {
+  return "written" in answer;
 }
 
 /**
@@ -1159,8 +1155,7 @@ export function podApi(
 
   /**
    * The pod's record of a connect, before its pull, on the host's session for the pod, which audits it; a host that
-   * gives no session records it on the pod's own call, which leaves no audit record. A server's refusal is kept to be
-   * shown, and the pull goes on.
+   * gives no session records nothing, and says so. A server's refusal is kept to be shown, and the pull goes on.
    */
   async function record(
     connection: Underway,
@@ -1173,11 +1168,10 @@ export function podApi(
         await serverReport(signed, { signal: connection.stop.signal }),
         connection.name,
       );
-      const refused = refusedBy(
+      const refused =
         session === undefined
-          ? await pod.connect(files)
-          : await session.connect(files),
-      );
+          ? `the connect is not recorded: ${NO_SESSION}`
+          : refusedBy(await session.connect(files));
       if (refused !== undefined) connection.notRecorded = `Refused: ${refused}`;
     } catch (error) {
       if (error instanceof ConnectRefused)
@@ -1353,6 +1347,9 @@ export function podApi(
       connection.step === "pulled" ? await filesOf(connection) : {};
     if (files === undefined) throw new Refusal("nothing pulled to bring in");
     const pod = await podNamed(name);
+    const session = await host.session?.(pod);
+    if (session === undefined)
+      throw new Refusal(`the import is not filed: ${NO_SESSION}`);
     if (connection.bringing !== undefined || connection.imported)
       return { step: stepOf(connection) };
     connection.failed = undefined;
@@ -1373,80 +1370,43 @@ export function podApi(
     // began one that did not finish (`matchOwed`). No hospital's other profile is claimed: the sign-in was the person's
     // yes for this patient only. A pull the pod held before this connection's import is claimed nothing: no store read
     // tells which import brought a pull's documents (`GET /import` names records, not documents). The pod's page lists
-    // what waits (`waiting`). A host that gives no session imports on the pod's own call, which claims the profiles it
-    // names itself, in the one call, with no audit record.
+    // what waits (`waiting`). A host that gives no session brings nothing in.
     void (async () => {
       try {
-        const session = await host.session?.(pod);
         const earlier = connection.profiles;
-        const inImport = earlier === undefined && session === undefined;
-        const importing: NonNullable<Parameters<Pod["import"]>[1]> = {
+        const done = await session.import(files, {
           match: false,
-          onProgress: (part) => {
-            if (inImport && part.part === "judging" && part.of !== undefined) {
-              if (part.done === 0) connection.claiming = part.of;
-              // The matcher's run is the step after the claims.
-              told({ ...part, of: part.of + 1 });
-            } else told(part);
-          },
-          ...(inImport && {
-            claimProfiles: (named: readonly string[]) => {
-              connection.profiles = named;
-              if (named.length > 0) connection.matchOwed = true;
-              return named;
-            },
-          }),
-        };
-        const answered =
-          session === undefined
-            ? await pod.import(files, importing)
-            : await session.import(files, importing);
-        if (wroteNothing(answered)) {
+          onProgress: told,
+        });
+        if (wroteNothing(done)) {
           connection.imported = true;
-          connection.failed = `Refused: ${refusedBy(answered)}`;
+          connection.failed = `Refused: ${refusedBy(done)}`;
           return;
         }
-        const done = answered;
         const filed = done.wrote.length > 0;
         if (filed) connection.matchOwed = true;
-        let titling: boolean;
-        if (inImport) {
-          // A profile the import was told to claim and left unclaimed was not claimed: its About was refused. A profile
-          // something already answers is not among the unclaimed. The retry claims it, and says why it cannot.
-          const refused = done.unclaimedProfiles.filter((profile) =>
-            connection.profiles?.includes(profile),
-          );
-          if (refused.length > 0)
-            throw new Error(`the About of ${refused.join(", ")} was not filed`);
-          const claimed = done.claimedProfiles.length;
-          if (claimed === 0) told({ part: "judging", done: 0, of: 1 });
-          // A profile's label names no patient, so the title is the bundle's first Patient's: right when one profile was filed
-          // (a two-Patient pull with one of them filed is titled after the first even if the second was filed), and never when two were.
-          titling = claimed === 1 && done.unclaimedProfiles.length === 0;
-        } else {
-          const newer = done.unclaimedProfiles.filter(
-            (profile) => !earlier?.includes(profile),
-          );
-          connection.profiles = [...(earlier ?? []), ...newer];
-          // The import has just listed the first try's profiles, which no review need confirm.
-          const profiles =
-            earlier === undefined
-              ? claimable(pod, done.unclaimedProfiles)
-              : await awaitingAnswer(pod, connection.profiles);
-          if (earlier === undefined) connection.claiming = profiles.length;
-          if (profiles.length > 0) connection.matchOwed = true;
-          told({ part: "judging", done: 0, of: profiles.length + 1 });
-          for (const [at, profile] of profiles.entries()) {
-            await claim(session, pod, profile);
-            told({ part: "judging", done: at + 1, of: profiles.length + 1 });
-          }
-          // As above, a pull of one profile the bring can claim is titled, and of two is not, a related person counting for neither.
-          titling =
-            earlier === undefined
-              ? profiles.length === 1
-              : profiles.length > 0 &&
-                (connection.claiming ?? 0) + claimable(pod, newer).length === 1;
+        const newer = done.unclaimedProfiles.filter(
+          (profile) => !earlier?.includes(profile),
+        );
+        connection.profiles = [...(earlier ?? []), ...newer];
+        // The import has just listed the first try's profiles, which no review need confirm.
+        const profiles =
+          earlier === undefined
+            ? claimable(pod, done.unclaimedProfiles)
+            : await awaitingAnswer(pod, connection.profiles);
+        if (earlier === undefined) connection.claiming = profiles.length;
+        if (profiles.length > 0) connection.matchOwed = true;
+        told({ part: "judging", done: 0, of: profiles.length + 1 });
+        for (const [at, profile] of profiles.entries()) {
+          await claim(session, pod, profile);
+          told({ part: "judging", done: at + 1, of: profiles.length + 1 });
         }
+        // A pull of one profile the bring can claim is titled, and of two is not, a related person counting for neither.
+        const titling =
+          earlier === undefined
+            ? profiles.length === 1
+            : profiles.length > 0 &&
+              (connection.claiming ?? 0) + claimable(pod, newer).length === 1;
         if (titling) await titledAfter(name, pod, patientName(pulled!.bundle));
         if (connection.matchOwed === true) {
           await pod.match(filed ? done.activity : undefined);

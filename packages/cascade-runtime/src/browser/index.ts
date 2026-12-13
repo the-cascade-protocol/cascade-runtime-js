@@ -40,13 +40,10 @@ import { givenSecret, podKey, secretChecked } from "../encrypted.js";
 import { acceptOptions } from "../options.js";
 import { type Agreement, storeAgreement } from "../pod-tools.js";
 import {
-  acceptImportOptions,
   adaptersLoaded,
   type Done,
   type Exported,
   type ExportSource,
-  type Imported,
-  type ImportOptions,
   type KeepStore,
   type KeptPod,
   type Opened,
@@ -56,7 +53,8 @@ import {
   type Pod,
   type TextRow,
 } from "../pod.js";
-import type { Session } from "../session.js";
+import type { Session, SessionImportOptions } from "../session.js";
+import { sameTurtleWrites } from "../turtle-writes.js";
 import { podRefs } from "../refs.js";
 import { IN_THIS_THREAD, type RowsWork } from "../rows.js";
 import { DATABASE, STORE_DATABASE } from "./databases.js";
@@ -68,8 +66,6 @@ export type {
   Done,
   Exported,
   ExportSource,
-  Imported,
-  ImportOptions,
   ImportProgress,
   Opened,
   Pod,
@@ -677,37 +673,36 @@ class BrowserPod implements Pod {
     return (await this.#pod()).look(exported);
   }
 
-  /** Waits, after each `onProgress`, for a frame the page paints what it was told in. */
-  async import(
-    exported: string | Exported,
-    options: ImportOptions = {},
-  ): Promise<Imported> {
-    acceptImportOptions(options);
-    const { onProgress } = options;
-    return (await this.#pod()).import(
-      exported,
-      onProgress === undefined
-        ? options
-        : {
-            ...options,
-            onProgress: async (progress) => {
-              await onProgress(progress);
-              await painted();
-            },
-          },
-    );
-  }
-
-  async connect(saved: Exported, options?: { match?: boolean }): Promise<Done> {
-    acceptOptions("pod.connect", options, { match: true });
-    return (await this.#pod()).connect(saved, options);
-  }
-
+  /** A session of the pod, whose import waits, after each `onProgress`, for a frame the page paints what it was told in. */
   async session(options: {
     requestingPerson: string | null;
   }): Promise<Session> {
     acceptOptions("pod.session", options, { requestingPerson: true });
-    return (await this.#pod()).session(options);
+    const session = await (await this.#pod()).session(options);
+    return sameTurtleWrites(
+      Object.freeze({
+        ...session,
+        import: (files: Parameters<Session["import"]>[0], given?: unknown) => {
+          const onProgress =
+            typeof given === "object" && given !== null
+              ? (given as SessionImportOptions).onProgress
+              : undefined;
+          return session.import(
+            files,
+            typeof onProgress === "function"
+              ? {
+                  ...(given as SessionImportOptions),
+                  onProgress: async (progress) => {
+                    await onProgress(progress);
+                    await painted();
+                  },
+                }
+              : (given as SessionImportOptions | undefined),
+          );
+        },
+      }),
+      session,
+    );
   }
 
   async checkEntry(turtle: string) {
