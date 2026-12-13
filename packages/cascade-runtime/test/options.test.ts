@@ -21,15 +21,7 @@ import { loadSample } from "cascade-runtime/samples";
 import { podReads } from "cascade-runtime/tools/node";
 import { popupSignIn } from "../src/browser/sign-in.js";
 import { besideToPublish, samplesToPublish } from "../src/node/published.js";
-import type { UnsessionedCalls } from "../src/pod.js";
 import "./offline.js";
-
-/**
- * The pod's own import and connect, the calls a host that gives no session makes (they are not on `Pod`): the options
- * they refuse are the pod's own check, which a session's calls do not make (they are held to their schemas, tested in
- * `sessions.test.ts`). They go with the host that needs them (A3b).
- */
-const ownCalls = (pod: Pod) => pod as UnsessionedCalls;
 
 const tool: Tool = {
   name: "a",
@@ -65,8 +57,8 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
   describe("given a key no call takes", () => {
     const calls: [string, (options: never) => unknown][] = [
       ["openPod", (options) => openPod(undefined, options)],
-      ["pod.import", (options) => ownCalls(pod).import("x", options)],
-      ["pod.connect", (options) => ownCalls(pod).connect(new Map(), options)],
+      ["pod.import", (options) => pod.import("x", options)],
+      ["pod.connect", (options) => pod.connect(new Map(), options)],
       ["pod.session", (options) => pod.session(options)],
       ["connect", (options) => connect({} as never, {} as never, options)],
       ["serverReport", (options) => serverReport({} as never, options)],
@@ -109,7 +101,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
     it("names the new key and the build that renamed it, for `aboutSubject` of `pod.import()`", async () => {
       assert.equal(
         await refusedWith(() =>
-          ownCalls(pod).import("x", { aboutSubject: true } as never),
+          pod.import("x", { aboutSubject: true } as never),
         ),
         "pod.import does not take aboutSubject: it was renamed claimProfiles in build-6979c2fc.",
       );
@@ -117,9 +109,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
 
     it("names the new key, and no build, for `claim` of `pod.import()`", async () => {
       assert.equal(
-        await refusedWith(() =>
-          ownCalls(pod).import("x", { claim: true } as never),
-        ),
+        await refusedWith(() => pod.import("x", { claim: true } as never)),
         "pod.import does not take claim: it takes claimProfiles.",
       );
     });
@@ -151,7 +141,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
         JSON.parse('{"__proto__":{}}'),
       ])
         assert.match(
-          await refusedWith(() => ownCalls(pod).import("x", options as never)),
+          await refusedWith(() => pod.import("x", options as never)),
           /^pod\.import does not take (toString|constructor|__proto__): it takes claimProfiles, match, onProgress, sourceSchema\.$/,
         );
     });
@@ -160,9 +150,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
   describe("given an unknown key whose value is undefined", () => {
     it("throws, naming the key", async () => {
       assert.match(
-        await refusedWith(() =>
-          ownCalls(pod).import("x", { bogus: undefined } as never),
-        ),
+        await refusedWith(() => pod.import("x", { bogus: undefined } as never)),
         /^pod\.import does not take bogus:/,
       );
     });
@@ -173,7 +161,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
       for (const given of ["yes", 1, null])
         assert.match(
           await refusedWith(() =>
-            ownCalls(pod).import("x", { sourceSchema: given } as never),
+            pod.import("x", { sourceSchema: given } as never),
           ),
           /^pod\.import options\.sourceSchema is true or false, not /,
           String(given),
@@ -186,7 +174,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
       for (const given of [true, false, "urn:uuid:p", null, {}, [1], [""]])
         assert.equal(
           await refusedWith(() =>
-            ownCalls(pod).import("x", { claimProfiles: given } as never),
+            pod.import("x", { claimProfiles: given } as never),
           ),
           `pod.import options.claimProfiles takes the list of the profile IRIs the person confirmed, or a function of the profiles the import names that returns it, not ${JSON.stringify(given)}: an import claims no profile by itself.`,
           JSON.stringify(given),
@@ -201,7 +189,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
         (named: readonly string[]) => named,
       ])
         assert.ok(
-          (await ownCalls(pod).import("x", { claimProfiles: given })).refused,
+          (await pod.import("x", { claimProfiles: given })).refused,
           JSON.stringify(given),
         );
     });
@@ -211,7 +199,7 @@ describe("Refusing an option a call does not know · import(), openPod(), connec
     it("names each of them, and the keys the call takes", async () => {
       assert.equal(
         await refusedWith(() =>
-          ownCalls(pod).import("x", { aboutSubject: true, bogus: 1 } as never),
+          pod.import("x", { aboutSubject: true, bogus: 1 } as never),
         ),
         "pod.import does not take aboutSubject: it was renamed claimProfiles in build-6979c2fc. pod.import does not take bogus: it takes claimProfiles, match, onProgress, sourceSchema.",
       );

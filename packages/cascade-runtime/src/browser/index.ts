@@ -55,7 +55,6 @@ import {
   type Parts,
   type Pod,
   type TextRow,
-  type UnsessionedCalls,
 } from "../pod.js";
 import type { Session } from "../session.js";
 import { podRefs } from "../refs.js";
@@ -554,13 +553,13 @@ function painted(): Promise<void> {
  * A pod held in a browser, closing its databases when it is closed. Until it computes, it answers the store's calls from
  * its kept store; anything else opens it with the engine, once, and is handed to it from then on.
  */
-class BrowserPod implements UnsessionedCalls {
+class BrowserPod implements Pod {
   readonly #kept: KeptPod | undefined;
-  readonly #open: () => Promise<UnsessionedCalls>;
+  readonly #open: () => Promise<Pod>;
   readonly #databases: readonly IndexedDbFiles[];
   readonly #lookups: () => Promise<Lookups | undefined>;
-  #opened: UnsessionedCalls | undefined;
-  #opening: Promise<UnsessionedCalls> | undefined;
+  #opened: Pod | undefined;
+  #opening: Promise<Pod> | undefined;
   /** `opened` as it was read before the engine opened the pod, and what settles it. */
   #openedLater:
     | {
@@ -573,7 +572,7 @@ class BrowserPod implements UnsessionedCalls {
   readonly #early: Kept | undefined;
 
   constructor(
-    open: UnsessionedCalls | (() => Promise<UnsessionedCalls>),
+    open: Pod | (() => Promise<Pod>),
     databases: readonly IndexedDbFiles[],
     readonly encrypted: boolean,
     kept?: KeptPod,
@@ -611,7 +610,7 @@ class BrowserPod implements UnsessionedCalls {
   }
 
   /** The pod, opened with the engine; one closed while it opened is closed by `close`. */
-  async #pod(): Promise<UnsessionedCalls> {
+  async #pod(): Promise<Pod> {
     if (!this.#closed && this.#opened === undefined) {
       this.#opening = this.#open();
       this.#openedLater?.settle(this.#opening.then((pod) => pod.opened));

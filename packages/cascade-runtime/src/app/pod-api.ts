@@ -28,11 +28,9 @@ import {
 } from "../connect/index.js";
 import {
   type Imported,
-  type ImportOptions,
   ownerAbout,
   type ImportProgress,
   type Pod,
-  type UnsessionedCalls,
 } from "../pod.js";
 import type { Session } from "../session.js";
 import { judgeTurtle } from "../turtle-writes.js";
@@ -375,12 +373,6 @@ function wroteNothing(
     "written" in answer || ("refused" in answer && answer.refused !== undefined)
   );
 }
-
-/**
- * The pod's own bring-in and connect, on no session and so with no audit record, which are not on `Pod`: every pod a
- * host gives is the runtime's, which has them. Only a host that gives no session is brought in through them.
- */
-const ownCalls = (pod: Pod): UnsessionedCalls => pod as UnsessionedCalls;
 
 /**
  * The owner's About for `profile`, on the host's session for the pod: the person says the hospital's patient is them.
@@ -1164,7 +1156,7 @@ export function podApi(
       );
       const refused = refusedBy(
         session === undefined
-          ? await ownCalls(pod).connect(files)
+          ? await pod.connect(files)
           : await session.connect(files),
       );
       if (refused !== undefined) connection.notRecorded = `Refused: ${refused}`;
@@ -1365,7 +1357,7 @@ export function podApi(
       try {
         const session = await host.session?.(pod);
         const earlier = connection.profiles;
-        const importing: ImportOptions = {
+        const importing: NonNullable<Parameters<Pod["import"]>[1]> = {
           match: false,
           onProgress: (part) => {
             if (
@@ -1388,7 +1380,7 @@ export function podApi(
         };
         const answered =
           session === undefined
-            ? await ownCalls(pod).import(files, importing)
+            ? await pod.import(files, importing)
             : await session.import(files, importing);
         if (wroteNothing(answered)) {
           connection.imported = true;

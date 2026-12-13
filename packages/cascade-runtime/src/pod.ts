@@ -287,11 +287,26 @@ export interface Pod {
    */
   look(exported: string | Exported): Promise<readonly ExportSource[]>;
   /**
-   * A session for the person `requestingPerson` names, which every write is made on, an import and a connect too: the
-   * pod's subject or a related person it holds, by a `person:` reference or IRI, or null for no one, given so on
-   * purpose. Nothing defaults, and nothing is authenticated. The pod itself writes nothing a person said: each write is
-   * a session's, and leaves an audit record naming the person, the app the pod was opened with and the call (U1), which
-   * `store.audit` lists. Throws `Refusal` for a pod opened with no app, and for a person left out, empty, or not held.
+   * The bring-in the pod makes on its own call, with no session and so no audit record: an app with a session brings
+   * in with `session.import`, which leaves one. It stays only for a pod API host that gives no session, until the
+   * starter kit's hosts give an `app` (A3b removes it).
+   */
+  import(
+    exported: string | Exported,
+    options?: ImportOptions,
+  ): Promise<Imported>;
+  /**
+   * A connect to a server, saved as `connectFiles` saves it: its act and a version of the server's record (A16), and the
+   * matcher run taking the server (M20), on unless false. Like `import`, the pod's own call, with no audit record: an
+   * app with a session connects with `session.connect`.
+   */
+  connect(saved: Exported, options?: { match?: boolean }): Promise<Done>;
+  /**
+   * A session for the person `requestingPerson` names, which every write is made on: the pod's subject or a related
+   * person it holds, by a `person:` reference or IRI, or null for no one, given so on purpose. Nothing defaults, and
+   * nothing is authenticated. The pod itself writes nothing a person said: each write is a session's, and leaves an
+   * audit record naming the person, the app the pod was opened with and the call (U1), which `store.audit` lists.
+   * Throws `Refusal` for a pod opened with no app, and for a person left out, empty, or not held.
    */
   session(options: { requestingPerson: string | null }): Promise<Session>;
   /**
@@ -361,23 +376,6 @@ export interface Pod {
    */
   retitle(title: string): Promise<void>;
   close(): Promise<void>;
-}
-
-/**
- * The bring-in and the connect a pod makes on its own call, with no session and so no audit record. They are not on
- * `Pod` and this type is not exported from the package: the pod API's host that gives no session brings in and records
- * a connect through it, until the starter kit's hosts give an `app` (A3b).
- */
-export interface UnsessionedCalls extends Pod {
-  import(
-    exported: string | Exported,
-    options?: ImportOptions,
-  ): Promise<Imported>;
-  /**
-   * A connect to a server, saved as `connectFiles` saves it: its act and a version of the server's record (A16), and the
-   * matcher run taking the server (M20), on unless false.
-   */
-  connect(saved: Exported, options?: { match?: boolean }): Promise<Done>;
 }
 
 /** A source of an export or a download: a hospital's FHIR server, or a document's custodian. */
@@ -609,7 +607,7 @@ function newBase(): string {
   return `pod://${randomId().slice(UUID.length)}/`;
 }
 
-class OpenPod implements UnsessionedCalls {
+class OpenPod implements Pod {
   readonly store: StoreCalls;
   readonly refs: PodRefs;
   readonly #kept: KeptStore;
@@ -1667,7 +1665,7 @@ export async function openPodWith(
     /** The app, by its package URL, that every session on the pod writes through. */
     app?: string;
   } = {},
-): Promise<UnsessionedCalls> {
+): Promise<Pod> {
   const { key } = options;
   const encrypted = key !== undefined;
   const parts =
