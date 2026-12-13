@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { openPod, type Pod, type Session } from "cascade-runtime";
+import { enteredRecordName } from "@cascade-runtime/runtime";
 import { APP } from "./writing.js";
 
 // An app enters what a person says as JSON on a session (the vocabulary's runtime/writes.feature, D3): the records are
@@ -297,8 +298,23 @@ describe("A session enters records as JSON · session.write.enter", () => {
         }),
       ],
     });
+    const named = id();
     const table: [string, Session, object, object, RegExp][] = [
       ["no record", session, { records: [] }, {}, /at least one/],
+      [
+        "a drafting model named like the record the call enters",
+        session,
+        {
+          id: named,
+          records: [record("condition", asthmaFields)],
+          draftedByModel: {
+            iri: await enteredRecordName(named, 0),
+            label: "Drafter",
+          },
+        },
+        {},
+        /name this call gives what it writes/,
+      ],
       [
         "a field the vocabulary does not define",
         session,

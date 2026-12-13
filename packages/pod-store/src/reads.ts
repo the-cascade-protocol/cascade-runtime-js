@@ -826,28 +826,35 @@ export class Reads {
         )
         .get(activity) !== undefined;
     const proposerIn = (activities: readonly string[]): Proposer | null => {
-      for (const activity of activities) {
-        const model = this.db
-          .prepare(
-            `SELECT s.agent FROM activity_association aa JOIN association s ON s.iri = aa.association
-             JOIN association_role r ON r.association = s.iri
-             WHERE aa.activity = ? AND r.role = 'cascade:ModelProposerRole' AND s.agent IS NOT NULL
-             ORDER BY s.agent LIMIT 1`,
-          )
-          .get(activity);
-        if (model === undefined) continue;
-        const agent = String(model["agent"]);
-        const said =
+      if (activities.length === 0) return null;
+      const model = this.db
+        .prepare(
+          `SELECT s.agent FROM activity_association aa JOIN association s ON s.iri = aa.association
+           JOIN association_role r ON r.association = s.iri
+           WHERE aa.activity IN (${activities.map(() => "?").join(", ")}) AND r.role = 'cascade:ModelProposerRole'
+             AND s.agent IS NOT NULL
+           ORDER BY s.agent LIMIT 1`,
+        )
+        .get(...activities);
+      if (model === undefined) return null;
+      const agent = String(model["agent"]);
+      // A model that states more than one label or version is named by the one whose text sorts first.
+      const first = (column: string, predicate: string): string | null =>
+        text(
           this.db
-            .prepare("SELECT label, version FROM agent WHERE iri = ?")
-            .get(agent) ?? {};
-        return {
-          id: long(agent),
-          label: text(said, "label"),
-          version: text(said, "version"),
-        };
-      }
-      return null;
+            .prepare(
+              `SELECT MIN(v) AS v FROM (
+                 SELECT ${column} AS v FROM agent WHERE iri = ?
+                 UNION ALL SELECT object FROM other WHERE subject = ? AND predicate = ?)`,
+            )
+            .get(agent, agent, predicate) ?? {},
+          "v",
+        );
+      return {
+        id: long(agent),
+        label: first("label", "rdfs:label"),
+        version: first("version", "pav:version"),
+      };
     };
     const count = (sql: string): number =>
       Number(this.db.prepare(sql).get(act)?.["n"] ?? 0);

@@ -6,6 +6,7 @@
 import type { Referred, StoreCalls } from "@cascade-runtime/pod-store";
 import {
   type CorePod,
+  enteredRecordName,
   type Performed,
   referenceOf,
   requestBodyDigest,
@@ -242,8 +243,10 @@ function modelRefusal(model: unknown): string | undefined {
     return "draftedByModel needs a label: what the model is called";
   if (typeof iri !== "string" || !IRI.test(iri))
     return `iri is no IRI: ${JSON.stringify(iri)}`;
-  if (typeof label !== "string" || label === "")
-    return "label is at least one character";
+  if (typeof iri === "string" && parseReference(iri) !== undefined)
+    return `iri is a short reference, ${iri}: draftedByModel's iri is the model's full name, which the app chooses`;
+  if (typeof label !== "string" || label.trim() === "")
+    return "label is at least one character that is not a space";
   if (version !== undefined && (typeof version !== "string" || version === ""))
     return "version is at least one character, or left out";
   return undefined;
@@ -453,7 +456,22 @@ export async function writeCall(
   const role = author === context.subject ? "PatientRole" : "RelatedPersonRole";
   const model = sent["draftedByModel"] as Model | undefined;
   const conflict =
-    model === undefined ? undefined : modelConflict(store, model);
+    model === undefined
+      ? undefined
+      : modelConflict(
+          store,
+          model,
+          call === "enter"
+            ? [
+                sent.id,
+                ...(await Promise.all(
+                  (sent["records"] as unknown[]).map((_, at) =>
+                    enteredRecordName(sent.id, at),
+                  ),
+                )),
+              ]
+            : [sent.id],
+        );
   if (conflict !== undefined) return refuse(conflict);
   if (call === "enter")
     return enterCall({
@@ -554,13 +572,17 @@ ${model === undefined ? "" : modelFiled(model)}`;
 
 /**
  * Why the pod cannot take `model` as the name of the model that drafted a write, or nothing when it can: its IRI names
- * something that is no model, or a model the pod already holds under another label or version. The pod keeps one label
+ * something that is no model, a name this call gives what it writes, or a model the pod already holds under another
+ * label or version. The pod keeps one label
  * and one version for an IRI, so a model that changes either is named by another IRI.
  */
 function modelConflict(
   store: Pick<StoreCalls, "classesOf" | "modelOf">,
   { iri, label, version }: Model,
+  written: readonly string[],
 ): string | undefined {
+  if (written.includes(iri))
+    return `${iri} is a name this call gives what it writes, which is no model: draftedByModel's iri is the model's own name`;
   if (store.classesOf(iri).some((held) => held !== `${PROV}SoftwareAgent`))
     return `${iri} names something the pod holds that is no model: draftedByModel's iri is the model's own name`;
   const held = store.modelOf(iri);
@@ -568,7 +590,7 @@ function modelConflict(
     held !== undefined &&
     (held.label !== label || held.version !== (version ?? null))
   )
-    return `the pod holds the model ${iri} as ${JSON.stringify(held.label)}${held.version === null ? "" : ` version ${JSON.stringify(held.version)}`}: a model with another label or version is named by another IRI`;
+    return `the pod holds the model ${iri} ${held.label === null ? "with no label" : `as ${JSON.stringify(held.label)}`}${held.version === null ? "" : ` version ${JSON.stringify(held.version)}`}: a model with another label or version is named by another IRI`;
   return undefined;
 }
 

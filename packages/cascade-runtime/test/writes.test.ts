@@ -439,6 +439,16 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         /iri is no IRI/,
       ],
       [
+        "with an iri written as a short reference",
+        { iri: "person:abcdefabcdef", label: "Drafter" },
+        /iri is a short reference/,
+      ],
+      [
+        "with a label of spaces",
+        { iri: drafter, label: "  " },
+        /label is at least one character/,
+      ],
+      [
         "with an empty version",
         { iri: drafter, label: "Drafter", version: "" },
         /version is at least one character/,
@@ -517,6 +527,17 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
               draftedByModel: { iri: lisinopril[0]!.iri, label: "Drafter" },
             }),
           { refused: /holds that is no model/ },
+        ],
+        [
+          "a drafting model named like the call's own id",
+          () => {
+            const own = id();
+            return judgeBody({
+              id: own,
+              draftedByModel: { iri: own, label: "Drafter" },
+            });
+          },
+          { refused: /name this call gives what it writes/ },
         ],
         [
           "a drafting model the pod holds under another version",

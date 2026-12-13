@@ -65,7 +65,7 @@ test("an import is said by the hospital its document names, one whose documents 
   );
 });
 
-test("an act a model proposed is marked and names the model, by its label and, when it states one, its version, and a retraction is said by whom it is associated with", async () => {
+test("an act a model proposed is marked and names the model, by its label and, when it states one, its version, and a retraction is said by whom it is associated with; an act two models are in that role of is one row, the model of least IRI, with the label and version of least text", async () => {
   const rows = await activity(
     "a-model-proposal-and-a-retraction-in-the-history",
   );
@@ -107,6 +107,14 @@ test("an act a model proposed is marked and names the model, by its label and, w
         ["helper", "Drafting helper", null],
         "the patient",
         "",
+      ],
+      [
+        "twoModels",
+        "entry",
+        true,
+        ["alpha", "Alpha", "1"],
+        "Alex Rivera",
+        "Alex Rivera",
       ],
     ],
   );
