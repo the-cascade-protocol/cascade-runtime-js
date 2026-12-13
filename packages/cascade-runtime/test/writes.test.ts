@@ -81,6 +81,9 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
   /** A patient profile, which only About and NotAbout take, and a revision, which only Before takes, each by the reference a read gave. */
   let profileRef: string;
   let revisionRef: string;
+  /** A condition the pod was told of, and a note a link was made from: what the link tests leave for the refusals. */
+  let condition: string;
+  let concern: string;
 
   const rows = <T extends object>(page: { items: readonly T[] }) => page.items;
   /** The reference of a record's current revision, as a read gives it. */
@@ -608,6 +611,61 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     );
   });
 
+  it("says in one body what a medicine was given for, and the link stands on the medicine and on the condition", async () => {
+    const entered = (await session.write.enter({
+      id: id(),
+      records: [{ kind: "condition", fields: { conditionName: "Asthma" } }],
+    })) as { records: { ref: string }[] };
+    condition = entered.records[0]!.ref;
+    const written = await session.write.judge({
+      id: id(),
+      verdict: "givenForLink",
+      from: amlodipine.ref,
+      to: [condition],
+    });
+    const { judgment } = written as { judgment: string };
+    assert.match(judgment, /^judgment:[0-9a-f]{12}$/);
+    const linksOf = (record: string) =>
+      pod.store
+        .record(record)
+        ?.judgments.filter(({ ref }) => ref === judgment)
+        .map(({ verdict, stands }) => [verdict, stands]);
+    const link = [[`${CASCADE}GivenForLink`, true]];
+    assert.deepEqual(
+      [linksOf(amlodipine.ref), linksOf(condition)],
+      [link, link],
+    );
+  });
+
+  it("links a concern, a note, to a condition: the link stands on the condition and the note stays about what it was about", async () => {
+    const noted = await session.write.annotate({
+      id: id(),
+      text: "Is my cough this?",
+      about: [lab.ref],
+      purpose: "question",
+    });
+    concern = (noted as { annotation: string }).annotation;
+    const written = await session.write.judge({
+      id: id(),
+      verdict: "isAboutLink",
+      from: concern,
+      to: [condition],
+    });
+    const { judgment } = written as { judgment: string };
+    const stands = (record: string) =>
+      pod.store
+        .record(record)
+        ?.judgments.filter(({ ref }) => ref === judgment)
+        .map(({ verdict, stands: standing }) => [verdict, standing]);
+    assert.deepEqual(stands(condition), [[`${CASCADE}IsAboutLink`, true]]);
+    assert.deepEqual(stands(lab.ref), []);
+    const [note] = rows(pod.store.activity()).filter(
+      ({ kind, id: each }) =>
+        kind === "note" && each === pod.refs.resolve([concern])[0]?.iri,
+    );
+    assert.equal(note?.records, 1);
+  });
+
   describe("refuses what the rules refuse, writes nothing, and says why", () => {
     /** Each call of `session` with `body` must answer `{ written: false, ... }`, change nothing and leave a refused audit record. */
     async function refusedAll(
@@ -690,6 +748,17 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         members: [profileRef],
         ...over,
       });
+
+    const link = (over: object = {}, without?: string) =>
+      Object.fromEntries(
+        Object.entries({
+          id: id(),
+          verdict: "givenForLink",
+          from: amlodipine.ref,
+          to: [condition],
+          ...over,
+        }).filter(([key]) => key !== without),
+      );
 
     const before = (over: object = {}, without?: string) =>
       Object.fromEntries(
@@ -868,13 +937,75 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           () => before({ earlier: allergy.ref }),
           {
             refused:
-              /is a record: before's earlier are revisions, named by a revision: reference or a full name$/,
+              /is a record: before's earlier is a revision, named by a revision: reference or a full name$/,
           },
         ],
         [
           "a Before whose later is a patient profile",
           () => before({ later: profileRef }),
-          { refused: /is a profile: before's later are revisions/ },
+          { refused: /is a profile: before's later is a revision/ },
+        ],
+        [
+          "a link that names no from",
+          () => link({}, "from"),
+          { refused: /^givenForLink takes from: .*It got none\.$/ },
+        ],
+        [
+          "a link that names no to",
+          () => link({}, "to"),
+          { refused: /^givenForLink takes to: .*It got none\.$/ },
+        ],
+        [
+          "a link to nothing",
+          () => link({ to: [] }),
+          { refused: /to is a list of at least 1/ },
+        ],
+        [
+          "a link with members, which it does not take",
+          () => link({ members: [amlodipine.ref] }),
+          { refused: /^givenForLink takes no members: its keys are / },
+        ],
+        [
+          "a link from one of the records it is to",
+          () => link({ to: [condition, amlodipine.ref] }),
+          {
+            refused:
+              /^givenForLink takes from and to that are two records: .* is both$/,
+          },
+        ],
+        [
+          "a GivenForLink from a note",
+          () => link({ from: concern }),
+          {
+            refused:
+              /is an annotation: givenForLink's from is a record, named by an @r reference or a full name$/,
+          },
+        ],
+        [
+          "an IsAboutLink to a note",
+          () => link({ verdict: "isAboutLink", to: [concern] }),
+          {
+            refused:
+              /is an annotation: isAboutLink's to are records, named by an @r reference or a full name$/,
+          },
+        ],
+        [
+          "an IsAboutLink from an entry",
+          () => link({ verdict: "isAboutLink", from: allergy.entry }),
+          {
+            refused:
+              /is an entry: isAboutLink's from is a record or a note, named by an @r reference or an annotation: reference or a full name$/,
+          },
+        ],
+        [
+          "a link from a patient profile",
+          () => link({ from: profileRef }),
+          { refused: /is a profile: givenForLink's from is a record/ },
+        ],
+        [
+          "a link to a revision",
+          () => link({ to: [revisionRef] }),
+          { refused: /is a revision: givenForLink's to are records/ },
         ],
         [
           "taking an allergy",
