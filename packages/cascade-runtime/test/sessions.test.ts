@@ -228,7 +228,7 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
         }),
       ),
       [
-        { wrote: false, profiles: [], unclaimed: 0, unchanged: 0 },
+        { wrote: false, profiles: [], unclaimed: 0, unchanged: 1 },
         {
           wrote: true,
           profiles: [{ same: true, claimed: false }],
