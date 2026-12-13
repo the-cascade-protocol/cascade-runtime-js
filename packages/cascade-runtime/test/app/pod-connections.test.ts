@@ -238,6 +238,7 @@ async function brought({
       shown,
       judged,
       imports: s.of("session.import").length,
+      podImports: s.of("pod.import").length,
       retitled: s.of("pod.retitle").map(({ args }) => args[0]),
       matches: s.of("pod.match").map(({ args }) => args[0]),
       title: (await again.pods({})).pods.find(({ name }) => name === pod)
@@ -303,6 +304,18 @@ describe("Finding a hospital and connecting to it · api.hospitals(), api.connec
     stand.s = s;
     await settledConnection(api, "ada");
     assert.equal(recordedAtPatient[0], 1);
+  });
+
+  it("records the connect on the pod's own call, with no notRecorded, when the host gives no session", async () => {
+    const { s, api } = over(
+      { ada: {} },
+      { hospitals: northHospitals(), writes: false },
+    );
+    const { shown } = await settledConnection(api, "ada");
+    assert.equal(shown.step, "pulled");
+    assert.equal(shown.notRecorded, undefined);
+    assert.equal(s.of("pod.connect").length, 1);
+    assert.deepEqual(s.of("session.connect"), []);
   });
 
   for (const [title, answer, said] of [
@@ -595,18 +608,19 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     assert.equal(retried.matches.length, 1);
   });
 
-  it("refuses the bring-in, its import and its About, when the host gives no session, saying nothing is written", async () => {
+  it("brings in on the pod's own call, and refuses the About on a retry, when the host gives no session, saying nothing is written", async () => {
     const unwritten = await brought({
       imports: CLAIM_FAILS,
       waiting: [PROFILE],
       writes: false,
     });
-    assert.equal(
-      unwritten.shown.failed,
-      "Refused: the host gives no session, so nothing is written",
+    assert.match(
+      String(unwritten.shown.failed),
+      /^Refused: the About of \S+ is not filed: the host gives no session, so nothing is written$/,
     );
     assert.deepEqual(unwritten.judged, []);
     assert.equal(unwritten.imports, 0);
+    assert.equal(unwritten.podImports, 2);
   });
 
   it("claims on a retry only the profiles its own pull named, leaving another pull's for the person to answer", async () => {

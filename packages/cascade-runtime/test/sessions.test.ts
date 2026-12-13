@@ -249,6 +249,12 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
         {},
         "refused",
       ],
+      [
+        "a file that is neither bytes nor a Blob",
+        new Map([["x/a.xml", "<a/>" as never]]),
+        {},
+        "refused",
+      ],
       ["an option it does not take", pulled(), { matches: false }, "refused"],
       ["an id that is no urn:uuid:", pulled(), { id: "import-1" }, "refused"],
       [
@@ -325,6 +331,11 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
       [
         "no connect.json",
         new Map([...saved].filter(([path]) => !path.endsWith("/connect.json"))),
+        {},
+      ],
+      [
+        "a file that is neither bytes nor a Blob",
+        new Map([...saved].map(([path]) => [path, 7 as never] as const)),
         {},
       ],
       ["an option it does not take", saved, { claimProfiles: [] }],

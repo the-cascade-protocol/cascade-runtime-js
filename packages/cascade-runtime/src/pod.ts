@@ -121,6 +121,16 @@ export interface ImportOptions {
   readonly onProgress?: (progress: ImportProgress) => void | Promise<void>;
 }
 
+/** The first path of `files` whose value is neither bytes nor a Blob, with that value. */
+function badFile(
+  files: ReadonlyMap<unknown, unknown>,
+): { path: unknown; file: unknown } | undefined {
+  for (const [path, file] of files)
+    if (!(file instanceof Uint8Array) && !(file instanceof Blob))
+      return { path, file };
+  return undefined;
+}
+
 function shown(value: unknown): string {
   try {
     return JSON.stringify(value) ?? String(value);
@@ -815,6 +825,11 @@ class OpenPod implements Pod {
       return refuse(
         `import takes the files, a Map from each path to its bytes, or in Node the path of a folder or a file, not ${shown(files)}`,
       );
+    const unread = files instanceof Map ? badFile(files) : undefined;
+    if (unread !== undefined)
+      return refuse(
+        `import takes each file as its bytes or a Blob, not ${shown(unread.file)} for ${shown(unread.path)}`,
+      );
     let claiming = claimProfiles as SessionImportOptions["claimProfiles"];
     if (Array.isArray(claiming)) {
       // A name written as a reference is one, resolved or invalid; any other is a profile's full name.
@@ -896,12 +911,15 @@ class OpenPod implements Pod {
       callId: callIdOf(given["id"]),
       body: files instanceof Map ? await this.#filesBody(files) : undefined,
     };
+    const unread = files instanceof Map ? badFile(files) : undefined;
     const bad =
       options !== undefined && !object(options)
         ? `connect's options are an object, not ${shown(options)}`
         : !(files instanceof Map)
           ? `connect takes the files connectFiles saved, a Map from each path to its bytes, not ${shown(files)}`
-          : await bodyRefusal("connect", asJson({ files: {}, ...given }));
+          : unread !== undefined
+            ? `connect takes each file as its bytes or a Blob, not ${shown(unread.file)} for ${shown(unread.path)}`
+            : await bodyRefusal("connect", asJson({ files: {}, ...given }));
     if (bad !== undefined) {
       await this.#core.refuseCall(bad, call);
       return { written: false, refused: bad };
@@ -922,21 +940,26 @@ class OpenPod implements Pod {
     };
   }
 
-  /** The body of an import or a connect of `files` (U1): none for files that are neither a Map nor a path to them. */
+  /**
+   * The body of an import or a connect of `files` (U1): none for files that are neither a Map of bytes and Blobs nor a
+   * path to them, whose digest is that of no bytes.
+   */
   async #filesBody(files: unknown): Promise<string | undefined> {
     if (files instanceof Map)
-      return filesBody(
-        [...(files as Exported)].map(
-          ([path, file]) =>
-            [
-              path,
-              async () =>
-                ArrayBuffer.isView(file)
-                  ? new Uint8Array(file)
-                  : new Uint8Array(await file.arrayBuffer()),
-            ] as const,
-        ),
-      );
+      return badFile(files) !== undefined
+        ? undefined
+        : filesBody(
+            [...(files as Exported)].map(
+              ([path, file]) =>
+                [
+                  path,
+                  async () =>
+                    file instanceof Uint8Array
+                      ? file
+                      : new Uint8Array(await file.arrayBuffer()),
+                ] as const,
+            ),
+          );
     if (typeof files !== "string") return undefined;
     const found = this.#parts.exportAt(files);
     return typeof found === "string"
@@ -1374,10 +1397,14 @@ class OpenPod implements Pod {
             answered.get(profile) === "NotAbout" && !held.has(profile),
         ),
         heldBackProfiles: profiles.filter((profile) => held.has(profile)),
-        profiles: profiles.map((profile) => ({
-          ref: this.refs.of(profile) ?? profile,
-          claimed: answered.get(profile) === "About",
-        })),
+        profiles: profiles.map((profile) => {
+          const ref = this.refs.of(profile);
+          if (ref === undefined)
+            throw new Error(
+              `${profile} is a patient profile the import names, and has no reference`,
+            );
+          return { ref, claimed: answered.get(profile) === "About" };
+        }),
       };
     });
   }
