@@ -96,6 +96,7 @@ export {
   Unopened,
   type UnopenedOutcome,
 } from "@cascade-runtime/runtime";
+export { API_VERSION } from "../api.generated.js";
 export { sixWords, typedWords } from "../six-words.js";
 export { codeStems, type CodeStems, terms, type Terms } from "../terms.js";
 export { finishSignIn, popupSignIn, type PopupOptions } from "./sign-in.js";

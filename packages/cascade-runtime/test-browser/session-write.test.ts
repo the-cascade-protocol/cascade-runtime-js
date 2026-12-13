@@ -81,14 +81,14 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
         );
         const bytes = (value: object): Uint8Array =>
           new TextEncoder().encode(JSON.stringify(value));
-        // Each part the import tells, with the frames the page has had by the time it is told: the import waits for a
-        // paint after each part, so a frame comes between one part and the next.
+        // Each part the import tells, with the animation frames requested by the time it is told: the import asks for
+        // a frame after each part, so one is requested between one part and the next.
         let frames = 0;
-        const count = () => {
+        const request = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = (callback) => {
           frames += 1;
-          requestAnimationFrame(count);
+          return request(callback);
         };
-        requestAnimationFrame(count);
         const told: { part: string; frames: number }[] = [];
         const imported = await thrown(() =>
           session.import(

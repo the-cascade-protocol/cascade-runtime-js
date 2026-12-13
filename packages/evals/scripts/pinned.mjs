@@ -55,6 +55,10 @@ if (command === "build") {
       ? await opened.session({ requestingPerson: opened.subject })
       : opened;
   const imports = [];
+  const [major = 0, minor = 0] = String(API_VERSION ?? "")
+    .split(".")
+    .map(Number);
+  const takesNoClaim = major > 0 || minor >= 8;
   try {
     for (const path of downloads) {
       let sources;
@@ -72,10 +76,6 @@ if (command === "build") {
       // the key, and brought in as above when it refuses it. A build with no session files each About itself: a
       // pinned earlier build of cascade-runtime does not export `ownerAbout`.
       const onSession = typeof opened.session === "function";
-      const [major = 0, minor = 0] = String(API_VERSION ?? "")
-        .split(".")
-        .map(Number);
-      const takesNoClaim = major > 0 || minor >= 8;
       const claimingOnImport = onSession && !takesNoClaim;
       let done = await importer.import(path, {
         match: false,
