@@ -340,7 +340,7 @@ describe("Keeping a message · PERFORMERS.message, CorePod.keep()", () => {
     assert.equal(replayed.stopped?.step.name, "by-a-stranger");
     assert.match(
       replayed.stopped?.why ?? "",
-      /the pod holds no related person named Cleo/,
+      /the pod holds no related persons named Cleo/,
     );
   });
 });

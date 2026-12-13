@@ -397,6 +397,14 @@ export const PERFORMERS: Performers = {
       "judge",
     );
   },
+  message: (pod, step, story) => {
+    const { happened } = step;
+    if (happened.kind !== "message") throw new Error("the step is no message");
+    begun(story, step);
+    return withStoryFile(pod, story, happened.file, (message) =>
+      pod.keep(message),
+    );
+  },
   reference: (pod, step, story) => {
     const { happened } = step;
     if (happened.kind !== "reference")
@@ -681,6 +689,7 @@ export class Replay {
       if (
         happened.kind === "entry" ||
         happened.kind === "judgment" ||
+        happened.kind === "message" ||
         happened.kind === "proposal" ||
         (happened.kind === "write" && happened.nobody !== true)
       ) {

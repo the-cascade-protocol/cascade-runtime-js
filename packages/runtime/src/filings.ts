@@ -137,6 +137,59 @@ export async function fileJudgment(
   return done;
 }
 
+const MESSAGE_NAME =
+  /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A message of a conversation, filed under the name its input gives it (A22), where the layout files a
+ * `cascade:ConversationMessage`. Kept again with the same statements it writes nothing.
+ *
+ * @throws Refusal when the file holds other than one message, names it other than by a lower-case `urn:uuid:`, names it
+ * as the pod holds something else, or states under a name the pod holds a message other than what that message states.
+ */
+export async function fileMessage(
+  context: StepContext,
+  file: StepFile,
+): Promise<void> {
+  const graph = await parseStepFile(file, context.newStore);
+  const kind = iri(`${CASCADE}ConversationMessage`);
+  const messages = graph.subjects(`${RDF}type`, kind);
+  const [one] = messages;
+  if (messages.length !== 1 || one === undefined)
+    throw new Refusal(
+      `${file.name} holds ${messages.length} messages, not one`,
+    );
+  const name = one.value;
+  if (one.termType !== "NamedNode" || !MESSAGE_NAME.test(name))
+    throw new Refusal(
+      `${file.name} names its message ${name}: a message is named by a lower-case urn:uuid:`,
+    );
+  const stated = context.held.statedOf([name]);
+  if (
+    stated.length > 0 &&
+    !stated.some(
+      ([, p, o]) => p.value === `${RDF}type` && o.value === kind.value,
+    )
+  )
+    throw new Refusal(
+      `${name} is the name of something else in the pod already: a message is named with an IRI nothing else has`,
+    );
+  const path = context.layout.place(kind.value).path(name);
+  const held = await context.pod.read(path);
+  if (held === undefined) {
+    context.writes.add(path, file.bytes);
+    return;
+  }
+  const before = await parseStepFile(
+    { ...file, bytes: held },
+    context.newStore,
+  );
+  if (statedOf(before.triples) !== statedOf(graph.triples))
+    throw new Refusal(
+      `${name} names a message the pod holds already, and this one states something else: a message kept again states the same`,
+    );
+}
+
 /**
  * `triples` with an association in `cascade:EntererRole` on the act of `statement`, whose agent is `recorder`, unless
  * the act has one or `statement` names no act. A retraction is its own act. The recorder is typed a person only where
@@ -210,10 +263,11 @@ function untyped(triples: readonly Triple[]): Triple[] {
 
 /**
  * What a judgment states that a retry states again: every triple whose subject is named, but the judgment's own time and
- * the documents it was shown from (a retry meets a pod that may have changed, and may state no time), a blank node being
+ * the documents it was shown from (a retry meets a pod that may have changed, and may state no time; a message states
+ * its time, and gives no `judgment`), a blank node being
  * what it states, whatever its label: the qualified association that says who authored it and in what role is compared.
  */
-function statedOf(triples: readonly Triple[], judgment: string): string {
+function statedOf(triples: readonly Triple[], judgment?: string): string {
   const own = new Set([
     `${PROV}wasDerivedFrom`,
     `${PROV}generatedAtTime`,
@@ -235,7 +289,7 @@ function statedOf(triples: readonly Triple[], judgment: string): string {
     .filter(
       ([s, p]) =>
         s.termType === "NamedNode" &&
-        !(s.value === judgment && own.has(p.value)),
+        !(judgment !== undefined && s.value === judgment && own.has(p.value)),
     )
     .map(([s, p, o]) => `${written(s)} ${written(p)} ${described(o, [])}`)
     .sort()
