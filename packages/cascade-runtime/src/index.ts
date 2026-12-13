@@ -22,6 +22,7 @@ export type {
   TextRow,
 } from "./pod.js";
 export { ownerAbout, textRow } from "./pod.js";
+export { API_VERSION } from "./api.generated.js";
 export type { Session, SessionImportOptions } from "./session.js";
 export type {
   AnnotateBody,

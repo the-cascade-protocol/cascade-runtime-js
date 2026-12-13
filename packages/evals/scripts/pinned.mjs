@@ -37,7 +37,9 @@ if (command === "components") {
   process.exit(0);
 }
 
-const { configureTables, openPod } = await import(pathToFileURL(index).href);
+const { API_VERSION, configureTables, openPod } = await import(
+  pathToFileURL(index).href
+);
 configureTables({ checkOnOpen: false });
 
 if (command === "build") {
@@ -63,21 +65,29 @@ if (command === "build") {
         continue;
       }
       // The person said yes to every patient the download names. A build whose import takes `claimProfiles` claims
-      // them all through it. A build that refuses the key (its answer says so, and it wrote nothing) brings in as the
-      // guide's bring-in does: the import with match false, an About through `judge` for each profile whose review
-      // item carries `answers`, then the matcher. A build with no session files each About itself: a pinned earlier
-      // build of cascade-runtime does not export `ownerAbout`.
-      const claimingOnImport = typeof opened.session === "function";
+      // them all through it. From API 0.8.0 an import takes no such key, and the build says so: its API version is
+      // read, never found out by passing the key, as a refused import leaves an audit record. Such a build brings in
+      // as the guide's bring-in does: the import with match false, an About through `judge` for each profile whose
+      // review item carries `answers`, then the matcher. A session build that exports no API version is tried with
+      // the key, and brought in as above when it refuses it. A build with no session files each About itself: a
+      // pinned earlier build of cascade-runtime does not export `ownerAbout`.
+      const onSession = typeof opened.session === "function";
+      const [major = 0, minor = 0] = String(API_VERSION ?? "")
+        .split(".")
+        .map(Number);
+      const takesNoClaim = major > 0 || minor >= 8;
+      const claimingOnImport = onSession && !takesNoClaim;
       let done = await importer.import(path, {
         match: false,
         ...(claimingOnImport ? { claimProfiles: (named) => named } : {}),
       });
       const keyRefused =
-        claimingOnImport &&
-        done.written === false &&
-        /^import takes no claimProfiles/.test(done.refused ?? "");
+        onSession &&
+        (takesNoClaim ||
+          (done.written === false &&
+            /^import takes no claimProfiles/.test(done.refused ?? "")));
       if (keyRefused) {
-        done = await importer.import(path, { match: false });
+        if (!takesNoClaim) done = await importer.import(path, { match: false });
         if (done.written !== false)
           for (const item of await opened.store.review())
             if (
@@ -95,7 +105,7 @@ if (command === "build") {
                   refused: `not claimed: ${said.refused ?? said.invalid.join(", ")}`,
                 };
             }
-      } else if (!claimingOnImport)
+      } else if (!onSession)
         for (const profile of done.unclaimedProfiles)
           await opened.judge(`@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
