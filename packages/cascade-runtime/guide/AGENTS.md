@@ -149,6 +149,8 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
   if (options.match !== false && filed.activity) await pod.match(filed.activity);
   const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles, unchanged } =
     filed;
+  if (filed.wrote.length === 0 && unchanged > 0)
+    await showPerson(`Nothing new: you already had these ${unchanged}`);
   await showPerson({
     unclaimedProfiles,
     disclaimedProfiles,
@@ -158,7 +160,9 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
   return filed;
 }
 
-await bringIn(pickExport());
+const twiceBroughtIn = pickExport();
+await bringIn(twiceBroughtIn);
+await bringIn(twiceBroughtIn);
 await bringIn(pickExport());
 ```
 
@@ -185,10 +189,12 @@ nothing and claims nothing. If a `bringIn` stopped before it claimed a profile, 
 `pod.store.review()` lists each profile a record names that no one has answered (`profile-unanswered`, with how many
 records name it), and each held back one (`profile-held-back`): claim from there, with the item's `answers`.
 
-`unchanged` is how many records the import brought that the pod already held: a record repeating a state the pod holds,
-and each record of a file the pod already keeps, which is not read again. A second import of the same files answers
-how many records they brought, so an app can show "Nothing new: you already had these 40" when `wrote` is empty and
-`unchanged` is above 0. A kept file's records are counted by the revisions the pod holds from it, so a record that file only repeated is not among them.
+`unchanged` is how many records arrived that the pod already held. Two kinds count: a record repeating a state the pod
+holds, so that no revision was written for it; and a record of a file the pod already keeps, which is not read again:
+the records the pod holds a revision of from that file, once each. A second import of the same files answers how many
+records they brought, so an app can show "Nothing new: you already had these 40" when `wrote` is empty and `unchanged`
+is above 0. A record of a kept file that only repeated a state the pod held is not among them, having counted when the
+file first arrived.
 
 ## Connect to a hospital
 
@@ -737,11 +743,11 @@ on, which an app does not import.
 
 ```js
 import { loadSample, sampleExport } from "cascade-runtime/samples";
-const firstExport = await sampleExport("alex-rivera", "x-e2");
+const sameExportTwice = await sampleExport("alex-rivera", "x-e2");
 await loadSample("alex-rivera", "pods/alex-rivera", { through: "J1" });
 const her = await openPod("pods/alex-rivera");
 await showPerson((await her.store.entries({ kind: "allergy" })).items);
-await showPerson(await her.look(firstExport));
+await showPerson(await her.look(sameExportTwice));
 await her.close();
 ```
 

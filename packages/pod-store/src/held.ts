@@ -159,7 +159,7 @@ export class StoreHeld implements HeldState {
          LEFT JOIN revision_document document ON document.revision = revision.iri`,
     );
     this.#broughtBy = db.prepare(
-      `SELECT COUNT(DISTINCT revision.record) AS records FROM json_each(?) asked
+      `SELECT DISTINCT revision.record AS record FROM json_each(?) asked
          JOIN revision_document document ON document.document = asked.value
          JOIN revision ON revision.iri = document.revision`,
     );
@@ -258,10 +258,13 @@ export class StoreHeld implements HeldState {
     return found;
   }
 
-  recordsBroughtBy(documents: readonly string[]): number {
-    if (documents.length === 0) return 0;
-    const [row] = this.#broughtBy.all(JSON.stringify(documents.map(short)));
-    return Number(row?.["records"] ?? 0);
+  recordsBroughtBy(documents: readonly string[]): ReadonlySet<string> {
+    if (documents.length === 0) return new Set();
+    return new Set(
+      this.#broughtBy
+        .all(JSON.stringify(documents.map(short)))
+        .map((row) => long(String(row["record"]))),
+    );
   }
 
   namedVersions(): ReadonlyMap<string, readonly string[]> {

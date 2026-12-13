@@ -10,6 +10,8 @@ import {
 } from "cascade-runtime";
 import { enterTurtle, judgeTurtle } from "../src/turtle-writes.js";
 import { checkedPod } from "./answers.js";
+import { join } from "node:path";
+import { kitDownload } from "cascade-runtime/fixtures";
 
 // A pod an app opens names the app by its package.json, reads only, and takes every write on a session that names the
 // person it is made for. Each write leaves an audit record, a refused one too (runtime/audit.feature, U1): an import
@@ -250,6 +252,35 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
         },
       ],
     );
+  });
+
+  it("answers, for each import of an Apple Health export, how many records it brought that the pod already held, counting each record once and a record a kept file only repeated not at all", async () => {
+    const fresh = await openPod(undefined, { app: APP }).then(checkedPod);
+    try {
+      const session = await fresh.session({ requestingPerson: fresh.subject });
+      const answers: [string, number, boolean][] = [];
+      for (const download of ["x-e2", "x-e2", "x-e4", "x-e6", "x-e6"]) {
+        const filed = wrote(
+          await session.import(
+            join(
+              await kitDownload("alex-rivera", download),
+              "apple_health_export",
+            ),
+            { match: false },
+          ),
+        );
+        answers.push([download, filed.unchanged, filed.wrote.length > 0]);
+      }
+      assert.deepEqual(answers, [
+        ["x-e2", 0, true],
+        ["x-e2", 9, false],
+        ["x-e4", 9, true],
+        ["x-e6", 10, true],
+        ["x-e6", 16, false],
+      ]);
+    } finally {
+      await fresh.close();
+    }
   });
 
   it("refuses an import the pod cannot take, writing nothing but its audit record", async () => {

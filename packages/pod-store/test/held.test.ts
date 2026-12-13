@@ -57,8 +57,8 @@ describe("what the store kept beside a pod gives a step", () => {
         ["urn:x:first", "urn:x:second"],
         ["urn:x:elsewhere"],
         [],
-      ].map((documents) => held.recordsBroughtBy(documents)),
-      [1, 1, 0, 0],
+      ].map((documents) => [...held.recordsBroughtBy(documents)]),
+      [["urn:x:allergy"], ["urn:x:allergy"], [], []],
     );
   });
 

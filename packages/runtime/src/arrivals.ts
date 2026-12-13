@@ -1250,7 +1250,7 @@ export async function fileExport(
   readonly schemaRulesBroken: readonly SchemaRuleBroken[];
 }> {
   const { pod, writes, newStore, time, held: store } = context;
-  let repeating = 0;
+  const repeating = new Set<string>();
   const keptAlready = new Set<string>();
   const changeTimesDropped: ChangeTimeDropped[] = [];
   const notCarried: NotCarried[] = [];
@@ -1321,7 +1321,7 @@ export async function fileExport(
       );
       for (const arrival of arriving) {
         const repeated = await held.repeats(arrival);
-        if (repeated) repeating += 1;
+        if (repeated) repeating.add(arrival.record.value);
         const older = repeated
           ? held.holding(arrival)
           : await held.revise(arrival, writes);
@@ -1378,7 +1378,10 @@ export async function fileExport(
         );
     }
   }
-  const unchanged = repeating + store.recordsBroughtBy([...keptAlready]);
+  const unchanged = new Set([
+    ...repeating,
+    ...store.recordsBroughtBy([...keptAlready]),
+  ]).size;
   if (revisions === undefined || kept.size === 0)
     return {
       activity: undefined,
