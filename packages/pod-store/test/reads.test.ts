@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Reads } from "../src/index.js";
 import { named, newPodStore } from "../src/node.js";
-import { workOutAll } from "./derived.js";
+import { fixtureStore, workOutAll } from "./derived.js";
 import { fixtureFiles, parsed, vocabulary } from "./fixtures.js";
 
 const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix : <urn:x:> .
-@prefix pav: <http://purl.org/pav/> . @prefix dct: <http://purl.org/dc/terms/> . @prefix oa: <http://www.w3.org/ns/oa#> . `;
+@prefix pav: <http://purl.org/pav/> . @prefix dct: <http://purl.org/dc/terms/> . @prefix oa: <http://www.w3.org/ns/oa#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> . `;
 const X = "urn:x:";
 const C = "https://ns.cascadeprotocol.org/cascade#";
 
@@ -181,6 +182,71 @@ test("one import lists each record it wrote, as added or changed", async () => {
       { record: `${X}c`, arrived: "added" },
     ],
   );
+});
+
+test("an entry session lists the documents it used and none of the messages it used", async () => {
+  const read = await reads({
+    "a.ttl": `
+:entered a prov:Activity, cascade:HandEntrySession ; prov:startedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime ;
+  prov:used :bundle , :m1 .
+:m1 a cascade:ConversationMessage ; dct:isPartOf :talk ; cascade:positionInConversation 1 ; rdf:value "Add it." ;
+  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-02T08:00:00Z"^^xsd:dateTime .
+:a a cascade:AllergyOrIntolerance .
+:aR1 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV1 ; prov:wasGeneratedBy :entered ;
+  cascade:observedAsOf "2026-03-02T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .`,
+  });
+  assert.deepEqual(read.import(`${X}entered`)?.documents, [`${X}bundle`]);
+  assert.deepEqual(
+    read.imports().items.map(({ documents }) => documents),
+    [[`${X}bundle`]],
+  );
+});
+
+test("the message reads answer for one conversation, one thing or one message, and for none the pod does not hold", async () => {
+  const store = await fixtureStore(
+    "what-was-made-from-a-conversation-names-its-messages",
+  );
+  const read = new Reads(store.db);
+  const ids = (rows: readonly { message: string }[]) =>
+    rows.map(({ message }) => message.replace(X, ""));
+  assert.deepEqual(ids(read.messages(`${X}wheezing`)), ["m2", "m3", "m5"]);
+  assert.deepEqual(read.messages(`${X}elsewhere`), []);
+  assert.deepEqual(
+    read.conversations().map(({ conversation, messages, tookPart }) => ({
+      conversation,
+      messages,
+      tookPart: tookPart.map((who) => who.replace(X, "")),
+    })),
+    [
+      {
+        conversation: `${X}wheezing`,
+        messages: 3,
+        tookPart: ["alex", "assistant"],
+      },
+    ],
+  );
+  assert.deepEqual(ids(read.madeFromMessages({ thing: `${X}suggestion` })), [
+    "m2",
+    "m3",
+  ]);
+  assert.deepEqual(
+    read
+      .madeFromMessages({ message: `${X}m5` })
+      .map(({ thing, kind }) => ({ thing: thing.replace(X, ""), kind })),
+    [
+      { thing: "decline", kind: "judgment" },
+      { thing: "question", kind: "note" },
+    ],
+  );
+  assert.deepEqual(read.madeFromMessages({ message: `${X}m3` }).length, 1);
+  assert.deepEqual(
+    read.aiInvolvement({ thing: `${X}m2` }).map(({ kind, involvement }) => ({
+      kind,
+      involvement: involvement.replace(C, ""),
+    })),
+    [{ kind: "message", involvement: "AIGenerated" }],
+  );
+  assert.deepEqual(read.aiInvolvement({ thing: `${X}m3` }), []);
 });
 
 test("an import lists what its document held that the adapter did not carry, the place counted most first", async () => {
