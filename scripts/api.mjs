@@ -268,6 +268,7 @@ export function armsOf(docs, file, request) {
           key,
           fills,
           named,
+          list: !one,
           min: one ? 1 : (list.minItems ?? 0),
           ...(one
             ? { max: 1 }
@@ -316,12 +317,13 @@ function callsOf(docs) {
 const STATIC = `
 /**
  * A key a verdict's arm adds that names things the pod holds: the properties it fills with them (its members' fill
- * prov:hadMember), the forms it names them by and how many it takes.
+ * prov:hadMember), the forms it names them by, whether it is a list of names or one name, and how many it takes.
  */
 export interface NamedKey {
   readonly key: string;
   readonly fills: readonly string[];
   readonly named: readonly string[];
+  readonly list: boolean;
   readonly min: number;
   readonly max?: number;
 }
