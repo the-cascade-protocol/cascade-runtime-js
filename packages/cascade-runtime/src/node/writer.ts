@@ -5,11 +5,14 @@ import {
   type Writer,
   parseReference,
 } from "@cascade-runtime/runtime";
+import { answerChecker } from "../api-check.js";
 import { podRefs } from "../refs.js";
 import { type JsonCall, type WriteContext, writeCall } from "../writes.js";
 import { keptStore } from "./store.js";
 
 const NOT_NAMED = new Set(["invalid", "refused", "written"]);
+
+let checking: ReturnType<typeof answerChecker> | undefined;
 
 /**
  * Makes the call of a story, on a session for the person. The answer is returned with the full name of each reference in
@@ -70,6 +73,11 @@ export const writer: Writer = async ({
   }
   const reread = await reopened();
   try {
+    const broken = (await (checking ??= answerChecker()))(call, answer);
+    if (broken !== undefined)
+      throw new Error(
+        `the answer of ${call} breaks api/${call}.schema.json: ${broken}`,
+      );
     const named: Record<string, string> = {};
     const { id } = body as { id: string };
     const name = (key: string, value: unknown) => {

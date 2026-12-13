@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { Refusal } from "@cascade-runtime/runtime";
 import { openPod, type Pod } from "cascade-runtime";
 import { enterTurtle, judgeTurtle } from "../src/turtle-writes.js";
+import { checkedPod } from "./answers.js";
 
 // A pod an app opens names the app by its package.json, reads only, and takes every write on a session that names the
 // person it is made for. Each write leaves an audit record, a refused one too (runtime/audit.feature, U1).
@@ -26,7 +27,7 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
   let noApp: Pod;
   before(async () => {
     [pod, noApp] = await Promise.all([
-      openPod(undefined, { app: APP }),
+      openPod(undefined, { app: APP }).then(checkedPod),
       openPod(),
     ]);
   });

@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { openPod, type Pod, type Session } from "cascade-runtime";
 import { enteredRecordName } from "@cascade-runtime/runtime";
 import { APP, enterAsSubject } from "./writing.js";
+import { checkedPod } from "./answers.js";
 
 // An app enters what a person says as JSON on a session (the vocabulary's runtime/writes.feature, D3): the records are
 // typed by the vocabulary's own ranges, matched, and answered by reference. Each thing is reached through the
@@ -31,7 +32,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
     JSON.stringify([pod.store.activity().items.length, pod.store.counts()]);
 
   before(async () => {
-    pod = await openPod(undefined, { app: APP });
+    pod = await checkedPod(await openPod(undefined, { app: APP }));
     session = await pod.session({ requestingPerson: pod.subject });
   });
   after(() => pod.close());

@@ -11,6 +11,7 @@ import { kitDownload } from "cascade-runtime/fixtures";
 import { requestBodyDigest } from "@cascade-runtime/runtime";
 import { canonicalJson } from "../src/writes.js";
 import { APP, enterAsSubject } from "./writing.js";
+import { checkedPod } from "./answers.js";
 
 // An app writes a person's judgments, notes and retractions with JSON calls on a session (the vocabulary's
 // runtime/writes.feature, D1, D2, D4-D6). Priya's kit gives the pod lab results and medications; Sally is a related
@@ -66,7 +67,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     JSON.stringify([rows(pod.store.activity()).length, pod.store.counts()]);
 
   before(async () => {
-    pod = await openPod(undefined, { app: APP });
+    pod = await checkedPod(await openPod(undefined, { app: APP }));
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),

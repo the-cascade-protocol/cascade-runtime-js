@@ -517,7 +517,9 @@ a write naming it with another label or version is refused.
 
 A call that wrote nothing answers `{ written: false, invalid: [...] }`, listing as written the references that are not
 valid (the list `pod.refs.check` gives), or `{ written: false, refused: "why" }`, for a body of no shape (a key the call does
-not take, an `id` in capitals, an empty list or text) and for what the rules refuse. Show the person the reason.
+not take, an `id` in capitals, an empty list or text) and for what the rules refuse. A body is held to the schema of its
+call in the vocabulary (`api/<call>.schema.json`, whose words the reason gives: the key, and what it takes). Show the person
+the reason.
 Every call, a refused one too, leaves an audit record.
 
 Over HTTP they are `POST /api/judge`, `/api/annotate` and `/api/retract`, the body beside a `pod`; the server's

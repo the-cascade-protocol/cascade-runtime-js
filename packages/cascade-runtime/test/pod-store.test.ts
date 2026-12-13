@@ -6,6 +6,7 @@ import { after, before, describe, it } from "node:test";
 import { keptStore } from "@cascade-runtime/pod-store/node";
 import { type KeepStore, openPod, type Pod } from "cascade-runtime";
 import { APP, enterAsSubject } from "./writing.js";
+import { checkedPod } from "./answers.js";
 import { kitDownload } from "cascade-runtime/fixtures";
 import type { PodReads } from "cascade-runtime/tools";
 import { STORE_TOOLS } from "cascade-runtime/tools/propose";
@@ -18,7 +19,7 @@ const KIT = "priya-natarajan";
 describe("a pod that keeps a store", () => {
   let pod: Pod;
   before(async () => {
-    pod = await openPod();
+    pod = await checkedPod(await openPod());
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
@@ -166,7 +167,7 @@ describe("a pod that keeps a store and matches what it imports", () => {
   // here answered by the store.
   let pod: Pod;
   before(async () => {
-    pod = await openPod(undefined, { app: APP });
+    pod = await checkedPod(await openPod(undefined, { app: APP }));
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),

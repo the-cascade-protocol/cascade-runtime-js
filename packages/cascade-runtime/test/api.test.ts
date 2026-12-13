@@ -3,8 +3,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { answerChecker } from "../src/api-check.js";
 import { API_VERSION, VERDICTS } from "../src/api.generated.js";
-import { answerProblems, vocabularyApi } from "./answers.js";
+import { answerProblems, checkedPod, vocabularyApi } from "./answers.js";
 
 // The runtime describes its calls as the vocabulary's api/*.schema.json do: the types, the verdict table, the default
 // fields and the schemas a body is held to are written from them by scripts/api.mjs and committed, because the jobs that
@@ -69,5 +70,30 @@ describe("An answer is held to its call's answer schema · answerProblems()", ()
       await answerProblems("judge", { written: false, refused: "no" }),
       undefined,
     );
+    const conformance = await answerChecker();
+    assert.equal(conformance("judge", { judgment }), undefined);
+    assert.match(conformance("judge", { judgment, extra: 1 }) ?? "", /extra/);
+  });
+
+  it("fails the test that reads an answer drifting from its schema, for a read and for a write, and passes the answer that holds", async () => {
+    const count = { kind: "allergy", records: 2, current: 2, entries: 1 };
+    const drifting = {
+      store: { counts: () => [{ ...count, extra: 1 }], people: () => [] },
+      refs: {},
+      session: async () => ({
+        write: {
+          judge: async () => ({ judgment: "judgment:0123456789ab", extra: 1 }),
+          annotate: async () => ({ annotation: "annotation:0123456789ab" }),
+        },
+      }),
+    };
+    const pod = await checkedPod(drifting);
+    assert.deepEqual(pod.store.people(), []);
+    assert.throws(() => pod.store.counts(), /counts breaks its schema.*extra/);
+    const { write } = await pod.session();
+    await assert.rejects(write.judge(), /judge breaks its schema.*extra/);
+    assert.deepEqual(await write.annotate(), {
+      annotation: "annotation:0123456789ab",
+    });
   });
 });
