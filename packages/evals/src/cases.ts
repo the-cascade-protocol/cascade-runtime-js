@@ -353,7 +353,9 @@ export async function prepare(
               });
               if ("written" in said)
                 notClaimed.push(
-                  "refused" in said ? said.refused : said.invalid.join(", "),
+                  "refused" in said
+                    ? said.refused
+                    : said.invalid.map((e) => `${e.key} ${e.ref}`).join(", "),
                 );
             }
         if ("activity" in done && done.activity !== undefined)
@@ -371,7 +373,7 @@ export async function prepare(
                   "refused" in done
                     ? done.refused
                     : "invalid" in done
-                      ? done.invalid.join(", ")
+                      ? done.invalid.map((e) => `${e.key} ${e.ref}`).join(", ")
                       : `not claimed: ${notClaimed.join("; ")}`,
               }
             : {}),
