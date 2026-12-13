@@ -561,6 +561,9 @@ export class Reads {
   /** The judgments naming a thing, or a revision of it, as a member, each once. */
   #judgments(member: string): JudgmentRef[] {
     const key = short(member);
+    const members = this.db.prepare(
+      "SELECT member FROM judgment_member WHERE judgment = ?",
+    );
     return this.db
       .prepare(
         `SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, j.earlier_member, ${STANDS("j.iri")} AS stands
@@ -575,12 +578,11 @@ export class Reads {
       .map((row) => {
         const from = iri(row, "from_member");
         const earlier = iri(row, "earlier_member");
-        const refs = this.db
-          .prepare(
-            "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
-          )
+        const refs = members
           .all(short(String(row["iri"])))
-          .map((each) => this.#references.of(long(String(each["member"]))));
+          .map((each) => long(String(each["member"])))
+          .sort()
+          .map((each) => this.#references.of(each));
         return {
           id: long(String(row["iri"])),
           ...refd("ref", this.#references.of(long(String(row["iri"])))),

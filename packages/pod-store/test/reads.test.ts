@@ -142,7 +142,10 @@ ${[
   prov:hadMember ${(members as number[]).map((n) => `<urn:uuid:a000000${n}-0000-4000-8000-000000000000>`).join(", ")} ;
   prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-1${index}T09:00:00Z"^^xsd:dateTime . # ${String(id)}`,
   )
-  .join("\n")}`,
+  .join("\n")}
+<urn:uuid:b0000009-0000-4000-8000-000000000000> a cascade:Judgment ; cascade:verdict cascade:Erroneous ;
+  prov:hadMember <urn:uuid:a0000001-0000-4000-8000-000000000000>, :unnamed ;
+  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-19T09:00:00Z"^^xsd:dateTime .`,
   });
   const rows = named3
     .record("urn:uuid:a0000000-0000-4000-8000-000000000000")
@@ -155,6 +158,7 @@ ${[
     ["Before", ["revision:a00000020000", "revision:a00000030000"]],
     ["Erroneous", ["revision:a00000010000"]],
     ["Erroneous", ["allergy@r:a00000000000", "revision:a00000020000"]],
+    ["Erroneous", undefined], // a member with no reference leaves members out
   ]);
 });
 
