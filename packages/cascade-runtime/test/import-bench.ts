@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { openPod, type Pod, pullFiles, tablesBeside } from "cascade-runtime";
+import { appPackageUrl } from "@cascade-runtime/runtime";
+import { APP, openWithSession, refusal, subjectSession } from "./writing.js";
 import { filesBeside, resolved } from "../src/node/resolved.js";
 import { openPodWith } from "../src/pod.js";
 import { keptStore } from "../src/node/store.js";
@@ -11,7 +13,7 @@ import { entriesOf, readStore } from "./perf-store.js";
 import { probing, type Seen, timed } from "@cascade-runtime/runtime/probe";
 
 /**
- * A bench of `pod.import()` over a pull of one hospital, the pull's shape being Full Picture's (planning#44): one
+ * A bench of `session.import()` (its audit record in the numbers) over a pull of one hospital, the pull's shape being Full Picture's (planning#44): one
  * Bundle, about six in ten of it laboratory results over thirteen LOINC codes, the rest conditions, medications,
  * immunizations, allergies and procedures. A cycle of twenty records is one day (12 laboratory results and 8 others, as
  * a visit or a panel is) and a laboratory code recurs on a day in every cycle (a code on about 8 days in 200 resources),
@@ -457,13 +459,14 @@ function round(ms: number): number {
 export async function profileOf(
   hospital: keyof typeof HOSPITALS,
 ): Promise<readonly string[]> {
-  const scratch = await openPod();
+  const { pod: scratch, session } = await openWithSession();
   try {
-    const { unclaimedProfiles } = await scratch.import(
-      syntheticPull(1, { hospital }),
-      { match: false },
-    );
-    return unclaimedProfiles;
+    const answer = await session.import(syntheticPull(1, { hospital }), {
+      match: false,
+    });
+    if ("written" in answer)
+      throw new Error(`the profile's import was refused: ${refusal(answer)}`);
+    return answer.unclaimedProfiles;
   } finally {
     await scratch.close();
   }
@@ -484,6 +487,7 @@ async function openPacked(folder: string): Promise<Pod> {
       keepStore: keptStore,
     },
     folder,
+    { app: appPackageUrl(APP) },
   );
 }
 
@@ -510,7 +514,10 @@ export async function importBench(
   });
   const folder = reopen ? await benchFolder() : undefined;
   const claiming = await profileOf(second ? "second" : "first");
-  let pod = folder === undefined ? await openPod() : await openPacked(folder);
+  let pod =
+    folder === undefined
+      ? await openPod(undefined, { app: APP })
+      : await openPacked(folder);
   let open = true;
   try {
     if (second)
@@ -541,12 +548,13 @@ async function importAll(
   pulls: readonly ReadonlyMap<string, Uint8Array>[],
   claimProfiles: readonly string[],
 ): Promise<{ wrote: string[]; refused: string | undefined }> {
+  const session = await subjectSession(pod);
   const wrote: string[] = [];
   let refused: string | undefined;
   for (const pull of pulls) {
-    const done = await pod.import(pull, { claimProfiles });
-    wrote.push(...done.wrote);
-    refused ??= done.refused;
+    const done = await session.import(pull, { claimProfiles });
+    if ("written" in done) refused ??= refusal(done);
+    else wrote.push(...done.wrote);
   }
   return { wrote, refused };
 }
@@ -561,13 +569,14 @@ async function measured(
 ): Promise<Measured> {
   const marks: { name: string; at: number }[] = [];
   let started = 0;
+  const session = await subjectSession(pod);
   const { result: timing, peakMb } = await sampling((seen) =>
     probing(async () => {
       started = performance.now();
       const wrote: string[] = [];
       let refused: string | undefined;
       for (const [index, pull] of pulls.entries()) {
-        const done = await pod.import(pull, {
+        const done = await session.import(pull, {
           claimProfiles: claiming,
           onProgress: ({ part, done, of }) => {
             seen();
@@ -578,8 +587,8 @@ async function measured(
             });
           },
         });
-        wrote.push(...done.wrote);
-        refused ??= done.refused;
+        if ("written" in done) refused ??= refusal(done);
+        else wrote.push(...done.wrote);
       }
       const done = { wrote, refused };
       const imported = performance.now();

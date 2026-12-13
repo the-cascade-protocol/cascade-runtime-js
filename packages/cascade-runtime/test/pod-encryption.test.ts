@@ -21,6 +21,7 @@ import {
 } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { EFF_LARGE_WORDLIST_LINES } from "../src/eff-wordlist.js";
+import { openWithSession } from "./writing.js";
 
 // A pod sealed with six words a person keeps, or with a key an app holds: what it writes in the clear, how it opens and
 // why it does not, and `checkSecret`, which tells whether words open it without opening it. The records are Priya
@@ -39,9 +40,12 @@ let entries: unknown[];
 before(async () => {
   pods = await mkdtemp(join(tmpdir(), "pod-encryption-"));
   sealed = join(pods, "sealed");
-  const pod = await openPod(sealed, { secret: WORDS, title: TITLE });
+  const { pod, session } = await openWithSession(sealed, {
+    secret: WORDS,
+    title: TITLE,
+  });
   try {
-    await pod.import(
+    await session.import(
       await kitDownload("priya-natarajan", "kestrel-harbor-health-summary.xml"),
       { claimProfiles: (named) => named },
     );

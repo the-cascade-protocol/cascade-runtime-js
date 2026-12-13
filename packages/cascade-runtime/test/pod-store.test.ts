@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { keptStore } from "@cascade-runtime/pod-store/node";
 import { type KeepStore, openPod, type Pod } from "cascade-runtime";
-import { APP, enterAsSubject } from "./writing.js";
+import {
+  APP,
+  enterAsSubject,
+  openWithSession,
+  subjectSession,
+  written,
+} from "./writing.js";
 import { checkedPod } from "./answers.js";
 import { kitDownload } from "cascade-runtime/fixtures";
 import type { PodReads } from "cascade-runtime/tools";
@@ -19,16 +25,18 @@ const KIT = "priya-natarajan";
 describe("a pod that keeps a store", () => {
   let pod: Pod;
   before(async () => {
-    pod = await checkedPod(await openPod());
+    pod = await checkedPod(await openPod(undefined, { app: APP }));
+    const session = await subjectSession(pod);
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, {
-        match: false,
-        claimProfiles: (named) => named,
-      });
-      assert.equal(imported.refused, undefined, imported.refused);
+      written(
+        await session.import(download, {
+          match: false,
+          claimProfiles: (named) => named,
+        }),
+      );
     }
   });
   after(() => pod.close());
@@ -168,14 +176,16 @@ describe("a pod that keeps a store and matches what it imports", () => {
   let pod: Pod;
   before(async () => {
     pod = await checkedPod(await openPod(undefined, { app: APP }));
+    const session = await subjectSession(pod);
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, {
-        claimProfiles: (named) => named,
-      });
-      assert.equal(imported.refused, undefined, imported.refused);
+      written(
+        await session.import(download, {
+          claimProfiles: (named) => named,
+        }),
+      );
     }
   });
   after(() => pod.close());
@@ -248,12 +258,15 @@ describe("a pod in a folder that keeps a store", () => {
   after(() => rm(join(folder, ".."), { recursive: true, force: true }));
 
   it("is opened as it was kept, after an import, by the next session", async () => {
-    const first = await openPod(folder, { store: keeping });
-    const imported = await first.import(
-      join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
-      { match: false },
+    const { pod: first, session } = await openWithSession(folder, {
+      store: keeping,
+    });
+    written(
+      await session.import(
+        join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+        { match: false },
+      ),
     );
-    assert.equal(imported.refused, undefined, imported.refused);
     const listed = first.store.entries({ kind: "allergy" });
     await first.close();
 
@@ -275,12 +288,15 @@ describe("a pod reopened after an import whose matcher run never came", () => {
   after(() => rm(join(folder, ".."), { recursive: true, force: true }));
 
   it("matches the import at the open", async () => {
-    const first = await openPod(folder, { store: keptStore });
-    const imported = await first.import(
-      join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
-      { match: false, claimProfiles: (named) => named },
+    const { pod: first, session } = await openWithSession(folder, {
+      store: keptStore,
+    });
+    const imported = written(
+      await session.import(
+        join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+        { match: false, claimProfiles: (named) => named },
+      ),
     );
-    assert.equal(imported.refused, undefined, imported.refused);
     await first.close();
 
     const again = await openPod(folder, { store: keptStore });

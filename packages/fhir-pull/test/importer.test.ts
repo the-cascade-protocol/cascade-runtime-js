@@ -343,7 +343,7 @@ function statements(store: oxigraph.Store, predicates: string): string[] {
 
 /**
  * `pullFiles` turns what `pull()` fetched from a hospital into the files of one folder, which `pod.look()` and
- * `pod.import()` take as they take an export: `bundle.json`, the FHIR resources; `pull.json`, everything else the
+ * `session.import()` take as they take an export: `bundle.json`, the FHIR resources; `pull.json`, everything else the
  * pull holds; and a file for each C-CDA document the pull read. `pull` is what `pull()` fetched, and `name` is the name
  * of the folder the files are saved under.
  */
@@ -966,7 +966,7 @@ function connectWritten({
 }
 
 /**
- * A connection to a hospital's server is saved as the files `pod.connect()` records: the FHIR base, the client id the
+ * A connection to a hospital's server is saved as the files `session.connect()` records: the FHIR base, the client id the
  * app signed in with, the server's CapabilityStatement and, where it has one, its SMART configuration. `readConnect`
  * reads from them what the pod records of the server. One the import would refuse is refused by `connectFiles` and by
  * `readConnect`, with one sentence.

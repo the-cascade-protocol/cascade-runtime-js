@@ -52,7 +52,6 @@ const pod: Pod = await openedAt(join(folder, "pod"), false);
 const ms = (since: number) => performance.now() - since;
 let since = performance.now();
 const first = await importedAsTheApp(pod, pullOf(data, bundle));
-if (first.refused !== undefined) throw new Error(first.refused);
 console.log(
   `${size}: ${String(bundle.entry.length)} resources, imported in ${ms(since).toFixed(0)} ms, ${String(first.wrote.length)} files`,
 );
@@ -121,10 +120,11 @@ const writes: Record<string, () => Promise<{ refused?: string }>> = {
     added.resource.id = id;
     if (added.fullUrl !== undefined)
       added.fullUrl = `${data.fhirBase}/Condition/${id}`;
+    // `importedAsTheApp` throws for a refusal, so what it gives is a write that was not refused.
     return importedAsTheApp(
       pod,
       pullOf(data, { ...bundle, entry: [patientEntry, added] }),
-    );
+    ).then(() => ({}));
   },
 };
 

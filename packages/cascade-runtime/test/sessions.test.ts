@@ -175,7 +175,21 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
   it("answers the profiles an import's versions name, each by its reference and whether it is claimed, and how many records arrived unchanged", async () => {
     const session = await pod.session({ requestingPerson: pod.subject });
     const of = (allergy: string, at?: string) => pulled(at, allergy);
-    const keptAlready = wrote(await session.import(pulled(), { match: false }));
+    // The pull the pod keeps already, its bytes held as views of another kind than Uint8Array, at an offset in their buffer, which the reader takes.
+    const asViews = new Map(
+      [...pulled()].map(([path, file]) => {
+        const padded = new Uint8Array(file.byteLength + 7);
+        padded.set(file, 7);
+        const inside = padded.subarray(7);
+        return [
+          path,
+          new DataView(inside.buffer, inside.byteOffset, inside.byteLength),
+        ];
+      }),
+    );
+    const keptAlready = wrote(
+      await session.import(asViews as never, { match: false }),
+    );
     const named = wrote(
       await session.import(of("Tree nuts"), { match: false }),
     );

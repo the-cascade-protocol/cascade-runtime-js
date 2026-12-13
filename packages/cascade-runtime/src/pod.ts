@@ -19,8 +19,10 @@ import {
   type Exported,
   exportedNames,
   ExportedFiles,
+  fileBytes,
   filesBody,
   folderBody,
+  isFileBytes,
   MemoryFiles,
   parseReference,
   REFERENCE_KINDS,
@@ -125,13 +127,12 @@ export interface ImportOptions {
   readonly onProgress?: (progress: ImportProgress) => void | Promise<void>;
 }
 
-/** The first path of `files` whose value is neither bytes nor a Blob, with that value. */
+/** The first path of `files` whose value is no file's bytes (`isFileBytes`), with that value. */
 function badFile(
   files: ReadonlyMap<unknown, unknown>,
 ): { path: unknown; file: unknown } | undefined {
   for (const [path, file] of files)
-    if (!(file instanceof Uint8Array) && !(file instanceof Blob))
-      return { path, file };
+    if (!isFileBytes(file)) return { path, file };
   return undefined;
 }
 
@@ -285,13 +286,19 @@ export interface Pod {
    * authors it holds and writes nothing.
    */
   look(exported: string | Exported): Promise<readonly ExportSource[]>;
+  /**
+   * The bring-in the pod makes on its own call, with no session and so no audit record: an app with a session brings
+   * in with `session.import`, which leaves one. It stays only for a pod API host that gives no session, until the
+   * starter kit's hosts give an `app` (A3b removes it).
+   */
   import(
     exported: string | Exported,
     options?: ImportOptions,
   ): Promise<Imported>;
   /**
    * A connect to a server, saved as `connectFiles` saves it: its act and a version of the server's record (A16), and the
-   * matcher run taking the server (M20), on unless false.
+   * matcher run taking the server (M20), on unless false. Like `import`, the pod's own call, with no audit record: an
+   * app with a session connects with `session.connect`.
    */
   connect(saved: Exported, options?: { match?: boolean }): Promise<Done>;
   /**
@@ -944,8 +951,8 @@ class OpenPod implements Pod {
   }
 
   /**
-   * The body of an import or a connect of `files` (U1): none for files that are neither a Map of bytes and Blobs nor a
-   * path to them, whose digest is that of no bytes.
+   * The body of an import or a connect of `files` (U1). None, which U1 digests as no bytes, when `files` is neither a
+   * Map of bytes and Blobs nor the path of such files.
    */
   async #filesBody(files: unknown): Promise<string | undefined> {
     if (files instanceof Map)
@@ -953,14 +960,7 @@ class OpenPod implements Pod {
         ? undefined
         : filesBody(
             [...(files as Exported)].map(
-              ([path, file]) =>
-                [
-                  path,
-                  async () =>
-                    file instanceof Uint8Array
-                      ? file
-                      : new Uint8Array(await file.arrayBuffer()),
-                ] as const,
+              ([path, file]) => [path, () => fileBytes(file)] as const,
             ),
           );
     if (typeof files !== "string") return undefined;

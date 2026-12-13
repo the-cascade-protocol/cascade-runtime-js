@@ -1,4 +1,12 @@
-import { type Done, openPod, type Pod, type Session } from "cascade-runtime";
+import assert from "node:assert/strict";
+import {
+  type Done,
+  type ImportAnswer,
+  type NotWritten,
+  openPod,
+  type Pod,
+  type Session,
+} from "cascade-runtime";
 import { enterTurtle, judgeTurtle } from "../src/turtle-writes.js";
 
 /** The app the tests' writes are made through, as a package.json names it. */
@@ -19,6 +27,22 @@ export async function openWithSession(
 ): Promise<{ pod: Pod; session: Session }> {
   const pod = await openPod(folder, { ...options, app: APP });
   return { pod, session: await subjectSession(pod) };
+}
+
+/** What a call on a session answered, failing the test with the reason where it wrote nothing. */
+export function written<T extends object>(answer: T | NotWritten): T {
+  assert.ok(!("written" in answer), JSON.stringify(answer));
+  return answer as T;
+}
+
+/** Why a call on a session wrote nothing, or undefined where it wrote. */
+export function refusal(answer: ImportAnswer): string | undefined {
+  if (!("written" in answer)) return undefined;
+  const { refused, invalid } = answer as {
+    refused?: string;
+    invalid?: string[];
+  };
+  return refused ?? invalid?.join(", ");
 }
 
 /** The Turtle judgment filed for the pod's subject, on the internal path. */

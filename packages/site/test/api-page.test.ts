@@ -139,7 +139,7 @@ describe("The API page · apiSection", () => {
     const named = new Set(["look", "import", "pullFiles", "ask", "judge"]);
     const html = new TextDecoder().decode(
       apiPages(
-        "# T\n\n## A\n\n`look` first, `await pod.ask(q)`, then `pod.import(pullFiles(pull, name), { x })`, then `look()` again, and `pod.titled`.\n\n```ts\nawait pod.look(x);\n```\n\n## Judge\n\nNo span names it.\n",
+        "# T\n\n## A\n\n`look` first, `await pod.ask(q)`, then `session.import(pullFiles(pull, name), { x })`, then `look()` again, and `pod.titled`.\n\n```ts\nawait pod.look(x);\n```\n\n## Judge\n\nNo span names it.\n",
         "# R\n",
         PLAIN,
         named,
