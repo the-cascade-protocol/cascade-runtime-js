@@ -23,6 +23,7 @@ import {
   type JudgeAnswer,
   type JudgeBody,
   type JudgeVerdict,
+  type NamedKey,
   type NotWritten,
   type RetractAnswer,
   type RetractBody,
@@ -150,6 +151,139 @@ function resolver(refs: PodRefs): (name: string) => Referred | undefined {
 const termOf = (verdict: string): string =>
   `${CASCADE}${verdict.replace(/^./, (first) => first.toUpperCase())}`;
 
+const article = (word: string): string =>
+  `${/^[aeiou]/.test(word) ? "an" : "a"} ${word}`;
+
+/** The prefixes of the properties and terms a verdict's arm names, as the vocabulary binds them. */
+const PREFIXES: Readonly<Record<string, string>> = {
+  cascade: CASCADE,
+  prov: PROV,
+  dct: DCT,
+};
+const MEMBER = "prov:hadMember";
+const SUBJECT = "cascade:subject";
+/** The value the runtime gives each property an arm's `x-cascade-filled` lists: a person's own statement's basis. */
+const FILLED: Readonly<Record<string, string>> = {
+  "cascade:basis": "cascade:OwnerStatement",
+};
+
+/** `prefix:local`, checked to be of a prefix the judgment's Turtle declares. */
+function prefixed(name: string): string {
+  if (!Object.hasOwn(PREFIXES, name.split(":")[0]!))
+    throw new Error(
+      `${name} is of no prefix a judgment's Turtle declares: the runtime's schemas are stale or PREFIXES needs it`,
+    );
+  return name;
+}
+
+/**
+ * What a form of a name key's `x-cascade-named-by` names: what the thing it resolves to is, of which kind of record, the
+ * word for such things and how the form is written. A full name names a thing of any of its key's other forms.
+ */
+const FORMS: Readonly<
+  Record<
+    string,
+    { is: Referred["is"]; kind?: string; noun: string; written: string }
+  >
+> = {
+  recordReference: {
+    is: "record",
+    noun: "records",
+    written: "an @r reference",
+  },
+  medicationReference: {
+    is: "record",
+    kind: "medication",
+    noun: "records",
+    written: "an @r reference",
+  },
+  patientProfileReference: {
+    is: "profile",
+    noun: "patient profiles",
+    written: "a patient-profile: reference",
+  },
+  personReference: {
+    is: "person",
+    noun: "people",
+    written: "a person: reference",
+  },
+  revisionReference: {
+    is: "revision",
+    noun: "revisions",
+    written: "a revision: reference",
+  },
+};
+
+function formsOf(key: NamedKey) {
+  return key.named
+    .filter((form) => form !== "fullName")
+    .map((form) => {
+      const found = FORMS[form];
+      if (found === undefined)
+        throw new Error(
+          `${key.key} is named by ${form}, a form the runtime does not know: add it to FORMS`,
+        );
+      return found;
+    });
+}
+
+/** Each name a judge body gives, in its arm's order, with the key that gives it. */
+function judgedNames(
+  body: Record<string, unknown>,
+): { key: NamedKey; item: string }[] {
+  return VERDICTS[body["verdict"] as JudgeVerdict].names.flatMap((key) =>
+    [body[key.key] ?? []].flat().map((item) => ({ key, item: item as string })),
+  );
+}
+
+/**
+ * The Turtle of a person's judgment of `verdict`, named `id`: the things each of its arm's name keys names, under each
+ * property the key fills; the value the runtime gives each property the arm says it fills; the judgment it replaces; and
+ * who said it, in their role, with the model that drafted it.
+ */
+export function judgmentTurtle({
+  id,
+  verdict,
+  names,
+  author,
+  role,
+  model,
+  replaced,
+}: {
+  readonly id: string;
+  readonly verdict: JudgeVerdict;
+  readonly names: Readonly<Record<string, readonly string[]>>;
+  readonly author: string;
+  readonly role: string;
+  readonly model?: Model;
+  readonly replaced?: string;
+}): string {
+  const arm = VERDICTS[verdict];
+  const said = [`cascade:verdict ${prefixed(arm.term)}`];
+  for (const key of arm.names) {
+    const iris = [...new Set(names[key.key] ?? [])];
+    if (iris.length > 0)
+      for (const fill of key.fills)
+        said.push(
+          `${prefixed(fill)} ${iris.map((iri) => `<${iri}>`).join(" , ")}`,
+        );
+  }
+  for (const property of arm.filled) {
+    const value = FILLED[property];
+    if (value === undefined)
+      throw new Error(
+        `the verdict ${verdict} says the runtime fills ${property}, which it gives no value: add it to FILLED`,
+      );
+    said.push(`${prefixed(property)} ${prefixed(value)}`);
+  }
+  if (replaced !== undefined) said.push(`dct:replaces <${replaced}>`);
+  return `${Object.entries(PREFIXES)
+    .map(([prefix, namespace]) => `@prefix ${prefix}: <${namespace}> .\n`)
+    .join("")}<${id}> a cascade:Judgment ;
+  ${said.join(" ;\n  ")} ;
+${attributed(author, role, model)}`;
+}
+
 /** The audit records of calls that carried `id` and succeeded, newest first. */
 function succeeded(store: WriteContext["store"], id: string) {
   const found = [];
@@ -225,14 +359,13 @@ export async function writeCall(
   const said = typeof sent["saidBy"] === "string" ? sent["saidBy"] : undefined;
   const vocabulary =
     call === "enter" ? vocabularyOf(await core.vocabularyShapes()) : undefined;
+  const judgedBy = call === "judge" ? judgedNames(sent) : [];
   const things =
     call === "enter"
       ? namesIn(vocabulary!, sent["records"] as EnterRecord[])
-      : ((call === "judge"
-          ? sent["members"]
-          : call === "annotate"
-            ? sent["about"]
-            : [sent["what"]]) as string[]);
+      : call === "judge"
+        ? judgedBy.map(({ item }) => item)
+        : ((call === "annotate" ? sent["about"] : [sent["what"]]) as string[]);
   const items = [...things, ...(said === undefined ? [] : [said])];
   // A name no reference points at is invalid, unless it is a full name of something the pod holds: a thing the call does not take.
   const unreferred = (item: string) =>
@@ -258,7 +391,7 @@ export async function writeCall(
       `${held} is held by the pod and has no reference: ${
         held === said
           ? "saidBy is the subject or a related person, named by a person: reference or a full name that has one"
-          : `${call} takes ${call === "judge" ? "records" : call === "annotate" ? "records, documents or notes" : "a judgment, a note or a record"}, named by a reference or a full name that has one`
+          : `${call} takes ${call === "judge" ? "the things its verdict names" : call === "annotate" ? "records, documents or notes" : "a judgment, a note or a record"}, named by a reference or a full name that has one`
       }`,
     );
 
@@ -325,39 +458,70 @@ export async function writeCall(
   let turtle: string;
   switch (call) {
     case "judge": {
+      // Each name is held to its key's forms, in the arm's order; a key filling cascade:subject names the pod's subject.
       const verdict = sent["verdict"] as JudgeVerdict;
-      const members = resolved.map((each, at) => ({
-        ...each,
+      const arm = VERDICTS[verdict];
+      const named = judgedBy.map(({ key }, at) => ({
+        ...resolved[at]!,
+        key,
         item: things[at]!,
       }));
-      const unfit = members.find(({ is }) => is !== "record");
-      if (unfit !== undefined)
+      const nounOf = (key: NamedKey) =>
+        [...new Set(formsOf(key).map(({ noun }) => noun))].join(" or ");
+      for (const one of named) {
+        const forms = formsOf(one.key);
+        const subject = one.key.fills.includes(SUBJECT);
+        if (
+          !forms.some(({ is }) => is === one.is) ||
+          (subject && one.iri !== context.subject)
+        )
+          return refuse(
+            `${one.item} is ${article(subject && one.is === "person" ? "related person" : one.is)}: ${verdict}'s ${one.key.key} ${subject ? "is the pod's subject" : `are ${nounOf(one.key)}`}, named by ${[...new Set(forms.map(({ written }) => written))].join(" or ")} or a full name`,
+          );
+      }
+      const iris = (key: NamedKey) => [
+        ...new Set(
+          named.filter((one) => one.key === key).map(({ iri }) => iri),
+        ),
+      ];
+      const few = arm.names.find((key) => iris(key).length < key.min);
+      if (few !== undefined)
+        return refuse(`${verdict} takes at least ${few.min} ${nounOf(few)}`);
+      const unkinded = named
+        .map((one) => ({
+          ...one,
+          kinds: formsOf(one.key)
+            .filter(({ is }) => is === one.is)
+            .map(({ kind }) => kind),
+        }))
+        .find(
+          ({ kind, kinds }) =>
+            !kinds.includes(undefined) && !kinds.includes(kind),
+        );
+      if (unkinded !== undefined)
         return refuse(
-          `${unfit.item} is ${unfit.is === "entry" ? "an" : "a"} ${unfit.is}: a judgment's members are records, named by an @r reference or a full name`,
+          `${verdict} takes ${unkinded.kinds.map((kind) => `${kind!}s`).join(" or ")} only: ${unkinded.item} is ${article(unkinded.kind ?? unkinded.is)}`,
         );
-      const arm = VERDICTS[verdict];
-      const [member] = arm.members;
-      if (member === undefined)
-        throw new Error(
-          `the verdict ${verdict} has no member key in the generated table: the runtime's schemas are stale or the verdict needs a case of its own`,
-        );
-      const { min, named } = member;
-      const iris = [...new Set(members.map(({ iri }) => iri))];
-      if (iris.length < min)
-        return refuse(`${verdict} takes at least ${min} records`);
-      const unmedicated = members.find(({ kind }) => kind !== "medication");
-      if (named.includes("medicationReference") && unmedicated !== undefined)
-        return refuse(
-          `${verdict} takes medications only: ${unmedicated.item} is ${unmedicated.kind === "allergy" ? "an" : "a"} ${unmedicated.kind}`,
-        );
+      const members = [
+        ...new Set(
+          named
+            .filter(({ key }) => key.fills.includes(MEMBER))
+            .map(({ iri }) => iri),
+        ),
+      ];
       const replaced =
         arm.replaces.length === 0
           ? undefined
-          : store.standingJudgment(arm.replaces.map(termOf), author, iris);
-      turtle = `<${sent.id}> a <${CASCADE}Judgment> ;
-  <${CASCADE}verdict> <${termOf(verdict)}> ;
-  <${PROV}hadMember> ${iris.map((iri) => `<${iri}>`).join(" , ")} ;
-${replaced === undefined ? "" : `  <${DCT}replaces> <${replaced}> ;\n`}${attributed(author, role, model)}`;
+          : store.standingJudgment(arm.replaces.map(termOf), author, members);
+      turtle = judgmentTurtle({
+        id: sent.id,
+        verdict,
+        names: Object.fromEntries(arm.names.map((key) => [key.key, iris(key)])),
+        author,
+        role,
+        ...(model === undefined ? {} : { model }),
+        ...(replaced === undefined ? {} : { replaced }),
+      });
       break;
     }
     case "annotate": {

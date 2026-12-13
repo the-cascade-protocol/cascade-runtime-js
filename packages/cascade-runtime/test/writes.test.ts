@@ -539,7 +539,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       verdict: "about",
       subject,
       members: [mine!],
-    } as never);
+    });
     assert.match(
       (claimed as { judgment: string }).judgment,
       /^judgment:[0-9a-f]{12}$/,
@@ -558,7 +558,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       verdict: "notAbout",
       subject,
       members: [theirs!],
-    } as never);
+    });
     assert.deepEqual(reasons(), [`${CASCADE}PatientProfileJudgedNotAbout`]);
     assert.deepEqual(
       [about, notAbout].map((call) =>
@@ -797,7 +797,9 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "an About that names no subject",
           () => judgeBody({ verdict: "about", members: [profileRef] }),
-          { refused: /^about takes subject: The pod's subject.*It got none\.$/ },
+          {
+            refused: /^about takes subject: The pod's subject.*It got none\.$/,
+          },
         ],
         [
           "an About over a record",
@@ -812,7 +814,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "an About for a related person",
           () => about({ subject: sallyRef }),
-          { refused: /is a related person: about's subject is the pod's subject/ },
+          {
+            refused:
+              /is a related person: about's subject is the pod's subject/,
+          },
         ],
         [
           "a NotAbout for a record",
