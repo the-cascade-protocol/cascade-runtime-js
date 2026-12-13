@@ -4,12 +4,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import {
-  type ImportOptions,
-  type Imported,
+  type ImportWritten,
   type Pod,
   pullFiles,
+  type SessionImportOptions,
 } from "cascade-runtime";
 import { componentsOf } from "@cascade-runtime/runtime/node";
+import { refusal, subjectSession } from "./writing.js";
 
 /**
  * A person's record the fhir-r4 adapter commits, by the id a row names it with: its gzipped Bundle's path in the
@@ -169,17 +170,23 @@ export function pullOf(
 export async function importedAsTheApp(
   pod: Pod,
   pull: ReadonlyMap<string, Uint8Array>,
-  onProgress?: ImportOptions["onProgress"],
-): Promise<Imported> {
-  const filed = await pod.import(pull, {
+  onProgress?: SessionImportOptions["onProgress"],
+): Promise<ImportWritten> {
+  const filed = await (
+    await subjectSession(pod)
+  ).import(pull, {
     claimProfiles: (named) => named,
     match: false,
     ...(onProgress !== undefined && { onProgress }),
   });
-  if (filed.activity === undefined) return filed;
+  const refused = refusal(filed);
+  if (refused !== undefined)
+    throw new Error(`the import was refused: ${refused}`);
+  const done = filed as ImportWritten;
+  if (done.activity === undefined) return done;
   // The runtime marks `judging` only when it claims a profile; the match is a step of it all the same.
-  if (filed.claimedProfiles.length === 0)
+  if (done.claimedProfiles.length === 0)
     await onProgress?.({ part: "judging", done: 0, of: 1 });
-  const matched = await pod.match(filed.activity);
-  return { ...filed, matched };
+  const matched = await pod.match(done.activity);
+  return { ...done, matched: { ...matched, wrote: [...matched.wrote] } };
 }

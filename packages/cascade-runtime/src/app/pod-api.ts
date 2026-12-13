@@ -26,10 +26,17 @@ import {
   serverReport,
   type SignIn,
 } from "../connect/index.js";
-import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
+import {
+  type Imported,
+  type ImportOptions,
+  ownerAbout,
+  type ImportProgress,
+  type Pod,
+  type UnsessionedCalls,
+} from "../pod.js";
 import type { Session } from "../session.js";
 import { judgeTurtle } from "../turtle-writes.js";
-import type { JsonCall } from "../writes.js";
+import type { ImportAnswer, JsonCall, NotWritten } from "../writes.js";
 import type { Row } from "../row-text.js";
 import {
   citedLabChange,
@@ -359,6 +366,21 @@ function refusedBy(answer: object): string | undefined {
   if ("invalid" in answer) return (answer.invalid as string[]).join(", ");
   return "refused" in answer ? (answer.refused as string) : undefined;
 }
+
+/** Whether a bring-in's answer, from a session or from the pod's own call, wrote nothing. */
+function wroteNothing(
+  answer: Imported | ImportAnswer,
+): answer is NotWritten | (Imported & { refused: string }) {
+  return (
+    "written" in answer || ("refused" in answer && answer.refused !== undefined)
+  );
+}
+
+/**
+ * The pod's own bring-in and connect, on no session and so with no audit record, which are not on `Pod`: every pod a
+ * host gives is the runtime's, which has them. Only a host that gives no session is brought in through them.
+ */
+const ownCalls = (pod: Pod): UnsessionedCalls => pod as UnsessionedCalls;
 
 /**
  * The owner's About for `profile`, on the host's session for the pod: the person says the hospital's patient is them.
@@ -1142,7 +1164,7 @@ export function podApi(
       );
       const refused = refusedBy(
         session === undefined
-          ? await pod.connect(files)
+          ? await ownCalls(pod).connect(files)
           : await session.connect(files),
       );
       if (refused !== undefined) connection.notRecorded = `Refused: ${refused}`;
@@ -1343,7 +1365,7 @@ export function podApi(
       try {
         const session = await host.session?.(pod);
         const earlier = connection.profiles;
-        const importing: NonNullable<Parameters<Pod["import"]>[1]> = {
+        const importing: ImportOptions = {
           match: false,
           onProgress: (part) => {
             if (
@@ -1366,15 +1388,14 @@ export function podApi(
         };
         const answered =
           session === undefined
-            ? await pod.import(files, importing)
+            ? await ownCalls(pod).import(files, importing)
             : await session.import(files, importing);
-        const refused = refusedBy(answered);
-        if (refused !== undefined) {
+        if (wroteNothing(answered)) {
           connection.imported = true;
-          connection.failed = `Refused: ${refused}`;
+          connection.failed = `Refused: ${refusedBy(answered)}`;
           return;
         }
-        const done = answered as Exclude<typeof answered, { written: false }>;
+        const done = answered;
         const filed = done.wrote.length > 0;
         if (filed) connection.matchOwed = true;
         let titling: boolean;

@@ -38,7 +38,7 @@ It never writes a pod's files, and reads them only through `pod.store`. It never
 thing: it uses the templates' placeholders and the IRIs a call returned. It never imports or claims what the person
 has not said is theirs. It opens a folder once, awaits each call, and passes no address.
 
-A result with `refused` is the rules turning the person's data down: nothing was written, so show them the reason. The JSON writes (`judge`, `annotate`, `retract`) say it as `{ written: false, refused }`, or `{ written: false, invalid }` for references that name nothing. A
+A result with `refused` is the rules turning the person's data down: nothing was written, so show them the reason. The JSON writes (`judge`, `annotate`, `retract`, and `import` and `connect` on a session) say it as `{ written: false, refused }`, or `{ written: false, invalid }` for references that name nothing. A
 thrown error is the app's mistake: an unknown kind, a member that names no record, a folder holding files but no pod,
 a call after `close`. Only `look` of a folder or file that is no export is the
 person's doing, caught below.
@@ -108,7 +108,10 @@ On each export or downloaded C-CDA file the person picks, `look` reads its index
 and writes nothing: one source per hospital server, or per document's custodian,
 with its `name`, a FHIR source's `server`, `records` by kind, a C-CDA's entries
 per `sections` title, the times `received`, and `holdsSubjectsRecords`. Ask the person
-whether the export is theirs; `import` it only after a yes. On a no, call nothing: the pod keeps none of it.
+whether the export is theirs; `session.import` it only after a yes. On a no, call nothing: the pod keeps none of it.
+An import is a write like the others: it is a call on the session, the pod has none, and it leaves an audit record, done
+or refused, naming the person, the app, the import and each document it kept, never a record. A refused import answers
+`{ written: false, refused }`, or `{ written: false, invalid }` for a `claimProfiles` reference that names no profile.
 
 ```js
 async function bringIn(folder, { claim = true, ...options } = {}) {
@@ -123,12 +126,15 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
   if (!(await askPerson("Are these records yours?", sources))) return undefined;
   // An import claims no profile by itself. The yes above is for every patient the export names, so the function returns
   // them all: the import files an About for each it names that nothing answers yet, and the pod is rebuilt once for both.
-  const filed = await pod.import(folder, {
+  const filed = await session.import(folder, {
     ...options,
     match: false,
     ...(claim && { claimProfiles: (named) => named }),
   });
-  if (filed.refused) await showPerson(`Not brought in: ${filed.refused}`);
+  if (filed.written === false) {
+    await showPerson(`Not brought in: ${filed.refused ?? filed.invalid.join(", ")}`);
+    return filed;
+  }
   if (options.match !== false && filed.activity) await pod.match(filed.activity);
   const { claimedProfiles, unclaimedProfiles } = filed;
   const { disclaimedProfiles, heldBackProfiles } = filed;
@@ -176,10 +182,11 @@ The same calls run in Node and in a browser:
 
 - `connect(row, registration, { signIn })` signs the person in to the hospital a
   directory row names, as a SMART patient launch, and gives a `Connection`;
-- `pod.connect(connectFiles(await serverReport(connection), name))` keeps what
+- `session.connect(connectFiles(await serverReport(connection), name))` keeps what
   the server reports of itself, its `CapabilityStatement` and the SMART
   configuration the sign-in read, and the client id, as a version of the
-  server's record: the pod's record of the connect;
+  server's record: the pod's record of the connect, which leaves an audit record
+  as every write on a session does;
 - `pull(connection, DEMO_PLAN)` fetches the record, and gives a `Pull`;
 - `bringIn(pullFiles(pull, name))` brings it in, as it does an export.
 
@@ -257,17 +264,23 @@ const connection = await connect(
   },
 );
 const record = await pull(connection, DEMO_PLAN);
-const hospitalPod = await openPod("pods/hospital");
+const hospitalPod = await openPod("pods/hospital", {
+  app: { name: "my-health-app", version: "1.0.0" },
+});
+const hospitalSession = await hospitalPod.session({
+  requestingPerson: hospitalPod.subject,
+});
 const files = pullFiles(record, "cascade-north-1");
 if (
   await askPerson("Are these records yours?", await hospitalPod.look(files))
 ) {
-  const brought = await hospitalPod.import(files, {
+  const brought = await hospitalSession.import(files, {
     claimProfiles: (named) => named,
     match: false,
   });
-  if (brought.refused) await showPerson(`Not brought in: ${brought.refused}`);
-  if (brought.activity) await hospitalPod.match(brought.activity);
+  if (brought.written === false)
+    await showPerson(`Not brought in: ${brought.refused ?? brought.invalid.join(", ")}`);
+  else if (brought.activity) await hospitalPod.match(brought.activity);
 }
 await hospitalPod.close();
 ```
@@ -623,7 +636,7 @@ await confirmClaims(await bringIn(pickExport()));
 
 ## The steps run separately
 
-After the yes, `import` with `{ match: false }` and no `claimProfiles` only files. It claims nothing, so each profile
+After the yes, `session.import` with `{ match: false }` and no `claimProfiles` only files. It claims nothing, so each profile
 is asked about alone. (`claimProfiles` names the profiles the person confirmed beforehand, as a list or as a
 function of the profiles the import names.) An About, that a profile is the person's, is `judge` with `verdict:
 "about"` (see [Judge](#judge)); `claimProfiles` files the same judgment. Then `match` the import's `activity`.

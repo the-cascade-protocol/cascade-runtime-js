@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
-  type ImportOptions,
-  openPod,
   ownerAbout,
   type Pod,
   pullFiles,
+  type Session,
+  type SessionImportOptions,
 } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
-import { APP, judgeAsSubject } from "./writing.js";
+import { judgeAsSubject, openWithSession, written } from "./writing.js";
 
 // Priya's Kestrel Harbor C-CDA, imported again each time with another potassium value, so that each import writes a
 // revision whose version names its patient profile. What the person said of that profile before an import decides which list
@@ -27,6 +27,7 @@ const ownerNotAbout = (pod: Pod, profile: string) =>
 describe("the profiles an import names, by what the person said of them", () => {
   let folder: string;
   let pod: Pod;
+  let session: Session;
   let summary: string;
   let copies = 0;
   /** The C-CDA with a potassium value it has not had yet, an export the pod does not hold. */
@@ -42,9 +43,9 @@ describe("the profiles an import names, by what the person said of them", () => 
     return path;
   };
   const imported = async () => {
-    const done = await pod.import(await another(), { claimProfiles: [] });
-    assert.equal(done.refused, undefined, done.refused);
-    return done;
+    return written(
+      await session.import(await another(), { claimProfiles: [] }),
+    );
   };
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), "import-profiles-"));
@@ -52,7 +53,7 @@ describe("the profiles an import names, by what the person said of them", () => 
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
       "utf8",
     );
-    pod = await openPod(undefined, { app: APP });
+    ({ pod, session } = await openWithSession());
   });
   after(async () => {
     await pod.close();
@@ -81,14 +82,15 @@ describe("the profiles an import names, by what the person said of them", () => 
   });
 
   it("looks at a source that sent her records as one that holds them", async () => {
-    const fresh = await openPod();
+    const { pod: fresh, session: onFresh } = await openWithSession();
     try {
       const path = await another();
       const before = await fresh.look(path);
-      const done = await fresh.import(path, {
-        claimProfiles: (named) => named,
-      });
-      assert.equal(done.refused, undefined, done.refused);
+      written(
+        await onFresh.import(path, {
+          claimProfiles: (named) => named,
+        }),
+      );
       const after = await fresh.look(path);
       assert.deepEqual(
         [before, after].map((sources) =>
@@ -153,14 +155,14 @@ const threePatients = () =>
 const claimed = (done: { claimedProfiles: readonly { profile: string }[] }) =>
   done.claimedProfiles.map(({ profile }) => profile).sort();
 
-describe("the profiles an import claims · pod.import({ claimProfiles })", () => {
+describe("the profiles an import claims · session.import({ claimProfiles })", () => {
   /** The three profiles the pull names, in the order of their IRIs. */
   let named: string[];
   before(async () => {
-    const pod = await openPod();
+    const { pod, session } = await openWithSession();
     try {
       named = [
-        ...(await pod.import(threePatients(), { match: false }))
+        ...written(await session.import(threePatients(), { match: false }))
           .unclaimedProfiles,
       ];
     } finally {
@@ -169,16 +171,18 @@ describe("the profiles an import claims · pod.import({ claimProfiles })", () =>
   });
   /** `claimProfiles` given to an import into a new pod, and what it claimed and left unclaimed. */
   const claiming = async (
-    claimProfiles: ImportOptions["claimProfiles"],
+    claimProfiles: SessionImportOptions["claimProfiles"],
     first?: (pod: Pod) => Promise<unknown>,
   ) => {
-    const pod = await openPod(undefined, { app: APP });
+    const { pod, session } = await openWithSession();
     try {
       await first?.(pod);
-      const done = await pod.import(threePatients(), {
-        claimProfiles,
-        match: false,
-      });
+      const done = written(
+        await session.import(threePatients(), {
+          claimProfiles,
+          match: false,
+        }),
+      );
       return {
         claimed: claimed(done),
         unclaimed: [...done.unclaimedProfiles],
@@ -217,7 +221,7 @@ describe("the profiles an import claims · pod.import({ claimProfiles })", () =>
   ] as const)
     it(`claims, given ${title}, exactly the listed profiles the import names, once each, and leaves the rest unclaimed`, async () => {
       const done = await claiming(
-        (list as (p: string[]) => ImportOptions["claimProfiles"])(named),
+        (list as (p: string[]) => SessionImportOptions["claimProfiles"])(named),
       );
       const expected = claims.map((at) => named[at]!).sort();
       assert.deepEqual(done.claimed, expected);
@@ -248,16 +252,18 @@ describe("the profiles an import claims · pod.import({ claimProfiles })", () =>
       [1],
       Promise.resolve([]),
     ]) {
-      const pod = await openPod();
+      const { pod, session } = await openWithSession();
       try {
         await assert.rejects(
-          pod.import(threePatients(), {
+          session.import(threePatients(), {
             claimProfiles: (() => returned) as never,
           }),
           /^TypeError: pod\.import options\.claimProfiles, a function, returned /,
         );
         // The pull was filed before the function was asked; none of its profiles was claimed.
-        const again = await pod.import(threePatients(), { match: false });
+        const again = written(
+          await session.import(threePatients(), { match: false }),
+        );
         assert.deepEqual(again.wrote, []);
         const unanswered = (
           (await pod.store.review()) as readonly { kind: string }[]
@@ -301,12 +307,12 @@ describe("the profiles an import claims · pod.import({ claimProfiles })", () =>
   });
 });
 
-describe("telling how far an import has got · pod.import({ onProgress })", () => {
+describe("telling how far an import has got · session.import({ onProgress })", () => {
   it("tells `loading the adapter`, `converting`, `saving` and `judging` in that order, counting the claims and the matcher's run upward", async () => {
     const told: { part: string; done?: number; of?: number }[] = [];
-    const pod = await openPod();
+    const { pod, session } = await openWithSession();
     try {
-      await pod.import(threePatients(), {
+      await session.import(threePatients(), {
         claimProfiles: (given) => given.slice(0, 2),
         onProgress: (part) => void told.push({ ...part }),
       });
@@ -328,12 +334,12 @@ describe("telling how far an import has got · pod.import({ onProgress })", () =
   it("throws the callback's own error when it throws at its first call, and writes nothing to the pod's folder", async () => {
     const at = await mkdtemp(join(tmpdir(), "import-progress-"));
     try {
-      const pod = await openPod(at);
+      const { pod, session } = await openWithSession(at);
       const held = await readdir(at, { recursive: true });
       const thrown = new Error("not told");
       try {
         await assert.rejects(
-          pod.import(threePatients(), {
+          session.import(threePatients(), {
             onProgress: () => {
               throw thrown;
             },

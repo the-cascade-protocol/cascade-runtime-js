@@ -3,15 +3,19 @@ import { openPod } from "cascade-runtime";
 import { keptStore } from "cascade-runtime/store";
 
 const exportFolder = argv[2];
-const pod = await openPod("alex-pod", { store: keptStore });
+const pod = await openPod("alex-pod", {
+  store: keptStore,
+  app: { name: "my-health-app", version: "1.0.0" },
+});
+const session = await pod.session({ requestingPerson: pod.subject });
 
 const seen = await pod.look(exportFolder);
 stderr.write(`${JSON.stringify(seen)}\n`);
 
-const imported = await pod.import(exportFolder, {
+const imported = await session.import(exportFolder, {
   claimProfiles: (named) => named,
 });
-if (imported.refused)
+if (imported.written === false)
   throw new Error(`the import was refused: ${imported.refused}`);
 
 const { items: entries } = await pod.store.entries({

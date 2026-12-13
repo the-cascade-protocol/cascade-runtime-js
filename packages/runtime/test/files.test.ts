@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { after, before, describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
 import { ExportedFiles, folderOf, MemoryFiles } from "../src/files.js";
+import { Refusal } from "../src/refusal.js";
 import {
   type FolderPack,
   packFolder,
@@ -310,6 +311,29 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
         read?.fill(0);
         assert.equal(text(original), "abc", `${path} after the copy changed`);
       }
+    });
+
+    it("reads the bytes a view of any kind or a Blob holds, and refuses a file that is neither with a Refusal", async () => {
+      const files = new ExportedFiles(
+        new Map<string, unknown>([
+          ["a/view.xml", new DataView(bytes("xabcx").buffer, 1, 3)],
+          ["a/wide.xml", new Uint16Array(bytes("ab").buffer)],
+          ["a/blob.xml", new Blob(["abc"])],
+          ["a/text.xml", "abc"],
+          ["a/number.xml", 7],
+        ]) as ReadonlyMap<string, Uint8Array>,
+        "a",
+      );
+      assert.deepEqual(
+        await Promise.all(
+          ["a/view.xml", "a/wide.xml", "a/blob.xml"].map(async (path) =>
+            text(await files.read(path)),
+          ),
+        ),
+        ["abc", "ab", "abc"],
+      );
+      for (const path of ["a/text.xml", "a/number.xml"])
+        await assert.rejects(files.read(path), Refusal, path);
     });
   });
 });

@@ -126,7 +126,7 @@ const callAnchor = (name: string): string => `${CALL_ANCHOR_PREFIX}${name}`;
 
 /**
  * The calls an inline code span names: each of `calls` that it writes with a parenthesis after it, wherever in the span
- * (`pod.import(pullFiles(pull, name))` names both), or that is the whole span, with or without a `pod.` before it
+ * (`session.import(pullFiles(pull, name))` names both), or that is the whole span, with or without a `pod.` before it
  * (`ask`, `pod.look`). A property or a name inside a longer span, such as `pod.titled`, is not a call.
  */
 function callsNamed(

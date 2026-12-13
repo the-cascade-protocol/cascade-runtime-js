@@ -120,7 +120,7 @@ describe("The API page · apiSection", () => {
   });
 
   describe("given the package as it stands, `callNames()`", () => {
-    it("holds the functions the index exports and the methods of `Pod`, and no class, property or helper", async () => {
+    it("holds the functions the index exports and the methods of `Pod` and `Session`, and no class, property or helper", async () => {
       const names = await callNames(ROOT);
       for (const name of [
         "openPod",
@@ -128,6 +128,7 @@ describe("The API page · apiSection", () => {
         "look",
         "retitle",
         "agreement",
+        "import",
       ])
         assert.ok(names.has(name), name);
       for (const name of ["Refusal", "titled", "text", "iri"])
@@ -139,7 +140,7 @@ describe("The API page · apiSection", () => {
     const named = new Set(["look", "import", "pullFiles", "ask", "judge"]);
     const html = new TextDecoder().decode(
       apiPages(
-        "# T\n\n## A\n\n`look` first, `await pod.ask(q)`, then `pod.import(pullFiles(pull, name), { x })`, then `look()` again, and `pod.titled`.\n\n```ts\nawait pod.look(x);\n```\n\n## Judge\n\nNo span names it.\n",
+        "# T\n\n## A\n\n`look` first, `await pod.ask(q)`, then `session.import(pullFiles(pull, name), { x })`, then `look()` again, and `pod.titled`.\n\n```ts\nawait pod.look(x);\n```\n\n## Judge\n\nNo span names it.\n",
         "# R\n",
         PLAIN,
         named,

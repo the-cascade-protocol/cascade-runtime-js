@@ -41,7 +41,16 @@ configureTables({ checkOnOpen: false });
 
 if (command === "build") {
   const [title, ...downloads] = rest;
-  const opened = await openPod(pod, { title });
+  // A build whose pod has no `import`, bringing in being a session's call, is opened with an app, as a session needs.
+  // An earlier build takes no `app`.
+  const app = { name: "cascade-evals", version: "0.0.0" };
+  const opened = await openPod(pod, { title, app }).catch(() =>
+    openPod(pod, { title }),
+  );
+  const importer =
+    typeof opened.import === "function"
+      ? opened
+      : await opened.session({ requestingPerson: opened.subject });
   const imports = [];
   try {
     for (const path of downloads) {
@@ -57,7 +66,7 @@ if (command === "build") {
       // imported: a pinned earlier build of cascade-runtime does not export `ownerAbout`. A build whose pod has no
       // `judge`, its writes being a session's, claims them all through the import's function of the profiles it names.
       const claiming = typeof opened.judge !== "function";
-      const done = await opened.import(path, {
+      const done = await importer.import(path, {
         match: false,
         ...(claiming ? { claimProfiles: (named) => named } : {}),
       });

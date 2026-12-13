@@ -6,12 +6,14 @@ import { pathToFileURL } from "node:url";
 import { openPod } from "cascade-runtime";
 import { importClaimingEveryProfile } from "./claiming.js";
 import { syntheticPull } from "./import-bench.js";
+import { APP } from "./writing.js";
 
 /**
  * What a pull whose bytes change and whose state does not writes to a pod (A10, ruling 5.5 of
  * the-cascade-protocol/cascade-vocabulary#415): a synthetic pull of the D0 bench's shape is imported, imported again with its
  * Bundle restamped in its `meta`, and imported once more; the files and bytes each import added to the pod's folder are
- * printed. The restamped import writes 3 files, the Bundle's bytes among them, and the same bytes again write none.
+ * printed. The restamped import writes 3 files, the Bundle's bytes among them, and the same bytes again write none;
+ * each import is made on a session, so each also files its audit record, a file more in every count.
  *
  * Run it as `npm run bench:restamp -- 20 200 1000`.
  */
@@ -62,7 +64,7 @@ export interface Restamped {
 /** What each of the three imports added to the pod's folder, for a pull of `resources`. */
 export async function restampBench(resources: number): Promise<Restamped> {
   const folder = await mkdtemp(join(tmpdir(), "restamp-bench-"));
-  const pod = await openPod(folder);
+  const pod = await openPod(folder, { app: APP });
   try {
     const pull = syntheticPull(resources, { repeats: false });
     const steps: Counted[] = [];

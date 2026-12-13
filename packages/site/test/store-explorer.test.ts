@@ -22,21 +22,23 @@ import { type ExplorerData, explorerBuild } from "../src/explorer.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const KIT = "priya-natarajan";
+const APP = { name: "cascade-site-tests", version: "0.0.0" };
 
 describe("the explorer of a pod read from the store", () => {
   let folder: string;
   let data: ExplorerData;
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), "store-explorer-"));
-    const pod = await openPod(folder, { store: keptStore });
+    const pod = await openPod(folder, { store: keptStore, app: APP });
+    const session = await pod.session({ requestingPerson: pod.subject });
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, {
+      const imported = await session.import(download, {
         claimProfiles: (named) => named,
       });
-      assert.equal(imported.refused, undefined, imported.refused);
+      assert.ok(!("written" in imported), JSON.stringify(imported));
     }
     await pod.close();
     const vocabulary = await localVocabulary(ROOT);

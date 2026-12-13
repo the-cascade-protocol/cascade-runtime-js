@@ -19,8 +19,10 @@ import {
   type Exported,
   exportedNames,
   ExportedFiles,
+  fileBytes,
   filesBody,
   folderBody,
+  isFileBytes,
   MemoryFiles,
   parseReference,
   REFERENCE_KINDS,
@@ -125,13 +127,12 @@ export interface ImportOptions {
   readonly onProgress?: (progress: ImportProgress) => void | Promise<void>;
 }
 
-/** The first path of `files` whose value is neither bytes nor a Blob, with that value. */
+/** The first path of `files` whose value is no file's bytes (`isFileBytes`), with that value. */
 function badFile(
   files: ReadonlyMap<unknown, unknown>,
 ): { path: unknown; file: unknown } | undefined {
   for (const [path, file] of files)
-    if (!(file instanceof Uint8Array) && !(file instanceof Blob))
-      return { path, file };
+    if (!isFileBytes(file)) return { path, file };
   return undefined;
 }
 
@@ -285,21 +286,12 @@ export interface Pod {
    * authors it holds and writes nothing.
    */
   look(exported: string | Exported): Promise<readonly ExportSource[]>;
-  import(
-    exported: string | Exported,
-    options?: ImportOptions,
-  ): Promise<Imported>;
   /**
-   * A connect to a server, saved as `connectFiles` saves it: its act and a version of the server's record (A16), and the
-   * matcher run taking the server (M20), on unless false.
-   */
-  connect(saved: Exported, options?: { match?: boolean }): Promise<Done>;
-  /**
-   * A session for the person `requestingPerson` names, which every write is made on: the pod's subject or a related
-   * person it holds, by a `person:` reference or IRI, or null for no one, given so on purpose. Nothing defaults, and
-   * nothing is authenticated. The pod itself writes nothing a person said: each write is a session's, and leaves an
-   * audit record naming the person, the app the pod was opened with and the call (U1), which `store.audit` lists.
-   * Throws `Refusal` for a pod opened with no app, and for a person left out, empty, or not held.
+   * A session for the person `requestingPerson` names, which every write is made on, an import and a connect too: the
+   * pod's subject or a related person it holds, by a `person:` reference or IRI, or null for no one, given so on
+   * purpose. Nothing defaults, and nothing is authenticated. The pod itself writes nothing a person said: each write is
+   * a session's, and leaves an audit record naming the person, the app the pod was opened with and the call (U1), which
+   * `store.audit` lists. Throws `Refusal` for a pod opened with no app, and for a person left out, empty, or not held.
    */
   session(options: { requestingPerson: string | null }): Promise<Session>;
   /**
@@ -369,6 +361,23 @@ export interface Pod {
    */
   retitle(title: string): Promise<void>;
   close(): Promise<void>;
+}
+
+/**
+ * The bring-in and the connect a pod makes on its own call, with no session and so no audit record. They are not on
+ * `Pod` and this type is not exported from the package: the pod API's host that gives no session brings in and records
+ * a connect through it, until the starter kit's hosts give an `app` (A3b).
+ */
+export interface UnsessionedCalls extends Pod {
+  import(
+    exported: string | Exported,
+    options?: ImportOptions,
+  ): Promise<Imported>;
+  /**
+   * A connect to a server, saved as `connectFiles` saves it: its act and a version of the server's record (A16), and the
+   * matcher run taking the server (M20), on unless false.
+   */
+  connect(saved: Exported, options?: { match?: boolean }): Promise<Done>;
 }
 
 /** A source of an export or a download: a hospital's FHIR server, or a document's custodian. */
@@ -600,7 +609,7 @@ function newBase(): string {
   return `pod://${randomId().slice(UUID.length)}/`;
 }
 
-class OpenPod implements Pod {
+class OpenPod implements UnsessionedCalls {
   readonly store: StoreCalls;
   readonly refs: PodRefs;
   readonly #kept: KeptStore;
@@ -944,8 +953,8 @@ class OpenPod implements Pod {
   }
 
   /**
-   * The body of an import or a connect of `files` (U1): none for files that are neither a Map of bytes and Blobs nor a
-   * path to them, whose digest is that of no bytes.
+   * The body of an import or a connect of `files` (U1). None, which U1 digests as no bytes, when `files` is neither a
+   * Map of bytes and Blobs nor the path of such files.
    */
   async #filesBody(files: unknown): Promise<string | undefined> {
     if (files instanceof Map)
@@ -953,14 +962,7 @@ class OpenPod implements Pod {
         ? undefined
         : filesBody(
             [...(files as Exported)].map(
-              ([path, file]) =>
-                [
-                  path,
-                  async () =>
-                    file instanceof Uint8Array
-                      ? file
-                      : new Uint8Array(await file.arrayBuffer()),
-                ] as const,
+              ([path, file]) => [path, () => fileBytes(file)] as const,
             ),
           );
     if (typeof files !== "string") return undefined;
@@ -1665,7 +1667,7 @@ export async function openPodWith(
     /** The app, by its package URL, that every session on the pod writes through. */
     app?: string;
   } = {},
-): Promise<Pod> {
+): Promise<UnsessionedCalls> {
   const { key } = options;
   const encrypted = key !== undefined;
   const parts =

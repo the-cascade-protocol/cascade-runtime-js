@@ -12,7 +12,7 @@ import { kitDownload } from "cascade-runtime/fixtures";
 import { requestBodyDigest } from "@cascade-runtime/runtime";
 import { TOOL_READS } from "../src/store-tools.js";
 import { canonicalJson } from "../src/writes.js";
-import { APP, enterAsSubject } from "./writing.js";
+import { APP, enterAsSubject, subjectSession } from "./writing.js";
 import { checkedPod } from "./answers.js";
 
 // An app writes a person's judgments, notes and retractions with JSON calls on a session (the vocabulary's
@@ -109,11 +109,13 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, {
+      const imported = await (
+        await subjectSession(pod)
+      ).import(download, {
         match: false,
         claimProfiles: (named) => named,
       });
-      assert.equal(imported.refused, undefined, imported.refused);
+      assert.ok(!("written" in imported), JSON.stringify(imported));
     }
     const family = await enterAsSubject(
       pod,
@@ -524,8 +526,8 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         .filter(({ kind }) => kind === "profile-unanswered")
         .map(({ aboutRef }) => aboutRef ?? "");
     const before = unanswered();
-    const pulled = await pod.import(twoPatients(), { match: false });
-    assert.equal(pulled.refused, undefined, pulled.refused);
+    const pulled = await session.import(twoPatients(), { match: false });
+    assert.ok(!("written" in pulled), JSON.stringify(pulled));
     const [mine, theirs] = unanswered().filter((one) => !before.includes(one));
     const subject = pod.store.subjects()[0]?.ref ?? "";
     const leftOutFor = (profile: string) =>
