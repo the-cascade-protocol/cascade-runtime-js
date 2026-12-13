@@ -227,6 +227,13 @@ function formsOf(key: NamedKey) {
     });
 }
 
+const nounOf = (key: NamedKey) =>
+  [...new Set(formsOf(key).map(({ noun }) => noun))].join(" or ");
+
+/** What a verdict's name key takes, as a refusal says it. */
+const takes = (verdict: string, key: NamedKey) =>
+  `${verdict}'s ${key.key} ${key.fills.includes(SUBJECT) ? "is the pod's subject" : `are ${nounOf(key)}`}`;
+
 /** Each name a judge body gives, in its arm's order, with the key that gives it. */
 function judgedNames(
   body: Record<string, unknown>,
@@ -391,7 +398,14 @@ export async function writeCall(
       `${held} is held by the pod and has no reference: ${
         held === said
           ? "saidBy is the subject or a related person, named by a person: reference or a full name that has one"
-          : `${call} takes ${call === "judge" ? "the things its verdict names" : call === "annotate" ? "records, documents or notes" : "a judgment, a note or a record"}, named by a reference or a full name that has one`
+          : `${
+              call === "judge"
+                ? takes(
+                    sent["verdict"] as string,
+                    judgedBy.find(({ item }) => item === held)!.key,
+                  )
+                : `${call} takes ${call === "annotate" ? "records, documents or notes" : "a judgment, a note or a record"}`
+            }, named by a reference or a full name that has one`
       }`,
     );
 
@@ -466,8 +480,6 @@ export async function writeCall(
         key,
         item: things[at]!,
       }));
-      const nounOf = (key: NamedKey) =>
-        [...new Set(formsOf(key).map(({ noun }) => noun))].join(" or ");
       for (const one of named) {
         const forms = formsOf(one.key);
         const subject = one.key.fills.includes(SUBJECT);
@@ -476,7 +488,7 @@ export async function writeCall(
           (subject && one.iri !== context.subject)
         )
           return refuse(
-            `${one.item} is ${article(subject && one.is === "person" ? "related person" : one.is)}: ${verdict}'s ${one.key.key} ${subject ? "is the pod's subject" : `are ${nounOf(one.key)}`}, named by ${[...new Set(forms.map(({ written }) => written))].join(" or ")} or a full name`,
+            `${one.item} is ${article(subject && one.is === "person" ? "related person" : one.is)}: ${takes(verdict, one.key)}, named by ${[...new Set(forms.map(({ written }) => written))].join(" or ")} or a full name${subject ? `: the pod's own subject, as store.subjects() gives it` : ""}`,
           );
       }
       const iris = (key: NamedKey) => [

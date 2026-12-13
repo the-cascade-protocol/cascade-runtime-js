@@ -816,7 +816,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           () => about({ subject: sallyRef }),
           {
             refused:
-              /is a related person: about's subject is the pod's subject/,
+              /is a related person: about's subject is the pod's subject, named by a person: reference or a full name: the pod's own subject, as store\.subjects\(\) gives it$/,
           },
         ],
         [
@@ -852,7 +852,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "an import's full name for a member: held, but with no reference",
           () => judgeBody({ members: [importName(), lisinopril[0]!.ref] }),
-          { refused: /has no reference/ },
+          {
+            refused:
+              /has no reference: same's members are records, named by a reference or a full name that has one$/,
+          },
         ],
         [
           "no one who said it",

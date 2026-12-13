@@ -491,13 +491,14 @@ A person's judgment, a note or a question, and a retraction are three JSON calls
 and says why:
 
 - `judge({ id, verdict, members, saidBy })`: `verdict` is `same`, `different`, `erroneous`, `agreed`, `declined`,
-  `taking`, `stoppedTaking` or `notSureIfTaking`; `members` are records, never entries or versions, and a Same or a
-  Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking` take medications only. Answers
-  `{ judgment: "judgment:..." }`.
+  `taking`, `stoppedTaking`, `notSureIfTaking`, `about` or `notAbout`; of the first eight, `members` are records, never
+  entries or versions, and a Same or a Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking`
+  take medications only. Answers `{ judgment: "judgment:..." }`.
 - `judge({ id, verdict, subject, members, saidBy })` with `verdict` `about` or `notAbout`: that a source's patient
   profile is, or is not, the pod's subject's. `subject` is the subject's `person:` reference (`store.subjects()` gives
   it), never a related person's; `members` is one profile, its `patient-profile:` reference as `store.review()`'s
-  `profile-unanswered` item or `store.subjects()` gives it. An About makes the records naming the profile the
+  `profile-unanswered` item or `store.subjects()` gives it. When a version names a related person as its patient, that
+  item's reference is the related person's `person:` reference, and `judge` refuses an About over it. An About makes the records naming the profile the
   subject's, filed as the person's own statement; a NotAbout leaves them out (`store.leftOut()`). Answers
   `{ judgment: "judgment:..." }`.
 - `annotate({ id, text, about, purpose, saidBy })`: a note or a question about records, documents or notes; `purpose`

@@ -125,6 +125,11 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       () => namedKeys({ type: "array", ...named }),
       /the key members names a thing it fills no property with/,
     );
+    assert.throws(
+      () =>
+        namedKeys({ type: "string", "x-cascade-property": "cascade:subject" }),
+      /x\.schema\.json: the key members fills cascade:subject and names no kind/,
+    );
   });
 
   it("names each verdict's members and other names, how many each takes, what it fills, and the family it replaces", () => {

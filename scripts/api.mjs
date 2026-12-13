@@ -251,6 +251,10 @@ export function armsOf(docs, file, request) {
         if (named === undefined) {
           if (fills.includes(MEMBER))
             throw new Error(`${file}: the member key ${key} names no kind`);
+          if (fills.length > 0)
+            throw new Error(
+              `${file}: the key ${key} fills ${fills.join(", ")} and names no kind: it needs x-cascade-named-by`,
+            );
           return undefined;
         }
         if (fills.length === 0)
