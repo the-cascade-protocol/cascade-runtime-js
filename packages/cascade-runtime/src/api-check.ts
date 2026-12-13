@@ -35,8 +35,7 @@ async function ajvOf(schemas: Iterable<object>): Promise<Ajv2020> {
     allErrors: true,
     verbose: true,
     strict: true,
-    // The arms of judge's request state no `type: "object"` beside their `properties`, which strictTypes refuses.
-    strictTypes: false,
+    strictTypes: true,
     allowUnionTypes: true,
   });
   for (const keyword of KEYWORDS) ajv.addKeyword(keyword);
@@ -109,6 +108,9 @@ function described(
   if (typeof ref === "string") return described(followed(ref, file), file);
   return object(items) ? described(items as Schema, file) : undefined;
 }
+
+/** The sentences of a description, each with its full stop. */
+const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+/);
 
 const article = (type: string): string =>
   type === "array"
@@ -189,7 +191,9 @@ function refusalOf(
     const property = (
       lacking.parentSchema?.["properties"] as object | undefined
     )?.[key as never] as Schema | undefined;
-    const what = described(property, file);
+    const what =
+      sentencesOf(described(property, file) ?? "")[0]?.replace(/\.$/, "") ||
+      undefined;
     const top = lacking.instancePath === "";
     return `${top ? subject : pathOf(lacking.instancePath)} takes ${key}${what === undefined ? "" : `: ${what}`}. It got none.`;
   }
@@ -223,7 +227,8 @@ export async function bodyRefusal(
     } else if (typeof verdict === "string") {
       const request = (SCHEMAS[file] as { $defs: { request: Schema } }).$defs
         .request;
-      return `verdict is one of ${JUDGE_VERDICTS.join(", ")}, not ${JSON.stringify(verdict)}. ${described(request, file) ?? ""}.`;
+      const rule = sentencesOf(request.description ?? "").at(-1);
+      return `verdict is one of ${JUDGE_VERDICTS.join(", ")}, not ${JSON.stringify(verdict)}.${rule ? ` ${rule}` : ""}`;
     } else def = "judgment";
   }
   const validate = ajv.getSchema(`${idOf(file)}#/$defs/${def}`);

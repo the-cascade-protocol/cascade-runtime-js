@@ -532,12 +532,12 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       [
         "with an iri written as a short reference",
         { iri: "person:abcdefabcdef", label: "Drafter" },
-        /iri is a short reference/,
+        /draftedByModel\.iri is malformed: The model's full name, an IRI of the app's choosing, which is no short reference\. It got "person:abcdefabcdef"\.$/,
       ],
       [
         "with a label of spaces",
         { iri: drafter, label: "  " },
-        /label is at least one character/,
+        /draftedByModel\.label is malformed: What the model is called: at least one character that is not a space\./,
       ],
       [
         "with an empty version",

@@ -124,27 +124,6 @@ export function canonicalJson(body: unknown): string | undefined {
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/**
- * Why `body` is no body of `call`'s shape, or nothing when it is: its keys and the form of each value, held to the call's
- * schema, never what a name names. The schema says too little of `draftedByModel` for two refusals the call has always
- * made: its `iri` admits a short reference and its `label` a text of spaces.
- */
-async function shapeRefusal(
-  call: JsonCall,
-  body: unknown,
-): Promise<string | undefined> {
-  const refused = await bodyRefusal(call, body);
-  if (refused !== undefined) return refused;
-  const model = (body as Record<string, unknown>)["draftedByModel"] as
-    Model | undefined;
-  if (model === undefined) return undefined;
-  if (parseReference(model.iri) !== undefined)
-    return `draftedByModel.iri is a short reference, ${model.iri}: draftedByModel's iri is the model's full name, which the app chooses`;
-  if (model.label.trim() === "")
-    return "draftedByModel.label is at least one character that is not a space";
-  return undefined;
-}
-
 /** The Turtle string literal of `text`. */
 function literal(text: string): string {
   return `"${[...text]
@@ -220,7 +199,7 @@ export async function writeCall(
   const bad =
     body === undefined
       ? "the body cannot be written as I-JSON"
-      : await shapeRefusal(call, given);
+      : await bodyRefusal(call, given);
   if (bad !== undefined) return refuse(bad);
   const sent = named as Record<string, unknown> & { id: string };
   const resolve = resolver(refs);
@@ -357,7 +336,12 @@ export async function writeCall(
           `${unfit.item} is ${unfit.is === "entry" ? "an" : "a"} ${unfit.is}: a judgment's members are records, named by an @r reference or a full name`,
         );
       const arm = VERDICTS[verdict];
-      const [{ min, named }] = arm.members as [(typeof arm.members)[number]];
+      const [member] = arm.members;
+      if (member === undefined)
+        throw new Error(
+          `the verdict ${verdict} has no member key in the generated table: the runtime's schemas are stale or the verdict needs a case of its own`,
+        );
+      const { min, named } = member;
       const iris = [...new Set(members.map(({ iri }) => iri))];
       if (iris.length < min)
         return refuse(`${verdict} takes at least ${min} records`);
