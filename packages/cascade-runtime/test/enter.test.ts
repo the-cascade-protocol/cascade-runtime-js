@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { openPod, type Pod, type Session } from "cascade-runtime";
 import { enteredRecordName } from "@cascade-runtime/runtime";
 import { APP, enterAsSubject } from "./writing.js";
+import { checkedPod } from "./answers.js";
 
 // An app enters what a person says as JSON on a session (the vocabulary's runtime/writes.feature, D3): the records are
 // typed by the vocabulary's own ranges, matched, and answered by reference. Each thing is reached through the
@@ -31,7 +32,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
     JSON.stringify([pod.store.activity().items.length, pod.store.counts()]);
 
   before(async () => {
-    pod = await openPod(undefined, { app: APP });
+    pod = await checkedPod(await openPod(undefined, { app: APP }));
     session = await pod.session({ requestingPerson: pod.subject });
   });
   after(() => pod.close());
@@ -316,7 +317,13 @@ describe("A session enters records as JSON · session.write.enter", () => {
     });
     const entering = id();
     const table: [string, Session, object, object, RegExp][] = [
-      ["no record", session, { records: [] }, {}, /at least one/],
+      [
+        "no record",
+        session,
+        { records: [] },
+        {},
+        /records is a list of at least 1/,
+      ],
       [
         "a drafting model named like the record the call enters",
         session,
@@ -451,6 +458,13 @@ describe("A session enters records as JSON · session.write.enter", () => {
         },
         {},
         /has no recorder/,
+      ],
+      [
+        "a record with no fields: the key's first sentence says what it takes",
+        session,
+        { records: [{ kind: "condition" }] },
+        {},
+        /^records\[0\] takes fields: The version's content: .*the system's URI\. It got none\.$/,
       ],
       [
         "a key it does not take",

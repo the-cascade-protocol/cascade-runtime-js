@@ -14,6 +14,21 @@ import {
   type WriteAction,
   type WriteCall,
 } from "@cascade-runtime/runtime";
+import { bodyRefusal } from "./api-check.js";
+import {
+  type AnnotateAnswer,
+  type AnnotateBody,
+  type EnterAnswer,
+  type EnterBody,
+  type JudgeAnswer,
+  type JudgeBody,
+  type JudgeVerdict,
+  type NotWritten,
+  type RetractAnswer,
+  type RetractBody,
+  VERDICTS,
+  type WriteCallName,
+} from "./api.generated.js";
 import {
   type EnterRecord,
   enterCall,
@@ -32,75 +47,32 @@ const PROV = "http://www.w3.org/ns/prov#";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const DCT = "http://purl.org/dc/terms/";
 
-/** The verdicts `judge` takes: those whose members are records, by the local name of the term, its first letter in lower case. */
-export const JUDGE_VERDICTS = [
-  "same",
-  "different",
-  "erroneous",
-  "agreed",
-  "declined",
-  "taking",
-  "stoppedTaking",
-  "notSureIfTaking",
-] as const;
-export type JudgeVerdict = (typeof JUDGE_VERDICTS)[number];
+export {
+  JUDGE_VERDICTS,
+  type AnnotateAnswer,
+  type AnnotateBody,
+  type EnterAnswer,
+  type EnterBody,
+  type JudgeAnswer,
+  type JudgeBody,
+  type JudgeVerdict,
+  type NotWritten,
+  type RetractAnswer,
+  type RetractBody,
+} from "./api.generated.js";
 
-export type Purpose = "question" | "comment";
-
-/** What `judge` takes: `members` are records, by `@r` reference or full name. */
-export interface JudgeBody {
-  id: string;
-  verdict: JudgeVerdict;
-  members: string[];
-  saidBy?: string;
-  draftedByModel?: Model;
-}
-
-/** What `annotate` takes: `about` are the records, documents or notes the text is about. */
-export interface AnnotateBody {
-  id: string;
-  text: string;
-  about: string[];
-  purpose: Purpose;
-  saidBy?: string;
-  draftedByModel?: Model;
-}
-
-/** What `retract` takes: `what` is a person's judgment, a note or a record. */
-export interface RetractBody {
-  id: string;
-  what: string;
-  saidBy?: string;
-  draftedByModel?: Model;
-}
-
-/** A call that wrote nothing: the references it names that are not valid, or why the rules refuse it. */
-export type NotWritten =
-  | { readonly written: false; readonly invalid: string[] }
-  | { readonly written: false; readonly refused: string };
-
-/** What `enter` takes: `kind` is a kind word or a class's full name, and `fields` the version's content, by the vocabulary's term names. */
-export interface EnterBody {
-  id: string;
-  records: { kind: string; fields: { [key: string]: unknown } }[];
-  saidBy?: string;
-  draftedByModel?: Model;
-}
+export type Purpose = AnnotateBody["purpose"];
 
 /** The calls a session writes with; each answers what it wrote, or `NotWritten`. */
 export interface SessionWrites {
-  enter(
-    body: EnterBody,
-  ): Promise<
-    { records: { ref: string; version: string; entry: string }[] } | NotWritten
-  >;
-  judge(body: JudgeBody): Promise<{ judgment: string } | NotWritten>;
-  annotate(body: AnnotateBody): Promise<{ annotation: string } | NotWritten>;
-  retract(body: RetractBody): Promise<{ retracted: string } | NotWritten>;
+  enter(body: EnterBody): Promise<EnterAnswer>;
+  judge(body: JudgeBody): Promise<JudgeAnswer>;
+  annotate(body: AnnotateBody): Promise<AnnotateAnswer>;
+  retract(body: RetractBody): Promise<RetractAnswer>;
 }
 
 /** The calls of `SessionWrites`, by name. */
-export type JsonCall = keyof SessionWrites;
+export type JsonCall = keyof SessionWrites & WriteCallName;
 
 /** What a call is made over: the core that files it, the pod's store and references, and the pod's subject. */
 export interface WriteContext {
@@ -118,29 +90,6 @@ export interface WriteContext {
   readonly seen?: (performed: Performed) => void;
 }
 
-const KEYS: Readonly<
-  Record<JsonCall, readonly [needed: string[], more: string[]]>
-> = {
-  enter: [
-    ["id", "records"],
-    ["saidBy", "draftedByModel"],
-  ],
-  judge: [
-    ["id", "verdict", "members"],
-    ["saidBy", "draftedByModel"],
-  ],
-  annotate: [
-    ["id", "text", "about", "purpose"],
-    ["saidBy", "draftedByModel"],
-  ],
-  retract: [
-    ["id", "what"],
-    ["saidBy", "draftedByModel"],
-  ],
-};
-
-const UUID =
-  /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LONE_SURROGATE =
   /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const IRI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s<>"{}|\\^`]+$/;
@@ -175,101 +124,6 @@ export function canonicalJson(body: unknown): string | undefined {
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Why `body` is no body of `call`'s shape, or nothing when it is: its keys, the form of each value, not what it names. */
-function shapeRefusal(call: JsonCall, body: unknown): string | undefined {
-  if (!object(body)) return "the body is no JSON object";
-  const [needed, more] = KEYS[call];
-  const takes = [...needed, ...more];
-  const other = Object.keys(body).filter((key) => !takes.includes(key));
-  if (other.length > 0)
-    return `${call} takes no ${other.join(" or ")}: its keys are ${takes.join(", ")}`;
-  const lacking = needed.filter((key) => body[key] === undefined);
-  if (lacking.length > 0)
-    return `${call} needs ${lacking.join(" and ")}: its keys are ${needed.join(", ")}, and saidBy if the session names no one`;
-  if (typeof body["id"] !== "string" || !UUID.test(body["id"]))
-    return `id is no urn:uuid: in lower case: ${JSON.stringify(body["id"]) ?? "none"}`;
-  const strings = (key: string) => {
-    const value = body[key];
-    return Array.isArray(value) &&
-      value.length > 0 &&
-      value.every((each) => typeof each === "string" && each !== "")
-      ? undefined
-      : `${key} is a list of at least one name, each a reference or a full name`;
-  };
-  const name = (key: string) =>
-    typeof body[key] === "string" && body[key] !== ""
-      ? undefined
-      : `${key} is a reference or a full name, not ${JSON.stringify(body[key])}`;
-  const found = [
-    call === "enter" ? recordsRefusal(body["records"]) : undefined,
-    call === "judge" &&
-    (JUDGE_VERDICTS as readonly unknown[]).includes(body["verdict"]) === false
-      ? `verdict is one of ${JUDGE_VERDICTS.join(", ")}, not ${JSON.stringify(body["verdict"])}: another verdict is written another way`
-      : undefined,
-    call === "judge" ? strings("members") : undefined,
-    call === "annotate"
-      ? typeof body["text"] === "string" && body["text"] !== ""
-        ? undefined
-        : "text is at least one character"
-      : undefined,
-    call === "annotate" ? strings("about") : undefined,
-    call === "annotate" &&
-    body["purpose"] !== "question" &&
-    body["purpose"] !== "comment"
-      ? `purpose is question or comment, not ${JSON.stringify(body["purpose"])}`
-      : undefined,
-    call === "retract" ? name("what") : undefined,
-    body["saidBy"] === undefined ? undefined : name("saidBy"),
-    body["draftedByModel"] === undefined
-      ? undefined
-      : modelRefusal(body["draftedByModel"]),
-  ];
-  return found.find((why) => why !== undefined);
-}
-
-/** Why `model` is no `{ iri, label, version? }`: the model's full name, what it is called and its version, or nothing when it is. */
-function modelRefusal(model: unknown): string | undefined {
-  if (!object(model))
-    return `draftedByModel is an object { iri, label, version }, not ${JSON.stringify(model)}`;
-  const other = Object.keys(model).filter(
-    (key) => !["iri", "label", "version"].includes(key),
-  );
-  if (other.length > 0)
-    return `draftedByModel takes no ${other.join(" or ")}: its keys are iri, label and version`;
-  const { iri, label, version } = model;
-  if (iri === undefined)
-    return "draftedByModel needs an iri: the model's full name, which the app chooses";
-  if (label === undefined)
-    return "draftedByModel needs a label: what the model is called";
-  if (typeof iri !== "string" || !IRI.test(iri))
-    return `iri is no IRI: ${JSON.stringify(iri)}`;
-  if (typeof iri === "string" && parseReference(iri) !== undefined)
-    return `iri is a short reference, ${iri}: draftedByModel's iri is the model's full name, which the app chooses`;
-  if (typeof label !== "string" || label.trim() === "")
-    return "label is at least one character that is not a space";
-  if (version !== undefined && (typeof version !== "string" || version === ""))
-    return "version is at least one character, or left out";
-  return undefined;
-}
-
-/** Why `records` is no list of at least one `{ kind, fields }`, or nothing when it is. */
-function recordsRefusal(records: unknown): string | undefined {
-  if (!Array.isArray(records) || records.length === 0)
-    return "records is a list of at least one { kind, fields }";
-  for (const each of records) {
-    if (
-      !object(each) ||
-      Object.keys(each).some((key) => key !== "kind" && key !== "fields")
-    )
-      return "a record is { kind, fields } and no more";
-    if (typeof each["kind"] !== "string" || each["kind"] === "")
-      return `a record's kind is a kind word or a class's full name, not ${JSON.stringify(each["kind"]) ?? "none"}`;
-    if (!object(each["fields"]))
-      return "a record's fields is an object of the vocabulary's term names and their values";
-  }
-  return undefined;
-}
-
 /** The Turtle string literal of `text`. */
 function literal(text: string): string {
   return `"${[...text]
@@ -292,25 +146,6 @@ function resolver(refs: PodRefs): (name: string) => Referred | undefined {
     return reference === undefined ? undefined : refs.resolve(reference);
   };
 }
-
-/** The answers about whether a medication is taken: each replaces the standing one of its author over the same records. */
-const TAKING: readonly JudgeVerdict[] = [
-  "taking",
-  "stoppedTaking",
-  "notSureIfTaking",
-];
-
-/** The families whose later answer by one author over the same records replaces the earlier (D4). */
-const FAMILIES: Readonly<Record<JudgeVerdict, readonly JudgeVerdict[]>> = {
-  same: [],
-  different: [],
-  erroneous: [],
-  agreed: ["agreed", "declined"],
-  declined: ["agreed", "declined"],
-  taking: TAKING,
-  stoppedTaking: TAKING,
-  notSureIfTaking: TAKING,
-};
 
 const termOf = (verdict: string): string =>
   `${CASCADE}${verdict.replace(/^./, (first) => first.toUpperCase())}`;
@@ -364,7 +199,7 @@ export async function writeCall(
   const bad =
     body === undefined
       ? "the body cannot be written as I-JSON"
-      : shapeRefusal(call, given);
+      : await bodyRefusal(call, given);
   if (bad !== undefined) return refuse(bad);
   const sent = named as Record<string, unknown> & { id: string };
   const resolve = resolver(refs);
@@ -500,18 +335,25 @@ export async function writeCall(
         return refuse(
           `${unfit.item} is ${unfit.is === "entry" ? "an" : "a"} ${unfit.is}: a judgment's members are records, named by an @r reference or a full name`,
         );
+      const arm = VERDICTS[verdict];
+      const [member] = arm.members;
+      if (member === undefined)
+        throw new Error(
+          `the verdict ${verdict} has no member key in the generated table: the runtime's schemas are stale or the verdict needs a case of its own`,
+        );
+      const { min, named } = member;
       const iris = [...new Set(members.map(({ iri }) => iri))];
-      if ((verdict === "same" || verdict === "different") && iris.length < 2)
-        return refuse(`${verdict} takes at least two records`);
+      if (iris.length < min)
+        return refuse(`${verdict} takes at least ${min} records`);
       const unmedicated = members.find(({ kind }) => kind !== "medication");
-      if (TAKING.includes(verdict) && unmedicated !== undefined)
+      if (named.includes("medicationReference") && unmedicated !== undefined)
         return refuse(
-          `${verdict} says whether a medication is taken: ${unmedicated.item} is ${unmedicated.kind === "allergy" ? "an" : "a"} ${unmedicated.kind}`,
+          `${verdict} takes medications only: ${unmedicated.item} is ${unmedicated.kind === "allergy" ? "an" : "a"} ${unmedicated.kind}`,
         );
       const replaced =
-        FAMILIES[verdict].length === 0
+        arm.replaces.length === 0
           ? undefined
-          : store.standingJudgment(FAMILIES[verdict].map(termOf), author, iris);
+          : store.standingJudgment(arm.replaces.map(termOf), author, iris);
       turtle = `<${sent.id}> a <${CASCADE}Judgment> ;
   <${CASCADE}verdict> <${termOf(verdict)}> ;
   <${PROV}hadMember> ${iris.map((iri) => `<${iri}>`).join(" , ")} ;

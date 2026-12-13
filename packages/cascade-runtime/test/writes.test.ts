@@ -12,6 +12,7 @@ import { requestBodyDigest } from "@cascade-runtime/runtime";
 import { TOOL_READS } from "../src/store-tools.js";
 import { canonicalJson } from "../src/writes.js";
 import { APP, enterAsSubject } from "./writing.js";
+import { checkedPod } from "./answers.js";
 
 // An app writes a person's judgments, notes and retractions with JSON calls on a session (the vocabulary's
 // runtime/writes.feature, D1, D2, D4-D6). Priya's kit gives the pod lab results and medications; Sally is a related
@@ -67,7 +68,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     JSON.stringify([rows(pod.store.activity()).length, pod.store.counts()]);
 
   before(async () => {
-    pod = await openPod(undefined, { app: APP });
+    pod = await checkedPod(await openPod(undefined, { app: APP }));
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
@@ -521,27 +522,27 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     const drafter = "https://app.example/models/drafter";
     const drafting: [why: string, model: unknown, refused: RegExp][] = [
       ["that is no object", "Drafter", /draftedByModel is an object/],
-      ["with no label", { iri: drafter }, /draftedByModel needs a label/],
-      ["with no iri", { label: "Drafter" }, /draftedByModel needs an iri/],
+      ["with no label", { iri: drafter }, /draftedByModel takes label/],
+      ["with no iri", { label: "Drafter" }, /draftedByModel takes iri/],
       [
         "with an iri that is no IRI",
         { iri: "the drafter", label: "Drafter" },
-        /iri is no IRI/,
+        /draftedByModel\.iri is malformed/,
       ],
       [
         "with an iri written as a short reference",
         { iri: "person:abcdefabcdef", label: "Drafter" },
-        /iri is a short reference/,
+        /draftedByModel\.iri is malformed: The model's full name, an IRI of the app's choosing, which is no short reference\. It got "person:abcdefabcdef"\.$/,
       ],
       [
         "with a label of spaces",
         { iri: drafter, label: "  " },
-        /label is at least one character/,
+        /draftedByModel\.label is malformed: What the model is called: at least one character that is not a space\./,
       ],
       [
         "with an empty version",
         { iri: drafter, label: "Drafter", version: "" },
-        /version is at least one character/,
+        /draftedByModel\.version is at least 1 character/,
       ],
       [
         "with a key it does not take",
@@ -570,14 +571,17 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /no JSON object/ },
         ],
         [
-          "a key it does not take",
+          "a key it does not take: the verdict's arm names its keys",
           () => judgeBody({ replaces: "x" }),
-          { refused: /takes no replaces/ },
+          {
+            refused:
+              /^same takes no replaces: its keys are id, verdict, saidBy, draftedByModel and members\./,
+          },
         ],
         [
-          "no members",
+          "no members: the arm says what members takes",
           () => ({ ...judgeBody(), members: undefined }),
-          { refused: /needs members/ },
+          { refused: /^same takes members: A record, by .*\. It got none\.$/ },
         ],
         [
           "an id in capitals",
@@ -587,17 +591,36 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "a verdict of another call",
           () => judgeBody({ verdict: "about" }),
-          { refused: /verdict is one of/ },
+          {
+            refused:
+              /^verdict is one of .+, not "about"\. A verdict no arm takes is refused: it is written another way\.$/,
+          },
+        ],
+        [
+          "no verdict: the shared arm says what verdict takes",
+          () => ({ ...judgeBody(), verdict: undefined }),
+          {
+            refused:
+              /^judge takes verdict: The verdict's local name, its first letter in lower case\. It got none\.$/,
+          },
+        ],
+        [
+          "a verdict that is no string",
+          () => judgeBody({ verdict: 7 }),
+          {
+            refused:
+              /^verdict is a string: The verdict's local name, its first letter in lower case\. It got 7\.$/,
+          },
         ],
         [
           "no member",
           () => judgeBody({ members: [] }),
-          { refused: /at least one name/ },
+          { refused: /members is a list of at least 2/ },
         ],
         [
           "an empty saidBy",
           () => judgeBody({ saidBy: "" }),
-          { refused: /saidBy is a reference/ },
+          { refused: /saidBy is at least 1 character/ },
         ],
         ...drafting.map(
           ([why, model, refused]): [
@@ -642,9 +665,15 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /another label or version/ },
         ],
         [
-          "one medicine the same",
+          "one record the same: the arm refuses it for its shape",
           () => judgeBody({ members: [lisinopril[0]!.ref] }),
-          { refused: /at least two/ },
+          { refused: /members is a list of at least 2/ },
+        ],
+        [
+          "one record named twice the same: the rules refuse it",
+          () =>
+            judgeBody({ members: [lisinopril[0]!.ref, lisinopril[0]!.ref] }),
+          { refused: /at least 2 records/ },
         ],
         [
           "a version for a member",
@@ -669,7 +698,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "taking an allergy",
           () => judgeBody({ verdict: "taking", members: [allergy.ref] }),
-          { refused: /whether a medication is taken/ },
+          { refused: /taking takes medications only/ },
         ],
         [
           "said by an allergy",
@@ -727,22 +756,22 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "about nothing",
           () => body({ about: [] }),
-          { refused: /at least one name/ },
+          { refused: /about is a list of at least 1/ },
         ],
         [
           "no text",
           () => body({ text: "" }),
-          { refused: /text is at least one character/ },
+          { refused: /text is at least 1 character/ },
         ],
         [
           "text that is no string",
           () => body({ text: 7 }),
-          { refused: /text is at least one character/ },
+          { refused: /text is a string/ },
         ],
         [
           "a purpose that is a reminder",
           () => body({ purpose: "reminder" }),
-          { refused: /purpose is question or comment/ },
+          { refused: /purpose is one of question, comment/ },
         ],
         [
           "an entry",
@@ -792,7 +821,11 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     it("retract: a body of no shape, and a thing that is no judgment, note or record", async () => {
       const body = (what: string) => ({ id: id(), what });
       await refusedAll("retract", [
-        ["nothing named", () => body(""), { refused: /what is a reference/ }],
+        [
+          "nothing named",
+          () => body(""),
+          { refused: /what is at least 1 character/ },
+        ],
         ["a version", () => body(lab.version), { refused: /is a version/ }],
         ["an entry", () => body(allergy.entry), { refused: /is an entry/ }],
         ["a person", () => body(sallyRef), { refused: /is a person/ }],

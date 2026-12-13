@@ -2,6 +2,14 @@
 // route checks shape only; PodApi still checks meaning, and `typed` in `pod-api.ts` for the browser, which has no
 // route. A refusal reads as PodApi's own: `<field> must be <what>`.
 import { z } from "zod";
+import {
+  CALL_KEYS,
+  type AnnotateBody,
+  type EnterBody,
+  type JudgeBody,
+  type RetractBody,
+  type WriteCallName,
+} from "../api.generated.js";
 
 const string = z.string({ error: "a string" });
 const boolean = z.boolean({ error: "true or false" });
@@ -21,6 +29,22 @@ const waitFor = z.union([z.literal(true), z.literal("change")], {
 
 const input = <Shape extends z.ZodRawShape>(shape: Shape) =>
   z.looseObject(shape, { error: "the input must be an object" }).partial();
+
+type KeysOf<B> = B extends unknown ? keyof B : never;
+type ValueOf<B, K extends PropertyKey> = B extends unknown
+  ? K extends keyof B
+    ? B[K]
+    : never
+  : never;
+
+/** Each key a call's body may carry, whichever arm, of the type its schema gives it, and checked for nothing. */
+function body<B extends object>(call: WriteCallName) {
+  return Object.fromEntries(
+    CALL_KEYS[call].map((key) => [key, z.unknown()]),
+  ) as unknown as {
+    [K in KeysOf<B> & string]: z.ZodType<ValueOf<B, K>, ValueOf<B, K>>;
+  };
+}
 
 export const INPUT_SCHEMAS = {
   pods: input({}),
@@ -105,38 +129,12 @@ export const INPUT_SCHEMAS = {
     pod: string,
     refs: z.array(string, { error: "a list of strings" }),
   }),
-  // A write's body is checked by the write itself, which answers what is wrong with it as the feature says (D1).
-  enter: input({
-    pod: string,
-    id: z.unknown(),
-    records: z.unknown(),
-    saidBy: z.unknown(),
-    draftedByModel: z.unknown(),
-  }),
-  judge: input({
-    pod: string,
-    id: z.unknown(),
-    verdict: z.unknown(),
-    members: z.unknown(),
-    saidBy: z.unknown(),
-    draftedByModel: z.unknown(),
-  }),
-  annotate: input({
-    pod: string,
-    id: z.unknown(),
-    text: z.unknown(),
-    about: z.unknown(),
-    purpose: z.unknown(),
-    saidBy: z.unknown(),
-    draftedByModel: z.unknown(),
-  }),
-  retract: input({
-    pod: string,
-    id: z.unknown(),
-    what: z.unknown(),
-    saidBy: z.unknown(),
-    draftedByModel: z.unknown(),
-  }),
+  // A write's body is typed here from its call's schema and refused by the call, never before it: a body refused at the
+  // route would leave no audit record (U1), and the call's refusal names the key and what it takes (D1).
+  enter: input({ pod: string, ...body<EnterBody>("enter") }),
+  judge: input({ pod: string, ...body<JudgeBody>("judge") }),
+  annotate: input({ pod: string, ...body<AnnotateBody>("annotate") }),
+  retract: input({ pod: string, ...body<RetractBody>("retract") }),
 };
 
 /** The operations that write: the body they take is a write's, and a refusal of it is `{ written: false, refused }`. */

@@ -93,6 +93,7 @@ const BUNDLED = [
 const VOCABULARY = [
   "LICENSE",
   METADATA,
+  "api",
   "ontologies",
   "queries",
   "runtime/pod-layout.ttl",

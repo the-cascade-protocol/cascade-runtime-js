@@ -1,4 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { DEFAULT_FIELDS } from "./default-fields.generated.js";
 import { searchKey, valuesReader } from "./entry-rows.js";
 import { resultValue } from "./facts.js";
 import { KINDS, type MemberRead, Reads } from "./reads.js";
@@ -149,25 +150,6 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
     "cascade:clinvarVariationId",
     "cascade:hgvsCodingDnaExpression",
   ],
-};
-
-/**
- * The fields a row of each kind has when none are asked for, besides its reference and name: what a list of that kind is
- * for. A kind not listed has none.
- */
-const DEFAULT_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  "cascade:AllergyOrIntolerance": ["status", "criticality"],
-  "cascade:ProblemOrDiagnosis": ["status"],
-  "cascade:PrescribedOrReportedMedication": ["status", "takingAnswer"],
-  "cascade:MedicationDispense": ["status", "date"],
-  "cascade:LaboratoryTestResult": ["date"],
-  "cascade:Observation": ["date"],
-  "cascade:Vaccination": ["date"],
-  "cascade:MedicalProcedure": ["date"],
-  "cascade:DiagnosticReport": ["date"],
-  "cascade:ClinicalNoteOrDocument": ["date"],
-  "cascade:GeneticVariantFinding": ["codes"],
-  "cascade:VariantInterpretation": ["date"],
 };
 
 /**

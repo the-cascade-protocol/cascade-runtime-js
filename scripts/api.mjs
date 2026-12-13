@@ -1,0 +1,498 @@
+// Writes the runtime's description of its calls from the vocabulary's api/*.schema.json: the types of each write call's body
+// and answer, the verdict table of `judge`, each kind's default fields and the schemas a body is held to at run time. The
+// output is committed, because the jobs that typecheck do not check the vocabulary out; a test regenerates it from the
+// sibling vocabulary and fails when it is stale.
+//
+//   node scripts/api.mjs [--vocabulary <folder>]
+//
+// A write call is a schema with `$defs` `request`, `answer` and `written`; one added to api/ is picked up by running this
+// again. A construct the generator does not know is an error, never a guess.
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import process from "node:process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import * as prettier from "prettier";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const TYPES = "packages/cascade-runtime/src/api.generated.ts";
+const DEFAULTS = "packages/pod-store/src/default-fields.generated.ts";
+const COMMON = "common.schema.json";
+const MEMBER = "prov:hadMember";
+/** A shared object that a type names, by the name of its def; the others are written where they are used. */
+const NAMED = { model: "DraftedByModel" };
+
+const pascal = (word) => word.replace(/^./, (first) => first.toUpperCase());
+
+/** Every `*.schema.json` of the vocabulary's api/ folder by its file name, and the API's version. */
+function read(folder) {
+  const api = join(folder, "api");
+  const docs = {};
+  for (const name of readdirSync(api).sort())
+    if (name.endsWith(".schema.json"))
+      docs[name] = JSON.parse(readFileSync(join(api, name), "utf8"));
+  const { version } = JSON.parse(
+    readFileSync(join(api, "version.json"), "utf8"),
+  );
+  return { docs, version };
+}
+
+/** The node a `$ref` of a node in `file` points at, and the file it is in. */
+function follow(docs, file, ref) {
+  const [name, pointer = ""] = ref.split("#");
+  const target = name === "" ? file : name;
+  let node = docs[target];
+  if (node === undefined) throw new Error(`${file}: ${ref} names no schema`);
+  for (const part of pointer.split("/").slice(1)) {
+    node = node?.[part.replaceAll("~1", "/").replaceAll("~0", "~")];
+    if (node === undefined) throw new Error(`${file}: ${ref} names nothing`);
+  }
+  return { node, file: target, pointer };
+}
+
+/** The node itself, whatever `$ref` chain it is at the end of. */
+function resolved(docs, file, node) {
+  while (node.$ref !== undefined)
+    ({ node, file } = follow(docs, file, node.$ref));
+  return { node, file };
+}
+
+/** What `keyword` says of a node, or of the first node its `$ref` chain reaches that says it. */
+function along(docs, file, node, keyword) {
+  while (node[keyword] === undefined && node.$ref !== undefined)
+    ({ node, file } = follow(docs, file, node.$ref));
+  return node[keyword];
+}
+
+/** Keywords that say what a value must be without changing the TypeScript type it has: ajv holds the body to them. */
+const CHECKED = new Set([
+  "description",
+  "title",
+  "$comment",
+  "$schema",
+  "$id",
+  "$defs",
+  "default",
+  "examples",
+  "pattern",
+  "format",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+  "uniqueItems",
+  "minProperties",
+  "maxProperties",
+  "unevaluatedProperties",
+  "required",
+  "not",
+]);
+/** Keywords the generator reads to make a type. */
+const TYPED = new Set([
+  "$ref",
+  "const",
+  "enum",
+  "oneOf",
+  "anyOf",
+  "allOf",
+  "properties",
+  "additionalProperties",
+  "type",
+  "items",
+]);
+
+/** Throws, naming the file and the keyword, on a keyword of `node` the generator neither reads nor leaves to ajv. */
+function known(file, node) {
+  for (const keyword of Object.keys(node))
+    if (
+      !TYPED.has(keyword) &&
+      !CHECKED.has(keyword) &&
+      !keyword.startsWith("x-")
+    )
+      throw new Error(
+        `${file}: the generator does not handle the keyword ${keyword} (in ${JSON.stringify(node).slice(0, 80)}): say how it types, or add it to the generator`,
+      );
+}
+
+const comment = (text) =>
+  text === undefined ? "" : `/** ${text.replaceAll("*/", "*\\/")} */\n`;
+
+/** The object a node describes, with what its `allOf` adds: each key's schema, its file, which are required, and the schema of its other keys. */
+function objectOf(docs, file, node) {
+  const keys = new Map();
+  const required = new Set();
+  let others;
+  const add = (at, inFile) => {
+    const { node: here, file: home } = resolved(docs, inFile, at);
+    known(home, here);
+    const { additionalProperties: more } = here;
+    if (more !== null && typeof more === "object")
+      others = { schema: more, file: home };
+    for (const part of here.allOf ?? []) add(part, home);
+    for (const [key, schema] of Object.entries(here.properties ?? {})) {
+      const before = keys.get(key);
+      keys.set(key, {
+        schema,
+        file: home,
+        description:
+          schema.description ??
+          (before === undefined ? undefined : before.description),
+      });
+    }
+    for (const key of here.required ?? []) required.add(key);
+  };
+  add(node, file);
+  return { keys, required, others };
+}
+
+/** The TypeScript type a node describes, with the shared objects it uses added to `named`. */
+export function typeOf(docs, file, node, named) {
+  if (node.$ref !== undefined) {
+    const target = follow(docs, file, node.$ref);
+    const word = target.pointer.split("/").at(-1);
+    if (target.file === COMMON && target.node.type === "object") {
+      const name = NAMED[word] ?? pascal(word);
+      named.set(name, target);
+      return name;
+    }
+    return typeOf(docs, target.file, target.node, named);
+  }
+  if ("const" in node) return JSON.stringify(node.const);
+  if (node.enum !== undefined)
+    return node.enum.map((value) => JSON.stringify(value)).join(" | ");
+  const options = node.oneOf ?? node.anyOf;
+  if (options !== undefined)
+    return [
+      ...new Set(options.map((one) => typeOf(docs, file, one, named))),
+    ].join(" | ");
+  known(file, node);
+  if (
+    node.allOf !== undefined ||
+    node.properties !== undefined ||
+    (node.additionalProperties !== null &&
+      typeof node.additionalProperties === "object")
+  )
+    return objectType(docs, file, node, named);
+  const type = node.type;
+  if (Array.isArray(type))
+    return type
+      .map((one) => typeOf(docs, file, { type: one }, named))
+      .join(" | ");
+  switch (type) {
+    case "string":
+      return "string";
+    case "integer":
+    case "number":
+      return "number";
+    case "boolean":
+      return "boolean";
+    case "null":
+      return "null";
+    case "array":
+      return `${wrapped(typeOf(docs, file, node.items ?? {}, named))}[]`;
+    case "object":
+      return "{ [key: string]: unknown }";
+    default:
+      throw new Error(`${file}: no type for ${JSON.stringify(node)}`);
+  }
+}
+
+const wrapped = (type) =>
+  /^[\w.]+$|^\{[^|]*\}$/.test(type) && !type.includes("|") ? type : `(${type})`;
+
+function objectType(docs, file, node, named) {
+  const { keys, required, others } = objectOf(docs, file, node);
+  if (others !== undefined) {
+    if (keys.size > 0)
+      throw new Error(
+        `${file}: an object with properties and an additionalProperties schema has no one TypeScript type: ${[...keys.keys()].join(", ")}`,
+      );
+    return `{ [key: string]: ${typeOf(docs, others.file, others.schema, named)} }`;
+  }
+  const lines = [...keys].map(
+    ([key, { schema, file: home, description }]) =>
+      `${comment(description)}${/^[A-Za-z_]\w*$/.test(key) ? key : JSON.stringify(key)}${required.has(key) ? "" : "?"}: ${typeOf(docs, home, schema, named)};`,
+  );
+  return `{\n${lines.join("\n")}\n}`;
+}
+
+/** `export interface name` for an object type, `export type name` for any other. */
+function declared(name, type, description) {
+  return type.startsWith("{") && type.endsWith("}") && !type.includes("} | ")
+    ? `${comment(description)}export interface ${name} ${type}\n`
+    : `${comment(description)}export type ${name} = ${type};\n`;
+}
+
+/** The arms of a request that is one of several by a `verdict`: each arm's verdict, term and keys, and what it replaces. */
+export function armsOf(docs, file, request) {
+  const arms = [];
+  for (const option of request.oneOf ?? []) {
+    const { node, file: home } = resolved(docs, file, option);
+    const { keys, required } = objectOf(docs, home, node);
+    const verdict = keys.get("verdict")?.schema.const;
+    if (typeof verdict !== "string")
+      throw new Error(`${file}: an arm of the request has no verdict const`);
+    const members = [...keys]
+      .filter(([, { schema }]) => {
+        const property = schema["x-cascade-property"];
+        return (
+          property === MEMBER ||
+          (Array.isArray(property) && property.includes(MEMBER))
+        );
+      })
+      .map(([key, { schema, file: at }]) => {
+        const { node: list } = resolved(docs, at, schema);
+        const named =
+          along(docs, at, list.items ?? {}, "x-cascade-named-by") ??
+          along(docs, at, schema, "x-cascade-named-by");
+        if (named === undefined)
+          throw new Error(`${file}: the member key ${key} names no kind`);
+        const one = list.type !== "array";
+        return {
+          key,
+          named,
+          min: one ? 1 : (list.minItems ?? 0),
+          ...(one
+            ? { max: 1 }
+            : list.maxItems === undefined
+              ? {}
+              : { max: list.maxItems }),
+        };
+      });
+    arms.push({
+      verdict,
+      name: option.$ref.split("/").at(-1),
+      description: node.description,
+      term: keys.get("verdict").schema["x-cascade-value"],
+      keys: [...keys.keys()],
+      needed: [...keys.keys()].filter((key) => required.has(key)),
+      members,
+      replaces: node["x-cascade-replaces"] ?? [],
+      node,
+      file: home,
+    });
+  }
+  return arms;
+}
+
+/** Every key a call's request may carry, as `objectOf` finds them through an `allOf` or a `$ref`. */
+export function requestKeys(docs, file, request) {
+  return [...objectOf(docs, file, request).keys.keys()];
+}
+
+/** The write calls: each schema with a request, an answer and a written def, by call name. */
+function callsOf(docs) {
+  return Object.entries(docs)
+    .filter(
+      ([, doc]) =>
+        doc.$defs?.request && doc.$defs?.answer && doc.$defs?.written,
+    )
+    .map(([file, doc]) => ({
+      call: file.replace(".schema.json", ""),
+      file,
+      doc,
+    }));
+}
+
+const STATIC = `
+/** A key of a verdict's arm that names the members the judgment is about: the kinds it names them by and how many it takes. */
+export interface MemberKey {
+  readonly key: string;
+  readonly named: readonly string[];
+  readonly min: number;
+  readonly max?: number;
+}
+
+/** One arm of a call's request: the keys of its body and the family of judgments it replaces. */
+export interface VerdictArm {
+  readonly term: string;
+  readonly keys: readonly string[];
+  readonly needed: readonly string[];
+  readonly members: readonly MemberKey[];
+  readonly replaces: readonly JudgeVerdict[];
+}
+`;
+
+function typesFile(docs, version) {
+  const named = new Map();
+  const out = [];
+  const calls = callsOf(docs);
+  const keysOf = {};
+  const verdicts = [];
+  const common = docs[COMMON];
+  const notWritten = typeOf(docs, COMMON, common.$defs.notWritten, named);
+  out.push(
+    declared("NotWritten", notWritten, common.$defs.notWritten.description),
+  );
+  for (const { call, file, doc } of calls) {
+    const request = doc.$defs.request;
+    const word = pascal(call);
+    const arms = request.oneOf === undefined ? [] : armsOf(docs, file, request);
+    if (arms.length > 0) {
+      if (call !== "judge")
+        throw new Error(`${file}: only judge is a request of verdict arms`);
+      for (const arm of arms) {
+        const type = objectType(docs, arm.file, arm.node, named);
+        out.push(
+          declared(`${pascal(arm.verdict)}${word}Body`, type, arm.description),
+        );
+      }
+      out.push(
+        declared(
+          `${word}Body`,
+          arms.map((arm) => `${pascal(arm.verdict)}${word}Body`).join(" | "),
+          request.description,
+        ),
+      );
+      verdicts.push(...arms);
+      keysOf[call] = [...new Set(arms.flatMap((arm) => arm.keys))];
+    } else {
+      out.push(
+        declared(
+          `${word}Body`,
+          typeOf(docs, file, request, named),
+          request.description,
+        ),
+      );
+      keysOf[call] = requestKeys(docs, file, request);
+    }
+    out.push(
+      declared(
+        `${word}Written`,
+        typeOf(docs, file, doc.$defs.written, named),
+        doc.$defs.written.description,
+      ),
+    );
+    out.push(
+      declared(`${word}Answer`, `${word}Written | NotWritten`, undefined),
+    );
+  }
+  for (const [name, { node, file }] of named)
+    out.unshift(
+      declared(name, objectType(docs, file, node, named), node.description),
+    );
+  const schemas = Object.fromEntries(
+    [COMMON, ...calls.map(({ file }) => file)].map((file) => [
+      file,
+      docs[file],
+    ]),
+  );
+  const table = Object.fromEntries(
+    verdicts.map(({ verdict, term, keys, needed, members, replaces }) => [
+      verdict,
+      { term, keys, needed, members, replaces },
+    ]),
+  );
+  return `// Generated by scripts/api.mjs from cascade-vocabulary's api/ (API version ${version}). Do not edit: run node scripts/api.mjs.
+
+/** The version of the API the schemas describe, as the vocabulary's api/version.json gives it. */
+export const API_VERSION = ${JSON.stringify(version)};
+
+/** The calls that write, by the name of the call. */
+export const WRITE_CALLS = ${JSON.stringify(calls.map(({ call }) => call))} as const;
+export type WriteCallName = (typeof WRITE_CALLS)[number];
+
+${out.join("\n")}${
+    verdicts.length === 0
+      ? ""
+      : `
+/** The verdicts \`judge\` takes: the local name of each term, its first letter in lower case. */
+export const JUDGE_VERDICTS = ${JSON.stringify(verdicts.map(({ verdict }) => verdict))} as const;
+export type JudgeVerdict = (typeof JUDGE_VERDICTS)[number];
+${STATIC}
+/** Each verdict's arm of \`judge\`'s request. */
+export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = ${JSON.stringify(table)};
+`
+  }
+/** Every key a call's body may carry, whichever arm. */
+export const CALL_KEYS: Readonly<Record<WriteCallName, readonly string[]>> = ${JSON.stringify(keysOf)};
+
+/** The schemas a body or an answer is held to, by file name: the calls' and the forms they share. */
+export const SCHEMAS: Readonly<Record<string, object>> = ${JSON.stringify(schemas)};
+`;
+}
+
+function defaultsFile(docs, version) {
+  const { $defs } = docs["entries.schema.json"];
+  const fields = Object.entries($defs)
+    .filter(([, arm]) => arm["x-cascade-class"] !== undefined)
+    .map(([word, arm]) => {
+      const list = arm["x-cascade-default-fields"];
+      if (!Array.isArray(list))
+        throw new Error(
+          `entries.schema.json: ${word} has no x-cascade-default-fields`,
+        );
+      return [arm["x-cascade-class"], list];
+    });
+  return `// Generated by scripts/api.mjs from cascade-vocabulary's api/entries.schema.json (API version ${version}). Do not edit: run node scripts/api.mjs.
+
+/**
+ * The fields a row of each kind has when none are asked for, besides its reference and name: what a list of that kind is
+ * for. A kind not listed has none.
+ */
+export const DEFAULT_FIELDS: Readonly<Record<string, readonly string[]>> = ${JSON.stringify(Object.fromEntries(fields))};
+`;
+}
+
+/** The files the generator writes from the vocabulary in `folder`, by their path from the repository's root. */
+export async function generated(folder) {
+  const { docs, version } = read(folder);
+  const files = {
+    [TYPES]: typesFile(docs, version),
+    [DEFAULTS]: defaultsFile(docs, version),
+  };
+  for (const [path, text] of Object.entries(files)) {
+    const filepath = join(ROOT, path);
+    files[path] = await prettier.format(text, {
+      ...(await prettier.resolveConfig(filepath)),
+      filepath,
+    });
+  }
+  return files;
+}
+
+/** The vocabulary checked out beside this repository, or beside the clone a linked worktree was made from. */
+function sibling() {
+  const beside = [join(ROOT, "..")];
+  try {
+    const common = execFileSync(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { cwd: ROOT, encoding: "utf8" },
+    ).trim();
+    beside.push(join(dirname(common), ".."));
+  } catch {
+    // Not a git checkout.
+  }
+  return beside
+    .map((folder) => join(folder, "cascade-vocabulary"))
+    .find((folder) => existsSync(join(folder, "api", "version.json")));
+}
+
+if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url
+) {
+  const at = process.argv.indexOf("--vocabulary");
+  const folder = at === -1 ? sibling() : resolve(process.argv[at + 1] ?? "");
+  if (
+    folder === undefined ||
+    !existsSync(join(folder, "api", "version.json"))
+  ) {
+    process.stderr.write(
+      "no cascade-vocabulary with an api/ folder beside this repository: name one with --vocabulary <folder>\n",
+    );
+    process.exit(1);
+  }
+  const files = await generated(folder);
+  for (const [path, text] of Object.entries(files))
+    writeFileSync(join(ROOT, path), text);
+  process.stdout.write(
+    `wrote ${Object.keys(files).join(", ")} from ${folder}\n`,
+  );
+}

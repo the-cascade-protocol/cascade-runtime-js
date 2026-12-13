@@ -27,6 +27,7 @@ import {
 import { loadHospital } from "@the-cascade-protocol/sandbox/node";
 import { type ExportSource, openPod, type Pod } from "cascade-runtime";
 import { STORE_TOOLS } from "cascade-runtime/tools";
+import { JUDGE_VERDICTS } from "../src/api.generated.js";
 import { shipped } from "../pack/notes.js";
 import { settled } from "./settled.js";
 
@@ -349,7 +350,7 @@ async function showPerson(shown) {
     });
 
     describe("given the guide's lists", () => {
-      it("lists under The model's tools exactly the store's tools, and under What a pod holds exactly the vocabulary's kinds of record", () => {
+      it("lists under The model's tools exactly the store's tools, under What a pod holds exactly the vocabulary's kinds of record, and under Judge exactly the verdicts the schema's arms take", () => {
         const { sections } = guide;
         assert.deepEqual(
           sorted(itemsUnder(sections, "The model's tools")),
@@ -358,6 +359,15 @@ async function showPerson(shown) {
         assert.deepEqual(
           sorted(itemsUnder(sections, "What a pod holds")),
           sorted(vocabulary.layout.kinds.flatMap(({ title }) => title ?? [])),
+        );
+        const taken = /`verdict` is ((?:`\w+`(?:, | or )?)+);/.exec(
+          (sections.get("Judge") ?? []).join(" ").replace(/\s+/g, " "),
+        );
+        assert.deepEqual(
+          sorted(
+            [...(taken?.[1] ?? "").matchAll(/`(\w+)`/g)].map((m) => m[1]!),
+          ),
+          sorted(JUDGE_VERDICTS),
         );
       });
 
