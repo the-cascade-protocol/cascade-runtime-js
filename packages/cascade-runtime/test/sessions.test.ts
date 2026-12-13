@@ -86,11 +86,15 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
   });
   after(() => Promise.all([pod.close(), noApp.close()]));
 
-  it("gives a pod no write of its own: every write is made on a session", () => {
+  it("gives a pod no write of its own: every write, an import and a connect too, is made on a session", () => {
     assert.deepEqual(
       ["enter", "judge"].filter((write) => write in pod),
       [],
     );
+    // @ts-expect-error an import is a session's call: the pod's type has none
+    void pod.import;
+    // @ts-expect-error a connect is a session's call: the pod's type has none
+    void pod.connect;
   });
 
   it("records each write a session makes, a refused one too, an import and a connect among them: the person, the app's package, the call, how it ended, and what it wrote, an act and the documents it kept but never their records", async () => {
