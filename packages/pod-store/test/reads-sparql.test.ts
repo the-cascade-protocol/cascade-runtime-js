@@ -250,6 +250,52 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         place.first ?? "",
       ]),
     ),
+  messages: (store) =>
+    each(store, "SELECT DISTINCT conversation FROM message", "conversation")
+      .flatMap((conversation) => reads(store).messages(long(conversation)))
+      .flatMap((one) =>
+        (one.cited.length > 0 ? one.cited : [""]).map((cited) => [
+          one.conversation,
+          String(one.position),
+          one.message,
+          one.at,
+          one.saidBy,
+          one.saidByName ?? "",
+          one.role ?? "",
+          String(one.byAIModel),
+          one.version ?? "",
+          one.kind ?? "",
+          one.words,
+          cited,
+        ]),
+      ),
+  conversations: (store) =>
+    reads(store)
+      .conversations()
+      .flatMap((one) =>
+        one.tookPart.map((who) => [
+          one.conversation,
+          String(one.messages),
+          one.firstAt,
+          one.lastAt,
+          who,
+        ]),
+      ),
+  "made-from-messages": (store) =>
+    reads(store)
+      .madeFromMessages()
+      .map((one) => [
+        one.thing,
+        one.kind,
+        one.message,
+        one.conversation,
+        String(one.position),
+        one.words,
+      ]),
+  "ai-involvement": (store) =>
+    reads(store)
+      .aiInvolvement()
+      .map((one) => [one.thing, one.kind, one.involvement, one.model]),
 };
 
 function each(store: PodStore, sql: string, column: string): string[] {
