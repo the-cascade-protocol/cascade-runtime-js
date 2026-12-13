@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { featureStory } from "../src/conformance.js";
-import { Layout } from "../src/layout.js";
+import { DOCUMENT_IMPORT, Layout } from "../src/layout.js";
 import type { Story } from "../src/story.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { FolderFiles } from "../src/node/folder-files.js";
@@ -29,10 +29,7 @@ const TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 export async function filed(pod: MemoryFiles): Promise<Triple[]> {
   const newStore = (): OxigraphStore => new OxigraphStore();
   const triples: Triple[] = [];
-  const { folder: imports } = (await layout()).place(
-    "http://www.w3.org/ns/prov#Activity",
-    ["http://www.w3.org/ns/prov#used"],
-  );
+  const { folder: imports } = (await layout()).place(DOCUMENT_IMPORT);
   for (const path of await pod.list("")) {
     if (!(await layout()).isRdf(path) || path.startsWith(imports ?? ""))
       continue;

@@ -145,6 +145,7 @@ function kindOfPlace(layout: Layout, path: string): StoredKind {
       return found.forSubjectsOf === `${PROV}invalidated`
         ? "judgments"
         : "acts";
+    case `${CASCADE}DocumentImport`:
     case `${CASCADE}SyncFromAnotherWriter`:
       return "acts";
     case `${PROV}Entity`:
