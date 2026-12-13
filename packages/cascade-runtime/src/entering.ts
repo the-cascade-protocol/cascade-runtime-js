@@ -411,6 +411,16 @@ export function entryTurtle(args: {
         throw new Refusal(
           `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE} or, for a person's name, of ${FOAF}`,
         );
+      if (property.iri.startsWith(FOAF)) {
+        if (key !== "name")
+          throw new Refusal(
+            `${key} is a FOAF property and no field of a ${kind}: the only FOAF key taken is name, of a related person`,
+          );
+        if (cls !== RELATED_PERSON)
+          throw new Refusal(
+            `name is a field of a related person only: a ${kind} has no name field`,
+          );
+      }
       const values = valuesOf(value);
       if (values.length === 0)
         throw new Refusal(
