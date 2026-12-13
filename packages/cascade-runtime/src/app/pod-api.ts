@@ -1440,12 +1440,12 @@ export function podApi(
             await claim(session, pod, profile);
             told({ part: "judging", done: at + 1, of: profiles.length + 1 });
           }
-          // As above, one profile's pull is titled, and two profiles' is not.
+          // As above, a pull of one profile the bring can claim is titled, and of two is not, a related person counting for neither.
           titling =
             earlier === undefined
-              ? profiles.length === 1 && newer.length === 1
+              ? profiles.length === 1
               : profiles.length > 0 &&
-                (connection.claiming ?? 0) + newer.length === 1;
+                (connection.claiming ?? 0) + claimable(pod, newer).length === 1;
         }
         if (titling) await titledAfter(name, pod, patientName(pulled!.bundle));
         if (connection.matchOwed === true) {

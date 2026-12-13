@@ -671,7 +671,11 @@ says no to.
 const fileOnly = { claim: false, match: false };
 const filed = await bringIn(pickExport(), fileOnly);
 for (const item of pod.store.review())
-  if (item.answers !== undefined && (await isMine(item.about)))
+  if (
+    filed?.unclaimedProfiles.includes(item.about) &&
+    item.answers !== undefined &&
+    (await isMine(item.about))
+  )
     await session.write.judge({ id: newId(), ...item.answers.isMe });
 if (filed?.activity) await pod.match(filed.activity);
 ```

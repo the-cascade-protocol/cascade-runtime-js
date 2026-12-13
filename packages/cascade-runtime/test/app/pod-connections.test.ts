@@ -250,6 +250,7 @@ async function brought({
     return {
       failedFirst: firstTry.failed as string | undefined,
       reviewsAtFirst,
+      order: s.calls.map(({ on }) => on),
       shown,
       judged,
       imports: s.of("session.import").length,
@@ -514,12 +515,16 @@ describe("Bringing a pull into the pod · api.bring()", () => {
   });
 
   it("runs the matcher once, over the import, on a pull that files records and claims their profile, reading no review first", async () => {
-    const { matches, reviewsAtFirst, shown } = await brought({
+    const { matches, order, reviewsAtFirst, shown } = await brought({
       imports: [FIRST_TRY],
     });
     assert.equal(shown.broughtIn, true);
     assert.deepEqual(matches, ["urn:test:import"]);
     assert.equal(reviewsAtFirst, 0);
+    assert.ok(
+      order.indexOf("session.write.judge") < order.indexOf("pod.match"),
+      order.join(", "),
+    );
   });
 
   it("runs no matcher on a second pull of the same records, which files nothing and claims nothing", async () => {
@@ -624,6 +629,19 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     assert.deepEqual(brings.judged, []);
     assert.deepEqual(brings.retitled, []);
     assert.equal(brings.matches.length, 1);
+  });
+
+  it("titles the pod on a first try that claims the one patient profile its pull names beside a related person", async () => {
+    const sam = "urn:uuid:related-person-of-the-pull";
+    const brings = await brought({
+      imports: [
+        { ...FIRST_TRY, named: [PROFILE, sam], unclaimed: [PROFILE, sam] },
+      ],
+      related: [sam],
+    });
+    assert.equal(brings.shown.broughtIn, true);
+    assert.deepEqual(brings.judged, [PROFILE]);
+    assert.deepEqual(brings.retitled, ["Ines Calloway"]);
   });
 
   it("claims the profile, titles the pod and runs the matcher once, when a bring is tried again after its claim failed", async () => {
@@ -802,7 +820,7 @@ describe("Bringing a pull into a real pod · nodeHost(), api.bring()", () => {
   });
   after(() => removed(folder));
 
-  it("brings the pull in, and the pod's entries are those an import that claims its profile in one call made (the matcher has run after the About)", () => {
+  it("brings the pull in, and the pod's entries are those an import that claims its profile in one call made", () => {
     assert.equal(read.shown.broughtIn, true, JSON.stringify(read.shown));
     assert.deepEqual(read.entries, ["lab-result 6", "medication 2"]);
   });

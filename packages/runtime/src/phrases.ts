@@ -2106,6 +2106,12 @@ const DEFINITIONS: Definition[] = [
           );
         };
         const { answers } = items[0]!;
+        const extra = Object.entries(answers ?? {}).flatMap(([which, each]) =>
+          Object.keys(each)
+            .filter((key) => !["verdict", "subject", "members"].includes(key))
+            .map((key) => `${which} carries \`${key}\``),
+        );
+        if (extra.length > 0) return extra.join(", ");
         return compared(
           [`isMe ${await body(isMe)}`, `notMe ${await body(notMe)}`],
           answers === undefined

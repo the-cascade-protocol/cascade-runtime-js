@@ -455,11 +455,15 @@ export interface MemberRead {
 
 export class Reads {
   readonly #revisionRows;
+  readonly #subjects;
   readonly #members;
   readonly #references;
 
   constructor(readonly db: Database) {
     this.#references = new ShortReferences(db);
+    this.#subjects = db.prepare(
+      "SELECT subject FROM is_a WHERE class = 'cascade:Subject' LIMIT 2",
+    );
     this.#revisionRows = db.prepare(
       `SELECT revision.iri AS revision, revision.version, current.revision IS NOT NULL AS current,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
@@ -1840,39 +1844,38 @@ export class Reads {
         "iri",
       ),
     );
-    const subjects = this.db
-      .prepare(
-        "SELECT subject FROM is_a WHERE class = 'cascade:Subject' LIMIT 2",
-      )
-      .all();
+    const subjects = this.#subjects.all();
     const subject =
       subjects.length === 1
         ? this.#references.of(long(String(subjects[0]?.["subject"])))
         : undefined;
-    return items.map((item) => ({
-      ...item,
-      ...refd("aboutRef", this.#references.of(item.about)),
-      ...this.#answers(item, subject),
-      names: item.names.map((iri) => ({
-        iri,
-        ...refd("ref", this.#references.of(iri)),
-        is: item.kind.startsWith("profile-")
-          ? "profile"
-          : item.kind === "reference-clash"
-            ? "other"
-            : revisions.has(iri)
-              ? "revision"
-              : "record",
-      })),
-    }));
+    return items.map((item) => {
+      const aboutRef = this.#references.of(item.about);
+      return {
+        ...item,
+        ...refd("aboutRef", aboutRef),
+        ...this.#answers(item, aboutRef, subject),
+        names: item.names.map((iri) => ({
+          iri,
+          ...refd("ref", this.#references.of(iri)),
+          is: item.kind.startsWith("profile-")
+            ? "profile"
+            : item.kind === "reference-clash"
+              ? "other"
+              : revisions.has(iri)
+                ? "revision"
+                : "record",
+        })),
+      };
+    });
   }
 
   /** The bodies of `judge` that answer an unanswered profile of the subject `subject` names, by reference. */
   #answers(
-    { kind, about }: Listed,
+    { kind }: Listed,
+    profile: string | undefined,
     subject: string | undefined,
   ): Pick<ReviewItem, "answers"> {
-    const profile = this.#references.of(about);
     if (
       kind !== "profile-unanswered" ||
       subject === undefined ||
