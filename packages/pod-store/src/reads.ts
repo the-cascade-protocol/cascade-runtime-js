@@ -188,6 +188,58 @@ export interface ActivityRow {
   readonly cause: string | null;
 }
 
+/** One message of a conversation, as `GET /conversations/{conversation}/messages` lists it, with every IRI whole. */
+export interface MessageRow {
+  readonly conversation: string;
+  /** Its place in the conversation, a count from 1. */
+  readonly position: number;
+  readonly message: string;
+  /** When it was generated, as the message states it. */
+  readonly at: string;
+  readonly saidBy: string;
+  /** "the patient" for the subject, else the text of the speaker's label; null where it has none. */
+  readonly saidByName: string | null;
+  /** The part the speaker said it in, never the one who wrote it down; null where its act names none. */
+  readonly role: string | null;
+  readonly byAIModel: boolean;
+  /** The speaker's version, where it states one. */
+  readonly version: string | null;
+  readonly kind: string | null;
+  readonly words: string;
+  /** Each record or note its words cite. */
+  readonly cited: readonly string[];
+}
+
+/** One conversation, as `GET /conversations` lists it. */
+export interface ConversationRow {
+  readonly conversation: string;
+  readonly messages: number;
+  /** The time of its first message by position, and of its last. */
+  readonly firstAt: string;
+  readonly lastAt: string;
+  /** Each one who said a message of it, once. */
+  readonly tookPart: readonly string[];
+}
+
+/** A message a thing was made from, as `GET /made-from-messages` lists it. */
+export interface MadeFromRow {
+  readonly thing: string;
+  readonly kind: "record" | "judgment" | "note";
+  readonly message: string;
+  readonly conversation: string;
+  readonly position: number;
+  readonly words: string;
+}
+
+/** A statement an AI model took part in, as `GET /ai-involvement` lists it. */
+export interface AiInvolvementRow {
+  readonly thing: string;
+  readonly kind: "message" | "record" | "judgment" | "note";
+  /** `cascade:AIGenerated` or `cascade:AIAssisted`, whole. */
+  readonly involvement: string;
+  readonly model: string;
+}
+
 export interface NotCarried {
   readonly document: string;
   /** The place in the source's schema, as the adapter counted it. */
@@ -428,6 +480,27 @@ const STANDS = (judgment: string): string =>
 const IS_PERSON = (agent: string): string =>
   `EXISTS (SELECT 1 FROM is_a WHERE subject = ${agent} AND class = 'prov:Person')`;
 
+/**
+ * The two tables of a `WITH` clause: `made(thing, kind, act)`, a record by the act that generated a revision of it, a
+ * judgment or a note by the act that generated it; `used(act, thing)`, what an act used. A note has no table, and an act
+ * no file gave a class or a participant has no row, so what such an act used is in `other`; so is a revision no file
+ * gave the class (queries/reads/ai-involvement.rq reads it as one by its cascade:revisionOf).
+ */
+const MADE_AND_USED = `
+  used AS (SELECT activity AS act, used AS thing FROM activity_used
+           UNION SELECT subject, object FROM other WHERE predicate = 'prov:used'),
+  made AS (
+    SELECT r.record AS thing, 'record' AS kind, ra.activity AS act
+      FROM revision r JOIN revision_activity ra ON ra.revision = r.iri WHERE r.record IS NOT NULL
+    UNION SELECT rev.object, 'record', gen.object FROM other rev
+      JOIN other gen ON gen.subject = rev.subject AND gen.predicate = 'prov:wasGeneratedBy'
+      WHERE rev.predicate = 'cascade:revisionOf'
+    UNION SELECT judgment, 'judgment', activity FROM judgment_activity
+    UNION SELECT note.subject, 'note', gen.object FROM is_a note
+      JOIN other gen ON gen.subject = note.subject AND gen.predicate = 'prov:wasGeneratedBy'
+      WHERE note.class = 'oa:Annotation'
+        AND EXISTS (SELECT 1 FROM other why WHERE why.subject = note.subject AND why.predicate = 'oa:motivatedBy'))`;
+
 /** Whether a matcher judgment is withdrawn: a release retracted an assertion of it, and every one is retracted (N15). */
 const WITHDRAWN = (judgment: string): string =>
   `(EXISTS (SELECT 1 FROM matcher_assertion wa JOIN activity_invalidated wi ON wi.thing = wa.iri
@@ -626,7 +699,8 @@ export class Reads {
     const documents = list(
       this.db
         .prepare(
-          "SELECT used FROM activity_used WHERE activity = ? ORDER BY used",
+          `SELECT used FROM activity_used WHERE activity = ?
+           AND used NOT IN (SELECT iri FROM message) ORDER BY used`,
         )
         .all(act),
       "used",
@@ -1064,6 +1138,188 @@ export class Reads {
           next: toCursor(query, [String(last["instant"]), String(last["iri"])]),
         }
       : { items };
+  }
+
+  /**
+   * `GET /conversations/{conversation}/messages`: the conversation's messages in the order of their positions, each
+   * once, with the records and notes its words cite (the vocabulary's queries/reads/messages.rq). A message that lacks
+   * a position, a time, a speaker or words is not one the query reads. Where the act that generated a message names
+   * its speaker in more than one part, the one whose name sorts first is the part.
+   */
+  messages(conversation: string): MessageRow[] {
+    const cited = this.db.prepare(
+      "SELECT cited FROM message_reference WHERE message = ? ORDER BY cited",
+    );
+    const speakers = new Map<
+      string,
+      { label: string | null; version: string | null }
+    >();
+    const speaking = (speaker: string) => {
+      const known = speakers.get(speaker);
+      if (known !== undefined) return known;
+      const stated = {
+        label: this.#stated(speaker, "label", "rdfs:label"),
+        version: this.#stated(speaker, "version", "pav:version"),
+      };
+      speakers.set(speaker, stated);
+      return stated;
+    };
+    return this.db
+      .prepare(
+        `SELECT m.iri, m.conversation, m.position, m.generated_at, m.said_by, m.words, m.kind,
+           EXISTS (SELECT 1 FROM is_a WHERE subject = m.said_by AND class = 'cascade:Subject') AS patient,
+           EXISTS (SELECT 1 FROM is_a WHERE subject = m.said_by AND class = 'cascade:AIModel') AS model,
+           (SELECT MIN(r.role) FROM message_activity ma
+              JOIN activity_association aa ON aa.activity = ma.activity
+              JOIN association s ON s.iri = aa.association
+              JOIN association_role r ON r.association = s.iri
+            WHERE ma.message = m.iri AND +s.agent = m.said_by AND r.role <> 'cascade:EntererRole') AS role
+         FROM message m
+         WHERE m.conversation = ? AND m.position IS NOT NULL AND m.generated_at IS NOT NULL
+           AND m.said_by IS NOT NULL AND m.words IS NOT NULL
+         ORDER BY m.position, m.iri`,
+      )
+      .all(short(conversation))
+      .map((row) => {
+        const speaker = String(row["said_by"]);
+        const { label, version } = speaking(speaker);
+        return {
+          conversation: long(String(row["conversation"])),
+          position: Number(row["position"]),
+          message: long(String(row["iri"])),
+          at: String(row["generated_at"]),
+          saidBy: long(speaker),
+          saidByName: Number(row["patient"]) === 1 ? "the patient" : label,
+          role: iri(row, "role"),
+          byAIModel: Number(row["model"]) === 1,
+          version,
+          kind: iri(row, "kind"),
+          words: String(row["words"]),
+          cited: list(cited.all(String(row["iri"])), "cited"),
+        };
+      });
+  }
+
+  /** What the pod states of an agent in a column of `agent`, else in `other`: the text that sorts first where it states more than one. */
+  #stated(agent: string, column: string, predicate: string): string | null {
+    return text(
+      this.db
+        .prepare(
+          `SELECT coalesce((SELECT ${column} FROM agent WHERE iri = ?),
+                           (SELECT MIN(object) FROM other WHERE subject = ? AND predicate = ?)) AS v`,
+        )
+        .get(agent, agent, predicate) ?? {},
+      "v",
+    );
+  }
+
+  /**
+   * `GET /conversations`: each conversation the pod holds a message of, the newest last message first: how many
+   * messages it holds, the times of its first and last by position, and who said them (queries/reads/conversations.rq).
+   */
+  conversations(): ConversationRow[] {
+    const said = this.db.prepare(
+      `SELECT DISTINCT said_by FROM message WHERE conversation = ? AND said_by IS NOT NULL ORDER BY said_by`,
+    );
+    return this.db
+      .prepare(
+        `WITH counted AS (
+           SELECT conversation, count(*) AS messages, min(position) AS first, max(position) AS last
+           FROM message WHERE conversation IS NOT NULL AND position IS NOT NULL GROUP BY conversation)
+         SELECT c.conversation, c.messages, f.generated_at AS first_at, l.generated_at AS last_at
+         FROM counted c
+         JOIN message f ON f.conversation = c.conversation AND f.position = c.first AND f.generated_at IS NOT NULL
+         JOIN message l ON l.conversation = c.conversation AND l.position = c.last AND l.generated_at IS NOT NULL
+         ORDER BY coalesce(l.generated_at_instant, '') DESC, c.conversation`,
+      )
+      .all()
+      .flatMap((row) => {
+        const tookPart = list(said.all(String(row["conversation"])), "said_by");
+        return tookPart.length === 0
+          ? []
+          : [
+              {
+                conversation: long(String(row["conversation"])),
+                messages: Number(row["messages"]),
+                firstAt: String(row["first_at"]),
+                lastAt: String(row["last_at"]),
+                tookPart,
+              },
+            ];
+      });
+  }
+
+  /**
+   * `GET /made-from-messages`: what was written because of a conversation, a row for each thing and each message the
+   * act that wrote it used (queries/reads/made-from-messages.rq). With `thing`, only the messages that record, judgment
+   * or note was made from; with `message`, only what was made from that message.
+   */
+  madeFromMessages({
+    thing,
+    message,
+  }: { thing?: string; message?: string } = {}): MadeFromRow[] {
+    const only = [thing, message].map((each) =>
+      each === undefined ? null : short(each),
+    );
+    return this.db
+      .prepare(
+        `WITH ${MADE_AND_USED}
+         SELECT DISTINCT made.thing, made.kind, m.iri AS message, m.conversation, m.position, m.words
+         FROM made JOIN used ON used.act = made.act JOIN message m ON m.iri = used.thing
+         WHERE m.conversation IS NOT NULL AND m.position IS NOT NULL AND m.words IS NOT NULL
+           AND (? IS NULL OR made.thing = ?) AND (? IS NULL OR m.iri = ?)
+         ORDER BY made.thing, m.conversation, m.position, m.iri`,
+      )
+      .all(only[0], only[0], only[1], only[1])
+      .map((row) => ({
+        thing: long(String(row["thing"])),
+        kind: String(row["kind"]) as MadeFromRow["kind"],
+        message: long(String(row["message"])),
+        conversation: long(String(row["conversation"])),
+        position: Number(row["position"]),
+        words: String(row["words"]),
+      }));
+  }
+
+  /**
+   * `GET /ai-involvement`: each statement an AI model took part in, a row for each model (queries/reads/ai-involvement.rq).
+   * A message is generated by the model that said it. A record, judgment or note is generated by a model that is the
+   * author of the act that made it, and assisted by one that took part in it as its informant, its proposer or its
+   * enterer where no model is its author. With `thing`, only that statement.
+   */
+  aiInvolvement({ thing }: { thing?: string } = {}): AiInvolvementRow[] {
+    return this.db
+      .prepare(
+        `WITH ${MADE_AND_USED}
+         SELECT DISTINCT thing, kind, involvement, model FROM (
+           SELECT m.iri AS thing, 'message' AS kind, 'cascade:AIGenerated' AS involvement, m.said_by AS model
+           FROM message m JOIN is_a ai ON ai.subject = m.said_by AND ai.class = 'cascade:AIModel'
+           UNION ALL
+           SELECT made.thing, made.kind,
+             CASE WHEN r.role = 'cascade:AuthorRole' THEN 'cascade:AIGenerated' ELSE 'cascade:AIAssisted' END,
+             s.agent
+           FROM made
+           JOIN activity_association aa ON aa.activity = made.act
+           JOIN association s ON s.iri = aa.association
+           JOIN association_role r ON r.association = s.iri
+           JOIN is_a ai ON ai.subject = s.agent AND ai.class = 'cascade:AIModel'
+           WHERE r.role IN ('cascade:AuthorRole', 'cascade:InformantRole', 'cascade:ModelProposerRole', 'cascade:EntererRole')
+             AND EXISTS (SELECT 1 FROM activity_association own
+                         JOIN association_role wrote ON wrote.association = own.association
+                         JOIN association maker ON maker.iri = own.association
+                         JOIN is_a model ON model.subject = maker.agent AND model.class = 'cascade:AIModel'
+                         WHERE own.activity = made.act AND wrote.role = 'cascade:AuthorRole')
+                 = (r.role = 'cascade:AuthorRole'))
+         WHERE (? IS NULL OR thing = ?)
+         ORDER BY thing, model`,
+      )
+      .all(...Array(2).fill(thing === undefined ? null : short(thing)))
+      .map((row) => ({
+        thing: long(String(row["thing"])),
+        kind: String(row["kind"]) as AiInvolvementRow["kind"],
+        involvement: long(String(row["involvement"])),
+        model: long(String(row["model"])),
+      }));
   }
 
   /** The classes the pod says the thing named `name` is, each by its full name (`http://www.w3.org/ns/oa#Annotation`); none for a name with no type. */
