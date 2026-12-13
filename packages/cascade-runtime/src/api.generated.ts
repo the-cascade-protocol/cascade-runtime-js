@@ -9,9 +9,9 @@ export type WriteCallName = (typeof WRITE_CALLS)[number];
 
 /** The model that drafted what the person said yes to (D7): the app names it, as the propose tools' Model does, and the runtime mints nothing. It is written as a prov:SoftwareAgent named iri, with its label and, when given, its version, the agent of an association of the act the call writes in cascade:ModelProposerRole. */
 export interface DraftedByModel {
-  /** The model's full name, an IRI of the app's choosing. */
+  /** The model's full name, an IRI of the app's choosing, which is no short reference. */
   iri: string;
-  /** What the model is called. */
+  /** What the model is called: at least one character that is not a space. */
   label: string;
   /** The model's version, as the app states it. */
   version?: string;
@@ -355,15 +355,18 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
         type: "object",
         properties: {
           iri: {
-            description: "The model's full name, an IRI of the app's choosing.",
+            description:
+              "The model's full name, an IRI of the app's choosing, which is no short reference.",
             type: "string",
-            pattern: '^[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>"{}|\\\\^`]+$',
+            pattern:
+              '^(?!(?:allergy|condition|immunization|procedure|medication|lab-result|observation|variant|variant-interpretation|report|note|dispense)@[rve]:[0-9a-f]{12}$|(?:doc|judgment|annotation|person|patient-profile|revision):[0-9a-f]{12}$)[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>"{}|\\\\^`]+$',
             "x-cascade-property": "@id",
           },
           label: {
-            description: "What the model is called.",
+            description:
+              "What the model is called: at least one character that is not a space.",
             type: "string",
-            minLength: 1,
+            pattern: "\\S",
             "x-cascade-property": "rdfs:label",
           },
           version: {
@@ -759,6 +762,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       same: {
         description: "The members are one thing.",
+        type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
           verdict: { const: "same", "x-cascade-value": "cascade:Same" },
@@ -774,6 +778,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       different: {
         description: "The members are kept apart.",
+        type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
           verdict: {
@@ -792,6 +797,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       erroneous: {
         description: "The members are left out of every entry.",
+        type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
           verdict: {
@@ -810,6 +816,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       agreed: {
         description: "The person says each member is right.",
+        type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
           verdict: { const: "agreed", "x-cascade-value": "cascade:Agreed" },
@@ -826,6 +833,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       declined: {
         description: "The person says each member is not right.",
+        type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
           verdict: { const: "declined", "x-cascade-value": "cascade:Declined" },
@@ -842,6 +850,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       taking: {
         description: "The person takes the medicine each member records.",
+        type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
           verdict: { const: "taking", "x-cascade-value": "cascade:Taking" },
@@ -859,6 +868,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       stoppedTaking: {
         description:
           "The person no longer takes the medicine each member records.",
+        type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
           verdict: {
@@ -879,6 +889,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       notSureIfTaking: {
         description:
           "The person does not know whether they take the medicine each member records.",
+        type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
           verdict: {

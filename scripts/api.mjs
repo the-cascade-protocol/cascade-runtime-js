@@ -64,15 +64,75 @@ function along(docs, file, node, keyword) {
   return node[keyword];
 }
 
+/** Keywords that say what a value must be without changing the TypeScript type it has: ajv holds the body to them. */
+const CHECKED = new Set([
+  "description",
+  "title",
+  "$comment",
+  "$schema",
+  "$id",
+  "$defs",
+  "default",
+  "examples",
+  "pattern",
+  "format",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+  "uniqueItems",
+  "minProperties",
+  "maxProperties",
+  "unevaluatedProperties",
+  "required",
+  "not",
+]);
+/** Keywords the generator reads to make a type. */
+const TYPED = new Set([
+  "$ref",
+  "const",
+  "enum",
+  "oneOf",
+  "anyOf",
+  "allOf",
+  "properties",
+  "additionalProperties",
+  "type",
+  "items",
+]);
+
+/** Throws, naming the file and the keyword, on a keyword of `node` the generator neither reads nor leaves to ajv. */
+function known(file, node) {
+  for (const keyword of Object.keys(node))
+    if (
+      !TYPED.has(keyword) &&
+      !CHECKED.has(keyword) &&
+      !keyword.startsWith("x-")
+    )
+      throw new Error(
+        `${file}: the generator does not handle the keyword ${keyword} (in ${JSON.stringify(node).slice(0, 80)}): say how it types, or add it to the generator`,
+      );
+}
+
 const comment = (text) =>
   text === undefined ? "" : `/** ${text.replaceAll("*/", "*\\/")} */\n`;
 
-/** The object a node describes, with what its `allOf` adds: each key's schema, its file, and which are required. */
+/** The object a node describes, with what its `allOf` adds: each key's schema, its file, which are required, and the schema of its other keys. */
 function objectOf(docs, file, node) {
   const keys = new Map();
   const required = new Set();
+  let others;
   const add = (at, inFile) => {
     const { node: here, file: home } = resolved(docs, inFile, at);
+    known(home, here);
+    const { additionalProperties: more } = here;
+    if (more !== null && typeof more === "object")
+      others = { schema: more, file: home };
     for (const part of here.allOf ?? []) add(part, home);
     for (const [key, schema] of Object.entries(here.properties ?? {})) {
       const before = keys.get(key);
@@ -87,11 +147,11 @@ function objectOf(docs, file, node) {
     for (const key of here.required ?? []) required.add(key);
   };
   add(node, file);
-  return { keys, required };
+  return { keys, required, others };
 }
 
 /** The TypeScript type a node describes, with the shared objects it uses added to `named`. */
-function typeOf(docs, file, node, named) {
+export function typeOf(docs, file, node, named) {
   if (node.$ref !== undefined) {
     const target = follow(docs, file, node.$ref);
     const word = target.pointer.split("/").at(-1);
@@ -110,7 +170,13 @@ function typeOf(docs, file, node, named) {
     return [
       ...new Set(options.map((one) => typeOf(docs, file, one, named))),
     ].join(" | ");
-  if (node.allOf !== undefined || node.properties !== undefined)
+  known(file, node);
+  if (
+    node.allOf !== undefined ||
+    node.properties !== undefined ||
+    (node.additionalProperties !== null &&
+      typeof node.additionalProperties === "object")
+  )
     return objectType(docs, file, node, named);
   const type = node.type;
   if (Array.isArray(type))
@@ -140,7 +206,14 @@ const wrapped = (type) =>
   /^[\w.]+$|^\{[^|]*\}$/.test(type) && !type.includes("|") ? type : `(${type})`;
 
 function objectType(docs, file, node, named) {
-  const { keys, required } = objectOf(docs, file, node);
+  const { keys, required, others } = objectOf(docs, file, node);
+  if (others !== undefined) {
+    if (keys.size > 0)
+      throw new Error(
+        `${file}: an object with properties and an additionalProperties schema has no one TypeScript type: ${[...keys.keys()].join(", ")}`,
+      );
+    return `{ [key: string]: ${typeOf(docs, others.file, others.schema, named)} }`;
+  }
   const lines = [...keys].map(
     ([key, { schema, file: home, description }]) =>
       `${comment(description)}${/^[A-Za-z_]\w*$/.test(key) ? key : JSON.stringify(key)}${required.has(key) ? "" : "?"}: ${typeOf(docs, home, schema, named)};`,
@@ -156,7 +229,7 @@ function declared(name, type, description) {
 }
 
 /** The arms of a request that is one of several by a `verdict`: each arm's verdict, term and keys, and what it replaces. */
-function armsOf(docs, file, request) {
+export function armsOf(docs, file, request) {
   const arms = [];
   for (const option of request.oneOf ?? []) {
     const { node, file: home } = resolved(docs, file, option);
@@ -167,7 +240,10 @@ function armsOf(docs, file, request) {
     const members = [...keys]
       .filter(([, { schema }]) => {
         const property = schema["x-cascade-property"];
-        return property === MEMBER || property?.includes?.(MEMBER);
+        return (
+          property === MEMBER ||
+          (Array.isArray(property) && property.includes(MEMBER))
+        );
       })
       .map(([key, { schema, file: at }]) => {
         const { node: list } = resolved(docs, at, schema);
@@ -202,6 +278,11 @@ function armsOf(docs, file, request) {
     });
   }
   return arms;
+}
+
+/** Every key a call's request may carry, as `objectOf` finds them through an `allOf` or a `$ref`. */
+export function requestKeys(docs, file, request) {
+  return [...objectOf(docs, file, request).keys.keys()];
 }
 
 /** The write calls: each schema with a request, an answer and a written def, by call name. */
@@ -278,7 +359,7 @@ function typesFile(docs, version) {
           request.description,
         ),
       );
-      keysOf[call] = Object.keys(request.properties);
+      keysOf[call] = requestKeys(docs, file, request);
     }
     out.push(
       declared(

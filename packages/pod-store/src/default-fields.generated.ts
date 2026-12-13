@@ -9,7 +9,7 @@ export const DEFAULT_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "cascade:ProblemOrDiagnosis": ["status"],
   "cascade:Vaccination": ["date"],
   "cascade:MedicalProcedure": ["date"],
-  "cascade:PrescribedOrReportedMedication": ["status"],
+  "cascade:PrescribedOrReportedMedication": ["status", "takingAnswer"],
   "cascade:LaboratoryTestResult": ["date"],
   "cascade:Observation": ["date"],
   "cascade:GeneticVariantFinding": ["codes"],
