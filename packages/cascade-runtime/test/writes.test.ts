@@ -684,7 +684,8 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       table: readonly [
         why: string,
         body: () => unknown,
-        answer: { refused: RegExp } | { invalid: string[] },
+        answer:
+          { refused: RegExp } | { invalid: { key: string; ref: string }[] },
         by?: () => Session,
       ][],
     ) {
@@ -698,7 +699,9 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         const as =
           refusal === undefined
             ? JSON.stringify(done) ===
-              JSON.stringify({ written: false, ...answer })
+                JSON.stringify({ written: false, ...answer }) &&
+              latest?.refusedBecause ===
+                `${(answer as { invalid: { key: string; ref: string }[] }).invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")} ${(answer as { invalid: unknown[] }).invalid.length === 1 ? "is" : "are"} no valid reference`
             : (done as { written?: boolean }).written === false &&
               refusal.test((done as { refused?: string }).refused ?? "");
         if (
@@ -1063,9 +1066,18 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /is a record: notAbout's subject is the pod's subject/ },
         ],
         [
-          "an About for a person the pod does not hold",
-          () => about({ subject: "person:000000000000" }),
-          { invalid: ["person:000000000000"] },
+          "an About for a person the pod does not hold, over a profile it does not hold: each says its key",
+          () =>
+            about({
+              subject: "person:000000000000",
+              members: ["patient-profile:000000000000"],
+            }),
+          {
+            invalid: [
+              { key: "subject", ref: "person:000000000000" },
+              { key: "members", ref: "patient-profile:000000000000" },
+            ],
+          },
         ],
         [
           "said by an allergy",
@@ -1108,7 +1120,12 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
               members: [absent, lisinopril[0]!.ref, absent],
               saidBy: "person:000000000000",
             }),
-          { invalid: [absent, "person:000000000000"] },
+          {
+            invalid: [
+              { key: "members", ref: absent },
+              { key: "saidBy", ref: "person:000000000000" },
+            ],
+          },
         ],
       ]);
     });
@@ -1183,7 +1200,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "a reference to nothing",
           () => body({ about: ["allergy@r:000000000000"] }),
-          { invalid: ["allergy@r:000000000000"] },
+          { invalid: [{ key: "about", ref: "allergy@r:000000000000" }] },
         ],
       ]);
     });
@@ -1213,7 +1230,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "a question the pod does not hold",
           () => body("annotation:000000000000"),
-          { invalid: ["annotation:000000000000"] },
+          { invalid: [{ key: "what", ref: "annotation:000000000000" }] },
         ],
       ]);
     });

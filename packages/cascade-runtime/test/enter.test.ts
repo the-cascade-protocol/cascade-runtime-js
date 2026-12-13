@@ -492,8 +492,12 @@ describe("A session enters records as JSON · session.write.enter", () => {
             }),
           ],
         },
-        { invalid: ["condition@r:000000000000"] },
-        /condition@r:000000000000/,
+        {
+          invalid: [
+            { key: "reasonCondition", ref: "condition@r:000000000000" },
+          ],
+        },
+        /^reasonCondition condition@r:000000000000 is no valid reference$/,
       ],
       [
         "a patient who is not the pod's subject",
@@ -630,7 +634,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
         if ("invalid" in invalid)
           assert.deepEqual(answered["invalid"], invalid.invalid, why);
         assert.match(
-          String(answered["refused"] ?? answered["invalid"]),
+          String(answered["refused"] ?? audits()[0]?.refusedBecause),
           reason,
           why,
         );

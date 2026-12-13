@@ -173,20 +173,22 @@ const valuesOf = (value: unknown): unknown[] =>
 
 /**
  * What the fields of `records` name that is neither a full name nor a code: strings an IRI property takes as a reference,
- * that the call checks are valid before its rules refuse anything (D1).
+ * that the call checks are valid before its rules refuse anything (D1), each with the field it is in.
  */
 export function namesIn(
   vocabulary: Vocabulary,
   records: readonly EnterRecord[],
-): string[] {
+): { key: string; item: string }[] {
   return records.flatMap(({ fields }) =>
     Object.entries(fields).flatMap(([key, value]) =>
       vocabulary.properties.get(key)?.object === true
-        ? valuesOf(value).filter(
-            (each): each is string =>
-              typeof each === "string" &&
-              (parseReference(each) !== undefined || !IRI.test(each)),
-          )
+        ? valuesOf(value)
+            .filter(
+              (each): each is string =>
+                typeof each === "string" &&
+                (parseReference(each) !== undefined || !IRI.test(each)),
+            )
+            .map((item) => ({ key, item }))
         : [],
     ),
   );

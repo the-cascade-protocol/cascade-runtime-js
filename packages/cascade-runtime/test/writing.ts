@@ -40,9 +40,9 @@ export function refusal(answer: ImportAnswer): string | undefined {
   if (!("written" in answer)) return undefined;
   const { refused, invalid } = answer as {
     refused?: string;
-    invalid?: string[];
+    invalid?: { key: string; ref: string }[];
   };
-  return refused ?? invalid?.join(", ");
+  return refused ?? invalid?.map(({ key, ref }) => `${key} ${ref}`).join(", ");
 }
 
 /** The Turtle judgment filed for the pod's subject, on the internal path. */

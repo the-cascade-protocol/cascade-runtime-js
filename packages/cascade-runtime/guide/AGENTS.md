@@ -38,7 +38,7 @@ It never writes a pod's files, and reads them only through `pod.store`. It never
 thing: it uses the templates' placeholders and the IRIs a call returned. It never imports or claims what the person
 has not said is theirs. It opens a folder once, awaits each call, and passes no address.
 
-A result with `refused` is the rules turning the person's data down: nothing was written, so show them the reason. The JSON writes (`judge`, `annotate`, `retract`, and `import` and `connect` on a session) say it as `{ written: false, refused }`, or `{ written: false, invalid }` for references that name nothing. A
+A result with `refused` is the rules turning the person's data down: nothing was written, so show them the reason. The JSON writes (`judge`, `annotate`, `retract`, and `import` and `connect` on a session) say it as `{ written: false, refused }`, or `{ written: false, invalid }` for references that name nothing, each with the key of the body it was in (below). A
 thrown error is the app's mistake: an unknown kind, a member that names no record, a folder holding files but no pod,
 a call after `close`. Only `look` of a folder or file that is no export is the
 person's doing, caught below.
@@ -144,7 +144,7 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
           ...item.answers.isMe,
         });
         if (said.written === false)
-          await showPerson(`Not claimed: ${said.refused ?? said.invalid}`);
+          await showPerson(`Not claimed: ${said.refused ?? said.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")}`);
       }
   if (options.match !== false && filed.activity) await pod.match(filed.activity);
   const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles, unchanged } =
@@ -509,7 +509,7 @@ async function enterOne(kind, fields) {
     records: [{ kind, fields }],
   });
   if (done.written === false)
-    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.join(", ")} is no reference of this pod`}`);
+    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")} is no reference of this pod`}`);
   return done;
 }
 
@@ -603,8 +603,10 @@ model's full name and names a model and nothing else: it is no short reference, 
 a character that is no space. The pod keeps one label and one version for an `iri`, so a model that changes either is named by another `iri`;
 a write naming it with another label or version is refused.
 
-A call that wrote nothing answers `{ written: false, invalid: [...] }`, listing as written the references that are not
-valid (the list `pod.refs.check` gives), or `{ written: false, refused: "why" }`, for a body of no shape (a key the call does
+A call that wrote nothing answers `{ written: false, invalid: [...] }`, listing the references that are not valid (those
+`pod.refs.check` finds), each as `{ key, ref }`: the key of the body it was written under (`subject`, `members`, `earlier`, `later`,
+`from`, `to`, `about`, `what`, `saidBy`, or on `enter` the name of the record's field) and the reference as written, so a body
+with a bad `subject` and a bad member says which is which; or `{ written: false, refused: "why" }`, for a body of no shape (a key the call does
 not take, an `id` in capitals, an empty list or text) and for what the rules refuse. A body is held to the schema of its
 call in the vocabulary (`api/<call>.schema.json`, whose words the reason gives: the key, and what it takes). Show the person
 the reason.
@@ -619,7 +621,7 @@ const newId = () => `urn:uuid:${crypto.randomUUID()}`;
 async function saved(call) {
   const done = await call;
   if (done.written === false)
-    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.join(", ")} is no reference of this pod`}`);
+    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")} is no reference of this pod`}`);
   return done;
 }
 const judge = (verdict, members) => saved(session.write.judge({ id: newId(), verdict, members }));
