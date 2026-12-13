@@ -1,6 +1,7 @@
 // A body, and an answer, held to the vocabulary's schemas for the calls (api/*.schema.json, written into api.generated.ts).
 // A refusal names the key and what the schema says it takes, in the schema's own `description`.
 import type { Ajv2020, ErrorObject } from "ajv/dist/2020.js";
+import { ajvClass } from "./ajv-class.js";
 import {
   JUDGE_VERDICTS,
   SCHEMAS,
@@ -30,7 +31,7 @@ type Schema = Record<string, unknown> & { description?: string };
 
 /** Ajv with the schemas of `schemas` added, loaded when first needed rather than with the runtime. */
 async function ajvOf(schemas: Iterable<object>): Promise<Ajv2020> {
-  const { Ajv2020 } = await import("ajv/dist/2020.js");
+  const Ajv2020 = await ajvClass();
   const ajv = new Ajv2020({
     allErrors: true,
     verbose: true,

@@ -4,6 +4,7 @@
 // reply about downloads copies what a file says, and the copy is checked. No Node; the one source that reads downloads
 // from disk is `node/downloads.ts`.
 import type { Ajv2020, ValidateFunction } from "ajv/dist/2020.js";
+import { ajvClass } from "./ajv-class.js";
 import {
   type Absence,
   type Backing,
@@ -121,8 +122,8 @@ const compiled = new Map<ReplyContract, ValidateFunction>();
  */
 async function validator(contract: ReplyContract): Promise<ValidateFunction> {
   if (ajv === undefined) {
-    const load = import("ajv/dist/2020.js").then(
-      ({ Ajv2020 }) =>
+    const load = ajvClass().then(
+      (Ajv2020) =>
         new Ajv2020({
           allErrors: true,
           strict: false,
