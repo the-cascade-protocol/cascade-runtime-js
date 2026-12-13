@@ -491,8 +491,15 @@ A person's judgment, a note or a question, and a retraction are three JSON calls
 and says why:
 
 - `judge({ id, verdict, members, saidBy })`: `verdict` is `same`, `different`, `erroneous`, `agreed`, `declined`,
-  `taking`, `stoppedTaking` or `notSureIfTaking`; `members` are records, never entries or versions, and a Same or a
-  Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking` take medications only. Answers
+  `taking`, `stoppedTaking`, `notSureIfTaking`, `about` or `notAbout`; of the first eight, `members` are records, never
+  entries or versions, and a Same or a Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking`
+  take medications only. Answers `{ judgment: "judgment:..." }`.
+- `judge({ id, verdict, subject, members, saidBy })` with `verdict` `about` or `notAbout`: that a source's patient
+  profile is, or is not, the pod's subject's. `subject` is the subject's `person:` reference (`store.subjects()` gives
+  it), never a related person's; `members` is one profile, its `patient-profile:` reference as `store.review()`'s
+  `profile-unanswered` item or `store.subjects()` gives it. When a version names a related person as its patient, that
+  item's reference is the related person's `person:` reference, and `judge` refuses an About over it. An About makes the records naming the profile the
+  subject's, filed as the person's own statement; a NotAbout leaves them out (`store.leftOut()`). Answers
   `{ judgment: "judgment:..." }`.
 - `annotate({ id, text, about, purpose, saidBy })`: a note or a question about records, documents or notes; `purpose`
   is `"question"` or `"comment"`. Answers `{ annotation: "annotation:..." }`. A question is a Web Annotation
@@ -586,8 +593,8 @@ the person's own Sames. A Different wins over a Same, though a later record can 
 the matcher joined rests the join on the person, who never replaces or retracts the matcher's judgment.
 
 An Erroneous record leaves every entry; one over a revision only stops it being current. The runtime gives a Same,
-Different or Erroneous each member's current version as the one it was made from. A `before`, an About and the other
-verdicts, and a judgment over an import, are no part of these calls. `pod.store.record(id, { history: true })` gives
+Different or Erroneous each member's current version as the one it was made from. A `before` and the other verdicts,
+and a judgment over an import, are no part of these calls. `pod.store.record(id, { history: true })` gives
 a record's revisions in order.
 
 A retraction takes back a statement: a judgment, a note or a record. None is edited. What it takes back
@@ -618,8 +625,8 @@ await confirmClaims(await bringIn(pickExport()));
 
 After the yes, `import` with `{ match: false }` and no `claimProfiles` only files. It claims nothing, so each profile
 is asked about alone. (`claimProfiles` names the profiles the person confirmed beforehand, as a list or as a
-function of the profiles the import names.) An About, that a profile is the person's, is no JSON call: `claimProfiles`
-files it, and the runtime's internal path. Then `match` the import's `activity`.
+function of the profiles the import names.) An About, that a profile is the person's, is `judge` with `verdict:
+"about"` (see [Judge](#judge)); `claimProfiles` files the same judgment. Then `match` the import's `activity`.
 
 A stop between the import and its `match` is made good by the pod. The next open, and the next `import`, `connect`,
 `enter` or `match()`, first match each arrival no matcher run took. `match()` with no argument rechecks the joins the

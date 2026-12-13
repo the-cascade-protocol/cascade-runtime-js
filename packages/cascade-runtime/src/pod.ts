@@ -64,12 +64,16 @@ import type {
   ImportAnswer,
   NotWritten,
 } from "./api.generated.js";
-import { type JsonCall, type WriteContext, writeCall } from "./writes.js";
+import {
+  type JsonCall,
+  judgmentTurtle,
+  type WriteContext,
+  writeCall,
+} from "./writes.js";
 import { withTurtleWrites } from "./turtle-writes.js";
 import { ofKinds, shipped, type Tables } from "./tables.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-const PROV = "http://www.w3.org/ns/prov#";
 const PAV = "http://purl.org/pav/";
 const TYPE = `${RDF}type`;
 const UUID = "urn:uuid:";
@@ -100,7 +104,7 @@ export interface ImportOptions {
    * The profiles the person confirmed are theirs: the import files an About for the owner for each one that a version
    * it wrote names, when no counting About or counting NotAbout answers it. An export the pod already holds wrote no
    * version, so a re-import claims nothing, whatever the list: claim a profile found through
-   * `profile/What needs review` with `ownerAbout`. An import claims no profile by itself, and `true` is refused.
+   * `profile/What needs review` with a session's `judge` About. An import claims no profile by itself, and `true` is refused.
    *
    * A function takes the profiles the import's versions name, each once, in a frozen list, and returns the list: an app that learns
    * them only from the import imports and claims in this one call, where the import and each claim would rebuild
@@ -108,7 +112,7 @@ export interface ImportOptions {
    * the claims, and not at all for an import that is refused. What it returns that the import does not name is
    * ignored, as a list's is, and a result that is no list of IRIs throws a `TypeError`, with the import filed and no
    * claim. It is not awaited: the profiles are in hand. An About filed later, once the person is asked, is a session's
-   * write on the internal Turtle path (`judgeTurtle` with `ownerAbout`), as the pod API's bring-in files one.
+   * `judge` with `verdict: "about"`, which files the judgment `ownerAbout` writes.
    */
   readonly claimProfiles?:
     readonly string[] | ((named: readonly string[]) => readonly string[]);
@@ -576,20 +580,19 @@ function failure(error: unknown): string {
 /**
  * The Turtle of the owner's About, the claim that `profile` is the pod's subject's by the owner's statement: what
  * `claimProfiles` files for each profile it names, and what the pod API's bring-in files, on its host's session, for a
- * profile the person says is theirs, one at a time.
+ * profile the person says is theirs, one at a time. It is the judgment a `judge` About of the owner's files.
  */
 export function ownerAbout(
   { subject }: { readonly subject: string },
   profile: string,
 ): string {
-  return `@prefix cascade: <${CASCADE}> .
-@prefix prov: <${PROV}> .
-<${THIS_JUDGMENT}> a cascade:Judgment ;
-    cascade:verdict cascade:About ; cascade:subject <${subject}> ; cascade:basis cascade:OwnerStatement ;
-    prov:hadMember <${profile}> ; prov:wasAttributedTo <${subject}> ;
-    prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:PatientRole ] ] .
-<${subject}> a prov:Person .
-`;
+  return judgmentTurtle({
+    id: THIS_JUDGMENT,
+    verdict: "about",
+    names: { subject: [subject], members: [profile] },
+    author: subject,
+    role: "PatientRole",
+  });
 }
 
 /** A new pod's naming base: `pod://` and a fresh version-4 UUID. */

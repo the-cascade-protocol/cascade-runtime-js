@@ -33,7 +33,7 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       );
   });
 
-  it("types what a schema says and refuses to guess at what it does not: a map, the keys of an allOf or a $ref, a member key named exactly, a keyword it does not know, beside a $ref, a choice or a constant too", async () => {
+  it("types what a schema says and refuses to guess at what it does not: a map, the keys of an allOf or a $ref, a key that names things and the properties it fills, a member key named exactly, a keyword it does not know, beside a $ref, a choice or a constant too", async () => {
     const generator = (await import(
       pathToFileURL(join(ROOT, "scripts", "api.mjs")).href
     )) as {
@@ -48,7 +48,7 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
         docs: object,
         file: string,
         request: object,
-      ): { members: { key: string }[] }[];
+      ): { names: { key: string; fills: string[] }[] }[];
     };
     const docs = {
       "x.schema.json": {
@@ -112,7 +112,7 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       generator.requestKeys(docs, "x.schema.json", { $ref: "#/$defs/base" }),
       ["id"],
     );
-    const memberKeys = (property: string) =>
+    const namedKeys = (members: object) =>
       generator
         .armsOf(
           {
@@ -120,14 +120,7 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
               $defs: {
                 arm: {
                   type: "object",
-                  properties: {
-                    verdict: { const: "same" },
-                    members: {
-                      type: "array",
-                      items: { "x-cascade-named-by": ["fullName"] },
-                      "x-cascade-property": property,
-                    },
-                  },
+                  properties: { verdict: { const: "same" }, members },
                 },
               },
             },
@@ -135,20 +128,56 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
           "x.schema.json",
           { oneOf: [{ $ref: "#/$defs/arm" }] },
         )[0]
-        ?.members.map((one) => one.key);
-    assert.deepEqual(memberKeys("prov:hadMember"), ["members"]);
-    assert.deepEqual(memberKeys("prov:hadMembers"), []);
+        ?.names.map(({ key, fills }) => [key, fills]);
+    const named = { items: { "x-cascade-named-by": ["fullName"] } };
+    assert.deepEqual(
+      namedKeys({
+        type: "array",
+        ...named,
+        "x-cascade-property": ["cascade:earlierMember", "prov:hadMember"],
+      }),
+      [["members", ["cascade:earlierMember", "prov:hadMember"]]],
+    );
+    assert.deepEqual(namedKeys({ type: "string" }), []);
+    assert.throws(
+      () =>
+        namedKeys({ type: "array", "x-cascade-property": "prov:hadMember" }),
+      /the member key members names no kind/,
+    );
+    assert.throws(
+      () => namedKeys({ type: "array", ...named }),
+      /the key members names a thing it fills no property with/,
+    );
+    assert.throws(
+      () =>
+        namedKeys({ type: "string", "x-cascade-property": "cascade:subject" }),
+      /x\.schema\.json: the key members fills cascade:subject and names no kind/,
+    );
   });
 
-  it("names each verdict's members, how many it takes, and the family it replaces", () => {
+  it("names each verdict's members and other names, how many each takes, what it fills, and the family it replaces", () => {
     assert.match(API_VERSION, /^\d+\.\d+\.\d+$/);
-    assert.deepEqual(VERDICTS.same.members, [
-      { key: "members", named: ["recordReference", "fullName"], min: 2 },
+    assert.deepEqual(VERDICTS.same.names, [
+      {
+        key: "members",
+        fills: ["prov:hadMember"],
+        named: ["recordReference", "fullName"],
+        min: 2,
+      },
     ]);
-    assert.deepEqual(VERDICTS.taking.members[0]?.named, [
+    assert.deepEqual(VERDICTS.taking.names[0]?.named, [
       "medicationReference",
       "fullName",
     ]);
+    assert.deepEqual(
+      VERDICTS.about.names.map(({ key, fills, max }) => [key, fills, max]),
+      [
+        ["subject", ["cascade:subject"], 1],
+        ["members", ["prov:hadMember"], 1],
+      ],
+    );
+    assert.deepEqual(VERDICTS.about.filled, ["cascade:basis"]);
+    assert.deepEqual(VERDICTS.notAbout.filled, []);
     assert.deepEqual(VERDICTS.declined.replaces, ["agreed", "declined"]);
     assert.deepEqual(VERDICTS.erroneous.replaces, []);
     assert.deepEqual(VERDICTS.same.keys, [

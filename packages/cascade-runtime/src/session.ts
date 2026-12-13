@@ -22,11 +22,17 @@ export type SessionImportOptions = Omit<
   "files" | "claimProfiles"
 > & {
   /**
-   * The profiles the person confirmed are theirs, each by its `patient-profile:` reference or full name: one the import's
-   * versions name, and no counting About or NotAbout answers, is claimed by an About of the subject's. A function takes
-   * the profiles the import names, by full name, in a frozen list, once they are filed and before the claims, and
-   * returns that list; what it returns that the import does not name is ignored, and a result that is no list of names
-   * throws a `TypeError`, with the import filed and no claim.
+   * The profiles the person confirmed are theirs: the import files an About for the owner for each one that a version
+   * it wrote names, when no counting About or counting NotAbout answers it. An export the pod already holds wrote no
+   * version, so a re-import claims nothing, whatever the list: claim a profile found through
+   * `profile/What needs review` with a session's `judge` About. An import claims no profile by itself.
+   *
+   * A function takes the profiles the import's versions name, each once, in a frozen list, and returns the list: an app
+   * that learns them only from the import imports and claims in this one call. It is called once, after the documents
+   * are converted and filed and before the claims, and not at all for an import that is refused. What it returns that
+   * the import does not name is ignored, as a list's is, and a result that is no list of IRIs throws a `TypeError`,
+   * with the import filed and no claim. It is not awaited: the profiles are in hand. An About filed later, once the
+   * person is asked, is a session's `judge` with `verdict: "about"`, which files the judgment `ownerAbout` writes.
    */
   readonly claimProfiles?:
     readonly string[] | ((named: readonly string[]) => readonly string[]);
