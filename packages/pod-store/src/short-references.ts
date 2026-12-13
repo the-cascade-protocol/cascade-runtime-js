@@ -80,9 +80,10 @@ export class ShortReferences {
     this.#documents = db.prepare("SELECT iri FROM document WHERE file >= ?");
     this.#revisions = db.prepare("SELECT iri FROM revision WHERE file >= ?");
     // A patient profile is a record of its own where its source describes the person, and else only what a version names
-    // as its patient: no one but the subject and a related person is a version's patient and no profile.
+    // as its patient: no one but the subject and a related person is a version's patient and no profile. INDEXED BY
+    // holds the plan to `version_file`, the take's own files, and off `version_patient`, which spans the whole pod.
     this.#patients = db.prepare(
-      `SELECT DISTINCT patient FROM version WHERE file >= ? AND patient IS NOT NULL
+      `SELECT DISTINCT patient FROM version INDEXED BY version_file WHERE file >= ? AND patient IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient
                          AND is_a.class IN ('cascade:Subject', 'cascade:RelatedPerson'))`,
     );

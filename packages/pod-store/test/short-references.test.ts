@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { MemoryFiles } from "@cascade-runtime/runtime";
 import { parseReference, type ReferenceMarker } from "@cascade-runtime/runtime";
 import { newPodStore, PodIndex } from "../src/node.js";
+import { ShortReferences } from "../src/short-references.js";
 import { ADDRESS } from "./fixtures.js";
 
 // What the store keeps of the short references of the vocabulary's runtime/short-references.feature: each thing's id, found
@@ -202,6 +203,30 @@ describe("The store gives each kind of thing the reference its name works out ·
       "urn:uuid:25a4876c-740b-4a1d-93e7-6c0b2f8d5e15",
     );
     assert.ok(pointedAt(index, "allergy@v:9a53f8337314"));
+  });
+
+  it("finds the profiles of a take by the files it loaded, never by walking every patient of the pod", async () => {
+    const store = newPodStore();
+    const asked: string[] = [];
+    const spy = new Proxy(store.db, {
+      get: (target, key) =>
+        key === "prepare"
+          ? (sql: string) => (asked.push(sql), target.prepare(sql))
+          : Reflect.get(target, key).bind?.(target),
+    });
+    new PodIndex(store, new MemoryFiles(ADDRESS), ADDRESS);
+    new ShortReferences(spy);
+    const patients = asked.find((sql) =>
+      sql.includes("SELECT DISTINCT patient"),
+    );
+    assert.ok(patients);
+    const plan = store.db
+      .prepare(`EXPLAIN QUERY PLAN ${patients}`)
+      .all(0)
+      .map((row) => String(row["detail"]))
+      .join("\n");
+    assert.match(plan, /USING (COVERING )?INDEX version_file/);
+    assert.doesNotMatch(plan, /version_patient/);
   });
 
   it("keeps nothing of a step that fails", async () => {
