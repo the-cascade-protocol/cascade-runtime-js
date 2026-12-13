@@ -5,6 +5,7 @@ import {
   type AuditRow,
   openPod,
   type Pod,
+  pullFiles,
   type Session,
 } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
@@ -22,6 +23,41 @@ import { checkedPod } from "./answers.js";
 const KIT = "priya-natarajan";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const id = () => `urn:uuid:${crypto.randomUUID()}`;
+
+/** A pull from a hospital whose two allergies each name another patient: an import of it names two profiles, and claims neither. */
+const twoPatients = () => {
+  const base = "https://fhir.two-patients.invalid/r4";
+  return pullFiles(
+    {
+      fhirBase: base,
+      patient: "kim",
+      source: "Two Patients Hospital",
+      retrievedAt: "2026-11-01T09:00:00Z",
+      bundle: {
+        resourceType: "Bundle",
+        type: "collection",
+        entry: ["kim", "lee"].map((patient) => ({
+          fullUrl: `${base}/AllergyIntolerance/a-${patient}`,
+          resource: {
+            resourceType: "AllergyIntolerance",
+            id: `a-${patient}`,
+            code: {
+              coding: [
+                {
+                  system: "http://snomed.info/sct",
+                  code: "91935009",
+                  display: "Peanuts",
+                },
+              ],
+            },
+            patient: { reference: `Patient/${patient}` },
+          },
+        })),
+      },
+    },
+    "pull",
+  );
+};
 
 /** An entry a read lists, and its first record: by reference, by full name, and its current version's reference. */
 interface Found {
@@ -42,7 +78,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
   let amlodipine: Found;
   let allergy: Found;
   let sallyRef: string;
-  /** A patient profile and a revision, each cited by the reference a read gave: things no write takes yet. */
+  /** A patient profile, which only About and NotAbout take, and a revision, which no write takes yet, each by the reference a read gave. */
   let profileRef: string;
   let revisionRef: string;
 
@@ -481,6 +517,57 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     );
   });
 
+  it("makes the records of a profile an import left unanswered the person's by an About, and leaves another's out by a NotAbout, each with its audit record", async () => {
+    const unanswered = () =>
+      pod.store
+        .review()
+        .filter(({ kind }) => kind === "profile-unanswered")
+        .map(({ aboutRef }) => aboutRef ?? "");
+    const before = unanswered();
+    const pulled = await pod.import(twoPatients(), { match: false });
+    assert.equal(pulled.refused, undefined, pulled.refused);
+    const [mine, theirs] = unanswered().filter((one) => !before.includes(one));
+    const subject = pod.store.subjects()[0]?.ref ?? "";
+    const leftOutFor = (profile: string) =>
+      pod.store.leftOut().filter(({ becauseRef }) => becauseRef === profile);
+    const records = leftOutFor(mine!).map(({ ref }) => ref ?? "");
+    assert.equal(records.length, 1);
+
+    const about = id();
+    const claimed = await session.write.judge({
+      id: about,
+      verdict: "about",
+      subject,
+      members: [mine!],
+    } as never);
+    assert.match(
+      (claimed as { judgment: string }).judgment,
+      /^judgment:[0-9a-f]{12}$/,
+    );
+    assert.deepEqual(leftOutFor(mine!), []);
+    assert.deepEqual(
+      records.map((ref) => pod.store.record(ref)?.entryRef !== undefined),
+      [true],
+    );
+
+    const reasons = () => leftOutFor(theirs!).map(({ reason }) => reason);
+    assert.deepEqual(reasons(), [`${CASCADE}PatientProfileNotClaimed`]);
+    const notAbout = id();
+    await session.write.judge({
+      id: notAbout,
+      verdict: "notAbout",
+      subject,
+      members: [theirs!],
+    } as never);
+    assert.deepEqual(reasons(), [`${CASCADE}PatientProfileJudgedNotAbout`]);
+    assert.deepEqual(
+      [about, notAbout].map((call) =>
+        audited(call).map(({ action, outcome }) => [action, outcome]),
+      ),
+      [[["judge", "succeeded"]], [["judge", "succeeded"]]],
+    );
+  });
+
   describe("refuses what the rules refuse, writes nothing, and says why", () => {
     /** Each call of `session` with `body` must answer `{ written: false, ... }`, change nothing and leave a refused audit record. */
     async function refusedAll(
@@ -556,6 +643,13 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       members: lisinopril.map(({ ref }) => ref),
       ...over,
     });
+    const about = (over: object = {}) =>
+      judgeBody({
+        verdict: "about",
+        subject: pod.store.subjects()[0]?.ref,
+        members: [profileRef],
+        ...over,
+      });
 
     it("judge: a body of no shape, a thing the call does not take, and a bad name", async () => {
       await session.write.judge({
@@ -590,10 +684,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         ],
         [
           "a verdict of another call",
-          () => judgeBody({ verdict: "about" }),
+          () => judgeBody({ verdict: "acknowledged" }),
           {
             refused:
-              /^verdict is one of .+, not "about"\. A verdict no arm takes is refused: it is written another way\.$/,
+              /^verdict is one of .+, not "acknowledged"\. A verdict no arm takes is refused: it is written another way\.$/,
           },
         ],
         [
@@ -699,6 +793,36 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           "taking an allergy",
           () => judgeBody({ verdict: "taking", members: [allergy.ref] }),
           { refused: /taking takes medications only/ },
+        ],
+        [
+          "an About that names no subject",
+          () => judgeBody({ verdict: "about", members: [profileRef] }),
+          { refused: /^about takes subject: The pod's subject.*It got none\.$/ },
+        ],
+        [
+          "an About over a record",
+          () => about({ members: [allergy.ref] }),
+          { refused: /is a record: about's members are patient profiles/ },
+        ],
+        [
+          "an About over two members",
+          () => about({ members: [profileRef, allergy.ref] }),
+          { refused: /^members is a list of at most 1/ },
+        ],
+        [
+          "an About for a related person",
+          () => about({ subject: sallyRef }),
+          { refused: /is a related person: about's subject is the pod's subject/ },
+        ],
+        [
+          "a NotAbout for a record",
+          () => about({ verdict: "notAbout", subject: allergy.ref }),
+          { refused: /is a record: notAbout's subject is the pod's subject/ },
+        ],
+        [
+          "an About for a person the pod does not hold",
+          () => about({ subject: "person:000000000000" }),
+          { invalid: ["person:000000000000"] },
         ],
         [
           "said by an allergy",
