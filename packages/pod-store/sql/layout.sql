@@ -178,7 +178,7 @@ CREATE TABLE judgment (
   generated_at            TEXT,       -- prov:generatedAtTime, xsd:dateTime
   generated_at_instant    TEXT,       -- the instant of generated_at
   earlier_member          TEXT,       -- cascade:earlierMember (a revision)
-  from_member             TEXT,       -- cascade:fromMember (a record)
+  from_member             TEXT,       -- cascade:fromMember
   about                   TEXT,       -- cascade:subject (an agent)
   basis                   TEXT,       -- cascade:basis
   matcher_rule            TEXT,       -- cascade:matcherRule

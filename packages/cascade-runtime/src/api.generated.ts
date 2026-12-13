@@ -320,7 +320,7 @@ export interface BeforeJudgeBody {
   later: string;
 }
 
-/** The person says the from member, a medicine, test or procedure, was given for the others, the conditions that are why it exists: a statement beside the records it names, which changes none of them. The from member is one of the judgment's members, and none of the to members. */
+/** The person says the from member, a medicine, test or procedure, was given for the others, the conditions that are why it exists: a statement beside the records it names, which changes none of them. The pod files a link between any records: it does not check that the from is a medicine, test or procedure or that the to are conditions. The from member is one of the judgment's members, and none of the to members. */
 export interface GivenForLinkJudgeBody {
   /** The judgment's name. */
   id: string;
@@ -335,7 +335,7 @@ export interface GivenForLinkJudgeBody {
   to: string[];
 }
 
-/** The person says the from member, a concern or a question, is about the others, what it asks after: a possible condition, a medicine or a result. A note's own about (annotate) and an IsAboutLink from that note mean the same to a reader. The from member is one of the judgment's members, and none of the to members. */
+/** The person says the from member, a note (a concern or a question), is about the others, what it asks after: a possible condition, a medicine or a result. A note's own about (annotate) and an IsAboutLink from that note mean the same to a reader. The from member is one of the judgment's members, and none of the to members. */
 export interface IsAboutLinkJudgeBody {
   /** The judgment's name. */
   id: string;
@@ -1661,7 +1661,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       givenForLink: {
         description:
-          "The person says the from member, a medicine, test or procedure, was given for the others, the conditions that are why it exists: a statement beside the records it names, which changes none of them. The from member is one of the judgment's members, and none of the to members.",
+          "The person says the from member, a medicine, test or procedure, was given for the others, the conditions that are why it exists: a statement beside the records it names, which changes none of them. The pod files a link between any records: it does not check that the from is a medicine, test or procedure or that the to are conditions. The from member is one of the judgment's members, and none of the to members.",
         type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
@@ -1688,7 +1688,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       isAboutLink: {
         description:
-          "The person says the from member, a concern or a question, is about the others, what it asks after: a possible condition, a medicine or a result. A note's own about (annotate) and an IsAboutLink from that note mean the same to a reader. The from member is one of the judgment's members, and none of the to members.",
+          "The person says the from member, a note (a concern or a question), is about the others, what it asks after: a possible condition, a medicine or a result. A note's own about (annotate) and an IsAboutLink from that note mean the same to a reader. The from member is one of the judgment's members, and none of the to members.",
         type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {

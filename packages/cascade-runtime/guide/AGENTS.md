@@ -525,7 +525,9 @@ and says why:
   procedure was given for conditions, or that a concern or question is about records. `from` is one record (an
   `isAboutLink`'s may be a note, its `annotation:` reference) and `to` is one or more records, none of them the `from`;
   never entries, versions, profiles or revisions. The link stands beside the records and changes none of them:
-  `store.record(...).judgments` lists it for the `from` and for each `to`. A note's `about` and an `isAboutLink` from that
+  `store.record(...).judgments` lists it for the `from` and for each `to`, each row's `from` (and `fromRef`) saying which
+  end the record is: compare it with the record's own `id`. The pod files a link between any records: it does not check
+  that a `givenForLink`'s `from` is a medicine, test or procedure, or its `to` conditions. A note's `about` and an `isAboutLink` from that
   note mean the same to a reader. Answers `{ judgment: "judgment:..." }`.
 - `annotate({ id, text, about, purpose, saidBy })`: a note or a question about records, documents or notes; `purpose`
   is `"question"` or `"comment"`. Answers `{ annotation: "annotation:..." }`. A question is a Web Annotation

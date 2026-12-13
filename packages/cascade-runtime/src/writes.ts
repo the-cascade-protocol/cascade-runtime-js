@@ -544,7 +544,7 @@ export async function writeCall(
         );
         if (first !== undefined && both !== undefined)
           return refuse(
-            `${verdict} takes ${first.key} and ${both.key.key} that are two ${nounOf(first)}: ${both.item} is both`,
+            `${verdict} takes ${first.key} and ${both.key.key} that are two ${nounOf(both.key)}: ${both.item} is both`,
           );
       }
       const unkinded = named

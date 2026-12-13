@@ -631,8 +631,14 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       pod.store
         .record(record)
         ?.judgments.filter(({ ref }) => ref === judgment)
-        .map(({ verdict, stands }) => [verdict, stands]);
-    const link = [[`${CASCADE}GivenForLink`, true]];
+        .map(({ verdict, stands, from, fromRef }) => [
+          verdict,
+          stands,
+          from,
+          fromRef,
+        ]);
+    const medicine = pod.store.record(amlodipine.ref)?.id;
+    const link = [[`${CASCADE}GivenForLink`, true, medicine, amlodipine.ref]];
     assert.deepEqual(
       [linksOf(amlodipine.ref), linksOf(condition)],
       [link, link],
@@ -973,6 +979,15 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           {
             refused:
               /^givenForLink takes from and to that are two records: .* is both$/,
+          },
+        ],
+        [
+          "an IsAboutLink from one of the records it is to",
+          () =>
+            link({ verdict: "isAboutLink", to: [condition, amlodipine.ref] }),
+          {
+            refused:
+              /^isAboutLink takes from and to that are two records: .* is both$/,
           },
         ],
         [

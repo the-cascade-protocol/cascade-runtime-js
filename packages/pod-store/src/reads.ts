@@ -68,6 +68,9 @@ interface JudgmentRef {
   readonly at: string | null;
   /** False once an act withdrew it or a judgment replaced it. */
   readonly stands: boolean;
+  /** The member it is from, for a judgment that has one (a link: the record or note given for, or about, the others). */
+  readonly from?: string;
+  readonly fromRef?: string;
 }
 
 export interface RecordRead {
@@ -464,19 +467,25 @@ export class Reads {
   #judgments(member: string): JudgmentRef[] {
     return this.db
       .prepare(
-        `SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, ${STANDS("j.iri")} AS stands
+        `SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, ${STANDS("j.iri")} AS stands
          FROM judgment_member m JOIN judgment j ON j.iri = m.judgment
          WHERE m.member = ? ORDER BY j.generated_at_instant, j.iri`,
       )
       .all(short(member))
-      .map((row) => ({
-        id: long(String(row["iri"])),
-        ...refd("ref", this.#references.of(long(String(row["iri"])))),
-        verdict: iri(row, "verdict"),
-        by: iri(row, "attributed_to"),
-        at: text(row, "generated_at"),
-        stands: Number(row["stands"]) === 1,
-      }));
+      .map((row) => {
+        const from = iri(row, "from_member");
+        return {
+          id: long(String(row["iri"])),
+          ...refd("ref", this.#references.of(long(String(row["iri"])))),
+          verdict: iri(row, "verdict"),
+          by: iri(row, "attributed_to"),
+          at: text(row, "generated_at"),
+          stands: Number(row["stands"]) === 1,
+          ...(from === null
+            ? {}
+            : { from, ...refd("fromRef", this.#references.of(from)) }),
+        };
+      });
   }
 
   /** `GET /records/{id}`: the record, its heads, the judgments naming it and, asked for, its every revision. */
