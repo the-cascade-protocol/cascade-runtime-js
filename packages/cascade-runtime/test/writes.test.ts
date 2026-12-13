@@ -429,6 +429,32 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       [led, leading],
     );
 
+    // Each record's read lists it, saying which revision is earlier, so an app that kept no answer can find it to retract.
+    const judgment = (written as { judgment: string }).judgment;
+    const listed = (record: string) =>
+      pod.store
+        .record(record)
+        ?.judgments.filter(({ ref }) => ref === judgment)
+        .map(({ verdict, stands, earlier, earlierRef }) => [
+          verdict,
+          stands,
+          earlier,
+          earlierRef,
+        ]);
+    const standing = [
+      `${CASCADE}Before`,
+      true,
+      pod.refs.resolve(currentOf(leading))?.iri,
+      currentOf(leading),
+    ];
+    assert.deepEqual(listed(leading), [standing]);
+    assert.deepEqual(listed(led), [standing]);
+    await session.write.retract({ id: id(), what: judgment });
+    assert.deepEqual(
+      listed(leading)?.map(([, stands]) => stands),
+      [false],
+    );
+
     const unjoined = await session.write.judge({
       id: id(),
       verdict: "before",

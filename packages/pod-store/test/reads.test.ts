@@ -88,21 +88,36 @@ test("a record the pod does not hold is not found", async () => {
   );
 });
 
-test("a judgment naming a record is listed with it, and does not stand once withdrawn", async () => {
+test("a judgment naming a record, or a revision of it, is listed with it once, says which revision a Before puts earlier, and does not stand once withdrawn", async () => {
   const pod = await reads({
     ...TWO_ALLERGIES_AND_AN_ENTRY,
     "j.ttl": `:same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a, :c ;
       prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-03T09:00:00Z"^^xsd:dateTime .
-    :undo a prov:Activity ; prov:invalidated :same ; prov:wasAssociatedWith :alex .`,
+    :undo a prov:Activity ; prov:invalidated :same ; prov:wasAssociatedWith :alex .
+    :within a cascade:Judgment ; cascade:verdict cascade:Before ; cascade:earlierMember :aR2 ; prov:hadMember :aR1, :aR2 ;
+      prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-04T09:00:00Z"^^xsd:dateTime .
+    :across a cascade:Judgment ; cascade:verdict cascade:Before ; cascade:earlierMember :bR1 ; prov:hadMember :bR1, :cR1 ;
+      prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-05T09:00:00Z"^^xsd:dateTime .`,
   });
-  assert.deepEqual(
-    pod.record(`${X}c`)?.judgments.map(({ id, verdict, stands }) => ({
-      id,
-      verdict,
-      stands,
-    })),
-    [{ id: `${X}same`, verdict: `${C}Same`, stands: false }],
-  );
+  const listed = (record: string) =>
+    pod
+      .record(`${X}${record}`)
+      ?.judgments.map(({ id, verdict, stands, earlier }) => ({
+        id,
+        verdict: verdict?.replace(C, ""),
+        stands,
+        ...(earlier === undefined ? {} : { earlier }),
+      }));
+  const same = { id: `${X}same`, verdict: "Same", stands: false };
+  const before = (id: string, earlier: string) => ({
+    id: `${X}${id}`,
+    verdict: "Before",
+    stands: true,
+    earlier: `${X}${earlier}`,
+  });
+  assert.deepEqual(listed("a"), [same, before("within", "aR2")]);
+  assert.deepEqual(listed("b"), [before("across", "bR1")]);
+  assert.deepEqual(listed("c"), [same, before("across", "bR1")]);
 });
 
 test("an import counts the records it began and those it revised, and an entry session is listed beside it", async () => {
