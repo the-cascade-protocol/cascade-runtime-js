@@ -42,6 +42,8 @@ interface Property {
   readonly object: boolean;
   /** The datatypes a literal property's values are of, as its range gives them: none when it gives none. */
   readonly ranges: readonly string[];
+  /** The classes the property is declared of, as its domain gives them: none when it gives none. */
+  readonly domains: readonly string[];
 }
 
 /** What the pod's vocabulary says that an entry's fields need: its properties and its code systems' IRI stems. */
@@ -94,17 +96,21 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
       (namespace === CASCADE ||
         !properties.has(s.value.slice(namespace.length)))
     ) {
-      const ranges = of(s, `${RDFS}range`).flatMap((range) =>
-        range.termType === "NamedNode"
-          ? [range.value]
-          : of(range, `${OWL}unionOf`)
-              .flatMap(list)
-              .map(({ value }) => value),
-      );
+      const classesOf = (predicate: string) =>
+        of(s, predicate).flatMap((each) =>
+          each.termType === "NamedNode"
+            ? [each.value]
+            : of(each, `${OWL}unionOf`)
+                .flatMap(list)
+                .map(({ value }) => value),
+        );
+      const ranges = classesOf(`${RDFS}range`);
+      const domains = classesOf(`${RDFS}domain`);
       properties.set(s.value.slice(namespace.length), {
         iri: s.value,
         object: o.value === `${OWL}ObjectProperty`,
         ranges,
+        domains,
       });
     }
     if (o.value === `${CASCADE}CodeSystem`) {
@@ -117,6 +123,17 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
   const read = { properties, stems };
   READ.set(shapes, read);
   return read;
+}
+
+/** The keys of the properties declared of class `cls` (a few of its fields declare none), and for a related person the one FOAF key, `name`. */
+function keysTaken(vocabulary: Vocabulary, cls: string): string[] {
+  return [...vocabulary.properties]
+    .filter(
+      ([key, { domains }]) =>
+        domains.includes(cls) || (cls === RELATED_PERSON && key === "name"),
+    )
+    .map(([key]) => key)
+    .sort();
 }
 
 const iriOf = (value: string) =>
@@ -420,7 +437,7 @@ export function entryTurtle(args: {
       const property = vocabulary.properties.get(key);
       if (property === undefined)
         throw new Refusal(
-          `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE} or, for a person's name, of ${FOAF}`,
+          `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE} or, for a person's name, of ${FOAF}; those declared of ${kind} are ${keysTaken(vocabulary, cls).join(", ")}`,
         );
       if (property.iri.startsWith(FOAF)) {
         if (key !== "name")

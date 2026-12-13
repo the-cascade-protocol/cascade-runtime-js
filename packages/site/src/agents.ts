@@ -421,20 +421,28 @@ const INSTALL_MARKERS = /^<!-- (?:INSTALL|TABLES) -->\r?\n(?:\r?\n)?/gm;
  * The API page and the package page: the guide an agent reads and the package's README, rendered as they are. The guide
  * is `AGENTS.md` at the hub's root byte for byte; the page is that same text as a page. Where the page first names one of
  * `calls` in an inline code span it puts an empty anchor before the span, which the search box's row for the call goes to;
- * the text shown is the guide's.
+ * the text shown is the guide's. A call of `session`, a name any prose uses (`judge`, `import`), is anchored only where a
+ * span writes it on the session (`session.write.judge`), or in a heading that is the call alone, which is where it is described.
  */
 export function apiPages(
   guide: string,
   readme: string,
   chrome: Chrome,
   calls: ReadonlySet<string> = new Set(),
+  session: ReadonlySet<string> = new Set(),
 ): ReadonlyMap<string, Uint8Array> {
   const anchored = new Set<string>();
   const anchors = (code: string, heading: boolean): readonly string[] => {
     const fresh = callsNamed(
       heading ? `${code.charAt(0).toLowerCase()}${code.slice(1)}` : code,
       calls,
-    ).filter((name) => !anchored.has(name));
+    ).filter(
+      (name) =>
+        !anchored.has(name) &&
+        (heading ||
+          !session.has(name) ||
+          new RegExp(`\\bsession\\.(?:write\\.)?${name}\\b`).test(code)),
+    );
     for (const name of fresh) anchored.add(name);
     return fresh.map(callAnchor);
   };

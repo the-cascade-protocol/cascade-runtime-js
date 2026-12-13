@@ -316,6 +316,21 @@ page and resolves with the URL the hospital redirected back to, the redirect
 URI with its `code` and `state`. The hospital's page is under the app's
 `/demo-hospitals/`, which the app's server answers with `demoHospitals`.
 
+A script with no browser has no person to press Allow. A demo hospital's page is a form that posts `decision=allow` and
+`patient=<the patient's id>` to the authorize address, and `answerSignIn` of `@the-cascade-protocol/sandbox/testing`
+does it: `answerSignIn(fetch, authorize, patient)` fetches the page through the `fetch` that answers the demo hospitals
+(here `demoHospitals`), posts the form, and resolves with the redirect's URL, so it is the `signIn` of a demo hospital:
+
+```js
+import { answerSignIn } from "@the-cascade-protocol/sandbox/testing";
+
+const signInAsPatient = (authorize) =>
+  answerSignIn(demoHospitals, authorize, "pt-1001");
+```
+
+Pass `signIn: signInAsPatient` to `connect` as above. `"cancel"` as a fourth argument answers the page as a person who
+says no. A real hospital's page needs a person, so this is for demo hospitals and tests.
+
 ## Read
 
 `pod.store` reads the pod. Each call answers at once, from the store as the last finished step left it. Await it all
@@ -475,9 +490,10 @@ vocabulary (`conditionName`, `onsetDate`), or `name`, the one FOAF key taken, fo
   URI; and a list of these for several values.
 
 A key the vocabulary defines no property of, a value its range cannot hold, a code system the vocabulary gives no IRI
-form, a nested value (a dosage, a reference range) and a kind the pod files nowhere are refused, and nothing is written.
-A medication says whether it came from a prescription or a list, `prescribedOrReported` `"prescribed"` or
-`"reportedUse"`. Each version of a clinical record names the pod's subject as its `patient` unless its fields name one.
+form, a nested value (a dosage, a reference range) and a kind the pod files nowhere are refused, and nothing is written;
+the reason for an unknown key names the properties the vocabulary declares of the kind (a medication's `drugName`, not `medicationName`).
+A medication is named by its `drugName`, and says whether it came from a prescription or a list, `prescribedOrReported`
+`"prescribed"` or `"reportedUse"`. Each version of a clinical record names the pod's subject as its `patient` unless its fields name one.
 
 A parent or a carer is a record of kind `related-person`, with the fields `name`, `relationshipToSubject` (`{ system, code }`
 in HL7 v3 RoleCode, `"http://terminology.hl7.org/CodeSystem/v3-RoleCode"`, or HL7 v2 table 0131, `"http://terminology.hl7.org/CodeSystem/v2-0131"`, and no
@@ -513,6 +529,10 @@ await enterOne("procedure", {
   procedureName: "Appendectomy",
   procedureCode: { system: "http://snomed.info/sct", code: "80146002" },
   procedureDate: "2012-07-15",
+});
+await enterOne("medication", {
+  drugName: "Lisinopril 10 mg tablet",
+  prescribedOrReported: "prescribed",
 });
 ```
 

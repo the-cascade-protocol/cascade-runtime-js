@@ -9,7 +9,7 @@ import {
 } from "../../agents.js";
 import type { PagesContext } from "../../hub/context.js";
 import type { Section } from "../../sections.js";
-import { callNames } from "./calls.js";
+import { callNames, sessionCallNames } from "./calls.js";
 
 const PACKAGE = ["packages", "cascade-runtime"];
 
@@ -34,6 +34,7 @@ export const apiSection: Section<PagesContext> = {
         readme,
         chrome,
         await callNames(root),
+        await sessionCallNames(root),
       ),
       [AGENTS_FILE, new Uint8Array(guide)],
     ]);
