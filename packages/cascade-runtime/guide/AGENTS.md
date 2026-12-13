@@ -319,8 +319,9 @@ if (labs.next)
 
 - `entries({ kind, status, q, sort, order, limit, cursor, fields })`: the entries, each a short row: its `ref`, its
   `name` and the one or two fields that make its kind useful (`status` and `criticality` for an allergy, `status` for a
-  condition, `status` and `takingAnswer` for a medication, `status` and `date` for a dispense, `date` for a lab result, an observation, an
-  immunization, a procedure, a report, a note or a variant interpretation, `codes` for a variant). `fields` adds
+  condition, `status` and `takingAnswer` for a medication, `status` and `date` for a dispense, `date` for a lab
+  result, an observation, an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
+  variant). `fields` adds
   more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `date`, `abatement`,
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
@@ -336,7 +337,8 @@ if (labs.next)
   `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
   `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
   full name too. Where answers to "are you taking this?" stand it also has `takingAnswer` and `takingAnswers`, every
-  answer that stands, the newest first. Undefined for an entry the pod does not hold.
+  answer that stands, the newest first. The newest is picked before anything else, so where its person or judgment has no
+  reference, neither key is there, and an older answer is never shown in its place. Undefined for an entry the pod does not hold.
 - `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision (`revisionRef`) and version (`versionRef`), the
   `entry` it is in (`entryRef`), and the `judgments` naming it, each with its `ref`, `verdict`, who made it (`by`),
   when (`at`) and whether it `stands`. With `history: true`, every revision in the order the pod wrote them, each with

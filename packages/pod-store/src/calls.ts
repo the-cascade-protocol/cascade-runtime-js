@@ -480,17 +480,21 @@ export class EntryCalls {
   }
 
   /**
-   * Answers as the API gives them, the person and the judgment by reference. One whose person or judgment has none (a
-   * name that is no UUID or hash, or one two things share) cannot be named, and is left out.
+   * Answers as the API gives them, newest first, the person and the judgment by reference. One whose person or judgment
+   * has none (a name that is no UUID or hash, or one two things share) cannot be named, and is left out; but where the
+   * newest is such, none is given, never an older one in its place.
    */
   #answered(answers: readonly TakingAnswered[]): TakingAnswer[] {
-    return answers.flatMap(({ answer, saidBy, at, judgment }) => {
+    const named = answers.map(({ answer, saidBy, at, judgment }) => {
       const person = this.#references.of(saidBy);
       const filed = this.#references.of(judgment);
       return person === undefined || filed === undefined
-        ? []
-        : [{ answer, saidBy: person, at, judgment: filed }];
+        ? undefined
+        : { answer, saidBy: person, at, judgment: filed };
     });
+    return named[0] === undefined
+      ? []
+      : named.filter((one): one is TakingAnswer => one !== undefined);
   }
 
   /**
