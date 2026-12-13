@@ -1313,6 +1313,16 @@ const DEFINITIONS: Definition[] = [
     },
   ]),
   [
+    `{someone} keeps the message {name} on {time}`,
+    (compiled, [someone, name, when], _stated, _compiling, label) => {
+      happen(compiled, label, name as string, when as string, {
+        kind: "message",
+        file: `messages/${String(name)}.ttl`,
+        ...byUnlessSubject(compiled, someone),
+      });
+    },
+  ],
+  [
     "version {name} of {name} arrives on {time}",
     async (
       compiled,

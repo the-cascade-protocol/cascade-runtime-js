@@ -1166,6 +1166,18 @@ const BAD_INPUT = {
     { kind: "entry", file: "made-up-criticality.ttl" },
     /^made-up-criticality\.ttl does not conform to the vocabulary's shapes: .*cascade#allergyCriticality: /,
   ],
+  "session used what is no message": [
+    { kind: "entry", file: "used-no-message.ttl" },
+    /^used-no-message\.ttl: its session states prov:used of urn:example:paper-card, which is no message the pod holds$/,
+  ],
+  "session used a message the pod lacks": [
+    { kind: "entry", file: "used-message-not-held.ttl" },
+    /^used-message-not-held\.ttl: its session states prov:used of urn:uuid:e3f1a7c4-5b28-4d90-a6c1-9d02b8f47e35, which is no message the pod holds$/,
+  ],
+  "session states what is filed elsewhere": [
+    { kind: "entry", file: "session-filed-elsewhere.ttl" },
+    /^session-filed-elsewhere\.ttl: its session states what the layout files in .*, not /,
+  ],
   "no judgment": [
     { kind: "judgment", file: "no-judgment.ttl" },
     /^no-judgment\.ttl holds 0 judgments, 0 notes and 0 retractions, not one of any$/,
@@ -1221,6 +1233,30 @@ async function badInputReplay(): Promise<Replayed> {
   <https://ns.cascadeprotocol.org/cascade#allergenName> "${allergen}" ;
   <https://ns.cascadeprotocol.org/cascade#allergyCriticality> "${criticality}" .`),
     );
+  for (const [file, used] of [
+    ["used-no-message.ttl", "urn:example:paper-card"],
+    [
+      "used-message-not-held.ttl",
+      "urn:uuid:e3f1a7c4-5b28-4d90-a6c1-9d02b8f47e35",
+    ],
+  ])
+    await source.write(
+      `s/${file}`,
+      new TextEncoder().encode(`@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:7d4a1c9e-3b6f-4e28-8a15-c0f2e9b7d364> a prov:Activity ; prov:used <${used}> .
+<urn:cascade:output-0> a <https://ns.cascadeprotocol.org/cascade#AllergyOrIntolerance> .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  <https://ns.cascadeprotocol.org/cascade#allergenName> "Peanuts" .`),
+    );
+  await source.write(
+    "s/session-filed-elsewhere.ttl",
+    new TextEncoder().encode(`@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:7d4a1c9e-3b6f-4e28-8a15-c0f2e9b7d364> a prov:Activity ; prov:invalidated <urn:example:x> ; prov:wasAssociatedWith <urn:example:p> .
+<urn:example:p> a prov:Person .
+<urn:cascade:output-0> a <https://ns.cascadeprotocol.org/cascade#AllergyOrIntolerance> .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  <https://ns.cascadeprotocol.org/cascade#allergenName> "Peanuts" .`),
+  );
   await source.write(
     "s/this-entry.ttl",
     new TextEncoder().encode(
@@ -1438,6 +1474,13 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
       assert.match(
         sentence("session not a urn:uuid:"),
         says("session not a urn:uuid:"),
+      );
+    });
+
+    it("returns `refused` for a session that states what the layout files outside the sessions' folder", () => {
+      assert.match(
+        sentence("session states what is filed elsewhere"),
+        says("session states what is filed elsewhere"),
       );
     });
 
