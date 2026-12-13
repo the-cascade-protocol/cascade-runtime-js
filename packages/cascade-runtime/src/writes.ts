@@ -400,25 +400,40 @@ export async function writeCall(
   const vocabulary =
     call === "enter" ? vocabularyOf(await core.vocabularyShapes()) : undefined;
   const judgedBy = call === "judge" ? judgedNames(sent) : [];
-  const things =
+  const things: { key: string; item: string }[] =
     call === "enter"
       ? namesIn(vocabulary!, sent["records"] as EnterRecord[])
       : call === "judge"
-        ? judgedBy.map(({ item }) => item)
-        : ((call === "annotate" ? sent["about"] : [sent["what"]]) as string[]);
-  const items = [...things, ...(said === undefined ? [] : [said])];
+        ? judgedBy.map(({ key, item }) => ({ key: key.key, item }))
+        : (
+            (call === "annotate" ? sent["about"] : [sent["what"]]) as string[]
+          ).map((item) => ({
+            key: call === "annotate" ? "about" : "what",
+            item,
+          }));
+  const naming = [
+    ...things,
+    ...(said === undefined ? [] : [{ key: "saidBy", item: said }]),
+  ];
+  const items = naming.map(({ item }) => item);
   // A name no reference points at is invalid, unless it is a full name of something the pod holds: a thing the call does not take.
   const unreferred = (item: string) =>
     resolve(item) === undefined &&
     parseReference(item) === undefined &&
     IRI.test(item) &&
     store.classesOf(item).length > 0;
-  const invalid = [...new Set(items)].filter(
-    (item) => resolve(item) === undefined && !unreferred(item),
-  );
+  const invalid = naming
+    .filter(({ item }) => resolve(item) === undefined && !unreferred(item))
+    .map(({ key, item }) => ({ key, ref: item }))
+    .filter(
+      (each, at, all) =>
+        all.findIndex(
+          ({ key, ref }) => key === each.key && ref === each.ref,
+        ) === at,
+    );
   if (invalid.length > 0) {
     const done = await core.refuseCall(
-      `${invalid.join(", ")} ${invalid.length === 1 ? "is" : "are"} no valid reference`,
+      `${invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")} ${invalid.length === 1 ? "is" : "are"} no valid reference`,
       made,
     );
     context.seen?.(done);
@@ -500,7 +515,7 @@ export async function writeCall(
       model,
       refuse,
     });
-  const resolved = things.map((item) => resolve(item)!);
+  const resolved = things.map(({ item }) => resolve(item)!);
 
   let turtle: string;
   switch (call) {
