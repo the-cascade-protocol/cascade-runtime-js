@@ -1,5 +1,6 @@
 import type { CorePod } from "./core-pod.js";
 import { Graph } from "./graph.js";
+import { canonical } from "./names.js";
 import { blank, iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
 import type { Shapes } from "./shapes.js";
@@ -184,7 +185,7 @@ export async function fileMessage(
     { ...file, bytes: held },
     context.newStore,
   );
-  if (statedOf(before.triples) !== statedOf(graph.triples))
+  if ((await canonical(before.triples)) !== (await canonical(graph.triples)))
     throw new Refusal(
       `${name} names a message the pod holds already, and this one states something else: a message kept again states the same`,
     );
@@ -263,11 +264,10 @@ function untyped(triples: readonly Triple[]): Triple[] {
 
 /**
  * What a judgment states that a retry states again: every triple whose subject is named, but the judgment's own time and
- * the documents it was shown from (a retry meets a pod that may have changed, and may state no time; a message states
- * its time, and gives no `judgment`), a blank node being
+ * the documents it was shown from (a retry meets a pod that may have changed, and may state no time), a blank node being
  * what it states, whatever its label: the qualified association that says who authored it and in what role is compared.
  */
-function statedOf(triples: readonly Triple[], judgment?: string): string {
+function statedOf(triples: readonly Triple[], judgment: string): string {
   const own = new Set([
     `${PROV}wasDerivedFrom`,
     `${PROV}generatedAtTime`,
@@ -289,7 +289,7 @@ function statedOf(triples: readonly Triple[], judgment?: string): string {
     .filter(
       ([s, p]) =>
         s.termType === "NamedNode" &&
-        !(judgment !== undefined && s.value === judgment && own.has(p.value)),
+        !(s.value === judgment && own.has(p.value)),
     )
     .map(([s, p, o]) => `${written(s)} ${written(p)} ${described(o, [])}`)
     .sort()

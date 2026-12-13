@@ -239,6 +239,20 @@ ${body}`;
 const message = (name: string, words = "I wheezed"): string =>
   said(`<${name}> a cascade:ConversationMessage ; rdf:value "${words}" .`);
 
+/** The message `MESSAGE` with an act, written with blank nodes in the given layout, whose agent has `role`. */
+const acted = (role: string, layout: "inline" | "labelled"): string =>
+  said(
+    layout === "inline"
+      ? `@prefix prov: <http://www.w3.org/ns/prov#> .
+[] a prov:Activity ; prov:generated <${MESSAGE}> ;
+  prov:qualifiedAssociation [ prov:agent <urn:x:ben> ; prov:hadRole cascade:${role} ] .
+<${MESSAGE}> a cascade:ConversationMessage ; rdf:value "I wheezed" .`
+      : `@prefix prov: <http://www.w3.org/ns/prov#> .
+<${MESSAGE}> rdf:value "I wheezed" ; a cascade:ConversationMessage .
+_:b2 prov:agent <urn:x:ben> ; prov:hadRole cascade:${role} .
+_:b1 prov:qualifiedAssociation _:b2 ; prov:generated <${MESSAGE}> ; a prov:Activity .`,
+  );
+
 /** Each input a message step is refused, by the story's file that holds it and what the refusal says. */
 const REFUSED_MESSAGES = {
   "no Turtle": ["<a> <b>", /^messages\/no-turtle\.ttl is no Turtle: /],
@@ -263,6 +277,10 @@ const REFUSED_MESSAGES = {
     message(SUBJECT),
     /^urn:uuid:7c2d9e41-.* is the name of something else in the pod already: a message is named with an IRI nothing else has$/,
   ],
+  "the name of a message the pod holds, its act with another role": [
+    acted("AuthorRole", "inline"),
+    /^urn:uuid:6a1f0d84-.* names a message the pod holds already, and this one states something else: a message kept again states the same$/,
+  ],
   "the name of a message the pod holds, with other words": [
     message(MESSAGE, "I was out of breath"),
     /^urn:uuid:6a1f0d84-.* names a message the pod holds already, and this one states something else: a message kept again states the same$/,
@@ -284,7 +302,8 @@ describe("Keeping a message · PERFORMERS.message, CorePod.keep()", () => {
     const source = new MemoryFiles("https://story.example/");
     const write = (path: string, text: string) =>
       source.write(path, new TextEncoder().encode(text));
-    await write("messages/kept.ttl", message(MESSAGE));
+    await write("messages/kept.ttl", acted("PatientRole", "inline"));
+    await write("messages/kept-again.ttl", acted("PatientRole", "labelled"));
     for (const [name, [text]] of Object.entries(REFUSED_MESSAGES))
       await write(`messages/${slug(name)}.ttl`, text);
     const kept = (name: string, file: string, by?: string): Step => ({
@@ -299,7 +318,7 @@ describe("Keeping a message · PERFORMERS.message, CorePod.keep()", () => {
     const story = storyOf(
       creation("create", "2026-02-01T08:00:00Z"),
       kept("kept", "kept"),
-      kept("kept-again", "kept"),
+      kept("kept-again", "kept-again"),
       ...Object.keys(REFUSED_MESSAGES).map((name) => kept(name, slug(name))),
       kept("by-a-stranger", "kept", "Cleo"),
     );
