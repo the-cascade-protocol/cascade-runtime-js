@@ -1578,6 +1578,15 @@ export async function fileEntry(
       records.set(draft.value, draft);
   }
   const { layout } = context;
+  const sessions = layout.place(`${PROV}Activity`);
+  const stated = layout.place(
+    `${PROV}Activity`,
+    graph.match(session).map(([, p]) => p.value),
+  );
+  if (stated !== sessions)
+    throw new Refusal(
+      `${entry.name}: its session states what the layout files in ${stated.folder}, not ${sessions.folder}`,
+    );
   const used = graph.objects(session, USED);
   const messages = new Set(
     context.held
@@ -1658,7 +1667,7 @@ export async function fileEntry(
   const described = agentsDescribed(graph, act);
   context.writes.act({
     name: session.value,
-    path: layout.place(`${PROV}Activity`).path(session.value),
+    path: sessions.path(session.value),
     triples: [
       ...typedAs(
         typedAs(act, session, `${PROV}Activity`),
