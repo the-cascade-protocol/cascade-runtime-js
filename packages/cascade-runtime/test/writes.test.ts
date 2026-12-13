@@ -450,10 +450,11 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     assert.deepEqual(listed(leading), [standing]);
     assert.deepEqual(listed(led), [standing]);
     await session.write.retract({ id: id(), what: judgment });
-    assert.deepEqual(
-      listed(leading)?.map(([, stands]) => stands),
-      [false],
-    );
+    for (const record of [leading, led])
+      assert.deepEqual(
+        listed(record)?.map(([, stands]) => stands),
+        [false],
+      );
 
     const unjoined = await session.write.judge({
       id: id(),

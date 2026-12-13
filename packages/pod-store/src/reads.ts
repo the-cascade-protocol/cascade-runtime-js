@@ -74,6 +74,8 @@ interface JudgmentRef {
   /** The revision a Before puts earlier, of the two it names, for a judgment that has one. */
   readonly earlier?: string;
   readonly earlierRef?: string;
+  /** Every member it names, as references, so a Before's later revision, or an Erroneous over a revision, reads apart; left out unless each has one. */
+  readonly members?: readonly string[];
 }
 
 export interface RecordRead {
@@ -573,6 +575,12 @@ export class Reads {
       .map((row) => {
         const from = iri(row, "from_member");
         const earlier = iri(row, "earlier_member");
+        const refs = this.db
+          .prepare(
+            "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
+          )
+          .all(short(String(row["iri"])))
+          .map((each) => this.#references.of(long(String(each["member"]))));
         return {
           id: long(String(row["iri"])),
           ...refd("ref", this.#references.of(long(String(row["iri"])))),
@@ -586,6 +594,9 @@ export class Reads {
           ...(earlier === null
             ? {}
             : { earlier, ...refd("earlierRef", this.#references.of(earlier)) }),
+          ...(refs.length > 0 && refs.every((each) => each !== undefined)
+            ? { members: refs as string[] }
+            : {}),
         };
       });
   }

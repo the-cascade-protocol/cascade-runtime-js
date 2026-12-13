@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Reads } from "../src/index.js";
 import { named, newPodStore } from "../src/node.js";
+import { ShortReferences } from "../src/short-references.js";
 import { fixtureStore, workOutAll } from "./derived.js";
 import { fixtureFiles, parsed, vocabulary } from "./fixtures.js";
 
@@ -17,6 +18,7 @@ async function reads(files: Readonly<Record<string, string>>): Promise<Reads> {
   for (const [path, turtle] of Object.entries(files))
     store.load(path, await parsed(PREFIXES + turtle, path));
   workOutAll(store);
+  new ShortReferences(store.db).workOut(0);
   return new Reads(store.db);
 }
 
@@ -119,6 +121,41 @@ test("a judgment naming a record, or a revision of it, is listed with it once, s
   assert.deepEqual(listed("a"), [same, before("within", "aR2")]);
   assert.deepEqual(listed("b"), [before("across", "bR1")]);
   assert.deepEqual(listed("c"), [same, before("across", "bR1")]);
+
+  // A record with three revisions, two Befores of its third and two Erroneous (one over a revision, one over the record and one): the
+  // members, as references, tell them apart. Named as a pod names things, so that each has a reference.
+  const u = (n: number, kind: string) =>
+    `<urn:uuid:a000000${n}-0000-4000-8000-000000000000> a cascade:${kind}`;
+  const named3 = await reads({
+    "u.ttl": `${u(0, "AllergyOrIntolerance")} .
+${[1, 2, 3].map((n) => `${u(n, "Revision")} ; cascade:revisionOf <urn:uuid:a0000000-0000-4000-8000-000000000000> ; cascade:observedAsOf "2026-03-0${n}T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-0${n}T09:00:05Z"^^xsd:dateTime .`).join("\n")}
+${[
+  ["b1", "Before", [1, 3]],
+  ["b2", "Before", [2, 3]],
+  ["e1", "Erroneous", [1]],
+  ["e2", "Erroneous", [0, 2]],
+]
+  .map(
+    ([id, verdict, members], index) =>
+      `<urn:uuid:b000000${index}-0000-4000-8000-000000000000> a cascade:Judgment ; cascade:verdict cascade:${verdict} ;
+  ${verdict === "Before" ? "cascade:earlierMember <urn:uuid:a0000003-0000-4000-8000-000000000000> ;" : ""}
+  prov:hadMember ${(members as number[]).map((n) => `<urn:uuid:a000000${n}-0000-4000-8000-000000000000>`).join(", ")} ;
+  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-1${index}T09:00:00Z"^^xsd:dateTime . # ${String(id)}`,
+  )
+  .join("\n")}`,
+  });
+  const rows = named3
+    .record("urn:uuid:a0000000-0000-4000-8000-000000000000")
+    ?.judgments.map(({ verdict, members }) => [
+      verdict?.replace(C, ""),
+      members,
+    ]);
+  assert.deepEqual(rows, [
+    ["Before", ["revision:a00000010000", "revision:a00000030000"]],
+    ["Before", ["revision:a00000020000", "revision:a00000030000"]],
+    ["Erroneous", ["revision:a00000010000"]],
+    ["Erroneous", ["allergy@r:a00000000000", "revision:a00000020000"]],
+  ]);
 });
 
 test("an import counts the records it began and those it revised, and an entry session is listed beside it", async () => {
