@@ -23,6 +23,7 @@ import {
   folderBody,
   MemoryFiles,
   parseReference,
+  REFERENCE_KINDS,
   podRevision,
   type PodKey,
   SealedIndex,
@@ -816,8 +817,12 @@ class OpenPod implements Pod {
       );
     let claiming = claimProfiles as SessionImportOptions["claimProfiles"];
     if (Array.isArray(claiming)) {
+      // A name written as a reference is one, resolved or invalid; any other is a profile's full name.
       const named = claiming.map((name) =>
-        parseReference(name) === undefined ? name : this.refs.resolve(name),
+        parseReference(name) === undefined &&
+        !REFERENCE_KINDS.has(/^[a-z-]+/.exec(name)?.[0] ?? "")
+          ? name
+          : this.refs.resolve(name),
       );
       const invalid = claiming.filter((_, at) => named[at] === undefined);
       if (invalid.length > 0) {

@@ -263,6 +263,18 @@ describe("Writing for a person, through an app · openPod({ app }), pod.session(
         { claimProfiles: ["patient-profile:000000000000"] },
         "invalid",
       ],
+      [
+        "a profile's reference that is malformed",
+        pulled(),
+        { claimProfiles: ["patient-profile:XYZ"] },
+        "invalid",
+      ],
+      [
+        "a reference to something that is no profile",
+        pulled(),
+        { claimProfiles: [pod.refs.of(pod.subject)] },
+        "refused",
+      ],
     ];
     const refusedBefore = pod.store
       .audit()
