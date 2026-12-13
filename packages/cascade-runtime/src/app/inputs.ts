@@ -111,6 +111,7 @@ export const INPUT_SCHEMAS = {
     id: z.unknown(),
     records: z.unknown(),
     saidBy: z.unknown(),
+    draftedByModel: z.unknown(),
   }),
   judge: input({
     pod: string,
@@ -118,6 +119,7 @@ export const INPUT_SCHEMAS = {
     verdict: z.unknown(),
     members: z.unknown(),
     saidBy: z.unknown(),
+    draftedByModel: z.unknown(),
   }),
   annotate: input({
     pod: string,
@@ -126,12 +128,14 @@ export const INPUT_SCHEMAS = {
     about: z.unknown(),
     purpose: z.unknown(),
     saidBy: z.unknown(),
+    draftedByModel: z.unknown(),
   }),
   retract: input({
     pod: string,
     id: z.unknown(),
     what: z.unknown(),
     saidBy: z.unknown(),
+    draftedByModel: z.unknown(),
   }),
 };
 

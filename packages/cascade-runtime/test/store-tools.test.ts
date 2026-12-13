@@ -18,7 +18,18 @@ const STORE = {
   leftOut: () => [],
   imports: (options: object) => (asked.push(options), { items: [] }),
   import: () => undefined,
-  activity: (options: object) => (asked.push(options), { items: [] }),
+  activity: (options: object) => (
+    asked.push(options),
+    {
+      items: [
+        {
+          id: "urn:x:act",
+          proposedByModel: true,
+          proposedBy: { id: "urn:x:model", label: "Drafter", version: null },
+        },
+      ],
+    }
+  ),
   entries: (options: object) => (asked.push(options), { items: [] }),
   subjects: () => [],
 } as unknown as StoreCalls;
@@ -68,8 +79,15 @@ test("list_imports passes only what is asked", async () => {
 
 test("list_activity passes only what is asked", async () => {
   asked.length = 0;
-  await run("list_activity", { limit: 3 });
+  const answered = (await run("list_activity", { limit: 3 })) as {
+    items: { proposedBy: unknown }[];
+  };
   assert.deepEqual(asked, [{ limit: 3 }]);
+  assert.deepEqual(answered.items[0]?.proposedBy, {
+    id: "urn:x:model",
+    label: "Drafter",
+    version: null,
+  });
 });
 
 test("list_entries passes its filters, sort and order", async () => {

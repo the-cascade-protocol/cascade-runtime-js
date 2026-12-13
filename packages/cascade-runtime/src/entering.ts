@@ -13,6 +13,7 @@ import {
   type Triple,
   type WriteCall,
 } from "@cascade-runtime/runtime";
+import { type Model, modelFiled, proposerOf } from "./proposals.js";
 import type { NotWritten, WriteContext } from "./writes.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
@@ -400,9 +401,19 @@ export function entryTurtle(args: {
   author: string;
   role: string;
   subject: string;
+  model?: Model | undefined;
 }): string {
-  const { vocabulary, resolve, held, id, records, author, role, subject } =
-    args;
+  const {
+    vocabulary,
+    resolve,
+    held,
+    id,
+    records,
+    author,
+    role,
+    subject,
+    model,
+  } = args;
   const drafts = records.map(({ kind, fields }, position) => {
     const cls = classOf(kind);
     const statements = Object.entries(fields).map(([key, value]) => {
@@ -450,9 +461,9 @@ ${[
 `;
   });
   return `<${id}> a <${PROV}Activity> ;
-  <${PROV}qualifiedAssociation> [ <${PROV}agent> <${author}> ; <${PROV}hadRole> <${CASCADE}AuthorRole> , <${CASCADE}${role}> ] .
+  <${PROV}qualifiedAssociation> [ <${PROV}agent> <${author}> ; <${PROV}hadRole> <${CASCADE}AuthorRole> , <${CASCADE}${role}> ]${model === undefined ? "" : ` , ${proposerOf(model)}`} .
 <${author}> a <${PROV}Person> .
-${drafts.join("")}`;
+${model === undefined ? "" : modelFiled(model)}${drafts.join("")}`;
 }
 
 /**
@@ -513,10 +524,20 @@ export async function enterCall(args: {
   sent: { id: string; records: EnterRecord[] };
   author: string;
   role: string;
+  model: Model | undefined;
   refuse: (why: string) => Promise<NotWritten>;
 }): Promise<Record<string, unknown>> {
-  const { context, made, vocabulary, resolve, sent, author, role, refuse } =
-    args;
+  const {
+    context,
+    made,
+    vocabulary,
+    resolve,
+    sent,
+    author,
+    role,
+    model,
+    refuse,
+  } = args;
   const { core, judging, store, subject } = context;
   const recorder = made.requestingPerson;
   if (recorder === null)
@@ -534,6 +555,7 @@ export async function enterCall(args: {
       author,
       role,
       subject,
+      model,
     });
   } catch (error) {
     if (error instanceof Refusal) return refuse(error.message);

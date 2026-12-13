@@ -393,6 +393,93 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     );
   });
 
+  it("says which model drafted what the person said yes to, on each call, and the person still said it", async () => {
+    const model = {
+      iri: "https://app.example/models/drafter",
+      label: "Drafter",
+      version: "2026-11",
+    };
+    const by = { draftedByModel: model };
+    const judged = await session.write.judge({
+      id: id(),
+      verdict: "agreed",
+      members: [amlodipine.ref],
+      ...by,
+    });
+    const noted = await session.write.annotate({
+      id: id(),
+      text: "Is this the dose I should be on?",
+      about: [amlodipine.ref],
+      purpose: "question",
+      ...by,
+    });
+    const retraction = id();
+    const retracted = await session.write.retract({
+      id: retraction,
+      what: (noted as { annotation: string }).annotation,
+      ...by,
+    });
+    assert.equal(
+      (retracted as { written?: boolean }).written,
+      undefined,
+      JSON.stringify(retracted),
+    );
+    const act = (name: string) =>
+      rows(pod.store.activity({ limit: 500 })).find(
+        ({ id: each }) => each === (pod.refs.resolve([name])[0]?.iri ?? name),
+      );
+    const drafted = [
+      act((judged as { judgment: string }).judgment),
+      act((noted as { annotation: string }).annotation),
+      act(retraction),
+    ];
+    assert.deepEqual(
+      drafted.map((one) => [
+        one?.kind,
+        one?.proposedByModel,
+        one?.proposedBy?.label,
+        one?.proposedBy?.version,
+        one?.saidBy.map(({ name }) => name),
+        one?.writtenDownBy.map(({ name }) => name),
+      ]),
+      [
+        [
+          "judgment",
+          true,
+          "Drafter",
+          "2026-11",
+          ["the patient"],
+          ["the patient"],
+        ],
+        ["note", true, "Drafter", "2026-11", ["the patient"], ["the patient"]],
+        [
+          "retraction",
+          true,
+          "Drafter",
+          "2026-11",
+          ["the patient"],
+          ["the patient"],
+        ],
+      ],
+    );
+    assert.deepEqual(
+      new Set(drafted.map((one) => one?.proposedBy?.id)),
+      new Set([model.iri]),
+    );
+    const own = await session.write.judge({
+      id: id(),
+      verdict: "declined",
+      members: [amlodipine.ref],
+    });
+    assert.deepEqual(
+      [act((own as { judgment: string }).judgment)].map((one) => [
+        one?.proposedByModel,
+        one?.proposedBy,
+      ]),
+      [[false, null]],
+    );
+  });
+
   describe("refuses what the rules refuse, writes nothing, and says why", () => {
     /** Each call of `session` with `body` must answer `{ written: false, ... }`, change nothing and leave a refused audit record. */
     async function refusedAll(
@@ -431,6 +518,37 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     const ids = {
       judgment: id(),
     };
+    const drafter = "https://app.example/models/drafter";
+    const drafting: [why: string, model: unknown, refused: RegExp][] = [
+      ["that is no object", "Drafter", /draftedByModel is an object/],
+      ["with no label", { iri: drafter }, /draftedByModel needs a label/],
+      ["with no iri", { label: "Drafter" }, /draftedByModel needs an iri/],
+      [
+        "with an iri that is no IRI",
+        { iri: "the drafter", label: "Drafter" },
+        /iri is no IRI/,
+      ],
+      [
+        "with an iri written as a short reference",
+        { iri: "person:abcdefabcdef", label: "Drafter" },
+        /iri is a short reference/,
+      ],
+      [
+        "with a label of spaces",
+        { iri: drafter, label: "  " },
+        /label is at least one character/,
+      ],
+      [
+        "with an empty version",
+        { iri: drafter, label: "Drafter", version: "" },
+        /version is at least one character/,
+      ],
+      [
+        "with a key it does not take",
+        { iri: drafter, label: "Drafter", name: "Drafter" },
+        /draftedByModel takes no name/,
+      ],
+    ];
     const judgeBody = (over: object = {}) => ({
       id: id(),
       verdict: "same",
@@ -480,6 +598,48 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           "an empty saidBy",
           () => judgeBody({ saidBy: "" }),
           { refused: /saidBy is a reference/ },
+        ],
+        ...drafting.map(
+          ([why, model, refused]): [
+            string,
+            () => unknown,
+            { refused: RegExp },
+          ] => [
+            `a drafting model ${why}`,
+            () => judgeBody({ draftedByModel: model }),
+            { refused },
+          ],
+        ),
+        [
+          "a drafting model named like a record",
+          () =>
+            judgeBody({
+              draftedByModel: { iri: lisinopril[0]!.iri, label: "Drafter" },
+            }),
+          { refused: /holds that is no model/ },
+        ],
+        [
+          "a drafting model named like the call's own id",
+          () => {
+            const own = id();
+            return judgeBody({
+              id: own,
+              draftedByModel: { iri: own, label: "Drafter" },
+            });
+          },
+          { refused: /name this call gives what it writes/ },
+        ],
+        [
+          "a drafting model the pod holds under another version",
+          () =>
+            judgeBody({
+              draftedByModel: {
+                iri: drafter,
+                label: "Drafter",
+                version: "2027-01",
+              },
+            }),
+          { refused: /another label or version/ },
         ],
         [
           "one medicine the same",

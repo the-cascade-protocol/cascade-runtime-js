@@ -110,6 +110,7 @@ export interface StoreCalls {
   audit: Reads["audit"];
   people: Reads["people"];
   classesOf: Reads["classesOf"];
+  modelOf: Reads["modelOf"];
   standingJudgment: Reads["standingJudgment"];
   import: Reads["import"];
   subjects: Reads["subjects"];
@@ -281,6 +282,7 @@ export async function keptOn(
       audit: (options) => reads.audit(options),
       people: () => reads.people(),
       classesOf: (name) => reads.classesOf(name),
+      modelOf: (name) => reads.modelOf(name),
       standingJudgment: (verdicts, author, members) =>
         reads.standingJudgment(verdicts, author, members),
       import: (id) => reads.import(id),

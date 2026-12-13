@@ -259,7 +259,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "list_activity",
-    "Every act that changed the pod, oldest first, a page at a time: each import, entry session, connect, sync, matcher run and migration, and each judgment, note, question and retraction; with when, who said it, who wrote it down, whether a model proposed it, how many records it touched and a matcher run's cause.",
+    "Every act that changed the pod, oldest first, a page at a time: each import, entry session, connect, sync, matcher run and migration, and each judgment, note, question and retraction; with when, who said it, who wrote it down, whether a model proposed it and which (proposedBy: its id, label and version), how many records it touched and a matcher run's cause.",
     { limit: LIMIT, cursor: CURSOR },
     [],
     (store, input) => TOOL_READS.activity(store, input),

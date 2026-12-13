@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { openPod, type Pod, type Session } from "cascade-runtime";
+import { enteredRecordName } from "@cascade-runtime/runtime";
 import { APP, enterAsSubject } from "./writing.js";
 
 // An app enters what a person says as JSON on a session (the vocabulary's runtime/writes.feature, D3): the records are
@@ -195,6 +196,38 @@ describe("A session enters records as JSON · session.write.enter", () => {
     );
   });
 
+  it("enters what a model drafted, and activity() reads the entry as the model's while the person said it", async () => {
+    const drafted = id();
+    const model = {
+      iri: "https://app.example/models/drafter",
+      label: "Drafter",
+      version: "2026-11",
+    };
+    const answered = (await session.write.enter({
+      id: drafted,
+      records: [{ kind: "condition", fields: { conditionName: "Eczema" } }],
+      draftedByModel: model,
+    })) as Entered;
+    assert.equal(answered.records.length, 1);
+    const [act] = pod.store
+      .activity({ limit: 500 })
+      .items.filter(({ id: each }) => each === drafted);
+    assert.deepEqual(
+      [
+        act?.kind,
+        act?.proposedByModel,
+        act?.proposedBy,
+        act?.saidBy.map(({ name }) => name),
+      ],
+      [
+        "entry",
+        true,
+        { id: model.iri, label: "Drafter", version: "2026-11" },
+        ["the patient"],
+      ],
+    );
+  });
+
   it("enters a parent as a related person; a session opened as them files a note said by them, which activity() reads back as theirs; the same body again answers the same reference", async () => {
     const body = {
       id: id(),
@@ -281,8 +314,23 @@ describe("A session enters records as JSON · session.write.enter", () => {
         }),
       ],
     });
+    const entering = id();
     const table: [string, Session, object, object, RegExp][] = [
       ["no record", session, { records: [] }, {}, /at least one/],
+      [
+        "a drafting model named like the record the call enters",
+        session,
+        {
+          id: entering,
+          records: [record("condition", asthmaFields)],
+          draftedByModel: {
+            iri: await enteredRecordName(entering, 0),
+            label: "Drafter",
+          },
+        },
+        {},
+        /name this call gives what it writes/,
+      ],
       [
         "a field the vocabulary does not define",
         session,
