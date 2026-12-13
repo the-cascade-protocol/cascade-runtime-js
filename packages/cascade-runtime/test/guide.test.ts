@@ -302,6 +302,17 @@ async function showPerson(shown) {
         );
       });
 
+      it("shows the person how many records a second import of the same export already had, and nothing new for the first", () => {
+        const lines = shownBy<{ shown: unknown }>(
+          '"Bring in an export", example 1',
+          "shown",
+        ).filter(({ shown }) => typeof shown === "string");
+        assert.deepEqual(
+          lines.map(({ shown }) => shown),
+          ["Nothing new: you already had these 9"],
+        );
+      });
+
       it("asks the person once before the hospital example imports, showing one source that holds none of the subject's records yet", async () => {
         const { hospital } = await loadHospital("cascade-north");
         const looked = shownBy<{ asked: unknown }>(
