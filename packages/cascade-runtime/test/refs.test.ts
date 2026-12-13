@@ -16,6 +16,9 @@ describe("A pod gives its things short references, and checks the ones an app or
   let record: string;
   let version: string;
   let document: string;
+  /** The patient profile the imports named and the claims answered, and the first revision of the record. */
+  let profile: string;
+  let revision: string;
   before(async () => {
     pod = await openPod();
     for (const download of [
@@ -35,9 +38,12 @@ describe("A pod gives its things short references, and checks the ones an app or
     version = member?.version ?? "";
     document =
       pod.store.imports().items.flatMap((each) => each.documents)[0] ?? "";
+    profile = pod.store.subjects()[0]?.profiles[0]?.id ?? "";
+    revision =
+      pod.store.record(record, { history: true })?.revisions?.[0]?.id ?? "";
     assert.ok(
-      entry && record && version && document,
-      "the pod reads no allergy",
+      entry && record && version && document && profile && revision,
+      "the pod reads no allergy, profile or revision",
     );
   });
   after(() => pod.close());
@@ -48,11 +54,27 @@ describe("A pod gives its things short references, and checks the ones an app or
     return reference;
   };
 
-  it("gives a record, a version, an entry, a document and the subject each a reference that resolves back to it", () => {
-    const refs = [record, version, entry, document, pod.subject].map(ref);
+  it("gives a record, a version, an entry, a document, the subject, a patient profile and a revision each a reference that resolves back to it", () => {
+    const refs = [
+      record,
+      version,
+      entry,
+      document,
+      pod.subject,
+      profile,
+      revision,
+    ].map(ref);
     assert.deepEqual(
       refs.map((each) => each.replace(/:[0-9a-f]{12}$/, "")),
-      ["allergy@r", "allergy@v", "allergy@e", "doc", "person"],
+      [
+        "allergy@r",
+        "allergy@v",
+        "allergy@e",
+        "doc",
+        "person",
+        "patient-profile",
+        "revision",
+      ],
     );
     assert.deepEqual(pod.refs.resolve(refs), [
       { iri: record, kind: "allergy", is: "record" },
@@ -60,7 +82,22 @@ describe("A pod gives its things short references, and checks the ones an app or
       { iri: entry, kind: "allergy", is: "entry" },
       { iri: document, kind: "doc", is: "document" },
       { iri: pod.subject, kind: "person", is: "person" },
+      { iri: profile, kind: "patient-profile", is: "profile" },
+      { iri: revision, kind: "revision", is: "revision" },
     ]);
+    // The reads hand them out: the profile of `subjects`, the revision of `record`'s history and of its current one.
+    const read = pod.store.record(record, { history: true });
+    assert.equal(pod.store.subjects()[0]?.profiles[0]?.ref, refs[5]);
+    assert.equal(read?.revisions?.[0]?.ref, refs[6]);
+    assert.equal(
+      read?.current?.revisionRef,
+      pod.refs.of(read?.current?.revision ?? ""),
+    );
+    const written = pod.store
+      .imports()
+      .items.flatMap(({ id }) => pod.store.import(id)?.records ?? [])
+      .find((each) => each.revision === revision);
+    assert.equal(written?.revisionRef, refs[6]);
     assert.deepEqual(pod.refs.resolve(refs[0] ?? ""), {
       iri: record,
       kind: "allergy",
@@ -72,6 +109,29 @@ describe("A pod gives its things short references, and checks the ones an app or
     assert.ok(pod.store.record(record));
     for (const given of [refs[1], "allergy@r:000000000000", refs[2]])
       assert.equal(pod.store.record(given ?? ""), undefined, given);
+  });
+
+  it("hands out the reference of a patient profile no one has answered yet, which resolves back to it", async () => {
+    const unclaimed = await openPod();
+    try {
+      const imported = await unclaimed.import(
+        join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
+        { match: false },
+      );
+      assert.equal(imported.refused, undefined, imported.refused);
+      const item = unclaimed.store
+        .review()
+        .find(({ kind }) => kind === "profile-unanswered");
+      assert.ok(item?.aboutRef, "the review lists no unanswered profile");
+      assert.equal(item.names[0]?.ref, item.aboutRef);
+      assert.deepEqual(unclaimed.refs.resolve(item.aboutRef), {
+        iri: item.about,
+        kind: "patient-profile",
+        is: "profile",
+      });
+    } finally {
+      await unclaimed.close();
+    }
   });
 
   it("gives a name it holds nothing under no reference", () => {
@@ -94,11 +154,27 @@ describe("A pod gives its things short references, and checks the ones an app or
       ["wrong marker: a version's for a record", `allergy@v:${id}`],
       ["wrong marker: an entry's for a record", `allergy@e:${id}`],
       ["a kind that waits: msg", `msg:${id}`],
+      [
+        "a marker on a patient profile",
+        `patient-profile@r:${ref(profile).slice(-12)}`,
+      ],
+      [
+        "a profile's id under the revision kind",
+        `revision:${ref(profile).slice(-12)}`,
+      ],
+      ["profile as a word", `profile:${ref(profile).slice(-12)}`],
       ["a full name", record],
       ["a bracketed reference", `[${real}]`],
       ["empty", ""],
     ];
-    const valid = [real, ref(version), ref(entry), ref(document)];
+    const valid = [
+      real,
+      ref(version),
+      ref(entry),
+      ref(document),
+      ref(profile),
+      ref(revision),
+    ];
     const mix = [
       ...valid,
       ...wrong.map(([, text]) => text),

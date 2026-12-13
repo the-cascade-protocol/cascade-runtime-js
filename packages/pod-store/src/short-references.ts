@@ -18,7 +18,9 @@ export type ReferredIs =
   | "document"
   | "judgment"
   | "annotation"
-  | "person";
+  | "person"
+  | "profile"
+  | "revision";
 
 /** The thing a reference points at: its full name, its kind word and what it is; a version also names its record. */
 export interface Referred {
@@ -53,6 +55,9 @@ export class ShortReferences {
   readonly #records: Statement;
   readonly #versions: Statement;
   readonly #documents: Statement;
+  readonly #revisions: Statement;
+  readonly #patients: Statement;
+  readonly #dropProfile: Statement;
   readonly #cited: Statement;
   readonly #at: Statement;
   readonly #named: Statement;
@@ -73,6 +78,18 @@ export class ShortReferences {
          WHERE record.file >= ? AND version.file < ?`,
     );
     this.#documents = db.prepare("SELECT iri FROM document WHERE file >= ?");
+    this.#revisions = db.prepare("SELECT iri FROM revision WHERE file >= ?");
+    // A patient profile is a record of its own where its source describes the person, and else only what a version names
+    // as its patient: no one but the subject and a related person is a version's patient and no profile. INDEXED BY
+    // holds the plan to `version_file`, the take's own files, and off `version_patient`, which spans the whole pod.
+    this.#patients = db.prepare(
+      `SELECT DISTINCT patient FROM version INDEXED BY version_file WHERE file >= ? AND patient IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient
+                         AND is_a.class IN ('cascade:Subject', 'cascade:RelatedPerson'))`,
+    );
+    this.#dropProfile = db.prepare(
+      "DELETE FROM short_reference WHERE id = ? AND iri = ? AND what = 'profile'",
+    );
     this.#cited = db.prepare(
       `SELECT subject, class FROM is_a WHERE file >= ? AND class IN (${CITED.map(() => "?").join(", ")})`,
     );
@@ -101,7 +118,7 @@ export class ShortReferences {
 
   /**
    * Adds the things of the files a take loaded, those from number `first` on: its records, of a kind, the versions of
-   * the records of a clinical kind, the documents, judgments, annotations and people. A version and its record are added
+   * the records of a clinical kind, the documents, judgments, annotations, people, patient profiles and revisions. A version and its record are added
    * by the take that loads the later of their files, whichever it is.
    */
   workOut(first: number): void {
@@ -116,9 +133,17 @@ export class ShortReferences {
       this.#add(
         String(iri),
         kind,
-        REFERENCE_KINDS.get(kind ?? "")?.marked === true ? "record" : "person",
+        REFERENCE_KINDS.get(kind ?? "")?.marked === true
+          ? "record"
+          : kind === "patient-profile"
+            ? "profile"
+            : "person",
       );
     }
+    for (const { patient } of this.#patients.all(first))
+      this.#add(String(patient), "patient-profile", "profile");
+    for (const { iri } of this.#revisions.all(first))
+      this.#add(String(iri), "revision", "revision");
     for (const { iri, kind: cls } of this.#versions.all(first, first, first)) {
       const kind = kindOf(cls);
       if (REFERENCE_KINDS.get(kind ?? "")?.marked === true)
@@ -128,11 +153,14 @@ export class ShortReferences {
       this.#add(String(iri), "doc", "document");
     for (const { subject, class: cls } of this.#cited.all(first, ...CITED)) {
       const kind = kindOf(cls);
-      this.#add(
-        String(subject),
-        kind,
-        kind === "judgment" || kind === "annotation" ? kind : "person",
-      );
+      const what =
+        kind === "judgment" || kind === "annotation" ? kind : "person";
+      if (what === "person") {
+        // A version that named this person before they were known as one made a profile of them.
+        const id = idOf(String(subject));
+        if (id !== undefined) this.#dropProfile.run(id, String(subject));
+      }
+      this.#add(String(subject), kind, what);
     }
   }
 

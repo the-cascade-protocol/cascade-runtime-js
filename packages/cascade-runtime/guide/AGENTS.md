@@ -334,13 +334,13 @@ if (labs.next)
   `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
   `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
   full name too. Undefined for an entry the pod does not hold.
-- `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision and version (`versionRef`), the
+- `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision (`revisionRef`) and version (`versionRef`), the
   `entry` it is in (`entryRef`), and the `judgments` naming it, each with its `ref`, `verdict`, who made it (`by`),
   when (`at`) and whether it `stands`. With `history: true`, every revision in the order the pod wrote them, each with
-  its version's `versionRef`. It takes the record's full name too.
+  its `ref` and its version's `versionRef`. It takes the record's full name too.
 - `counts()`: for each kind, how many records, how many with a current version, and how many entries.
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
-  (a record has a `ref`; a revision or a profile none) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
+  (a record and a profile each have a `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins.
 - `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
@@ -351,10 +351,10 @@ if (labs.next)
   session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
   `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it, how many
   `records` it touched and a matcher run's `cause`.
-- `import(id)`: one import: each record it wrote (with its `ref`), as added or changed, what its documents held that
+- `import(id)`: one import: each record it wrote (with its `ref`), the revision it wrote (`revisionRef`), as added or changed, what its documents held that
   the adapter did not carry, and its findings. The reads of acts, `imports` and `activity`, carry no `ref`.
-- `subjects()`: whom the pod is about, each subject (with its `ref`) with each patient profile a judgment ties to them
-  or unties, counted as theirs or not.
+- `subjects()`: whom the pod is about, each subject (with its `ref`) with each patient profile (with its `ref`) a judgment ties to
+  them or unties, counted as theirs or not.
 - `audit({ limit, cursor })`: each write made on a session, newest first: the call (`enter`, `judge`, `annotate`,
   `retract`), whether it was refused and why, the person it was made for, the app, the runtime that recorded it and
   what it wrote.
@@ -369,14 +369,14 @@ session. Each settles once the store holds what it wrote, so a read after it see
 A thing in a pod is named in full (`urn:uuid:...`, `ni:///sha-256;...`), which costs a model tokens. Its short reference is
 written `kind@marker:id`: the kind word, a marker for a clinical record's kinds (`r` the record, `v` a version, `e` an
 entry) and the first 12 hex characters of the thing's own name, as in `allergy@r:25a4876c740b`, `doc:2bde9d43b34c`,
-`person:7c2d9e415a8b`. The pod holds full names only; a reference is text an app, a prompt or an answer carries. `pod.refs`
+`person:7c2d9e415a8b`, and for a patient profile and a revision, which take no marker, `patient-profile:428ff61055f5` and `revision:707dc95e0786`. The pod holds full names only; a reference is text an app, a prompt or an answer carries. `pod.refs`
 answers four calls, each also the operation of the same name under `POST /api/` (`refOf`, `refResolve`, `refFind`,
 `refCheck`):
 
 - `of(name)`: the reference of a full name, or undefined for a name the pod holds nothing under, and for a thing whose
   reference two things of its kind share: it points at neither.
 - `resolve(reference)` or `resolve(references)`: for each, `{ iri, kind, is }` (`is` is `record`, `version`, `entry`,
-  `document`, `judgment`, `annotation` or `person`, and a version also gives its `record`), or undefined. A retracted
+  `document`, `judgment`, `annotation`, `person`, `profile` or `revision`, and a version also gives its `record`), or undefined. A retracted
   thing, or a record judged entered in error, still resolves.
 - `find(text)`: each `[reference]` the text cites, with `start` and `end`, the offsets of its brackets. A bracket
   written as a citation is found whether it is valid or not.

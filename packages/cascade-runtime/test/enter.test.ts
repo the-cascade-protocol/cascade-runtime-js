@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { openPod, type Pod, type Session } from "cascade-runtime";
-import { APP } from "./writing.js";
+import { APP, enterAsSubject } from "./writing.js";
 
 // An app enters what a person says as JSON on a session (the vocabulary's runtime/writes.feature, D3): the records are
 // typed by the vocabulary's own ranges, matched, and answered by reference. Each thing is reached through the
@@ -256,6 +256,22 @@ describe("A session enters records as JSON · session.write.enter", () => {
     const asthmaFields = { conditionName: "Asthma" };
     const record = (kind: string, fields: object) => ({ kind, fields });
     const noOne = await pod.session({ requestingPerson: null });
+    const named = await enterAsSubject(
+      pod,
+      `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:5f0c2a7e-3b1d-4e8a-9c64-2d7b1e0a3f58> a prov:Activity ;
+  prov:qualifiedAssociation [ prov:agent <${pod.subject}> ; prov:hadRole cascade:AuthorRole, cascade:PatientRole ] .
+<urn:cascade:output-0> a cascade:ProblemOrDiagnosis .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ; cascade:patient <urn:uuid:428ff610-55f5-8b55-8661-4540e8cb2517> ; cascade:conditionName "Eczema" .
+`,
+      { match: false },
+    );
+    assert.equal(named.refused, undefined, named.refused);
+    const profileRef = pod.refs.of(
+      "urn:uuid:428ff610-55f5-8b55-8661-4540e8cb2517",
+    );
+    assert.ok(profileRef, "the pod holds no profile");
     const medicine = (fields: object) => ({
       records: [
         record("medication", {
@@ -354,6 +370,22 @@ describe("A session enters records as JSON · session.write.enter", () => {
         },
         {},
         /names a version/,
+      ],
+      [
+        "a revision where a record is named",
+        session,
+        medicine({
+          reasonCondition: pod.store.record(asthma.ref)?.current?.revisionRef,
+        }),
+        {},
+        /names a revision/,
+      ],
+      [
+        "a profile where a record is named",
+        session,
+        medicine({ reasonCondition: profileRef }),
+        {},
+        /names a profile/,
       ],
       [
         "the id of another body",
