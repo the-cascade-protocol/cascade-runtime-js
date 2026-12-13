@@ -349,8 +349,9 @@ if (labs.next)
   records each began or changed.
 - `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
   session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
-  `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it, how many
-  `records` it touched and a matcher run's `cause`.
+  `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it
+  (`proposedByModel`) and which (`proposedBy`: its `id`, `label` and `version`, or `null`), how many `records` it touched
+  and a matcher run's `cause`.
 - `import(id)`: one import: each record it wrote (with its `ref`), as added or changed, what its documents held that
   the adapter did not carry, and its findings. The reads of acts, `imports` and `activity`, carry no `ref`.
 - `subjects()`: whom the pod is about, each subject (with its `ref`) with each patient profile a judgment ties to them
@@ -501,7 +502,13 @@ bodies are the same when they are the same JSON, key order and spacing aside. Th
 the pod names for something else, is refused. A call that wrote nothing leaves its `id` free. `saidBy` is who said it,
 a `person:` reference or full name of the subject or a related person the pod holds; left out, it is the session's
 requesting person, and with neither the call is refused. Whoever runs the pod, the session's person, is written down as
-its recorder. A thing a body names, a member, a target or what is retracted, is a short reference (`allergy@r:...`)
+its recorder.
+
+When a model drafted what the person said yes to, every write (`enter` too) takes `draftedByModel: { iri, label, version? }`:
+the app names the model by an IRI of its choosing, as the propose tools do, and the runtime mints nothing. The pod files it
+as it files a proposal (a `prov:SoftwareAgent` with that label and version, the agent of an association of the act in
+`cascade:ModelProposerRole`), and `activity()` reads it back as `proposedByModel: true` and `proposedBy`. The person
+still said it, and the session's person still wrote it down; a body without the key names no model. The `iri` names a model and nothing else (one the pod holds as a record or a person is refused), and the pod keeps one label and one version for it, so a model that changes either is named by another `iri`; a write naming it with another label or version is refused. A thing a body names, a member, a target or what is retracted, is a short reference (`allergy@r:...`)
 or a full name.
 
 A call that wrote nothing answers `{ written: false, invalid: [...] }`, listing as written the references that are not

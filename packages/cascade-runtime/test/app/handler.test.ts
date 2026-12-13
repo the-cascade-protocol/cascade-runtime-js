@@ -308,6 +308,10 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
         text: "Is this still true?",
         about: [allergy],
         purpose: "question",
+        draftedByModel: {
+          iri: "https://app.example/models/drafter",
+          label: "Drafter",
+        },
       };
       const written = await call("annotate", question);
       assert.equal(written.status, 200);

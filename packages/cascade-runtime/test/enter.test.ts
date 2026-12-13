@@ -195,6 +195,38 @@ describe("A session enters records as JSON · session.write.enter", () => {
     );
   });
 
+  it("enters what a model drafted, and activity() reads the entry as the model's while the person said it", async () => {
+    const drafted = id();
+    const model = {
+      iri: "https://app.example/models/drafter",
+      label: "Drafter",
+      version: "2026-11",
+    };
+    const answered = (await session.write.enter({
+      id: drafted,
+      records: [{ kind: "condition", fields: { conditionName: "Eczema" } }],
+      draftedByModel: model,
+    })) as Entered;
+    assert.equal(answered.records.length, 1);
+    const [act] = pod.store
+      .activity({ limit: 500 })
+      .items.filter(({ id: each }) => each === drafted);
+    assert.deepEqual(
+      [
+        act?.kind,
+        act?.proposedByModel,
+        act?.proposedBy,
+        act?.saidBy.map(({ name }) => name),
+      ],
+      [
+        "entry",
+        true,
+        { id: model.iri, label: "Drafter", version: "2026-11" },
+        ["the patient"],
+      ],
+    );
+  });
+
   it("enters a parent as a related person; a session opened as them files a note said by them, which activity() reads back as theirs; the same body again answers the same reference", async () => {
     const body = {
       id: id(),
