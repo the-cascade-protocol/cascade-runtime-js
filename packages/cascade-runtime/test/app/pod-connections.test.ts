@@ -14,6 +14,7 @@ import {
   rowOf,
 } from "../hospitals.js";
 import { removed } from "../settled.js";
+import { APP } from "../writing.js";
 import {
   type PodTable,
   standIn,
@@ -21,9 +22,9 @@ import {
 } from "./stand-in-host.js";
 
 // A connection is one sign-in at one hospital and the pull that follows; `api.bring()` imports what was pulled into the
-// pod. The hospital is Cascade North, in the process, whose patient `story-statin` is Ines Calloway. The pods are the
-// stand-in host's, whose `import` answers what each test scripts, except in the last suite, which brings a pull into a
-// real pod.
+// pod, on the host's session for it. The hospital is Cascade North, in the process, whose patient `story-statin` is Ines
+// Calloway. The pods are the stand-in host's, whose session's `import` answers what each test scripts, except in the last
+// suite, which brings a pull into a real pod.
 //
 // @rule runtime/arrivals.feature A16
 
@@ -236,6 +237,7 @@ async function brought({
       reviewsAtFirst,
       shown,
       judged,
+      imports: s.of("session.import").length,
       retitled: s.of("pod.retitle").map(({ args }) => args[0]),
       matches: s.of("pod.match").map(({ args }) => args[0]),
       title: (await again.pods({})).pods.find(({ name }) => name === pod)
@@ -294,7 +296,7 @@ describe("Finding a hospital and connecting to it · api.hospitals(), api.connec
     const stand = { s: undefined as ReturnType<typeof standIn> | undefined };
     const hospitals = northHospitals([], async (request, hospital) => {
       if (new URL(request.url).pathname.includes("/Patient"))
-        recordedAtPatient.push(stand.s!.of("pod.connect").length);
+        recordedAtPatient.push(stand.s!.of("session.connect").length);
       return hospital(request);
     });
     const { s, api } = over({ ada: {} }, { hospitals });
@@ -325,7 +327,7 @@ describe("Finding a hospital and connecting to it · api.hospitals(), api.connec
       const { shown } = await settledConnection(api, "ada");
       assert.equal(shown.step, "pulled");
       assert.match(String(shown.notRecorded), said);
-      assert.deepEqual(s.of("pod.connect"), []);
+      assert.deepEqual(s.of("session.connect"), []);
     });
 
   it('says `step: "failed"` and `failure: "cancelled"` when the person cancels the sign-in', async () => {
@@ -467,7 +469,7 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     assert.equal(shown.broughtIn, true);
     assert.equal(shown.failed, undefined);
     assert.deepEqual(await api.bring(at), { step: "pulled" });
-    assert.equal(s.of("pod.import").length, 1);
+    assert.equal(s.of("session.import").length, 1);
   });
 
   it("refuses a connection that pulled nothing, and a number that is no connection of the pod", async () => {
@@ -593,17 +595,18 @@ describe("Bringing a pull into the pod · api.bring()", () => {
     assert.equal(retried.matches.length, 1);
   });
 
-  it("refuses the About on a retry when the host gives no session, saying nothing is written", async () => {
+  it("refuses the bring-in, its import and its About, when the host gives no session, saying nothing is written", async () => {
     const unwritten = await brought({
       imports: CLAIM_FAILS,
       waiting: [PROFILE],
       writes: false,
     });
-    assert.match(
-      String(unwritten.shown.failed),
-      /^Refused: the About of \S+ is not filed: the host gives no session, so nothing is written$/,
+    assert.equal(
+      unwritten.shown.failed,
+      "Refused: the host gives no session, so nothing is written",
     );
     assert.deepEqual(unwritten.judged, []);
+    assert.equal(unwritten.imports, 0);
   });
 
   it("claims on a retry only the profiles its own pull named, leaving another pull's for the person to answer", async () => {
@@ -719,10 +722,14 @@ describe("Bringing a pull into a real pod · nodeHost(), api.bring()", () => {
     shown: Shown;
     imports: readonly unknown[];
     entries: number;
+    audited: readonly unknown[];
   };
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), "pod-connections-"));
-    const host = { ...nodeHost({ folder }), hospitals: northHospitals() };
+    const host = {
+      ...nodeHost({ folder, app: APP }),
+      hospitals: northHospitals(),
+    };
     const api = podApi(host);
     try {
       await api.makePod({ person: "Ada" });
@@ -730,6 +737,13 @@ describe("Bringing a pull into a real pod · nodeHost(), api.bring()", () => {
       read.shown = (await broughtIn(api, "ada", connection)).shown;
       read.imports = (await api.imports({ pod: "ada" })).items;
       read.entries = (await api.entries({ pod: "ada" })).items.length;
+      read.audited = (await api.audit({ pod: "ada" })).items
+        .map(({ action, outcome, requestedBy }) => ({
+          action,
+          outcome,
+          requestedBy: requestedBy?.name,
+        }))
+        .sort((a, b) => (a.action < b.action ? -1 : 1));
     } finally {
       await api.close();
     }
@@ -741,7 +755,11 @@ describe("Bringing a pull into a real pod · nodeHost(), api.bring()", () => {
     assert.ok(read.entries > 0);
   });
 
-  it("holds one import for one bring-in: the pod's record of the connect is none", () => {
+  it("holds one import for one bring-in: the pod's record of the connect is none, and each is a call on the host's session for the pod's owner, with its audit record", () => {
     assert.equal(read.imports.length, 1, JSON.stringify(read.imports));
+    assert.deepEqual(read.audited, [
+      { action: "connect", outcome: "succeeded", requestedBy: "the patient" },
+      { action: "import", outcome: "succeeded", requestedBy: "the patient" },
+    ]);
   });
 });

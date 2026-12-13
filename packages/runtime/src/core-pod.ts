@@ -120,6 +120,8 @@ export interface Performed {
   readonly arrived?: readonly string[];
   /** The patient profiles the versions of an import's new revisions name, sorted. */
   readonly profilesNamed?: readonly string[];
+  /** How many of an import's arrivals repeated a state the pod holds (A3, A4); a document it kept already is not read. */
+  readonly unchanged?: number;
   /** Each source change time an import's arrival stated and its revision does not carry, being no `xsd:dateTime` that states a time zone from -14:00 to +14:00 or whose instant in UTC is outside the years 0001 to 9999. */
   readonly changeTimesDropped?: readonly ChangeTimeDropped[];
   /** Each place of a document an import brought that its adapter does not carry, as the adapter counted it. */
@@ -592,7 +594,8 @@ export class CorePod {
    * An export's or a download's arrival: its documents, as the first importer that reads the path finds them, each
    * converted by the first adapter of its media type that accepts it (A1 to A11, A14). The adapters are asked for only
    * once an importer reads the path. `onProgress` is told as loading the adapter, each conversion and saving begin;
-   * `asked.sourceSchema` has each document checked against the schema its format publishes.
+   * `asked.sourceSchema` has each document checked against the schema its format publishes. Made as `call`, it leaves
+   * the call's audit record after it, done or refused, naming the import and each document it kept.
    */
   async import(
     exported: Pick<Files, "read" | "list">,
@@ -600,8 +603,11 @@ export class CorePod {
     adapters: () => Promise<AdaptersOf>,
     onProgress?: OnProgress,
     asked?: Pick<ConvertOptions, "sourceSchema">,
+    call?: WriteCall,
   ): Promise<Performed> {
     const { importers } = this.#options;
+    let kept: readonly string[] = [];
+    let unchanged = 0;
     let profilesNamed: readonly string[] = [];
     let changeTimesDropped: readonly ChangeTimeDropped[] = [];
     let notCarried: readonly NotCarried[] = [];
@@ -636,6 +642,8 @@ export class CorePod {
           asked,
         ),
       );
+      kept = filed.documents;
+      unchanged = filed.unchanged;
       profilesNamed = filed.patients;
       changeTimesDropped = filed.changeTimesDropped;
       notCarried = filed.notCarried;
@@ -643,20 +651,35 @@ export class CorePod {
       await onProgress?.({ part: "saving" });
       return filed.activity;
     }, "import");
-    return performed.refused === undefined
-      ? {
-          ...performed,
-          profilesNamed,
-          ...(changeTimesDropped.length === 0 ? {} : { changeTimesDropped }),
-          ...(notCarried.length === 0 ? {} : { notCarried }),
-          ...(schemaRulesBroken.length === 0 ? {} : { schemaRulesBroken }),
-        }
-      : performed;
+    const done: Performed =
+      performed.refused === undefined
+        ? {
+            ...performed,
+            profilesNamed,
+            unchanged,
+            ...(changeTimesDropped.length === 0 ? {} : { changeTimesDropped }),
+            ...(notCarried.length === 0 ? {} : { notCarried }),
+            ...(schemaRulesBroken.length === 0 ? {} : { schemaRulesBroken }),
+          }
+        : performed;
+    return call === undefined
+      ? done
+      : this.#audited(done, call, {
+          action: "import",
+          entities: done.activity === undefined ? [] : [done.activity, ...kept],
+        });
   }
 
-  /** A connect to a server, as the folder of the files saves it (A16, A14). */
-  connect(saved: Pick<Files, "read">, folder: string): Promise<Performed> {
-    return this.#step(async (context) => {
+  /**
+   * A connect to a server, as the folder of the files saves it (A16, A14). Made as `call`, it leaves the call's audit
+   * record after it, done or refused, naming the connect.
+   */
+  async connect(
+    saved: Pick<Files, "read">,
+    folder: string,
+    call?: WriteCall,
+  ): Promise<Performed> {
+    const performed = await this.#step(async (context) => {
       let reported;
       try {
         reported = await readConnect(saved, folder);
@@ -666,6 +689,13 @@ export class CorePod {
       }
       return fileConnect(context, reported);
     });
+    return call === undefined
+      ? performed
+      : this.#audited(performed, call, {
+          action: "connect",
+          entities:
+            performed.activity === undefined ? [] : [performed.activity],
+        });
   }
 
   /**

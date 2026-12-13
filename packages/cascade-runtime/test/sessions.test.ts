@@ -29,6 +29,7 @@ const pulled = (at = "2026-11-01T09:00:00Z", allergy = "Peanuts") =>
       bundle: {
         resourceType: "Bundle",
         type: "collection",
+        timestamp: at,
         entry: [
           {
             fullUrl: `${BASE}/AllergyIntolerance/a1`,

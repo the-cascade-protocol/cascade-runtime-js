@@ -24,10 +24,14 @@ export type {
   TextRow,
 } from "./pod.js";
 export { ownerAbout, textRow } from "./pod.js";
-export type { Session } from "./session.js";
+export type { Session, SessionImportOptions } from "./session.js";
 export type {
   AnnotateBody,
+  ConnectAnswer,
+  ConnectWritten,
   EnterBody,
+  ImportAnswer,
+  ImportWritten,
   JudgeBody,
   JudgeVerdict,
   NotWritten,

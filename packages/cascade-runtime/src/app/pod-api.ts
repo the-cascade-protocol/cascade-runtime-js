@@ -352,16 +352,17 @@ async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
   return profiles.filter((profile) => waiting.has(profile));
 }
 
-/**
- * The owner's About for `profile`, on the host's session for the pod: the person says the hospital's patient is them.
- * A host that gives no session writes nothing.
- */
-async function claim(host: PodHost, pod: Pod, profile: string) {
+const NO_SESSION = "the host gives no session, so nothing is written";
+
+/** The host's session for the pod, which the pod API's writes are made on; a host that gives none writes nothing. */
+async function sessionOf(host: PodHost, pod: Pod): Promise<Session> {
   const session = await host.session?.(pod);
-  if (session === undefined)
-    throw new Refusal(
-      `the About of ${profile} is not filed: the host gives no session, so nothing is written`,
-    );
+  if (session === undefined) throw new Refusal(NO_SESSION);
+  return session;
+}
+
+/** The owner's About for `profile`, on the host's session for the pod: the person says the hospital's patient is them. */
+async function claim(session: Session, pod: Pod, profile: string) {
   const { refused } = await judgeTurtle(session, ownerAbout(pod, profile));
   if (refused !== undefined)
     throw new Error(`the About of ${profile} was refused: ${refused}`);
@@ -691,10 +692,7 @@ export function podApi(
     const pod = await podNamed(await known(given));
     const session = await host.session?.(pod);
     if (session === undefined)
-      return {
-        written: false as const,
-        refused: "the host gives no session, so nothing is written",
-      };
+      return { written: false as const, refused: NO_SESSION };
     return (session.write[call] as (body: object) => Promise<object>)(body);
   }
 
@@ -1122,22 +1120,26 @@ export function podApi(
     }
   }
 
-  /** The pod's record of a connect, before its pull; a server's refusal is kept to be shown, and the pull goes on. */
+  /**
+   * The pod's record of a connect, before its pull, on the host's session for the pod; a server's refusal, or a host
+   * that gives no session, is kept to be shown, and the pull goes on.
+   */
   async function record(
     connection: Underway,
     signed: Awaited<ReturnType<typeof connect>>,
   ) {
     try {
-      const done = (await podNamed(connection.pod)).connect(
+      const session = await sessionOf(host, await podNamed(connection.pod));
+      const done = await session.connect(
         connectFiles(
           await serverReport(signed, { signal: connection.stop.signal }),
           connection.name,
         ),
       );
-      const { refused } = await done;
-      if (refused !== undefined) connection.notRecorded = `Refused: ${refused}`;
+      if ("written" in done)
+        connection.notRecorded = `Refused: ${"refused" in done ? done.refused : done.invalid.join(", ")}`;
     } catch (error) {
-      if (error instanceof ConnectRefused)
+      if (error instanceof ConnectRefused || error instanceof Refusal)
         connection.notRecorded = `Refused: ${error.message}`;
       else if (
         error instanceof ConnectionFailure &&
@@ -1331,8 +1333,9 @@ export function podApi(
     // no store read tells which import brought a pull's documents (`GET /import` names records, not documents). The pod's page lists what waits (`waiting`).
     void (async () => {
       try {
+        const session = await sessionOf(host, pod);
         const earlier = connection.profiles;
-        const done = await pod.import(files, {
+        const answered = await session.import(files, {
           match: false,
           onProgress: (part) => {
             if (
@@ -1353,11 +1356,12 @@ export function podApi(
             },
           }),
         });
-        if (done.refused !== undefined) {
+        if ("written" in answered) {
           connection.imported = true;
-          connection.failed = `Refused: ${done.refused}`;
+          connection.failed = `Refused: ${"refused" in answered ? answered.refused : answered.invalid.join(", ")}`;
           return;
         }
+        const done = answered;
         const filed = done.wrote.length > 0;
         if (filed) connection.matchOwed = true;
         let titling: boolean;
@@ -1383,7 +1387,7 @@ export function podApi(
           if (profiles.length > 0) connection.matchOwed = true;
           told({ part: "judging", done: 0, of: profiles.length + 1 });
           for (const [at, profile] of profiles.entries()) {
-            await claim(host, pod, profile);
+            await claim(session, pod, profile);
             told({ part: "judging", done: at + 1, of: profiles.length + 1 });
           }
           titling =
