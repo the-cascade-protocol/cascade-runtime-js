@@ -406,7 +406,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     const entry = () =>
       pod.store.entry(pod.store.record(one!.ref)?.entryRef ?? "");
     const [leading, led] = entry()?.members.map(({ ref }) => ref ?? "") ?? [];
-    assert.ok(leading && led && leading !== led, "the entry has no two members");
+    assert.ok(
+      leading && led && leading !== led,
+      "the entry has no two members",
+    );
 
     const written = await session.write.judge({
       id: id(),
