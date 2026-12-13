@@ -167,20 +167,24 @@ async function storyCall(
 }
 
 const SETTING = /<urn:cascade:revision-setting:([^>]+)>/g;
+const SETTING_IN_JSON = /(?<=")urn:cascade:revision-setting:([^"]+)(?=")/g;
 
 /**
  * A judgment's Turtle with each <urn:cascade:revision-setting:{version}> made the one revision that sets the version: a
- * revision's name depends on its run, so a story cannot write it. A version no revision sets, or several do, is the
- * story's mistake, and throws.
+ * revision's name depends on its run, so a story cannot write it. A JSON body names one as the string
+ * "urn:cascade:revision-setting:{version}", and has it made the revision's full name. A version no revision sets, or
+ * several do, is the story's mistake, and throws.
  */
 async function revisionsNamed(
   story: Pick<StorySide, "layout" | "newStore">,
   pod: CorePod,
   bytes: Uint8Array,
+  json = false,
 ): Promise<Uint8Array> {
+  const pattern = json ? SETTING_IN_JSON : SETTING;
   const text = new TextDecoder().decode(bytes);
   const named = new Map<string, string>();
-  for (const [placeholder, version = ""] of text.matchAll(SETTING)) {
+  for (const [placeholder, version = ""] of text.matchAll(pattern)) {
     if (named.has(placeholder)) continue;
     const { rows } = await selectedOver(
       story,
@@ -193,11 +197,11 @@ async function revisionsNamed(
       throw new Error(
         `the judgment names the revision setting ${version}, which ${rows.length} revisions set, not one`,
       );
-    named.set(placeholder, `<${revision}>`);
+    named.set(placeholder, json ? revision : `<${revision}>`);
   }
   return new TextEncoder().encode(
     text.replace(
-      SETTING,
+      pattern,
       (placeholder) => named.get(placeholder) ?? placeholder,
     ),
   );
@@ -620,10 +624,13 @@ export class Replay {
     if (writer === undefined)
       throw new Error("this runtime has no JSON write calls");
     story.time.begin(step.when);
-    return withStoryFile(pod, story, happened.file, (file) =>
+    return withStoryFile(pod, story, happened.file, async (file) =>
       writer({
         pod,
-        file,
+        file: {
+          ...file,
+          bytes: await revisionsNamed(story, pod, file.bytes, true),
+        },
         call: happened.call,
         person: happened.nobody === true ? null : story.runner,
         subject: told.subject,

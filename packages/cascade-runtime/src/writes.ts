@@ -166,6 +166,7 @@ const PREFIXES: Readonly<Record<string, string>> = {
 };
 const MEMBER = "prov:hadMember";
 const SUBJECT = "cascade:subject";
+const EARLIER = "cascade:earlierMember";
 /** The value the runtime gives each property an arm's `x-cascade-filled` lists: a person's own statement's basis. */
 const FILLED: Readonly<Record<string, string>> = {
   "cascade:basis": "cascade:OwnerStatement",
@@ -503,6 +504,19 @@ export async function writeCall(
       const few = arm.names.find((key) => iris(key).length < key.min);
       if (few !== undefined)
         return refuse(`${verdict} takes at least ${few.min} ${nounOf(few)}`);
+      // An earlier member is a state before the others: one thing cannot be both.
+      const earlierKey = arm.names.find((key) => key.fills.includes(EARLIER));
+      const both = named.find(
+        (one) =>
+          earlierKey !== undefined &&
+          one.key !== earlierKey &&
+          one.key.fills.includes(MEMBER) &&
+          iris(earlierKey).includes(one.iri),
+      );
+      if (earlierKey !== undefined && both !== undefined)
+        return refuse(
+          `${verdict} takes ${earlierKey.key} and ${both.key.key} that are two ${nounOf(earlierKey)}: ${both.item} is both`,
+        );
       const unkinded = named
         .map((one) => ({
           ...one,

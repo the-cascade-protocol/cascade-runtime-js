@@ -491,7 +491,7 @@ A person's judgment, a note or a question, and a retraction are three JSON calls
 and says why:
 
 - `judge({ id, verdict, members, saidBy })`: `verdict` is `same`, `different`, `erroneous`, `agreed`, `declined`,
-  `taking`, `stoppedTaking`, `notSureIfTaking`, `about` or `notAbout`; of the first eight, `members` are records, never
+  `taking`, `stoppedTaking`, `notSureIfTaking`, `about`, `notAbout` or `before`; of the first eight, `members` are records, never
   entries or versions, and a Same or a Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking`
   take medications only. Answers `{ judgment: "judgment:..." }`.
 - `judge({ id, verdict, subject, members, saidBy })` with `verdict` `about` or `notAbout`: that a source's patient
@@ -501,6 +501,12 @@ and says why:
   item's reference is the related person's `person:` reference, and `judge` refuses an About over it. An About makes the records naming the profile the
   subject's, filed as the person's own statement; a NotAbout leaves them out (`store.leftOut()`). Answers
   `{ judgment: "judgment:..." }`.
+- `judge({ id, verdict, earlier, later, saidBy })` with `verdict` `before`: that one revision is a state before another,
+  of one record or of two records a Same joins. `earlier` and `later` are each a `revision:` reference
+  (`store.record(...).revisions[].ref`, or its `current.revisionRef`), two different revisions, never a record's or an
+  entry's reference. It outranks every clock: the earlier state is not the record's current one while the later stands,
+  and an entry whose members' current states a Before orders leads with the later's record. Revisions of two records no
+  Same joins are filed too, and change nothing. Answers `{ judgment: "judgment:..." }`.
 - `annotate({ id, text, about, purpose, saidBy })`: a note or a question about records, documents or notes; `purpose`
   is `"question"` or `"comment"`. Answers `{ annotation: "annotation:..." }`. A question is a Web Annotation
   (`oa:Annotation`, `oa:motivatedBy` `oa:questioning`), filed where the layout files notes.
