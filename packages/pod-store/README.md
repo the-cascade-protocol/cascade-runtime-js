@@ -10,8 +10,14 @@ from the pod's files, and made again from them whenever it is missing or out of 
   date; `node packages/pod-store/dist/test/write-diagram.js` writes it again.
 - **`src/layout.ts`** reads that file. A table or a column that does not say what it holds is refused.
 - **`src/calls.ts`** is the entry calls: `entries` (a page of entries by kind, status and name, sorted by name or
-  date) and `entry` (one entry, its members with the lead first, and each value it shows with the record and version
-  it came from).
+  date; a report's `results`, the entries of its result records, is a field a caller asks for) and `entry` (one entry,
+  its members with the lead first, and each value it shows with the record and version it came from).
+- **`src/facts.ts`** is `Facts`, what a screen reads of an entry beyond its list: `labResults` (each result's value and
+  unit, and the written value and unit of its reference range's `rangeLow` and `rangeHigh`, where the source states
+  them), `medicationHistory`, and `recordFrom`, a record's label and where its current revision came from: `from`, the
+  flat list of names, and beside it `writers` (who wrote it: a document's author, or the person who entered it),
+  `documents` (each with its `id`, and its label, the day it was `retrieved` and where `retrievedFrom`, when the import
+  wrote them) and `activities` (the imports and entry sessions), each apart.
 - **`src/current.ts`**, **`src/entries.ts`** and **`src/entry-rows.ts`** work out each record's current version, the
   entries that join records judged the same, and each entry's row, only for the records an import or a write touches.
 - **`src/matcher.ts`** and **`src/tables.ts`** are the matcher, its candidates found in one batched query, and the

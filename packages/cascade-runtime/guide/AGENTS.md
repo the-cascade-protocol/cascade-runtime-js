@@ -368,7 +368,8 @@ if (labs.next)
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
   none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (its
-  `resultInterpretationCode`); or the name of any term its lead's current version states, such as `onsetDate`, a
+  `resultInterpretationCode`); for a report `results`, the ids of the entries of the result records it links (left out
+  when it links none), read in one query for the page; or the name of any term its lead's current version states, such as `onsetDate`, a
   single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
   `variant-interpretation`, `report`, `note`, `dispense`. Left out, every kind. `status` keeps the entries with that

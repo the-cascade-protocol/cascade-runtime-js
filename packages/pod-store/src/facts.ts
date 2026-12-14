@@ -137,6 +137,14 @@ const nested = (column: string, via: string, property: string) =>
       JOIN other value INDEXED BY other_subject ON value.subject = node.object AND value.predicate = '${property}'
     WHERE node.subject = current.version AND node.predicate = '${via}') AS ${column}`;
 
+/**
+ * A value of the node a result's reference range bound is, found by the aggregated query as `node`: read only for a
+ * result that states the bound, so one that states none costs nothing more.
+ */
+const bound = (column: string, node: string, property: string) =>
+  `CASE WHEN ${node} IS NULL THEN NULL ELSE (SELECT MIN(value.object) FROM other value INDEXED BY other_subject
+      WHERE value.subject = ${node} AND value.predicate = '${property}') END AS ${column}`;
+
 /** What a result states of its value and unit, each a column of the lab results query or a statement of the version. */
 interface ResultParts {
   readonly text?: unknown;
@@ -182,11 +190,17 @@ export function resultValue({
   return { value, unit: unitText ?? ucumUnit ?? textUnit };
 }
 
-/** A row's columns that hold a value, the others left out. */
-function present<T>(row: Record<string, unknown>): T {
+/** A row's columns that hold a value, the others and the columns `except` names left out. */
+function present<T>(
+  row: Record<string, unknown>,
+  except: readonly string[] = [],
+): T {
   return Object.fromEntries(
     Object.entries(row)
-      .filter(([, value]) => value !== null && value !== undefined)
+      .filter(
+        ([key, value]) =>
+          value !== null && value !== undefined && !except.includes(key),
+      )
       .map(([key, value]) => [key, String(value)]),
   ) as T;
 }
@@ -217,7 +231,11 @@ export class Facts {
 
   constructor(readonly db: Database) {
     this.#labs = db.prepare(
-      `SELECT entry.iri AS entry, entry.lead,
+      `SELECT labs.*,
+              ${bound("rangeLow", "lowNode", "cascade:writtenValue")}, ${bound("lowUnitText", "lowNode", "cascade:unitText")},
+              ${bound("lowUcumUnit", "lowNode", "cascade:ucumUnit")}, ${bound("rangeHigh", "highNode", "cascade:writtenValue")},
+              ${bound("highUnitText", "highNode", "cascade:unitText")}, ${bound("highUcumUnit", "highNode", "cascade:ucumUnit")}
+       FROM (SELECT entry.iri AS entry, entry.lead,
               ${pick("test", "cascade:testName")}, ${pick("code", "cascade:testCode")},
               ${pick("text", "cascade:resultValueText")}, ${pick("textUnit", "cascade:resultUnitText")},
               ${nested("written", "cascade:resultQuantity", "cascade:writtenValue")},
@@ -228,19 +246,14 @@ export class Facts {
               ${nested("denominator", "cascade:resultRatioDenominator", "cascade:writtenValue")},
               ${nested("low", "cascade:resultValueRangeLow", "cascade:writtenValue")},
               ${nested("high", "cascade:resultValueRangeHigh", "cascade:writtenValue")},
-              ${nested("rangeLow", "cascade:referenceRangeLow", "cascade:writtenValue")},
-              ${nested("lowUnitText", "cascade:referenceRangeLow", "cascade:unitText")},
-              ${nested("lowUcumUnit", "cascade:referenceRangeLow", "cascade:ucumUnit")},
-              ${nested("rangeHigh", "cascade:referenceRangeHigh", "cascade:writtenValue")},
-              ${nested("highUnitText", "cascade:referenceRangeHigh", "cascade:unitText")},
-              ${nested("highUcumUnit", "cascade:referenceRangeHigh", "cascade:ucumUnit")},
-              ${pick("performed", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")}
+              ${pick("performed", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")},
+              ${pick("lowNode", "cascade:referenceRangeLow")}, ${pick("highNode", "cascade:referenceRangeHigh")}
        FROM entry
        JOIN current ON current.record = entry.lead
        LEFT JOIN other said ON said.subject = current.version
        WHERE entry.kind = 'cascade:LaboratoryTestResult'
-       GROUP BY entry.iri
-       ORDER BY COALESCE(SUBSTR(performed, 1, 10), '') DESC, COALESCE(performed, '') DESC, test, entry.iri`,
+       GROUP BY entry.iri) labs
+       ORDER BY COALESCE(SUBSTR(performed, 1, 10), '') DESC, COALESCE(performed, '') DESC, test, entry`,
     );
     this.#medications = db.prepare(
       `SELECT entry.iri AS entry, entry.lead,
@@ -407,15 +420,18 @@ export class Facts {
           low,
           high,
         });
-        return present<LabResult>({
-          ...rest,
-          value,
-          unit,
-          entry: long(String(rest["entry"])),
-          lead: long(String(rest["lead"])),
-          rangeLowUnit: lowUnitText ?? lowUcumUnit,
-          rangeHighUnit: highUnitText ?? highUcumUnit,
-        });
+        return present<LabResult>(
+          {
+            ...rest,
+            value,
+            unit,
+            entry: long(String(rest["entry"])),
+            lead: long(String(rest["lead"])),
+            rangeLowUnit: lowUnitText ?? lowUcumUnit,
+            rangeHighUnit: highUnitText ?? highUcumUnit,
+          },
+          ["lowNode", "highNode"],
+        );
       })
       .filter((row) => code === undefined || row.code === code);
   }
