@@ -27,6 +27,8 @@ import { CONFIGS, HISTORY, PACKAGE, PRIORS, RUNS } from "./paths.js";
 import { callCost } from "./prices.js";
 import {
   type Arm,
+  givesContext,
+  podLike,
   PROMPT_VERSIONS,
   RUNNER_VERSION,
   TOOLS,
@@ -210,8 +212,9 @@ export function estimateOf(
   const context =
     prior?.context ??
     (job.arm === "records" ? Math.round(bytes / 3.3) + priors.base : 100_000);
-  const calls =
-    job.arm === "pod"
+  const calls = givesContext(job.arm)
+    ? 2 * Math.max(...found.sessions.map((it) => it.questions.length)) + 3
+    : podLike(job.arm)
       ? priors.podCalls
       : found.reading.length + Math.ceil(bytes / 60_000) + 3;
   const tokens = Math.round((calls * (priors.base + context)) / 2);
