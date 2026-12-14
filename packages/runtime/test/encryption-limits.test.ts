@@ -141,8 +141,8 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       }
       assert.equal(
         keyCopies.length,
-        4,
-        "the wrapping key's, and the data key's for its wrap, its AES key and its names key",
+        5,
+        "the wrapping key's, and the data key's for its wrap, its AES key, its names key and its store's key",
       );
       for (const copy of keyCopies) {
         assert.equal(copy.length, 32);
