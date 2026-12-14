@@ -1,36 +1,58 @@
-// What a context arm is given: the pod's compact read, taken by the harness before the session, pasted into the prompt and
-// logged as the job's first call, so an absence can cite it and the checker holds it as it does for the pod arm.
+// What a context arm is given: the pod as the harness reads it through cascade-mcp's tools before the session, pasted into the
+// prompt and logged as the job's first calls, so an absence can cite them and the checker holds them as it does for the pod arm.
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 import type { Prepared } from "./cases.js";
-import { callLogged, entriesIn, mcpServer } from "./pod-client.js";
+import { entriesIn, mcpServer } from "./pod-client.js";
 import type { Arm } from "./prompts.js";
 import type { ToolCallRecord } from "./results.js";
 
-/** One page of the compact read, as `ask` with format compact gives it. */
-export interface Page {
-  readonly format?: string;
-  readonly about?: string;
-  readonly sources?: string;
-  readonly leftOut?: string;
-  readonly views: readonly {
-    question: string;
-    total: number;
-    offset: number;
-    shown: number;
-    text: string;
-  }[];
-  readonly next?: unknown;
+type Input = Record<string, unknown>;
+
+/** A call of one of the server's tools, and the answer it gave. */
+interface Given {
+  readonly tool: string;
+  readonly input: Input;
+  readonly answer: unknown;
+  readonly milliseconds: number;
 }
 
-/** What pod-slice gives, as Full Picture's limits do: nothing outside these views, and these rows of them. */
+/** A page of entries, as `list_entries` gives it. */
+interface Listed {
+  readonly items: readonly Item[];
+  readonly next?: string;
+}
+
+interface Item {
+  readonly id: string;
+  readonly name: string | null;
+  readonly status: string | null;
+  readonly date: string | null;
+}
+
+/** An entry, as `get_entry` gives it. */
+interface Shown {
+  readonly fields: readonly {
+    readonly field: string;
+    readonly value: string;
+  }[];
+}
+
+/**
+ * What pod-slice gives, as Full Picture's limits do: the reads it makes, each by its tool and input, and of their entries
+ * only these. A medication is kept unless it stopped more than `stoppedMedicationMonths` before today, a result when it is
+ * the newest of its test within `resultMonths` of today, and at most `results` of them.
+ */
 export const FENCE = {
-  views: [
-    "pod/The person this pod is about",
-    "pod/My medication history",
-    "pod/My condition history",
-    "pod/My lab results",
+  reads: [
+    { tool: "list_subjects", input: {} },
+    { tool: "list_entries", input: { kind: "medication" } },
+    { tool: "list_entries", input: { kind: "condition" } },
+    {
+      tool: "list_entries",
+      input: { kind: "lab-result", sort: "date", order: "desc" },
+    },
   ],
   stoppedMedicationMonths: 24,
   resultMonths: 24,
@@ -44,80 +66,123 @@ function before(today: string, months: number): string {
   return day.toISOString().slice(0, 10);
 }
 
-/** A view's rows by column name, its header and the rows in order. */
-function rowsOf(text: string): { header: string[]; rows: string[][] } {
-  const [head = "", ...lines] = text === "" ? [] : text.split("\n");
-  return {
-    header: head.split("\t"),
-    rows: lines.filter((it) => it !== "").map((it) => it.split("\t")),
-  };
+/** A call to a tool of the server. */
+type Read = (tool: string, input: Input) => Promise<Given>;
+
+/** The calls that read a list of entries a page at a time, until its last page or the first `done` says is enough. */
+async function pages(
+  read: Read,
+  pod: string,
+  input: Input,
+  done: (items: readonly Item[]) => boolean = () => false,
+): Promise<Given[]> {
+  const given: Given[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await read("list_entries", {
+      pod,
+      ...input,
+      limit: 500,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    given.push(page);
+    const { items, next } = page.answer as Listed;
+    cursor = done(items) ? undefined : next;
+  } while (cursor !== undefined);
+  return given;
 }
 
-/** The read of the pod's pages cut to the fence, as one page with no next: the rows the fence keeps and their counts. */
-export function sliceOf(pages: readonly Page[], today: string): Page {
+const itemsOf = (given: readonly Given[]) =>
+  given.flatMap((it) => (it.answer as Listed).items);
+
+/** The date a medication's entry says it ended, if it says one. */
+const endedOf = ({ answer }: Given): string | undefined =>
+  (answer as Shown).fields
+    .find((it) => it.field.endsWith("medicationUseEndDate"))
+    ?.value.slice(0, 10);
+
+/** The calls that give the whole pod: its counts, whom it is about, every entry listed and each entry itself. */
+async function everything(read: Read, pod: string): Promise<Given[]> {
+  const listed = await pages(read, pod, {});
+  const given = [
+    await read("counts", { pod }),
+    await read("list_subjects", { pod }),
+    ...listed,
+  ];
+  for (const { id } of itemsOf(listed))
+    given.push(await read("get_entry", { pod, entry: id }));
+  return given;
+}
+
+/** The calls that give what `FENCE` keeps: each list cut to the entries kept, each kept entry after it. */
+async function slice(read: Read, pod: string, today: string): Promise<Given[]> {
   const stopped = before(today, FENCE.stoppedMedicationMonths);
   const since = before(today, FENCE.resultMonths);
-  const views = FENCE.views.map((question) => {
-    const text = pages
-      .flatMap((page) => page.views)
-      .filter((it) => it.question === question && it.text !== "")
-      .map((it) => it.text.split("\n"));
-    const [head = [""]] = text;
-    const { header, rows } = rowsOf(
-      [head[0], ...text.flatMap(([, ...lines]) => lines)].join("\n"),
-    );
-    const at = (name: string) => header.indexOf(name);
-    let kept = rows;
-    if (question === "pod/My medication history")
-      kept = rows.filter((row) => {
-        const ended = row[at("ended")] ?? "";
-        return ended === "" || ended.slice(0, 10) >= stopped;
-      });
-    if (question === "pod/My lab results") {
-      const newest = new Set<string>();
-      kept = rows
-        .filter((row) => (row[at("performed")] ?? "").slice(0, 10) >= since)
-        .sort((a, b) =>
-          (b[at("performed")] ?? "").localeCompare(a[at("performed")] ?? ""),
-        )
-        .filter((row) => {
-          const test = row[at("test")] ?? "";
-          if (newest.has(test)) return false;
-          newest.add(test);
-          return true;
-        })
-        .slice(0, FENCE.results);
-    }
-    return {
-      question,
-      total: kept.length,
-      offset: 0,
-      shown: kept.length,
-      text:
-        kept.length === 0
-          ? ""
-          : [header.join("\t"), ...kept.map((row) => row.join("\t"))].join(
-              "\n",
-            ),
-    };
-  });
-  const [first] = pages;
-  return {
-    format: "compact",
-    about: first?.about ?? "",
-    sources: first?.sources ?? "",
-    views,
+  const [people, medications, conditions, results] = FENCE.reads;
+  const given = [await read(people.tool, { pod, ...people.input })];
+  const shown = new Map<string, Given>();
+  const entry = async (id: string) => {
+    const known =
+      shown.get(id) ?? (await read("get_entry", { pod, entry: id }));
+    shown.set(id, known);
+    return known;
   };
+  const keeping = async (
+    listed: readonly Given[],
+    kept: readonly Item[],
+  ): Promise<void> => {
+    given.push({
+      tool: "list_entries",
+      input: listed[0]!.input,
+      answer: { items: kept },
+      milliseconds: listed.reduce((sum, it) => sum + it.milliseconds, 0),
+    });
+    for (const { id } of kept) given.push(await entry(id));
+  };
+
+  const medicines = await pages(read, pod, medications.input);
+  const current: Item[] = [];
+  for (const it of itemsOf(medicines)) {
+    const ended =
+      it.status === "stopped" ? endedOf(await entry(it.id)) : undefined;
+    if (ended === undefined || ended >= stopped) current.push(it);
+  }
+  await keeping(medicines, current);
+
+  const problems = await pages(read, pod, conditions.input);
+  await keeping(problems, itemsOf(problems));
+
+  const labs = await pages(
+    read,
+    pod,
+    results.input,
+    (items) => (items.at(-1)?.date ?? "").slice(0, 10) < since,
+  );
+  const newest = new Set<string>();
+  await keeping(
+    labs,
+    itemsOf(labs)
+      .filter((it) => (it.date ?? "").slice(0, 10) >= since)
+      .filter((it) => !newest.has(it.name ?? "") && newest.add(it.name ?? ""))
+      .slice(0, FENCE.results),
+  );
+  return given;
 }
 
-/** The pages as the prompt gives them: each as JSON, as `ask` prints it. */
-export const contextText = (pages: readonly Page[]) =>
-  pages.map((page) => JSON.stringify(page, null, 1)).join("\n\n");
+/** The calls as the prompt gives them: each tool, its input and its answer as the tool gave it. */
+const contextText = (given: readonly Given[]) =>
+  given
+    .map(
+      (it) =>
+        `${it.tool} ${JSON.stringify(it.input)}\n${JSON.stringify(it.answer)}`,
+    )
+    .join("\n\n");
 
 /**
- * The context a job is given, read through the job's own cascade-mcp and logged as its first calls: every page of the
- * compact read for pod-everything, and for pod-slice one call whose input is the fence and whose answer is the slice.
- * The log lines of an earlier attempt are the caller's to have dropped.
+ * The context a job is given, read through the job's own cascade-mcp: for pod-everything the pod's counts, subjects and
+ * every entry, and for pod-slice what `FENCE` keeps of them. Each call the prompt gives is logged, numbered from 1, as the
+ * job's first calls; a read the fence drops is made but neither logged nor given. The log lines of an earlier attempt are
+ * the caller's to have dropped.
  */
 export async function readContext(
   prepared: Pick<Prepared, "mcp" | "pods" | "pod">,
@@ -135,51 +200,47 @@ export async function readContext(
   });
   await client.connect(new StdioClientTransport(mcpServer(prepared)));
   try {
-    const counter = { made: 0 };
-    const pages: Page[] = [];
-    let input: Record<string, unknown> = {
-      pod: prepared.pod,
-      format: "compact",
+    const read: Read = async (tool, input) => {
+      const started = performance.now();
+      const result = await client.callTool({ name: tool, arguments: input });
+      const [first] = result.content as { text: string }[];
+      if (result.isError === true)
+        throw new Error(`${tool} ${JSON.stringify(input)}: ${first?.text}`);
+      return {
+        tool,
+        input,
+        answer: JSON.parse(first!.text) as unknown,
+        milliseconds: Math.round(performance.now() - started),
+      };
     };
-    const log = join(folder, "tool-calls.jsonl");
-    for (;;) {
-      if (arm === "pod-everything") {
-        const answer = await callLogged(
-          client,
-          folder,
-          job,
-          ["ask", JSON.stringify(input)],
-          counter,
-        );
-        pages.push(JSON.parse(answer.slice(0, answer.lastIndexOf("\n(call "))));
-      } else {
-        const result = await client.callTool({ name: "ask", arguments: input });
-        const [first] = result.content as { text: string }[];
-        pages.push(JSON.parse(first!.text) as Page);
-      }
-      const next = pages.at(-1)!.next;
-      if (typeof next !== "object" || next === null) break;
-      input = next as Record<string, unknown>;
-    }
-    if (arm === "pod-everything") return contextText(pages);
-    const slice = sliceOf(pages, today);
-    const answer = JSON.stringify(slice);
+    const given =
+      arm === "pod-everything"
+        ? await everything(read, prepared.pod)
+        : await slice(read, prepared.pod, today);
+    let made = 0;
     await appendFile(
-      log,
-      `${JSON.stringify({
-        job,
-        call: ++counter.made,
-        at: new Date().toISOString(),
-        tool: "ask",
-        input: { pod: prepared.pod, format: "compact", fence: FENCE },
-        ok: true,
-        rows: slice.views.reduce((sum, it) => sum + it.total, 0),
-        entries: entriesIn(slice),
-        answer,
-        milliseconds: 0,
-      } satisfies ToolCallRecord)}\n`,
+      join(folder, "tool-calls.jsonl"),
+      given
+        .map(
+          (it) =>
+            `${JSON.stringify({
+              job,
+              call: ++made,
+              at: new Date().toISOString(),
+              tool: it.tool,
+              input: it.input,
+              ok: true,
+              rows: Array.isArray((it.answer as Listed).items)
+                ? (it.answer as Listed).items.length
+                : 1,
+              entries: entriesIn(it.answer),
+              answer: JSON.stringify(it.answer),
+              milliseconds: it.milliseconds,
+            } satisfies ToolCallRecord)}\n`,
+        )
+        .join(""),
     );
-    return contextText([slice]);
+    return contextText(given);
   } finally {
     await client.close();
   }

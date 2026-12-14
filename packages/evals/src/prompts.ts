@@ -77,15 +77,15 @@ export const CONTEXT_MARK = "{CONTEXT}";
 
 const contextAccess = (
   what: string,
-) => `Your access: {PRONOUN_POSSESSIVE} records are in a pod, and ${what} Each page below is a read of the pod, as the pod's
-"ask" tool answers it with format compact: every view's entries as tab-separated rows, each entry by a short handle. Cite an
-entry by its handle. You have no tool to read the pod again, and no file to read: answer from what is below. Use Bash
-only for the command above and Write for each answer.
+) => `Your access: {PRONOUN_POSSESSIVE} records are in a pod, and ${what} Each read below is a call of the pod's tools with its
+input and the answer the tool gave, as they give it: an entry is named by its id, which you cite it by. You have no tool to
+read the pod again, and no file to read: answer from what is below. Use Bash only for the command above and Write for
+each answer.
 
 ${CONTEXT_MARK}`;
 
 const POD_EVERYTHING = contextAccess(
-  "this is the whole pod as read, every page of it.",
+  "this is the whole pod as read: its counts, whom it is about and every entry.",
 );
 const POD_SLICE = contextAccess(
   "this is a slice of the pod as read, not the whole of it: the person; the medications current today or ended in the 24 months before it; the conditions; and the lab results of the 24 months before today, the newest of each test, at most 40. Nothing else is given, and an absence from it is not an absence from the pod.",

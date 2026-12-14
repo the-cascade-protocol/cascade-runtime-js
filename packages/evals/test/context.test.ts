@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import { FENCE, type Page, sliceOf } from "../src/context.js";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { toolsFor } from "cascade-runtime/tools/propose";
+import { FENCE, readContext } from "../src/context.js";
 import type { Plan } from "../src/plan.js";
 import {
   askCommand,
@@ -9,49 +14,37 @@ import {
   TOOLS,
 } from "../src/prompts.js";
 import { childOf } from "../src/run.js";
+import type { ToolCallRecord } from "../src/results.js";
 
-const view = (question: string, header: string[], rows: string[][]) => ({
-  question,
-  total: rows.length,
-  offset: 0,
-  shown: rows.length,
-  text:
-    rows.length === 0
-      ? ""
-      : [header, ...rows].map((row) => row.join("\t")).join("\n"),
-});
+/** Main's own tool names, and a stand-in server that offers only those, with their input schemas. */
+const OFFERED = toolsFor({ canAsk: false }).map(({ name }) => name);
+const stub = fileURLToPath(
+  new URL("../../test/fixtures/stub-mcp.mjs", import.meta.url),
+);
+const folder = await mkdtemp(join(tmpdir(), "cascade-evals-context-"));
+after(() => rm(folder, { recursive: true, force: true, maxRetries: 5 }));
 
-/** Today is 2026-12-01: the medication window opens 2024-12-01, the results' 2024-12-01 too. */
-const page: Page = {
-  format: "compact",
-  about: "a",
-  sources: "s",
-  views: [
-    view(
-      "pod/My medication history",
-      ["id", "medication", "ended"],
-      [
-        ["M1", "current", ""],
-        ["M2", "stopped last year", "2025-06-01"],
-        ["M3", "stopped long ago", "2024-04-15"],
-      ],
-    ),
-    view(
-      "pod/My lab results",
-      ["id", "performed", "test"],
-      [
-        ["L1", "2026-02-16T16:00:00Z", "A1c"],
-        ["L2", "2025-01-10T16:00:00Z", "A1c"],
-        ["L3", "2025-03-01T16:00:00Z", "Potassium"],
-        ["L4", "2023-03-01T16:00:00Z", "Sodium"],
-      ],
-    ),
-    view("pod/My procedures", ["id"], [["P1"]]),
-    view("pod/My condition history", ["id", "condition"], [["C1", "x"]]),
-  ],
+/** A job's context read at 2026-12-01, so the medication and result windows open 2024-12-01: its text, its logged calls and the entries they name. */
+const read = async (arm: "pod-everything" | "pod-slice") => {
+  const dir = join(folder, arm);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir);
+  const text = await readContext(
+    { mcp: stub, pods: dir, pod: "p" },
+    dir,
+    "j",
+    arm,
+    "2026-12-01",
+  );
+  const calls = (await readFile(join(dir, "tool-calls.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as ToolCallRecord);
+  return { text, calls, named: new Set(calls.flatMap((it) => it.entries)) };
 };
+const ids = (...names: string[]) => names.map((it) => `pod://p#${it}`);
 
-describe("A context arm gives the model the pod in its prompt · sessionPrompt(), childOf(), sliceOf()", () => {
+describe("A context arm gives the model the pod in its prompt · sessionPrompt(), childOf(), readContext()", () => {
   for (const arm of ["pod-everything", "pod-slice"] as const) {
     describe(`the ${arm} arm`, () => {
       const prompt = sessionPrompt({
@@ -89,40 +82,35 @@ describe("A context arm gives the model the pod in its prompt · sessionPrompt()
     });
   }
 
-  describe("sliceOf(pages, today), the pod-slice fence", () => {
-    const slice = sliceOf([page], "2026-12-01");
-    const text = (question: string) =>
-      slice.views.find((it) => it.question === question)?.text ?? "";
-
-    it("keeps current medications and those stopped in the 24 months before today", () => {
+  describe("readContext(), through the tools main's server offers", () => {
+    it("reads the whole pod for pod-everything: every page of every entry, and each entry itself, as calls it logs", async () => {
+      const { text, calls, named } = await read("pod-everything");
       assert.deepEqual(
-        text("pod/My medication history")
-          .split("\n")
-          .slice(1)
-          .map((row) => row.split("\t")[0]),
-        ["M1", "M2"],
+        [...named].sort(),
+        ids("C1", "L1", "L2", "L3", "L4", "M1", "M2", "M3", "P1", "S1").sort(),
       );
+      assert.deepEqual(calls.filter((it) => it.tool === "get_entry").length, 9);
+      assert.ok(calls.every((it) => OFFERED.includes(it.tool) && it.ok));
+      assert.deepEqual(
+        calls.map((it) => it.call),
+        calls.map((_, at) => at + 1),
+      );
+      for (const entry of named) assert.ok(text.includes(entry));
     });
 
-    it("keeps the newest result of each test in the 24 months before today, and only those", () => {
+    it("reads the fenced slice for pod-slice, and logs and gives only what it keeps", async () => {
+      const { text, calls, named } = await read("pod-slice");
       assert.deepEqual(
-        text("pod/My lab results")
-          .split("\n")
-          .slice(1)
-          .map((row) => row.split("\t")[0]),
-        ["L1", "L3"],
+        [...named].sort(),
+        ids("C1", "L1", "L3", "M1", "M2", "S1").sort(),
       );
+      assert.ok(calls.every((it) => OFFERED.includes(it.tool) && it.ok));
+      for (const dropped of ids("M3", "L2", "L4", "P1"))
+        assert.ok(!text.includes(dropped));
     });
 
-    it("drops every view the fence does not name, and says each kept view's count", () => {
-      assert.deepEqual(
-        slice.views.map((it) => it.question),
-        [...FENCE.views],
-      );
-      assert.equal(
-        slice.views.find((it) => it.question === "pod/My lab results")?.total,
-        2,
-      );
+    it("names in the fence only tools main offers", () => {
+      assert.ok(FENCE.reads.every((it) => OFFERED.includes(it.tool)));
     });
   });
 });

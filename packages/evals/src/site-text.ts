@@ -43,9 +43,9 @@ export const ARM_HOW: Readonly<Record<Arm, string>> = {
   pod: "the downloads joined into one pod, read through tools",
   records: "the same downloads read whole, as if pasted into the chat",
   "pod-everything":
-    "the whole pod's compact read, pasted into the prompt, no tools",
+    "every entry of the pod, read through its tools and pasted into the prompt, no tools",
   "pod-slice":
-    "a fixed slice of the pod's compact read, pasted into the prompt, no tools",
+    "a fixed slice of the pod's entries, read through its tools and pasted into the prompt, no tools",
 };
 export const modelName = (id: string) => id.replace(/^claude-/, "");
 
