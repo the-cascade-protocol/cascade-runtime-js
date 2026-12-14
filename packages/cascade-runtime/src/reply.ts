@@ -36,12 +36,7 @@ import type {
   StoreCalls,
 } from "@cascade-runtime/pod-store";
 
-import {
-  bySourceNumber,
-  heldItems,
-  type HeldItem,
-  heldValues,
-} from "./held.js";
+import { heldItems, type HeldItem, heldValues } from "./held.js";
 import { type Row, type TextRow } from "./pod.js";
 import {
   FACT_FIELDS,
@@ -489,10 +484,11 @@ function pointedAt(
         }),
     ...(date === undefined ? {} : { date, dateKind: dateKind! }),
     held: values,
+    // Sources are record IRIs, so IRI order.
     sources: (ofField === undefined
       ? once(theirs.flatMap((it) => sourceOf(it) ?? []))
       : whose
-    ).sort(bySourceNumber),
+    ).sort(),
   };
   const shows = summary(fields);
   const verdict: Verdict = !known

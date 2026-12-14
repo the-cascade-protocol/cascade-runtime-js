@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { Client } from "@modelcontextprotocol/client";
-import { callLogged, socketOf, stopPodServer } from "../src/pod-client.js";
+import {
+  callLogged,
+  entriesIn,
+  rowsIn,
+  socketOf,
+  stopPodServer,
+} from "../src/pod-client.js";
 import type { ToolCallRecord } from "../src/results.js";
 
 /** A server on the socket of `job` in `folder`, run by `onConnection`; closed by the caller. */
@@ -108,5 +114,23 @@ describe("Calling a job's pod server · callLogged(), stopPodServer()", () => {
         }
       },
     );
+  });
+
+  describe("reading a tool's answer · rowsIn(), entriesIn()", () => {
+    const page = {
+      items: [{ id: "urn:cascade:entry:a" }, { id: "urn:cascade:entry:b" }],
+      next: "c",
+    };
+
+    it("counts the items of a page, whatever else the page holds", () => {
+      assert.equal(rowsIn(page), 2);
+    });
+
+    it("names the entries by the id the tools give, and by the pod address a recorded run holds, once each", () => {
+      assert.deepEqual(
+        entriesIn([page, { entry: "pod://p/x#e1" }, "urn:cascade:entry:a"]),
+        ["urn:cascade:entry:a", "urn:cascade:entry:b", "pod://p/x#e1"],
+      );
+    });
   });
 });

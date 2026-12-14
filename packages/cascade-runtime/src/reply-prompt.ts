@@ -27,10 +27,10 @@ export const REPLY_CONTRACT = `{EXAMPLE}
     "date" (when it happened), "start", "end", "recorded" or "text" (words of its text, such as a note or a report's
     conclusion); with "text", "quote", the words your point rests on, copied exactly from that entry's text. When the
     point rests on a field none of those names (a dose, how often, a route, a reference limit), also "property": that
-    field's name, as the "field" column of the entry's facts gives it (the whole IRI, or just
+    field's name, as get_entry's fields give it (the whole IRI, or just
     the part after the last "#"); the program then shows that field, the whole
     part under it if it links one, and the whole part it sits on if it sits on one, as the pod holds it. When the entry came from more than one source and your point
-    rests on what one of them says, "source": that source's short name, as the read's legend names it ("S3").
+    rests on what one of them says, "source": that record's IRI, the member's "record" in get_entry (not the numeric "sources" of a list row).
   - "absences": each thing you say the records lack: "what"; "match", the codes and words a record of it would carry
     ({"codes": [...], "terms": [...]}), with "after": "YYYY-MM-DD" whenever the absence is about a period ("since
     February", "after the stool test", "in the last year"), since only a record from that day on would count against
@@ -104,7 +104,7 @@ export const podReplyParts: ReplyParts = {
   absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}`,
   example: `{"answer": "…", "short": "…",
   "items": [{"n": 1, "says": "…", "why": "…", "confidence": "high",
-  "facts": [{"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "value", "source": "S3"}, {"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "text", "quote": "…"}],
+  "facts": [{"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "value", "source": "urn:uuid:…"}, {"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "text", "quote": "…"}],
   "absences": [{"what": "…", "match": {"codes": ["…"], "terms": ["…"], "after": "2025-11-05"}, "coverage": "…", "query": {"tool": "list_entries", "input": {…}, "call": 3}}],
   "knowledge": {"says": "…", "guideline": "…"},
   "links": [{"from": 0, "to": 1, "says": "…"}]}]}`,

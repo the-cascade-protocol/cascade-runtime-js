@@ -159,7 +159,7 @@ const factSubCopied = (f: Exclude<Fact, { field: unknown }>) =>
     .join(" · ");
 
 /**
- * What a fact about a pod rests on, as the pod holds it, beside the handle and field the model named: the entry's
+ * What a fact about a pod rests on, as the pod holds it, beside the entry and field the model named: the entry's
  * name, value, day and sources. Never the model's words.
  */
 const heldLine = (f: Fact, filled: FilledFact | undefined) =>
@@ -616,6 +616,7 @@ function sourceOf(t: Turn, item: number, fact: number, f: Fact): string {
   const filled = citationOf(t, item, fact)?.filled;
   if (filled !== undefined && filled.sources.length > 0)
     return [
+      // a recorded run's sources lead with a short name (`S2 `)
       ...new Set(filled.sources.map((it) => it.replace(/^S[0-9]+ /, ""))),
     ].join(", ");
   if (t.arm === "pod") {
