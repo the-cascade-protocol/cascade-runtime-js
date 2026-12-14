@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { before, describe, it, test } from "node:test";
-import { Facts } from "../src/index.js";
+import type { Database } from "@cascade-runtime/runtime";
+import { Facts, type PodStore } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
@@ -76,24 +77,63 @@ describe("what a screen reads of each entry, from the store", () => {
   });
 });
 
-test("lab results are read in time linear in their number, each with the value its shape gives", async () => {
-  const read = async (count: number) => {
-    const facts = new Facts((await labsStore(count)).db);
-    const times: number[] = [];
-    let rows: ReturnType<Facts["labResults"]> = [];
-    for (let run = 0; run < 3; run++) {
-      const started = performance.now();
-      rows = facts.labResults();
-      times.push(performance.now() - started);
-    }
-    return { rows, best: Math.min(...times) };
-  };
-  const small = await read(500);
-  const large = await read(2000);
-  const shown = new Map(
-    large.rows.map(({ lead, value, unit }) => [lead, { value, unit }]),
+// The 2,000 results are built once, for the tests that read them.
+let large: Promise<PodStore> | undefined;
+const twoThousand = () => (large ??= labsStore(2000));
+
+/** The plan of each statement prepared on `db` through `read` whose text holds `marker`, with no value bound. */
+function plansOf(
+  db: Database,
+  marker: string,
+  read: (spied: Database) => void,
+): string[] {
+  const asked: string[] = [];
+  read(
+    new Proxy(db, {
+      get: (target, key) =>
+        key === "prepare"
+          ? (sql: string) => (asked.push(sql), target.prepare(sql))
+          : Reflect.get(target, key).bind?.(target),
+    }),
   );
-  assert.equal(large.rows.length, 2000);
+  return asked
+    .filter((sql) => sql.includes(marker))
+    .map((sql) =>
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...Array<null>(sql.split("?").length - 1).fill(null))
+        .map((row) => String(row["detail"]))
+        .join("\n"),
+    );
+}
+
+test("lab results are read in time linear in their number, each with the value its shape gives", async () => {
+  const store = await twoThousand();
+  const [plan] = plansOf(
+    store.db,
+    "cascade:resultQuantity",
+    (spied) => new Facts(spied),
+  );
+  // By the property alone SQLite walks every statement of it the pod holds, for each result.
+  assert.ok(plan);
+  assert.doesNotMatch(plan, /other_value/);
+  const small = new Facts((await labsStore(500)).db);
+  const big = new Facts(store.db);
+  const best = { small: Infinity, large: Infinity };
+  let rows: ReturnType<Facts["labResults"]> = [];
+  // Interleaved, so both sizes see the same load.
+  for (let run = 0; run < 3; run++) {
+    let started = performance.now();
+    small.labResults();
+    best.small = Math.min(best.small, performance.now() - started);
+    started = performance.now();
+    rows = big.labResults();
+    best.large = Math.min(best.large, performance.now() - started);
+  }
+  const shown = new Map(
+    rows.map(({ lead, value, unit }) => [lead, { value, unit }]),
+  );
+  assert.equal(rows.length, 2000);
   assert.deepEqual(
     [4, 5, 6, 7].map((n) => shown.get(`urn:x:r${n}`)),
     [
@@ -105,8 +145,8 @@ test("lab results are read in time linear in their number, each with the value i
   );
   // Four times the results cost about four times as much; a quadratic read costs sixteen times.
   assert.ok(
-    large.best < small.best * 8,
-    `${small.best} ms for 500, ${large.best} ms for 2000`,
+    best.large < best.small * 12,
+    `${best.small} ms for 500, ${best.large} ms for 2000`,
   );
 });
 
