@@ -81,6 +81,9 @@ interface RecordFrom {
   readonly from: readonly string[];
   /** When the runtime wrote the current revision: its `written` in `record(id, { history: true }).revisions`. Left out when the pod holds none. */
   readonly arrived?: string;
+  readonly writers: readonly string[];
+  readonly documents: readonly string[];
+  readonly activities: readonly string[];
 }
 
 /** An entry and a reference table version a counting matcher Same cited while joining one of its records. */
@@ -505,6 +508,9 @@ export class Facts {
       ],
       ...(arrived !== undefined &&
         arrived !== null && { arrived: String(arrived) }),
+      writers: [],
+      documents: [],
+      activities: [],
     };
   }
 

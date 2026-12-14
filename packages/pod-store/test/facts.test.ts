@@ -296,6 +296,101 @@ test("a record's arrival is the written time of its current revision, the one th
   );
 });
 
+test("a record's source gives its writers, documents and activities apart, beside the flat list of names", async () => {
+  // A FHIR pull (the import is labelled "FHIR pull", its document has no label, its author is the source's name), a
+  // C-CDA download (a labelled document by a hospital), a family member's entry session, the patient's own, a model's
+  // own, a person nothing names, and a record with no revision.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "sources.ttl",
+    `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+     :subject a cascade:Subject .
+     :hospital a prov:Organization ; rdfs:label "Riverside Pediatrics" .
+     :mom a prov:Person ; rdfs:label "Maria" .
+     :nobody a prov:Person .
+     :bot a prov:SoftwareAgent ; rdfs:label "Helper model" .
+     :pull a cascade:DocumentImport , prov:Activity ; rdfs:label "FHIR pull" .
+     :pulled a prov:Entity ; prov:wasAttributedTo [ rdfs:label "Riverside Pediatrics" ] .
+     :download a cascade:DocumentImport , prov:Activity ; rdfs:label "C-CDA download" .
+     :summary a prov:Entity ; rdfs:label "Discharge summary" ; prov:wasAttributedTo :hospital .
+     :byMom a cascade:HandEntrySession , prov:Activity ; rdfs:label "entered by hand" ;
+       prov:qualifiedAssociation [ prov:agent :mom ; prov:hadRole cascade:AuthorRole , cascade:RelatedPersonRole ] ,
+         [ prov:agent :nobody ; prov:hadRole cascade:EntererRole ] .
+     :byPatient a cascade:HandEntrySession , prov:Activity ; rdfs:label "entered by hand" ;
+       prov:qualifiedAssociation [ prov:agent :subject ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
+     :byModel a cascade:HandEntrySession , prov:Activity ; rdfs:label "entered by a model in its own name" ;
+       prov:qualifiedAssociation [ prov:agent :bot ; prov:hadRole cascade:AuthorRole ] .
+     :byNobody a cascade:HandEntrySession , prov:Activity ;
+       prov:qualifiedAssociation [ prov:agent :nobody ; prov:hadRole cascade:AuthorRole ] .
+     ${[
+       ["fhir", ":pulled", ":pull"],
+       ["ccda", ":summary", ":download"],
+       ["mom", undefined, ":byMom"],
+       ["patient", undefined, ":byPatient"],
+       ["model", undefined, ":byModel"],
+       ["nobody", undefined, ":byNobody"],
+     ]
+       .map(
+         ([name, document, activity]) => `:${name} a cascade:Condition .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:conditionName "Eczema" .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       ${document === undefined ? "" : `prov:wasDerivedFrom ${document} ;`}
+       prov:wasGeneratedBy ${activity} .`,
+       )
+       .join("\n")}
+     :bare a cascade:Condition .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const facts = new Facts(store.db);
+  const parts = (name: string) => {
+    const { from, writers, documents, activities } = facts.recordFrom(
+      `urn:x:${name}`,
+    );
+    return { from, writers, documents, activities };
+  };
+  // A Full Picture source line built from the writers alone names the hospital only.
+  assert.deepEqual(parts("fhir"), {
+    from: ["FHIR pull", "Riverside Pediatrics"],
+    writers: ["Riverside Pediatrics"],
+    documents: [],
+    activities: ["FHIR pull"],
+  });
+  assert.deepEqual(parts("ccda"), {
+    from: ["C-CDA download", "Discharge summary", "Riverside Pediatrics"],
+    writers: ["Riverside Pediatrics"],
+    documents: ["Discharge summary"],
+    activities: ["C-CDA download"],
+  });
+  // The person who said it is the writer, not the one who typed it, nor the session's label.
+  assert.deepEqual(parts("mom"), {
+    from: ["entered by hand"],
+    writers: ["Maria"],
+    documents: [],
+    activities: ["entered by hand"],
+  });
+  assert.deepEqual(parts("patient"), {
+    from: ["entered by hand"],
+    writers: ["the patient"],
+    documents: [],
+    activities: ["entered by hand"],
+  });
+  assert.deepEqual(parts("model"), {
+    from: ["entered by a model in its own name"],
+    writers: ["Helper model"],
+    documents: [],
+    activities: ["entered by a model in its own name"],
+  });
+  for (const name of ["nobody", "bare"])
+    assert.deepEqual(parts(name), {
+      from: [],
+      writers: [],
+      documents: [],
+      activities: [],
+    });
+});
+
 test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {
   // tables/medication-classes-through-precise-ingredients.rq reads each code the lead's current version states.
   const store = newPodStore();
