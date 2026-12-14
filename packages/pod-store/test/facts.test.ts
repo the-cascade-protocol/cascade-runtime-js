@@ -232,10 +232,10 @@ test("an entry list's codes are found from the page's entries, not from every st
     fields: ["codes"],
     limit: 1,
   }).items as EntrySummary[];
-  assert.deepEqual(first?.["codes"], ["http://loinc.org/rdf/1000-1"]);
+  assert.deepEqual(first?.["codes"], ["http://loinc.org/rdf#1000-1"]);
 });
 
-test("a record's source, its label and a result's own values are read by the subject, never by every statement of a property", async () => {
+test("a record's source and a medication's own values are read by the subject, never by every statement of a property", async () => {
   const store = await twoThousand();
   // The document's author, and a label outside the activity and agent tables.
   const [where] = plansOf(store.db, "revision_activity", (spied) =>
@@ -244,12 +244,14 @@ test("a record's source, its label and a result's own values are read by the sub
   assert.ok(where);
   assert.match(where, /other_subject/);
   assert.doesNotMatch(where, /other_value/);
-  const [results] = plansOf(
+  const [medications] = plansOf(
     store.db,
-    "cascade:resultQuantity",
+    "cascade:medicationUseStartDate",
     (spied) => new Facts(spied),
   );
-  assert.match(results ?? "", /other_subject/);
+  assert.ok(medications);
+  assert.match(medications, /other_subject/);
+  assert.doesNotMatch(medications, /other_value/);
 });
 
 test("a record's arrival is the written time of its current revision, the one the ladder picks", async () => {

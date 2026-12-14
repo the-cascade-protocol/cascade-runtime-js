@@ -228,7 +228,7 @@ export class EntryCalls {
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     this.#label = db.prepare(
       `SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?),
-         (SELECT object FROM other WHERE subject = ? AND predicate = 'rdfs:label' ORDER BY object LIMIT 1)) AS label`,
+         (SELECT object FROM other INDEXED BY other_subject WHERE subject = ? AND predicate = 'rdfs:label' ORDER BY object LIMIT 1)) AS label`,
     );
   }
 
@@ -486,6 +486,8 @@ export class EntryCalls {
   /**
    * The codes of each entry named, in one query: of each member's current version, the lead's first, each kind's code
    * properties in `CODES`'s order, a variant's literal codes as the IRI a table finds them by (R13).
+   * `CROSS JOIN` keeps the page's entries first: left to choose, SQLite starts from every statement of a code property
+   * and tests the page's whole list of entries for each.
    */
   #codesOf(rows: readonly Record<string, unknown>[]): Map<string, string[]> {
     const found = new Map<string, string[]>();
@@ -500,9 +502,9 @@ export class EntryCalls {
       .prepare(
         `SELECT entry.iri AS entry, entry.kind, other.predicate, other.object
          FROM entry
-         JOIN entry_member member ON member.entry = entry.iri
-         JOIN current ON current.record = member.record
-         JOIN other ON other.subject = current.version
+         CROSS JOIN entry_member member ON member.entry = entry.iri
+         CROSS JOIN current ON current.record = member.record
+         CROSS JOIN other ON other.subject = current.version
          WHERE entry.iri IN (${asked.map(() => "?").join(", ")})
            AND other.predicate IN (${properties.map(() => "?").join(", ")})
          ORDER BY entry.iri, member.record = entry.lead DESC, member.record, other.predicate, other.object`,
