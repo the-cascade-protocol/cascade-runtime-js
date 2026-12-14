@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { openPod, pullFiles } from "cascade-runtime";
+import { configureTables, openPod, pullFiles } from "cascade-runtime";
 import type { Prepared } from "../src/cases.js";
 import {
   askerOf,
@@ -209,6 +209,8 @@ describe("Running the pod arm at pinned commits · resolvePins(), cloneAt(), che
         await mkdir(dirname(join(folder, name)), { recursive: true });
         await writeFile(join(folder, name), bytes);
       }
+      // Else the open's background check of the feeds writes into `.tables` after `after` has removed it.
+      configureTables({ checkOnOpen: false });
       const index = fileURLToPath(import.meta.resolve("cascade-runtime"));
       const environment = { runtime: index } as Environment;
       const pod = join(root, "built-pod");
