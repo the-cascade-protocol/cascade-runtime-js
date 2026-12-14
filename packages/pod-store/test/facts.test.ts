@@ -110,6 +110,54 @@ test("lab results are read in time linear in their number, each with the value i
   );
 });
 
+test("an entry list gives a result's value, unit and flag as the lab results do, and a term of it at the cost of an own field", async () => {
+  const calls = new EntryCalls((await labsStore(2000)).db);
+  const every = (fields: string[]) => {
+    const items: ReturnType<EntryCalls["entries"]>["items"] = [];
+    let cursor: string | undefined;
+    do {
+      const page = calls.entries({
+        kind: "lab-result",
+        fields,
+        limit: 500,
+        cursor,
+      });
+      items.push(...page.items);
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return items;
+  };
+  const best = (fields: string[]) => {
+    const times: number[] = [];
+    for (let run = 0; run < 3; run++) {
+      const started = performance.now();
+      every(fields);
+      times.push(performance.now() - started);
+    }
+    return Math.min(...times);
+  };
+  const own = best(["date"]);
+  const stated = every(["id", "value", "unit", "flag", "testName"]);
+  const labs = new Map(
+    new Facts(calls.db).labResults().map((lab) => [lab.entry, lab]),
+  );
+  assert.equal(stated.length, 2000);
+  for (const item of stated) {
+    const lab = labs.get(String(item["id"] ?? ""));
+    assert.equal(item["value"], lab?.value);
+    assert.equal(item["unit"], lab?.unit);
+  }
+  const quantity = stated.find(({ testName }) => testName === "Test 4");
+  assert.equal(quantity?.["flag"], "H");
+  assert.deepEqual(
+    stated.find(({ testName }) => testName === "Test 5")?.["flag"],
+    ["A", "N"],
+  );
+  // Asking for what a result states costs a few times an own field, not the hundred times it cost by scanning the pod.
+  assert.ok(best(["value", "unit", "flag"]) < own * 20, `${own} ms own`);
+  assert.ok(best(["testName"]) < own * 20, `${own} ms own`);
+});
+
 test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {
   // tables/medication-classes-through-precise-ingredients.rq reads each code the lead's current version states.
   const store = newPodStore();
