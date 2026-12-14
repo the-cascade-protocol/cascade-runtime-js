@@ -22,7 +22,9 @@ type LabResult = {
   readonly unit?: string;
   readonly performed?: string;
   readonly status?: string;
+  /** The low bound of the reference range, as written (`cascade:referenceRangeLow`); left out when the source states none. */
   readonly rangeLow?: string;
+  /** Its unit: as written, else its UCUM unit. */
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
@@ -212,6 +214,12 @@ export class Facts {
               ${nested("denominator", "cascade:resultRatioDenominator", "cascade:writtenValue")},
               ${nested("low", "cascade:resultValueRangeLow", "cascade:writtenValue")},
               ${nested("high", "cascade:resultValueRangeHigh", "cascade:writtenValue")},
+              ${nested("rangeLow", "cascade:referenceRangeLow", "cascade:writtenValue")},
+              ${nested("lowUnitText", "cascade:referenceRangeLow", "cascade:unitText")},
+              ${nested("lowUcumUnit", "cascade:referenceRangeLow", "cascade:ucumUnit")},
+              ${nested("rangeHigh", "cascade:referenceRangeHigh", "cascade:writtenValue")},
+              ${nested("highUnitText", "cascade:referenceRangeHigh", "cascade:unitText")},
+              ${nested("highUcumUnit", "cascade:referenceRangeHigh", "cascade:ucumUnit")},
               ${pick("performed", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")}
        FROM entry
        JOIN current ON current.record = entry.lead
@@ -363,6 +371,10 @@ export class Facts {
           denominator,
           low,
           high,
+          lowUnitText,
+          lowUcumUnit,
+          highUnitText,
+          highUcumUnit,
           ...rest
         } = row;
         const { value, unit } = resultValue({
@@ -383,6 +395,8 @@ export class Facts {
           unit,
           entry: long(String(rest["entry"])),
           lead: long(String(rest["lead"])),
+          rangeLowUnit: lowUnitText ?? lowUcumUnit,
+          rangeHighUnit: highUnitText ?? highUcumUnit,
         });
       })
       .filter((row) => code === undefined || row.code === code);
