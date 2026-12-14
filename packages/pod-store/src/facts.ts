@@ -81,8 +81,15 @@ interface RecordFrom {
   readonly from: readonly string[];
   /** When the runtime wrote the current revision: its `written` in `record(id, { history: true }).revisions`. Left out when the pod holds none. */
   readonly arrived?: string;
+  /**
+   * Who wrote the revision, each once, the documents' authors first and then the authors of its entry sessions (the
+   * agents of their `cascade:AuthorRole`): an agent by its label, else its record's name, and the pod's subject as "the
+   * patient". An agent nothing names is left out. Never an import's or an entry session's own label.
+   */
   readonly writers: readonly string[];
+  /** The labels of the documents the revision came from. */
   readonly documents: readonly string[];
+  /** The labels of the imports and entry sessions that generated the revision. */
   readonly activities: readonly string[];
 }
 
@@ -291,6 +298,14 @@ export class Facts {
       `SELECT revision.generated_at AS arrived FROM current JOIN revision ON revision.iri = current.revision
        WHERE current.record = ?`,
     );
+    // A writer is named as the audit names an agent: the patient, else its label, else its record's name.
+    const writer = (thing: string) =>
+      `CASE WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = ${thing} AND class = 'cascade:Subject') THEN 'the patient'
+         ELSE COALESCE((SELECT label FROM agent WHERE iri = ${thing}),
+           (SELECT object FROM other INDEXED BY other_subject WHERE subject = ${thing} AND predicate = 'rdfs:label' ORDER BY object LIMIT 1),
+           (SELECT named.object FROM current record JOIN other named INDEXED BY other_subject
+              ON named.subject = record.version AND named.predicate = 'foaf:name'
+            WHERE record.record = ${thing} ORDER BY named.object LIMIT 1)) END`;
     this.#from = db.prepare(
       `WITH asked (record) AS (SELECT ?), said (thing, n) AS (
          SELECT act.activity, 1 FROM current JOIN revision_activity act ON act.revision = current.revision
@@ -304,8 +319,16 @@ export class Facts {
          UNION ALL
          SELECT by.object, 3 FROM current JOIN revision_document doc ON doc.revision = current.revision
            JOIN other by INDEXED BY other_subject ON by.subject = doc.document AND by.predicate = 'prov:wasAttributedTo'
-           WHERE current.record = (SELECT record FROM asked))
-       SELECT ${label("thing")} AS said FROM said WHERE said IS NOT NULL ORDER BY n, said`,
+           WHERE current.record = (SELECT record FROM asked)
+         UNION ALL
+         SELECT wrote.agent, 4 FROM current JOIN revision_activity act ON act.revision = current.revision
+           JOIN activity_association made ON made.activity = act.activity
+           JOIN association wrote ON wrote.iri = made.association
+           JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
+           WHERE current.record = (SELECT record FROM asked) AND wrote.agent IS NOT NULL)
+       SELECT n, CASE WHEN n < 4 THEN ${label("thing")} END AS said,
+              CASE WHEN n >= 3 THEN ${writer("thing")} END AS writer
+       FROM said ORDER BY n, said, writer`,
     );
     this.#joinedBy = db.prepare(
       `SELECT DISTINCT member.entry, cited.source AS used
@@ -501,16 +524,27 @@ export class Facts {
         ? undefined
         : `${String(row["word"])}${named === null || named === undefined ? "" : ` · ${named}`}`;
     const arrived = this.#arrived.get(name)?.["arrived"];
+    const said = this.#from.all(name);
+    const names = (column: string, ranks: readonly number[]): string[] => [
+      ...new Set(
+        said
+          .filter(
+            (each) =>
+              ranks.includes(Number(each["n"])) &&
+              each[column] !== null &&
+              each[column] !== undefined,
+          )
+          .map((each) => String(each[column])),
+      ),
+    ];
     return {
       ...(label !== undefined && label !== null && { label: String(label) }),
-      from: [
-        ...new Set(this.#from.all(name).map((each) => String(each["said"]))),
-      ],
+      from: names("said", [1, 2, 3]),
       ...(arrived !== undefined &&
         arrived !== null && { arrived: String(arrived) }),
-      writers: [],
-      documents: [],
-      activities: [],
+      writers: names("writer", [3, 4]),
+      documents: names("said", [2]),
+      activities: names("said", [1]),
     };
   }
 

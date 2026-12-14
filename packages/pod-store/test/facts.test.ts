@@ -244,6 +244,9 @@ test("a record's source and a medication's own values are read by the subject, n
   assert.ok(where);
   assert.match(where, /other_subject/);
   assert.doesNotMatch(where, /other_value/);
+  // The writers of an entry session and the names they have are found by key too, never by a scan of a table.
+  assert.match(where, /SEARCH role USING PRIMARY KEY/);
+  assert.doesNotMatch(where, /SCAN (?!asked|CONSTANT ROW)/);
   const [medications] = plansOf(
     store.db,
     "cascade:medicationUseStartDate",
