@@ -218,7 +218,7 @@ export class EntryCalls {
     this.#ids = db.prepare("SELECT iri FROM entry ORDER BY iri");
     this.#version = db.prepare("SELECT version FROM current WHERE record = ?");
     this.#said = db.prepare(
-      "SELECT object, datatype, lang FROM other INDEXED BY other_subject WHERE subject = ? AND predicate = ? ORDER BY object",
+      "SELECT object, datatype, lang FROM other INDEXED BY other_subject WHERE subject = ? AND predicate = ? ORDER BY object, datatype, lang",
     );
     this.#inNode = db.prepare(
       `SELECT MIN(value.object) AS object FROM other node INDEXED BY other_subject

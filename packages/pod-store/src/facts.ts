@@ -90,7 +90,7 @@ const pick = (column: string, property: string) =>
 
 /** The first statement of `property` by the current version of `member` (a joined `current`), to a column. */
 const from = (column: string, member: string, property: string) =>
-  `(SELECT MIN(value.object) FROM other value WHERE value.subject = ${member}.version
+  `(SELECT MIN(value.object) FROM other value INDEXED BY other_subject WHERE value.subject = ${member}.version
     AND value.predicate = '${property}') AS ${column}`;
 
 /**
@@ -277,7 +277,7 @@ export class Facts {
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     const label = (thing: string) =>
       `COALESCE((SELECT label FROM activity WHERE iri = ${thing}), (SELECT label FROM agent WHERE iri = ${thing}),
-         (SELECT object FROM other WHERE subject = ${thing} AND predicate = 'rdfs:label' ORDER BY object LIMIT 1))`;
+         (SELECT object FROM other INDEXED BY other_subject WHERE subject = ${thing} AND predicate = 'rdfs:label' ORDER BY object LIMIT 1))`;
     this.#from = db.prepare(
       `WITH asked (record) AS (SELECT ?), said (thing, n) AS (
          SELECT act.activity, 1 FROM current JOIN revision_activity act ON act.revision = current.revision
