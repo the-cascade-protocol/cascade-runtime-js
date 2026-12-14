@@ -148,7 +148,6 @@ describe("Flame graphs of a build · perf-trace.ts, perf-flame.mjs, perf-runs.mj
           merged: 0,
           mergedEvents: 0,
           top: [],
-          bridgeQueries: [],
         },
         cpu: { file: `close-${dataset}.cpuprofile`, bytes: 10, workers: [] },
       }));

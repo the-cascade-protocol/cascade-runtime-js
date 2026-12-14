@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AdaptersOf } from "../bridge.js";
+import type { AdaptersOf } from "../adapter.js";
 import { featureStory } from "../conformance.js";
 import type { Files } from "../files.js";
 import { ofMediaType } from "../load-adapter.js";
@@ -12,19 +12,22 @@ import {
   replay,
   titleOf,
 } from "../replay.js";
-import { deriveWith, vocabularyBuild } from "../build.js";
 import { importersNamed } from "../importers.js";
 import type { References } from "../references.js";
-import { WasmBridge } from "../wasm-bridge.js";
 import { checkouts } from "./components.js";
-import { type LocalVocabulary, findRoot, thisRuntime } from "./runtime.js";
-import { compiledBridge, inWorker, loadSharedAdapters } from "./wasm.js";
+import {
+  type LocalVocabulary,
+  findRoot,
+  thisApp,
+  thisRuntime,
+} from "./runtime.js";
+import { loadSharedAdapters } from "./adapters.js";
+import { type KeptStore, storeKept } from "./store-kept.js";
 
 let checkedOut: Promise<AdaptersOf> | undefined;
 
 /**
- * The adapters `cascade-runtime.json` names, from the checkouts this runtime runs in, loaded once for the process: the
- * Bridge's workers do not keep it alive.
+ * The adapters `cascade-runtime.json` names, from the checkouts this runtime runs in, loaded once for the process.
  */
 export function adaptersOfCheckouts(): Promise<AdaptersOf> {
   if (checkedOut !== undefined) return checkedOut;
@@ -32,15 +35,8 @@ export function adaptersOfCheckouts(): Promise<AdaptersOf> {
     const components = await checkouts(
       findRoot(dirname(fileURLToPath(import.meta.url))),
     );
-    const { folder } = await components.bridge();
-    const bridge = new WasmBridge(inWorker(await compiledBridge(folder)));
     return ofMediaType(
-      await loadSharedAdapters(
-        folder,
-        bridge,
-        components.config.adapters,
-        components,
-      ),
+      await loadSharedAdapters(components.config.adapters, components),
     );
   })();
   checkedOut = loading;
@@ -52,10 +48,9 @@ export function adaptersOfCheckouts(): Promise<AdaptersOf> {
 
 /**
  * The steps of a feature file of the vocabulary replayed into the pod through the step named, all of them when none
- * is: its background's, a kit's story, or those of the example named. The files the build writes are rebuilt under
- * the runtime's lens after every step. Given `tables`, the pod is given those instead of the story's own, and the
+ * is: its background's, a kit's story, or those of the example named. Given `tables`, the pod is given those instead of the story's own, and the
  * story's `reference` and `open` steps, which name the story's own versions, are left out. An import step whose folder
- * under `bridge/` saves no Bridge output is converted by the `adapters` given, or else by those the checkouts name, loaded when a step
+ * under `bridge/` saves no converted output is converted by the `adapters` given, or else by those the checkouts name, loaded when a step
  * first needs them.
  */
 export async function featurePod(
@@ -66,20 +61,19 @@ export async function featurePod(
     readonly example?: string;
     readonly through?: string;
     readonly tables?: () => Promise<References>;
-    /** Builds the pod whole after each step too, and stops where the build in part differs. */
-    readonly verify?: boolean;
     readonly adapters?: () => Promise<AdaptersOf>;
+    /** The store kept beside the pod, which the matcher runs over; the pod store's own when none is given. */
+    readonly keptStore?: KeptStore;
   } = {},
 ): Promise<Replayed> {
   const newStore = () => new OxigraphStore();
-  const { tables, verify, adapters, ...which } = options;
+  const { tables, adapters, keptStore, ...which } = options;
   const { feature, person, steps } = await featureStory(
     vocabulary.files,
     path,
     newStore,
     which,
   );
-  const build = await vocabularyBuild(vocabulary.files, vocabulary.layout);
   const replayed = await replay({
     story: {
       address: person.address,
@@ -100,18 +94,14 @@ export async function featurePod(
     layout: vocabulary.layout,
     newStore,
     runtime: await thisRuntime(),
+    app: await thisApp(),
     importers: importersNamed(vocabulary.config.importers),
     performers: {
       ...PERFORMERS,
       import: importing(adapters ?? adaptersOfCheckouts),
     },
     ...(tables === undefined ? {} : { references: tables }),
-    build: {
-      lens: vocabulary.config.lens,
-      derive: deriveWith(build),
-      incremental: build,
-      ...(verify === true ? { verify } : {}),
-    },
+    keptStore: keptStore ?? (await storeKept()),
   });
   if (replayed.stopped !== undefined)
     throw new Error(

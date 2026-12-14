@@ -85,6 +85,14 @@ const modelDescribed = ({ iri, label, version }: Model): string =>
   `<${iri}> a prov:SoftwareAgent ; rdfs:label ${quoted(label)}${version === undefined ? "" : ` ; pav:version ${quoted(version)}`} .
 `;
 
+/** The model's association in `cascade:ModelProposerRole`, as an act names it: the model is its one agent. */
+export const proposerOf = ({ iri }: Model): string =>
+  `[ <${PROV}agent> <${iri}> ; <${PROV}hadRole> <${CASCADE}ModelProposerRole> ]`;
+
+/** The model described in an act's file, with the prefixes it is written in: appended to a file that holds `proposerOf` the model. */
+export const modelFiled = (model: Model): string =>
+  `${PREFIXES}${modelDescribed(model)}`;
+
 /**
  * What a write a model proposed records, in the Turtle a host files (Y3): the act that wrote it has an association in
  * `cascade:ModelProposerRole` whose agent is the model, a `prov:SoftwareAgent` typed in the same file, and one whose
@@ -104,7 +112,7 @@ export function proposedTurtle(
   const capacity = by === subject ? "PatientRole" : "RelatedPersonRole";
   const association = (roles: string): string =>
     `[ prov:agent <${by}> ; prov:hadRole ${roles} ]`;
-  const proposer = `[ prov:agent <${model.iri}> ; prov:hadRole cascade:ModelProposerRole ]`;
+  const proposer = proposerOf(model);
   const associations = `prov:qualifiedAssociation
       ${proposer} ,
       ${association(`cascade:${capacity}`)} ,

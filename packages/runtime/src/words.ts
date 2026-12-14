@@ -27,7 +27,6 @@ export const PAV = "http://purl.org/pav/";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const FOAF = "http://xmlns.com/foaf/0.1/";
 const PIM = "http://www.w3.org/ns/pim/space#";
-const ENTRY_MEMBER = "https://ns.cascadeprotocol.org/cascade#entryMember";
 
 export const KINDS: Readonly<Record<string, string>> = {
   allergy: `${CASCADE}AllergyOrIntolerance`,
@@ -35,6 +34,7 @@ export const KINDS: Readonly<Record<string, string>> = {
   immunization: `${CASCADE}Vaccination`,
   procedure: `${CASCADE}MedicalProcedure`,
   medication: `${CASCADE}PrescribedOrReportedMedication`,
+  dispense: `${CASCADE}MedicationDispense`,
   "lab result": `${CASCADE}LaboratoryTestResult`,
   observation: `${CASCADE}Observation`,
   note: `${CASCADE}ClinicalNoteOrDocument`,
@@ -242,6 +242,8 @@ export class Words {
   readonly #kit: string;
   #references: Promise<Graph> | undefined;
   readonly #names = new Map<string, string>();
+  readonly #entryOf:
+    ((record: string) => Promise<string | undefined>) | undefined;
 
   constructor(options: {
     readonly store: Dataset;
@@ -253,7 +255,10 @@ export class Words {
     /** The folder of the feature file, which a kit's `expected/handles.json` is under. */
     readonly folder: string;
     readonly handles?: Handles;
+    /** The entry holding a record, as the pod's store names it (#1124). */
+    readonly entryOf?: (record: string) => Promise<string | undefined>;
   }) {
+    this.#entryOf = options.entryOf;
     this.#store = options.store;
     this.#newStore = options.newStore;
     this.#replayed = options.replayed;
@@ -497,6 +502,37 @@ export class Words {
     return this.#remember(words, found[0]?.[0] ?? "");
   }
 
+  /** What a write made, by its body's file's name: the body's `id` is the name of the judgment or the note it files. */
+  async #written(name: string): Promise<string | undefined> {
+    const bytes = await this.#vocabulary.read(
+      `${this.#person.folder}/writes/${name}.json`,
+    );
+    if (bytes === undefined) return undefined;
+    const { id } = JSON.parse(new TextDecoder().decode(bytes)) as {
+      id?: unknown;
+    };
+    return typeof id === "string" ? id : undefined;
+  }
+
+  /** A note or question a person filed, by its file's name: the annotation `annotations/<name>.ttl` holds, or the one a write made. */
+  async #note(words: string, name: string): Promise<string> {
+    const path = `${this.#person.folder}/annotations/${name}.ttl`;
+    const made = await this.#written(name);
+    if (made !== undefined) return this.#remember(words, made);
+    const graph = new Graph(
+      await this.#newStore().parse(
+        await readText(this.#vocabulary, path),
+        this.#vocabulary.iri + path,
+      ),
+    );
+    const [note] = graph.subjects(
+      `${RDF}type`,
+      iri("http://www.w3.org/ns/oa#Annotation"),
+    );
+    if (note === undefined) throw new Error(`${path} holds no annotation`);
+    return this.#remember(words, note.value);
+  }
+
   /** A version, `version N of <record>`: the record's versions are numbered in the order its revisions first name them. */
   async versions(record: string): Promise<string[]> {
     return (
@@ -506,7 +542,7 @@ export class Words {
     ).map(([version]) => version ?? "");
   }
 
-  /** Anything in words: a record, profile or person, the subject or a related person by name; a judgment; a reference series or version; a version of a record; a document; a record's entry; or an IRI in angle brackets, which is itself. */
+  /** Anything in words: a record, profile or person, the subject or a related person by name; a judgment; a reference series or version; a version or a revision of a record, `revision N of <record>`; the patient profile its version names; a document; a record's entry; or an IRI in angle brackets, which is itself. */
   async thing(words: string): Promise<string> {
     const bare = /^<([^<>\s]+)>$/.exec(words);
     if (bare !== null) return bare[1] ?? "";
@@ -514,7 +550,7 @@ export class Words {
     if (person !== undefined) return this.#remember(words, person.subject);
     if (/^[A-Z][a-z]+$/.test(words)) {
       const related = await this.#select(
-        `SELECT DISTINCT ?person WHERE { ?person a <${CASCADE}RelatedPerson> ; <${PAV}hasCurrentVersion>/<${FOAF}name> ${JSON.stringify(words)} }`,
+        `SELECT DISTINCT ?person WHERE { ?person a <${CASCADE}RelatedPerson> . ?version <${PROV}specializationOf> ?person ; <${FOAF}name> ${JSON.stringify(words)} }`,
       );
       if (related.length === 1)
         return this.#remember(words, related[0]?.[0] ?? "");
@@ -527,6 +563,31 @@ export class Words {
       const found = (await this.versions(record))[Number(version[1]) - 1];
       if (found === undefined) throw new Error(`"${words}" names no version`);
       return this.#remember(words, found);
+    }
+    const revision = /^revision (\d+) of (.+)$/.exec(words);
+    if (revision !== null) {
+      const record = await this.record(revision[2] ?? "");
+      const found = (
+        await this.#select(
+          `SELECT ?revision WHERE { ?revision <${CASCADE}revisionOf> <${record}> ; <${PROV}generatedAtTime> ?at } ORDER BY ?at ?revision`,
+        )
+      )[Number(revision[1]) - 1]?.[0];
+      if (found === undefined || found === "")
+        throw new Error(`"${words}" names no revision`);
+      return this.#remember(words, found);
+    }
+    const profile = /^the patient profile of (.+)$/.exec(words);
+    if (profile !== null) {
+      const record = await this.record(profile[1] ?? "");
+      return this.#one(
+        words,
+        `SELECT DISTINCT ?profile WHERE {
+          ?revision <${CASCADE}revisionOf> <${record}> ; <${CASCADE}version> ?version .
+          ?version <${CASCADE}patient> ?profile .
+          FILTER NOT EXISTS { ?profile a <${CASCADE}Subject> }
+        }`,
+        "profile",
+      );
     }
     const document = /^the document (?:of (.+)|"([^"]+)")$/.exec(words);
     if (document?.[2] !== undefined)
@@ -548,12 +609,20 @@ export class Words {
     const entry = /^the entry of (.+)$/.exec(words);
     if (entry !== null) {
       const record = await this.record(entry[1] ?? "");
-      return this.#one(
-        words,
-        `SELECT DISTINCT ?entry WHERE { GRAPH ?view { ?entry <${ENTRY_MEMBER}> <${record}> } }`,
-        "entry",
-      );
+      const held = await this.#entryOf?.(record);
+      if (held === undefined)
+        throw new Error(`"${words}" names no entry in the pod`);
+      return this.#remember(words, held);
     }
+    const judgment = /^the judgment "([^"]+)"$/.exec(words);
+    if (judgment !== null) {
+      const made = await this.#written(judgment[1] ?? "");
+      return made === undefined
+        ? this.judgment(`"${judgment[1] ?? ""}"`)
+        : this.#remember(words, made);
+    }
+    const note = /^the note "([^"]+)"$/.exec(words);
+    if (note !== null) return this.#note(words, note[1] ?? "");
     const reference = await this.reference(words);
     if (reference !== undefined) return reference;
     if (

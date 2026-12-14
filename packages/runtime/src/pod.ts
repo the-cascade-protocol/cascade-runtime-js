@@ -61,11 +61,17 @@ export interface Act {
  * arrived from another writer, what the act's file holds beside the act's description: the runtime that performed it
  * and its snapshot (N7, N14).
  */
-export type FinishAct = (
+type FinishAct = (
   act: Act,
   fresh: readonly (readonly [string, Uint8Array])[],
   arrived: ReadonlySet<string>,
 ) => Promise<readonly Triple[]>;
+
+/** A file's statements with the N-Triples written from them already, so they are not written again. */
+export interface Stated {
+  readonly bytes: Uint8Array;
+  readonly triples: readonly Triple[];
+}
 
 /**
  * The files one step writes, held until the step finishes, then written in the order they were given, and the act's
@@ -73,11 +79,24 @@ export type FinishAct = (
  */
 export class StepWrites {
   readonly #files = new Map<string, Uint8Array>();
+  readonly #stated = new Map<string, readonly Triple[]>();
   readonly #arrived = new Set<string>();
   readonly #waves = new Map<string, number>();
   readonly #fixed = new Set<string>();
   #act: Act | undefined;
   #committed: readonly string[] = [];
+  #taken: readonly string[] = [];
+  #began = false;
+
+  /** The statements of each file of `taken` that was given as triples, the act's among them. */
+  get stated(): ReadonlyMap<string, readonly Triple[]> {
+    const written = new Map<string, readonly Triple[]>();
+    for (const path of this.#taken) {
+      const triples = this.#stated.get(path);
+      if (triples !== undefined) written.set(path, triples);
+    }
+    return written;
+  }
 
   /** Every file `commit` wrote, those that arrived from another writer and the act's among them. */
   get committed(): readonly string[] {
@@ -85,17 +104,39 @@ export class StepWrites {
   }
 
   /**
+   * Every file of the step the pod holds once `commit` is done: those it wrote, and those the pod held already with the
+   * same bytes, which a try of the step that failed partway may have left there.
+   */
+  get taken(): readonly string[] {
+    return this.#taken;
+  }
+
+  /** Whether `commit` began writing: once it has, a failure may leave some of the step's files in the pod. */
+  get began(): boolean {
+    return this.#began;
+  }
+
+  /**
    * Holds the file. Where the pod writes several files at once, the files given the same `wave` in a row are written
    * together, each such row only once every file added before it is written (W1); a file with no wave is written in
    * its place, in one `writeAll` with the files with none beside it. A path added again keeps the place and the wave it first had.
    * A file of a family whose name fixes its bytes names it, so the commit does not read it when the pod's listing lacks it.
+   * Given as triples, the file holds them as N-Triples, and `stated` gives them back once it is written.
    */
   add(
     path: string,
-    bytes: Uint8Array,
+    content: Uint8Array | readonly Triple[] | Stated,
     wave?: number,
     fixedByName?: FixedByName,
   ): void {
+    const bytes =
+      content instanceof Uint8Array
+        ? content
+        : "bytes" in content
+          ? content.bytes
+          : ntriples(content);
+    if (!(content instanceof Uint8Array) && !this.#stated.has(path))
+      this.#stated.set(path, "bytes" in content ? content.triples : content);
     if (path === this.#act?.path)
       throw new Error(`${path} is the act's file, written last`);
     const held = this.#files.get(path);
@@ -162,10 +203,17 @@ export class StepWrites {
           throw new Error(`${act.path} is in the pod already`);
       });
       const finished = (await finish?.(act, [...fresh], this.#arrived)) ?? [];
-      fresh.push([act.path, ntriples([...act.triples, ...finished])]);
+      const triples = [...act.triples, ...finished];
+      this.#stated.set(act.path, triples);
+      fresh.push([act.path, ntriples(triples)]);
     }
+    this.#began = true;
     await this.#write(pod, fresh);
     this.#committed = fresh.map(([path]) => path);
+    this.#taken = [
+      ...this.#files.keys(),
+      ...(act === undefined ? [] : [act.path]),
+    ];
     return fresh.flatMap(([path]) => (this.#arrived.has(path) ? [] : [path]));
   }
 

@@ -11,7 +11,7 @@ function safe(href: string): boolean {
 }
 
 /** A heading of a rendered document. */
-export interface Heading {
+interface Heading {
   readonly depth: number;
   /** The heading as HTML, its links left out. */
   readonly html: string;

@@ -9,13 +9,13 @@ import {
 export interface HeldField {
   readonly name: string;
   readonly value: string;
-  /** What the question gives for the value, when it has one: a code's display. */
+  /** The fact's label for the value, when it has one: a code's display. */
   readonly label?: string;
 }
 
 /** A part of an entry as the pod holds it, with the parts beneath it. */
 export interface HeldPart {
-  /** The way to the part from the member's values, as the question's `?part` writes it: `structuredDosage 1/dosageDoseQuantity`. */
+  /** The way to the part from the member's values, as the fact's `part` writes it: `structuredDosage 1/dosageDoseQuantity`. */
   readonly part: string;
   readonly fields: readonly HeldField[];
   readonly parts?: readonly HeldPart[];

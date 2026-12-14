@@ -42,7 +42,7 @@ export function markup(
 const GITHUB = "https://github.com/the-cascade-protocol";
 
 /** The stylesheet of the website's three faces. */
-export const FONTS =
+const FONTS =
   "https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap";
 
 const MARK = new Html(
@@ -85,7 +85,7 @@ const SUBNAV: readonly (readonly [string, string | null])[] = [
 ];
 
 /** The website's head links: its fonts. */
-export const chromeHead = markup`<link rel="preconnect" href="https://fonts.googleapis.com">
+const chromeHead = markup`<link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="${FONTS}" rel="stylesheet">
 `;
@@ -126,7 +126,7 @@ const searchBox = (hubRoot: string) => markup`<div class="sx-find-wrap">
 `;
 
 /** The website's strip and header of its Developers section, then its Developers row, the hub being the row's "Reference"; with `hubRoot` (the address of the hub's root from the page) and `chrome.search`, the search box under the bar. */
-export function chromeHeader(chrome: Chrome, hubRoot?: string): Html {
+function chromeHeader(chrome: Chrome, hubRoot?: string): Html {
   const { website } = chrome;
   return markup`<div class="sx-strip">Alpha · We're looking for development partners.${
     website !== undefined &&
@@ -169,7 +169,7 @@ ${links.map(([label, path]) =>
 `;
 
 /** The website's footer; with no link to the website, its legal line alone. */
-export function chromeFooter(chrome: Chrome): Html {
+function chromeFooter(chrome: Chrome): Html {
   const { website } = chrome;
   return markup`<footer class="sx-footer">
 <div class="sx-footer-wrap"><div class="sx-footer-inner">

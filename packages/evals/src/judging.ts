@@ -10,7 +10,7 @@ import {
   type FilledFact,
   heldInWords,
   numberedReply,
-  type PodAsker,
+  type PodFacts,
   pointsAtEntry,
   type Reply,
   type ReplyFact,
@@ -112,10 +112,10 @@ export type Filled = (item: number, fact: number) => FilledFact | undefined;
 /** What the pod holds of each fact of a valid answer about a pod, read from the pod the way the checks read it. */
 export async function filledOf(
   answer: unknown,
-  pod: PodAsker,
+  pod: PodFacts,
 ): Promise<Filled> {
   const checked = await checkReply(answer, {
-    ask: (question) => pod.ask(question),
+    pod,
     ran: [],
   });
   return (item, fact) =>
@@ -130,7 +130,7 @@ export async function filledOf(
 async function packetBody(
   text: string,
   copies: boolean,
-  pod: () => Promise<PodAsker>,
+  pod: () => Promise<PodFacts>,
 ): Promise<string> {
   let value: unknown;
   try {

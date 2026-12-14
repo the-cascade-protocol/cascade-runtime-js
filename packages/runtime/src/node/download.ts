@@ -1,12 +1,13 @@
 /** Waits before the second, third and fourth try of a download, in milliseconds. */
-export const DOWNLOAD_WAITS: readonly number[] = [2000, 6000, 18000];
+const DOWNLOAD_WAITS: readonly number[] = [2000, 6000, 18000];
 
 /** A status that says GitHub's storage failed, not that the file is missing: any 5xx, 429, and the 618 it has answered. */
 const transient = (status: number): boolean => status === 429 || status >= 500;
 
 /**
- * The response of `get(address)` when it is ok. A transient status (5xx, 429, 618) or a network error is tried again
- * after each of `waits`; any other refusal, a 404 included, throws at once with its `status`.
+ * The response of `get(address)` when it is ok. A transient status (5xx, 429, 618) or a network error, which `fetch`
+ * throws as a `TypeError`, is tried again after each of `waits`; any other refusal, a 404 included, throws at once with
+ * its `status`, and anything else `get` throws is thrown at once as it is.
  */
 export async function download(
   get: (address: string) => Promise<Response>,
@@ -27,7 +28,8 @@ export async function download(
       );
       retry = transient(response.status);
     } catch (error) {
-      failure = error instanceof Error ? error : new Error(String(error));
+      if (!(error instanceof TypeError)) throw error;
+      failure = error;
     }
     if (!retry) throw failure;
     if (tries > waits.length) {

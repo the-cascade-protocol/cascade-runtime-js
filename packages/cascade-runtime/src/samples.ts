@@ -11,9 +11,9 @@ import { installedParts, resolved } from "./node/resolved.js";
 import { acceptOptions } from "./options.js";
 import type { Tables } from "./tables.js";
 
-export type SampleStep = KitStep;
+type SampleStep = KitStep;
 
-export interface SamplePerson {
+interface SamplePerson {
   /** The name `loadSample` and `sampleExport` take, as `alex-rivera`. */
   readonly person: string;
   /** The person's own name, as `Alex Rivera`. */

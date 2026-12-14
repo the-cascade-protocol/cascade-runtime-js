@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Reads the runtime's performance files (packages/cascade-runtime/test/perf-report.ts), which are rows in the Bridge spec's
+// Reads the runtime's performance files (packages/cascade-runtime/test/perf-report.ts), which are rows in cascade-bridge-spec's
 // result format, and reports on them. It states what changed and by how much; it has no threshold and never fails on a
 // slowdown.
 //
 //   perf-compare.mjs compare <before.json> <after.json> [--markdown] [--stages 15]
 //   perf-compare.mjs summary <file.json> [--markdown] [--stages 10] [--without-own-time]
 //   perf-compare.mjs against <pull.json> [--same-job <main.json>] [--latest <file.json> --latest-name <name>] [--markdown]
-//                    [--without-own-time] [--subject <what the file is called>] [--bridge-how <how its Bridge was picked>]
+//                    [--without-own-time] [--subject <what the file is called>]
 //                    [--summary-shown]
 //     What a pull request's comment says: its file against main's taken in the same job, else against the latest push to
 //     main's; a main file that is missing or unreadable is said and falls back, and the exit status stays 0. With no file of
@@ -20,8 +20,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { jobsKeys, jobsOf, jobsTitle, plural } from "./perf-jobs.mjs";
-import { queriesKeys, queriesOf, queriesTitle } from "./perf-queries.mjs";
+import { jobsKeys, jobsOf, jobsTitle } from "./perf-jobs.mjs";
 import {
   CLASS_HEAD,
   KIND_HEAD,
@@ -36,17 +35,12 @@ import {
   STORED_ROW,
 } from "./perf-stored.mjs";
 
-/** The rows of each query on each engine: a section of their own reads them, so the headline table does not list them. */
-const QUERY_ROW =
-  /^each-query-[^/]+\/(?:sparql|sql|page|rows|equal|timeout|not-run)\//;
-
 /**
  * What a row is, from its name: a count of what a pod holds (the `stored` scenario's rows), a stage of the probed run (its
  * total included), a step's own time in it, a count, or a headline time or size.
  */
 export function kindOf(name) {
   if (STORED_ROW.test(name)) return "stored";
-  if (QUERY_ROW.test(name)) return "queries";
   if (/\/self\//.test(name)) return "self";
   if (/\/stage\//.test(name) || /\/probed-total$/.test(name)) return "stage";
   if (/\/count\//.test(name)) return "count";
@@ -164,32 +158,6 @@ export function machinesLine(main, pull, subject = "this pull request") {
 
 const short = (sha) => (sha ?? "").slice(0, 7);
 
-/** Whether the two files read different Bridge builds; false where either records none. */
-export function bridgesDiffer(main, pull) {
-  const one = main.commit?.bridge;
-  const other = pull.commit?.bridge;
-  return one !== undefined && other !== undefined && one !== other;
-}
-
-/**
- * Which Bridge each side read. Main's run reads the build of the Bridge that this build's own run picked, when that pick was
- * the newest build of the default branch (so a publish between the two reads cannot make them differ); when something
- * names another (the head of the pull request a `Depends-On:` line names, or a branch of the run's name), main reads the
- * newest build of the default branch, and `how` is how the build's own run says it picked.
- */
-export function bridgeLine(main, pull, subject = "this pull request", how) {
-  const one = main.commit?.bridge;
-  const other = pull.commit?.bridge;
-  if (one === undefined || other === undefined)
-    return "The Bridge build is not recorded in one of the files.";
-  if (one === other) return `Both runs read the Bridge build ${short(one)}.`;
-  const reason =
-    how === undefined || how === ""
-      ? "the file does not record why"
-      : `${subject} picked its Bridge as ${how}`;
-  return `The two runs read different Bridge builds: main's run read ${short(one)} (the newest build of its default branch, as a push to main reads it); ${subject}'s read ${short(other)} (${reason}). The change below includes the Bridge's.`;
-}
-
 /**
  * The sentence that the two pods differ, with each size's count of statements, where the pod main's run made and the pod this
  * build's made hold a different number of them (a change to what the pod holds is then a change of the work, not of its speed);
@@ -218,14 +186,14 @@ export function podsLine(main, pull, subject = "this pull request") {
     : `The pods differ (${differ.join("; ")}); times are not the same work.`;
 }
 
-/** The components other than the runtime and the Bridge that the two files read at different commits, one line each. */
+/** The components other than the runtime that the two files read at different commits, one line each. */
 export function otherComponents(main, pull, subject = "this pull request") {
   const names = new Set([
     ...Object.keys(main.commit ?? {}),
     ...Object.keys(pull.commit ?? {}),
   ]);
   return [...names]
-    .filter((name) => name !== "runtime" && name !== "bridge")
+    .filter((name) => name !== "runtime")
     .filter((name) => main.commit?.[name] !== pull.commit?.[name])
     .map(
       (name) =>
@@ -471,135 +439,6 @@ export function jobsSection(file, { markdown = false } = {}) {
 }
 
 /**
- * What a file says of what each query of the vocabulary cost: the lines that read the first import and the SQL versions, one list for
- * each size it asked them at. None for a file that asked none.
- */
-export function queriesSection(file, { markdown = false } = {}) {
-  const pages = queriesKeys(file).flatMap((key) => queriesOf(file, key) ?? []);
-  if (pages.length === 0) return [];
-  const out = [
-    markdown ? "**What each query costs**" : "WHAT EACH QUERY COSTS",
-    "",
-  ];
-  for (const page of pages) {
-    if (pages.length > 1)
-      out.push(
-        markdown ? `*${queriesTitle(page)}*` : `${queriesTitle(page)}:`,
-        "",
-      );
-    for (const { text } of page.lines) out.push(markdown ? `- ${text}` : text);
-    out.push("");
-  }
-  return out;
-}
-
-/**
- * What changed in what the queries cost between two files taken in one job or one after another: the time of the queries both
- * engines answered in both files, each engine alone, and the queries whose rows are not the same, which a fingerprint of the rows
- * tells exactly. Each query's two times are folded away in a markdown report. Nothing for files that did not both ask them.
- */
-export function queriesChanges(before, after, { markdown, was$, now$ }) {
-  const out = [];
-  for (const key of queriesKeys(after)) {
-    const was = queriesOf(before, key);
-    const now = queriesOf(after, key);
-    if (was === undefined || now === undefined) continue;
-    const earlier = new Map(was.queries.map((one) => [one.name, one]));
-    const both = now.queries.filter((one) => {
-      const old = earlier.get(one.name);
-      return (
-        one.sparql !== undefined &&
-        one.sql !== undefined &&
-        old?.sparql !== undefined &&
-        old?.sql !== undefined
-      );
-    });
-    if (both.length === 0) continue;
-    const sum = (list, pick) => list.reduce((all, one) => all + pick(one), 0);
-    const row = (label, from, to) => [
-      label,
-      shown(from, "s"),
-      shown(to, "s"),
-      change(from, to),
-    ];
-    const same = `the ${both.length} ${both.length === 1 ? "query" : "queries"} both ran`;
-    const lines = [
-      row(
-        `Reference engine, ${same}`,
-        sum(both, (one) => earlier.get(one.name).sparql),
-        sum(both, (one) => one.sparql),
-      ),
-      row(
-        `SQL, ${same}`,
-        sum(both, (one) => earlier.get(one.name).sql),
-        sum(both, (one) => one.sql),
-      ),
-    ];
-    const each = both.map((one) => [
-      one.label,
-      shown(earlier.get(one.name).sparql, "s"),
-      shown(one.sparql, "s"),
-      change(earlier.get(one.name).sparql, one.sparql),
-      shown(earlier.get(one.name).sql, "s"),
-      shown(one.sql, "s"),
-      change(earlier.get(one.name).sql, one.sql),
-    ]);
-    const digest = (file, page) =>
-      new Map(
-        page.queries.map((one) => [
-          one.name,
-          (file.results ?? []).find(
-            ({ name }) => name === `each-query-${key}/rows/${one.name}`,
-          )?.sha256,
-        ]),
-      );
-    const wasDigest = digest(before, was);
-    const nowDigest = digest(after, now);
-    const moved = now.queries.filter(
-      (one) =>
-        wasDigest.get(one.name) !== undefined &&
-        nowDigest.get(one.name) !== undefined &&
-        wasDigest.get(one.name) !== nowDigest.get(one.name),
-    );
-    out.push(
-      markdown
-        ? `**What each query costs, ${was$} -> ${now$}**`
-        : `WHAT EACH QUERY COSTS, ${was$.toUpperCase()} -> ${now$.toUpperCase()}`,
-      "",
-      table(["", was$, now$, "change"], lines, markdown),
-      "",
-      moved.length === 0
-        ? `${markdown ? "> " : ""}No query gave other rows than in ${was$}.`
-        : `${markdown ? "> " : ""}${plural(moved.length, "query", "queries")} gave other rows than in ${was$}: ${moved.map(({ label }) => label).join(", ")}.`,
-      "",
-    );
-    const head = [
-      "Query",
-      `Reference engine, ${was$}`,
-      `${now$}`,
-      "change",
-      `SQL, ${was$}`,
-      `${now$}`,
-      "change",
-    ];
-    const each$ = table(head, each, markdown, [0]);
-    out.push(
-      ...(markdown
-        ? [
-            "<details><summary>Each query</summary>",
-            "",
-            each$,
-            "",
-            "</details>",
-          ]
-        : [each$]),
-      "",
-    );
-  }
-  return out;
-}
-
-/**
  * What a file says of what each pod it counted holds: for each, the line of what a fresh import left, the classes of what is
  * held and, folded away in a markdown report, each kind. None for a file with no such rows.
  */
@@ -731,7 +570,6 @@ export function compare(
     stages = 15,
     sameJob = false,
     subject = "this pull request",
-    bridgeDiffers = false,
   } = {},
 ) {
   const [was$, now$] = sameJob ? ["main", subject] : ["before", "after"];
@@ -756,8 +594,6 @@ export function compare(
   }
   out.push(...speedSection(after, { markdown }));
   out.push(...jobsSection(after, { markdown }));
-  out.push(...queriesSection(after, { markdown }));
-  out.push(...queriesChanges(before, after, { markdown, was$, now$ }));
   out.push(...storedSection(after, { markdown }));
   out.push(...storedChanges(before, after, { markdown, was$, now$ }));
   const head = (title) =>
@@ -817,11 +653,6 @@ export function compare(
     `Headline: unprobed runs, median of the samples, ${was$} -> ${now$}${sameJob ? ", measured in the same job" : ""}`,
   );
   if (sameJob) {
-    if (bridgeDiffers)
-      out.push(
-        `${markdown ? "> " : ""}The two sides read different Bridge builds, so the change below includes the Bridge's.`,
-        "",
-      );
     const said = sameJobSentences(was, now, { markdown, subject });
     if (said.length > 0) out.push(...said, "");
   }
@@ -960,7 +791,6 @@ export function summary(
   );
   out.push(...speedSection(file, { markdown }));
   out.push(...jobsSection(file, { markdown }));
-  out.push(...queriesSection(file, { markdown }));
   out.push(...storedSection(file, { markdown }));
   for (const [group, rows] of grouped(
     file.results.filter((row) => kindOf(row.name) === "stage"),
@@ -1029,7 +859,7 @@ export function summary(
  * is said, and the comparison is then with `latest`, the latest push to main's file (named `latestName`), taken on another run;
  * `undefined` is a run that does not measure main in its own job. With neither file there is only `pull`'s own report, unless
  * `summaryShown` says the caller has put it elsewhere already. `subject` is what `pull` is called (`this pull request`, or
- * `this build` in a run that has no pull request); `bridgeHow` is how the build's own run says it picked its Bridge.
+ * `this build` in a run that has no pull request).
  */
 export function comparison(
   pull,
@@ -1040,23 +870,17 @@ export function comparison(
     markdown = false,
     own = true,
     subject = "this pull request",
-    bridgeHow,
     summaryShown = false,
   } = {},
 ) {
   const quote = (text) => (markdown ? `> ${text}` : text);
   const out = [];
   if (sameJob) {
-    out.push(
-      quote(machinesLine(sameJob, pull, subject)),
-      "",
-      quote(bridgeLine(sameJob, pull, subject, bridgeHow)),
-      "",
-    );
+    out.push(quote(machinesLine(sameJob, pull, subject)), "");
     const others = otherComponents(sameJob, pull, subject);
     out.push(
       quote(
-        `Main's run read each repository it needs (the vocabulary, the adapters, the reference tables, the starter kit, the Bridge) as a push to main does, at its default branch; ${subject}'s read the ones its own run picks, which a Depends-On line can change.${others.length > 0 ? ` They differ in: ${others.join("; ")}.` : " They are the same commits."}`,
+        `Main's run read each repository it needs (the vocabulary, the adapters, the reference tables, the starter kit) as a push to main does, at its default branch; ${subject}'s read the ones its own run picks, which a Depends-On line can change.${others.length > 0 ? ` They differ in: ${others.join("; ")}.` : " They are the same commits."}`,
       ),
       "",
     );
@@ -1069,7 +893,6 @@ export function comparison(
         markdown,
         sameJob: true,
         subject,
-        bridgeDiffers: bridgesDiffer(sameJob, pull),
       }),
     );
     return out.join("\n");
@@ -1188,7 +1011,6 @@ function main(args) {
     "--latest",
     "--latest-name",
     "--subject",
-    "--bridge-how",
   ]);
   const positional = rest.filter(
     (arg, at) => !arg.startsWith("--") && !valued.has(rest[at - 1]),
@@ -1220,9 +1042,6 @@ function main(args) {
         ...(latest !== undefined && { latest }),
         latestName: flag("--latest-name") ?? "",
         ...(flag("--subject") !== undefined && { subject: flag("--subject") }),
-        ...(flag("--bridge-how") !== undefined && {
-          bridgeHow: flag("--bridge-how"),
-        }),
         ...(rest.includes("--summary-shown") && { summaryShown: true }),
       }),
     );

@@ -174,7 +174,7 @@ export interface Facts extends Coded {
   readonly page?: { readonly href: string; readonly system: string };
 }
 
-/** A variant as a page asks about it: an entry's codes, as `pod/My genetic variants` gives them. */
+/** A variant as a page asks about it: an entry's codes, as the store's `variants` gives them. */
 export interface VariantAsked {
   /** `cascade:geneSymbol`. */
   readonly gene?: string;

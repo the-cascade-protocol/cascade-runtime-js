@@ -9,7 +9,7 @@ const manifest = JSON.parse(
   readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
 ) as Manifest;
 
-/** The version a build of this repository's commit is packed at: no real version number, as the Bridge's builds have none. */
+/** The version a build of this repository's commit is packed at: no real version number. */
 export function packageVersion(commit: string): string {
   return `0.0.0-commit-${commit}`;
 }

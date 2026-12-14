@@ -1,19 +1,17 @@
-// What a pod's rows and the reference tables say together that no question of the pod returns: each variant report
+// What a pod's rows and the reference tables say together that no store read of the pod returns: each variant report
 // that differs from ClinVar today, and each pair of active medications whose codes share an ingredient. Rows, each
 // naming its entries and the table row it cites; the starter's page says them in its own sentences.
 import { type Row, type TextRow, textRow } from "./row-text.js";
 import type { About, Concept, VariantAsked } from "./tables/types.js";
 import { terms } from "./terms.js";
 
-export const VARIANTS_QUESTION = "pod/My genetic variants";
-export const REPORTS_QUESTION = "pod/What each report says of a variant";
-export const HISTORY_QUESTION = "pod/My medication history";
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 
 /**
  * What the tables' `variantClassification` answers of one variant, as these checks read it (`WhatClinVarSays`, and
  * the starter's own type of it, satisfy it).
  */
-export type ClinVarSays =
+type ClinVarSays =
   | {
       readonly found: "rows";
       readonly version: string;
@@ -28,12 +26,46 @@ export type ClinVarSays =
       readonly genes?: readonly string[];
     };
 
+/** How a report's ACMG value stands to what one ClinVar row holds (`agreementOf`). */
+export type AgreementVerdict =
+  "labs disagree" | "agrees" | "differs" | "as ClinVar writes it";
+
 /** A row of `Pod.agreement()`: how a report stands to the ClinVar row its variant finds, in a version. */
-export interface AgreementVerdict {
-  readonly report?: string;
-  readonly row?: string;
-  readonly origin?: string;
-  readonly verdict?: string;
+export interface Agreement {
+  /** The report's entry. */
+  readonly report: string;
+  /** The ClinVar row its variant finds. */
+  readonly row: string;
+  /** The version of the variant classifications table that holds the row. */
+  readonly origin: string;
+  readonly verdict: AgreementVerdict;
+}
+
+/** The five ACMG classifications; sub-tiers such as low penetrance and VUS-high are not among them. */
+const ACMG = [
+  "Pathogenic",
+  "LikelyPathogenic",
+  "UncertainSignificance",
+  "LikelyBenign",
+  "Benign",
+].map((name) => `${CASCADE}${name}`);
+const CONFLICTING = ["ClinVarConflicting", "ClinVarConflictingData"].map(
+  (name) => `${CASCADE}${name}`,
+);
+
+/**
+ * How a report's ACMG classification stands to the classifications a ClinVar row holds: "labs disagree" when the row
+ * holds a conflicting classification; else "agrees" when the report's is among the row's; else "differs" when the row
+ * holds one of the five ACMG values; else "as ClinVar writes it".
+ */
+export function agreementOf(
+  acmg: string,
+  held: readonly string[],
+): AgreementVerdict {
+  if (held.some((each) => CONFLICTING.includes(each))) return "labs disagree";
+  if (held.includes(acmg)) return "agrees";
+  if (held.some((each) => ACMG.includes(each))) return "differs";
+  return "as ClinVar writes it";
 }
 
 /** A variant entry the ClinVar check could not check: ClinVar has no row for it, does not cover its gene, or the pod gives nothing to ask by. */
@@ -69,7 +101,7 @@ export interface ReportDifferingFromClinVar {
 }
 
 /** A medication of a pair, the code its row shows and the version of the ingredients table that mapped it. */
-export interface MedicationSharing {
+interface MedicationSharing {
   readonly entry: string;
   readonly code: string;
   readonly origin?: string;
@@ -131,7 +163,7 @@ export function reportsDifferingFromClinVar(
     verdicts,
   }: {
     says: ReadonlyMap<string, ClinVarSays>;
-    verdicts: readonly AgreementVerdict[];
+    verdicts: readonly Agreement[];
   },
 ): ReportDifferingFromClinVar[] {
   const reported = reportsByVariant(reports.map(textRow));
@@ -190,10 +222,10 @@ function variantEntries(
  * Whether `verdicts` (`Pod.agreement()`'s rows) say the report `report` differs from the one row `says` (the
  * tables' `variantClassification` answer for its variant) found, in the version it was read from.
  */
-export function reportDiffers(
+function reportDiffers(
   report: string,
   says: ClinVarSays | undefined,
-  verdicts: readonly AgreementVerdict[],
+  verdicts: readonly Agreement[],
 ): boolean {
   if (says?.found !== "rows") return false;
   const [row] = says.rows;

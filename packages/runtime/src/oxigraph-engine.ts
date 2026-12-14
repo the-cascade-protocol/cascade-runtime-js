@@ -24,7 +24,6 @@ export interface EngineParseOptions {
 
 /** The calls `OxigraphStore` makes of an Oxigraph store, as the `oxigraph` package names them. */
 export interface EngineStore {
-  readonly size: number;
   load(data: string | Uint8Array, options: EngineParseOptions): void;
   /** A SELECT's or a CONSTRUCT's answer in the `results_format` given, which they are always given; an ASK's as a boolean. */
   query(
@@ -36,10 +35,6 @@ export interface EngineStore {
     },
   ): unknown;
   update(update: string): void;
-  dump(options: {
-    readonly format: string;
-    readonly from_graph_name?: EngineTerm;
-  }): string;
   add(quad: EngineQuad): void;
   match(
     subject: EngineTerm | null,

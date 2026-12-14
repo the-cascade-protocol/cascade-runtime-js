@@ -13,7 +13,7 @@ Recorded runs: **[reference.cascadeprotocol.org/evals/](https://reference.cascad
 
 - `cases/<case>/`: a synthetic person. A case must say `"synthetic": true`, and its downloads must hash to the digest its key was
   written against. A judge reads both halves of the key and is not told which arm wrote an answer, so what is true of one
-  arm only (where the pod holds an item, what a view shows) goes in a `- **Pod:**` bullet of `key.md`, a `pod` field of an
+  arm only (where the pod holds an item, what an entry shows) goes in a `- **Pod:**` bullet of `key.md`, a `pod` field of an
   item or a `podNote` of a pre-existing item, none of which reach the judge; a test builds each case's packet and fails on
   any term that names an arm.
 - `configs/`: the tiers. **smoke**: one case, one run per arm, one judge (so the judging path runs end to end). **standard**: every case, one run, one
@@ -94,11 +94,12 @@ is run (its tools, `RUNNER_VERSION` in `src/prompts.ts`) is part of a session's 
 ## Pinned runs
 
 A config's `pins` names a commit (or `main`, its head when planned) for each repository the pod arm depends on:
-cascade-vocabulary, both adapters, cascade-bridge-rs, cascade-bridge-spec (recorded; the runtime does not read it) and
+cascade-vocabulary, both adapters and
 cascade-runtime-js, which builds the pods and serves cascade-mcp. The run clones them side by side under
 `work/pinned/<key>/`, installs and builds that runtime once (several minutes), makes each case's pod and runs its
-cascade-mcp there, and records the commits in `results.json`; reuse keys on them. `configs/baseline-pre-w3.json` is
-the standard tier at the commits before wave 3, `configs/baseline.json` the same on every repository's main (#551).
+cascade-mcp there, and records the commits in `results.json`; reuse keys on them. An adapter is
+pinned to a commit its repository published a build for: a commit of its main, or a pull request's head.
+`configs/baseline.json` is the standard tier on every repository's main (#551).
 
 ## Recording a run, and the habit
 

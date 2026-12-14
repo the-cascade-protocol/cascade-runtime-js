@@ -17,11 +17,11 @@ import { STYLESHEET } from "./stylesheet.js";
 
 const EARL = "http://www.w3.org/ns/earl#";
 const VOCABULARY = "cascade-vocabulary";
-export const SPEC_STYLESHEET_FILE = "spec.css";
-export const SPEC_INDEX = "index.html";
+const SPEC_STYLESHEET_FILE = "spec.css";
+const SPEC_INDEX = "index.html";
 
 /** One example's or check's latest result, by its test's IRI relative to the vocabulary's. */
-export interface SpecResult {
+interface SpecResult {
   readonly outcome: Outcome;
   readonly why?: string;
 }
@@ -36,7 +36,7 @@ export interface SpecReport {
   readonly repeated: readonly string[];
 }
 
-export interface SpecOptions {
+interface SpecOptions {
   /** The vocabulary, named by the IRI of its tree. */
   readonly vocabulary: Files;
   readonly report: SpecReport;
@@ -47,7 +47,7 @@ export interface SpecOptions {
 }
 
 /** Something the pages are built from does not agree with the rest. */
-export interface SpecWarning {
+interface SpecWarning {
   readonly kind: "two examples share a test" | "page name taken" | "report";
   readonly where: string;
   readonly what: string;

@@ -46,7 +46,7 @@ export const MOST_DECLARED = MOST_BYTES;
 const SEALED_FILE = /^sealed\/[0-9a-f]{2}\/[0-9a-f]{62}$/;
 
 /** One file an archive holds, as its central directory gives it. */
-export interface ArchiveEntry {
+interface ArchiveEntry {
   /** The archive's path in the pod. */
   readonly archive: string;
   /** The file's path. */

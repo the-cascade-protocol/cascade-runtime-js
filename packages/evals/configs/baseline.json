@@ -15,8 +15,6 @@
     "cascade-vocabulary": "main",
     "cascade-bridge-adapter-fhir-r4": "main",
     "cascade-bridge-adapter-ccda": "main",
-    "cascade-bridge-rs": "main",
-    "cascade-bridge-spec": "main",
     "cascade-runtime-js": "main"
   }
 }

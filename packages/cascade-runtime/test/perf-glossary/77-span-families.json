@@ -1,12 +1,6 @@
 {
   "families": [
     {
-      "startsWith": "bridge.query-",
-      "endsWith": ".rq",
-      "says": "The Bridge's query for {name}, which pulls those out of the converted source.",
-      "within": "arrivals.convert"
-    },
-    {
       "startsWith": "build.query-",
       "endsWith": ".ttl",
       "says": "Building the {name} answer file by asking the pod's facts its question.",

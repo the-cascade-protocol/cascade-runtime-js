@@ -1,20 +1,17 @@
-import type { AdaptersOf } from "./bridge.js";
-import {
-  BuildFailure,
-  CorePod,
-  type PodBuildOption,
-  type Performed,
-} from "./core-pod.js";
+import type { AdaptersOf } from "./adapter.js";
+import { folderBody, turtleCallId, type WriteCall } from "./audit.js";
+import { CorePod, type CorePodOptions, type Performed } from "./core-pod.js";
 import { StoryTime } from "./ids.js";
 import type { Files } from "./files.js";
 import type { Importer } from "./importer.js";
 import type { Layout } from "./layout.js";
 import { References } from "./references.js";
-import { SavedOutputBridge, stemsOf } from "./saved-output-bridge.js";
+import { savedOutputAdapter, stemsOf } from "./saved-output-adapter.js";
 import { CASCADE, type StepFile } from "./step.js";
-import type { StoreFactory } from "./store.js";
+import { type Rows, type StoreFactory, Union } from "./store.js";
+import { podFiles } from "./dataset.js";
 import type { ProposalAnswer, Step, StepKind, Story } from "./story.js";
-import { PAV, PROV } from "./words.js";
+import { PROV } from "./words.js";
 
 const FOAF = "http://xmlns.com/foaf/0.1/";
 
@@ -34,6 +31,8 @@ interface StorySide {
   readonly writer: (index: number) => CorePod;
   /** Who runs the pod at this step, by IRI: the subject, until a step says another does. */
   readonly runner: string;
+  /** The app the replay's write calls are made through, by its package URL. */
+  readonly app: string;
 }
 
 /** What a runtime performs of a model's proposal: the proposal as the story gives it, and what the person answers. */
@@ -52,6 +51,8 @@ export interface Proposal {
   /** The step's time, and the names it mints. */
   readonly time: StoryTime;
   readonly newStore: StoreFactory;
+  /** The app the write is made through, by its package URL, on a session for `person`. */
+  readonly app: string;
 }
 
 /**
@@ -61,8 +62,32 @@ export interface Proposal {
  */
 export type Proposer = (proposal: Proposal) => Promise<Performed>;
 
+/** What a runtime performs of a JSON write the story gives: the call, its body, and whose session it is made on. */
+export interface Writing {
+  readonly pod: CorePod;
+  /** `writes/<name>.json`: the body, one JSON object. */
+  readonly file: StepFile;
+  /** The call, `enter`, `judge`, `annotate` or `retract`. */
+  readonly call: string;
+  /** The requesting person of the session, by IRI, or null for a session for no one. */
+  readonly person: string | null;
+  readonly subject: string;
+  readonly address: string;
+  readonly layout: Layout;
+  readonly time: StoryTime;
+  readonly newStore: StoreFactory;
+  /** The app the call is made through, by its package URL. */
+  readonly app: string;
+}
+
+/**
+ * Makes the JSON call the story gives, on a session for the person, at the step's time, over the pod's files as they
+ * stand, and answers what the call answered.
+ */
+export type Writer = (writing: Writing) => Promise<Performed>;
+
 /** Performs a story's step by turning it into its inputs and calling the pod's step of its kind. */
-export type Perform = (
+type Perform = (
   pod: CorePod,
   step: Step,
   story: StorySide,
@@ -76,10 +101,10 @@ function inStory(folder: string, path: string): string {
 }
 
 /**
- * Whether the story saves Bridge output in `converted`, an import step's own folder under `bridge/`. A step whose
+ * Whether the story saves converted output in `converted`, an import step's own folder under `bridge/`. A step whose
  * folder holds any reads it; a step whose folder holds none has its download converted.
  */
-export async function savesBridgeOutput(
+async function savesConvertedOutput(
   source: Pick<Files, "list">,
   converted: string,
 ): Promise<boolean> {
@@ -92,46 +117,115 @@ async function withStoryFile(
   story: StorySide,
   path: string,
   perform: (file: StepFile) => Promise<Performed>,
+  writes?: "enter" | "judge",
 ): Promise<Performed> {
   const at = inStory(story.folder, path);
   const bytes = await story.source.read(at);
-  return bytes === undefined
-    ? pod.refuse(`${story.source.iri}${at} does not exist`)
-    : perform({ bytes, base: story.source.iri + at, name: path });
+  if (bytes !== undefined)
+    return perform({ bytes, base: story.source.iri + at, name: path });
+  const why = `${story.source.iri}${at} does not exist`;
+  return writes === undefined
+    ? pod.refuse(why)
+    : pod.refuseCall(
+        why,
+        await storyCall(story, writes, {
+          bytes: new Uint8Array(),
+          base: story.source.iri + at,
+          name: path,
+        }),
+      );
+}
+
+/** The import or the connect of the story's folder or file at `at`, made by whoever runs the pod through the replay's app with no id (U1). */
+async function bringingCall(
+  story: StorySide,
+  action: "import" | "connect",
+  at: string,
+): Promise<WriteCall> {
+  return {
+    requestingPerson: story.runner,
+    app: story.app,
+    action,
+    callId: undefined,
+    body: await folderBody(story.source, at),
+  };
+}
+
+/** The write call a story's file is, made by whoever runs the pod through the replay's app (U1). */
+async function storyCall(
+  story: StorySide,
+  action: "enter" | "judge",
+  file: StepFile,
+): Promise<WriteCall> {
+  return {
+    requestingPerson: story.runner,
+    app: story.app,
+    action,
+    callId: await turtleCallId(action, file.bytes, file.base, story.newStore),
+    body: file.bytes,
+  };
 }
 
 const SETTING = /<urn:cascade:revision-setting:([^>]+)>/g;
+const SETTING_IN_JSON = /(?<=")urn:cascade:revision-setting:([^"]+)(?=")/g;
 
 /**
  * A judgment's Turtle with each <urn:cascade:revision-setting:{version}> made the one revision that sets the version: a
- * revision's name depends on its run, so a story cannot write it. A version no revision sets, or several do, is the
- * story's mistake, and throws.
+ * revision's name depends on its run, so a story cannot write it. A JSON body names one as the string
+ * "urn:cascade:revision-setting:{version}", and has it made the revision's full name. A version no revision sets, or
+ * several do, is the story's mistake, and throws.
  */
 async function revisionsNamed(
+  story: Pick<StorySide, "layout" | "newStore">,
   pod: CorePod,
   bytes: Uint8Array,
+  json = false,
 ): Promise<Uint8Array> {
+  const pattern = json ? SETTING_IN_JSON : SETTING;
   const text = new TextDecoder().decode(bytes);
   const named = new Map<string, string>();
-  for (const [placeholder, version = ""] of text.matchAll(SETTING)) {
+  for (const [placeholder, version = ""] of text.matchAll(pattern)) {
     if (named.has(placeholder)) continue;
-    const { rows } = await pod.select(
+    const { rows } = await selectedOver(
+      story,
+      pod,
       `SELECT DISTINCT ?revision WHERE { ?revision <https://ns.cascadeprotocol.org/cascade#version> <${version}> }`,
     );
     const [only] = rows;
     const revision = only?.get("revision")?.value;
     if (rows.length !== 1 || revision === undefined)
       throw new Error(
-        `the judgment names the revision setting ${version}, which ${rows.length} revisions set, not one`,
+        `the ${json ? "write body" : "judgment's Turtle"} names the revision setting ${version}, which ${rows.length} revisions set, not one`,
       );
-    named.set(placeholder, `<${revision}>`);
+    named.set(placeholder, json ? revision : `<${revision}>`);
   }
   return new TextEncoder().encode(
     text.replace(
-      SETTING,
+      pattern,
       (placeholder) => named.get(placeholder) ?? placeholder,
     ),
   );
+}
+
+/**
+ * The query's rows over every file of the writer's pod: a story names what it judges by what the pod holds, so it reads
+ * the pod whole, as no app does.
+ */
+async function selectedOver(
+  {
+    layout,
+    newStore,
+  }: { readonly layout: Layout; readonly newStore: StoreFactory },
+  pod: CorePod,
+  query: string,
+): Promise<Rows> {
+  const union = new Union(newStore());
+  try {
+    await podFiles(pod.files, layout, pod.files.iri, union);
+    return await union.select(query);
+  } finally {
+    union.store.free?.();
+  }
 }
 
 const ACT_OF_STEP = /<urn:cascade:act-of-step:([^>]+)>/g;
@@ -181,7 +275,6 @@ function recording(
       free: () => adapter.free(),
       convert: async (document, options) => {
         const conversion = await adapter.convert(document, options);
-        if (conversion.detected === false) return conversion;
         const stem = stems.get(document.iri);
         if (stem === undefined)
           throw new Error(
@@ -194,7 +287,7 @@ function recording(
 }
 
 /**
- * An import: its export's or its download's documents, of any media type, converted by the Bridge output the story saved
+ * An import: its export's or its download's documents, of any media type, converted by the output the story saved
  * in the step's folder, or, where it saved none, by the `adapters` given. Those conversions' graphs are also written to `kept`,
  * where the story would save them.
  */
@@ -207,33 +300,42 @@ export function importing(
     if (happened.kind !== "import") throw new Error("the step is no import");
     const folder = inStory(story.folder, happened.export);
     const converted = inStory(story.folder, happened.converted);
+    const call = await bringingCall(story, "import", folder);
     if (
       adapters !== undefined &&
-      !(await savesBridgeOutput(story.source, converted))
+      !(await savesConvertedOutput(story.source, converted))
     ) {
       const stems =
         kept === undefined ? undefined : await stemsOf(story.source, folder);
       begun(story, step);
-      return pod.import(story.source, folder, async () => {
-        const loaded = await adapters();
-        return kept === undefined || stems === undefined
-          ? loaded
-          : recording(loaded, kept, converted, stems);
-      });
+      return pod.import(
+        story.source,
+        folder,
+        async () => {
+          const loaded = await adapters();
+          return kept === undefined || stems === undefined
+            ? loaded
+            : recording(loaded, kept, converted, stems);
+        },
+        undefined,
+        undefined,
+        call,
+      );
     }
-    const bridge = await SavedOutputBridge.of(story.source, {
+    const adapter = await savedOutputAdapter(story.source, {
       export: folder,
       converted,
     });
-    const adapter = await bridge.load({
-      iri: `${story.source.iri}${converted}/`,
-      files: new Map(),
-    });
     try {
       begun(story, step);
-      return await pod.import(story.source, folder, async () => () => [
-        adapter,
-      ]);
+      return await pod.import(
+        story.source,
+        folder,
+        async () => () => [adapter],
+        undefined,
+        undefined,
+        call,
+      );
     } finally {
       await adapter.free();
     }
@@ -246,18 +348,25 @@ export const PERFORMERS: Performers = {
     return pod.create();
   },
   import: importing(),
-  connect: (pod, step, story) => {
+  connect: async (pod, step, story) => {
     const { happened } = step;
     if (happened.kind !== "connect") throw new Error("the step is no connect");
+    const folder = inStory(story.folder, happened.folder);
+    const call = await bringingCall(story, "connect", folder);
     begun(story, step);
-    return pod.connect(story.source, inStory(story.folder, happened.folder));
+    return pod.connect(story.source, folder, call);
   },
   entry: async (pod, step, story) => {
     const { happened } = step;
     if (happened.kind !== "entry") throw new Error("the step is no entry");
     begun(story, step);
-    return withStoryFile(pod, story, happened.file, (entry) =>
-      pod.enter(entry, story.runner),
+    return withStoryFile(
+      pod,
+      story,
+      happened.file,
+      async (entry) =>
+        pod.enter(entry, story.runner, await storyCall(story, "enter", entry)),
+      "enter",
     );
   },
   judgment: async (pod, step, story) => {
@@ -265,17 +374,36 @@ export const PERFORMERS: Performers = {
     if (happened.kind !== "judgment")
       throw new Error("the step is no judgment");
     begun(story, step);
-    return withStoryFile(pod, story, happened.file, async (judgment) => {
-      const named = {
-        ...judgment,
-        bytes: await revisionsNamed(
-          pod,
-          actsNamed(story, judgment.bytes, happened.steps),
-        ),
-      };
-      // N16 is the pod's own (core.judge); a story differs from an app only in keeping the times and prov:used it states.
-      return pod.judge(named, story.runner);
-    });
+    return withStoryFile(
+      pod,
+      story,
+      happened.file,
+      async (judgment) => {
+        const named = {
+          ...judgment,
+          bytes: await revisionsNamed(
+            story,
+            pod,
+            actsNamed(story, judgment.bytes, happened.steps),
+          ),
+        };
+        // N16 is the pod's own (core.judge); a story differs from an app only in keeping the times and prov:used it states.
+        return pod.judge(
+          named,
+          story.runner,
+          await storyCall(story, "judge", judgment),
+        );
+      },
+      "judge",
+    );
+  },
+  message: (pod, step, story) => {
+    const { happened } = step;
+    if (happened.kind !== "message") throw new Error("the step is no message");
+    begun(story, step);
+    return withStoryFile(pod, story, happened.file, (message) =>
+      pod.keep(message),
+    );
   },
   reference: (pod, step, story) => {
     const { happened } = step;
@@ -383,12 +511,16 @@ export interface ReplayOptions {
   readonly performers?: Performers;
   /** What performs a model's proposal, if the runtime has a tool a model proposes a write through. */
   readonly proposer?: Proposer;
+  /** What makes a JSON write, if the runtime has the calls. */
+  readonly writer?: Writer;
   /** The runtime performing its acts, as N7 names it. */
   readonly runtime: string;
+  /** The app the story's write calls are made through, by its package URL (U1): the runtime's own package. */
+  readonly app: string;
+  /** A store kept beside each writer's pod, made over its files, which the matcher runs over (`CorePodOptions.keptStore`). */
+  readonly keptStore: CorePodOptions["keptStore"];
   /** The tables the pod is given, instead of the story's own `references/`. */
   readonly references?: () => Promise<References>;
-  /** When given, the files the build writes are rebuilt under the lens after every step and written to the pod. */
-  readonly build?: PodBuildOption;
 }
 
 /** The name the source's crate gives the folder, or else the folder's own. */
@@ -444,6 +576,7 @@ export class Replay {
       time: this.#time,
       importers: options.importers ?? [],
       runtime: options.runtime,
+      keptStore: options.keptStore,
       references:
         options.references ??
         (() =>
@@ -453,7 +586,6 @@ export class Replay {
             options.newStore,
             options.vocabulary,
           )),
-      ...(options.build === undefined ? {} : { build: options.build }),
     });
     const steps = standing?.steps ?? [];
     this.#steps = [...steps];
@@ -487,6 +619,34 @@ export class Replay {
         layout,
         time: story.time,
         newStore: story.newStore,
+        app: story.app,
+      }),
+    );
+  };
+
+  /** A JSON write, made by the runtime's `writer` on the file the story gives. */
+  readonly #write: Perform = (pod, step, story) => {
+    const { happened } = step;
+    if (happened.kind !== "write") throw new Error("the step is no write");
+    const { writer, story: told, layout } = this.#options;
+    if (writer === undefined)
+      throw new Error("this runtime has no JSON write calls");
+    story.time.begin(step.when);
+    return withStoryFile(pod, story, happened.file, async (file) =>
+      writer({
+        pod,
+        file: {
+          ...file,
+          bytes: await revisionsNamed(story, pod, file.bytes, true),
+        },
+        call: happened.call,
+        person: happened.nobody === true ? null : story.runner,
+        subject: told.subject,
+        address: told.address,
+        layout,
+        time: story.time,
+        newStore: story.newStore,
+        app: story.app,
       }),
     );
   };
@@ -506,7 +666,11 @@ export class Replay {
     const { happened } = step;
     const perform =
       (options.performers ?? PERFORMERS)[happened.kind] ??
-      (happened.kind === "proposal" ? this.#proposal : undefined);
+      (happened.kind === "proposal"
+        ? this.#proposal
+        : happened.kind === "write"
+          ? this.#write
+          : undefined);
     if (perform === undefined && happened.kind !== "runs") {
       this.#stopped = {
         step,
@@ -525,7 +689,9 @@ export class Replay {
       if (
         happened.kind === "entry" ||
         happened.kind === "judgment" ||
-        happened.kind === "proposal"
+        happened.kind === "message" ||
+        happened.kind === "proposal" ||
+        (happened.kind === "write" && happened.nobody !== true)
       ) {
         runner = await this.#runner(pod, writer);
         const by = await this.#personNamed(pod, happened.by);
@@ -536,6 +702,7 @@ export class Replay {
       }
       performed = await perform!(pod, step, {
         runner,
+        app: options.app,
         source: options.source,
         folder: options.folder,
         vocabulary: options.vocabulary,
@@ -551,10 +718,6 @@ export class Replay {
         },
       });
     } catch (error) {
-      if (error instanceof BuildFailure) {
-        this.#record(step, error.performed);
-        throw error;
-      }
       this.#stopped = {
         step,
         why: error instanceof Error ? error.message : String(error),
@@ -579,14 +742,27 @@ export class Replay {
   /** The subject when no name is given, else the related person whose record's current version has the name. */
   async #personNamed(pod: CorePod, name: string | undefined): Promise<string> {
     if (name === undefined) return this.#options.story.subject;
-    const { rows } = await pod.select(
-      `SELECT DISTINCT ?person WHERE { ?person a <${CASCADE}RelatedPerson> ; <${PAV}hasCurrentVersion>/<${FOAF}name> ${JSON.stringify(name)} }`,
+    const { rows } = await selectedOver(
+      this.#options,
+      pod,
+      `SELECT DISTINCT ?person ?version WHERE { ?person a <${CASCADE}RelatedPerson> . ?version <${PROV}specializationOf> ?person ; <${FOAF}name> ${JSON.stringify(name)} }`,
     );
-    const [only] = rows;
-    const person = only?.get("person")?.value;
-    if (rows.length !== 1 || person === undefined)
+    const named = rows.map((row) => [
+      row.get("person")?.value ?? "",
+      row.get("version")?.value ?? "",
+    ]);
+    const current = await pod.currentOf(named.map(([person]) => person!));
+    const people = [
+      ...new Set(
+        named.flatMap(([person, version]) =>
+          current.get(person!) === version ? [person!] : [],
+        ),
+      ),
+    ];
+    const [person] = people;
+    if (people.length !== 1 || person === undefined)
       throw new Error(
-        `the pod holds ${rows.length === 0 ? "no" : String(rows.length)} related person${rows.length === 1 ? "" : "s"} named ${name}`,
+        `the pod holds ${people.length === 0 ? "no" : String(people.length)} related person${people.length === 1 ? "" : "s"} named ${name}`,
       );
     return person;
   }

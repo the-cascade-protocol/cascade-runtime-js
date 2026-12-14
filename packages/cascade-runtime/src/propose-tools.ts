@@ -3,10 +3,11 @@
 // `TOOLS`, which every door may offer: a door that cannot ask the person is offered none of these, and a door offers them
 // by choosing to import this module.
 import { Refusal } from "@cascade-runtime/runtime/refusal";
+export type { StoreCalls } from "@cascade-runtime/pod-store";
+export { STORE_TOOLS } from "./pod-tools.js";
 import {
   checked,
   type DeclaredTool,
-  PROVENANCE_QUESTION,
   type OfferedTool,
   TOOLS,
   type PodTool,
@@ -139,7 +140,7 @@ const DECLARED: DeclaredTool[] = [
   },
   {
     name: "propose_judgment",
-    description: `Proposes a judgment of records the pod holds, in the person's name: that records are the same thing, different things, or entered in error. A record is named by its IRI, as ask's rows give it (a row names its entry, and ${PROVENANCE_QUESTION} gives its records). ${PROPOSAL_ANSWERS}`,
+    description: `Proposes a judgment of records the pod holds, in the person's name: that records are the same thing, different things, or entered in error. A record is named by its IRI, as get_entry gives an entry's members and get_record gives the record. ${PROPOSAL_ANSWERS}`,
     inputSchema: {
       type: "object",
       properties: {

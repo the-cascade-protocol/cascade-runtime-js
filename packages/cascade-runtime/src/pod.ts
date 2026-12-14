@@ -1,39 +1,33 @@
 import {
-  type BesideDatabase,
   clock,
   codeIri,
   CorePod,
-  DATABASE_BESIDE,
-  DATABASE_KEY_BESIDE,
   type DeriveKey,
   EncryptedFiles,
-  keptBesideName,
   type Files,
+  type KeptStore,
   type Head,
+  iri,
+  literal,
   type Importer,
-  type ConvertBudget,
   type ImportProgress,
   type IndexEntry,
   type Layout,
-  LAYOUT_FILE,
-  lenses,
-  type Loaded,
-  QUERIES,
+  type LoadedAdapter,
   ofMediaType,
-  type WasmBridge,
   type AdaptersOf,
   type Exported,
   exportedNames,
   ExportedFiles,
-  isPageKey,
-  type ListColumn,
+  fileBytes,
+  filesBody,
+  folderBody,
+  isFileBytes,
   MemoryFiles,
   podRevision,
-  type PageAsked,
   type PodKey,
   SealedIndex,
   podStated,
-  questions,
   randomId,
   RDF,
   readText,
@@ -41,32 +35,43 @@ import {
   Refusal,
   type Store,
   type StoreFactory,
-  tableTerms,
+  storeMatcherInputs,
+  type StoreRuleList,
+  type StoreTables,
   type Triple,
+  turtleCallId,
   Union,
-  type VocabularyBuild,
-  type VocabularyQuery,
-  withLists,
+  type WriteCall,
 } from "@cascade-runtime/runtime";
+import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
+import { type Agreement, storeAgreement } from "./pod-tools.js";
+import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
-import {
-  answerKey,
-  Answers,
-  type AnswerStore,
-  type Described,
-} from "./answers.js";
-import { checkJudgment, judged } from "./judging.js";
+import { type Described, Description } from "./described.js";
+import { checkJudgment, judged, type Judging } from "./judging.js";
 import { acceptOptions } from "./options.js";
+import { type PodRefs, podRefs } from "./refs.js";
 import { THIS_JUDGMENT } from "./proposals.js";
-import type { Row, TextRow } from "./row-text.js";
-import { currentOf, ofKinds, shipped, type Tables } from "./tables.js";
+import type { TextRow } from "./row-text.js";
+import { requestingPersonOf, type Session } from "./session.js";
+import { bodyRefusal } from "./api-check.js";
+import type {
+  ConnectAnswer,
+  ImportAnswer,
+  NotWritten,
+} from "./api.generated.js";
+import {
+  type JsonCall,
+  judgmentTurtle,
+  type WriteContext,
+  writeCall,
+} from "./writes.js";
+import { withTurtleWrites } from "./turtle-writes.js";
+import { ofKinds, shipped, type Tables } from "./tables.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-const PROV = "http://www.w3.org/ns/prov#";
 const PAV = "http://purl.org/pav/";
-const BRIDGE = "https://ns.cascadeprotocol.org/bridge/v1-draft#";
 const TYPE = `${RDF}type`;
-const PREFIXES = `PREFIX cascade: <${CASCADE}> PREFIX prov: <${PROV}> PREFIX pav: <${PAV}> PREFIX bridge: <${BRIDGE}>`;
 const UUID = "urn:uuid:";
 
 /** A name as a person reads it, its runs of white space one space. */
@@ -84,29 +89,13 @@ function sorted(counts: Map<string, number>): Record<string, number> {
 
 export type { Exported, ImportProgress } from "@cascade-runtime/runtime";
 
-/**
- * `timeBudgetSeconds` (a positive number) and `memoryBudgetMiB` (a positive whole number, up to the Bridge's own cap)
- * hold each document's conversion to the seconds and the heap they name; a conversion that passes either rejects the import with a `BridgeError` of kind `bridge`
- * and the import files nothing. Left out, a conversion may take 120 seconds or 4 seconds a megabyte of its document, the
- * more of the two, and the Bridge's own heap, 1024 MiB.
- */
-export interface ImportOptions extends ConvertBudget {
+export interface ImportOptions {
   /**
-   * The profiles the person confirmed are theirs: the import files an About for the owner for each one that a version
-   * it wrote names, when no counting About or counting NotAbout answers it. An export the pod already holds wrote no
-   * version, so a re-import claims nothing, whatever the list: claim a profile found through
-   * `profile/What needs review` with `ownerAbout`. An import claims no profile by itself, and `true` is refused.
-   *
-   * A function takes the profiles the import's versions name, each once, in a frozen list, and returns the list: an app that learns
-   * them only from the import imports and claims in this one call, where the import and each claim would rebuild
-   * the pod, and these share one rebuild. It is called once, after the documents are converted and filed and before
-   * the claims, and not at all for an import that is refused. What it returns that the import does not name is
-   * ignored, as a list's is, and a result that is no list of IRIs throws a `TypeError`, with the import filed and no
-   * claim. It is not awaited: the profiles are in hand, and an app that must ask the person first claims with
-   * `pod.judge`.
+   * Has each document checked against the schema its format publishes (HL7's JSON Schema for FHIR R4, the CDA schema
+   * for C-CDA): what a document breaks is listed in the result's `schemaRulesBroken`, and the import goes on. Left out,
+   * the check is not made and costs nothing.
    */
-  readonly claimProfiles?:
-    readonly string[] | ((named: readonly string[]) => readonly string[]);
+  readonly sourceSchema?: boolean;
   /**
    * Runs the matcher on the import; on unless false. An import stopped before its match, or made with this false and
    * never matched, is matched at the pod's next open, and before the next import, connect, entry or `match()`.
@@ -114,6 +103,15 @@ export interface ImportOptions extends ConvertBudget {
   readonly match?: boolean;
   /** Told as each part of the import begins, with what is done so far; the import goes on once what it returns settles. */
   readonly onProgress?: (progress: ImportProgress) => void | Promise<void>;
+}
+
+/** The first path of `files` whose value is no file's bytes (`isFileBytes`), with that value. */
+function badFile(
+  files: ReadonlyMap<unknown, unknown>,
+): { path: unknown; file: unknown } | undefined {
+  for (const [path, file] of files)
+    if (!isFileBytes(file)) return { path, file };
+  return undefined;
 }
 
 function shown(value: unknown): string {
@@ -124,86 +122,100 @@ function shown(value: unknown): string {
   }
 }
 
-function isProfileList(given: unknown): given is readonly string[] {
-  return (
-    Array.isArray(given) &&
-    given.every((profile) => typeof profile === "string" && profile !== "")
+const object = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** The options of a JavaScript call as its JSON body holds them: a key left undefined is no key. */
+const asJson = (options: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(options).filter(([, value]) => value !== undefined),
   );
+
+/** The `urn:uuid:` id a session's import or connect carried, of any case, which its audit record names (U1). */
+const callIdOf = (id: unknown): string | undefined =>
+  typeof id === "string" && /^urn:uuid:/i.test(id) ? id : undefined;
+
+/** A matcher run as an import's or a connect's answer gives it: what it wrote, the run, or why it was refused. */
+function matcherRun({ wrote, activity, refused }: Done) {
+  return {
+    wrote: [...wrote],
+    ...(activity === undefined ? {} : { activity }),
+    ...(refused === undefined ? {} : { refused }),
+  };
 }
 
-/** Throws for an option `pod.import` does not take; the browser's pod checks before it loads the engine. */
-export function acceptImportOptions(options: ImportOptions): void {
-  acceptOptions("pod.import", options, {
-    claimProfiles: true,
-    match: true,
-    onProgress: true,
-    timeBudgetSeconds: true,
-    memoryBudgetMiB: true,
-  });
-  if (options === undefined) return;
-  const { claimProfiles, timeBudgetSeconds, memoryBudgetMiB } = options;
-  if (
-    claimProfiles !== undefined &&
-    typeof claimProfiles !== "function" &&
-    !isProfileList(claimProfiles)
-  )
-    throw new TypeError(
-      `pod.import options.claimProfiles takes the list of the profile IRIs the person confirmed, or a function of the profiles the import names that returns it, not ${shown(claimProfiles)}: an import claims no profile by itself. To claim one profile at a time, file its About with pod.judge, then call pod.match(activity).`,
-    );
-  if (
-    timeBudgetSeconds !== undefined &&
-    !(Number.isFinite(timeBudgetSeconds) && timeBudgetSeconds > 0)
-  )
-    throw new TypeError(
-      `pod.import options.timeBudgetSeconds is not a finite number of seconds above zero: ${String(timeBudgetSeconds)}`,
-    );
-  if (
-    memoryBudgetMiB !== undefined &&
-    !(Number.isInteger(memoryBudgetMiB) && memoryBudgetMiB > 0)
-  )
-    throw new TypeError(
-      `pod.import options.memoryBudgetMiB is not a positive whole number of MiB: ${String(memoryBudgetMiB)}`,
-    );
+/**
+ * A store kept beside a pod (#1124), made from the pod's files when it opens, told of every file a step writes, and
+ * read for what the pod holds of the records a step names; its reads are the store's calls. Every pod keeps one: a
+ * host gives it from `@cascade-runtime/pod-store`.
+ */
+export type KeepStore = (
+  pod: Pick<Files, "read" | "list">,
+  address: string,
+  beside: StoreBeside | undefined,
+  inputs: StoreInputs,
+) => Promise<KeptStore & { readonly reads: StoreCalls }>;
+
+/**
+ * What a store kept beside a pod is given beside its files: what the matcher reads, the tables whose rows the pod's
+ * codes find and the rule list its check (M7) runs under, and the layout, whose rebuilt files it does not hold.
+ */
+interface StoreInputs {
+  matcher?(): Promise<{
+    readonly tables: StoreTables;
+    readonly ruleList: () => Promise<StoreRuleList | undefined>;
+  }>;
+  readonly layout: Layout;
 }
 
-/** Throws for an option `pod.ask` does not take; the browser's pod checks before it reads its kept answers. */
-export function acceptAskOptions(options: { lens?: string }): void {
-  acceptOptions("pod.ask", options, { lens: true });
+/** What a store kept beside a pod reads under `references`, as a read reads it. */
+function storeInputs(parts: Parts, references: References): StoreInputs {
+  return {
+    matcher: async () =>
+      storeMatcherInputs(references, parts.vocabulary, false, parts.newStore),
+    layout: parts.layout,
+  };
+}
+
+/**
+ * Where a store may be kept between sessions, for a pod in a folder that is not encrypted: a file beside the pod's
+ * database, and the pod's revision, which the store compares with the one it was kept at to tell whether it is current.
+ */
+export interface StoreBeside {
+  readonly path: string;
+  revision(): Promise<string>;
 }
 
 export interface Pod {
   /** The pod's naming base, ending in a slash. */
   readonly address: string;
+  /** The store's calls over the pod: every pod keeps a store beside it (#1124). */
+  readonly store: StoreCalls;
+  /** Short references to the pod's things: one made from a full name, resolved back, found in a text, and checked. */
+  readonly refs: PodRefs;
   /** The one cascade:Subject. */
   readonly subject: string;
   /** The pod's owner, who acts in it as the subject: the subject's IRI. */
   readonly owner: string;
   /**
    * What the open gives the pod: the app's newer tables (O1, O2), and a matcher run for each arrival no run is informed
-   * by (`pod/Which arrivals has the matcher not taken`), an import, entry session, connect or sync a stop left
+   * by (the store's `notTaken`), an import, entry session, connect or sync a stop left
    * unmatched. Settled to undefined, by the time the first call made on the pod returns, when the tables had not changed
-   * and the pod's database, where it holds the pod, names no arrival owed: that is one query of it, asked before any
-   * call is answered, which `ask` and `askPage` wait for as they wait for the database. Where no database holds the pod
-   * (a browser's, or a folder pod whose `pod.db` is missing or stale) nothing is asked at the open, and the arrivals are
-   * matched by the pod's next write or the first call that reads its build but `look`, which waits for them: then
-   * `opened` is undefined and their files are not in it. A match that fails there is made again by the next write or
-   * `pod.match()`, never by a read: the reads after it are answered over the pod as it stands. A run the rules refuse is
-   * made no more by a read and does not stop the other arrivals owed; a later run of the matcher (`pod.match()`, or an
-   * import, connect or entry that matches: `match: false` tells nothing) tells of it as its `refused` only if the rules
-   * refuse it again, so a session that only reads is not told.
+   * and the store kept beside the pod names no arrival owed: that is one read of it, made before any call is
+   * answered, which every read waits for as it waits for the store. A run the rules refuse does not stop the other
+   * arrivals owed, and is `refused`; the arrival stays owed for the next open or run of the matcher.
    * Otherwise it runs after `openPod` returns, as the pod's first step, and `opened` settles once the step and the
    * rebuild after it have run, with the files the step wrote, and rejects as a step that fails rejects its call. The
    * step starts once the pod has no call queued or running at a turn of the timers, so the calls made as `openPod`
    * returns, and those made from their answers, run before it, on the pod as it was opened; calls that keep the queue
    * busy hold it back for at most 2 s of them, and `close` starts it. A `close` that comes first runs the open for
-   * changed tables and leaves the matches for the next open. Once it runs, a question by name is answered from `pod.db`,
-   * as during any step, or else with the rows kept for the pod as it was opened, where they were kept,
+   * changed tables and leaves the matches for the next open. Once it runs, the store's calls answer as during any step,
    * `unheldTableVersions` with the versions read over the pod as it was opened, and any other call, `close` too, waits
-   * for the step. A browser's pod drawn from its kept answers settles it once a call opens the pod with the engine, as
+   * for the step. A browser's pod drawn from its `pod.json` settles it once a call opens the pod with the engine, as
    * that open's, or at `close`, to undefined.
    */
   readonly opened: Promise<Opened | undefined>;
-  /** Whether its files and its kept answers are sealed under a key only its secret opens. */
+  /** Whether its files and its `pod.json` are sealed under a key only its secret opens. */
   readonly encrypted: boolean;
   /**
    * Whether a title was given when the pod was made, or since by `retitle`. A pod made with none is named for its
@@ -218,97 +230,50 @@ export interface Pod {
   readonly head: Head | undefined;
   /**
    * The export or download at the path, or the files the app holds of one. It reads the pod's records of the servers and
-   * authors it holds and writes nothing: the matches the pod is owed (`opened`) cannot change its answer, so they are
-   * not made for it.
+   * authors it holds and writes nothing.
    */
   look(exported: string | Exported): Promise<readonly ExportSource[]>;
-  import(
-    exported: string | Exported,
-    options?: ImportOptions,
-  ): Promise<Imported>;
   /**
-   * A connect to a server, saved as `connectFiles` saves it: its act and a version of the server's record (A16), and the
-   * matcher run taking the server (M20), on unless false.
+   * A session for the person `requestingPerson` names, which every write is made on: the pod's subject or a related
+   * person it holds, by a `person:` reference or IRI, or null for no one, given so on purpose. Nothing defaults, and
+   * nothing is authenticated. The pod itself writes nothing a person said: each write is a session's, and leaves an
+   * audit record naming the person, the app the pod was opened with and the call (U1), which `store.audit` lists.
+   * Throws `Refusal` for a pod opened with no app, and for a person left out, empty, or not held.
    */
-  connect(saved: Exported, options?: { match?: boolean }): Promise<Done>;
+  session(options: { requestingPerson: string | null }): Promise<Session>;
   /**
-   * An entry, matched as `connect` is. One whose session names no recorder (`cascade:EntererRole`) is recorded by
-   * `recorder`, whoever is running the pod when it is made, by the IRI that names them in the pod: the subject, or a
-   * related person's record. It is the subject unless the app says another.
-   */
-  enter(
-    turtle: string,
-    options?: { match?: boolean; recorder?: string },
-  ): Promise<Done>;
-  /**
-   * What `enter` would say to the entry, writing nothing: `refused` with why when the vocabulary refuses it or it states
-   * a property the vocabulary does not declare, else its `statements` and the `labels` the vocabulary gives its terms.
+   * What an entry would be told, writing nothing: `refused` with why when the vocabulary refuses it or it states a
+   * property the vocabulary does not declare, else its `statements` and the `labels` the vocabulary gives its terms.
    */
   checkEntry(turtle: string): Promise<{
     refused?: string;
     statements?: readonly Triple[];
     labels?: ReadonlyMap<string, string>;
   }>;
-  judge(turtle: string, options?: { recorder?: string }): Promise<Done>;
-  /** Why `judge` would fail on the Turtle before the pod's rules are asked, or nothing, writing nothing. */
+  /** Why filing the judgment's Turtle would fail before the pod's rules are asked, or nothing, writing nothing. */
   checkJudgment(turtle: string): Promise<string | undefined>;
   /**
    * A matcher run taking the import, entry session or connect `activity` made, or, with none, a recheck of the pod's
    * joins (M7), which takes no record an arrival brought by itself. Before either, the pod matches each arrival no run
    * took, as a step of its own, so a stop between an arrival and its run is made good here, as at the next open; an
-   * older run the rules refuse is the call's refusal. A refusal of the match a read of the pod's build made for it
-   * (`opened`) is kept nowhere: this call asks again, and tells it only if the rules refuse the run again; a session that
-   * only reads is not told.
+   * older run the rules refuse is the call's refusal.
    */
   match(activity?: string): Promise<Done>;
   /**
-   * The named question's rows. One with a `.sql` beside its `.rq`, under the app's lens, is answered from the database
-   * kept beside a pod in a folder when that holds the pod as it stands, without waiting for a call made before it: its
-   * rows are those of the pod as the last finished step left it, so ask after awaiting a step for the rows it changed.
-   * While the open's matcher run is held, a question without a database answer gets the rows kept before the run until
-   * a write is called, and between the end of the run's rebuild and `pod.opened` settling `ask` still gives those rows
-   * where `askPage` waits for the run's.
-   */
-  ask(question: string, options?: { lens?: string }): Promise<Row[]>;
-  /** A query of your own gives text in every column: the vocabulary declares no list column for it. */
-  ask(
-    question: { query: string },
-    options?: { lens?: string },
-  ): Promise<TextRow[]>;
-  ask(
-    question: string | { query: string },
-    options?: { lens?: string },
-  ): Promise<Row[]>;
-  /**
-   * A page of the named question's rows: those of the first `size` entries after the key `after`, or from the first
-   * entry when none is given, which joined page after page are the rows `ask` gives, in its order; a page never splits
-   * an entry's rows. `next` is the key to ask the next page after, none on the last page. A key holds while the pod is
-   * not changed. Answered as `ask` is: from the pod's database without waiting, where it can be. Throws `Refusal` for a
-   * size that is no whole number above 0, a key of no page's shape, or, where the rows are paged from the store, a key no
-   * page of it gave.
-   */
-  askPage(
-    question: string,
-    options: { size: number; after?: string; lens?: string },
-  ): Promise<Page>;
-  /**
    * How each report of a variant stands to the row of the variant classifications table the app holds that the variant
    * finds (`tables/agreement.rq`): the report's entry (`report`), the row (`row`), the version (`origin`) and the
-   * `verdict`. It is answered over the app's current version of the table, kept as an answer is. It writes nothing but,
-   * where it is the first read of the build of a pod with no database, the matches the pod is owed (`opened`). Where a
-   * database holds the pod and an arrival is owed, a call made before the open's step starts (at the next timer turn)
-   * runs before it, over the pod as it was.
+   * `verdict`. It is answered over the app's current version of the table, kept as an answer is, and writes nothing.
+   * Where an arrival is owed, a call made before the open's step starts (at the next timer turn) runs before it, over
+   * the pod as it was.
    */
-  agreement(): Promise<TextRow[]>;
+  agreement(): Promise<Agreement[]>;
   /**
    * The classes the app's tables give each active medication of the pod
    * (`tables/medication-classes-through-precise-ingredients.rq`): the entry
    * (`entry`), its `medication`, the `class`, the `relation` the class row gives it, the version of the drug classes
    * table that holds the row (`origin`) and the code the row is on (`through`). It is answered over the current
-   * versions of the tables, and reads the pod. It writes nothing but, where it is the first read of the build of a pod
-   * with no database, the matches the pod is owed (`opened`), which can join the records it reads. Where a database
-   * holds the pod and an arrival is owed, a call made before the open's step starts (at the next timer turn) runs
-   * before it, over the pod as it was. A combination product is in no class: MED-RT classes none.
+   * versions of the tables and the medication entries the pod's store gives, and writes nothing. A combination product
+   * is in no class: MED-RT classes none.
    */
   medicationClasses(): Promise<TextRow[]>;
   /**
@@ -317,26 +282,22 @@ export interface Pod {
    * its `required` as LOINC writes it, the panel `via` whose row lists it, the version of the panel members table that
    * holds the row (`origin`) and the `entry` of the pod's result for it. A required member the pod has no result for is a
    * row with no `entry`. A member reached directly and through a nested panel is a row for each `via`, and a member with
-   * several results a row for each. It is answered over the current versions of the tables, and reads the pod. It
-   * writes nothing but, where it is the first read of the build of a pod with no database, the matches the pod is owed
-   * (`opened`), which can join the records it reads. Where a database holds the pod and an arrival is owed, a call made
-   * before the open's step starts (at the next timer turn) runs before it, over the pod as it was.
+   * several results a row for each. It is answered over the current versions of the tables and the lab result entries
+   * the pod's store gives, and writes nothing.
    */
   panelResults(panel: string): Promise<TextRow[]>;
   /**
-   * The reference table versions that joined each entry's records (`tables/joined-by.rq`): the `entry` and the version
-   * (`used`) that a counting machine Same cited while joining one of its records. The rule list and the records'
-   * versions are never among them, a Same that no longer counts names nothing, and an entry joined without a table has no
-   * row. It reads the pod. It writes nothing but, where it is the first read of the build of a pod with no database,
-   * the matches the pod is owed (`opened`), which are what it reports. Where a database holds the pod and an arrival is
-   * owed, a call made before the open's step starts (at the next timer turn) runs before it, over the pod as it was.
+   * The reference table versions that joined each entry's records, as the pod's store gives them (`tables/joined-by.rq`
+   * says the same in SPARQL): the `entry` and the version (`used`) that a counting machine Same cited while joining one
+   * of its records. The rule list and the records' versions are never among them, a Same that no longer counts names
+   * nothing, and an entry joined without a table has no row.
    */
   joinedBy(): Promise<TextRow[]>;
   /**
    * The current table versions the pod names that the app's tables do not hold, of each series a matcher Same used
    * another version of: such a Same counts where a device holds the version and its rows join the members, and not on
    * this one (M7). It reads the pod and writes nothing, and, while `opened` is pending, answers over the pod as it was
-   * opened, without waiting for it. Undefined while they are not known: a browser's pod drawn from its kept answers knows
+   * opened, without waiting for it. Undefined while they are not known: a browser's pod drawn from its `pod.json` knows
    * them once the engine has opened it.
    */
   unheldTableVersions(): Promise<readonly string[] | undefined>;
@@ -353,7 +314,7 @@ export interface Pod {
 export interface ExportSource {
   /** Where the export says the records came from: the hospital, or the document's custodian. */
   readonly name?: string;
-  /** A FHIR source's server base URL, normalised as the Bridge does. */
+  /** A FHIR source's server base URL, normalised as an adapter does. */
   readonly server?: string;
   /** How many of each kind. */
   readonly records: Readonly<Record<string, number>>;
@@ -381,79 +342,6 @@ export interface Done {
   readonly matched?: Done;
 }
 
-/** A page of a question's rows, and the key to ask the next page after; none on the last page. */
-export interface Page {
-  readonly rows: Row[];
-  readonly next?: string;
-}
-
-/** What starts a key `askPage` gives when it pages the rows `ask` gave, rather than the pod's database: never a sort key's. */
-const ROWS_PAGE = "@";
-
-/** Throws for options `pod.askPage` does not take, and for a size that is no whole number above 0. */
-export function acceptPageOptions(options: {
-  size: number;
-  after?: string;
-  lens?: string;
-}): void {
-  acceptOptions("pod.askPage", options, {
-    size: true,
-    after: true,
-    lens: true,
-  });
-  if (!Number.isSafeInteger(options?.size) || options.size < 1)
-    throw new Refusal(
-      `a page's size is a whole number above 0, not ${String(options?.size)}`,
-    );
-  if (options.after !== undefined && typeof options.after !== "string")
-    throw new Refusal(
-      `a page is asked after a key, not ${String(options.after)}`,
-    );
-}
-
-/** A key that is no key a page of the question gave. */
-const noKey = (question: string, after: string): Refusal =>
-  new Refusal(
-    `${after} is no key a page of ${question} gave, or the pod changed since; ask its first page again`,
-  );
-
-/** The entries before the page a key of the rows `ask` gave names. */
-function entriesBefore(question: string, after: string): number {
-  const counted = after.startsWith(ROWS_PAGE)
-    ? Number(after.slice(ROWS_PAGE.length))
-    : Number.NaN;
-  if (!Number.isSafeInteger(counted) || counted < 0)
-    throw noKey(question, after);
-  return counted;
-}
-
-/**
- * The page of `size` entries of the rows after the key, the rows being those `ask` gave: an entry is a run of rows with
- * one `entry`, and a row with none is an entry of its own. The key counts the entries before the page.
- */
-export function pageOfRows(
-  question: string,
-  rows: readonly Row[],
-  size: number,
-  after?: string,
-): Page {
-  const start = after === undefined ? 0 : entriesBefore(question, after);
-  const entries: Row[][] = [];
-  let entry: unknown;
-  for (const row of rows) {
-    const last = entries.at(-1);
-    if (last !== undefined && row.entry !== undefined && row.entry === entry)
-      last.push(row);
-    else entries.push([row]);
-    entry = row.entry;
-  }
-  const end = start + size;
-  const page = entries.slice(start, end).flat();
-  return end < entries.length
-    ? { rows: page, next: `${ROWS_PAGE}${end}` }
-    : { rows: page };
-}
-
 export interface Opened extends Done {
   /** The versions the pod names that the app does not hold, which it is matched without (O2). */
   readonly unheld: readonly string[];
@@ -469,7 +357,7 @@ export interface Imported extends Done {
     readonly changeTime: string;
   }[];
   /**
-   * What each document this import brought held that its adapter does not carry, as the Bridge counted it: the document
+   * What each document this import brought held that its adapter does not carry, as the adapter counted it: the document
    * and its file as the import knows it, the place in its source's schema, how many nodes stand there and the address of
    * the first. Absent where there is none: a document the pod already held is not converted again, and an adapter that
    * lists no field it carries returns none.
@@ -481,17 +369,24 @@ export interface Imported extends Done {
     readonly count: number;
     readonly first: string;
   }[];
-  readonly claimedProfiles: readonly {
-    readonly profile: string;
-    readonly judgment: string;
+  /**
+   * What each document this import brought breaks of its format's schema, where the import asked for that check with
+   * `sourceSchema`: the document and its file, the place in it, and what the schema's checker says. Absent where there
+   * is none.
+   */
+  readonly schemaRulesBroken?: readonly {
+    readonly document: string;
+    readonly path: string;
+    readonly at: string;
+    readonly message: string;
   }[];
   /**
    * The profiles of the versions this import wrote that no counting About or counting NotAbout answers. An export the pod
    * already holds wrote none, so a re-import lists nothing in any of the three lists: a profile left unclaimed is found
-   * again through `profile/What needs review`.
+   * again through `profile/What needs review`, and claimed with a session's `judge` About.
    */
   readonly unclaimedProfiles: readonly string[];
-  /** The profiles of the versions this import wrote that a counting NotAbout answers and no person's About stands against: an import claims none. */
+  /** The profiles of the versions this import wrote that a counting NotAbout answers and no person's About stands against. */
   readonly disclaimedProfiles: readonly string[];
   /** The profiles of the versions this import wrote that a person's About stands against a counting NotAbout, which `profile/What needs review` lists. */
   readonly heldBackProfiles: readonly string[];
@@ -506,29 +401,20 @@ export interface Folder {
   readonly name: string;
 }
 
-export interface LoadedBridge {
+export interface LoadedAdapters {
   /** The adapters `cascade-runtime.json` names, loaded into it, by the media type each reads. */
   readonly adapters: AdaptersOf;
   close(): Promise<void>;
 }
 
-/** The adapters `load` puts into the Bridge, each freed before the Bridge closes; the Bridge closes if `load` fails. */
-export async function bridgeLoaded(
-  bridge: WasmBridge,
-  load: (bridge: WasmBridge) => Promise<readonly Loaded[]>,
-): Promise<LoadedBridge> {
-  let loaded: readonly Loaded[];
-  try {
-    loaded = await load(bridge);
-  } catch (error) {
-    bridge.close();
-    throw error;
-  }
+/** The adapters loaded, by the media type each reads; closing frees each. */
+export function adaptersLoaded(
+  loaded: readonly LoadedAdapter[],
+): LoadedAdapters {
   return {
     adapters: ofMediaType(loaded),
     close: async () => {
       await Promise.allSettled(loaded.map(({ adapter }) => adapter.free()));
-      bridge.close();
     },
   };
 }
@@ -539,7 +425,6 @@ export interface Parts {
   /** The runtime performing a pod's acts, as N7 names it. */
   readonly performer: string;
   readonly layout: Layout;
-  readonly build: VocabularyBuild;
   /** The lens `cascade-runtime.json` names. */
   readonly lens: string;
   readonly importers: readonly Importer[];
@@ -549,32 +434,24 @@ export interface Parts {
   /** What derives the key an encrypted pod's secret opens it with. */
   readonly derive: DeriveKey;
   folder(path: string, iri?: string): Folder;
-  /** Where the answers of a pod in a folder are kept; none when nothing may be kept. */
-  readonly answers?: AnswerStore;
-  /** Where the build of a pod in a folder is kept beside it when its answers are not; none when it may not be. */
-  readonly builtBeside?: (folder: string) => Files;
-  /**
-   * The database a pod in a folder keeps beside it, by its path: at `pod.db`, or at `name`, a path beside the pod, as a
-   * sealed pod keeps it under a keyed name; none where nothing is kept beside it.
-   */
-  readonly databaseBeside?: (
-    folder: string,
-    name?: string,
-  ) => BesideDatabase | Promise<BesideDatabase>;
-  /** What the code that runs is, by its bytes, where the performer does not name it exactly; a kept build names it. */
-  readonly builtCode?: string;
+  /** The files kept beside a pod in a folder, where its `pod.json` is; none keeps no `pod.json`. */
+  readonly beside?: (folder: string) => Files;
   /** The export or download at the path, as the files it is in and its name there, or why no path is read. */
   exportAt(path: string): Export | string;
-  loadBridge(): Promise<LoadedBridge>;
+  loadAdapters(): Promise<LoadedAdapters>;
+  /** Makes the store every pod keeps beside it (#1124). */
+  readonly keepStore: KeepStore;
+  /** The file the store of a pod in the folder is kept in between sessions; none keeps it in memory. */
+  readonly storeBeside?: (folder: string) => string;
 }
 
 /** An export or a download as the importers are given it: the files it is in, and its name there. */
-export interface Export {
+interface Export {
   readonly files: Pick<Files, "read" | "list">;
   readonly name: string;
 }
 
-/** A server's base URL as a Bridge normalises it: scheme and host lower-cased, every trailing slash removed. */
+/** A server's base URL as an adapter normalises it: scheme and host lower-cased, every trailing slash removed. */
 function normalised(server: string): string {
   const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(server);
   const lowered =
@@ -589,70 +466,18 @@ function compared(a: string | undefined, b: string | undefined): number {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-/** Whether the query is a SELECT: its first word, after comments and its prologue. */
-function isSelect(query: string): boolean {
-  const code = query.replace(/(^|\s)#[^\n]*/g, "$1");
-  const body = code.replace(
-    /^\s*((BASE\s*<[^>]*>|PREFIX\s+[^\s:]*:\s*<[^>]*>)\s*)*/i,
-    "",
-  );
-  return /^SELECT\b/i.test(body);
-}
+/** Where the vocabulary keeps its queries. */
+const QUERIES = "queries/";
 
-const read = new WeakMap<
-  Files,
-  Promise<{
-    readonly questions: ReadonlyMap<string, VocabularyQuery>;
-    readonly lenses: readonly string[];
-    readonly layout: string;
-  }>
->();
-
-/** The vocabulary's questions, lenses and layout, read once. */
-function askable(vocabulary: Files) {
-  let found = read.get(vocabulary);
-  if (found === undefined) {
-    const reading = Promise.all([
-      questions(vocabulary),
-      lenses(vocabulary),
-      readText(vocabulary, LAYOUT_FILE),
-    ]);
-    found = reading.then(([questions, lenses, layout]) => ({
-      questions,
-      lenses,
-      layout,
-    }));
-    read.set(vocabulary, found);
-    found.catch(() => read.delete(vocabulary));
-  }
-  return found;
-}
-
-type Askable = Awaited<ReturnType<typeof askable>>;
-
-/** What the verdicts are kept under, among a pod's answers: not a question of the vocabulary's, a query beside them. */
-export const AGREEMENT = "tables/agreement";
-const AGREEMENT_QUERY = `${QUERIES}${AGREEMENT}.rq`;
-
-/** The medicines in a class are asked of the tables the app holds, beside the verdicts: a query beside the questions. */
+/** The medicines in a class are asked of the tables the app holds, beside the verdicts. */
 const CLASSES_QUERY = `${QUERIES}tables/medication-classes-through-precise-ingredients.rq`;
-/** The statements of the medication entries, which the classes query reads of the pod. */
-const MEDICATION_ENTRIES = `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
-CONSTRUCT { ?entry ?property ?value } WHERE { ?entry a cascade:PrescribedOrReportedMedication ; ?property ?value }`;
-const SELECTED_CODE = `${CASCADE}userSelectedCode`;
 const RXNORM_CODE = "https://ns.cascadeprotocol.org/cascade#rxNormCode";
+const SELECTED_CODE = "https://ns.cascadeprotocol.org/cascade#userSelectedCode";
+const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
 /** A person's results in a panel are asked of the tables the app holds the same way. */
 const PANEL_RESULTS_QUERY = `${QUERIES}tables/panel-results.rq`;
-/** The lab result entries `tables/panel-results.rq` reads of the pod: their test codes. */
-const LAB_ENTRIES = `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
-CONSTRUCT { ?entry cascade:testCode ?code ; cascade:leadMember ?lead }
-WHERE { ?entry cascade:testCode ?code ; cascade:leadMember ?lead }`;
 
-/** Which tables joined an entry is asked of the pod alone: its judgments name the versions, and it holds their descriptions. */
-const JOINED_BY_QUERY = `${QUERIES}tables/joined-by.rq`;
-
-const agreements = new WeakMap<Files, Promise<string>>();
 const tableQueries = new WeakMap<Files, Map<string, Promise<string>>>();
 
 /** The text of a query of the vocabulary's `tables/` folder, read once. */
@@ -668,147 +493,19 @@ function tableQueryText(vocabulary: Files, path: string): Promise<string> {
   return found;
 }
 
-/** The text of the vocabulary's agreement query, read once. */
-function agreementText(vocabulary: Files): Promise<string> {
-  let found = agreements.get(vocabulary);
-  if (found === undefined) {
-    found = readText(vocabulary, AGREEMENT_QUERY);
-    agreements.set(vocabulary, found);
-    found.catch(() => agreements.delete(vocabulary));
-  }
-  return found;
-}
-
-function offeredLens(offered: Askable, lens: string): void {
-  if (!offered.lenses.includes(lens))
-    throw new Refusal(
-      `no lens ${lens}; there are ${offered.lenses.join(", ")}`,
-    );
-}
-
-/** The text of the question the vocabulary offers by the name; none offered throws. */
-function questionText(offered: Askable, question: string): string {
-  const found = offered.questions.get(question);
-  if (found === undefined)
-    throw new Refusal(
-      `no question ${question}; there are ${[...offered.questions.keys()].join(", ")}`,
-    );
-  return found.text;
-}
-
-/** The list columns the vocabulary declares for the question; none offered throws, as `questionText` does. */
-function questionLists(
-  offered: Askable,
-  question: string,
-): readonly ListColumn[] {
-  questionText(offered, question);
-  return offered.questions.get(question)!.lists;
-}
-
-/** The key the answer to the question, of the text given, under the lens is kept under at the revision. */
-function keyOf(
-  build: VocabularyBuild,
-  layout: string,
-  asked: {
-    readonly runtime: string;
-    readonly question: string;
-    readonly text: string;
-    /** The question's list columns, which change its rows as the text does. */
-    readonly lists?: readonly ListColumn[];
-    readonly lens: string;
-    readonly revision: string;
-    readonly tables: readonly string[];
-  },
-): Promise<string> {
-  const { runtime, question, text, lists, lens, revision, tables } = asked;
-  return answerKey({
-    runtime,
-    question,
-    lens,
-    revision,
-    tables,
-    texts: [
-      text,
-      ...(lists === undefined || lists.length === 0
-        ? []
-        : [JSON.stringify(lists)]),
-      ...build.derivations.for(lens).map(({ query }) => query),
-      layout,
-      ...build.queries,
-    ],
-  });
-}
-
-/** What a pod's kept answers are read with: no store, so no engine. */
-export type Reading = Pick<
-  Parts,
-  "vocabulary" | "layout" | "build" | "lens" | "tables"
->;
-
-/** A pod as its kept answers read it, without the engine. */
+/** A pod as its `pod.json` says it is, without the engine. */
 export interface KeptPod extends Described {
   readonly owner: string;
-  /**
-   * The rows kept for the question, by its name, under the lens for the pod as it stands; none when none were. A
-   * question or lens the vocabulary does not offer throws, as the pod opened with the engine would.
-   */
-  rows(question: string, lens?: string): Promise<Row[] | undefined>;
-  /** The rows kept for `agreement()` under the lens for the pod as it stands; none when none were. */
-  agreement(): Promise<TextRow[] | undefined>;
 }
 
-/** The pod in `pod`, as its answers kept in `answers` read it: what `pod.json` says it is; none when it says nothing. */
+/** The pod `pod.json` in `description` says it is; none when it says nothing. */
 export async function keptPod(
-  reading: Reading,
-  pod: Files,
-  answers: Answers,
+  description: Description,
 ): Promise<KeptPod | undefined> {
-  const described = await answers.described();
-  if (described === undefined) return undefined;
-  const { vocabulary, layout, build } = reading;
-  let revision: Promise<string> | undefined;
-  let tables: Promise<readonly string[]> | undefined;
-  return {
-    ...described,
-    owner: described.subject,
-    rows: async (question, lens = reading.lens) => {
-      const offered = await askable(vocabulary);
-      offeredLens(offered, lens);
-      const text = questionText(offered, question);
-      revision ??= podRevision(pod, layout, described.address);
-      tables ??= reading.tables.current();
-      return answers.rows(
-        lens,
-        question,
-        await keyOf(build, offered.layout, {
-          runtime: answers.runtime,
-          question,
-          text,
-          lists: questionLists(offered, question),
-          lens,
-          revision: await revision,
-          tables: await tables,
-        }),
-      );
-    },
-    agreement: async () => {
-      const offered = await askable(vocabulary);
-      revision ??= podRevision(pod, layout, described.address);
-      tables ??= reading.tables.current();
-      return answers.rows(
-        reading.lens,
-        AGREEMENT,
-        await keyOf(build, offered.layout, {
-          runtime: answers.runtime,
-          question: AGREEMENT,
-          text: await agreementText(vocabulary),
-          lens: reading.lens,
-          revision: await revision,
-          tables: await tables,
-        }),
-      );
-    },
-  };
+  const described = await description.described();
+  return described === undefined
+    ? undefined
+    : { ...described, owner: described.subject };
 }
 
 function failure(error: unknown): string {
@@ -816,22 +513,20 @@ function failure(error: unknown): string {
 }
 
 /**
- * The Turtle of the owner's About, the claim that `profile` is the pod's subject's by the owner's statement, for
- * `pod.judge`: what `claimProfiles` files for each profile it names, and what an app files for a profile the person says
- * is theirs, one at a time.
+ * The Turtle of the owner's About, the claim that `profile` is the pod's subject's by the owner's statement: the
+ * judgment a session's `judge` About of the owner's files, for a test or a tool that files it as Turtle.
  */
 export function ownerAbout(
   { subject }: { readonly subject: string },
   profile: string,
 ): string {
-  return `@prefix cascade: <${CASCADE}> .
-@prefix prov: <${PROV}> .
-<${THIS_JUDGMENT}> a cascade:Judgment ;
-    cascade:verdict cascade:About ; cascade:subject <${subject}> ; cascade:basis cascade:OwnerStatement ;
-    prov:hadMember <${profile}> ; prov:wasAttributedTo <${subject}> ;
-    prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:PatientRole ] ] .
-<${subject}> a prov:Person .
-`;
+  return judgmentTurtle({
+    id: THIS_JUDGMENT,
+    verdict: "about",
+    names: { subject: [subject], members: [profile] },
+    author: subject,
+    role: "PatientRole",
+  });
 }
 
 /** A new pod's naming base: `pod://` and a fresh version-4 UUID. */
@@ -840,29 +535,26 @@ function newBase(): string {
 }
 
 class OpenPod implements Pod {
+  readonly store: StoreCalls;
+  readonly refs: PodRefs;
+  readonly #kept: KeptStore;
   readonly #parts: Parts;
   readonly #core: CorePod;
-  readonly #answers: Answers | undefined;
-  /** The current versions of the tables the pod was opened with, which its kept answers are keyed by. */
-  readonly #tables: readonly string[];
+  readonly #description: Description | undefined;
+  /** The app the pod was opened with, by its package URL; none for a pod no session writes on. */
+  readonly #app: string | undefined;
   #queue: Promise<unknown> = Promise.resolve();
-  #bridge: Promise<LoadedBridge> | undefined;
+  #adapters: Promise<LoadedAdapters> | undefined;
   #closed = false;
   /** Whether `close` was called, from the moment it is: a question asked after it is refused, as every call is. */
   #closing = false;
   #titled: boolean;
-  /** While the open's step has not settled, the revision and the versions the answers kept before it are keyed by. */
-  #before:
-    | { readonly revision: Promise<string>; readonly tables: readonly string[] }
-    | undefined;
   /** While the open's step has not settled, the unheld versions read over the pod as it was before it. */
   #unheldBefore: Promise<readonly string[]> | undefined;
   /** The calls queued or running. */
   #calls = 0;
   /** While the open's step waits for the queue to go idle. */
   #waiting: Waiting | undefined;
-  /** For a pod whose tables did not change, the check of what the open owes, which settles to whether nothing is to be made at the step; it never rejects. */
-  #checking: Promise<boolean> | undefined;
   readonly opened: Promise<Opened | undefined>;
 
   constructor(
@@ -870,25 +562,24 @@ class OpenPod implements Pod {
     core: CorePod,
     readonly address: string,
     readonly subject: string,
-    tables: readonly string[],
-    answers: Answers | undefined,
+    description: Description | undefined,
     readonly encrypted: boolean,
     titled: boolean,
+    kept: KeptStore & { readonly reads: StoreCalls },
+    app: string | undefined,
     adopting?: Adopting,
   ) {
+    this.#app = app;
+    this.store = kept.reads;
+    this.refs = podRefs(kept.reads);
+    this.#kept = kept;
     this.#titled = titled;
     this.#parts = parts;
     this.#core = core;
-    this.#answers = answers;
-    this.#tables = tables;
+    this.#description = description;
     if (adopting === undefined) {
       this.opened = Promise.resolve(undefined);
       return;
-    }
-    if (adopting.before !== undefined && answers !== undefined) {
-      const revision = this.#next(() => core.revision());
-      revision.catch(() => undefined);
-      this.#before = { revision, tables: adopting.before };
     }
     let queued: Promise<Opened | undefined>;
     if (adopting.changed) queued = this.#deferred(adopting);
@@ -896,17 +587,15 @@ class OpenPod implements Pod {
       // The check for what is owed is the first call: every call after it waits for it, so that `opened` is settled
       // when the first read returns, where nothing is owed.
       const checking = adopting.owed().then(
-        (arrivals) => arrivals === undefined || arrivals.length === 0,
+        (arrivals) => arrivals.length === 0,
         () => false,
       );
-      this.#checking = checking;
       this.#next(() => checking).catch(() => undefined);
       queued = checking.then((nothing) =>
         nothing || this.#closing ? undefined : this.#deferred(adopting),
       );
     }
     this.opened = queued.finally(() => {
-      this.#before = undefined;
       this.#unheldBefore = undefined;
     });
     this.opened.catch(() => undefined);
@@ -961,7 +650,7 @@ class OpenPod implements Pod {
       if (title.trim() === "")
         throw new Refusal("a pod's title is not empty or all white space");
       await this.#core.retitle(title);
-      await this.#answers?.describe({
+      await this.#description?.describe({
         address: this.address,
         subject: this.subject,
         title,
@@ -975,65 +664,243 @@ class OpenPod implements Pod {
     return this.#next(() => this.#look(exported));
   }
 
-  async import(
-    exported: string | Exported,
-    options: ImportOptions = {},
-  ): Promise<Imported> {
-    acceptImportOptions(options);
-    this.#writing();
-    return this.#next(() => this.#import(exported, options));
+  /** The connect, made as the session's `call` (U1). */
+  async #connect(
+    saved: Exported,
+    options: { match?: boolean },
+    call: WriteCall,
+  ): Promise<Done> {
+    const refuse = (why: string) => this.#core.refuseCall(why, call);
+    let names: string[];
+    try {
+      names = exportedNames(saved);
+    } catch (error) {
+      return refuse(failure(error));
+    }
+    const [name] = names;
+    if (names.length !== 1 || name === undefined)
+      return refuse(
+        `a connect is saved as one folder, not ${names.length === 0 ? "no file" : names.join(" and ")}`,
+      );
+    const connected = await this.#core.connect(
+      new ExportedFiles(saved, name),
+      name,
+      call,
+    );
+    if (
+      options.match === false ||
+      connected.refused !== undefined ||
+      connected.activity === undefined
+    )
+      return connected;
+    return {
+      ...connected,
+      matched: await this.#core.matchWithTheOwed(connected.activity),
+    };
   }
 
-  async connect(
-    saved: Exported,
-    options: { match?: boolean } = {},
-  ): Promise<Done> {
-    acceptOptions("pod.connect", options, { match: true });
-    this.#writing();
-    return this.#next(async () => {
-      let names: string[];
-      try {
-        names = exportedNames(saved);
-      } catch (error) {
-        return this.#core.refuse(failure(error));
-      }
-      const [name] = names;
-      if (names.length !== 1 || name === undefined)
-        return this.#core.refuse(
-          `a connect is saved as one folder, not ${names.length === 0 ? "no file" : names.join(" and ")}`,
-        );
-      const connected = await this.#core.connect(
-        new ExportedFiles(saved, name),
-        name,
+  /**
+   * `session.import`: the import of `files`, made as the session's call, which leaves its audit record whatever comes of
+   * it, and answered as `api/import.schema.json` says.
+   */
+  async #sessionImport(
+    session: Session,
+    files: unknown,
+    options: unknown,
+  ): Promise<ImportAnswer> {
+    const given = object(options) ? options : {};
+    const call: WriteCall = {
+      requestingPerson: session.requestingPerson,
+      app: session.app,
+      action: "import",
+      callId: callIdOf(given["id"]),
+      body: await this.#filesBody(files),
+    };
+    const refuse = async (refused: string): Promise<NotWritten> => {
+      await this.#core.refuseCall(refused, call);
+      return { written: false, refused };
+    };
+    const { onProgress, ...rest } = given;
+    const bad =
+      options !== undefined && !object(options)
+        ? `import's options are an object, not ${shown(options)}`
+        : onProgress !== undefined && typeof onProgress !== "function"
+          ? `onProgress is a function, told as each part of the import begins, not ${shown(onProgress)}`
+          : await bodyRefusal("import", asJson({ files: {}, ...rest }));
+    if (bad !== undefined) return refuse(bad);
+    if (typeof files !== "string" && !(files instanceof Map))
+      return refuse(
+        `import takes the files, a Map from each path to its bytes, or in Node the path of a folder or a file, not ${shown(files)}`,
       );
-      if (
-        options.match === false ||
-        connected.refused !== undefined ||
-        connected.activity === undefined
-      )
-        return connected;
-      return {
-        ...connected,
-        matched: await this.#core.matchWithTheOwed(connected.activity),
+    const unread = files instanceof Map ? badFile(files) : undefined;
+    if (unread !== undefined)
+      return refuse(
+        `import takes each file as its bytes or a Blob, not ${shown(unread.file)} for ${shown(unread.path)}`,
+      );
+    const { imported: done, profiles } = await this.#import(
+      files as string | Exported,
+      {
+        ...(rest as Omit<ImportOptions, "onProgress">),
+        ...(onProgress === undefined
+          ? {}
+          : { onProgress: onProgress as ImportOptions["onProgress"] }),
+      },
+      call,
+    );
+    if (done.refused !== undefined)
+      return { written: false, refused: done.refused };
+    return {
+      wrote: [...done.wrote],
+      ...(done.activity === undefined ? {} : { activity: done.activity }),
+      ...(done.matched === undefined
+        ? {}
+        : { matched: matcherRun(done.matched) }),
+      ...(done.changeTimesDropped === undefined
+        ? {}
+        : { changeTimesDropped: [...done.changeTimesDropped] }),
+      ...(done.notCarried === undefined
+        ? {}
+        : { notCarried: [...done.notCarried] }),
+      ...(done.schemaRulesBroken === undefined
+        ? {}
+        : { schemaRulesBroken: [...done.schemaRulesBroken] }),
+      unclaimedProfiles: [...done.unclaimedProfiles],
+      disclaimedProfiles: [...done.disclaimedProfiles],
+      heldBackProfiles: [...done.heldBackProfiles],
+      profiles: [...profiles],
+    };
+  }
+
+  /** `session.connect`: the connect of `files`, made as the session's call, and answered as `api/connect.schema.json` says. */
+  async #sessionConnect(
+    session: Session,
+    files: unknown,
+    options: unknown,
+  ): Promise<ConnectAnswer> {
+    const given = object(options) ? options : {};
+    const call: WriteCall = {
+      requestingPerson: session.requestingPerson,
+      app: session.app,
+      action: "connect",
+      callId: callIdOf(given["id"]),
+      body: files instanceof Map ? await this.#filesBody(files) : undefined,
+    };
+    const unread = files instanceof Map ? badFile(files) : undefined;
+    const bad =
+      options !== undefined && !object(options)
+        ? `connect's options are an object, not ${shown(options)}`
+        : !(files instanceof Map)
+          ? `connect takes the files connectFiles saved, a Map from each path to its bytes, not ${shown(files)}`
+          : unread !== undefined
+            ? `connect takes each file as its bytes or a Blob, not ${shown(unread.file)} for ${shown(unread.path)}`
+            : await bodyRefusal("connect", asJson({ files: {}, ...given }));
+    if (bad !== undefined) {
+      await this.#core.refuseCall(bad, call);
+      return { written: false, refused: bad };
+    }
+    const done = await this.#connect(
+      files as Exported,
+      given as { match?: boolean },
+      call,
+    );
+    if (done.refused !== undefined)
+      return { written: false, refused: done.refused };
+    return {
+      wrote: [...done.wrote],
+      ...(done.activity === undefined ? {} : { activity: done.activity }),
+      ...(done.matched === undefined
+        ? {}
+        : { matched: matcherRun(done.matched) }),
+    };
+  }
+
+  /**
+   * The body of an import or a connect of `files` (U1). None, which U1 digests as no bytes, when `files` is neither a
+   * Map of bytes and Blobs nor the path of such files.
+   */
+  async #filesBody(files: unknown): Promise<string | undefined> {
+    if (files instanceof Map)
+      return badFile(files) !== undefined
+        ? undefined
+        : filesBody(
+            [...(files as Exported)].map(
+              ([path, file]) => [path, () => fileBytes(file)] as const,
+            ),
+          );
+    if (typeof files !== "string") return undefined;
+    const found = this.#parts.exportAt(files);
+    return typeof found === "string"
+      ? undefined
+      : folderBody(found.files, found.name);
+  }
+
+  session(options: { requestingPerson: string | null }): Promise<Session> {
+    acceptOptions("pod.session", options, { requestingPerson: true });
+    return this.#next(async () => {
+      const who = {
+        requestingPerson: requestingPersonOf(
+          options ?? {},
+          this.store.people(),
+          this.#app,
+          (reference) => this.refs.resolve(reference)?.iri,
+        ),
+        app: this.#app!,
       };
+      const call =
+        (name: JsonCall) =>
+        (body: never): Promise<never> =>
+          this.#next(
+            () =>
+              writeCall(this.#writing(), session, name, body) as Promise<never>,
+          );
+      const session: Session = Object.freeze({
+        ...who,
+        write: {
+          enter: call("enter"),
+          judge: call("judge"),
+          annotate: call("annotate"),
+          retract: call("retract"),
+        },
+        import: (files: unknown, given?: unknown) =>
+          this.#next(() => this.#sessionImport(session, files, given)),
+        connect: (files: unknown, given?: unknown) =>
+          this.#next(() => this.#sessionConnect(session, files, given)),
+      });
+      return withTurtleWrites(session, {
+        enter: (turtle, given) => this.#enter(session, turtle, given),
+        judge: (turtle) =>
+          this.#next(() =>
+            judged(this.#judging(), turtle, session.requestingPerson, session),
+          ),
+      });
     });
   }
 
-  async enter(
+  /** The entry, made on the session as `enterTurtle` says. */
+  #enter(
+    session: Session,
     turtle: string,
-    options: { match?: boolean; recorder?: string } = {},
+    options: { match?: boolean },
   ): Promise<Done> {
-    acceptOptions("pod.enter", options, { match: true, recorder: true });
-    this.#writing();
+    acceptOptions("enterTurtle", options, { match: true });
     return this.#next(async () => {
-      const entered = await this.#core.enter(
-        {
-          bytes: new TextEncoder().encode(turtle),
-          base: this.address,
-          name: "the entry",
-        },
-        options.recorder,
-      );
+      const entry = {
+        bytes: new TextEncoder().encode(turtle),
+        base: this.address,
+        name: "the entry",
+      };
+      const entered = await this.#core.enter(entry, session.requestingPerson, {
+        requestingPerson: session.requestingPerson,
+        app: session.app,
+        action: "enter",
+        callId: await turtleCallId(
+          "enter",
+          entry.bytes,
+          entry.base,
+          this.#parts.newStore,
+        ),
+        body: turtle,
+      });
       if (
         options.match === false ||
         entered.refused !== undefined ||
@@ -1058,220 +925,39 @@ class OpenPod implements Pod {
     });
   }
 
-  judge(turtle: string, options: { recorder?: string } = {}): Promise<Done> {
-    acceptOptions("pod.judge", options, { recorder: true });
-    this.#writing();
-    return this.#next(() => this.#judge(turtle, options.recorder));
-  }
-
   checkJudgment(turtle: string): Promise<string | undefined> {
-    return this.#next(() =>
-      checkJudgment(
-        {
-          core: this.#core,
-          newStore: this.#parts.newStore,
-          address: this.address,
-          views: this.#viewsAddress(),
-          time: clock,
-        },
-        turtle,
-      ),
-    );
+    return this.#next(() => checkJudgment(this.#judging(), turtle));
   }
 
-  match(activity?: string): Promise<Done> {
-    this.#writing();
-    return this.#next(async () => {
-      const matched = await this.#core.matchWithTheOwed(activity);
-      await this.#keptDatabase();
-      return matched;
-    });
-  }
-
-  /** The database is a cache of the pod's files: where it cannot be built now, it is built at close and the questions go to the store. */
-  async #keptDatabase(): Promise<void> {
-    await this.#core.keptDatabase().catch(() => undefined);
-  }
-
-  ask(question: string, options?: { lens?: string }): Promise<Row[]>;
-  ask(
-    question: { query: string },
-    options?: { lens?: string },
-  ): Promise<TextRow[]>;
-  async ask(
-    question: string | { query: string },
-    options: { lens?: string } = {},
-  ): Promise<Row[]> {
-    acceptAskOptions(options);
-    if (typeof question !== "string")
-      return this.#next(() => this.#ask(question, options));
-    return timedAside(
-      () => `question:${question}`,
-      () =>
-        this.#databaseFirst(
-          async () =>
-            (await this.#fromDatabase(question, options.lens)) ??
-            (await this.#keptBefore(question, options).then(
-              (rows) => (rows === undefined ? undefined : { rows }),
-              () => undefined,
-            )),
-          () => this.#ask(question, options),
-          (page) => page.rows,
-        ),
-    );
-  }
-
-  /**
-   * While the open's step has not settled and no write has been called on the pod, the rows kept for the question
-   * before it, if they were.
-   */
-  async #keptBefore(
-    question: string,
-    options: { lens?: string },
-  ): Promise<Row[] | undefined> {
-    const before = this.#before;
-    const answers = this.#answers;
-    if (before === undefined || answers === undefined || this.#closed)
-      return undefined;
-    const revision = await before.revision.catch(() => undefined);
-    if (revision === undefined) return undefined;
-    const lens = options.lens ?? this.#parts.lens;
-    const offered = await askable(this.#parts.vocabulary);
-    offeredLens(offered, lens);
-    const key = await keyOf(this.#parts.build, offered.layout, {
-      runtime: answers.runtime,
-      question,
-      text: questionText(offered, question),
-      lists: questionLists(offered, question),
-      lens,
-      revision,
-      tables: before.tables,
-    });
-    return answers.rows(lens, question, key);
-  }
-
-  async askPage(
-    question: string,
-    options: { size: number; after?: string; lens?: string },
-  ): Promise<Page> {
-    acceptPageOptions(options);
-    const { size, after, lens } = options;
-    const fromDatabase = this.#pageFromDatabase(question, lens, size, after);
-    return timedAside(
-      () => `question.page:${question}`,
-      () =>
-        this.#databaseFirst(
-          fromDatabase,
-          async () => {
-            const wanting: Wanting = {};
-            const answered = await fromDatabase(wanting);
-            if (answered !== undefined) return answered;
-            const rows = await this.#askedOfStore(
-              question,
-              lens ?? this.#parts.lens,
-            );
-            this.#databaseAfter(wanting);
-            return pageOfRows(question, rows, size, after);
-          },
-          (answered) => answered,
-        ),
-    );
-  }
-
-  /**
-   * What asks the page of the pod's database: after a sort key, or, for a key of the rows `ask` gave, the entries
-   * before it and the page asked together and those entries dropped, the next page's key the database's. Throws
-   * `Refusal` at once for a key of neither shape.
-   */
-  #pageFromDatabase(
-    question: string,
-    lens: string | undefined,
-    size: number,
-    after: string | undefined,
-  ): (wanting?: Wanting) => Promise<Page | undefined> {
-    if (after === undefined || isPageKey(after)) {
-      const page = after === undefined ? { size } : { size, after };
-      return (wanting) => this.#fromDatabase(question, lens, page, wanting);
-    }
-    const before = entriesBefore(question, after);
-    return async (wanting) => {
-      const answered = await this.#fromDatabase(
-        question,
-        lens,
-        { size: before + size },
-        wanting,
-      );
-      if (answered === undefined) return undefined;
-      const { rows, next } = pageOfRows(question, answered.rows, size, after);
-      const following = next ?? answered.next;
-      return following === undefined ? { rows } : { rows, next: following };
+  /** What the JSON writes of a session are made over. */
+  #writing(): WriteContext {
+    return {
+      core: this.#core,
+      judging: this.#judging(),
+      refs: this.refs,
+      store: this.store,
+      subject: this.subject,
     };
   }
 
-  /**
-   * What the pod's database gives, without waiting for the calls made before; or, where it gives nothing, what `queued`
-   * gives in its place among those calls, which `queued` keeps by taking that place at once. Once `close` is called,
-   * the database is not asked: the call takes its place after `close`, which refuses it.
-   */
-  async #databaseFirst<T>(
-    asked: () => Promise<Page | undefined>,
-    queued: () => Promise<T>,
-    given: (page: Page) => T,
-  ): Promise<T> {
-    if (this.#closing) return this.#next(queued);
-    // The place among the calls is taken in this turn: the database is asked once the check of what the open owes is made.
-    const answered = (this.#checking ?? Promise.resolve()).then(() =>
-      this.#closing ? undefined : asked(),
-    );
-    let found: Page | undefined;
-    const waiting = this.#next(async () => {
-      const first = await answered.catch(() => undefined);
-      return first === undefined ? queued() : given(first);
+  /** What files a judgment in this pod, as `judged` takes it. */
+  #judging(): Judging {
+    return {
+      core: this.#core,
+      newStore: this.#parts.newStore,
+      address: this.address,
+      time: clock,
+    };
+  }
+
+  match(activity?: string): Promise<Done> {
+    return this.#next(async () => {
+      return this.#core.matchWithTheOwed(activity);
     });
-    try {
-      found = await answered;
-    } catch (error) {
-      waiting.catch(() => undefined);
-      throw error;
-    }
-    if (found === undefined) return waiting;
-    waiting.catch(() => undefined);
-    return given(found);
   }
 
-  /**
-   * The named question's rows from the pod's database, as `ask` gives them, or a page of them; none for a question with
-   * no `.sql`, under another lens than the app's, or where the database does not hold the pod as it stands. A question
-   * or lens the vocabulary does not offer throws, as `ask` does.
-   */
-  async #fromDatabase(
-    question: string,
-    lens: string | undefined,
-    page?: PageAsked,
-    /** Given by a call that is in its turn among the pod's calls and goes on to answer from the store: set, where a database is to be built, to the lens asked under. */
-    wanting?: Wanting,
-  ): Promise<Page | undefined> {
-    if (this.#closed) return undefined;
-    const asked = lens ?? this.#parts.lens;
-    const offered = await askable(this.#parts.vocabulary);
-    offeredLens(offered, asked);
-    questionText(offered, question);
-    const { sql, lists } = offered.questions.get(question)!;
-    if (sql === undefined || this.#closed) return undefined;
-    const answer = await this.#core.answered(asked, sql, page);
-    if (
-      answer === undefined &&
-      wanting !== undefined &&
-      this.#core.wantsDatabaseAfterAnswer(asked)
-    )
-      wanting.lens = asked;
-    if (answer === undefined || this.#closed) return undefined;
-    const rows = answer.rows.map((row) => withLists(row, lists));
-    return answer.next === undefined ? { rows } : { rows, next: answer.next };
-  }
-
-  agreement(): Promise<TextRow[]> {
-    return this.#next(() => this.#agreement());
+  agreement(): Promise<Agreement[]> {
+    return this.#next(() => Promise.resolve(storeAgreement(this.store)));
   }
 
   medicationClasses(): Promise<TextRow[]> {
@@ -1296,20 +982,12 @@ class OpenPod implements Pod {
     this.#closing = true;
     return this.#next(async () => {
       this.#closed = true;
-      await this.#core.keepBuild().catch(() => undefined);
       this.#core.close();
-      const bridge = this.#bridge;
-      this.#bridge = undefined;
-      if (bridge !== undefined) await (await bridge).close();
+      await this.#kept.close?.();
+      const loaded = this.#adapters;
+      this.#adapters = undefined;
+      if (loaded !== undefined) await (await loaded).close();
     });
-  }
-
-  /**
-   * The call of a write, from the moment it is made: the rows kept before the open's step are those of the pod before
-   * it, and a question asked after the write is to see it, which it queues behind.
-   */
-  #writing(): void {
-    this.#before = undefined;
   }
 
   /** The call, once every call made before it has finished. */
@@ -1379,27 +1057,12 @@ class OpenPod implements Pod {
     }
     if (entries === undefined)
       throw new Error(`no importer of ${this.#importerNames()} reads ${shown}`);
-    const { rows } = await this.#core.selectWithoutTheOwed(`${PREFIXES}
-      SELECT DISTINCT ?server ?author WHERE {
-        ?record cascade:subject <${this.subject}> .
-        ?revision cascade:revisionOf ?record ; prov:wasDerivedFrom ?document .
-        OPTIONAL { ?document cascade:serverBaseUrl ?server }
-        OPTIONAL {
-          FILTER NOT EXISTS { ?document cascade:serverBaseUrl ?anyServer }
-          ?document prov:wasAttributedTo/(<http://www.w3.org/2000/01/rdf-schema#label>|^prov:specializationOf/<http://xmlns.com/foaf/0.1/name>) ?author .
-        }
-      }`);
+    const { servers, authors } = this.#kept.held.sourcesOf();
     const serversHoldingSubjectsRecords = new Set(
-      rows.flatMap((row) => {
-        const server = row.get("server")?.value;
-        return server === undefined ? [] : [normalised(server)];
-      }),
+      servers.map((server) => normalised(server)),
     );
     const authorsHoldingSubjectsRecords = new Set(
-      rows.flatMap((row) => {
-        const author = row.get("author")?.value;
-        return author === undefined ? [] : [spaced(author)];
-      }),
+      authors.map((author) => spaced(author)),
     );
     const sources = new Map<
       string,
@@ -1445,121 +1108,79 @@ class OpenPod implements Pod {
       }));
   }
 
+  /**
+   * The import, made as the session's `call` (U1), with what only a session's import answers: each profile its
+   * versions name, by reference and whether it is claimed. It claims none.
+   */
   async #import(
     exported: string | Exported,
     options: ImportOptions,
-  ): Promise<Imported> {
+    call: WriteCall,
+  ): Promise<{
+    readonly imported: Imported;
+    readonly profiles: readonly { ref: string; claimed: boolean }[];
+  }> {
+    const nothing = {
+      unclaimedProfiles: [],
+      disclaimedProfiles: [],
+      heldBackProfiles: [],
+    };
     const found = this.#exportOf(exported);
     if (typeof found === "string")
       return {
-        ...(await this.#core.refuse(found)),
-        claimedProfiles: [],
-        unclaimedProfiles: [],
-        disclaimedProfiles: [],
-        heldBackProfiles: [],
-      };
-    const { onProgress, timeBudgetSeconds, memoryBudgetMiB } = options;
-    const { claimProfiles } = options;
-    const confirmedBy =
-      typeof claimProfiles === "function" ? claimProfiles : undefined;
-    const confirmed = new Set(
-      typeof claimProfiles === "function" ? [] : claimProfiles,
-    );
-    // What the import writes holds no judgment, so which profiles are answered now is which are answered once it is
-    // written. It is read from the pod's kept build, built if the pod was just opened, which the import then continues from.
-    const answered =
-      confirmedBy !== undefined || confirmed.size > 0
-        ? await timed("pod.profilesTied", () => this.#profilesAnswered(true))
-        : new Map<string, "About" | "NotAbout">();
-    // The import, the judgments that claim its profiles and the pod's build after them (one rebuild of all three) come
-    // before the matcher's run, which reads what the build derives of them.
-    const done = await this.#core.deferring(async () => {
-      const { profilesNamed, ...filed } = await this.#core.import(
-        found.files,
-        found.name,
-        async () => (await this.#loadedBridge()).adapters,
-        onProgress,
-        {
-          ...(timeBudgetSeconds !== undefined && { timeBudgetSeconds }),
-          ...(memoryBudgetMiB !== undefined && { memoryBudgetMiB }),
+        imported: {
+          ...(await this.#core.refuseCall(found, call)),
+          ...nothing,
         },
-      );
-      const activity = filed.activity;
-      const claimedProfiles: { profile: string; judgment: string }[] = [];
-      if (filed.refused !== undefined || activity === undefined)
-        return {
-          filed,
-          activity: undefined,
-          matched: undefined,
-          claimedProfiles,
-        };
-      const matching = options.match !== false;
-      const named = [...new Set(profilesNamed ?? [])];
-      if (confirmedBy !== undefined) {
-        const returned: unknown = confirmedBy(Object.freeze([...named]));
-        if (!isProfileList(returned))
-          throw new TypeError(
-            `pod.import options.claimProfiles, a function, returned ${shown(returned)}, not a list of the profile IRIs the person confirmed.`,
-          );
-        for (const profile of returned) confirmed.add(profile);
-      }
-      const profiles = named.filter(
-        (profile) =>
-          confirmed.has(profile) &&
-          profile !== this.subject &&
-          !answered.has(profile),
-      );
-      const of = profiles.length + (matching ? 1 : 0);
-      if (of > 0) await onProgress?.({ part: "judging", done: 0, of });
-      for (const [index, profile] of profiles.entries()) {
-        const { judgment } = await timedAside("pod.judge", () =>
-          this.#judge(ownerAbout(this, profile)),
-        );
-        if (judgment !== undefined) claimedProfiles.push({ profile, judgment });
-        await onProgress?.({ part: "judging", done: index + 1, of });
-      }
-      const matched = matching
-        ? await timedAside("pod.match", () =>
-            this.#core.matchWithTheOwed(activity),
-          )
-        : undefined;
-      return { filed, activity, matched, claimedProfiles };
-    });
-    const { filed, activity, matched, claimedProfiles } = done;
-    if (activity === undefined)
-      return {
-        ...filed,
-        claimedProfiles: [],
-        unclaimedProfiles: [],
-        disclaimedProfiles: [],
-        heldBackProfiles: [],
+        profiles: [],
       };
-    // An import that does not match leaves its claims, a retitle and the match to come, each of which would rewrite the database by keyed writes: it is built when the match ends, or after the first question's answer.
-    if (options.match !== false) await this.#keptDatabase();
+    const { onProgress, sourceSchema } = options;
+    const filed = await this.#core.import(
+      found.files,
+      found.name,
+      async () => (await this.#loadedAdapters()).adapters,
+      onProgress,
+      { ...(sourceSchema === true && { sourceSchema }) },
+      call,
+    );
+    const activity = filed.activity;
+    if (filed.refused !== undefined || activity === undefined)
+      return { imported: { ...filed, ...nothing }, profiles: [] };
+    const matching = options.match !== false;
+    if (matching) await onProgress?.({ part: "judging", done: 0, of: 1 });
+    const matched = matching
+      ? await timedAside("pod.match", () =>
+          this.#core.matchWithTheOwed(activity),
+        )
+      : undefined;
+    const { profiles, ...listed } = await this.#profilesOf(activity);
     return {
-      ...filed,
-      ...(matched === undefined ? {} : { matched }),
-      claimedProfiles,
-      ...(await this.#profilesOf(activity)),
+      imported: {
+        ...filed,
+        ...(matched === undefined ? {} : { matched }),
+        ...listed,
+      },
+      profiles,
     };
   }
 
-  #loadedBridge(): Promise<LoadedBridge> {
-    if (this.#bridge === undefined) {
-      const loading = this.#parts.loadBridge();
-      this.#bridge = loading;
+  #loadedAdapters(): Promise<LoadedAdapters> {
+    if (this.#adapters === undefined) {
+      const loading = this.#parts.loadAdapters();
+      this.#adapters = loading;
       loading.catch(() => {
-        if (this.#bridge === loading) this.#bridge = undefined;
+        if (this.#adapters === loading) this.#adapters = undefined;
       });
     }
-    return this.#bridge;
+    return this.#adapters;
   }
 
   /**
    * The patient profiles the import's revisions' versions name, in three lists by what answers them: those no counting
    * About or NotAbout answers; those a counting NotAbout answers; those held back, a person's About standing against a
    * counting NotAbout. Which About stands against which NotAbout is the vocabulary's, read as the reason it leaves a
-   * record out, and the runtime decides none of it.
+   * record out, and the runtime decides none of it. Beside them, every one of them by its reference, and whether a
+   * counting About says it is the subject's.
    */
   #profilesOf(
     activity: string,
@@ -1567,29 +1188,15 @@ class OpenPod implements Pod {
     Pick<
       Imported,
       "unclaimedProfiles" | "disclaimedProfiles" | "heldBackProfiles"
-    >
+    > & { readonly profiles: readonly { ref: string; claimed: boolean }[] }
   > {
     return timed("pod.unclaimedProfiles", async () => {
-      const [named, answered, heldBack] = await Promise.all([
-        this.#core.select(`${PREFIXES}
-        SELECT DISTINCT ?profile WHERE {
-          ?revision prov:wasGeneratedBy <${activity}> ; cascade:version ?version .
-          ?version cascade:patient ?profile .
-          FILTER (isIRI(?profile) && ?profile != <${this.subject}>)
-        }`),
-        this.#profilesAnswered(),
-        this.#core.select(`${PREFIXES}
-        SELECT DISTINCT ?profile WHERE {
-          ?left cascade:leftOutReason cascade:PatientProfileJudgedBothAboutAndNotAbout ;
-                cascade:leftOutBecauseOf ?profile .
-        }`),
-      ]);
-      const held = new Set(
-        heldBack.rows.flatMap((row) => row.get("profile")?.value ?? []),
-      );
-      const profiles = named.rows
-        .flatMap((row) => row.get("profile")?.value ?? [])
-        .sort(compared);
+      const named = this.#kept.held
+        .patientsNamedBy(activity)
+        .filter((profile) => profile !== this.subject);
+      const answered = this.#profilesAnswered();
+      const held = new Set(this.#kept.held.heldBackProfiles());
+      const profiles = [...named].sort(compared);
       return {
         unclaimedProfiles: profiles.filter((profile) => !answered.has(profile)),
         disclaimedProfiles: profiles.filter(
@@ -1597,85 +1204,33 @@ class OpenPod implements Pod {
             answered.get(profile) === "NotAbout" && !held.has(profile),
         ),
         heldBackProfiles: profiles.filter((profile) => held.has(profile)),
+        profiles: profiles.map((profile) => {
+          const ref = this.refs.of(profile);
+          if (ref === undefined)
+            throw new Error(
+              `${profile} is a patient profile the import names, and has no reference`,
+            );
+          return { ref, claimed: answered.get(profile) === "About" };
+        }),
       };
     });
   }
 
   /**
-   * The profiles a counting About ties to the subject or a counting NotAbout names, by which; one a person both ties and
-   * denies is a NotAbout's here. `kept`, read from the pod's kept build, built whole when none is.
+   * The profiles a judgment that stands ties to the subject or unties, by which, as the store's subject call gives them:
+   * one it counts as the subject's is an About's, any other a NotAbout's (M2, M2a).
    */
-  async #profilesAnswered(
-    kept = false,
-  ): Promise<Map<string, "About" | "NotAbout">> {
-    const query = `${PREFIXES}
-        SELECT DISTINCT ?profile ?verdict WHERE {
-          ?judgment cascade:countsUnderLens true ; prov:hadMember ?profile .
-          { ?judgment cascade:verdict cascade:About ; cascade:subject <${this.subject}> . BIND ("About" AS ?verdict) }
-          UNION
-          { ?judgment cascade:verdict cascade:NotAbout . BIND ("NotAbout" AS ?verdict) }
-        }`;
-    const answered = await (kept
-      ? this.#core.selectKept(query)
-      : this.#core.select(query));
+  #profilesAnswered(): Map<string, "About" | "NotAbout"> {
     const by = new Map<string, "About" | "NotAbout">();
-    for (const row of answered.rows) {
-      const profile = row.get("profile")?.value;
-      if (profile === undefined) continue;
-      if (row.get("verdict")?.value === "NotAbout") by.set(profile, "NotAbout");
-      else if (!by.has(profile)) by.set(profile, "About");
-    }
+    for (const subject of this.store.subjects() as StoreSubject[])
+      for (const { id, counted, judgments } of subject.profiles)
+        if (counted) by.set(id, "About");
+        else if (
+          by.get(id) !== "About" &&
+          judgments.some(({ stands }) => stands)
+        )
+          by.set(id, "NotAbout");
     return by;
-  }
-
-  #viewsAddress(): string {
-    return `${this.address}${this.#parts.layout.viewsFolder}`;
-  }
-
-  #judge(turtle: string, recorder?: string): Promise<Done> {
-    return judged(
-      {
-        core: this.#core,
-        newStore: this.#parts.newStore,
-        address: this.address,
-        views: this.#viewsAddress(),
-        time: clock,
-      },
-      turtle,
-      recorder,
-    );
-  }
-
-  async #agreement(): Promise<TextRow[]> {
-    const { vocabulary, build, lens } = this.#parts;
-    const [offered, text] = await Promise.all([
-      askable(vocabulary),
-      agreementText(vocabulary),
-    ]);
-    const answers = this.#answers;
-    let key: string | undefined;
-    if (answers !== undefined) {
-      key = await keyOf(build, offered.layout, {
-        runtime: answers.runtime,
-        question: AGREEMENT,
-        text,
-        lens,
-        revision: await this.#core.revision(),
-        tables: this.#tables,
-      });
-      const kept = await answers.rows(lens, AGREEMENT, key);
-      if (kept !== undefined) return kept as TextRow[];
-    }
-    const { rows } = await this.#core.selectWithRows(
-      text,
-      `${CASCADE}VariantClassifications`,
-    );
-    const verdicts = rows.map((row) =>
-      Object.fromEntries([...row].map(([name, term]) => [name, term.value])),
-    );
-    if (answers !== undefined && key !== undefined)
-      await answers.keep(lens, AGREEMENT, key, verdicts);
-    return verdicts;
   }
 
   /**
@@ -1686,22 +1241,49 @@ class OpenPod implements Pod {
    * ingredient the pod does not state.
    */
   async #medicationClasses(): Promise<TextRow[]> {
-    const { vocabulary, lens, newStore, tables } = this.#parts;
-    const [text, held, { codeSystems }] = await Promise.all([
-      tableQueryText(vocabulary, CLASSES_QUERY),
-      this.#core.dataset(lens),
-      tableTerms(vocabulary, newStore),
-    ]);
-    const entries = await held.construct(MEDICATION_ENTRIES);
-    const space = codeSystems.find(({ label }) => label === "RxNorm")?.uriSpace;
-    if (space === undefined)
-      throw new Error("the vocabulary registers no code system RxNorm");
+    const { vocabulary, newStore, tables } = this.#parts;
+    const text = await tableQueryText(vocabulary, CLASSES_QUERY);
+    const entries: Triple[] = [];
     const codes = new Set<string>();
-    for (const [, property, value] of entries)
-      if (property.value === SELECTED_CODE || property.value === RXNORM_CODE)
-        if (value.termType === "Literal")
-          codes.add(codeIri(space, value.value));
-        else if (value.value.startsWith(space)) codes.add(value.value);
+    // Each entry as the derived state holds it: its lead and its lifecycle, and each name and code the lead's current
+    // version states, the one the source selected and each it carries, a literal read as that RxNorm code's IRI.
+    for (const { entry, lead, lifecycle } of this.store.medicationHistory()) {
+      const version = iri(`${lead}#current`);
+      entries.push(
+        [iri(entry), iri(`${CASCADE}leadMember`), iri(lead)],
+        [
+          iri(lead),
+          iri(`${RDF}type`),
+          iri(`${CASCADE}PrescribedOrReportedMedication`),
+        ],
+        [iri(lead), iri(`${PAV}hasCurrentVersion`), version],
+      );
+      if (lifecycle !== undefined)
+        entries.push([
+          iri(entry),
+          iri(`${CASCADE}statusLifecycle`),
+          iri(lifecycle),
+        ]);
+    }
+    for (const {
+      lead,
+      predicate,
+      value,
+      literal: asText,
+    } of this.store.leadStatements(`${CASCADE}PrescribedOrReportedMedication`, [
+      `${CASCADE}drugName`,
+      SELECTED_CODE,
+      RXNORM_CODE,
+    ])) {
+      entries.push([
+        iri(`${lead}#current`),
+        iri(predicate),
+        asText ? literal(value) : iri(value),
+      ]);
+      const code = asText ? codeIri(RXNORM, value) : value;
+      if (predicate !== `${CASCADE}drugName` && code.startsWith(RXNORM))
+        codes.add(code);
+    }
     if (codes.size === 0) return [];
     const union = new Union(newStore());
     await union.add(entries, "urn:cascade:entries");
@@ -1725,12 +1307,27 @@ class OpenPod implements Pod {
    * every panel it finds on the way down; the rows kept are the panel's.
    */
   async #panelResults(panel: string): Promise<TextRow[]> {
-    const { vocabulary, lens, newStore, tables } = this.#parts;
-    const [text, held] = await Promise.all([
-      tableQueryText(vocabulary, PANEL_RESULTS_QUERY),
-      this.#core.dataset(lens),
-    ]);
-    const entries = await held.construct(LAB_ENTRIES);
+    const { vocabulary, newStore, tables } = this.#parts;
+    const text = await tableQueryText(vocabulary, PANEL_RESULTS_QUERY);
+    const entries: Triple[] = [];
+    // Each entry whose lead's current version states a test code, with every code it states.
+    for (const {
+      entry,
+      lead,
+      value,
+      literal: asText,
+    } of this.store.leadStatements(undefined, [`${CASCADE}testCode`])) {
+      const version = iri(`${lead}#current`);
+      entries.push(
+        [iri(entry), iri(`${CASCADE}leadMember`), iri(lead)],
+        [iri(lead), iri(`${PAV}hasCurrentVersion`), version],
+        [
+          version,
+          iri(`${CASCADE}testCode`),
+          asText ? literal(value) : iri(value),
+        ],
+      );
+    }
     if (entries.length === 0) return [];
     const union = new Union(newStore());
     await union.add(entries, "urn:cascade:entries");
@@ -1751,106 +1348,16 @@ class OpenPod implements Pod {
   }
 
   async #joinedBy(): Promise<TextRow[]> {
-    const { vocabulary, lens } = this.#parts;
-    const [text, held] = await Promise.all([
-      tableQueryText(vocabulary, JOINED_BY_QUERY),
-      this.#core.dataset(lens),
-    ]);
-    return (await held.select(text)).rows.map((row) =>
-      Object.fromEntries([...row].map(([name, term]) => [name, term.value])),
-    );
-  }
-
-  async #ask(
-    question: string | { query: string },
-    options: { lens?: string },
-  ): Promise<Row[]> {
-    const wanting: Wanting = {};
-    if (typeof question === "string") {
-      const answered = await this.#fromDatabase(
-        question,
-        options.lens,
-        undefined,
-        wanting,
-      );
-      if (answered !== undefined) return answered.rows;
-    }
-    const rows = await this.#askedOfStore(
-      question,
-      options.lens ?? this.#parts.lens,
-    );
-    this.#databaseAfter(wanting);
-    return rows;
-  }
-
-  /**
-   * Has the database built from the kept build, as a call of its own after the call that was answered from the store,
-   * which does not wait for it, nor do the questions that come while it is built: they are answered from the store.
-   */
-  #databaseAfter(wanting: Wanting): void {
-    const lens = wanting.lens;
-    if (lens === undefined || this.#closing || this.#closed) return;
-    this.#next(() => this.#core.keepDatabaseAfterAnswer(lens)).catch(
-      () => undefined,
-    );
-  }
-
-  /**
-   * The question's rows from the store, or, for a named question, from the answers kept beside the pod: never for one
-   * with a `.sql` where a database is kept beside it, which keeps its rows.
-   */
-  async #askedOfStore(
-    question: string | { query: string },
-    lens: string,
-  ): Promise<Row[]> {
-    const { vocabulary, build } = this.#parts;
-    const offered = await askable(vocabulary);
-    offeredLens(offered, lens);
-    let query: string;
-    let lists: readonly ListColumn[] = [];
-    let keep: ((rows: Row[]) => Promise<void>) | undefined;
-    if (typeof question === "string") {
-      query = questionText(offered, question);
-      lists = questionLists(offered, question);
-      const answers =
-        this.#core.keepsDatabase &&
-        offered.questions.get(question)?.sql !== undefined
-          ? undefined
-          : this.#answers;
-      if (answers !== undefined) {
-        const key = await keyOf(build, offered.layout, {
-          runtime: answers.runtime,
-          question,
-          text: query,
-          lists,
-          lens,
-          revision: await this.#core.revision(),
-          tables: this.#tables,
-        });
-        const kept = await answers.rows(lens, question, key);
-        if (kept !== undefined) return kept;
-        keep = (rows) => answers.keep(lens, question, key, rows);
-      }
-    } else {
-      if (!isSelect(question.query)) throw new Error("the query is no SELECT");
-      query = question.query;
-    }
-    const store = await this.#core.dataset(lens);
-    const rows = (await store.select(query)).rows.map((row) =>
-      withLists(
-        Object.fromEntries([...row].map(([name, term]) => [name, term.value])),
-        lists,
-      ),
-    );
-    await keep?.(rows);
-    return rows;
+    return this.store.joinedBy().map(({ entry, used }) => ({
+      entry,
+      used,
+    }));
   }
 }
 
 /**
  * The core over the pod's files. `writer`, given for a pod kept in a folder, holds the head the app's tables store kept
- * for it, and each new head is kept there, `beside` where its build is kept beside it with its answers, and `database`
- * the database it keeps there; a pod in memory keeps none.
+ * for it, and each new head is kept there; a pod in memory keeps none.
  */
 function coreOver(
   parts: Parts,
@@ -1859,12 +1366,17 @@ function coreOver(
   address: string,
   subject: string,
   title: string | undefined,
-  writer?: { readonly head: Head | undefined },
-  beside?: Files,
-  database?: BesideDatabase,
+  writer: { readonly head: Head | undefined } | undefined,
+  kept: KeptStore,
 ): CorePod {
-  const { build } = parts;
   return new CorePod({
+    // The pod keeps its store as it closes, not after each step.
+    keptStore: async () => ({
+      held: kept.held,
+      written: (files) => kept.written(files),
+      step: (work) => kept.step?.(work) ?? work(),
+      missed: () => kept.missed?.(),
+    }),
     pod,
     address,
     subject,
@@ -1880,17 +1392,6 @@ function coreOver(
       ? {}
       : { keepHead: (kept: Head) => parts.tables.keepHead(address, kept) }),
     references: () => Promise.resolve(references),
-    ...(beside === undefined ? {} : { besidePod: beside }),
-    ...(beside === undefined || database === undefined ? {} : { database }),
-    ...(parts.builtCode === undefined ? {} : { builtCode: parts.builtCode }),
-    build: {
-      lens: parts.lens,
-      derive: async (store, lens, pod, samesStillJoined) => {
-        await build.derivations.derive(store, lens, samesStillJoined);
-        return build.files(store, pod);
-      },
-      incremental: build,
-    },
   });
 }
 
@@ -1922,9 +1423,9 @@ async function subjectsFiled(
   return [...found];
 }
 
-/** The parts with every file of a pod's folder, read through its sealed index, and of its kept answers and build sealed under the key. */
+/** The parts with every file of a pod's folder, read through its sealed index, and of what is kept beside it sealed under the key. */
 function sealedParts(parts: Parts, index: SealedIndex): Parts {
-  const { answers, builtBeside, databaseBeside } = parts;
+  const { beside } = parts;
   const { key } = index;
   return {
     ...parts,
@@ -1935,31 +1436,11 @@ function sealedParts(parts: Parts, index: SealedIndex): Parts {
         files: new EncryptedFiles(folder.files, key, { index }),
       };
     },
-    ...(answers === undefined
+    ...(beside === undefined
       ? {}
       : {
-          answers: {
-            runtime: answers.runtime,
-            at: (folder) =>
-              new EncryptedFiles(answers.at(folder), key, { kind: "answers" }),
-          },
-        }),
-    ...(builtBeside === undefined
-      ? {}
-      : {
-          builtBeside: (folder) =>
-            new EncryptedFiles(builtBeside(folder), key, { kind: "answers" }),
-        }),
-    ...(databaseBeside === undefined
-      ? {}
-      : {
-          databaseBeside: async (folder) => ({
-            ...(await databaseBeside(
-              folder,
-              await keptBesideName(key, DATABASE_BESIDE),
-            )),
-            keyAt: await keptBesideName(key, DATABASE_KEY_BESIDE),
-          }),
+          beside: (folder) =>
+            new EncryptedFiles(beside(folder), key, { kind: "answers" }),
         }),
   };
 }
@@ -1980,6 +1461,8 @@ export async function openPodWith(
     adopt?: boolean;
     key?: PodKey;
     index?: SealedIndex;
+    /** The app, by its package URL, that every session on the pod writes through. */
+    app?: string;
   } = {},
 ): Promise<Pod> {
   const { key } = options;
@@ -1995,22 +1478,12 @@ export async function openPodWith(
             })),
         );
   const disk = folder === undefined ? undefined : parts.folder(folder);
-  const beside =
-    folder === undefined
-      ? undefined
-      : (parts.answers?.at(folder) ?? parts.builtBeside?.(folder));
-  const database =
-    folder === undefined || beside === undefined
-      ? undefined
-      : await parts.databaseBeside?.(folder);
-  const answers =
-    beside === undefined || parts.answers === undefined
-      ? undefined
-      : new Answers(beside, parts.answers.runtime);
+  const beside = folder === undefined ? undefined : parts.beside?.(folder);
+  const description =
+    beside === undefined ? undefined : new Description(beside);
   const card =
     disk === undefined ? undefined : await disk.files.read(parts.layout.card);
   const references = await parts.tables.references();
-  const tables = currentOf(references);
   if (disk === undefined || folder === undefined || card === undefined) {
     if (disk !== undefined && (await disk.files.list("")).length > 0)
       throw new Error(
@@ -2023,6 +1496,12 @@ export async function openPodWith(
       folder === undefined
         ? new MemoryFiles(address)
         : parts.folder(folder, address).files;
+    const kept = await parts.keepStore(
+      files,
+      address,
+      storeBeside(parts, folder, files, address, encrypted),
+      storeInputs(parts, references),
+    );
     const core = coreOver(
       parts,
       references,
@@ -2031,13 +1510,12 @@ export async function openPodWith(
       subject,
       title,
       folder === undefined ? undefined : { head: undefined },
-      beside,
-      database,
+      kept,
     );
     const created = await core.create();
     if (created.refused !== undefined)
       throw new Error(`the pod's creation was refused: ${created.refused}`);
-    await answers?.describe({
+    await description?.describe({
       address,
       subject,
       title: title ?? disk?.name ?? "pod",
@@ -2045,21 +1523,23 @@ export async function openPodWith(
     });
     if (folder !== undefined)
       await parts.tables.recordOpen(address, shipped(references), disk?.name);
-    return new OpenPod(
+    const pod = new OpenPod(
       parts,
       core,
       address,
       subject,
-      tables,
-      answers,
+      description,
       encrypted,
       title !== undefined,
+      kept,
+      options.app,
     );
+    return pod;
   }
   const store = parts.newStore();
   const [stated, described] = await Promise.all([
     podStated(disk.files, parts.layout, store),
-    answers?.described(),
+    description?.described(),
   ]);
   const { address } = stated;
   const subjects =
@@ -2070,13 +1550,19 @@ export async function openPodWith(
   if (subject === undefined || subjects.length > 1)
     throw new Error(`${folder} holds ${subjects.length} subjects, not one`);
   const { title } = stated;
-  await answers?.describe({
+  await description?.describe({
     address,
     subject,
     title: title ?? disk.name,
     titled: title !== undefined,
   });
   const files = parts.folder(folder, address).files;
+  const kept = await parts.keepStore(
+    files,
+    address,
+    storeBeside(parts, folder, files, address, encrypted),
+    storeInputs(parts, references),
+  );
   const core = coreOver(
     parts,
     references,
@@ -2085,32 +1571,47 @@ export async function openPodWith(
     subject,
     title,
     { head: await parts.tables.headOf(address) },
-    beside,
-    database,
+    kept,
   );
-  return new OpenPod(
+  const pod = new OpenPod(
     parts,
     core,
     address,
     subject,
-    tables,
-    answers,
+    description,
     encrypted,
     title !== undefined,
+    kept,
+    options.app,
     options.adopt === false
       ? undefined
       : await tablesChanged(parts.tables, references, core, address, disk.name),
   );
+  return pod;
+}
+
+/** Where the store of a pod in a folder is kept between sessions: beside the pod, unless the pod is encrypted. */
+function storeBeside(
+  parts: Parts,
+  folder: string | undefined,
+  files: Files,
+  address: string,
+  encrypted: boolean,
+): StoreBeside | undefined {
+  const path = folder === undefined ? undefined : parts.storeBeside?.(folder);
+  if (path === undefined || encrypted) return undefined;
+  return {
+    path,
+    revision: () => podRevision(files, parts.layout, address),
+  };
 }
 
 /**
  * The pod's first step, which runs after `openPod` returns: when the app's tables changed since the pod was last
- * opened, or it never was, the open that gives it them (O1, O2), with the versions of a kind it was last opened with,
- * which its kept answers are keyed by until that step has run; and, whichever the tables, a matcher run for each
- * arrival no run is informed by, which a stop between an arrival and its run leaves. With nothing to adopt the step is
- * one query, asked of the database beside the pod where it holds the pod as it stands; where none does, no build is
- * made or read back to ask it, and it is asked at the pod's next step or the first time a question needs the build, so
- * a session that only looks, checks an entry or retitles never pays for it.
+ * opened, or it never was, the open that gives it them (O1, O2), with the versions of a kind it was last opened with;
+ * and, whichever the tables, a matcher run for each
+ * arrival no run is informed by, which a stop between an arrival and its run leaves, as the store kept beside the pod
+ * names them.
  */
 async function tablesChanged(
   tables: Tables,
@@ -2133,7 +1634,7 @@ async function tablesChanged(
       !changed || before === undefined
         ? undefined
         : ofKinds(references, before),
-    owed: () => core.arrivalsOwedWithoutABuild(),
+    owed: () => core.arrivalsNotTaken(),
     open: async (closing) => {
       let opened: Opened | undefined;
       if (changed) {
@@ -2144,9 +1645,7 @@ async function tablesChanged(
       }
       // A pod closed before its first step ran is not matched at its close: the next open finds the arrivals still owed.
       if (closing || opened?.refused !== undefined) return opened;
-      const owed = changed
-        ? await core.matchTheOwed()
-        : await core.matchTheOwedWithoutABuild();
+      const owed = await core.matchTheOwed();
       if (owed.wrote.length === 0 && owed.refused === undefined) return opened;
       return {
         unheld: [],
@@ -2164,11 +1663,6 @@ async function tablesChanged(
  */
 const DEFERRED_AT_MOST_MS = 2000;
 
-/** What a question answered from the store says of the database: the lens it was asked under, set where the pod is to have one built. */
-interface Wanting {
-  lens?: string;
-}
-
 /** The open's step, while it waits for the pod's queue to have no call queued or running at a turn of the timers. */
 interface Waiting {
   /** Whether the calls made as the open returned have been queued, after which a call made defers the step. */
@@ -2185,11 +1679,8 @@ interface Adopting {
   readonly changed: boolean;
   /** The versions of a kind the pod was last opened with; none for a pod no app's tables record, or whose tables did not change. */
   readonly before: readonly string[] | undefined;
-  /**
-   * The arrivals the pod's database names as owed, none where the tables changed or it cannot say, which leaves them to
-   * the pod's next step or first read of its build; asked before any call, for a pod whose tables did not change.
-   */
-  readonly owed: () => Promise<readonly string[] | undefined>;
+  /** The arrivals no matcher run is informed by, asked before any call for a pod whose tables did not change. */
+  readonly owed: () => Promise<readonly string[]>;
   /** Runs the step, which asks for nothing owed when `closing`; none when the tables had not changed and nothing was owed. */
   readonly open: (closing: boolean) => Promise<Opened | undefined>;
 }

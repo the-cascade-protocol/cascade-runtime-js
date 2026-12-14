@@ -2,7 +2,7 @@
 
 ## The rules
 
-- **The core knows five interfaces, `Files`, `Bridge`, `Store`, `IdsAndTime`
+- **The core knows five interfaces, `Files`, `Adapter`, `Store`, `IdsAndTime`
   and `Database`, and nothing behind them.** What needs Node is under
   `packages/runtime/src/node/`; nothing else imports from there. What needs a
   browser is under `packages/runtime/src/web/`; only the package's browser

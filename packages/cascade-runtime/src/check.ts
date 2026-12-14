@@ -2,7 +2,7 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 
 /** The keywords of JSON Schema that `checkInput` knows, and no others. */
 export interface InputSchema {
-  readonly type: "object" | "array" | "string" | "integer";
+  readonly type: "object" | "array" | "string" | "integer" | "boolean";
   readonly description?: string;
   readonly items?: InputSchema;
   readonly properties?: Readonly<Record<string, InputSchema>>;
@@ -53,6 +53,11 @@ export function checkInput(schema: Schema, input: unknown, at = "input"): void {
       input.forEach((item, n) =>
         checkInput(schema.items!, item, `${at}[${n}]`),
       );
+    return;
+  }
+  if (schema.type === "boolean") {
+    if (typeof input !== "boolean")
+      throw new Refusal(`${at} must be true or false`);
     return;
   }
   if (schema.type === "string") {

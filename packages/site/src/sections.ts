@@ -51,7 +51,7 @@ export interface Section<Ctx> {
   rows(ctx: Ctx): Promise<readonly Row[]>;
 }
 
-export interface BuiltSection<Ctx> {
+interface BuiltSection<Ctx> {
   readonly section: Section<Ctx>;
   /** What the section wrote. */
   readonly paths: readonly string[];

@@ -4,8 +4,9 @@
 import { Unopened } from "@cascade-runtime/runtime";
 import type { PodHost } from "../../src/app/pod-api.js";
 import type { Pod } from "../../src/pod.js";
+import type { Session } from "../../src/session.js";
+import { withTurtleWrites } from "../../src/turtle-writes.js";
 
-type Rows = readonly Record<string, unknown>[];
 type Told = (...args: never[]) => unknown;
 
 /** What the host says of one pod. A pod the table has no entry for is not there; opening its name makes it, as a folder does. */
@@ -16,13 +17,15 @@ export interface PodTable {
   titled?: boolean;
   /** Set when the pod is encrypted: it opens only with these words. */
   secret?: string;
-  /** The rows of each named question; a function is asked at each call. */
-  answers?: Record<string, Rows | (() => Rows)>;
   /** The table versions the pod names that the app does not hold. */
   unheld?: readonly string[];
   /** What the pod's open of newer tables settles to. */
   opened?: Promise<unknown>;
-  /** What the pod answers `look`, `import`, `match`, `judge` and `connect`, given what it was asked. */
+  /**
+   * What the pod answers `look` and `match`, given what it was asked, and what the host's session for the pod answers
+   * `import` and `connect` (a `refused` answered as a write that wrote nothing), and `judge`, the body of a `judge` written on the session, which answers `{ judgment }` unless it is
+   * told another answer, or throws.
+   */
   look?: Told;
   import?: Told;
   match?: Told;
@@ -32,7 +35,7 @@ export interface PodTable {
   other?: Record<string, Told>;
 }
 
-/** One call the host or one of its pods was given, in order: `on` is `pods.open`, `pod.ask` and so on. */
+/** One call the host or one of its pods was given, in order: `on` is `pods.open`, `pod.look` and so on. */
 export interface Call {
   on: string;
   pod?: string;
@@ -44,7 +47,6 @@ export interface StandInOptions {
   tables?: unknown;
   /** The host's `tables()` throws this. */
   tablesFail?: Error;
-  compact?: PodHost["compact"];
   hospitals?: PodHost["hospitals"];
   world?: PodHost["world"];
   opensEncrypted?: boolean;
@@ -53,6 +55,8 @@ export interface StandInOptions {
   /** The pods `restore` puts back. */
   restores?: string[];
   checked?: unknown;
+  /** Unless false, the host gives a session for each pod, on which the pod API's writes are made. */
+  writes?: boolean;
 }
 
 /** Holds each opening that is given words until `release()`; `started(n)` resolves once `n` such openings have begun. */
@@ -75,6 +79,7 @@ export function standIn(
     waiters: [number, () => void][];
   };
   let release: () => void = () => undefined;
+  const sessions = new WeakMap<Pod, Session>();
 
   /**
    * What `nodeHost` does with words that are blank: it throws a plain `Error`, not an `Unopened`, for none at all and for
@@ -94,15 +99,20 @@ export function standIn(
   };
 
   function podOf(name: string, entry: PodTable): Pod {
-    const rowsOf = (question: string): Rows => {
-      const given = entry.answers?.[question];
-      return typeof given === "function" ? given() : (given ?? []);
-    };
     const looked = told(entry, name, "look");
-    const imported = told(entry, name, "import");
     const matched = told(entry, name, "match");
-    const judged = told(entry, name, "judge");
-    const connected = told(entry, name, "connect");
+    const bringing =
+      (on: "import" | "connect", none: object) =>
+      async (...args: unknown[]) => {
+        record(`session.${on}`, args, name);
+        const answer = (
+          entry[on] as ((...a: unknown[]) => unknown) | undefined
+        )?.(...args);
+        const done = ((await answer) ?? none) as { refused?: string };
+        return done.refused === undefined
+          ? done
+          : { written: false, refused: done.refused };
+      };
     const listed = (on: string) => async () => {
       record(on, [], name);
       return [];
@@ -117,11 +127,21 @@ export function standIn(
         return entry.titled ?? entry.title !== undefined;
       },
       head: undefined,
-      opened: entry.opened ?? Promise.resolve(undefined),
-      ask: async (question: string) => {
-        record("pod.ask", [question], name);
-        return rowsOf(question);
+      // A reference is its kind and the name: a profile's `patient-profile:<iri>`, the subject's `person:<iri>`, and
+      // a person's too for each name `other.related` gives.
+      refs: {
+        of: (iri: string) =>
+          `${iri === `urn:test:${name}/subject` || (other("related")?.() as string[] | undefined)?.includes(iri) ? "person" : "patient-profile"}:${iri}`,
       },
+      // A store that holds no entry, for the reads PodApi makes of the pod's medications and labs, and its counts; its
+      // review is `other.review`'s.
+      store: {
+        medicationHistory: () => [],
+        labResults: () => [],
+        counts: () => [],
+        review: () => other("review")?.() ?? [],
+      },
+      opened: entry.opened ?? Promise.resolve(undefined),
       unheldTableVersions: async () => {
         record("pod.unheldTableVersions", [], name);
         return [...(entry.unheld ?? [])];
@@ -140,17 +160,7 @@ export function standIn(
         return (other("agreement")?.() ?? []) as never;
       },
       look: async (files: unknown) => (await looked(files)) ?? [],
-      import: async (files: unknown, importOptions: unknown) =>
-        (await imported(files, importOptions)) ?? {
-          wrote: [],
-          claimedProfiles: [],
-          unclaimedProfiles: [],
-          disclaimedProfiles: [],
-          heldBackProfiles: [],
-        },
       match: async (activity?: unknown) => (await matched(activity)) ?? {},
-      judge: async (turtle: string) => (await judged(turtle)) ?? {},
-      connect: async (files: unknown) => (await connected(files)) ?? {},
       retitle: async (title: string) => {
         record("pod.retitle", [title], name);
         entry.title = title;
@@ -160,7 +170,60 @@ export function standIn(
         record("pod.close", [], name);
       },
     };
-    return pod as unknown as Pod;
+    const opened = pod as unknown as Pod;
+    sessions.set(
+      opened,
+      withTurtleWrites(
+        {
+          requestingPerson: pod.owner,
+          app: "pkg:npm/stand-in@0.0.0",
+          write: {
+            enter: async (body: unknown) => {
+              record("session.write.enter", [body], name);
+              return {
+                records: [
+                  {
+                    ref: "condition@r:000000000000",
+                    version: "condition@v:000000000000",
+                    entry: "condition@e:000000000000",
+                  },
+                ],
+              };
+            },
+            judge: async (body: unknown) => {
+              record("session.write.judge", [body], name);
+              return (
+                (await (
+                  entry.judge as ((body: unknown) => unknown) | undefined
+                )?.(body)) ?? { judgment: "judgment:000000000000" }
+              );
+            },
+            annotate: async (body: unknown) => {
+              record("session.write.annotate", [body], name);
+              return { annotation: "annotation:000000000000" };
+            },
+            retract: async (body: unknown) => {
+              record("session.write.retract", [body], name);
+              return { retracted: "annotation:000000000000" };
+            },
+          },
+          import: bringing("import", {
+            wrote: [],
+            unclaimedProfiles: [],
+            disclaimedProfiles: [],
+            heldBackProfiles: [],
+            profiles: [],
+          }),
+          connect: bringing("connect", { wrote: [] }),
+        } as unknown as Session,
+        {
+          enter: () => Promise.reject(new Error("the stand-in enters nothing")),
+          judge: () =>
+            Promise.reject(new Error("the stand-in judges nothing in Turtle")),
+        },
+      ),
+    );
+    return opened;
   }
 
   const host = {
@@ -241,12 +304,6 @@ export function standIn(
         return options.restores!;
       },
     }),
-    ...(options.compact !== undefined && {
-      compact: (...args: Parameters<NonNullable<PodHost["compact"]>>) => {
-        record("compact", [args[0], args[2]]);
-        return options.compact!(...args);
-      },
-    }),
     tables: async () => {
       record("tables");
       if (options.tablesFail !== undefined) throw options.tablesFail;
@@ -259,6 +316,9 @@ export function standIn(
     opensEncrypted: options.opensEncrypted ?? true,
     ...(options.hospitals !== undefined && { hospitals: options.hospitals }),
     ...(options.world !== undefined && { world: options.world }),
+    ...(options.writes !== false && {
+      session: async (pod: Pod) => sessions.get(pod),
+    }),
   } as unknown as PodHost;
 
   return {

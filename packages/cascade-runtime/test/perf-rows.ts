@@ -1,7 +1,7 @@
 import { type Seen } from "@cascade-runtime/runtime/probe";
 import { selfTimes } from "./perf-trace.js";
 
-/** A row in the Bridge spec's result format. */
+/** A row in cascade-bridge-spec's result format. */
 export interface Row {
   readonly name: string;
   readonly unit: "s" | "By" | "{count}";
@@ -27,7 +27,7 @@ export interface PerfFile {
   readonly results: readonly Row[];
 }
 
-/** The name pattern of the Bridge spec's result schema: a path of two or three parts, each lower case. */
+/** The name pattern of cascade-bridge-spec's result schema: a path of two or three parts, each lower case. */
 const NAME = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*){1,2}$/;
 
 /** A span, count or question name as one part of a row's name: lower case, `[a-z0-9._-]`, nothing else (`:` and the like become `-`). */

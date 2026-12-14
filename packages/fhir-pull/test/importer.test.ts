@@ -343,7 +343,7 @@ function statements(store: oxigraph.Store, predicates: string): string[] {
 
 /**
  * `pullFiles` turns what `pull()` fetched from a hospital into the files of one folder, which `pod.look()` and
- * `pod.import()` take as they take an export: `bundle.json`, the FHIR resources; `pull.json`, everything else the
+ * `session.import()` take as they take an export: `bundle.json`, the FHIR resources; `pull.json`, everything else the
  * pull holds; and a file for each C-CDA document the pull read. `pull` is what `pull()` fetched, and `name` is the name
  * of the folder the files are saved under.
  */
@@ -557,8 +557,8 @@ describe("Reading a saved pull as documents · fhirPull.documents()", () => {
 
     it("returns the Bundle first, as saved, of media type `application/fhir+json`", () => {
       assert.deepEqual(
-        [found[0]?.path, found[0]?.mediaType, found[0]?.envelope],
-        ["north/bundle.json", "application/fhir+json", "#envelope-bundle"],
+        [found[0]?.path, found[0]?.mediaType],
+        ["north/bundle.json", "application/fhir+json"],
       );
       assert.deepEqual(JSON.parse(decoder.decode(found[0]!.bytes)), BUNDLE);
     });
@@ -566,8 +566,8 @@ describe("Reading a saved pull as documents · fhirPull.documents()", () => {
     it("returns each C-CDA document after it, as read, of media type `application/cda+xml`", () => {
       assert.equal(found.length, 2);
       assert.deepEqual(
-        [found[1]?.path, found[1]?.mediaType, found[1]?.envelope],
-        ["north/document-1.xml", "application/cda+xml", undefined],
+        [found[1]?.path, found[1]?.mediaType],
+        ["north/document-1.xml", "application/cda+xml"],
       );
       assert.deepEqual(found[1]!.bytes, CCD);
     });
@@ -966,7 +966,7 @@ function connectWritten({
 }
 
 /**
- * A connection to a hospital's server is saved as the files `pod.connect()` records: the FHIR base, the client id the
+ * A connection to a hospital's server is saved as the files `session.connect()` records: the FHIR base, the client id the
  * app signed in with, the server's CapabilityStatement and, where it has one, its SMART configuration. `readConnect`
  * reads from them what the pod records of the server. One the import would refuse is refused by `connectFiles` and by
  * `readConnect`, with one sentence.

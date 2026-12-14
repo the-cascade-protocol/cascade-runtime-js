@@ -2,19 +2,27 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { promisify } from "node:util";
-import { dirname, join, resolve as absolute } from "node:path";
+import {
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve as absolute,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { vocabularyDerive } from "../build.js";
+import { podStated } from "../dataset.js";
+import { archivedFiles } from "../archives.js";
 import {
   type Assertion,
+  type ConformanceOptions,
   earl,
   type OfferedTool,
   runConformance,
   type TestedWith,
 } from "../conformance.js";
 import { repositoryName, type RuntimeConfig } from "../config.js";
-import type { Proposer } from "../replay.js";
+import type { Proposer, Writer } from "../replay.js";
 import { Shapes } from "../shapes.js";
 import { MemoryFiles } from "../files.js";
 import { Layout } from "../layout.js";
@@ -23,26 +31,26 @@ import { catFile, unpack } from "./archive-commands.js";
 import { featuresOf } from "../features.js";
 import { folderOf } from "../files.js";
 import { importersNamed } from "../importers.js";
-import { type Resolved, type ResolverOptions, resolve } from "./resolver.js";
-import type { Components } from "./components.js";
 import {
-  BRIDGE_REPOSITORY,
-  compiledBridge,
-  findBridgePackage,
-  inWorker,
-  loadConfiguredAdapters,
-} from "./wasm.js";
+  type Resolved,
+  type ResolverOptions,
+  resolveAdapter,
+} from "./resolver.js";
+import { checkouts } from "./components.js";
+import { sourceOf } from "./adapters.js";
 import {
   findRoot,
   localVocabulary,
   readConfig,
   resolveVocabulary,
   siblingsOf,
+  thisApp,
   thisRuntime,
 } from "./runtime.js";
 import { featurePod } from "./story-pod.js";
+import { podStoreNode, storeKept } from "./store-kept.js";
 import { OxigraphStore } from "../oxigraph-store.js";
-import type { AdaptersOf } from "../bridge.js";
+import type { AdaptersOf } from "../adapter.js";
 import { useOxigraph, usedOxigraph } from "../oxigraph-engine.js";
 import {
   chooseOxigraph,
@@ -51,26 +59,8 @@ import {
 } from "./oxigraph-native.js";
 import { kitAssertions, kitCountsLine, kitFindings } from "../kit-findings.js";
 import { kitsOf } from "../kit.js";
-import { ofMediaType } from "../load-adapter.js";
-import { WasmBridge } from "../wasm-bridge.js";
-import { bridgeRecord } from "./bridge-record.js";
-import {
-  fixtureNames,
-  sqlCheckAssertions,
-  sqlFunctionAssertions,
-  unchosenSqlAssertions,
-} from "../sql-check.js";
-import {
-  sqlStaticAssertions,
-  sqlWholeRunAssertions,
-} from "../sql-static-check.js";
-import {
-  exitCodeOf,
-  seconds,
-  sqlCheckOptions,
-  sqlOnly,
-  summary,
-} from "./sql-run.js";
+import { loadAdapters, ofMediaType } from "../load-adapter.js";
+import { exitCodeOf, summary } from "./outcomes.js";
 
 const RUNTIME = "cascade-runtime-js";
 const KIT = "conformance/";
@@ -103,6 +93,19 @@ async function proposerOf(): Promise<Proposer> {
   } catch (error) {
     throw new Error(
       `${name} performs a model's proposals, and did not load (tsc -b packages/cascade-runtime builds it)`,
+      { cause: error },
+    );
+  }
+}
+
+/** What makes the JSON writes of the examples: the package's writer, loaded as the proposer is. */
+async function writerOf(): Promise<Writer> {
+  const name = "cascade-runtime/tools/node";
+  try {
+    return ((await import(name)) as { writer: Writer }).writer;
+  } catch (error) {
+    throw new Error(
+      `${name} makes the JSON writes, and did not load (tsc -b packages/cascade-runtime builds it)`,
       { cause: error },
     );
   }
@@ -149,23 +152,8 @@ async function conformance(args: string[]): Promise<number> {
       jobs: { type: "string" },
       // Set by a run that shards: where a shard writes its assertions, as JSON, instead of the report.
       assertions: { type: "string" },
-      // Set by a run that shards: the share of the fixtures this run checks the vocabulary's SQL over, as index/count.
-      sql: { type: "string" },
-      // The fixtures, or the `.sql` or `.rq` paths, whose SQL comparison is the only thing this run does.
-      "sql-only": { type: "string", multiple: true },
     },
   });
-  if (values["sql-only"] !== undefined) {
-    const clash = (
-      ["sql", "feature", "assertions", "report", "jobs", "folder"] as const
-    )
-      .filter((option) => (values[option]?.length ?? 0) > 0)
-      .map((option) => `--${option}`);
-    if (clash.length > 0)
-      throw new Error(
-        `--sql-only runs the named SQL comparisons and nothing else, over the vocabulary beside this checkout, so it is not given with ${clash.join(", ")}: a --folder is read only where there is no sibling checkout, and an author checks the sibling`,
-      );
-  }
   const root = findRoot(dirname(fileURLToPath(import.meta.url)));
   const config = await readConfig(root);
   const report = absolute(
@@ -175,11 +163,6 @@ async function conformance(args: string[]): Promise<number> {
   if (values.assertions === undefined)
     log(`conformance: on Oxigraph's ${usedOxigraph().name} build`);
   const vocabulary = await resolveVocabulary(root, config, folders, log);
-  if (values["sql-only"] !== undefined)
-    return sqlOnly(
-      new FolderFiles(vocabulary.folder, vocabulary.iri),
-      values["sql-only"],
-    );
   const options = {
     siblingsIn: await siblingsOf(root),
     folders,
@@ -187,35 +170,15 @@ async function conformance(args: string[]): Promise<number> {
     log,
   };
   const adapters = await Promise.all(
-    config.adapters.map((adapter) => resolve(adapter, options)),
+    config.adapters.map((adapter) => resolveAdapter(adapter, options)),
   );
-  const bridge = await findBridgePackage(options);
   const files = new FolderFiles(vocabulary.folder, vocabulary.iri);
-  const converting = adaptersLoader(bridge, config, options);
+  const converting = adaptersLoader(config, options);
   try {
-    if (values.sql !== undefined && values.assertions !== undefined) {
-      await writeFile(
-        values.assertions,
-        JSON.stringify(await sqlCheckDealt(files, dealOf(values.sql))),
-      );
-      return 0;
-    }
     const shards =
       values.feature === undefined && values.assertions === undefined
         ? await shardsOf(files, jobsOf(values.jobs))
         : [];
-    const whole =
-      values.feature === undefined && values.assertions === undefined;
-    // Sharded, the SQL check is dealt to runs of its own beside the feature shards; else it runs here, beside the features.
-    const started = performance.now();
-    const checked = whole
-      ? shards.length > 1
-        ? sqlChecksBesideTheShards(files)
-        : sqlAssertions(files)
-      : Promise.resolve([]);
-    checked.catch(() => undefined);
-    // Each SQL shard's assertions and the seconds from the start to its end, for the line that says what the check took.
-    const sqlShards: { assertions: number; ended: number }[] = [];
     const assertions =
       shards.length > 1
         ? await shardedRun(
@@ -223,20 +186,9 @@ async function conformance(args: string[]): Promise<number> {
               ...shards.map((features) =>
                 features.flatMap((feature) => ["--feature", feature]),
               ),
-              ...shards.map((_, index) => [
-                "--sql",
-                `${index}/${shards.length}`,
-              ]),
             ],
             values.folder,
             { iri: files.iri, features: await featuresOf(files) },
-            (shard, written) => {
-              if (shard[0] === "--sql")
-                sqlShards.push({
-                  assertions: written,
-                  ended: performance.now() - started,
-                });
-            },
           )
         : await conformed(
             files,
@@ -248,22 +200,14 @@ async function conformance(args: string[]): Promise<number> {
       await writeFile(values.assertions, JSON.stringify(assertions));
       return 0;
     }
-    if (sqlShards.length > 0)
-      log(
-        `the vocabulary's SQL: ${(await checked).length + sqlShards.reduce((sum, { assertions }) => sum + assertions, 0)} assertions in ${seconds(Math.max(...sqlShards.map(({ ended }) => ended)))} s, over ${sqlShards.length} runs beside the features'`,
-      );
-    const sqlSeen =
-      values.feature === undefined ? [...assertions, ...(await checked)] : [];
     const everything =
       values.feature === undefined
         ? [
             ...assertions,
             ...(await kitFindingAssertions(files, config, converting.adapters)),
-            ...(await checked),
-            ...sqlWholeRunAssertions(files, sqlSeen),
           ]
         : assertions;
-    await reported(everything, report, vocabulary, adapters, bridge);
+    await reported(everything, report, vocabulary, adapters);
     return exitCodeOf(everything);
   } finally {
     await converting.end();
@@ -271,45 +215,30 @@ async function conformance(args: string[]): Promise<number> {
 }
 
 /**
- * The adapters `config` names, loaded into the Bridge the first time they are asked for, once for every conversion of
- * the run; `end` lets go of them, if they were.
+ * The adapters `config` names, loaded the first time they are asked for, once for every conversion of the run; `end`
+ * lets go of them, if they were.
  */
 function adaptersLoader(
-  found: Awaited<ReturnType<typeof findBridgePackage>>,
   config: RuntimeConfig,
   options: ResolverOptions,
 ): { adapters: () => Promise<AdaptersOf>; end: () => Promise<void> } {
-  let loading:
-    | Promise<{
-        bridge: WasmBridge;
-        configured: Awaited<ReturnType<typeof loadConfiguredAdapters>>;
-      }>
-    | undefined;
-  const load = async () => {
-    const bridge = new WasmBridge(inWorker(await compiledBridge(found.folder)));
-    return {
-      bridge,
-      configured: await loadConfiguredAdapters(bridge, config.adapters, {
-        resolve: (component) => resolve(component, options),
-      } as Components),
-    };
-  };
+  let loading: ReturnType<typeof loadAdapters> | undefined;
+  const load = () =>
+    loadAdapters(config.adapters, async (followed) =>
+      sourceOf(await resolveAdapter(followed, options)),
+    );
   return {
-    adapters: async () => ofMediaType((await (loading ??= load())).configured),
+    adapters: async () => ofMediaType(await (loading ??= load())),
     end: async () => {
       if (loading === undefined) return;
-      const { bridge, configured } = await loading.catch(() => ({
-        bridge: undefined,
-        configured: [],
-      }));
-      for (const { adapter } of configured) await adapter.free();
-      bridge?.close();
+      for (const { adapter } of await loading.catch(() => []))
+        await adapter.free();
     },
   };
 }
 
 /**
- * One assertion for each kit: that each document its imports hand the Bridge is accepted, draws no Violation, and, where
+ * One assertion for each kit: that each document its imports hand an adapter is accepted, draws no Violation, and, where
  * the kit saves its graph, is converted to it.
  */
 async function kitFindingAssertions(
@@ -324,65 +253,6 @@ async function kitFindingAssertions(
   });
   log(kitCountsLine(found));
   return kitAssertions(found, await kitsOf(files), files.iri);
-}
-
-/**
- * One assertion for each of the six SQL functions, that it gives each vector's output, and one for each comparison of a
- * `.sql` the vocabulary's fixtures choose, that it gives its `.rq`'s rows over the fixture as this runtime builds it.
- */
-async function sqlAssertions(files: FolderFiles): Promise<Assertion[]> {
-  const started = performance.now();
-  const assertions = [
-    ...(await sqlChecksBesideTheShards(files)),
-    ...(await sqlCheckDealt(files, [0, 1])),
-  ];
-  log(
-    `the vocabulary's SQL: ${assertions.length} assertions in ${seconds(performance.now() - started)} s`,
-  );
-  return assertions;
-}
-
-/**
- * The SQL check's assertions that no fixture is dealt: each function's vectors, each `.sql` no fixture chooses, and the
- * checks over the SQL files themselves.
- */
-async function sqlChecksBesideTheShards(
-  files: FolderFiles,
-): Promise<Assertion[]> {
-  return [
-    ...(await sqlFunctionAssertions(files, () => new OxigraphStore())),
-    ...(await unchosenSqlAssertions({
-      vocabulary: files,
-      newStore: () => new OxigraphStore(),
-    })),
-    ...(await sqlStaticAssertions(await sqlCheckOptions(files))),
-  ];
-}
-
-/**
- * The SQL check over the fixtures dealt to the run `index` of `count`: each `count`-th fixture from the `index`-th, each
- * compared on the `.sql` files and lenses its manifest chooses.
- */
-async function sqlCheckDealt(
-  files: FolderFiles,
-  [index, count]: readonly [number, number],
-): Promise<Assertion[]> {
-  return sqlCheckAssertions(
-    await sqlCheckOptions(files),
-    (await fixtureNames(files)).filter((_, at) => at % count === index),
-  );
-}
-
-function dealOf(given: string): [number, number] {
-  const [index = -1, count = 0] = given.split("/").map(Number);
-  if (
-    !Number.isInteger(index) ||
-    !Number.isInteger(count) ||
-    index < 0 ||
-    index >= count
-  )
-    throw new Error(`--sql ${given} is not index/count, 0 <= index < count`);
-  return [index, count];
 }
 
 function jobsOf(given: string | undefined): number {
@@ -514,18 +384,28 @@ async function conformed(
   return runConformance({
     vocabulary: files,
     runtime: await thisRuntime(),
+    app: await thisApp(),
     newStore: () => new OxigraphStore(),
     newPod: (address) => new MemoryFiles(address),
     importers: importersNamed(importers),
     adapters,
     layout,
-    derive: await vocabularyDerive(files, layout),
     // Read before the tools load: the other way round, V8's deoptimizer crashed inside this read on the Node before 24 (vocabulary#397); not shown unneeded on 24.
     shapes: await Shapes.read(files, () => new OxigraphStore()),
     tools: await toolsOffered(),
     proposer: await proposerOf(),
+    writer: await writerOf(),
+    entriesOf: await storeEntries(),
+    keptStore: await storeKept(),
     ...(features === undefined ? {} : { features }),
   });
+}
+
+/** The pod store's reading of a replayed pod's entries, which the examples read in place of the view files (#1124). */
+async function storeEntries(): Promise<
+  NonNullable<ConformanceOptions["entriesOf"]>
+> {
+  return (await podStoreNode("conformanceEntries")).conformanceEntries;
 }
 
 async function reported(
@@ -533,22 +413,11 @@ async function reported(
   report: string,
   vocabulary: Resolved,
   adapters: readonly Resolved[],
-  bridge: Awaited<ReturnType<typeof findBridgePackage>>,
 ): Promise<void> {
   await mkdir(dirname(report), { recursive: true });
   await writeFile(
     report,
-    earl(assertions, RUNTIME, [
-      ...[vocabulary, ...adapters].map(testedWith),
-      {
-        name: repositoryName({ repository: BRIDGE_REPOSITORY }),
-        iri:
-          bridge.release === undefined
-            ? `${BRIDGE_REPOSITORY}/tree/${bridge.commit}/`
-            : `${BRIDGE_REPOSITORY}/releases/tag/${bridge.release}`,
-        revision: bridge.release ?? bridge.commit,
-      },
-    ]),
+    earl(assertions, RUNTIME, [vocabulary, ...adapters].map(testedWith)),
   );
   for (const { test, outcome, why } of assertions)
     if (outcome !== "passed")
@@ -588,34 +457,24 @@ async function buildExamplePod(args: string[]): Promise<number> {
   return 0;
 }
 
-/**
- * The Bridge's build a run reads, picked and downloaded, so the run's later steps read it from the cache. The build it
- * picked, whichever source, is recorded in `expected.json` beside it: the build the offline tests pin, which never ask the remote for another.
- */
-async function bridge(): Promise<number> {
-  const root = findRoot(dirname(fileURLToPath(import.meta.url)));
-  const cache = join(root, "build", "cache");
-  const found = await findBridgePackage({
-    siblingsIn: await siblingsOf(root),
-    cache,
-    log,
-  });
-  const at = join(cache, "cascade-bridge-rs");
-  await mkdir(at, { recursive: true });
-  await writeFile(
-    join(at, "expected.json"),
-    `${JSON.stringify(bridgeRecord(found, BRIDGE_REPOSITORY))}
-`,
-  );
-  return 0;
-}
-
 /** Fetches Oxigraph's native build for this platform, unless it is kept already, and checks that it loads. */
 async function fetchOxigraph(): Promise<number> {
   const file = await fetchNativeOxigraph();
   const engine = nativeOxigraph(file);
   if (engine instanceof Error) throw engine;
   log(`Oxigraph's native build is at ${file}, and loads`);
+  return 0;
+}
+
+/**
+ * Finds the built module of each adapter the runtime follows, downloading the build its repository published where its
+ * checkout holds none, and says which each is. A run that reaches no network, as the tests do, then reads them from the cache.
+ */
+async function adaptersCommand(): Promise<number> {
+  const root = findRoot(dirname(fileURLToPath(import.meta.url)));
+  const components = await checkouts(root, log);
+  for (const adapter of components.config.adapters)
+    await components.adapter(adapter);
   return 0;
 }
 
@@ -645,11 +504,55 @@ async function unpackCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+/**
+ * Writes the clinical folder of the pod in a folder into another folder: one JSON file per kind, as the store kept
+ * beside the pod reads it. No view is written into the pod (#1124); this writes them when someone wants to look at them
+ * or hand them on.
+ */
+async function viewsCommand(args: string[]): Promise<number> {
+  const [from, to] = args;
+  if (from === undefined || to === undefined)
+    throw new Error(
+      "usage: views <pod folder> <folder to write the views into>",
+    );
+  const inside = relative(absolute(from), absolute(to));
+  if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)))
+    throw new Error(
+      `${to} is inside ${from}: views are never written into the pod`,
+    );
+  const root = findRoot(dirname(fileURLToPath(import.meta.url)));
+  const { layout } = await localVocabulary(root, log);
+  const pod = archivedFiles(
+    new FolderFiles(from, undefined, { refuseLinks: true }),
+    layout,
+    () => new OxigraphStore(),
+  );
+  const store = new OxigraphStore();
+  const { address } = await podStated(pod, layout, store);
+  store.free?.();
+  const { keptStore, writeClinical } = await podStoreNode(
+    "keptStore",
+    "writeClinical",
+  );
+  const kept = await keptStore(pod, address, undefined, { layout });
+  try {
+    const written = writeClinical(
+      (kept as unknown as { index: { store: unknown } }).index.store,
+      to,
+    );
+    console.error(`${written.length} view files written to ${to}`);
+  } finally {
+    await kept.close?.();
+  }
+  return 0;
+}
+
 const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
-  bridge,
   cat,
+  views: viewsCommand,
   unpack: unpackCommand,
   conformance,
+  adapters: adaptersCommand,
   "fetch-oxigraph": fetchOxigraph,
   "build-example-pod": buildExamplePod,
 };

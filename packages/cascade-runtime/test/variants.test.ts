@@ -9,29 +9,17 @@ import {
   codeIri,
   fileStem,
   type Files,
-  Layout,
   MemoryFiles,
   ntriples,
   OxigraphStore,
-  type Placed,
   type Triple,
+  appPackageUrl,
 } from "@cascade-runtime/runtime";
-import {
-  archivedFiles,
-  checkouts,
-  findRoot,
-  FolderFiles,
-} from "@cascade-runtime/runtime/node";
-import { Answers } from "../src/answers.js";
-import { answersToPublish } from "../src/node/published.js";
-import { answersBeside, partsOf } from "../src/node/resolved.js";
-import {
-  keptPod,
-  openPodWith,
-  type Parts,
-  type Pod,
-  textRow,
-} from "../src/pod.js";
+import { checkouts, findRoot } from "@cascade-runtime/runtime/node";
+import { filesBeside, partsOf } from "../src/node/resolved.js";
+import { keptStore } from "../src/node/store.js";
+import { openPodWith, type Parts, type Pod } from "../src/pod.js";
+import { APP, enterAsSubject } from "./writing.js";
 import {
   Tables,
   type VariantAsked,
@@ -91,7 +79,7 @@ interface Served {
 const components = await checkouts(
   findRoot(dirname(fileURLToPath(import.meta.url))),
 );
-const parts: Parts = await partsOf(components);
+const parts: Parts = { ...(await partsOf(components)), keepStore: keptStore };
 let scratch: string;
 
 before(async () => {
@@ -319,12 +307,18 @@ async function filesOf(folder: string): Promise<string[]> {
 
 /** The gene of the variant each report is of, with the report's verdict: what the cases above name. */
 async function verdictsByGene(pod: Pod): Promise<Record<string, string>> {
-  const variants = (await pod.ask("pod/My genetic variants")).map(textRow);
-  const reports = (await pod.ask("pod/What each report says of a variant")).map(
-    textRow,
-  );
+  const store = pod.store as unknown as {
+    variants(): { variant: string; gene?: string }[];
+    variantReports(): { report: string; variant: string }[];
+  };
+  const variants = store.variants();
+  const reports = store.variantReports();
+  // `agreement()` names a report by its old view entry, the store by `urn:cascade:entry:`; both end in one hash.
+  const hash = (iri?: string) => iri?.split(/[#:]/).at(-1);
   const geneOf = (report?: string): string => {
-    const variant = reports.find((each) => each.report === report)?.variant;
+    const variant = reports.find(
+      (each) => hash(each.report) === hash(report),
+    )?.variant;
     return variants.find((each) => each.variant === variant)?.gene ?? "";
   };
   return Object.fromEntries(
@@ -339,7 +333,7 @@ async function verdictsByGene(pod: Pod): Promise<Record<string, string>> {
 const withTables = (tables: Tables): Parts => ({
   ...parts,
   tables,
-  answers: { runtime: "test", at: answersBeside },
+  beside: filesBeside,
 });
 
 interface Martin {
@@ -374,9 +368,14 @@ function martinPod(): Promise<Martin> {
     ]);
     const app = await appOver(held.served);
     const folder = join(scratch, "martin");
-    const pod = await openPodWith(withTables(app), folder);
+    const pod = await openPodWith(withTables(app), folder, {
+      app: appPackageUrl(APP),
+    });
     try {
-      const entered = await pod.enter(entry(CASES, pod.subject, pod.owner));
+      const entered = await enterAsSubject(
+        pod,
+        entry(CASES, pod.subject, pod.owner),
+      );
       assert.equal(entered.refused, undefined, entered.refused);
       const filesBefore = await filesOf(folder);
       const verdicts = await verdictsByGene(pod);
@@ -674,44 +673,6 @@ describe("Reading what ClinVar says of a variant · tables.variantClassification
 
     it("writes nothing to the pod", () => {
       assert.deepEqual(martin.written.after, martin.written.before);
-    });
-  });
-
-  describe("given the pod's published answers", () => {
-    it("returns each report's `verdict` without the query engine", async () => {
-      const { folder, app, verdicts } = await martinPod();
-      const files = archivedFiles(new FolderFiles(folder), parts.layout);
-      const published = new Map<string, Uint8Array>();
-      for (const path of await files.list("")) {
-        const bytes = await files.read(path);
-        if (bytes !== undefined) published.set(path, bytes);
-      }
-      const answers = new MemoryFiles("urn:test:answers/");
-      for (const [path, bytes] of await answersToPublish(
-        withTables(app),
-        published,
-        { name: "martin", runtime: "published" },
-      ))
-        await answers.write(path, bytes);
-      const { vocabulary, build, lens, layout } = parts;
-      const read = await keptPod(
-        {
-          vocabulary,
-          build,
-          lens,
-          tables: app,
-          layout: Layout.of(
-            layout.turtle,
-            JSON.parse(JSON.stringify(layout.placements)) as Placed[],
-          ),
-        },
-        files,
-        new Answers(answers, "published"),
-      );
-      assert.deepEqual(
-        (await read?.agreement())?.map(({ verdict }) => verdict).sort(),
-        Object.values(verdicts).sort(),
-      );
     });
   });
 

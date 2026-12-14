@@ -14,7 +14,7 @@ import {
 import { typedWords } from "./six-words.js";
 
 /** An encrypted pod's header bytes and its files beneath the sealing, as a pod's opening finds them. */
-export interface HeldPod {
+interface HeldPod {
   /** The files the pod is held in, nothing sealed or opened. */
   readonly files: Files;
   /** The header's bytes; none when nothing is at its path. */
@@ -43,7 +43,7 @@ export function givenSecret(options: {
 }
 
 /** How an opening waits for the header of another that is making the pod: how many times it looks, and how long between, in milliseconds; 100 and 50 unless given. */
-export interface HeaderWait {
+interface HeaderWait {
   readonly looks?: number;
   readonly every?: number;
 }

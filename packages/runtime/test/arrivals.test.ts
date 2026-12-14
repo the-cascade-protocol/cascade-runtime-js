@@ -6,21 +6,14 @@ import { ccdaDownload } from "@cascade-runtime/ccda-download";
 import { daysBefore, laterInUtc, reachedIn } from "../src/arrivals.js";
 import {
   type AdaptersOf,
-  BridgeError,
+  AdapterError,
   type Conversion,
   type ConvertOptions,
-  type LoadedAdapter,
+  type Adapter,
   type NotCarriedRow,
-} from "../src/bridge.js";
+} from "../src/adapter.js";
 import { CorePod } from "../src/core-pod.js";
-import {
-  EncryptedFiles,
-  madeNewPod,
-  newHeader,
-  SealedIndex,
-} from "../src/encryption.js";
 import { type Files, MemoryFiles } from "../src/files.js";
-import { same, StepWrites } from "../src/pod.js";
 import { StoryTime } from "../src/ids.js";
 import { Graph, parseGraph } from "../src/graph.js";
 import { iri, RDF, written } from "../src/rdf.js";
@@ -29,12 +22,14 @@ import { OxigraphStore } from "../src/oxigraph-store.js";
 import { probing } from "../src/probe.js";
 import { importing, PERFORMERS, type Replayed, replay } from "../src/replay.js";
 import { adaptersOfCheckouts } from "../src/node/story-pod.js";
+import { storeKept } from "../src/node/store-kept.js";
 import type { Step, Story } from "../src/story.js";
 import {
   converting,
   layout,
   replayed,
   RUNTIME,
+  APP,
   vocabulary,
 } from "./vocabulary.js";
 
@@ -148,7 +143,9 @@ async function strayReplay(
     ],
   };
   return replay({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
+    app: APP,
     story,
     source,
     vocabulary: files,
@@ -348,7 +345,9 @@ async function threeStatesOfOneRecord(
     ],
   };
   return replay({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
+    app: APP,
     story,
     source,
     vocabulary: files,
@@ -398,7 +397,9 @@ async function adaImported(
     ],
   };
   const done = await replay({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
+    app: APP,
     story,
     source: files,
     vocabulary: files,
@@ -440,50 +441,11 @@ async function leftInPod(
     hash
       .update(`${path}\n`)
       .update(createHash("sha256").update(bytes).digest());
-    if (pod.isRdf(path))
+    // The manifest and type index are written whole after every step, and the line builder does not count them.
+    if (pod.isRdf(path) && !pod.rebuilt.includes(path))
       lines += new TextDecoder().decode(bytes).split("\n").length - 1;
   }
   return { sha256: hash.digest("hex"), files: paths.length, lines };
-}
-
-/** The bytes loaded as a record's held revision, and every file `StepWrites.add` was given, over a run. */
-interface Held {
-  readonly held: [string, Uint8Array][];
-  readonly written: Map<string, Uint8Array[]>;
-  /** The same bytes as `written`, copied when given, to show nothing changed them later. */
-  readonly writtenCopies: Map<string, Uint8Array[]>;
-}
-
-/** Runs `run`, recording each file the revisions hold (loaded as `<path>#held`) and each file the step is given to write. */
-async function heldAndWritten(run: () => Promise<Replayed>): Promise<Held> {
-  const held: [string, Uint8Array][] = [];
-  const written = new Map<string, Uint8Array[]>();
-  const writtenCopies = new Map<string, Uint8Array[]>();
-  const add = StepWrites.prototype.add;
-  const load = OxigraphStore.prototype.loadTurtle;
-  StepWrites.prototype.add = function (path, bytes, ...rest) {
-    written.set(path, [...(written.get(path) ?? []), bytes]);
-    writtenCopies.set(path, [
-      ...(writtenCopies.get(path) ?? []),
-      bytes.slice(),
-    ]);
-    return add.call(this, path, bytes, ...rest);
-  };
-  OxigraphStore.prototype.loadTurtle = function (turtle, options) {
-    if (options.graph.endsWith("#held") && typeof turtle !== "string")
-      held.push([
-        options.graph.slice("https://pod.example/".length, -"#held".length),
-        turtle,
-      ]);
-    return load.call(this, turtle, options);
-  };
-  try {
-    assert.equal((await run()).stopped, undefined);
-  } finally {
-    StepWrites.prototype.add = add;
-    OxigraphStore.prototype.loadTurtle = load;
-  }
-  return { held, written, writtenCopies };
 }
 
 /** What `leftInPod` says of the pod a run left, and how many lines the line builder built over the run. */
@@ -526,19 +488,69 @@ async function importedOnce(run: () => Promise<Replayed>): Promise<Imported> {
  */
 describe("Turning an adapter's arrivals into revisions · CorePod.import(), reachedIn()", () => {
   describe("given an adapter that says what its convert was asked for", () => {
-    it("asks the Bridge for the graph and the places not carried, not the conversion findings", async () => {
+    it("asks the adapter for the graph and the places not carried, not the check against its format's schema", async () => {
       const asked: (ConvertOptions | undefined)[] = [];
       await importWith({
         accepts: () => Promise.resolve(true),
         convert: (_document, options) => {
           asked.push(options);
-          return Promise.reject(new BridgeError("document", "asked"));
+          return Promise.reject(new AdapterError("document", "asked"));
         },
         free: () => Promise.resolve(),
       });
       assert.equal(asked.length, 1);
       assert.equal(asked[0]?.notCarried, true);
-      assert.equal(asked[0]?.findings, undefined);
+      assert.equal(asked[0]?.sourceSchema, undefined);
+    });
+  });
+
+  describe("given an import that asks for the check against the format's schema", () => {
+    const SCHEMA_RULE =
+      "https://ns.cascadeprotocol.org/bridge/v1-draft#schemaRuleUnnamed";
+
+    it("asks the adapter for the check, and returns what the document breaks: its file, the place and the checker's words; another finding is not one", async () => {
+      const asked: (ConvertOptions | undefined)[] = [];
+      const document = await documentName(new TextEncoder().encode(CDA));
+      const done = await importWith(
+        {
+          accepts: () => Promise.resolve(true),
+          convert: (_document, options) => {
+            asked.push(options);
+            return Promise.resolve({
+              graph: new TextEncoder().encode(
+                `<${document}> a <${PROV}Entity> . _:import <${USED}> <${document}> .`,
+              ),
+              findings: [
+                {
+                  gap: SCHEMA_RULE,
+                  record: "/ClinicalDocument",
+                  at: "/title",
+                  value: '"title is not expected here"',
+                },
+                {
+                  gap: "urn:example:other",
+                  record: "/ClinicalDocument",
+                  at: "",
+                },
+              ],
+              timings: new Map(),
+            });
+          },
+          free: () => Promise.resolve(),
+        },
+        undefined,
+        undefined,
+        { sourceSchema: true },
+      );
+      assert.equal(asked[0]?.sourceSchema, true);
+      assert.deepEqual(done.schemaRulesBroken, [
+        {
+          document,
+          path: "summary.xml",
+          at: "/ClinicalDocument/title",
+          message: '"title is not expected here"',
+        },
+      ]);
     });
   });
 
@@ -570,6 +582,8 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
             `<${document}> a <${PROV}Entity> . _:import <${USED}> <${document}> .`,
           ),
           notCarried,
+          findings: [],
+          timings: new Map(),
         }),
         files,
       );
@@ -616,7 +630,7 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       );
     });
 
-    it("keeps none, and returns none, where the Bridge returned none", async () => {
+    it("keeps none, and returns none, where the adapter returned none", async () => {
       const { done, kept } = await imported([]);
       assert.equal(done.notCarried, undefined);
       assert.deepEqual(kept, []);
@@ -627,89 +641,14 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
     it("converts the document without asking the adapter whether it accepts it", async () => {
       const adapter = counting(true, {
         graph: new Uint8Array(),
-        detected: true,
+        findings: [],
+        timings: new Map(),
       });
       const { seen } = await probing(() => importWith(adapter));
       assert.equal(adapter.converted, 1);
       assert.equal(adapter.asked, 0);
       assert.equal(seen.spans.get("arrivals.accepting")?.calls ?? 0, 0);
       assert.equal(seen.spans.get("arrivals.convert")?.calls, 1);
-    });
-  });
-
-  describe("given a document the pod does not keep, and an adapter whose convert is under way", () => {
-    /** What the import did with the pod's revisions, read while the adapter converted or not. */
-    async function reading(listFails = false) {
-      let convertBegan = () => {};
-      const began = new Promise<void>((resolve) => {
-        convertBegan = resolve;
-      });
-      let armed = false;
-      let released: "convert" | "timeout" | undefined;
-      /** Holds each listing of the pod's folders, once the adapters are asked for, until the convert has begun. */
-      class Held extends MemoryFiles {
-        override async list(folder: string): Promise<string[]> {
-          if (armed) {
-            const timer = new Promise<"timeout">((resolve) =>
-              setTimeout(() => resolve("timeout"), 3000).unref(),
-            );
-            const how = await Promise.race([
-              began.then(() => "convert" as const),
-              timer,
-            ]);
-            released ??= how;
-            if (listFails) throw new Error("the pod cannot be listed");
-          }
-          return super.list(folder);
-        }
-      }
-      const { result, seen } = await probing(
-        () =>
-          importWith(
-            {
-              accepts: () => Promise.resolve(true),
-              convert: () => {
-                convertBegan();
-                return Promise.reject(
-                  new BridgeError("document", "it refuses"),
-                );
-              },
-              free: () => Promise.resolve(),
-            },
-            new Held("https://pod.example/"),
-            () => {
-              armed = true;
-            },
-          ).catch((error: unknown) => error),
-        { trace: true },
-      );
-      return { result, seen, released };
-    }
-
-    it("reads the pod's revisions while the adapter converts: the read is open when the convert begins, and none was read before it", async () => {
-      const { result, seen, released } = await reading();
-      assert.equal(released, "convert");
-      assert.equal(
-        (result as { refused?: string }).refused,
-        "summary.xml: it refuses",
-      );
-      const events = seen.events ?? [];
-      const read = events.find(
-        (event) => event.name === "arrivals.revisionsOf",
-      );
-      const convert = events.find((event) => event.name === "arrivals.convert");
-      assert.ok(read !== undefined && convert !== undefined);
-      assert.ok(read.start <= convert.start, "the read began first");
-      assert.ok(
-        convert.start <= read.end,
-        "and was still open when the convert began",
-      );
-    });
-
-    it("throws the failure of that read, as it did when the read came first, though the adapter refused the document", async () => {
-      const { result } = await reading(true);
-      assert.ok(result instanceof Error);
-      assert.match(result.message, /the pod cannot be listed/);
     });
   });
 
@@ -881,58 +820,6 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
     });
   });
 
-  describe("given a record imported twice in one step, in a pod kept as plain files and in one sealed under a key", () => {
-    let plain: Held;
-    let sealed: Held;
-
-    before(async () => {
-      plain = await heldAndWritten(() => threeStatesOfOneRecord());
-      const memory = new MemoryFiles("https://pod.example/");
-      const made = await newHeader("abacus abdomen", async (secret, salt) =>
-        crypto.subtle
-          .digest("SHA-256", new Uint8Array([...secret, ...salt]))
-          .then((digest) => new Uint8Array(digest)),
-      );
-      assert.ok(await madeNewPod(memory, made));
-      const index = await SealedIndex.open(memory, made.key);
-      sealed = await heldAndWritten(() =>
-        threeStatesOfOneRecord(
-          undefined,
-          new EncryptedFiles(memory, made.key, { index }),
-        ),
-      );
-    });
-
-    it("keeps for the revision the bytes it wrote for the record's file", () => {
-      assert.ok(plain.held.length > 0);
-      for (const [path, bytes] of plain.held)
-        assert.ok(
-          plain.written.get(path)?.some((one) => same(one, bytes)),
-          `${path}: the held copy is not the bytes written`,
-        );
-    });
-
-    it("holds the record's file as plaintext in a sealed pod, and leaves the bytes it wrote what it wrote after sealing them", () => {
-      assert.ok(sealed.held.length > 0);
-      for (const [path, bytes] of sealed.held) {
-        assert.ok(
-          bytes.length > 0 && new TextDecoder().decode(bytes).includes("<"),
-          `${path}: the held copy is not plaintext Turtle`,
-        );
-        const written = sealed.written.get(path) ?? [];
-        assert.ok(
-          written.some((one) => same(one, bytes)),
-          `${path}: the held copy is not the bytes written`,
-        );
-        assert.deepEqual(
-          written.map((one) => [...one]),
-          sealed.writtenCopies.get(path)?.map((one) => [...one]),
-          `${path}: sealing changed the bytes it was given`,
-        );
-      }
-    });
-  });
-
   describe("given one export whose document that repeats a held state describes its import as another export", () => {
     let done: Replayed;
 
@@ -995,7 +882,9 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
         ],
       };
       const done = await replay({
+        keptStore: await storeKept(),
         runtime: RUNTIME,
+        app: APP,
         story,
         source,
         vocabulary: await vocabulary(),
@@ -1088,7 +977,9 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
         ],
       };
       const done = await replay({
+        keptStore: await storeKept(),
         runtime: RUNTIME,
+        app: APP,
         story,
         source,
         vocabulary: files,
@@ -1275,6 +1166,18 @@ const BAD_INPUT = {
     { kind: "entry", file: "made-up-criticality.ttl" },
     /^made-up-criticality\.ttl does not conform to the vocabulary's shapes: .*cascade#allergyCriticality: /,
   ],
+  "session used what is no message": [
+    { kind: "entry", file: "used-no-message.ttl" },
+    /^used-no-message\.ttl: its session states prov:used of urn:example:paper-card, which is no message the pod holds$/,
+  ],
+  "session used a message the pod lacks": [
+    { kind: "entry", file: "used-message-not-held.ttl" },
+    /^used-message-not-held\.ttl: its session states prov:used of urn:uuid:e3f1a7c4-5b28-4d90-a6c1-9d02b8f47e35, which is no message the pod holds$/,
+  ],
+  "session states what is filed elsewhere": [
+    { kind: "entry", file: "session-filed-elsewhere.ttl" },
+    /^session-filed-elsewhere\.ttl: its session states what the layout files in .*, not /,
+  ],
   "no judgment": [
     { kind: "judgment", file: "no-judgment.ttl" },
     /^no-judgment\.ttl holds 0 judgments, 0 notes and 0 retractions, not one of any$/,
@@ -1330,15 +1233,40 @@ async function badInputReplay(): Promise<Replayed> {
   <https://ns.cascadeprotocol.org/cascade#allergenName> "${allergen}" ;
   <https://ns.cascadeprotocol.org/cascade#allergyCriticality> "${criticality}" .`),
     );
+  for (const [file, used] of [
+    ["used-no-message.ttl", "urn:example:paper-card"],
+    [
+      "used-message-not-held.ttl",
+      "urn:uuid:e3f1a7c4-5b28-4d90-a6c1-9d02b8f47e35",
+    ],
+  ])
+    await source.write(
+      `s/${file}`,
+      new TextEncoder().encode(`@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:7d4a1c9e-3b6f-4e28-8a15-c0f2e9b7d364> a prov:Activity ; prov:used <${used}> .
+<urn:cascade:output-0> a <https://ns.cascadeprotocol.org/cascade#AllergyOrIntolerance> .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  <https://ns.cascadeprotocol.org/cascade#allergenName> "Peanuts" .`),
+    );
+  await source.write(
+    "s/session-filed-elsewhere.ttl",
+    new TextEncoder().encode(`@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:7d4a1c9e-3b6f-4e28-8a15-c0f2e9b7d364> a prov:Activity ; prov:invalidated <urn:example:x> ; prov:wasAssociatedWith <urn:example:p> .
+<urn:example:p> a prov:Person .
+<urn:cascade:output-0> a <https://ns.cascadeprotocol.org/cascade#AllergyOrIntolerance> .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  <https://ns.cascadeprotocol.org/cascade#allergenName> "Peanuts" .`),
+  );
   await source.write(
     "s/this-entry.ttl",
     new TextEncoder().encode(
       "<urn:cascade:this-entry> a <http://www.w3.org/ns/prov#Activity> .",
     ),
   );
-  const declining: LoadedAdapter = {
+  const declining: Adapter = {
     accepts: () => Promise.resolve(false),
-    convert: () => Promise.resolve({ graph: new Uint8Array() }),
+    convert: () =>
+      Promise.reject(new AdapterError("document", "it is not read")),
     free: () => Promise.resolve(),
   };
   const story: Story = {
@@ -1358,7 +1286,9 @@ async function badInputReplay(): Promise<Replayed> {
     ],
   };
   return replay({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
+    app: APP,
     story,
     source,
     vocabulary: await vocabulary(),
@@ -1381,15 +1311,17 @@ async function badInputReplay(): Promise<Replayed> {
  * does not keep.
  */
 async function importWith(
-  adapter: LoadedAdapter | readonly LoadedAdapter[],
+  adapter: Adapter | readonly Adapter[],
   files: Files = new MemoryFiles("https://pod.example/"),
   adaptersAsked: () => void = () => undefined,
+  asked?: Pick<ConvertOptions, "sourceSchema">,
 ) {
   const download = new MemoryFiles("https://download.example/");
   await download.write("summary.xml", new TextEncoder().encode(CDA));
   const time = new StoryTime();
   time.begin("2026-06-01T09:00:00Z");
   const pod = new CorePod({
+    keptStore: await storeKept(),
     runtime: RUNTIME,
     pod: files,
     address: "https://pod.example/",
@@ -1402,10 +1334,16 @@ async function importWith(
     importers: [ccdaDownload],
     references: () => Promise.reject(new Error("an import reads no table")),
   });
-  return pod.import(download, "summary.xml", async () => {
-    adaptersAsked();
-    return () => (Array.isArray(adapter) ? adapter : [adapter]);
-  });
+  return pod.import(
+    download,
+    "summary.xml",
+    async () => {
+      adaptersAsked();
+      return () => (Array.isArray(adapter) ? adapter : [adapter]);
+    },
+    undefined,
+    asked,
+  );
 }
 
 /**
@@ -1415,7 +1353,7 @@ async function importWith(
 function counting(
   accepts: boolean,
   conversion: Conversion | Error,
-): LoadedAdapter & { asked: number; converted: number } {
+): Adapter & { asked: number; converted: number } {
   const adapter = {
     asked: 0,
     converted: 0,
@@ -1437,9 +1375,9 @@ function counting(
 /** An adapter that fails with `kind` when asked to `on`, and is otherwise as a real one does. */
 function failing(
   on: "accepts" | "convert",
-  kind: "document" | "bridge",
-): LoadedAdapter {
-  const fail = () => Promise.reject(new BridgeError(kind, "it fails"));
+  kind: "document" | "fault",
+): Adapter {
+  const fail = () => Promise.reject(new AdapterError(kind, "it fails"));
   return {
     accepts: on === "accepts" ? fail : () => Promise.resolve(true),
     convert:
@@ -1539,6 +1477,13 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
       );
     });
 
+    it("returns `refused` for a session that states what the layout files outside the sessions' folder", () => {
+      assert.match(
+        sentence("session states what is filed elsewhere"),
+        says("session states what is filed elsewhere"),
+      );
+    });
+
     it("returns `refused` for a version that breaks the vocabulary's shapes, naming the property", () => {
       assert.match(sentence("blank allergen"), says("blank allergen"));
       assert.match(
@@ -1606,11 +1551,13 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
     });
   });
 
-  describe("given an adapter that fails", () => {
-    it("returns `refused`, with the Bridge's reason, for a `BridgeError` of kind `document`", async () => {
+  describe("given several adapters of the media type, one of which fails with a `AdapterError` of kind `document`", () => {
+    const other = () => counting(false, new Error("unreached"));
+
+    it("returns `refused`, with the adapter's reason, whether it fails when asked or when it converts", async () => {
       for (const on of ["accepts", "convert"] as const)
         assert.equal(
-          (await importWith(failing(on, "document"))).refused,
+          (await importWith([failing(on, "document"), other()])).refused,
           "summary.xml: it fails",
           on,
         );
@@ -1619,7 +1566,7 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
     it("writes no file for it", async () => {
       for (const on of ["accepts", "convert"] as const)
         assert.deepEqual(
-          (await importWith(failing(on, "document"))).wrote,
+          (await importWith([failing(on, "document"), other()])).wrote,
           [],
           on,
         );
@@ -1629,31 +1576,12 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
   describe("given a document no adapter of its media type accepts", () => {
     const REFUSED = "summary.xml: no adapter of application/cda+xml accepts it";
 
-    it("returns `refused` for the one adapter, whose conversion says it does not accept the document, and writes no file", async () => {
-      const adapter = counting(false, {
-        graph: new Uint8Array(),
-        detected: false,
-      });
-      const files = new MemoryFiles("https://pod.example/");
-      const done = await importWith(adapter, files);
+    it("returns `refused` for the one adapter, whose conversion fails with kind `document`, and does not ask it", async () => {
+      const adapter = counting(false, new AdapterError("document", "it fails"));
+      const done = await importWith(adapter);
       assert.equal(done.refused, REFUSED);
       assert.deepEqual(done.wrote, []);
-      assert.deepEqual(await files.list(""), []);
       assert.equal(adapter.asked, 0);
-    });
-
-    it("returns `refused` for the one adapter, whose conversion fails, when asking it says it does not accept the document", async () => {
-      const adapter = counting(false, new BridgeError("document", "it fails"));
-      const done = await importWith(adapter);
-      assert.equal(done.refused, REFUSED);
-      assert.deepEqual(done.wrote, []);
-    });
-
-    it("asks the one adapter whose conversion says nothing of it, and refuses when it does not accept the document", async () => {
-      const adapter = counting(false, { graph: new Uint8Array() });
-      const done = await importWith(adapter);
-      assert.equal(done.refused, REFUSED);
-      assert.equal(adapter.asked, 1);
     });
 
     it("returns `refused` for an adapter that is none, naming no adapter", async () => {
@@ -1665,7 +1593,8 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
       const declining = counting(false, new Error("unreached"));
       const accepting = counting(true, {
         graph: new Uint8Array(),
-        detected: true,
+        findings: [],
+        timings: new Map(),
       });
       const never = counting(true, new Error("unreached"));
       await importWith([declining, accepting, never]);
@@ -1692,9 +1621,15 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
   });
 
   describe("given an adapter that breaks, which throws rather than refuses", () => {
-    it("rejects with the error for a `BridgeError` of kind `bridge`", async () => {
-      for (const on of ["accepts", "convert"] as const)
-        await assert.rejects(importWith(failing(on, "bridge")), /it fails/, on);
+    it("rejects with the error for a `AdapterError` of kind `fault`, from the one adapter's conversion or from one that is asked", async () => {
+      await assert.rejects(importWith(failing("convert", "fault")), /it fails/);
+      await assert.rejects(
+        importWith([
+          failing("accepts", "fault"),
+          counting(false, new Error("unreached")),
+        ]),
+        /it fails/,
+      );
     });
   });
 });

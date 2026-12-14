@@ -7,7 +7,6 @@ const PAV = "http://purl.org/pav/";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 const RECORDS = "clinical-records";
-const ENVELOPE = "#envelope-resource";
 const MEDIA_TYPE = "application/fhir+json";
 const SLICE = 1 << 24;
 
@@ -21,7 +20,6 @@ export interface ExportFiles {
 export interface AppleHealthDocument {
   readonly path: string;
   readonly bytes: Uint8Array;
-  readonly envelope: string;
   readonly mediaType: string;
   facts(importStarted: string): Uint8Array;
 }
@@ -110,7 +108,7 @@ function server(sourceUrl: string): string {
   return sourceUrl.split("/").slice(0, -2).join("/");
 }
 
-/** What the export says of one document and of its import, as Turtle, for the Bridge to state. */
+/** What the export says of one document and of its import, as Turtle, for the adapter to state. */
 function facts(entry: Entry | undefined, importStarted: string): Uint8Array {
   const document = `<${BRIDGE}thisDocument>`;
   const thisImport = `<${BRIDGE}thisImport>`;
@@ -166,7 +164,6 @@ export const appleHealthExport = {
       documents.push({
         path,
         bytes,
-        envelope: ENVELOPE,
         mediaType: MEDIA_TYPE,
         facts: (importStarted) => facts(entry, importStarted),
       });

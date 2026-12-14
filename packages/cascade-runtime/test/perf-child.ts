@@ -28,7 +28,7 @@ const CPU_INTERVAL = 500;
 
 /**
  * Gives the profiles `--cpu-prof` wrote in `from` the names a reader opens them by: the main thread's is `<name>.cpuprofile`
- * and each worker's `<name>.<role>.cpuprofile`, the role being the worker's script (`pod-database-worker`).
+ * and each worker's `<name>.<role>.cpuprofile`, the role being the worker's script.
  */
 export async function keptCpu(
   from: string,

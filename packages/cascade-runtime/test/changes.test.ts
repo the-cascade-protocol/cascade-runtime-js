@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import {
   changesIn,
+  type ChangesPod,
   changeTools,
   compact,
   type LabChange,
@@ -514,9 +515,11 @@ describe("Tools a model reads a pod with · TOOLS", () => {
       { ...lab("LDL", "2024-03", "150"), performed: "2024-03" },
     ];
     const pod = {
-      ask: async (question: string) =>
-        question === "pod/My medication history" ? medications : labs,
-    };
+      store: {
+        medicationHistory: () => medications,
+        labResults: () => labs,
+      },
+    } as unknown as ChangesPod;
     const tools = changeTools(pod);
     const toolNamed = (name: string) =>
       tools.find((tool) => tool.name === name)!;

@@ -1,4 +1,3 @@
-import { BRIDGE_REPOSITORY } from "@cascade-runtime/runtime/node";
 import type { TestedBuild } from "./tested.js";
 
 export interface Release {
@@ -14,7 +13,6 @@ export interface Release {
     readonly iri: string;
     readonly commit: string;
   }[];
-  readonly bridge: { readonly release: string; readonly commit: string };
   readonly tested: readonly TestedBuild[];
 }
 
@@ -24,7 +22,7 @@ function source({ address, file }: Pick<TestedBuild, "address" | "file">) {
 }
 
 export function releaseNotes(release: Release): string {
-  const { address, mcp, commit, files, carried, bridge, tested } = release;
+  const { address, mcp, commit, files, carried, tested } = release;
   return [
     "```sh",
     `npm install ${address}`,
@@ -49,7 +47,6 @@ export function releaseNotes(release: Release): string {
     ...carried.map(
       ({ name, iri, commit: at }) => `| ${name} | <${iri}> | \`${at}\` |`,
     ),
-    `| cascade-bridge-rs | [${bridge.release}](${BRIDGE_REPOSITORY}/releases/tag/${bridge.release}) | \`${bridge.commit}\` |`,
     "",
     "It was tested and packed with these builds, which it does not carry:",
     "",

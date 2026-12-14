@@ -1,0 +1,20 @@
+{
+  "spans": {
+    "adapter.stage-hash-and-parse": {
+      "says": "The adapter names the document by its content and reads it.",
+      "within": "arrivals.convert"
+    },
+    "adapter.stage-find-the-records": {
+      "says": "The adapter finds each record the document holds.",
+      "within": "arrivals.convert"
+    },
+    "adapter.stage-run-the-rows-and-name-the-versions": {
+      "says": "The adapter runs each row of its tables over each record, and names the record's version by what was written.",
+      "within": "arrivals.convert"
+    },
+    "adapter.stage-check-against-the-source-schema": {
+      "says": "The adapter checks the document against the schema its format publishes, where the import asks for that.",
+      "within": "arrivals.convert"
+    }
+  }
+}

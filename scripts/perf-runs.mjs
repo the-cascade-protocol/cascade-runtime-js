@@ -45,12 +45,6 @@ import {
 } from "./perf-stacked.mjs";
 import { jobsHtml, jobsKeys, jobsOf, jobsTitle } from "./perf-jobs.mjs";
 import {
-  queriesHtml,
-  queriesKeys,
-  queriesOf,
-  queriesTitle,
-} from "./perf-queries.mjs";
-import {
   storedHtml,
   storedKeys,
   storedOf,
@@ -161,7 +155,6 @@ function buildSection(run, build, { viewer, pages, glossary }) {
   };
   const steps = build.trace.top.slice(0, TABLE_STEPS);
   const runMs = build.trace.runMs;
-  const queries = build.trace.bridgeQueries ?? [];
   const merged = build.trace.merged ?? 0;
   const left = build.trace.calls - build.trace.drawn - merged;
   const drawn = [
@@ -182,17 +175,6 @@ function buildSection(run, build, { viewer, pages, glossary }) {
         : `${Math.round((100 * step.selfMs) / runMs)}%`;
     return `<tr><td>${sentence === undefined ? "" : `${esc(sentence)} `}<code>${esc(step.name)}</code></td><td class="n">${shown(step.selfMs / 1000, "s")}</td><td class="n">${share}</td></tr>`;
   });
-  const bridge =
-    queries.length === 0
-      ? ""
-      : `<details><summary>Time per Bridge query</summary><table>${queries
-          .map(
-            (query) =>
-              `<tr><td><code>${esc(query.name)}</code></td><td class="n">${shown(query.ms / 1000, "s")}</td><td class="n">${query.calls.toLocaleString("en-US")} runs</td></tr>`,
-          )
-          .join(
-            "",
-          )}</table><span class="size">The Bridge says how long each query took in all, not when, so a trace does not draw them and a Bridge step's own time includes them.</span></details>`;
   const cpu =
     build.cpu === undefined
       ? `<span class="gone">Which code took it (CPU profile): not produced for this scenario</span>`
@@ -218,7 +200,6 @@ ${rows.join("\n")}
 </tbody>
 </table>
 <p class="caption">The ${steps.length} steps that spent the longest running on their own, not counting the steps they called${runMs === undefined ? "" : `, of the ${shown(runMs / 1000, "s")} the probed run took`}.</p>
-${bridge}
 <p class="links">${link("Where the time went (flame graph)", "Where the time went", build.trace.file, build.trace.bytes, "trace")}${drawn.length === 0 ? "" : ` <span class="size">${drawn.join("; ")}</span>`}<br>${cpu}</p>
 </div>`;
 }
@@ -301,23 +282,6 @@ ${pages
 }
 
 /**
- * What each query of the vocabulary cost in a build, the lines and a table of every query's two times, for each size its
- * performance file asked them at. Nothing for a build with no such file or none of whose rows ask them.
- */
-function queriesBlock(run) {
-  const pages = run.queries ?? [];
-  if (pages.length === 0) return "";
-  return `<div class="box queries">
-<h2>What each query costs</h2>
-${pages
-  .map((page) =>
-    queriesHtml(page, { heading: `<h3>${esc(queriesTitle(page))}</h3>` }),
-  )
-  .join("\n")}
-</div>`;
-}
-
-/**
  * The line for a build whose Oxigraph build is not the one the build below it (the next older) ran on, empty otherwise. A file
  * that names none was taken before files did, so it counts as another build next to one that names one; a build with no file
  * kept (`oxigraphBuild` undefined) is compared with nothing.
@@ -342,7 +306,6 @@ export function runsPage(
     const scenarios = [
       speedBlock(run, glossary),
       jobsBlock(run),
-      queriesBlock(run),
       storedBlock(run, glossary),
       ...run.flame.builds.map((build) =>
         buildSection(run, build, { viewer, pages, glossary }),
@@ -379,8 +342,6 @@ code { font-size: .8em; color: #6b7280; }
 .box.speed h3 { font-size: .9rem; margin: .8rem 0 .3rem; }
 .box.stored h3 { font-size: .9rem; margin: .8rem 0 .3rem; }
 .box.jobs h3 { font-size: .9rem; margin: .8rem 0 .3rem; }
-.box.queries h3 { font-size: .9rem; margin: .8rem 0 .3rem; }
-.box.queries tr.group th { text-align: left; padding: .3rem .5rem; }
 .box.jobs ul.jobs { margin: .3rem 0; padding-left: 1.2rem; }
 .box.stored .speedline { margin: .3rem 0; }
 .note { color: #555b66; font-size: .85rem; margin: .3rem 0; }
@@ -482,17 +443,6 @@ export function pages({
       return [];
     }
   };
-  /** The queries a build's performance file asked; none when the file is not kept or cannot be read. */
-  const queriesPages = (id) => {
-    const path = performanceFiles.get(id);
-    if (path === undefined) return [];
-    try {
-      const file = JSON.parse(readFileSync(path, "utf8"));
-      return queriesKeys(file).flatMap((key) => queriesOf(file, key) ?? []);
-    } catch {
-      return [];
-    }
-  };
   /** The Oxigraph build a build's performance file names, null where it names none; undefined when the file is not kept or cannot be read. */
   const buildOf = (id) => {
     const path = performanceFiles.get(id);
@@ -536,7 +486,6 @@ export function pages({
       speeds: speedsOf(run.id),
       stored: storedPods(run.id),
       jobs: jobsPages(run.id),
-      queries: queriesPages(run.id),
       oxigraphBuild: buildOf(run.id),
     });
   }

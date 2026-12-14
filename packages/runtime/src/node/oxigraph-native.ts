@@ -34,23 +34,23 @@ export const OXIGRAPH_NATIVE_SHA256: Readonly<Record<string, string>> = {
 const RELEASES =
   "https://github.com/the-cascade-protocol/cascade-runtime-js/releases/download";
 /** Which engine a run uses: `native`, `wasm`, or, unset or `auto`, native where it loads and wasm elsewhere. */
-export const OXIGRAPH_CHOICE = "CASCADE_OXIGRAPH";
+const OXIGRAPH_CHOICE = "CASCADE_OXIGRAPH";
 /** A native build's file, read in place of the one fetched and with no sha256 checked: a build its owner made or bundled. */
-export const OXIGRAPH_NATIVE_FILE = "CASCADE_OXIGRAPH_NATIVE";
+const OXIGRAPH_NATIVE_FILE = "CASCADE_OXIGRAPH_NATIVE";
 
 const RDF_LANG_STRING = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString";
 
 const require = createRequire(import.meta.url);
 
 /** What native/oxigraph's build exports. */
-export interface NativeBinding {
+interface NativeBinding {
   oxigraphVersion(): string;
   parse(data: string | Uint8Array, options: EngineParseOptions): EngineQuad[];
   Store: new () => EngineStore;
 }
 
 /** The asset of this platform: `oxigraph-native.<platform>-<arch>.node`. */
-export function nativeAsset(
+function nativeAsset(
   platform: string = process.platform,
   arch: string = process.arch,
 ): string {
@@ -61,7 +61,7 @@ export function nativeAsset(
  * Where the native build is kept once fetched: under `$XDG_CACHE_HOME`, else `~/.cache`, in `cascade-runtime`, by
  * release, so every checkout and every app on the machine shares one; `CASCADE_OXIGRAPH_NATIVE` names another file.
  */
-export function nativeOxigraphFile(env = process.env): string {
+function nativeOxigraphFile(env = process.env): string {
   const named = env[OXIGRAPH_NATIVE_FILE];
   if (named) return named;
   const cache = env.XDG_CACHE_HOME ?? "";
@@ -103,7 +103,7 @@ function unlike(
 }
 
 /** The version of the `oxigraph` package the WebAssembly build is. */
-export function wasmOxigraphVersion(): string {
+function wasmOxigraphVersion(): string {
   return (
     JSON.parse(
       readFileSync(require.resolve("oxigraph/package.json"), "utf8"),
@@ -112,7 +112,7 @@ export function wasmOxigraphVersion(): string {
 }
 
 /** The engine over a native build, whose terms are plain objects in RDF/JS's shape. */
-export function nativeEngine(binding: NativeBinding): OxigraphEngine {
+function nativeEngine(binding: NativeBinding): OxigraphEngine {
   return {
     name: "native",
     namedNode: (value) => ({ termType: "NamedNode", value }),

@@ -4,17 +4,28 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import {
-  type ImportOptions,
-  type Imported,
+  type ImportWritten,
   type Pod,
   pullFiles,
+  type SessionImportOptions,
 } from "cascade-runtime";
 import { componentsOf } from "@cascade-runtime/runtime/node";
+import { claimProfiles } from "./claiming.js";
+import { refusal, subjectSession } from "./writing.js";
 
-/** A person's record the fhir-r4 adapter commits, by the id a row names it with, and the id of its bench/manifest.json entry. */
+/**
+ * A person's record the fhir-r4 adapter commits, by the id a row names it with: its gzipped Bundle's path in the
+ * adapter, and the sha256 of the uncompressed Bundle.
+ */
 export const DATASETS = {
-  "synthea-10y": "fhir-r4-synthea-10y-trimmed",
-  "synthea-lifetime": "fhir-r4-synthea-lifetime",
+  "synthea-10y": {
+    path: "bench/syn-c521b4f4b8f5b303.json.gz",
+    sha256: "2703dc1e7e920fa1e45d16c58f8338ef13b3cc1916ee40ffa461112d54dce5de",
+  },
+  "synthea-lifetime": {
+    path: "bench/synthea-lifetime-a8b18ea4.json.gz",
+    sha256: "f20b86408066ece2d25a7b02d380b7652f22d16df9dab613a0c73c9969b17da8",
+  },
 } as const;
 export type DatasetId = keyof typeof DATASETS;
 
@@ -24,7 +35,7 @@ export const LARGE: DatasetId = "synthea-lifetime";
 
 export interface Dataset {
   readonly id: DatasetId;
-  /** The sha256 of the uncompressed Bundle, as the adapter's manifest states it, and verified. */
+  /** The sha256 of the uncompressed Bundle, verified. */
   readonly sha256: string;
   readonly records: number;
   readonly bundle: object;
@@ -46,31 +57,21 @@ async function adapterFolder(): Promise<string> {
   return (await components.resolve(adapter)).folder;
 }
 
-/** Where the adapter commits a record's gzipped Bundle, and the digest its bench/manifest.json states for the uncompressed one. */
+/** Where the adapter commits a record's gzipped Bundle, and the digest of the uncompressed one. */
 export async function inputOf(
   id: DatasetId,
 ): Promise<{ path: string; sha256: string }> {
-  const folder = await adapterFolder();
-  const manifest = JSON.parse(
-    await readFile(join(folder, "bench", "manifest.json"), "utf8"),
-  ) as { inputs: { id: string; path: string; sha256: string }[] };
-  const input = manifest.inputs.find(({ id: each }) => each === DATASETS[id]);
-  if (input === undefined)
-    throw new Error(
-      `the adapter's bench/manifest.json holds no ${DATASETS[id]}`,
-    );
-  return { path: join(folder, input.path), sha256: input.sha256 };
+  const { path, sha256 } = DATASETS[id];
+  return { path: join(await adapterFolder(), path), sha256 };
 }
 
-/** One Synthea patient's record, read from the adapter's committed input and checked against the digest its manifest holds. */
+/** One Synthea patient's record, read from the adapter's committed input and checked against its digest. */
 export async function loadDataset(id: DatasetId): Promise<Dataset> {
   const input = await inputOf(id);
   const bytes = gunzipSync(await readFile(input.path));
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   if (sha256 !== input.sha256)
-    throw new Error(
-      `${input.path} is ${sha256}, the manifest says ${input.sha256}`,
-    );
+    throw new Error(`${input.path} is ${sha256}, not ${input.sha256}`);
   const bundle = JSON.parse(new TextDecoder().decode(bytes)) as {
     entry: {
       fullUrl: string;
@@ -170,17 +171,21 @@ export function pullOf(
 export async function importedAsTheApp(
   pod: Pod,
   pull: ReadonlyMap<string, Uint8Array>,
-  onProgress?: ImportOptions["onProgress"],
-): Promise<Imported> {
-  const filed = await pod.import(pull, {
-    claimProfiles: (named) => named,
+  onProgress?: SessionImportOptions["onProgress"],
+): Promise<ImportWritten> {
+  const session = await subjectSession(pod);
+  const filed = await session.import(pull, {
     match: false,
     ...(onProgress !== undefined && { onProgress }),
   });
-  if (filed.activity === undefined) return filed;
-  // The runtime marks `judging` only when it claims a profile; the match is a step of it all the same.
-  if (filed.claimedProfiles.length === 0)
-    await onProgress?.({ part: "judging", done: 0, of: 1 });
-  const matched = await pod.match(filed.activity);
-  return { ...filed, matched };
+  const refused = refusal(filed);
+  if (refused !== undefined)
+    throw new Error(`the import was refused: ${refused}`);
+  const done = filed as ImportWritten;
+  if (done.activity === undefined) return done;
+  await claimProfiles(pod, session, done.unclaimedProfiles);
+  // An import that does not match marks no `judging`; the match is a step of it all the same.
+  await onProgress?.({ part: "judging", done: 0, of: 1 });
+  const matched = await pod.match(done.activity);
+  return { ...done, matched: { ...matched, wrote: [...matched.wrote] } };
 }

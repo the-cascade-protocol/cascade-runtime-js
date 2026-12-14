@@ -43,14 +43,23 @@ async function turtleFiles(folder: string): Promise<string[]> {
     .map((it) => join(it.parentPath, it.name));
 }
 
+/** One row of an entry as the pod's store gives it: a field, its value, and the record it came from. */
+export interface EntryRow {
+  readonly field: string;
+  readonly value: string;
+  readonly record: string;
+}
+
 /**
- * A pod's entries, each followed through its own triples: `entryMember` to its member records, `revisionOf` to their
- * revisions, `wasDerivedFrom` to the source document, its `retrievedOn`, server and author. A pod writes one triple a
- * line; a blank node is its file's own, and `<#…>` is its file's IRI.
+ * A pod's entries, each given by its rows in the pod's store and followed through the pod's files from each record its
+ * rows came from: `revisionOf` to the record's revisions, `wasDerivedFrom` to the source document, its `retrievedOn`,
+ * server and author. A pod writes one triple a line; a blank node is its file's own, and `<#…>` is its file's IRI.
  */
 export async function podProvenance(
   pod: string,
-): Promise<(entry: string) => EntryProvenance | undefined> {
+): Promise<
+  (entry: string, rows: readonly EntryRow[]) => EntryProvenance | undefined
+> {
   const manifest = join(pod, "manifest.ttl");
   const base = existsSync(manifest)
     ? /^<(pod:\/\/[^/]+\/)/.exec(await readFile(manifest, "utf8"))?.[1]
@@ -92,14 +101,6 @@ export async function podProvenance(
     of(s)
       .filter((it) => it.p === p && it.o !== undefined)
       .map((it) => it.o!);
-  const SKIP = new Set([
-    "type",
-    "leadMember",
-    "entryMember",
-    "statusFrom",
-    "memberCurrentValues",
-    "valuesOfMember",
-  ]);
   const document = (iri: string) => {
     const attributed = nodes(iri, "wasAttributedTo");
     const authors = nodes(iri, "wasGeneratedBy")
@@ -122,16 +123,12 @@ export async function podProvenance(
       }),
     };
   };
-  return (entry) => {
-    const type = node(entry, "type");
-    if (type === undefined) return undefined;
+  return (entry, rows) => {
+    if (rows.length === 0) return undefined;
     return {
       entry,
-      type: local(type),
-      fields: of(entry)
-        .filter((it) => !SKIP.has(it.p))
-        .map((it) => [it.p, it.literal ?? local(it.o ?? "")] as const),
-      members: nodes(entry, "entryMember").map((record) => ({
+      fields: rows.map((it) => [it.field, it.value] as const),
+      members: [...new Set(rows.map((it) => it.record))].map((record) => ({
         record,
         ...pick({
           sourceId: value(record, "sourceRecordId"),

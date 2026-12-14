@@ -12,7 +12,12 @@ import { openPodWith, type Parts, type Pod } from "../pod.js";
 export async function openFolderPod(
   parts: Parts,
   folder?: string,
-  options: { title?: string; secret?: string; key?: Uint8Array } = {},
+  options: {
+    title?: string;
+    secret?: string;
+    key?: Uint8Array;
+    app?: string;
+  } = {},
 ): Promise<Pod> {
   const { secret: words, key: appKey, ...rest } = options;
   const secret = givenSecret({ secret: words, key: appKey });

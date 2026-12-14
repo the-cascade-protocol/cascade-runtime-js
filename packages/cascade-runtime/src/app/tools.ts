@@ -6,7 +6,6 @@ import { Refusal } from "@cascade-runtime/runtime";
 import type { LabChange } from "../changes.js";
 import type { InputSchema } from "../check.js";
 import {
-  type CompactAnswer,
   type PodReads,
   type PodTool,
   TIER_OF_KIND,
@@ -15,7 +14,7 @@ import {
   type ToolKind,
   type ToolTier,
 } from "../pod-tools.js";
-import { POD_TOOLS, type PodApi } from "./pod-api.js";
+import type { PodApi } from "./pod-api.js";
 import { PAGE_TOOLS, type PageDoor, type PageTool } from "./page-tools.js";
 
 /** What a door gives the tools: the builders of its own addresses it has, and `open`, where it moves its app. */
@@ -96,18 +95,12 @@ export const NEVER: readonly {
   { op: "resetAll", kind: "DeletingPods", why: "it removes every pod" },
 ];
 
-/** PodApi as the runtime's tools read it: its operations, the compact read as `ask` with the tool's own input (`again` and the page's offset), and the lookups `reference_table_checks` asks of the tables. */
+/** PodApi as the runtime's tools read it: its operations, the pod's store, and the lookups `reference_table_checks` asks of the tables. */
 const readsOf = (api: PodApi): PodReads => ({
   pods: (input) => api.pods(input),
-  ask: (input) => api.ask(input) as ReturnType<PodReads["ask"]>,
-  compact: ({ pod, offset, again }) =>
-    api.ask({
-      ...again,
-      pod,
-      ...(offset === undefined ? {} : { offset }),
-    }) as Promise<CompactAnswer>,
   tool: (input) => api.tool(input as Parameters<PodApi["tool"]>[0]),
   tables: (input) => api.tables(input),
+  store: (input) => api.store(input),
 });
 
 /** A tool of the runtime's list, which reads over `PodApi`. */
@@ -121,18 +114,6 @@ const reading = ({ run, findings, ...tool }: PodTool): Tool => ({
     },
   }),
 });
-
-/** `worth_a_look`, the kit's own: what the page lists under Worth a look, read through PodApi's `tool`. */
-const OWN: Tool[] = POD_TOOLS.map(({ name, description, inputSchema }) => ({
-  name,
-  description,
-  inputSchema,
-  kind: "ReadingPodsOrTables",
-  tier: TIER_OF_KIND.ReadingPodsOrTables,
-  ofPod: true,
-  run: async (api, { pod, ...input }) =>
-    (await api.tool({ pod: pod as string, tool: name, input })).value,
-}));
 
 /** A tool of `PAGE_TOOLS`, which refuses by an error's name, refusing with the runtime's `Refusal` as every door here tells one. */
 const refusing = (tool: PageTool): Tool => ({
@@ -166,6 +147,5 @@ const refusing = (tool: PageTool): Tool => ({
  */
 export const TOOLS: readonly Tool[] = [
   ...RUNTIME_TOOLS.map(reading),
-  ...OWN,
   ...PAGE_TOOLS.map(refusing),
 ];

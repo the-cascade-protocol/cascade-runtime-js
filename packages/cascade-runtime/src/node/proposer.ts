@@ -7,6 +7,7 @@ import {
   type Performed,
   type Proposer,
   RDF,
+  turtleCallId,
 } from "@cascade-runtime/runtime";
 import { judged } from "../judging.js";
 import type { Door, PodReads } from "../pod-tools.js";
@@ -65,9 +66,9 @@ export const proposer: Proposer = async ({
   person,
   subject,
   address,
-  layout,
   time,
   newStore,
+  app,
 }) => {
   const text = new TextDecoder().decode(file.bytes);
   const { tool, input } = callOf(await parseStepFile(file, newStore), text);
@@ -94,22 +95,36 @@ export const proposer: Proposer = async ({
         by: person,
         session: time.newId(),
       });
+      // What the person said yes to is a write call made on a session for them, which the replay's app makes (U1).
+      const session = { requestingPerson: person, app };
+      const entry = {
+        bytes: new TextEncoder().encode(turtle),
+        base: address,
+        name: "the entry",
+      };
       performed =
         proposal.kind === "entry"
-          ? await pod.enter({
-              bytes: new TextEncoder().encode(turtle),
-              base: address,
-              name: "the entry",
+          ? await pod.enter(entry, undefined, {
+              ...session,
+              action: "enter",
+              callId: await turtleCallId(
+                "enter",
+                entry.bytes,
+                address,
+                newStore,
+              ),
+              body: turtle,
             })
           : await judged(
               {
                 core: pod,
                 newStore,
                 address,
-                views: `${address}${layout.viewsFolder}`,
                 time,
               },
               turtle,
+              undefined,
+              session,
             );
       return {
         ...(performed.refused === undefined

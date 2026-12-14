@@ -20,7 +20,7 @@ export interface PulledEntry {
  * A C-CDA document a DocumentReference of the pull holds, as the pull read it, or why it could not: the hospital's
  * answer, the limit on bytes, an address on another origin, or an answer that is no C-CDA document.
  */
-export interface PulledDocument {
+interface PulledDocument {
   /** `DocumentReference/<id>`. */
   readonly documentReference: string;
   /** The content's position in the DocumentReference's `content`, from 0. */
@@ -437,7 +437,7 @@ function iriSafe(href: string): string {
 
 /**
  * Whether the bytes read as XML whose root is a CDA ClinicalDocument. A document type declaration before the root,
- * even one that declares no entity, is refused on purpose: no DTD reaches the Bridge by this path.
+ * even one that declares no entity, is refused on purpose: no DTD reaches an adapter by this path.
  */
 function isCcda(bytes: Uint8Array): boolean {
   return /^(\uFEFF)?\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<(\w+:)?ClinicalDocument[\s>/]/.test(

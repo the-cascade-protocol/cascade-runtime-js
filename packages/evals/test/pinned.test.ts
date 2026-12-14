@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { REPLY_QUESTIONS } from "cascade-runtime";
+import { fileURLToPath } from "node:url";
+import { configureTables, openPod, pullFiles } from "cascade-runtime";
 import type { Prepared } from "../src/cases.js";
 import {
   askerOf,
@@ -17,6 +18,32 @@ import {
   runtimeRoot,
 } from "../src/pinned.js";
 import { mcpServer } from "../src/pod-client.js";
+
+const BASE = "https://fhir.example-hospital.invalid/r4";
+
+/** A pull of one allergy of one patient, as an app saves it. */
+const PULL = {
+  fhirBase: BASE,
+  patient: "p1",
+  source: "Example Hospital",
+  retrievedAt: "2026-11-01T09:00:00Z",
+  bundle: {
+    resourceType: "Bundle",
+    type: "collection",
+    timestamp: "2026-11-01T09:00:00Z",
+    entry: [
+      {
+        fullUrl: `${BASE}/AllergyIntolerance/a1`,
+        resource: {
+          resourceType: "AllergyIntolerance",
+          id: "a1",
+          code: { text: "Peanuts" },
+          patient: { reference: "Patient/p1" },
+        },
+      },
+    ],
+  },
+};
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -144,22 +171,76 @@ describe("Running the pod arm at pinned commits · resolvePins(), cloneAt(), che
           "index.js",
         );
         await mkdir(dirname(index), { recursive: true });
-        // A stand-in for an older runtime build: its pod answers each question with the folder it runs in.
+        // A stand-in for an older runtime build: its pod's store gives the folder it runs in as its one fact.
         await writeFile(
           index,
-          "export const configureTables = () => undefined;\n" +
-            "export const openPod = async () => ({ ask: async () => process.cwd(), close: async () => undefined });\n",
+          [
+            "export const configureTables = () => undefined;",
+            "export const openPod = async () => ({ store: { allFacts: () => [process.cwd()], personFacts: () => [] }, close: async () => undefined });",
+            "",
+          ].join("\n"),
         );
-        const rows = pinnedPod(
+        await mkdir(join(dirname(index), "node"), { recursive: true });
+        await writeFile(
+          join(dirname(index), "node", "store.js"),
+          "export const keptStore = {};",
+        );
+        const read = pinnedPod(
           { runtime: index } as Environment,
-          "ask",
+          "facts",
           join(root, "pod"),
-          ["pod/My lab results"],
+          [],
         );
-        assert.deepEqual(rows, { "pod/My lab results": root });
+        assert.deepEqual(read, { facts: [root], person: [] });
       } finally {
         await rm(root, { recursive: true, force: true, maxRetries: 5 });
       }
+    });
+  });
+
+  describe("given the current build as the pinned one (`pinned.mjs build`)", () => {
+    let built: { records: number; refused?: string }[];
+    let facts: number;
+    let refusedWrites: unknown[];
+
+    before(async () => {
+      const folder = join(root, "download");
+      for (const [name, bytes] of pullFiles(PULL, "pull")) {
+        await mkdir(dirname(join(folder, name)), { recursive: true });
+        await writeFile(join(folder, name), bytes);
+      }
+      // Else the open's background check of the feeds writes into `.tables` after `after` has removed it.
+      configureTables({ checkOnOpen: false });
+      const index = fileURLToPath(import.meta.resolve("cascade-runtime"));
+      const environment = { runtime: index } as Environment;
+      const pod = join(root, "built-pod");
+      built = pinnedPod(environment, "build", pod, [
+        "Tamsin Vale",
+        join(folder, "pull"),
+      ]) as typeof built;
+      facts = (pinnedPod(environment, "facts", pod, []) as { facts: unknown[] })
+        .facts.length;
+      const opened = await openPod(pod);
+      try {
+        refusedWrites = opened.store
+          .audit()
+          .items.filter(({ outcome }) => outcome === "refused");
+      } finally {
+        await opened.close();
+      }
+    });
+
+    it("brings the download in and holds its facts", () => {
+      assert.deepEqual(
+        built.map(({ refused }) => refused),
+        [undefined],
+      );
+      assert.ok(built[0]!.records > 0);
+      assert.ok(facts > 0);
+    });
+
+    it("leaves no refused write in the pod's audit: it tells this build from one that takes `claimProfiles` without trying the key", () => {
+      assert.deepEqual(refusedWrites, []);
     });
   });
 
@@ -193,43 +274,37 @@ describe("Running the pod arm at pinned commits · resolvePins(), cloneAt(), che
 
   describe("given a pinned run (`askerOf()`)", () => {
     let starts: number;
-    let asked: readonly string[];
+    let command: string;
     let reader: Awaited<ReturnType<typeof askerOf>>;
+    const fact = {
+      entry: "x",
+      field: "f",
+      value: "v",
+      record: "r",
+      version: "v1",
+      lead: true,
+    };
 
     before(async () => {
       starts = 0;
-      asked = [];
-      const answers = { "entry/What it shows": [{ entry: "x" }] };
       reader = await askerOf(
         { runtime: "built/runtime", pods: "pods", pod: "p" } as Prepared,
-        ((_env, _command, _pod, questions) => {
+        ((_env, asked) => {
           starts += 1;
-          asked = questions;
-          return answers;
+          command = asked;
+          return { facts: [fact], person: [] };
         }) as typeof pinnedPod,
       );
     });
 
-    it("asks the pinned runtime every question the checks read, in one start of it", () => {
+    it("reads the pinned runtime's store facts in one start of it", () => {
       assert.equal(starts, 1);
-      assert.deepEqual(
-        [...asked].sort(),
-        [...REPLY_QUESTIONS].sort(),
-        "the list handed to the pinned call",
-      );
-      for (const question of [
-        "entry/What it shows",
-        "pod/The person this pod is about",
-        "entry/Where it came from",
-        "pod/My lab results",
-      ])
-        assert.ok(asked.includes(question), question);
+      assert.equal(command, "facts");
     });
 
-    it("answers a question from what the pinned runtime returned", async () => {
-      assert.deepEqual(await reader.ask("entry/What it shows"), [
-        { entry: "x" },
-      ]);
+    it("gives the facts and the person the pinned runtime returned", async () => {
+      assert.deepEqual(await reader.facts(), [fact]);
+      assert.deepEqual(await reader.person(), []);
     });
   });
 });

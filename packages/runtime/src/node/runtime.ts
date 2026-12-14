@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve as absolute } from "node:path";
 import { fileURLToPath } from "node:url";
+import { appPackageUrl } from "../audit.js";
 import {
   packedCommit,
   parseConfig,
@@ -9,7 +10,6 @@ import {
   runtimeIri,
   type RuntimeConfig,
 } from "../config.js";
-import type { VocabularyBuild } from "../build.js";
 import type { Layout } from "../layout.js";
 import { checkouts, vocabularyOf } from "./components.js";
 import type { FolderFiles } from "./folder-files.js";
@@ -77,12 +77,11 @@ export async function resolveVocabulary(
   });
 }
 
-/** The vocabulary the runtime at `root` uses, read as a folder, with its layout and its build. */
+/** The vocabulary the runtime at `root` uses, read as a folder, with its layout. */
 export interface LocalVocabulary {
   readonly config: RuntimeConfig;
   readonly files: FolderFiles;
   readonly layout: Layout;
-  readonly build: VocabularyBuild;
   /** Which checkout, or which commit of its branch, the vocabulary was read from. */
   readonly resolved: Resolved;
 }
@@ -142,4 +141,24 @@ export function thisRuntime(): Promise<string> {
     return `${RUNTIME_REPOSITORY}#unidentified`;
   })();
   return performing;
+}
+
+let app: Promise<string> | undefined;
+
+/**
+ * This runtime's own package, by its package URL, as a replay's write calls name the app they are made through (U1):
+ * the name and version of the nearest package.json above this module, read once.
+ */
+export function thisApp(): Promise<string> {
+  app ??= (async () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    for (let folder = here; ; folder = dirname(folder)) {
+      const manifest = join(folder, "package.json");
+      if (existsSync(manifest))
+        return appPackageUrl(JSON.parse(await readFile(manifest, "utf8")));
+      if (dirname(folder) === folder)
+        throw new Error(`no package.json holds ${here}`);
+    }
+  })();
+  return app;
 }

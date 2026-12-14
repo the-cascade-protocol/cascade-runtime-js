@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
-import { dirname } from "node:path";
 import { before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
-import { questions } from "@cascade-runtime/runtime";
-import { findRoot, localVocabulary } from "@cascade-runtime/runtime/node";
 import { NEVER, PAGE_TOOLS, TOOLS } from "cascade-runtime/app";
-import {
-  QUESTIONS,
-  TIER_OF_KIND,
-  TOOLS as RUNTIME,
-} from "cascade-runtime/tools";
+import { TIER_OF_KIND, TOOLS as RUNTIME } from "cascade-runtime/tools";
 
 /** What each tool is given, and the PodApi operations it may call. A tool added to `TOOLS` needs a row. */
 const RUNS: Record<string, [Record<string, unknown>, string[]]> = {
@@ -18,14 +10,22 @@ const RUNS: Record<string, [Record<string, unknown>, string[]]> = {
   finding_rows: [{ pod: "p", key: "k" }, ["tool"]],
   lab_series: [{ pod: "p", test: "t" }, ["tool"]],
   timeline: [{ pod: "p" }, ["tool"]],
-  worth_a_look: [{ pod: "p" }, ["tool"]],
-  ask: [{ pod: "p", question: "pod/My lab results" }, ["ask"]],
   reference_table_checks: [{ pod: "p" }, ["tables"]],
+  list_entries: [{ pod: "p", kind: "allergy" }, ["store"]],
+  get_entry: [{ pod: "p", entry: "e" }, ["store"]],
+  get_record: [{ pod: "p", record: "r" }, ["store"]],
+  counts: [{ pod: "p" }, ["store"]],
+  review: [{ pod: "p" }, ["store"]],
+  left_out: [{ pod: "p" }, ["store"]],
+  list_imports: [{ pod: "p" }, ["store"]],
+  list_activity: [{ pod: "p" }, ["store"]],
+  get_import: [{ pod: "p", import: "i" }, ["store"]],
+  list_subjects: [{ pod: "p" }, ["store"]],
   open_pod: [{ pod: "p" }, ["pod"]],
   open_trend: [{ pod: "p", test: "t", medication: "m" }, ["trend"]],
-  open_entry: [{ pod: "p", entry: "e" }, ["ask"]],
+  open_entry: [{ pod: "p", entry: "e" }, ["entry"]],
   open_classes: [{ pod: "p" }, ["pod"]],
-  open_panel: [{ pod: "p", panel: "24326-1" }, ["pod"]],
+  open_panel: [{ pod: "p", panel: "http://loinc.org/rdf/24326-1" }, ["pod"]],
   open_table: [{ table: "t" }, ["table"]],
   make_pod: [{ person: "Ann", encrypt: true }, ["makePod"]],
   check_tables: [{}, ["checkTables"]],
@@ -40,7 +40,21 @@ const OTHER_KINDS: Record<string, string> = {
 const ANSWERS: Record<string, unknown> = {
   pods: { pods: [{ name: "p" }] },
   tool: { value: [], found: [] },
-  ask: { rows: [{ entry: "e" }] },
+
+  /** The pod's store, which the store's tools read through the adapter the operations use. */
+  store: {
+    entries: () => ({ items: [] }),
+    entry: () => ({}),
+    record: () => ({}),
+    counts: () => [],
+    review: () => [],
+    leftOut: () => [],
+    imports: () => ({ items: [] }),
+    activity: () => ({ items: [] }),
+    import: () => ({}),
+    subjects: () => [],
+  },
+  entry: {},
   trend: { series: { test: { notation: "t" } }, timeline: [] },
   tables: undefined,
 };
@@ -147,6 +161,43 @@ describe("The tool list a model is offered · TOOLS, NEVER", () => {
     });
   });
 
+  /** `api.panel` matches a panel by its full LOINC code, as the kit links one: the tool takes the same. */
+  describe("open_panel", () => {
+    const panelTool = TOOLS.find(({ name }) => name === "open_panel")!;
+    const opened = async (panel: string) => {
+      const at: string[] = [];
+      await panelTool.run(
+        { pod: async () => ({}) } as never,
+        { pod: "p", panel },
+        {
+          open: async (address: string) => void at.push(address),
+          address: {
+            pod: address,
+            trend: address,
+            entry: address,
+            classes: address,
+            panel: (pod: string, code: string) => `${pod} ${code}`,
+            table: address,
+          },
+        } as never,
+      );
+      return at;
+    };
+
+    it("opens the panel by its full LOINC code", async () => {
+      assert.deepEqual(await opened("http://loinc.org/rdf/24326-1"), [
+        "p http://loinc.org/rdf/24326-1",
+      ]);
+    });
+
+    it("refuses a panel's bare notation, naming the full code to give", async () => {
+      await assert.rejects(
+        opened("24326-1"),
+        /http:\/\/loinc\.org\/rdf\/24326-1/,
+      );
+    });
+  });
+
   describe("given cascade-runtime's read tools", () => {
     it("carries each by its name, description and schema", () => {
       for (const { name, description, inputSchema, ofPod } of RUNTIME) {
@@ -162,28 +213,6 @@ describe("The tool list a model is offered · TOOLS, NEVER", () => {
           name,
         );
       }
-    });
-
-    it("offers the runtime's questions as the `ask` tool's question", () => {
-      const ask = TOOLS.find((tool) => tool.name === "ask");
-      assert.deepEqual(
-        (ask?.inputSchema.properties?.question as { enum?: string[] }).enum,
-        QUESTIONS,
-      );
-    });
-
-    it("the model can ask every question the vocabulary has about the person's own records", async () => {
-      const vocabulary = await localVocabulary(
-        findRoot(dirname(fileURLToPath(import.meta.url))),
-      );
-      const mine = [...(await questions(vocabulary.files)).keys()].filter(
-        (question) => question.startsWith("pod/My "),
-      );
-      assert.ok(mine.length > 0, "the vocabulary names no pod/My question");
-      assert.deepEqual(
-        mine.filter((question) => !QUESTIONS.includes(question)),
-        [],
-      );
     });
   });
 });

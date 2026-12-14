@@ -65,7 +65,7 @@ export const examplesSection: Section<PagesContext> = {
           label: `${title}'s pod as data`,
           want: "pods" as const,
           about:
-            "every file, query, act and view of the pod in one JSON object; the explorer page is a script that reads it.",
+            "every file, entry, query and act of the pod in one JSON object; the explorer page is a script that reads it.",
           audience: "agents" as const,
         },
       ]),

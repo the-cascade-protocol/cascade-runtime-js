@@ -1,5 +1,5 @@
 /** One file an archive was written with, where its entry starts and ends. */
-export interface PackedEntry {
+interface PackedEntry {
   readonly path: string;
   readonly name: Uint8Array;
   readonly crc: number;
@@ -16,12 +16,12 @@ export interface Packed {
 }
 
 /** What one archive holds at most: no ZIP64, so 65,535 entries, and what a reader sizes its memory by (`MOST_DECLARED`). */
-export interface ArchiveLimits {
+interface ArchiveLimits {
   readonly entries: number;
   readonly bytes: number;
 }
 
-export const MOST_ENTRIES = 0xffff;
+const MOST_ENTRIES = 0xffff;
 /** The most an archive may declare of its files' sizes together (see `MOST_DECLARED` in archives.ts, which reads it). */
 export const MOST_BYTES = 1024 * 1024 * 1024;
 

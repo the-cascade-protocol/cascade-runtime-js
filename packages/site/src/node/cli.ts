@@ -1,8 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve as absolute } from "node:path";
+import { readFile, rm } from "node:fs/promises";
+import { dirname, join, resolve as absolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -11,19 +10,15 @@ import {
   type Followed,
   kitsOf,
   OxigraphStore,
-  podDataset,
-  questions,
+  podStated,
   repositoryName,
   treeIri,
-  written,
 } from "@cascade-runtime/runtime";
 import {
-  BRIDGE_REPOSITORY,
-  type BridgePackageFound,
+  archivedFiles,
   BUILD as RELEASE,
   checkout,
   FolderFiles,
-  findBridgePackage,
   findRoot,
   latestBuild,
   type LocalVocabulary,
@@ -35,22 +30,35 @@ import {
   resolve,
   resolveVocabulary,
   siblingsOf,
-  archivedFiles,
 } from "@cascade-runtime/runtime/node";
+import { keptStore } from "@cascade-runtime/pod-store/node";
 import type * as Published from "cascade-runtime/published";
-import { explorerArguments } from "../hub/explorer-arguments.js";
 import {
   type Example,
   hubFiles,
   type Ingredient,
   podOf,
-  viewTitles,
+  kindTitles,
 } from "../front-page.js";
 import type { AdapterRead, Conformance, PagesContext } from "../hub/context.js";
-import type { Chrome } from "../html.js";
-import { EXPLORER_BUDGET, EXPLORER_FILE } from "../explorer.js";
+import { type Chrome, markup } from "../html.js";
+import {
+  EXPLORER_BUDGET,
+  EXPLORER_FILE,
+  explorerBuild,
+  explorerFiles,
+} from "../explorer.js";
 import { buildTree } from "../sections.js";
-import { Site, type SiteOptions } from "../site.js";
+import {
+  EXPLORER_PAGE,
+  EXPLORER_SCRIPT,
+  EXPLORER_SCRIPT_FILE,
+  EXPLORER_STYLE,
+  EXPLORER_STYLE_FILE,
+  explorerPage,
+} from "../explorer-app.js";
+import { Paths, storePage, storePages } from "../store-pages.js";
+import { STORY_PAGE, storyMain } from "../story-page.js";
 import { readSpecReport, type SpecReport, specPages } from "../spec.js";
 import { COPY } from "../terms.js";
 import { FINISHERS, SECTIONS } from "./hub/index.js";
@@ -70,7 +78,6 @@ const RUNTIME_CLI = join(
 );
 const RUNTIME = "https://github.com/the-cascade-protocol/cascade-runtime-js";
 const EXAMPLE = "alex-rivera";
-const BRIDGE = "cascade-bridge-rs";
 const STAGE = join(ROOT, "build", "package");
 const STARTER = "cascade-starter-kit";
 const PAGES = join(ROOT, "build", "pages");
@@ -79,16 +86,13 @@ const BRIDGE_SPEC = {
   repository: "https://github.com/the-cascade-protocol/cascade-bridge-spec",
 };
 const log = (line: string): void => console.error(line);
-/** The hub's folders of the term reference, the spec's pages and the queries' pages. */
+/** The hub's folders of the term reference and the spec's pages. */
 const TERMS = "terms/";
 const SPEC_FOLDER = "spec/";
-const QUERIES = "queries/";
 
 interface Target {
   readonly name: string;
   readonly pod: FolderFiles;
-  /** The arguments that name this pod to `npm run ask`. */
-  readonly named: string;
   /** Whether the pod is one the caller named, not the example's own. */
   readonly own: boolean;
 }
@@ -98,11 +102,7 @@ function target(name: string | undefined, pod: string | undefined): Target {
     throw new Error("name the example, as in build/<name>/pod");
   const folder =
     pod === undefined ? join(ROOT, "build", name, "pod") : absolute(pod);
-  const named =
-    pod === undefined
-      ? name
-      : `${name} --pod ${relative(ROOT, folder).split("\\").join("/")}`;
-  return { name, pod: new FolderFiles(folder), named, own: pod !== undefined };
+  return { name, pod: new FolderFiles(folder), own: pod !== undefined };
 }
 
 /**
@@ -137,24 +137,31 @@ function chromeOf(values: {
   };
 }
 
+/** The hub's pages a kit's site links, from the site's root. */
+interface InHub {
+  readonly terms?: string;
+  readonly spec?: string;
+  readonly chrome?: Chrome;
+}
+
 /** Where a kit's site, in a folder of the hub, finds the hub's pages it links: those a section of the hub writes. */
-function inHub(): Pick<SiteOptions, "terms" | "spec" | "queries"> {
+function inHub(): InHub {
   const written = (path: string) =>
     SECTIONS.some((section) => section.path === path);
   return {
     ...(written(`${TERMS}index.html`) && { terms: `../${TERMS}` }),
     ...(written(`${SPEC_FOLDER}index.html`) && { spec: `../${SPEC_FOLDER}` }),
-    ...(written(`${QUERIES}index.html`) && { queries: `../${QUERIES}` }),
   };
 }
 
 /**
- * Builds a kit's site. Built alone it links no term and no rule, since nothing beside it holds the term reference or
- * the spec; the hub gives it the folders of those it holds.
+ * Builds a kit's site from the store (#1124): the pod's files taken into a store, every page read from it, the explorer
+ * and, for a kit, the story. Built alone it links no term and no rule, since nothing beside it holds the term reference
+ * or the spec; the hub gives it the folders of those it holds.
  */
 async function buildExampleSite(
   args: string[],
-  hub: Partial<Pick<SiteOptions, "terms" | "spec" | "queries" | "chrome">> = {},
+  hub: InHub = {},
 ): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
@@ -163,45 +170,80 @@ async function buildExampleSite(
       ...CHROME_OPTIONS,
       pod: { type: "string" },
       out: { type: "string" },
-      lens: { type: "string" },
     },
   });
-  const found = target(positionals[0], values.pod);
   const vocabulary = await localVocabulary(ROOT, log);
-  return writeSite(vocabulary, found, values.out, values.lens, {
-    chrome: chromeOf(values),
-    ...hub,
-  });
-}
-
-async function writeSite(
-  vocabulary: LocalVocabulary,
-  { name, pod, named, own }: Target,
-  outFolder: string | undefined,
-  lens: string | undefined,
-  hub: Pick<SiteOptions, "terms" | "spec" | "queries" | "chrome">,
-): Promise<number> {
-  const { iri } = vocabulary.resolved;
+  const { name, pod: given, own } = target(positionals[0], values.pod);
+  const chrome = hub.chrome ?? chromeOf(values);
+  const out = absolute(values.out ?? join(ROOT, "build", name, "site"));
+  const { files: vocabularyFiles, layout } = vocabulary;
+  // A pod keeps what it imported in archives; the explorer and the store read the files they hold.
+  const pod = archivedFiles(given, layout, () => new OxigraphStore());
+  const stated = await podStated(pod, layout, new OxigraphStore());
+  const title = stated.title ?? name;
+  const kept = await keptStore(pod, stated.address, undefined, { layout });
   const kit = `conformance/${name}`;
-  const out = absolute(outFolder ?? join(ROOT, "build", name, "site"));
-  const site = await Site.build({
-    vocabulary: vocabulary.files,
-    layout: vocabulary.layout,
-    build: vocabulary.build,
-    pod: archivedFiles(pod, vocabulary.layout, () => new OxigraphStore()),
-    lens: lens ?? vocabulary.config.lens,
-    defaultLens: vocabulary.config.lens,
+  const paths = new Paths();
+  const hasKit = !own && (await kitsOf(vocabularyFiles)).includes(kit);
+  const beside = [
+    { href: EXPLORER_PAGE, label: "Explorer" },
+    ...(hasKit ? [{ href: STORY_PAGE, label: "The story" }] : []),
+  ];
+  const site = new Map<string, Uint8Array>();
+  const encoder = new TextEncoder();
+  for (const [path, text] of storePages(
+    kept.reads,
+    chrome,
+    paths,
+    beside,
+    stated.title,
+  ))
+    site.set(path, encoder.encode(text));
+  const { iri } = vocabulary.resolved;
+  const { data, story } = await explorerBuild({
+    vocabulary: vocabularyFiles,
+    layout,
+    pod,
+    address: stated.address,
+    title,
     newStore: () => new OxigraphStore(),
-    name,
-    at: clock.now(),
-    ask: `npm run ask -- ${named}`,
-    ...(!own &&
-      (await kitsOf(vocabulary.files)).includes(kit) && { kit: name }),
+    store: kept.reads,
+    ...(hasKit && { kit: name }),
     ...(iri.includes("/tree/") && { blob: iri.replace("/tree/", "/blob/") }),
-    ...hub,
+    ...(hub.terms !== undefined && { terms: hub.terms }),
+    ...(hub.spec !== undefined && { spec: hub.spec }),
+    page: (thing) => paths.given(thing),
   });
-  const files = await site.files();
-  const explorer = files.get(EXPLORER_FILE) as Uint8Array;
+  await kept.close?.();
+  const nav = markup`<a href="index.html">${title}</a>`;
+  site.set(
+    EXPLORER_PAGE,
+    encoder.encode(explorerPage(title, chrome, nav).text),
+  );
+  site.set(EXPLORER_SCRIPT_FILE, encoder.encode(EXPLORER_SCRIPT));
+  site.set(EXPLORER_STYLE_FILE, encoder.encode(EXPLORER_STYLE));
+  for (const [path, bytes] of await explorerFiles(vocabularyFiles, data))
+    site.set(path, bytes);
+  if (story.length > 0)
+    site.set(
+      STORY_PAGE,
+      encoder.encode(
+        storePage(
+          STORY_PAGE,
+          storyMain(title, story, data.log),
+          title,
+          chrome,
+          beside,
+          "The story",
+        ),
+      ),
+    );
+  // The pod's own files, which the explorer shows.
+  for (const path of await pod.list("")) {
+    const bytes = await pod.read(path);
+    if (bytes !== undefined) site.set(COPY + path, bytes);
+  }
+  const explorer = site.get(EXPLORER_FILE) as Uint8Array;
   console.error(
     `${name}: ${EXPLORER_FILE} is ${explorer.length} bytes, ${gzipSync(explorer).length} gzipped`,
   );
@@ -209,10 +251,10 @@ async function writeSite(
     throw new Error(
       `${name}: ${EXPLORER_FILE} is ${explorer.length} bytes, over its budget of ${EXPLORER_BUDGET}`,
     );
-  if (outFolder === undefined) await rm(out, { recursive: true, force: true });
+  if (values.out === undefined) await rm(out, { recursive: true, force: true });
   const folder = new FolderFiles(out);
-  for (const [path, bytes] of files) await folder.write(path, bytes);
-  console.error(`${files.size} files written to ${out}`);
+  for (const [path, bytes] of site) await folder.write(path, bytes);
+  console.error(`${site.size} files written to ${out}`);
   return 0;
 }
 
@@ -252,21 +294,6 @@ const resolvedIngredient = (resolved: Resolved): Ingredient =>
     resolved.uncommitted,
   );
 
-/** The Bridge's build a run uses, named by its release, or by the commit a checkout's build was made from. */
-function bridgeIngredient(found: BridgePackageFound): Ingredient {
-  return found.release === undefined
-    ? {
-        name: BRIDGE,
-        version: `${found.commit.slice(0, 12)}${found.dirty ? ", with uncommitted changes" : ""}`,
-        href: treeIri({ repository: BRIDGE_REPOSITORY }, found.commit),
-      }
-    : {
-        name: BRIDGE,
-        version: found.release,
-        href: `${BRIDGE_REPOSITORY}/releases/tag/${found.release}`,
-      };
-}
-
 /**
  * The commit of the vocabulary the package `npm run build:package` staged carries, whose published samples are the
  * examples' pods: only a packed package publishes them.
@@ -277,7 +304,7 @@ async function stagedVocabulary(repository: string): Promise<string> {
     throw new Error(
       `${STAGE} holds no package; run npm run build:package first`,
     );
-  assertStagedCurrent(STAGE, ROOT);
+  await assertStagedCurrent(STAGE, ROOT);
   const packed = JSON.parse(await readFile(packedFile, "utf8")) as Packed;
   const commit = packed.components.find(
     (component) => component.repository === repository,
@@ -351,7 +378,6 @@ const reportFileOf = (named: string | undefined): string =>
  */
 async function readAdapters(
   followed: readonly Followed[],
-  folders: Map<string, string>,
 ): Promise<AdapterRead[]> {
   const siblingsIn = await siblingsOf(ROOT);
   const cache = join(ROOT, "build", "cache");
@@ -359,7 +385,6 @@ async function readAdapters(
     followed.map(async (adapter): Promise<AdapterRead> => {
       try {
         const resolved = await resolve(adapter, { siblingsIn, cache, log });
-        folders.set(adapter.repository, resolved.folder);
         return {
           repository: adapter.repository,
           files: new FolderFiles(resolved.folder, resolved.iri),
@@ -375,64 +400,13 @@ async function readAdapters(
   );
 }
 
-/**
- * The explorer of one adapter: cascade-bridge-spec's `scripts/adapter_explorer.py`, from the sibling checkout or the head of
- * its default branch, run over the adapter's checkout and the vocabulary's, with Python 3.10 or later and rdflib
- * (`PYTHON` names the interpreter when it is not `python3`). Its files are read back and its folder removed.
- */
-async function explorerOf(
-  adapter: string,
-  folder: string,
-  vocabularyFolder: string,
-): Promise<Map<string, Uint8Array>> {
-  const spec = await bridgeSpec();
-  const out = join(await mkdtemp(join(tmpdir(), "explorer-")), "out");
-  try {
-    await promisify(execFile)(
-      process.env.PYTHON ?? "python3",
-      explorerArguments({
-        script: join(spec.folder, "scripts", "adapter_explorer.py"),
-        adapterFolder: folder,
-        vocabularyFolder,
-        repository: adapter,
-        report: "../../conformance/",
-        out,
-      }),
-      { maxBuffer: 1 << 26 },
-    );
-    const files = new FolderFiles(out);
-    const read = new Map<string, Uint8Array>();
-    for (const path of await files.list("")) {
-      const bytes = await files.read(path);
-      if (bytes !== undefined) read.set(path, bytes);
-    }
-    return read;
-  } catch (error) {
-    const stderr =
-      error instanceof Error && "stderr" in error
-        ? String(error.stderr).trim().split(/\r?\n/).slice(-3).join(" ")
-        : "";
-    const said =
-      stderr !== ""
-        ? stderr
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    throw new Error(`the explorer of ${adapter} could not be made: ${said}`, {
-      cause: error,
-    });
-  } finally {
-    await rm(dirname(out), { recursive: true, force: true });
-  }
-}
-
 /** Runs the work on the first call, and gives the same answer to every call after. */
 function once<T>(work: () => Promise<T>): () => Promise<T> {
   let answer: Promise<T> | undefined;
   return () => (answer ??= work());
 }
 
-/** The cascade-bridge-spec checkout the explorers are made with, resolved once for every adapter. */
+/** The cascade-bridge-spec checkout the Bridge terms are read from, resolved once. */
 const bridgeSpec = once(async () =>
   resolve(BRIDGE_SPEC, {
     siblingsIn: await siblingsOf(ROOT),
@@ -449,12 +423,8 @@ function pagesContext(
   vocabulary: LocalVocabulary,
   reportFile: string,
   chrome: Chrome,
-  explorers: boolean,
 ): PagesContext {
-  const folders = new Map<string, string>();
-  const adapters = once(() =>
-    readAdapters(vocabulary.config.adapters, folders),
-  );
+  const adapters = once(() => readAdapters(vocabulary.config.adapters));
   return {
     root: ROOT,
     log,
@@ -490,8 +460,10 @@ function pagesContext(
         if (built !== 0) throw new Error(`the site of ${name} was not built`);
         const folder = new FolderFiles(join(ROOT, "build", name, "site"));
         const site = new Map<string, Uint8Array>();
+        // The pod's own files come from the sample; the views, which no build writes into a pod (#1124), from the
+        // site's copy, which writes them for the pages to link.
         for (const path of await folder.list(""))
-          if (!path.startsWith(COPY)) {
+          if (!path.startsWith(COPY) || !sample.has(path)) {
             const bytes = await folder.read(path);
             if (bytes !== undefined) site.set(path, bytes);
           }
@@ -508,7 +480,6 @@ function pagesContext(
           resolve(followed, { siblingsIn, cache, log }),
         ),
       );
-      const bridge = await findBridgePackage({ siblingsIn, cache, log });
       const runtime = await checkout(ROOT);
       if (runtime === undefined)
         throw new Error(
@@ -525,10 +496,7 @@ function pagesContext(
           ),
           resolvedIngredient(vocabulary.resolved),
         ],
-        configured: [
-          ...adapters.map(resolvedIngredient),
-          bridgeIngredient(bridge),
-        ],
+        configured: adapters.map(resolvedIngredient),
         at: clock.now(),
       };
     }),
@@ -546,13 +514,6 @@ function pagesContext(
       const { folder, iri, version } = await bridgeSpec();
       return { files: new FolderFiles(folder, iri), commit: version };
     },
-    explorer: async (repository) => {
-      if (!explorers) return undefined;
-      await adapters();
-      const folder = folders.get(repository);
-      if (folder === undefined) throw new Error("it was not read");
-      return explorerOf(repository, folder, vocabulary.resolved.folder);
-    },
     start: once(async () => {
       const starter = await latestBuild(
         STARTER_REPOSITORY,
@@ -569,8 +530,7 @@ function pagesContext(
 /**
  * Builds the whole Pages tree into build/pages: the hub's sections, the front page above them, and what reads the tree
  * once it is written. The one command that the pull request's docs site and the deploy both run. `--no-kits` leaves out
- * what is made of the kits, which is most of the time. `--no-explorers` leaves out the adapters' explorers, which need
- * Python 3.10 or later with rdflib; without it a build whose explorer cannot be made fails. `--out` names the folder to write instead of build/pages. `--report` names the conformance run's EARL report, with its
+ * what is made of the kits, which is most of the time. `--out` names the folder to write instead of build/pages. `--report` names the conformance run's EARL report, with its
  * table.md beside it; the spec and conformance pages show every result as not run when there is none.
  */
 async function buildPages(args: string[]): Promise<number> {
@@ -579,7 +539,6 @@ async function buildPages(args: string[]): Promise<number> {
     options: {
       ...CHROME_OPTIONS,
       "no-kits": { type: "boolean" },
-      "no-explorers": { type: "boolean" },
       report: { type: "string" },
       out: { type: "string" },
     },
@@ -588,13 +547,8 @@ async function buildPages(args: string[]): Promise<number> {
   const chrome: Chrome = { ...chromeOf(values), search: true };
   const { tree } = await buildTree({
     sections: SECTIONS,
-    ctx: pagesContext(
-      vocabulary,
-      reportFileOf(values.report),
-      chrome,
-      values["no-explorers"] !== true,
-    ),
-    front: (rows) => hubFiles(viewTitles(vocabulary.layout), rows, chrome),
+    ctx: pagesContext(vocabulary, reportFileOf(values.report), chrome),
+    front: (rows) => hubFiles(kindTitles(vocabulary.layout), rows, chrome),
     finishers: FINISHERS,
     skip: ({ needsKits }) => values["no-kits"] === true && needsKits === true,
   });
@@ -663,61 +617,12 @@ async function servePagesCommand(args: string[]): Promise<number> {
   return 0;
 }
 
-/**
- * Prints the rows of a question of the vocabulary, by its name, or of the SPARQL in the file `--query` names, such as a
- * table's Query control shows, asked of the pod.
- */
-async function ask(args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args,
-    allowPositionals: true,
-    options: {
-      pod: { type: "string" },
-      lens: { type: "string" },
-      query: { type: "string" },
-    },
-  });
-  const [name, question] = positionals;
-  const { pod } = target(name, values.pod);
-  const vocabulary = await localVocabulary(ROOT);
-  let text: string;
-  if (values.query !== undefined) {
-    if (question !== undefined)
-      throw new Error("name a question or give --query, not both");
-    text = await readFile(absolute(values.query), "utf8");
-  } else {
-    const asked = await questions(vocabulary.files);
-    const query = asked.get(question ?? "");
-    if (query === undefined)
-      throw new Error(
-        `no question ${question ?? ""}; there are ${[...asked.keys()].join(", ")}`,
-      );
-    text = query.text;
-  }
-  const { store } = await podDataset(
-    archivedFiles(pod, vocabulary.layout, () => new OxigraphStore()),
-    vocabulary.layout,
-    vocabulary.build,
-    values.lens ?? vocabulary.config.lens,
-    new OxigraphStore(),
-    { title: name ?? "", at: clock.now() },
-  );
-  const { rows } = await store.select(text);
-  for (const row of rows) {
-    process.stdout.write(
-      `${[...row].map(([column, term]) => `?${column}=${written(term)}`).join("\t")}\n`,
-    );
-  }
-  return 0;
-}
-
 const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   "build-example-site": buildExampleSite,
   "build-example": buildExample,
   "build-pages": buildPages,
   "build-spec": buildSpec,
   "serve-pages": servePagesCommand,
-  ask,
 };
 
 async function main(argv: string[]): Promise<number> {

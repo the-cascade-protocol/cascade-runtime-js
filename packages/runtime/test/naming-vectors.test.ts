@@ -30,7 +30,7 @@ import {
   tableRowName,
   tableVersionName,
   versionName,
-  viewEntryName,
+  writeAuditRecordName,
 } from "../src/names.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { RDF, type Term, type Triple } from "../src/rdf.js";
@@ -102,15 +102,21 @@ const BY_INPUTS: Record<string, (inputs: readonly Input[]) => Promise<string>> =
       matcherJudgmentAssertionName(nth(i, 0), nth(i, 1)),
     ReleaseRetractionNamingRule: (i) =>
       releaseRetractionName(nth(i, 0), nth(i, 1), nth(i, 2)),
+    WriteAuditRecordNamingRule: (i) =>
+      writeAuditRecordName({
+        callId: nth(i, 0) || undefined,
+        recorded: nth(i, 1),
+        action: nth(i, 2),
+        outcome: nth(i, 3),
+        requestingPerson: nth(i, 4) || undefined,
+        app: nth(i, 5),
+        observer: nth(i, 6),
+        requestBodyDigest: nth(i, 7),
+      }),
     TableRowNamingRule: (i) =>
       tableRowName(
         { source: nth(i, 0), property: nth(i, 1), target: nth(i, 2) },
         i.length > 3 ? nth(i, 3) : undefined,
-      ),
-    ViewEntryNamingRule: (i) =>
-      viewEntryName(
-        nth(i, 0),
-        i.slice(1).map((_, index) => nth(i, index + 1)),
       ),
     SnapshotNamingRule: (i) => {
       const first = list(i, 2);
@@ -254,8 +260,9 @@ const JUDGMENTS = [
   "MatcherJudgmentAssertionNamingRule",
   "ReleaseRetractionNamingRule",
 ];
-const ROW_OR_VIEW_ENTRY = ["TableRowNamingRule", "ViewEntryNamingRule"];
+const ROW = ["TableRowNamingRule"];
 const SNAPSHOT = ["SnapshotNamingRule"];
+const AUDIT = ["WriteAuditRecordNamingRule"];
 
 /** Every naming rule a leaf of the first level 2 runs. */
 const RULES_RUN = [
@@ -265,8 +272,9 @@ const RULES_RUN = [
   ...DOCUMENT,
   ...SERVER_OR_ORGANIZATION,
   ...JUDGMENTS,
-  ...ROW_OR_VIEW_ENTRY,
+  ...ROW,
   ...SNAPSHOT,
+  ...AUDIT,
 ];
 
 const typeOf = (vectors: Vectors, entry: Term): string | undefined =>
@@ -475,12 +483,16 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
       await reproduceNames(vectors, JUDGMENTS);
     });
 
-    it("returns each vector's name for a table row and for a view entry", async () => {
-      await reproduceNames(vectors, ROW_OR_VIEW_ENTRY);
+    it("returns each vector's name for a table row", async () => {
+      await reproduceNames(vectors, ROW);
     });
 
     it("returns each vector's name for a snapshot", async () => {
       await reproduceNames(vectors, SNAPSHOT);
+    });
+
+    it("returns each vector's name for a write's audit record", async () => {
+      await reproduceNames(vectors, AUDIT);
     });
   });
 

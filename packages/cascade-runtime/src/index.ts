@@ -1,28 +1,48 @@
 import { dirname, join, resolve as absolute } from "node:path";
+import { appPackageUrl, type AppPackage } from "@cascade-runtime/runtime";
 import { argon2id } from "@cascade-runtime/runtime/node";
 import { resolved } from "./node/resolved.js";
 import { acceptOptions } from "./options.js";
 import { checkedOutcome, startedOutcome } from "./outcomes.js";
 import type { Phase } from "./phase.js";
 import { checkFolderSecret, openFolderPod } from "./node/folder-pod.js";
-import type { Pod } from "./pod.js";
+import type { KeepStore, Pod } from "./pod.js";
 import { CHECK_ON_OPEN_MS, type Tables } from "./tables.js";
 
 export type {
   Done,
   Exported,
   ExportSource,
-  Imported,
-  ImportOptions,
   ImportProgress,
+  KeepStore,
+  StoreBeside,
   Opened,
-  Page,
   Pod,
   Row,
   TextRow,
 } from "./pod.js";
 export { ownerAbout, textRow } from "./pod.js";
+export { API_VERSION } from "./api.generated.js";
+export type { Session, SessionImportOptions } from "./session.js";
+export type {
+  AnnotateBody,
+  ConnectAnswer,
+  ConnectWritten,
+  EnterBody,
+  ImportAnswer,
+  ImportWritten,
+  JudgeBody,
+  JudgeVerdict,
+  NotWritten,
+  Purpose,
+  RetractBody,
+  SessionWrites,
+} from "./writes.js";
+export type { AppPackage } from "@cascade-runtime/runtime";
+export type { AuditRow } from "@cascade-runtime/pod-store";
+export { type PodRefs } from "./refs.js";
 export type { Checked, Tables } from "./tables.js";
+export type { Agreement, AgreementVerdict } from "./table-checks.js";
 export type {
   About,
   ClassificationRow,
@@ -86,12 +106,10 @@ export {
   type CitedRecord,
   type FactField,
   type FilledFact,
-  type PodAsker,
-  podEntryNamed,
+  type PodFacts,
+  podFactsOf,
   podEntryRows,
   podPersonRows,
-  POD_ENTRY_QUESTION,
-  POD_PERSON_QUESTION,
   type PodReplyFact,
   pointsAtEntry,
   type RecordsReplyFact,
@@ -99,7 +117,6 @@ export {
   type ReplyChecking,
   type ReplyContract,
   type ReplyFact,
-  REPLY_QUESTIONS,
   numberedReply,
   replyErrors,
 } from "./reply.js";
@@ -219,18 +236,38 @@ export function tablesBeside(pods = "pods", phase?: Phase): Promise<Tables> {
  */
 export async function openPod(
   folder?: string,
-  options: { title?: string; secret?: string; key?: Uint8Array } = {},
+  options: {
+    title?: string;
+    secret?: string;
+    key?: Uint8Array;
+    /** The store kept beside the pod (#1124), which its matcher runs over: `keptStore` of `@cascade-runtime/pod-store/node` unless given. */
+    store?: KeepStore;
+    /** The app, as its package.json names it, `{ name, version }`, that every session on the pod writes through. */
+    app?: AppPackage;
+  } = {},
 ): Promise<Pod> {
-  acceptOptions("openPod", options, { title: true, secret: true, key: true });
-  const parts = await resolved();
-  if (folder === undefined) return openFolderPod(parts, folder, options);
+  acceptOptions("openPod", options, {
+    title: true,
+    secret: true,
+    key: true,
+    store: true,
+    app: true,
+  });
+  const { store, app, ...rest } = options;
+  const opening =
+    app === undefined ? rest : { ...rest, app: appPackageUrl(app) };
+  const parts = {
+    ...(await resolved()),
+    ...(store === undefined ? {} : { keepStore: store }),
+  };
+  if (folder === undefined) return openFolderPod(parts, folder, opening);
   const pods = dirname(absolute(folder));
   const release = holdTablesBeside(pods);
   try {
     const pod = await openFolderPod(
       { ...parts, tables: await tablesBeside(pods) },
       folder,
-      options,
+      opening,
     );
     const close = pod.close.bind(pod);
     pod.close = async () => {

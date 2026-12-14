@@ -11,14 +11,14 @@ import { type Components, FolderFiles } from "@cascade-runtime/runtime/node";
 import type { Pod } from "../pod.js";
 import type { Tables } from "../tables.js";
 import { kitsIn, replayKitFrom, withKit } from "./kits.js";
-import { answersToPublish } from "./published.js";
+import { besideToPublish } from "./published.js";
 import { partsOf } from "./resolved.js";
 
 /** The folder a sample's pod is copied from, beside its pack, its answers and its lookups. */
 const POD = "pod";
 
 /** What the published samples are made from: the components, the starter copies of the feeds' series, and the version of the browser build that copies them. */
-export interface SampleSource {
+interface SampleSource {
   readonly components: Components;
   readonly starter?: Files;
   readonly runtime: string;
@@ -64,7 +64,7 @@ async function refusalsExpected(
  * Each kit's published sample, as a browser copies it. The kit's story is replayed on the starter copies, and a step
  * its story says is refused writes nothing; a step refused that the story does not say so of is a plain error, since
  * the install is then broken, not the sample short; its pod's files are under `<kit>/pod/` with their list, `files.json`, and their pack
- * beside the folder, `<kit>/pod.pack.json`; what a copy reads without the engine is `<kit>/answers.json`,
+ * beside the folder, `<kit>/pod.pack.json`; what a copy reads without the engine is
  * `<kit>/pod.json` and, given `lookups`, `<kit>/lookups.json`. A kit the vocabulary does not carry is refused.
  */
 export async function samplesOf(
@@ -119,7 +119,7 @@ export async function samplesOf(
         `${kit}/${POD}.pack.json`,
         encoder.encode(JSON.stringify(packFolder(paths, pod))),
       );
-      for (const [path, bytes] of await answersToPublish(parts, pod, {
+      for (const [path, bytes] of await besideToPublish(parts, pod, {
         name: kit,
         runtime: source.runtime,
         lookups: options.lookups,

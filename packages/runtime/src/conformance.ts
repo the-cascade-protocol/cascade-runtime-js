@@ -1,6 +1,6 @@
-import type { AdaptersOf } from "./bridge.js";
-import type { Derive } from "./build.js";
-import { dataset } from "./dataset.js";
+import type { AdaptersOf } from "./adapter.js";
+import type { CorePodOptions } from "./core-pod.js";
+import { dataset, filesRead } from "./dataset.js";
 import {
   type Example,
   type Feature,
@@ -10,14 +10,14 @@ import {
 import { type Files, folderOf, MemoryFiles, readText } from "./files.js";
 import { Graph } from "./graph.js";
 import type { Importer } from "./importer.js";
-import { keptMatcherJudgments } from "./kept.js";
 import { isKitStory, kitChecks, KIT_CHECKS, KIT_LENS } from "./kit.js";
 import { Layout } from "./layout.js";
-import { namedVersions } from "./matcher.js";
+import { namedVersions, storeMatcherInputs } from "./matcher.js";
 import {
   compile,
   type Compiled,
   type Compiling,
+  type EntriesRead,
   type Reading,
 } from "./phrases.js";
 import {
@@ -36,17 +36,29 @@ import {
   type Performers,
   PERFORMERS,
   type Proposer,
+  type Writer,
   Replay,
   type Replayed,
   titleOf,
 } from "./replay.js";
 import type { Shapes } from "./shapes.js";
-import { Refusal, CASCADE } from "./step.js";
+import {
+  Refusal,
+  CASCADE,
+  type StoreRuleList,
+  type StoreTables,
+} from "./step.js";
 import type { Dataset, StoreFactory, Union } from "./store.js";
 import type { Step, ToolsDoor } from "./story.js";
 import { peopleOf, type Person, Words } from "./words.js";
 
 const EARL = "http://www.w3.org/ns/earl#";
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+const COUNTS_UNDER_LENS =
+  "https://ns.cascadeprotocol.org/cascade#countsUnderLens";
+const IN_ENTRY = "https://ns.cascadeprotocol.org/cascade#inEntry";
+/** The graph the lens's derived state, as the store reads it, is said to in. */
+const LENS_GRAPH = "urn:cascade:counts-under-lens";
 const DOAP = "http://usefulinc.com/ns/doap#";
 const DCT = "http://purl.org/dc/terms/";
 const REFERENCES_GRAPH = "urn:cascade:references";
@@ -136,7 +148,7 @@ async function unstated(
   return triples.filter(([s, p, o]) => !held.has(key(s, p, o)));
 }
 
-export type Outcome = "passed" | "failed" | "inapplicable";
+export type Outcome = "passed" | "failed" | "inapplicable" | "untested";
 
 export interface Assertion {
   /** The test's IRI. */
@@ -153,14 +165,15 @@ export interface ConformanceOptions {
   readonly vocabulary: Files;
   /** The runtime performing the examples' acts, as N7 names it. */
   readonly runtime: string;
+  /** The app the examples' write calls are made through, by its package URL (U1). */
+  readonly app: string;
   readonly newStore: StoreFactory;
   /** An empty pod at the address, for an example to be replayed into. */
   readonly newPod: (address: string) => Files;
   readonly importers?: readonly Importer[];
   readonly performers?: Performers;
-  /** The adapters an import step is converted with when its folder saves no Bridge output, loaded when a step first needs them; not to be given with an import performer of your own. */
+  /** The adapters an import step is converted with when its folder saves no converted output, loaded when a step first needs them; not to be given with an import performer of your own. */
   readonly adapters?: () => Promise<AdaptersOf>;
-  readonly derive?: Derive;
   /**
    * The tools the runtime offers a model, which `When the tools offered a model are listed` lists, or those it offers
    * through a door that can ask the person, or cannot; none when not given.
@@ -169,10 +182,25 @@ export interface ConformanceOptions {
     readonly OfferedTool[] | ((door: ToolsDoor) => readonly OfferedTool[]);
   /** Performs what a model proposes, which `When a model proposes` steps do; without it, a runtime cannot perform them. */
   readonly proposer?: Proposer;
+  /** Performs a JSON write, which `{someone} writes {name}` steps do; without it, a runtime cannot perform them. */
+  readonly writer?: Writer;
   /** The vocabulary's layout, when already read. */
   readonly layout?: Layout;
   /** The vocabulary's shapes, which a kit's check 2 reads; without them, no kit's checks are run. */
   readonly shapes?: Shapes;
+  /**
+   * The pod's entries as its store answers them, for the files a step's writer reads, under the lens the example reads
+   * the pod under: given, the steps that read the entries read them from it, in place of the view files (#1124).
+   */
+  readonly entriesOf?: (
+    pod: Pick<Files, "read">,
+    address: string,
+    paths: readonly string[],
+    lens?: EntriesLens,
+    under?: "everyday" | "export",
+  ) => Promise<EntriesRead>;
+  /** A store kept beside each replayed pod, made over its files, which the matcher runs over, as for a pod the app opens. */
+  readonly keptStore: CorePodOptions["keptStore"];
   /** The feature files to run, by their paths; every one of the vocabulary when not given. */
   readonly features?: readonly string[];
 }
@@ -339,6 +367,36 @@ function named(
   };
 }
 
+/**
+ * What the everyday lens's matcher check (M7) reads beside the pod: the tables the story then holds, as a store's
+ * matcher takes them, and the layout.
+ */
+interface EntriesLens {
+  readonly ruleList: () => Promise<StoreRuleList | undefined>;
+  readonly tables: StoreTables;
+  readonly layout: Layout;
+}
+
+/** Entries read from a store made only once something reads them. */
+function lazyEntries(make: () => Promise<EntriesRead>): EntriesRead {
+  let made: Promise<EntriesRead> | undefined;
+  const read = () => (made ??= make());
+  return {
+    of: async (kind) => (await read()).of(kind),
+    holding: async (record) => (await read()).holding(record),
+    shows: async (record) => (await read()).shows(record),
+    review: async () => (await read()).review(),
+    leftOut: async (record) => (await read()).leftOut(record),
+    current: async (record) => (await read()).current(record),
+    counts: async (judgment) => (await read()).counts(judgment),
+    counting: async () => (await read()).counting(),
+    memberships: async () => (await read()).memberships(),
+    lapsed: async (judgment) => (await read()).lapsed(judgment),
+    referenceOf: async (name) => (await read()).referenceOf(name),
+    subjects: async (record) => (await read()).subjects(record),
+  };
+}
+
 /** A dataset built only once something reads it. */
 class LazyDataset implements Dataset {
   #made: Promise<Dataset> | undefined;
@@ -406,12 +464,15 @@ class Run {
     names?: readonly string[],
     folder?: string,
     tools?: ToolsDoor,
+    derived?: Pick<EntriesRead, "counting" | "memberships">,
   ): Promise<Dataset> {
-    const key = JSON.stringify(
-      tools === undefined
-        ? [lens, names, folder]
-        : [lens, names, folder, tools],
-    );
+    const key = JSON.stringify([
+      lens,
+      names,
+      folder,
+      derived !== undefined,
+      ...(tools === undefined ? [] : [tools]),
+    ]);
     let found = node.datasets.get(key);
     if (found === undefined) {
       const replayed = named(node.replayed, names);
@@ -425,36 +486,38 @@ class Run {
                   folder === undefined
                     ? undefined
                     : await this.#tables(folder, replayed);
-                const { vocabulary, newStore } = this.#options;
+                const { newStore } = this.#options;
                 const rowsOf = (held: References) => (version: string) =>
                   this.#rows(held, version);
                 const added = new Set<string>();
                 const union = await dataset(
                   replayed,
                   replayed.steps.at(-1)?.step.name ?? "",
-                  lens,
                   newStore(),
-                  this.#options.derive,
-                  tables === undefined
-                    ? undefined
-                    : async (held) => {
-                        await addTables(
-                          held,
-                          tables,
-                          rowsOf(tables),
-                          added,
-                          false,
-                        );
-                        return keptMatcherJudgments(held, {
-                          vocabulary,
-                          newStore,
-                          references: () => Promise.resolve(tables),
-                        });
-                      },
                 );
                 if (tables !== undefined)
                   await addTables(union, tables, rowsOf(tables), added);
                 if (tools !== undefined) await this.#addTools(union, tools);
+                // Each judgment that counts under the lens, as the store reads it, says so (cascade:countsUnderLens),
+                // and each record the entry that holds it (cascade:inEntry), as the vocabulary's derivations say them.
+                if (derived !== undefined)
+                  await union.add(
+                    [
+                      ...(await derived.counting()).map((judgment): Triple => [
+                        iri(judgment),
+                        iri(COUNTS_UNDER_LENS),
+                        literal("true", `${XSD}boolean`),
+                      ]),
+                      ...(await derived.memberships()).map(
+                        ([record, entry]): Triple => [
+                          iri(record),
+                          iri(IN_ENTRY),
+                          iri(entry),
+                        ],
+                      ),
+                    ],
+                    LENS_GRAPH,
+                  );
                 return union;
               })();
       found.catch(() => undefined);
@@ -555,6 +618,7 @@ class Run {
           pod: options.newPod(person.address),
           layout: this.layout,
           runtime: options.runtime,
+          app: options.app,
           newStore: options.newStore,
           importers: options.importers ?? [],
           ...(options.adapters === undefined
@@ -570,6 +634,8 @@ class Run {
           ...(options.proposer === undefined
             ? {}
             : { proposer: options.proposer }),
+          ...(options.writer === undefined ? {} : { writer: options.writer }),
+          keptStore: options.keptStore,
         }),
       );
     }
@@ -591,6 +657,7 @@ class Run {
         replayed.steps.map(({ step }) => step.name),
         person.folder,
         compiled.toolsListed,
+        entries,
       ),
     );
     let handles = this.#handles.get(feature.folder);
@@ -599,7 +666,27 @@ class Run {
       this.#handles.set(feature.folder, handles);
     }
     const handled = await handles;
+    const { entriesOf } = this.#options;
+    const entries =
+      entriesOf === undefined || (lens !== "everyday" && lens !== "export")
+        ? undefined
+        : lazyEntries(async () => {
+            const tables = await this.#tables(person.folder, replayed);
+            return entriesOf(
+              replayed.pod,
+              replayed.story.address,
+              filesRead(replayed.steps),
+              tables === undefined
+                ? undefined
+                : {
+                    ...storeMatcherInputs(tables, vocabulary),
+                    layout: this.layout,
+                  },
+              lens,
+            );
+          });
     return {
+      ...(entries === undefined ? {} : { entries }),
       store,
       replayed,
       person,
@@ -615,6 +702,9 @@ class Run {
         people: planned.people,
         folder: feature.folder,
         ...(handled === undefined ? {} : { handles: handled }),
+        ...(entries === undefined
+          ? {}
+          : { entryOf: (record: string) => entries.holding(record) }),
       }),
     };
   }

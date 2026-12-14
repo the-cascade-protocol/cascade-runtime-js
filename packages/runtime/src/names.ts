@@ -181,7 +181,7 @@ export function fileStem(name: string): string {
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 
 /** The IRI of each naming rule, by the rule term's local name less `NamingRule`. */
-export const NAMING_RULES = Object.freeze({
+const NAMING_RULES = Object.freeze({
   RecordFromServer: `${CASCADE}RecordFromServerNamingRule`,
   RecordFromDocument: `${CASCADE}RecordFromDocumentNamingRule`,
   RecordFromCcda: `${CASCADE}RecordFromCcdaNamingRule`,
@@ -194,13 +194,13 @@ export const NAMING_RULES = Object.freeze({
   Finding: `${CASCADE}FindingNamingRule`,
   TableRow: `${CASCADE}TableRowNamingRule`,
   TableVersion: `${CASCADE}TableVersionNamingRule`,
-  ViewEntry: `${CASCADE}ViewEntryNamingRule`,
   Snapshot: `${CASCADE}SnapshotNamingRule`,
   Server: `${CASCADE}ServerNamingRule`,
   Organization: `${CASCADE}OrganizationNamingRule`,
   MatcherJudgment: `${CASCADE}MatcherJudgmentNamingRule`,
   MatcherJudgmentAssertion: `${CASCADE}MatcherJudgmentAssertionNamingRule`,
   ReleaseRetraction: `${CASCADE}ReleaseRetractionNamingRule`,
+  WriteAuditRecord: `${CASCADE}WriteAuditRecordNamingRule`,
 });
 
 /** Orders strings by their Unicode code points, where `<` orders UTF-16 code units. */
@@ -560,6 +560,33 @@ export function releaseRetractionName(
 }
 
 /**
+ * A write call's audit record (N17), from what it states: the id the call carried, or "" for none; its time, as the
+ * lexical form it is written in; the call and its outcome; the requesting person, or "" for none; the app, the runtime
+ * that observed it and the digest of the call's body.
+ */
+export function writeAuditRecordName(record: {
+  readonly callId: string | undefined;
+  readonly recorded: string;
+  readonly action: string;
+  readonly outcome: string;
+  readonly requestingPerson: string | undefined;
+  readonly app: string;
+  readonly observer: string;
+  readonly requestBodyDigest: string;
+}): Promise<string> {
+  return derivedName(NAMING_RULES.WriteAuditRecord, [
+    record.callId ?? "",
+    record.recorded,
+    record.action,
+    record.outcome,
+    record.requestingPerson ?? "",
+    record.app,
+    record.observer,
+    record.requestBodyDigest,
+  ]);
+}
+
+/**
  * A mapping row: its `owl:annotatedSource`, `owl:annotatedProperty` and `owl:annotatedTarget`, and for a panel
  * member its `panelSequence` in its canonical lexical form.
  */
@@ -579,19 +606,6 @@ export function tableRowName(
     inputs.push(digits.replace(/^0+(?=.)/, ""));
   }
   return derivedName(NAMING_RULES.TableRow, inputs);
-}
-
-/**
- * A view entry, relative to the pod: the view's path, `#`, then the lower-case hex SHA-256 of the IRI of its least
- * member in code point order.
- */
-export async function viewEntryName(
-  view: string,
-  members: Iterable<string>,
-): Promise<string> {
-  const [least] = [...members].sort(byCodePoint);
-  if (least === undefined) throw new Error("a view entry has a member");
-  return `${view}#${hex(await sha256(new TextEncoder().encode(least)))}`;
 }
 
 const MUHASH_BITS = 3072n;

@@ -6,7 +6,7 @@
   "sideEffects": [
     "./dist/browser/*"
   ],
-  "description": "What an app imports: a pod it opens, looks into an export with, imports, enters, judges, matches and asks.",
+  "description": "What an app imports: a pod it opens, looks into an export with, imports, enters, judges and matches, and the store it reads.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -66,6 +66,10 @@
       "types": "./dist/src/samples.d.ts",
       "default": "./dist/src/samples.js"
     },
+    "./store": {
+      "types": "./dist/src/node/store.d.ts",
+      "default": "./dist/src/node/store.js"
+    },
     "./published": {
       "types": "./dist/src/node/published.d.ts",
       "default": "./dist/src/node/published.js"
@@ -87,6 +91,7 @@
   ],
   "dependencies": {
     "@cascade-runtime/fhir-pull": "0.0.0",
+    "@cascade-runtime/pod-store": "0.0.0",
     "@cascade-runtime/runtime": "0.0.0",
     "ajv": "8.20.0",
     "oxigraph": "0.5.11",

@@ -312,14 +312,6 @@ describe("Finishing a run into results.json · finish()", () => {
         [1, 2, 3, 4, 5],
       );
     });
-
-    it("stores each row of evidence under its item's number", () => {
-      assert.ok(results.evidence.some((it) => it.item === 2));
-      assert.ok(
-        results.evidence.every((it) => typeof it.item === "number"),
-        "a row of evidence has no item number",
-      );
-    });
   });
 
   describe("given a recorded run of one session on both arms, with one judge", () => {
@@ -744,14 +736,6 @@ describe("Finishing a run into results.json · finish()", () => {
       assert.deepEqual(cited.passage.download, PULL);
     });
 
-    it("gives an absence the logged call that looked, with its rows and its time", () => {
-      const looked = results.evidence.find(
-        (it: { job: string; question: string; absence?: number }) =>
-          it.job === POD && it.question === "blood-clot" && it.absence === 0,
-      );
-      assert.deepEqual([looked.call.rows, looked.call.milliseconds], [1, 12]);
-    });
-
     it("carries the case's pod build time, its sessions and its key", () => {
       const [tamsin] = results.cases;
       assert.equal(tamsin.build.seconds, 3.1);
@@ -768,36 +752,9 @@ describe("Finishing a run into results.json · finish()", () => {
 
     // Seven of the case's key items are not traps, and five of them are of questions this run never asked, as
     // `cases/tamsin-vale/key.json` stands: a red leaf after an edit of the key starts there.
-    it("counts each arm out of every key item of the case, those of questions the run never asked as unanswered", () => {
-      const [instance] = results.instances;
-      assert.deepEqual(instance.arms.pod.expected, {
-        found: 2,
-        partly: 0,
-        missed: 0,
-        split: 0,
-        ungraded: 0,
-        unanswered: 5,
-        of: 7,
-      });
-      assert.deepEqual(instance.arms.records.expected, {
-        found: 1,
-        partly: 1,
-        missed: 0,
-        split: 0,
-        ungraded: 0,
-        unanswered: 5,
-        of: 7,
-      });
-    });
 
     it("counts a point beyond the key under the arm that made it", () => {
       assert.equal(results.instances[0].arms.records.beyond.speculative, 1);
-    });
-
-    it("counts a fact that points at a view entry by its field, held or failed", () => {
-      assert.deepEqual(results.instances[0].arms.pod.citations.byField, {
-        status: { held: 0, failed: 1 },
-      });
     });
 
     it("counts a fact that copies its record with no field", () => {

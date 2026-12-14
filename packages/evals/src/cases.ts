@@ -9,13 +9,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { componentsOf } from "@cascade-runtime/runtime/node";
-import {
-  type Citation,
-  openPod,
-  ownerAbout,
-  type Pod,
-  type Tie,
-} from "cascade-runtime";
+import { type Citation, openPod, type Pod, type Tie } from "cascade-runtime";
 import { type Environment, pinnedPod } from "./pinned.js";
 import { CASES, WORK } from "./paths.js";
 import { giveTables, referenceTables } from "./reference-tables.js";
@@ -160,7 +154,7 @@ export interface Component {
   readonly uncommitted?: number;
 }
 
-/** The commits of the vocabulary, the adapters and the Bridge the runtime resolves, and the vocabulary's folder. */
+/** The commits of the vocabulary and the adapters the runtime resolves, and the vocabulary's folder. */
 export async function components(): Promise<{
   vocabulary: string;
   resolved: Component[];
@@ -181,13 +175,6 @@ export async function components(): Promise<{
         : { uncommitted: found.uncommitted }),
     });
   }
-  const bridge = await parts.bridge();
-  resolved.push({
-    name: "cascade-bridge-rs",
-    repository: "https://github.com/the-cascade-protocol/cascade-bridge-rs",
-    commit: bridge.commit,
-    source: bridge.source,
-  });
   return { vocabulary, resolved };
 }
 
@@ -329,10 +316,14 @@ export async function prepare(
       });
   const pod =
     env === undefined
-      ? await openPod(join(pods, id), { title: found.person.name })
+      ? await openPod(join(pods, id), {
+          title: found.person.name,
+          app: { name: "cascade-evals", version: "0.0.0" },
+        })
       : undefined;
   if (pod !== undefined)
     try {
+      const session = await pod.session({ requestingPerson: pod.subject });
       for (const name of found.imports) {
         const path = join(downloads, name);
         let sources;
@@ -347,10 +338,28 @@ export async function prepare(
           continue;
         }
         // The person said yes to every patient the download names: an import claims none by itself.
-        const done = await pod.import(path, { match: false });
-        for (const profile of done.unclaimedProfiles)
-          await pod.judge(ownerAbout(pod, profile));
-        if (done.activity !== undefined) await pod.match(done.activity);
+        const done = await session.import(path, { match: false });
+        const notClaimed: string[] = [];
+        if (!("written" in done))
+          for (const item of pod.store.review())
+            if (
+              item.kind === "profile-unanswered" &&
+              done.unclaimedProfiles.includes(item.about) &&
+              item.answers !== undefined
+            ) {
+              const said = await session.write.judge({
+                id: `urn:uuid:${crypto.randomUUID()}`,
+                ...item.answers.isMe,
+              });
+              if ("written" in said)
+                notClaimed.push(
+                  "refused" in said
+                    ? said.refused
+                    : said.invalid.map((e) => `${e.key} ${e.ref}`).join(", "),
+                );
+            }
+        if ("activity" in done && done.activity !== undefined)
+          await pod.match(done.activity);
         imports.push({
           download: name,
           records: sources.reduce(
@@ -358,7 +367,16 @@ export async function prepare(
               sum + Object.values(it.records ?? {}).reduce((a, b) => a + b, 0),
             0,
           ),
-          ...(done.refused ? { refused: String(done.refused) } : {}),
+          ...("refused" in done || "invalid" in done || notClaimed.length > 0
+            ? {
+                refused:
+                  "refused" in done
+                    ? done.refused
+                    : "invalid" in done
+                      ? done.invalid.map((e) => `${e.key} ${e.ref}`).join(", ")
+                      : `not claimed: ${notClaimed.join("; ")}`,
+              }
+            : {}),
         });
       }
     } finally {

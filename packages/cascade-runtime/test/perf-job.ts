@@ -1,12 +1,7 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tablesBeside } from "cascade-runtime";
-import {
-  DATABASE_BESIDE,
-  HEADER,
-  keptBesideName,
-  openHeader,
-} from "@cascade-runtime/runtime";
+import { appPackageUrl } from "@cascade-runtime/runtime";
 import { probing, type Seen, timed } from "@cascade-runtime/runtime/probe";
 import { type Loaded } from "./perf-floor.js";
 import { type FileOpsRun } from "./perf-scenarios/file-ops.js";
@@ -14,16 +9,13 @@ import { explainSpan } from "./perf-glossary.js";
 import { type DatasetId } from "./perf-data.js";
 import { type Scenario } from "./perf-plan.js";
 import { type Added, type Again } from "./perf-scenarios/after-first-import.js";
-import { type EachQuery } from "./perf-scenarios/each-query.js";
 import { type Stored } from "./perf-scenarios/stored.js";
 import { fixed, part, type Tabulated, tabulated } from "./perf-rows.js";
 import { chromeTrace } from "./perf-trace.js";
 import { openFolderPod } from "../src/node/folder-pod.js";
-import {
-  answersBeside,
-  databaseBeside,
-  resolved,
-} from "../src/node/resolved.js";
+import { filesBeside, resolved } from "../src/node/resolved.js";
+import { keptStore } from "../src/node/store.js";
+import { APP } from "./writing.js";
 
 export const SECRET = "t-shirt abacus yo-yo zoom drop-down felt-tip";
 
@@ -41,7 +33,6 @@ export interface Job {
     | "question-page"
     | "floor"
     | "stored"
-    | "each-query"
     | "file-ops";
   /** For `again`: how the document being imported differs from the first one. */
   readonly again?: Again;
@@ -77,8 +68,6 @@ export interface Measured {
   readonly fileOps?: FileOpsRun;
   /** What the pod holds, counted, for the stored scenario. */
   readonly stored?: Stored;
-  /** What each query of the vocabulary took on each engine, for the each-query scenario. */
-  readonly eachQuery?: EachQuery;
   readonly seen?: Tabulated;
   /** The close alone, for a fresh run: its own probe. */
   readonly closeSeen?: Tabulated;
@@ -109,16 +98,6 @@ export interface TraceNote {
     calls: number;
     says?: string;
   }[];
-  /**
-   * The Bridge's queries by their total time, which the file does not draw: the Bridge says how long each took in all and
-   * not when, and a stage's own time includes the queries it ran.
-   */
-  readonly bridgeQueries: readonly {
-    name: string;
-    ms: number;
-    calls: number;
-    says?: string;
-  }[];
 }
 
 /** A CPU profile node wrote for one run, and those of the worker threads the run started. */
@@ -137,47 +116,20 @@ export interface Flame {
 /** The most own time a trace's top list names. */
 const TOP = 10;
 
-/** What the name of a span of one of the Bridge's queries begins with, as `bridgeSpans` records it. */
-const BRIDGE_QUERY = "bridge.query:";
-
 /** The pod in the folder as a packed runtime opens it: its answers, its build and its database kept beside it, its tables beside the folder. */
 export async function openedAt(folder: string, encrypted: boolean) {
   const parts = {
     ...(await resolved()),
-    answers: { runtime: "perf", at: answersBeside },
-    databaseBeside,
+    beside: filesBeside,
     tables: await tablesBeside(dirname(folder)),
+    keepStore: keptStore,
   };
-  return openFolderPod(parts, folder, encrypted ? { secret: SECRET } : {});
-}
-
-/**
- * Whether the pod in the folder has a database beside it, looked for under the name the runtime keeps it under: `pod.db`,
- * or, for a sealed pod, the keyed name its secret gives.
- */
-export async function databaseKept(
-  folder: string,
-  encrypted: boolean,
-): Promise<boolean> {
-  return (await databaseOf(folder, encrypted)).exists();
-}
-
-/** The database beside the pod in the folder taken away, as when the process stopped before any was built. */
-export async function databaseRemoved(
-  folder: string,
-  encrypted: boolean,
-): Promise<void> {
-  await (await databaseOf(folder, encrypted)).remove();
-}
-
-async function databaseOf(folder: string, encrypted: boolean) {
-  if (!encrypted) return databaseBeside(folder);
-  const key = await openHeader(
-    await readFile(join(folder, ...HEADER.split("/"))),
-    SECRET,
-    (await resolved()).derive,
+  const app = appPackageUrl(APP);
+  return openFolderPod(
+    parts,
+    folder,
+    encrypted ? { secret: SECRET, app } : { app },
   );
-  return databaseBeside(folder, await keptBesideName(key, DATABASE_BESIDE));
 }
 
 /** A scenario at a size, the first part of the names of its rows and files. */
@@ -249,19 +201,6 @@ async function traced(
     mergedEvents,
     ...(runMs !== undefined && { runMs }),
     top,
-    bridgeQueries: table.spans
-      .filter(({ name: span }) => span.startsWith(BRIDGE_QUERY))
-      .sort((a, b) => b.wallMs - a.wallMs)
-      .slice(0, TOP)
-      .map(({ name: span, wallMs, calls: count }) => {
-        const says = explainSpan(part(span));
-        return {
-          name: span.slice(BRIDGE_QUERY.length).replace(/^.*\//, ""),
-          ms: fixed(wallMs, 3),
-          calls: count,
-          ...(says !== undefined && { says }),
-        };
-      }),
   };
 }
 

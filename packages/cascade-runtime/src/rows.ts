@@ -13,7 +13,7 @@ export const SKOS = "http://www.w3.org/2004/02/skos/core#";
 const THIS_VERSION = "urn:cascade:this-version";
 
 /** A version's rows as a feed published them, with what they must verify against. */
-export interface RowsToVerify {
+interface RowsToVerify {
   /** Gzipped canonical N-Quads. */
   readonly bytes: Uint8Array<ArrayBuffer>;
   /** The SHA-256 the feed gives for them, in hex. */
@@ -29,7 +29,7 @@ export interface RowsToVerify {
 }
 
 /** Verified rows: the version's N-Triples, its index by code and its listing; or why they do not verify. */
-export type Verified =
+type Verified =
   | {
       readonly text: Uint8Array<ArrayBuffer>;
       readonly codes?: Uint8Array<ArrayBuffer>;
@@ -41,7 +41,7 @@ export type Verified =
 export const LISTING_FORMAT = 2;
 
 /** A product ingredients row's predicate that names a precise ingredient, not an ingredient. */
-export const PRECISE_INGREDIENT =
+const PRECISE_INGREDIENT =
   "https://ns.cascadeprotocol.org/cascade#hasPreciseIngredient";
 
 /** A version's codes as a search lists them, and what it reads of them. */
@@ -63,7 +63,7 @@ export interface Listed {
  * A version's name (N12) from its rows' canonical N-Triples lines, in order: over its series, the version it revises
  * and its rows, each of those two lines put in its place among them.
  */
-export function nameOver(
+function nameOver(
   lines: readonly string[],
   series: string,
   previous: string | undefined,
@@ -93,7 +93,7 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
     .join("");
 }
 
-export class Unverified extends Error {}
+class Unverified extends Error {}
 
 export async function gunzipped(
   bytes: Uint8Array<ArrayBuffer>,

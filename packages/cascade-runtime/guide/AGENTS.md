@@ -34,16 +34,14 @@ a summary of care as a patient portal hands it out.
 
 ## What an app never does
 
-It never writes a pod's files, and reads them only through `ask`. It never
-parses Turtle: it asks a question. It never names a thing: it uses the
-templates' placeholders and IRIs that `ask` or a call returned. It never
-imports or claims what the person has not said is theirs. It opens a folder
-once, awaits each call, and passes no address. A result with `refused` is the
-rules turning the person's data down: nothing was written; show them the
-reason. A rejected promise is the app's mistake: an unknown question or lens,
-a query that is no `SELECT`, Turtle that is not one judgment, a member that
-names no record, a folder holding files but no pod, a call after `close`. Only
-`look` of a folder or file that is no export is the person's doing, caught below.
+It never writes a pod's files, and reads them only through `pod.store`. It never parses Turtle. It never names a
+thing: it uses the templates' placeholders and the IRIs a call returned. It never imports or claims what the person
+has not said is theirs. It opens a folder once, awaits each call, and passes no address.
+
+A result with `refused` is the rules turning the person's data down: nothing was written, so show them the reason. The JSON writes (`judge`, `annotate`, `retract`, and `import` and `connect` on a session) say it as `{ written: false, refused }`, or `{ written: false, invalid }` for references that name nothing, each with the key of the body it was in (below). A
+thrown error is the app's mistake: an unknown kind, a member that names no record, a folder holding files but no pod,
+a call after `close`. Only `look` of a folder or file that is no export is the
+person's doing, caught below.
 
 ## The starter
 
@@ -59,8 +57,24 @@ which an app writes itself: `pickExport()` returns the folder they chose,
 
 ```js
 import { openPod } from "cascade-runtime";
-const pod = await openPod("pods/mine", { title: "My records" });
+const pod = await openPod("pods/mine", {
+  title: "My records",
+  app: { name: "my-health-app", version: "1.0.0" },
+});
+const session = await pod.session({ requestingPerson: pod.subject });
 ```
+
+(`pod.session` is async: it reads the store for the people the pod holds.)
+
+`app` is the app, by the `name` and `version` of its package.json: every write is made through it. A pod opened with
+none reads, and writes nothing. Each write is made on a session, `pod.session({ requestingPerson })`, for the person
+using the app: the pod's subject, or a related person the pod holds, by IRI or `person:` reference, or `null`, given so
+on purpose, for no one. Nothing defaults, and nothing is authenticated: the app says who the person is. A session never
+changes; another person is another session. Every write leaves an audit record, refused or not, naming the person, the
+app and the call: `pod.store.audit()` lists them, newest first.
+
+Every pod keeps a store beside it: `pod.store` gives the calls that read it (see [Read](#read)), and the store is kept
+between sessions.
 
 A missing or empty folder is a new pod, the only time `title` is read;
 `openPod()` is one in memory. A pod made with no `title` has `pod.titled` false and
@@ -68,9 +82,8 @@ is named for its folder; `await pod.retitle(name)` titles it, in its manifest an
 its `pod.json`, for every later open, and changes no kept answer. `subject` is whom the records are about, `owner`
 the same IRI, under which the person acts in the pod, `address` a random base its names are made from: no identity
 is registered under either.
-A pod's answers are kept beside it, never in it: in `.answers/<name>/` beside
-its folder. An ask by name returns what was kept until any step changes the
-pod or the tables; removing a pod's folder, remove its `.answers/<name>` too.
+A pod's store is kept beside it, never in it: in `.answers/<name>/` beside its folder. Removing a pod's folder,
+remove its `.answers/<name>` too.
 
 To seal a pod, give `openPod` a `secret`: a new pod is made encrypted under it,
 and an encrypted pod opens only with it. Make one with `sixWords()` (six words
@@ -95,15 +108,13 @@ On each export or downloaded C-CDA file the person picks, `look` reads its index
 and writes nothing: one source per hospital server, or per document's custodian,
 with its `name`, a FHIR source's `server`, `records` by kind, a C-CDA's entries
 per `sections` title, the times `received`, and `holdsSubjectsRecords`. Ask the person
-whether the export is theirs; `import` it only after a yes. On a no, call nothing: the pod keeps none of it.
+whether the export is theirs; `session.import` it only after a yes. On a no, call nothing: the pod keeps none of it.
+An import is a write like the others: an app brings in with `session.import`, which leaves an audit record, done
+or refused, naming the person, the app, the import and each document it kept, never a record. A refused import answers
+`{ written: false, refused }`. The pod has no `import` or `connect` of its own: both are the session's, and a pod API whose host gives no session
+refuses a bring-in and a connect, saying the host gives no session, so nothing is written.
 
 ```js
-async function recordsBy(question, by) {
-  const rows = await pod.ask(question);
-  return (key) =>
-    rows.filter((row) => row[by] === key).map((row) => row.record);
-}
-
 async function bringIn(folder, { claim = true, ...options } = {}) {
   const sources = await pod.look(folder).catch(async (error) => {
     if (!/^no importer .* reads |^\S+ cannot read /.test(error.message))
@@ -114,46 +125,64 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
   });
   if (sources === undefined) return undefined;
   if (!(await askPerson("Are these records yours?", sources))) return undefined;
-  // An import claims no profile by itself. The yes above is for every patient the export names, so the function returns
-  // them all: the import files an About for each it names that nothing answers yet, and the pod is rebuilt once for both.
-  const filed = await pod.import(folder, {
-    ...options,
-    match: false,
-    ...(claim && { claimProfiles: (named) => named }),
-  });
-  if (filed.refused) await showPerson(`Not brought in: ${filed.refused}`);
+  // An import claims no profile. The yes above is for every patient the export names, so an About is filed for each
+  // it names that nothing answers yet; the matcher runs once after them, not at the import.
+  const filed = await session.import(folder, { ...options, match: false });
+  if (filed.written === false) {
+    await showPerson(`Not brought in: ${filed.refused}`);
+    return filed;
+  }
+  if (claim)
+    for (const item of await pod.store.review())
+      if (
+        item.kind === "profile-unanswered" &&
+        filed.unclaimedProfiles.includes(item.about) &&
+        item.answers !== undefined
+      ) {
+        const said = await session.write.judge({
+          id: `urn:uuid:${crypto.randomUUID()}`,
+          ...item.answers.isMe,
+        });
+        if (said.written === false)
+          await showPerson(`Not claimed: ${said.refused ?? said.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")}`);
+      }
   if (options.match !== false && filed.activity) await pod.match(filed.activity);
-  const naming = await recordsBy("profile/Which records name it", "profile");
-  const { claimedProfiles, unclaimedProfiles } = filed;
-  const { disclaimedProfiles, heldBackProfiles } = filed;
-  await showPerson({
-    claimedProfiles: claimedProfiles.map(({ profile: p }) => [p, naming(p)]),
-    unclaimedProfiles,
-    disclaimedProfiles,
-    heldBackProfiles,
-  });
+  const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles } = filed;
+  if (filed.wrote.length === 0) await showPerson("Nothing new");
+  await showPerson({ unclaimedProfiles, disclaimedProfiles, heldBackProfiles });
   return filed;
 }
 
-await bringIn(pickExport());
+const twiceBroughtIn = pickExport();
+await bringIn(twiceBroughtIn);
+await bringIn(twiceBroughtIn);
 await bringIn(pickExport());
 ```
 
 The look names no patient: `holdsSubjectsRecords` means the pod holds the subject's records
 from that server, or from a document that custodian wrote, not that this
 export's are theirs; a second server is a source of its own, and so is a
-hospital's custodian beside its server. `import` claims no profile by itself: `bringIn` gives `claimProfiles` a function of the profiles the
-import names, so that one call files the export and an About for every profile not yet claimed, and the pod is rebuilt once for both. Then
-`bringIn` runs the matcher (call no `match`), and writes nothing of an export already in. A list, `claimProfiles: [profile]`, claims the
-profiles it names where the app has them beforehand; an app that learns them from the import uses the function.
+hospital's custodian beside its server. `import` claims no profile: `bringIn` files the export with `match: false`, then a `judge` About for
+each profile the import names that nothing answers yet and whose review item carries `answers` (the review lists no item for a related person), then runs the matcher once for both (call no `match`), and writes nothing of an
+export already in. An import takes no `claimProfiles`, and no About can be filed before it: a profile is claimed after the import that names it, as the About is over a profile the pod holds.
 
-The four lists are of the profiles of the versions this import wrote: `claimedProfiles` (the Abouts `bringIn` filed),
-`unclaimedProfiles` (no counting About or NotAbout answers them), `disclaimedProfiles` (a counting NotAbout answers them: the
-person already said they are not theirs) and `heldBackProfiles` (a person's About stands against a counting NotAbout, which
-`profile/What needs review` lists). Show the person all four. An export the pod already holds wrote no version, so a second
-`bringIn` of it lists nothing and claims nothing: a `bringIn` that stopped before it claimed a profile is retried through
-`profile/What needs review`, which lists every profile a record names that no one has answered, and each held back one, not
-by importing again.
+`import` with `{ sourceSchema: true }` also checks each document against the schema its format publishes (HL7's JSON
+Schema for FHIR R4, the CDA schema for C-CDA). What a document breaks is listed in the result's `schemaRulesBroken`,
+each with its document, its file, the place and what the checker says; the import goes on. Left out, the check is not
+made and costs nothing.
+
+The three lists are of the profiles of the versions this import wrote:
+
+- `unclaimedProfiles`: no counting About or NotAbout answers them.
+- `disclaimedProfiles`: a counting NotAbout answers them. The person already said they are not theirs.
+- `heldBackProfiles`: a person's About stands against a counting NotAbout.
+
+Show the person all three. An export the pod already holds wrote no version, so a second `bringIn` of it lists
+nothing and claims nothing. If a `bringIn` stopped before it claimed a profile, do not import again.
+`pod.store.review()` lists each profile a record names that no one has answered (`profile-unanswered`, with how many
+records name it), and each held back one (`profile-held-back`): claim from there, with the item's `answers`.
+
+When `wrote` is empty, nothing new arrived: show "Nothing new".
 
 ## Connect to a hospital
 
@@ -161,10 +190,11 @@ The same calls run in Node and in a browser:
 
 - `connect(row, registration, { signIn })` signs the person in to the hospital a
   directory row names, as a SMART patient launch, and gives a `Connection`;
-- `pod.connect(connectFiles(await serverReport(connection), name))` keeps what
+- `session.connect(connectFiles(await serverReport(connection), name))` keeps what
   the server reports of itself, its `CapabilityStatement` and the SMART
   configuration the sign-in read, and the client id, as a version of the
-  server's record: the pod's record of the connect;
+  server's record: the pod's record of the connect, which leaves an audit record
+  as every write on a session does;
 - `pull(connection, DEMO_PLAN)` fetches the record, and gives a `Pull`;
 - `bringIn(pullFiles(pull, name))` brings it in, as it does an export.
 
@@ -242,17 +272,29 @@ const connection = await connect(
   },
 );
 const record = await pull(connection, DEMO_PLAN);
-const hospitalPod = await openPod("pods/hospital");
+const hospitalPod = await openPod("pods/hospital", {
+  app: { name: "my-health-app", version: "1.0.0" },
+});
+const hospitalSession = await hospitalPod.session({
+  requestingPerson: hospitalPod.subject,
+});
 const files = pullFiles(record, "cascade-north-1");
 if (
   await askPerson("Are these records yours?", await hospitalPod.look(files))
 ) {
-  const brought = await hospitalPod.import(files, {
-    claimProfiles: (named) => named,
-    match: false,
-  });
-  if (brought.refused) await showPerson(`Not brought in: ${brought.refused}`);
-  if (brought.activity) await hospitalPod.match(brought.activity);
+  const brought = await hospitalSession.import(files, { match: false });
+  if (brought.written === false)
+    await showPerson(`Not brought in: ${brought.refused}`);
+  else {
+    for (const profile of brought.unclaimedProfiles)
+      await hospitalSession.write.judge({
+        id: `urn:uuid:${crypto.randomUUID()}`,
+        verdict: "about",
+        subject: hospitalPod.refs.of(hospitalPod.subject),
+        members: [hospitalPod.refs.of(profile)],
+      });
+    if (brought.activity) await hospitalPod.match(brought.activity);
+  }
 }
 await hospitalPod.close();
 ```
@@ -262,403 +304,440 @@ page and resolves with the URL the hospital redirected back to, the redirect
 URI with its `code` and `state`. The hospital's page is under the app's
 `/demo-hospitals/`, which the app's server answers with `demoHospitals`.
 
-## Ask
-
-`ask` takes a question's name, or `{ query }` with the app's own `SELECT`, and
-an optional `{ lens }`. Rows come in the query's order, each plain strings by
-variable name, an unbound variable absent; `entry`, `record`, `profile` and
-`judgment` hold IRIs, which the calls take as they are.
-
-An entry is what an app shows: one allergy, joining its records from every
-source. Show it first: read an allergy's criticality and status from
-`pod/My active allergies` (each active, or with no status stated, which it reads
-"not stated"; its criticality the most severe its records give), never from `entry/What it shows`, whose fields are each
-record's. Its records go beneath (`entry/Where it came from`,
-`record/What each version says`). Search the entries in the views, never the
-records: no view shows another person's records, or ones entered in error.
+A script with no browser has no person to press Allow. A demo hospital's page is a form that posts `decision=allow` and
+`patient=<the patient's id>` to the authorize address, and `answerSignIn` of `@the-cascade-protocol/sandbox/testing`
+does it: `answerSignIn(fetch, authorize, patient)` fetches the page through the `fetch` that answers the demo hospitals
+(here `demoHospitals`), posts the form, and resolves with the redirect's URL, so it is the `signIn` of a demo hospital:
 
 ```js
-const allergies = await pod.ask("pod/My active allergies");
-const inView = await recordsBy("record/Which entry shows it", "entry");
-const shown = (one) => ({ ...one, status: "active", from: inView(one.entry) });
-await showPerson(allergies.map(shown));
+import { answerSignIn } from "@the-cascade-protocol/sandbox/testing";
+
+const signInAsPatient = (authorize) =>
+  answerSignIn(demoHospitals, authorize, "pt-1001");
+```
+
+Pass `signIn: signInAsPatient` to `connect` as above. `"cancel"` as a fourth argument answers the page as a person who
+says no. A real hospital's page needs a person, so this is for demo hospitals and tests.
+
+## Read
+
+`pod.store` reads the pod. Each call answers at once, from the store as the last finished step left it. Await it all
+the same: an app that reads another pod's store over a server waits for its answer.
+
+An entry is what an app shows: one allergy, joining its records from every source. Show it first, from
+`entries`. Its records go beneath, from `entry` and `record`. Search the entries, never the records: no entry shows
+another person's records, or ones entered in error.
+
+```js
+const activeAllergies = (await pod.store.entries({ kind: "allergy", status: "active", fields: ["sources"] })).items;
+await showPerson(activeAllergies);
+
+/** The records an entry joins, its lead's first. */
+async function recordsIn(entry) {
+  if (entry === undefined) return [];
+  const shown = await pod.store.entry(entry);
+  return shown?.members.map(({ record }) => record) ?? [];
+}
 
 async function search(word) {
-  const found = await pod.ask({
-    query: `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
-      SELECT DISTINCT ?entry ?view ?field ?value WHERE {
-        GRAPH ?view { ?entry cascade:entryMember [] ; ?field ?value }
-        FILTER (isLiteral(?value) && CONTAINS(LCASE(STR(?value)), LCASE(${JSON.stringify(word)})))
-      } ORDER BY ?entry ?field`,
-  });
-  if (found.length === 0) await showPerson(`Nothing found for "${word}".`);
-  return found;
+  const { items: entries } = await pod.store.entries({ q: word });
+  if (entries.length === 0) await showPerson(`Nothing found for "${word}".`);
+  return entries;
 }
 ```
 
-Show a long list a page at a time: `askPage(question, { size, after })` gives the
-rows of `size` entries, after the key `after` (from the first entry without it),
-and `next`, the key of the page after it, none on the last; a page never splits an
-entry's rows, and the pages joined are `ask`'s rows. In Node, a question with a
-`.sql` beside its `.rq`, under the app's lens, is answered from `pod.db` beside
-the pod without waiting for a step that is running: it gives the pod as the last
-finished step left it, so ask again once the step's promise settles. Any other
-question waits for that step, so a page that shows both kinds while a step runs
-mixes the pod before the step with the pod after it: ask them once the step
-settles, or ask again then.
+Show a long list a page at a time. Every list call (`entries`, `imports`, `activity`) answers `{ items, next }`: at most
+`limit` items, 50 if not given and never more than 500, and `next` when there are more. Pass `next` back as `cursor`,
+with the same filters and sort, for the page after it; a cursor given for another query is refused.
 
 ```js
-const labPage = await pod.askPage("pod/My lab results", { size: 50 });
-await showPerson(labPage.rows);
-if (labPage.next)
-  await showPerson((await pod.askPage("pod/My lab results", { size: 50, after: labPage.next })).rows);
+const labs = await pod.store.entries({ kind: "lab-result", sort: "date", order: "desc" });
+await showPerson(labs.items);
+if (labs.next)
+  await showPerson((await pod.store.entries({ kind: "lab-result", sort: "date", order: "desc", cursor: labs.next })).items);
 ```
 
-### Questions
+### The store's calls
 
-A column the vocabulary's `ro-crate-metadata.json` gives a `csvw:separator` for a question comes back as an array of
-strings, split at that separator (the unit separator, U+001F, which no text a source wrote holds). `ask` with a query of
-your own has no list columns. Each question's columns, and how to read a list's items, are written at the top of its
-`.rq` file, under `components/cascade-vocabulary/<commit>/queries/questions/` in the installed package.
+- `entries({ kind, status, q, sort, order, limit, cursor, fields })`: the entries, each a short row: its `ref`, its
+  `name` and the one or two fields that make its kind useful (`status` and `criticality` for an allergy, `status` for a
+  condition, `status` and `takingAnswer` for a medication, `status` and `date` for a dispense, `date` for a lab
+  result, an observation, an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
+  variant). `fields` adds
+  more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `date`, `abatement`,
+  `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
+  `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
+  none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (its
+  `resultInterpretationCode`); or the name of any term its lead's current version states, such as `onsetDate`, a
+  single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
+  `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
+  `variant-interpretation`, `report`, `note`, `dispense`. Left out, every kind. `status` keeps the entries with that
+  status. `q` keeps those whose name holds it, in any case. `sort` is `name` or `date`, `order` `asc` or `desc`; any
+  other word, an unknown kind, a limit that is no whole number above 0, or a `fields` that is no list of words
+  (`value`, `onsetDate`) is refused.
+- `entry(ref)`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
+  `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
+  `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
+  full name too. Where answers to "are you taking this?" stand it also has `takingAnswer` and `takingAnswers`, every
+  answer that stands, the newest first. The newest is picked before anything else, so where its person or judgment has no
+  reference, neither key is there, and an older answer is never shown in its place. Undefined for an entry the pod does not hold.
+- `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision (`revisionRef`) and version (`versionRef`), the
+  `entry` it is in (`entryRef`), and the `judgments` naming it or one of its revisions, each with its `ref`, `verdict`,
+  who made it (`by`), when (`at`), whether it `stands` and its `members`, every record, revision or profile it names, each as a reference. With `history: true`, every revision in the order the pod wrote them, each with
+  its `ref` and its version's `versionRef`. It takes the record's full name too.
+- `counts()`: for each kind, how many records, how many with a current version, and how many entries.
+- `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
+  (a record and a profile each have a `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
+  states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins. A `profile-unanswered`
+  item of a patient profile carries `answers`: `isMe` and `notMe`, each the body of a `judge` (an About and a NotAbout
+  of the pod's subject over that profile) but for its `id`. Send one with an `id` of your own, `{ id, ...item.answers.isMe }`.
+  A related person that a record names as its patient is no patient profile and is not listed.
+- `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
+  judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
+- `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
+  `order: "desc"`, a page at a time: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
+  records each began or changed.
+- `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
+  session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
+  `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it
+  (`proposedByModel`) and which (`proposedBy`: its `id`, `label` and `version`, or `null`), how many `records` it touched
+  and a matcher run's `cause`.
+- `import(id)`: one import: each record it wrote (with its `ref`), the revision it wrote (`revisionRef`), as added or changed, what its documents held that
+  the adapter did not carry, and its findings. The reads of acts, `imports` and `activity`, carry no `ref`.
+- `subjects()`: whom the pod is about, each subject (with its `ref`) with each patient profile (with its `ref`) a judgment ties to
+  them or unties, counted as theirs or not.
+- `audit({ limit, cursor })`: each write made on a session, newest first: the call (`enter`, `judge`, `annotate`,
+  `retract`), whether it was refused and why, the person it was made for, the app, the runtime that recorded it and
+  what it wrote.
 
-A claim its maker withdrew stays in every list. Each `pod/My ...` question has a `withdrawn` column saying who withdrew it
-and when, empty when no one did: filter on it, no second question. `entry/What a person made or agreed to` gives each
-withdrawal a row of its own, with `withdrawnBy`, `withdrawnByLabel` and `withdrawnAt`, empty when no one withdrew it.
+A read that takes the full name of a record, an entry or an import takes its short reference too (`entry("lab-result@e:...")`).
 
-- `entry/What it shows`: each entry's fields and its members', each with the record it came from, the lead's first, and the parts of a dose, a reference bound or a time written short of the second, each value with the `Part` it sits on.
-- `entry/What needs review`: entries a person should look at, and why.
-- `entry/Where it came from`: each member's arrival, import and hospital, who asserted it and how they know it, and who recorded it.
-- `entry/What a person made or agreed to`: each claim a person made or agreed to, and which.
-- `judgment/What needs review`: Same judgments a newer version may undo.
-- `judgment/Whether it counts`: whether each judgment counts, and why not.
-- `judgment/Who judged what`: everything each judgment says, a link's `fromMember` included; a note or a question as well, with what it targets as `about`.
-- `pod/How many judgments count`: counting judgments by verdict and maker.
-- `pod/How many of each kind`: things of each type.
-- `pod/Every record, who said it and how it arrived`: every record, hidden or not, with its kind, `category`, each maker
-  and recorder of the act that said its current revision, when and by which act and channel it first arrived, how many
-  versions it has, the entry that shows it and the judgments about it.
-- `pod/Every entry, by view`: each entry of each view, with the view's title, how many records it joins, its `category`,
-  `status` (a literal or an IRI), `onsetOrDate` and who said it.
-- `pod/Who said what, by maker`: a row for each maker (the patient, a related person, a model, an organisation, the matcher) counting the claims it said, the judgments it agreed with or declined, the links, notes and joins it made, what it withdrew and what it wrote down for another.
-- `pod/My active allergies`: allergies a hospital gave the status active, or none gave a status (`not stated`), each
-  with its most severe criticality and what each record says of the reaction.
-- `pod/My active conditions`: conditions whose status is active and not ruled out, with what was given for each.
-- `pod/My condition history`: every condition whatever its status; one its source refuted is `ruled out`, never
-  resolved.
-- `pod/My active medications`: medications whose status is active, with each record's own status, dosages and reasons.
-  One a record stopped is only in `pod/My medication history`.
-- `pod/My genetic variants`: variants, a row for each code an entry states.
-- `pod/My immunizations`: immunizations, newest first, with the sources of each.
-- `pod/My lab results`: lab results, newest first, with their flags and reference ranges.
-- `pod/My medication history`: every medication whatever its status, with its lifecycle class (whether it is still
-  taken).
-- `pod/My observations`: what anyone measured or noticed, newest first, with its value as a number and unit or as words.
-- `pod/My procedures`: procedures, newest first.
-- `pod/My reports, notes and documents`: one row for each report and note, newest first; a report sent only as a PDF
-  has an attachment and no text.
-- `pod/The person this pod is about`: the subject, with what each profile tied to it says, so hospitals that disagree
-  are both shown. No column gives sex: no term holds it.
-- `pod/What each document holds that was not carried`: for each document, each place in its source's schema its
-  adapter does not carry. An empty answer means no such rows were kept, not that everything came across.
-- `pod/What each folder holds`: each folder's things by type.
-- `pod/What each import brought in`: each import's or entry session's revisions.
-- `pod/What each matcher run filed`: each matcher run's judgments, a row for each record a judgment joins, with its
-  justification and the rule list version it is asserted under. A run that joined nothing has no row.
-- `pod/What each pull answered and refused`: for each document a pull brought, each class of record its source
-  answered a search for or refused one for. A refusal is not an absence: the pod may hold part of that class.
-- `pod/What each report says of a variant`: each report's ACMG classification of the variant it names, and its lab.
-- `pod/What everything is called`: every label.
-- `pod/What happened, in order`: every act that changed the pod, oldest first, with its channel, who said it, who wrote
-  it down and how many records it touched; a matcher run names the act whose records it took
-  and is said by the Cascade matcher.
-- `pod/What was seen more than once`: entries with more than one record, by place.
-- `pod/Which arrivals has the matcher not taken`: each arrival no matcher run has taken. The pod matches each at its
-  next open or write, so an app has no need to ask.
-- `pod/Which file states each thing`: where each thing is stated.
-- `pod/Which files are out of place`: files the layout puts elsewhere.
-- `pod/Which reference versions are current`: the matcher's tables in use.
-- `pod/Which view lists each kind`: the views and their entry counts.
-- `profile/What needs review`: the profiles no one has answered, and those held back, by hospital.
-- `profile/Which judgments name it`: the About judgments on each profile.
-- `profile/Which records name it`: the records naming each profile.
-- `profile/Whose it is counted as`: whose each profile is, by hospital.
-- `record/Its revisions, in the order they arrived`: each record's arrivals, with the words of each version as its maker wrote them.
-- `record/What each version says`: each version's statements.
-- `record/What needs review`: records whose current state no source change time
-  decided, with the state shown, one not shown and why; one Before fixes each.
-- `record/Where each record a statement names is now`: for each record a
-  statement names, in one entry, spread over several, hidden, held but in no
-  entry or not in the pod, with what its entry grew by and the statements
-  merged into it.
-- `record/Which entry shows it`: the entry each record is in.
-- `record/Which judgments name it`: the judgments on each record.
-- `record/Why it is in no view`: why a hidden record is hidden.
+To write, an app calls the pod's `match`, and brings in, connects and makes a person's entries and judgments on a
+session. Each settles once the store holds what it wrote, so a read after it sees it.
 
-### Lenses
+### Short references
 
-- `everyday`: the default; a judgment counts unless replaced, retracted or
-  made under a table since replaced.
-- `export`: for sharing; a matcher's join counts only on a code, or code and day.
+A thing in a pod is named in full (`urn:uuid:...`, `ni:///sha-256;...`), which costs a model tokens. Its short reference is
+written `kind@marker:id`: the kind word, a marker for a clinical record's kinds (`r` the record, `v` a version, `e` an
+entry) and the first 12 hex characters of the thing's own name, as in `allergy@r:25a4876c740b`, `doc:2bde9d43b34c`,
+`person:7c2d9e415a8b`, and for a patient profile and a revision, which take no marker, `patient-profile:428ff61055f5` and `revision:707dc95e0786`. The pod holds full names only; a reference is text an app, a prompt or an answer carries. `pod.refs`
+answers four calls, each also the operation of the same name under `POST /api/` (`refOf`, `refResolve`, `refFind`,
+`refCheck`):
+
+- `of(name)`: the reference of a full name, or undefined for a name the pod holds nothing under, and for a thing whose
+  reference two things of its kind share: it points at neither.
+- `resolve(reference)` or `resolve(references)`: for each, `{ iri, kind, is }` (`is` is `record`, `version`, `entry`,
+  `document`, `judgment`, `annotation`, `person`, `profile` or `revision`, and a version also gives its `record`), or undefined. A retracted
+  thing, or a record judged entered in error, still resolves.
+- `find(text)`: each `[reference]` the text cites, with `start` and `end`, the offsets of its brackets. A bracket
+  written as a citation is found whether it is valid or not.
+- `check(references)`: `{ invalid }`, those that are badly written, name nothing in the pod, name the wrong kind (`@v`
+  for a record, a condition's id under `lab-result`) or are a full name; each once, in the order given.
+
+### The model's tools
+
+A model reads a pod through tools on the same calls. `STORE_TOOLS` of `cascade-runtime/tools` lists them, each with a
+`name`, a `description` and an `inputSchema` to offer the model. `podReads(podsIn("pods"))` of
+`cascade-runtime/tools/node` reads the pods in a folder, each kept with its store. A write a model proposes needs the
+app and a runner: `podReads(podsIn("pods", { app }), { runner })`, `runner` the IRI of the person who runs the pods, one
+the pod holds. Without either, the write is refused, before the person is asked. Run a tool the model called with
+`tool.run(reads, { pod, ...input })`, `pod` the name of a pod's folder.
+
+The tools give what they gave before references: whole rows and full names, no `ref`, and no `fields`.
+
+- `list_entries`: `entries`.
+- `get_entry`: `entry`.
+- `get_record`: `record`.
+- `counts`: `counts`.
+- `review`: `review`.
+- `left_out`: `leftOut`.
+- `list_imports`: `imports`.
+- `list_activity`: `activity`.
+- `get_import`: `import`.
+- `list_subjects`: `subjects`.
 
 ## Enter what the person wrote
 
-The app names each entry session once, a new `urn:uuid:` kept in its Turtle, so
-its records keep their names on every replay; `enter` refuses
-`<urn:cascade:this-entry>`. The record is `<urn:cascade:output-0>` and its content
-`<urn:cascade:output-0-version>`.
-One template per kind; every value typed goes in through `text()`.
+**Writing is changing (#1279).** A session's entries, judgments, notes and retractions are JSON calls; no Turtle goes in.
+`session.write.enter({ id, records, saidBy })` files what the person said as one entry session and runs the matcher on it. It
+answers `{ records: [{ ref, version, entry }] }`, one item for each record in the order sent: the record's `@r`, its
+version's `@v` and the entry that holds it once matched, `@e`, which the lists show by the same reference.
+
+The app names each entry session once, with the `id`: a new lowercase `urn:uuid:` it keeps, so that sending the same body
+again answers the same references and writes nothing new (the same rules as [Judge](#judge)), and its records keep their
+names on every replay. Each record is a `kind`, a kind word (`allergy`, `condition`, `immunization`, `procedure`,
+`medication`, `lab-result`) or the full name of its class, and its `fields`: each key a property's local name in the
+vocabulary (`conditionName`, `onsetDate`), or `name`, the one FOAF key taken, for a related person's `foaf:name` and no other kind's, each value typed by the property's declared range:
+
+- a string for text, a whole number for an integer, a number for a decimal, `true` or `false` for a boolean;
+- a date or a time is a string whose form picks its type: `"2019"` a year, `"2019-04"` a month, `"2019-04-12"` a day,
+  `"2019-04-12T10:00:00Z"` a moment;
+- a code or another record is its IRI, or a reference to the record, or `{ system, code }` with the `system` URI of a code
+  system the vocabulary names (`"http://snomed.info/sct"`, `"http://www.nlm.nih.gov/research/umls/rxnorm"`); a property
+  that holds any literal (a related person's `relationshipToSubject`) takes `{ system, code }` as the code typed by that
+  URI; and a list of these for several values.
+
+A key the vocabulary defines no property of, a value its range cannot hold, a code system the vocabulary gives no IRI
+form, a nested value (a dosage, a reference range) and a kind the pod files nowhere are refused, and nothing is written;
+the reason for an unknown key names the properties the vocabulary declares of the kind (a medication's `drugName`, not `medicationName`).
+A medication is named by its `drugName`, and says whether it came from a prescription or a list, `prescribedOrReported`
+`"prescribed"` or `"reportedUse"`. Each version of a clinical record names the pod's subject as its `patient` unless its fields name one.
+
+A parent or a carer is a record of kind `related-person`, with the fields `name`, `relationshipToSubject` (`{ system, code }`
+in HL7 v3 RoleCode, `"http://terminology.hl7.org/CodeSystem/v3-RoleCode"`, or HL7 v2 table 0131, `"http://terminology.hl7.org/CodeSystem/v2-0131"`, and no
+other system), `relationshipToSubjectText` and `relationshipToSubjectSince`. It answers `{ ref }` with a `person:` reference
+and no `version` or `entry`: the person has neither. That reference is a `saidBy`, or the `requestingPerson` of
+`pod.session`. A person entered without a `name` is filed, and `saidBy` shows its `name` as `null`, so give each one.
 
 ```js
-const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
-@prefix dct: <http://purl.org/dc/terms/> .
-@prefix prov: <http://www.w3.org/ns/prov#> .
-@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
-`;
-const text = (value) => JSON.stringify(String(value));
-const day = (value) => `${text(value)}^^xsd:date`;
-function iri(value) {
-  if (/^[a-z][a-z\d+.-]*:[^\s<>"{}|\\^`]+$/i.test(value)) return `<${value}>`;
-  throw new Error(`${text(value)} is no IRI`);
+/** Enters one record; what the call answered, the reason shown to the person when it wrote nothing. */
+async function enterOne(kind, fields) {
+  const done = await session.write.enter({
+    id: `urn:uuid:${crypto.randomUUID()}`,
+    records: [{ kind, fields }],
+  });
+  if (done.written === false)
+    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")} is no reference of this pod`}`);
+  return done;
 }
-
-function entrySession(pod, type, statements) {
-  const session = `urn:uuid:${crypto.randomUUID()}`;
-  return `${PREFIXES}
-<${session}> a prov:Activity ; rdfs:label "entered by the person" ;
-  prov:qualifiedAssociation [ prov:agent <${pod.owner}> ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
-<urn:cascade:output-0> a ${type} .
-<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
-  ${statements.filter(Boolean).join(" ;\n  ")} ;
-  cascade:patient <${pod.subject}> .
-`;
-}
-
-const allergy = (pod, { allergen, code, criticality, reaction }) =>
-  entrySession(pod, "cascade:AllergyOrIntolerance", [
-    `cascade:allergenName ${text(allergen)}`,
-    code && `cascade:allergenCode ${iri(code)}`,
-    criticality && `cascade:allergyCriticality ${text(criticality)}`,
-    reaction && `cascade:reactionManifestationText ${text(reaction)}`,
-  ]);
-const condition = (pod, name, status, onset) =>
-  entrySession(pod, "cascade:ProblemOrDiagnosis", [
-    `cascade:conditionName ${text(name)}`,
-    `cascade:clinicalStatus ${text(status)}`,
-    onset && `cascade:onsetDate ${day(onset)}`,
-  ]);
-const immunization = (pod, vaccine, code, given) =>
-  entrySession(pod, "cascade:Vaccination", [
-    `cascade:vaccineName ${text(vaccine)}`,
-    `cascade:vaccineCode ${iri(code)}`,
-    `cascade:vaccinationOccurrenceTime ${day(given)}`,
-  ]);
-const procedure = (pod, name, snomed, performed) =>
-  entrySession(pod, "cascade:MedicalProcedure", [
-    `cascade:procedureName ${text(name)}`,
-    `cascade:procedureCode ${iri(snomed)}`,
-    `cascade:procedureDate ${day(performed)}`,
-  ]);
-
-async function saved(step) {
-  const done = await step;
-  if (done.refused) await showPerson(`Not saved: ${done.refused}`);
-  return done.judgment;
-}
-const entered = (turtle) => saved(pod.enter(turtle));
 
 const reaction = 'Hives, then "my throat closed"\nwithin minutes';
-await entered(allergy(pod, { allergen: "Peanuts", reaction }));
-await entered(condition(pod, "High blood pressure", "active", "2021-03-01"));
-await entered(
-  immunization(
-    pod,
-    "Hepatitis B",
-    "https://ns.cascadeprotocol.org/codes/cvx/08",
-    "2004-06-01",
-  ),
-);
-await entered(
-  procedure(pod, "Appendectomy", "http://snomed.info/id/80146002", "2012-07-15"),
-);
+await enterOne("allergy", { allergenName: "Peanuts", reactionManifestationText: reaction });
+await enterOne("condition", {
+  conditionName: "High blood pressure",
+  clinicalStatus: "active",
+  onsetDate: "2021-03-01",
+});
+await enterOne("immunization", {
+  vaccineName: "Hepatitis B",
+  vaccineCode: { system: "http://hl7.org/fhir/sid/cvx", code: "08" },
+  vaccinationOccurrenceTime: "2004-06-01",
+});
+await enterOne("procedure", {
+  procedureName: "Appendectomy",
+  procedureCode: { system: "http://snomed.info/sct", code: "80146002" },
+  procedureDate: "2012-07-15",
+});
+await enterOne("medication", {
+  drugName: "Lisinopril 10 mg tablet",
+  prescribedOrReported: "prescribed",
+});
 ```
 
-`criticality` is `low`, `high` or `unable-to-assess`; a condition's `status` is
-`active`, `recurrence`, `relapse`, `inactive`, `remission` or `resolved`; an
-allergen or condition name is never blank, else `enter` refuses it; an allergen
-code, a vaccine code and a procedure's SNOMED code are each an absolute IRI in
-their system, else `iri()` throws. `enter` runs the matcher. Only a
-hospital's record gives an entry a status: an entered allergy joined to none has
-none, and `pod/My active allergies` lists it with the status `not stated`.
+`criticality` (`allergyCriticality`) is `low`, `high` or `unable-to-assess`. A condition's `clinicalStatus` is `active`,
+`recurrence`, `relapse`, `inactive`, `remission` or `resolved`. An allergen or condition name is never empty, else the
+call is refused. Over HTTP it is `POST /api/enter`, the body beside a `pod`, and a call that wrote nothing answers 400. `enter`
+runs the matcher. Only a hospital's record gives an entry a status: an entered allergy joined to none has none.
 
 The session's `cascade:AuthorRole` association names who asserted what the entry states, with the capacity they
 state it in: `cascade:PatientRole` for the subject, `cascade:RelatedPersonRole` for another person, whose record
 (a `cascade:RelatedPerson` draft) names them. An entry that names no `cascade:EntererRole` association is
-recorded by whoever runs the pod: the subject, unless `pod.enter(turtle, { recorder })` names another person's IRI.
+recorded by the session's person.
 
 ## Judge
 
-A judgment is `<urn:cascade:this-judgment>`, by the owner as the patient, on
-records, never entries. The package names it, adds its time, and to a Same, Different or
-Erroneous each member's current version as `prov:wasDerivedFrom`. A retraction is named
-so too: no judgment, but an activity that `prov:invalidated` one. An app that may retry
-names the judgment itself, with a lowercase `urn:uuid:` it mints once and nothing else in
-the pod has, and may state its time (`prov:generatedAtTime`, a retraction's
-`prov:startedAtTime`): an `xsd:dateTime` with seconds and an offset, `Z` or one from -14:00 to +14:00 (a time with neither is refused), and end of day is
-`00:00:00` of the next day, never `24:00:00`. The pod files it under that name, with that
-time and that author, and the same name again states the same and writes nothing. A name
-that is no lowercase `urn:uuid:`, or that the pod has for something else, throws. A judgment of a record the pod does not hold
-is kept, not refused.
+A person's judgment, a note or a question, and a retraction are three JSON calls on the session, `session.write.judge`,
+`session.write.annotate` and `session.write.retract`. Each takes one body, and answers what it wrote, or writes nothing
+and says why:
+
+- `judge({ id, verdict, members, saidBy })`: `verdict` is `same`, `different`, `erroneous`, `agreed`, `declined`,
+  `taking`, `stoppedTaking`, `notSureIfTaking`, `about`, `notAbout`, `before`, `givenForLink` or `isAboutLink`; of the first eight, `members` are records, never
+  entries or versions, and a Same or a Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking`
+  take medications only. Answers `{ judgment: "judgment:..." }`.
+- `judge({ id, verdict, subject, members, saidBy })` with `verdict` `about` or `notAbout`: that a source's patient
+  profile is, or is not, the pod's subject's. `subject` is the subject's `person:` reference (`store.subjects()` gives
+  it), never a related person's; `members` is one profile, its `patient-profile:` reference as `store.review()`'s
+  `profile-unanswered` item or `store.subjects()` gives it (the item's `answers` hold the whole body). A version that names a related person as its patient has no
+  `profile-unanswered` item, and `judge` refuses an About over a `person:` reference. An About makes the records naming the profile the
+  subject's, filed as the person's own statement; a NotAbout leaves them out (`store.leftOut()`). Answers
+  `{ judgment: "judgment:..." }`.
+- `judge({ id, verdict, earlier, later, saidBy })` with `verdict` `before`: that one revision is a state before another,
+  of one record or of two records a Same joins. `earlier` and `later` are each a `revision:` reference
+  (`store.record(...).revisions[].ref`, or its `current.revisionRef`), two different revisions, never a record's or an
+  entry's reference. It outranks every clock: the earlier state is not the record's current one while the later stands,
+  and an entry whose members' current states a Before orders leads with the later's record. Revisions of two records no
+  Same joins are filed too, and change nothing. Answers `{ judgment: "judgment:..." }`. A Before is read back in
+  `store.record(...).judgments` of the record of each revision, once, its `earlier` (and `earlierRef`, a `revision:`
+  reference) saying which revision is the earlier, and its `members` the two revisions it names (compare with the record's
+  `current.revisionRef` or its `revisions[].ref`): the member that is not the `earlier` is the later, so two Befores of one
+  revision tell apart by it. Its `ref` is what `retract` takes, and `stands` is false once retracted.
+- `judge({ id, verdict, from, to, saidBy })` with `verdict` `givenForLink` or `isAboutLink`: that a medicine, test or
+  procedure was given for conditions, or that a concern or question is about records. `from` is one record (an
+  `isAboutLink`'s may be a note, its `annotation:` reference) and `to` is one or more records, none of them the `from`;
+  never entries, versions, profiles or revisions. The link stands beside the records and changes none of them:
+  `store.record(...).judgments` lists it for the `from` and for each `to`, each row's `from` (and `fromRef`) saying which
+  end the record is: compare it with the record's own `id`. The pod files a link between any records: it does not check
+  that a `givenForLink`'s `from` is a medicine, test or procedure, or its `to` conditions. A note's `about` and an `isAboutLink` from that
+  note mean the same to a reader. Answers `{ judgment: "judgment:..." }`.
+- `annotate({ id, text, about, purpose, saidBy })`: a note or a question about records, documents or notes; `purpose`
+  is `"question"` or `"comment"`. Answers `{ annotation: "annotation:..." }`. A question is a Web Annotation
+  (`oa:Annotation`, `oa:motivatedBy` `oa:questioning`), filed where the layout files notes.
+- `retract({ id, what, saidBy })`: `what` is a person's judgment, a note or a record; a retraction of a record
+  withdraws it, and it stays shown in its entry. Answers `{ retracted: "..." }`, the reference of what it took back.
+
+`id` is a lowercase `urn:uuid:` the app mints once, the thing's own name: the answer's reference is worked out from it
+(`judgment:` and the first 12 hex digits). Send the same body again, under the same `id`, and it writes nothing new
+and answers what the first call wrote; the first call's time, person and app stand, whoever sends it again, and two
+bodies are the same when they are the same JSON, key order and spacing aside. The same `id` with another body, or one
+the pod names for something else, is refused. A call that wrote nothing leaves its `id` free. `saidBy` is who said it,
+a `person:` reference or full name of the subject or a related person the pod holds; left out, it is the session's
+requesting person, and with neither the call is refused. Whoever runs the pod, the session's person, is written down as
+its recorder. A thing a body names, a member, a target or what is retracted, is a short reference (`allergy@r:...`)
+or a full name.
+
+When a model drafted what the person said yes to, every write (`enter` too) takes `draftedByModel: { iri, label, version? }`:
+the app names the model by an IRI of its choosing, as the propose tools do, and the runtime mints nothing. The pod files
+it as it files a proposal (a `prov:SoftwareAgent` with that label and version, the agent of an association of the act in
+`cascade:ModelProposerRole`), and `activity()` reads it back as `proposedByModel: true` and `proposedBy`. The person
+still said it, and the session's person still wrote it down; a body without the key names no model. The `iri` is the
+model's full name and names a model and nothing else: it is no short reference, no name the call gives what it writes
+(its own `id`, or on `enter` a name its records get), and not one the pod holds as a record or a person; the `label` has
+a character that is no space. The pod keeps one label and one version for an `iri`, so a model that changes either is named by another `iri`;
+a write naming it with another label or version is refused.
+
+A call that wrote nothing answers `{ written: false, invalid: [...] }`, listing the references that are not valid (those
+`pod.refs.check` finds), each as `{ key, ref }`: the key of the body it was written under (`subject`, `members`, `earlier`, `later`,
+`from`, `to`, `about`, `what`, `saidBy`, or on `enter` the name of the record's field) and the reference as written, so a body
+with a bad `subject` and a bad member says which is which; or `{ written: false, refused: "why" }`, for a body of no shape (a key the call does
+not take, an `id` in capitals, an empty list or text) and for what the rules refuse. A body is held to the schema of its
+call in the vocabulary (`api/<call>.schema.json`, whose words the reason gives: the key, and what it takes). Show the person
+the reason.
+Every call, a refused one too, leaves an audit record.
+
+Over HTTP they are `POST /api/judge`, `/api/annotate` and `/api/retract`, the body beside a `pod`; the server's
+session for the caller supplies the requesting person, and a call that wrote nothing answers 400.
 
 ```js
-function judgment(pod, reason, statements) {
-  return `${PREFIXES}
-<urn:cascade:this-judgment> a cascade:Judgment ;
-  ${[...statements, reason && `dct:description ${text(reason)}`].filter(Boolean).join(" ;\n  ")} ;
-  prov:wasAttributedTo <${pod.owner}> ;
-  prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${pod.owner}> ; prov:hadRole cascade:PatientRole ] ] .
-<${pod.owner}> a prov:Person .
-`;
+const newId = () => `urn:uuid:${crypto.randomUUID()}`;
+/** What the call answered, the reason shown to the person when it wrote nothing. */
+async function saved(call) {
+  const done = await call;
+  if (done.written === false)
+    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")} is no reference of this pod`}`);
+  return done;
 }
-const members = (records) => records.map((one) => `prov:hadMember <${one}>`);
+const judge = (verdict, members) => saved(session.write.judge({ id: newId(), verdict, members }));
+const same = (records) => judge("same", records);
+const different = (records) => judge("different", records);
+const erroneous = (record) => judge("erroneous", [record]);
+const retract = (what) => saved(session.write.retract({ id: newId(), what }));
+const ask = (about, text, purpose = "question") =>
+  saved(session.write.annotate({ id: newId(), text, about, purpose }));
 
-const about = (pod, profile) =>
-  judgment(pod, undefined, [
-    "cascade:verdict cascade:About",
-    `cascade:subject <${pod.subject}>`,
-    "cascade:basis cascade:OwnerStatement",
-    `prov:hadMember <${profile}>`,
-  ]);
-const same = (pod, records, reason) =>
-  judgment(pod, reason, ["cascade:verdict cascade:Same", ...members(records)]);
-const different = (pod, records, reason) =>
-  judgment(pod, reason, ["cascade:verdict cascade:Different", ...members(records)]);
-const erroneous = (pod, record, reason) =>
-  judgment(pod, reason, ["cascade:verdict cascade:Erroneous", ...members([record])]);
-const retraction = (pod, earlier, reason) => `${PREFIXES}
-<urn:cascade:this-judgment> a prov:Activity ;
-  ${[`prov:invalidated <${earlier}>`, reason && `dct:description ${text(reason)}`].filter(Boolean).join(" ;\n  ")} ;
-  prov:wasAssociatedWith <${pod.owner}> ;
-  prov:qualifiedAssociation [ a prov:Association ; prov:agent <${pod.owner}> ; prov:hadRole cascade:PatientRole ] .
-<${pod.owner}> a prov:Person .
-`;
-const before = (pod, earlier, later, reason) =>
-  judgment(pod, reason, [
-    "cascade:verdict cascade:Before",
-    ...members([earlier, later]),
-    `cascade:earlierMember <${earlier}>`,
-  ]);
-
-const judged = (turtle) => saved(pod.judge(turtle));
-const inEntry = await recordsBy("record/Which entry shows it", "entry");
-const oneAllergy = inEntry(allergies.find((row) => row.records > 1)?.entry);
-async function machineJoins() {
-  const counts = await pod.ask("judgment/Whether it counts");
-  const said = await pod.ask("judgment/Who judged what");
-  const joins = new Map();
-  for (const { judgment: j, author, verdict, member } of said)
-    if (author !== pod.owner && verdict?.endsWith("#Same"))
-      if (counts.some((c) => c.judgment === j && c.counts === "true"))
-        joins.set(j, [...(joins.get(j) ?? []), member]);
-  return joins;
+/** Whether a judgment that still stands, and is not the person's, joins this record to another. */
+async function joinedByTheMatcher(record) {
+  const { judgments } = await pod.store.record(record);
+  return judgments.some(
+    ({ stands, verdict, by }) => stands && /Same$/.test(verdict ?? "") && by !== pod.owner,
+  );
 }
-for (const records of (await machineJoins()).values())
-  if (records.some((one) => oneAllergy.includes(one)))
-    await judged(same(pod, oneAllergy, "confirmed"));
+const oneAllergy = await recordsIn(activeAllergies.find(({ sources }) => sources > 1)?.ref);
+for (const one of oneAllergy)
+  if (await joinedByTheMatcher(one)) {
+    await same(oneAllergy);
+    break;
+  }
 
-async function sameAs(word, other, reason) {
+async function sameAs(word, other) {
   const [[mine], [theirs]] = [await search(word), await search(other)];
   if (!mine || !theirs) return undefined;
-  const pair = [...inEntry(mine.entry), ...inEntry(theirs.entry)];
-  return judged(same(pod, pair, reason));
+  const pair = [...(await recordsIn(mine.ref)), ...(await recordsIn(theirs.ref))];
+  return same(pair);
 }
-const joined = await sameAs("high blood pressure", "hypertension", "same");
-if (joined) await judged(retraction(pod, joined, "my doctor disagrees"));
-await sameAs("bronchitis", "asthma", "the chest problem was my asthma");
+const joined = await sameAs("high blood pressure", "hypertension");
+if (joined?.judgment) await retract(joined.judgment);
+await sameAs("bronchitis", "asthma");
 
-const neverHad = inEntry((await search("back pain"))[0]?.entry);
-for (const one of neverHad) await judged(erroneous(pod, one, "never had it"));
+const neverHad = await recordsIn((await search("back pain"))[0]?.ref);
+for (const one of neverHad) await erroneous(one);
+
+// A question for the visit, about the records of an entry the person picked from a list.
+const [picked] = activeAllergies;
+const question = await ask(await recordsIn(picked?.ref), "Should I carry anything for this?");
+if (question.annotation) await showPerson({ question: question.annotation });
 ```
 
-A Same or Different names the records the person means, typically two: "the new
-asthma record is not the same as the old one". Offer it per record or pair
-inside an entry, never one Different over a whole group, which overrides the
-person's own Sames. A Different wins over a Same, though a later record can
-rejoin them. A Same over the records the matcher joined rests the join on the person, who never replaces or retracts the matcher's judgment. An Erroneous
-record leaves every view; one over a revision only stops it being current. A
-`before` names two revisions, of one record or of two an entry joins, as
-`record/Its revisions, in the order they arrived` or `record/What needs review`
-gives them, the earlier first: it outranks every clock, so it is how the person
-fixes a pick `record/What needs review` lists, and picks which member of an
-entry leads. A retraction takes a statement back, a judgment, an assertion, a note or a record; none is edited,
-and what it takes back stays in every view, read as withdrawn from `judgment/Who judged what`.
-`cascade:OwnerStatement` is the one basis a person states.
+A Same or Different names the records the person means, typically two: "the new asthma record is not the same as
+the old one". Offer it per record or pair inside an entry. Never file one Different over a whole group: it overrides
+the person's own Sames. A Different wins over a Same, though a later record can rejoin them. A Same over the records
+the matcher joined rests the join on the person, who never replaces or retracts the matcher's judgment.
 
-A person answers a claim, a record, with `cascade:Agreed` or `cascade:Declined` over it, a decline never an
-Erroneous: nothing leaves any view for it, and `entry/What a person made or agreed to` lists what each person made
-or agreed to. Of a medication record, `cascade:Taking`, `cascade:StoppedTaking` or `cascade:NotSureIfTaking` says
-whether they take it as of the judgment's time, and the next answer names the earlier by `dct:replaces`. A link,
-`cascade:IsAboutLink`, `cascade:SupportsLink`, `cascade:CountsAgainstLink`, `cascade:GivenForLink` or
-`cascade:AnswersLink`, names two records or more and the one it is from, as `cascade:fromMember`. A note or a visit
-question is a Web Annotation (`oa:Annotation`, `oa:motivatedBy` `oa:commenting` or `oa:questioning`, an
-`oa:hasTarget` of each record it is about and an `oa:hasBody` that is an `oa:TextualBody`), named and filed with
-`pod.judge` as a judgment is; `judgment/Who judged what` lists them, with what each targets as `about`. A judgment, a note
-or a retraction that names no `cascade:EntererRole` association is recorded by whoever runs the pod: the subject,
-unless `pod.judge(turtle, { recorder })` names another person's IRI.
+An Erroneous record leaves every entry; one over a revision only stops it being current. The runtime gives a Same,
+Different or Erroneous each member's current version as the one it was made from. A `before` and the other verdicts,
+and a judgment over an import, are no part of these calls. `pod.store.record(id, { history: true })` gives
+a record's revisions in order.
 
-When a newer rule list stops joining pairs the matcher joined, its first run
-files one finding naming those matcher judgments, and `entry/What needs review` lists it
-as rows sharing one `finding`, one per pair now apart, each with its `record` and
-`otherRecord`. Show it as one line the person answers once, by the records of each
-pair, never by the finding, whose name the pod derives and which a judgment
-cannot name: a Same over a pair's two records joins it, or one
-`cascade:Acknowledged` of kind `cascade:MatcherJudgmentsNoLongerReached`
-(`cascade:answersWarningOfKind`) for each pair, whose members are exactly that
-pair's two records, takes that row off and changes nothing else. File one for each
-row to take the line off: a longer list of records answers no pair.
+A retraction takes back a statement: a judgment, a note or a record. None is edited. What it takes back
+stays in the pod, and `pod.store.record(id).judgments` marks a withdrawn or replaced judgment `stands: false`.
+
+A person answers a claim, a record, with `agreed` or `declined` over it. A decline is never an
+Erroneous: nothing leaves any entry for it. Of a medication record, `taking`, `stoppedTaking` or
+`notSureIfTaking` says whether they take it as of the judgment's time. A later answer of one of these families by the
+same person over the same records replaces the standing one: the runtime writes that, and both stay.
 
 ## When an export holds someone else's records
 
-An export can carry another person's records, a child's, under a hospital the
-look lists as holding the subject's records (`holdsSubjectsRecords`), and `bringIn` claims that profile too. Only `claimedProfiles`, shown
-to the person, catches it: retract the About of any profile not theirs.
+An export can carry another person's records, a child's, under a hospital the look lists as holding the subject's
+records (`holdsSubjectsRecords`). `bringIn` claims that profile too, as it does each the import names. To ask the person of each of
+`unclaimedProfiles` before any About is filed, bring in with `claim: false` and `match: false`, then file the person's answer of each.
 
 ```js
-const isMine = (profile, naming) =>
-  askPerson("Are these your records?", { profile, records: naming(profile) });
+const isMine = (profile) => askPerson("Are these your records?", { profile });
 async function confirmClaims(imported) {
-  const naming = await recordsBy("profile/Which records name it", "profile");
-  for (const { profile, judgment: claim } of imported?.claimedProfiles ?? [])
-    if (!(await isMine(profile, naming)))
-      await judged(retraction(pod, claim, "these are someone else's records"));
+  for (const item of await pod.store.review())
+    if (imported?.unclaimedProfiles.includes(item.about) && item.answers)
+      await session.write.judge({
+        id: newId(),
+        ...((await isMine(item.about)) ? item.answers.isMe : item.answers.notMe),
+      });
+  if (imported?.activity) await pod.match(imported.activity);
 }
 
-await confirmClaims(await bringIn(pickExport()));
+await confirmClaims(await bringIn(pickExport(), { claim: false, match: false }));
 ```
 
 ## The steps run separately
 
-After the yes, `import` with `{ match: false }` and no `claimProfiles` only files, and claims nothing
-(`claimProfiles` names the profiles the person confirmed beforehand, as a list or as a function of the profiles the import names), so each profile is asked about alone: claim each
-`unclaimedProfiles` one with an About, then `match` the import's `activity`. A stop
-between the import and its `match` is made good by the pod: the next open, and the next
-`import`, `connect`, `enter` or `match()`, first match each arrival no matcher run took. `match()`
-with no argument is a recheck of the joins the pod holds: it takes no record of an arrival by itself,
-and it is the pod, before it, that matches the arrivals no run took. Then offer each counting join of the matcher's, a pair at a
-time, filing a Different over a pair the person says no to.
+After the yes, `session.import` with `{ match: false }` only files, as every import does. It claims nothing, so each profile
+is asked about alone. An About, that a profile is the person's, is `judge` with `verdict:
+"about"` (see [Judge](#judge)), which the review item of the profile carries ready as `answers.isMe`; `bringIn` files the same
+judgment for each profile, as a call of its own with its own audit record. Then `match` the import's `activity`.
+
+A stop between the import and its `match` is made good by the pod. The next open, and the next `import`, `connect`,
+`enter` or `match()`, first match each arrival no matcher run took. `match()` with no argument rechecks the joins the
+pod holds: it takes no record of an arrival by itself.
+
+Then offer each entry that joins more than one record, a pair at a time. File a Different over a pair the person
+says no to.
 
 ```js
 const fileOnly = { claim: false, match: false };
 const filed = await bringIn(pickExport(), fileOnly);
-const naming = await recordsBy("profile/Which records name it", "profile");
-for (const profile of filed?.unclaimedProfiles ?? [])
-  if (await isMine(profile, naming)) await judged(about(pod, profile));
+for (const item of pod.store.review())
+  if (
+    filed?.unclaimedProfiles.includes(item.about) &&
+    item.answers !== undefined &&
+    (await isMine(item.about))
+  )
+    await session.write.judge({ id: newId(), ...item.answers.isMe });
 if (filed?.activity) await pod.match(filed.activity);
-for (const records of (await machineJoins()).values())
+```
+
+```js
+for (const { ref } of (await pod.store.entries({ limit: 500, fields: ["sources"] })).items.filter(
+  ({ sources }) => sources > 1,
+)) {
+  const records = await recordsIn(ref);
   for (const [i, one] of records.entries())
     for (const other of records.slice(i + 1))
       if (!(await askPerson("Are these the same?", [one, other])))
-        await judged(different(pod, [one, other], "not the same"));
+        await different([one, other]);
+}
+```
+
+Close the pod once the app is done with it.
+
+```js
 await pod.close();
 ```
 
@@ -678,11 +757,11 @@ on, which an app does not import.
 
 ```js
 import { loadSample, sampleExport } from "cascade-runtime/samples";
-const firstExport = await sampleExport("alex-rivera", "x-e2");
+const sameExportTwice = await sampleExport("alex-rivera", "x-e2");
 await loadSample("alex-rivera", "pods/alex-rivera", { through: "J1" });
 const her = await openPod("pods/alex-rivera");
-await showPerson(await her.ask("pod/My active allergies", { lens: "export" }));
-await showPerson(await her.look(firstExport));
+await showPerson((await her.store.entries({ kind: "allergy" })).items);
+await showPerson(await her.look(sameExportTwice));
 await her.close();
 ```
 
@@ -690,21 +769,25 @@ await her.close();
 
 `cascade-runtime/app` is this runtime's own aid to app builders; a conforming runtime need not provide it. It is what
 every screen of an app reads and writes through, with no framework: `podApi(host)`
-gives each operation of the starter's app (`pods`, `answers`, `ask`, `makePod`, `unlock`, `connect`, `bring` and
-the rest), each taking and giving plain JSON and refusing bad input with a `Refusal`, which it exports. In Node, `nodeHost({ folder })`
+gives each operation of the starter's app (`pods`, `entries`, `entry`, `record`, `makePod`, `unlock`, `connect`,
+`bring` and the rest), each taking and giving plain JSON and refusing bad input with a `Refusal`, which it exports. In Node, `nodeHost({ folder })`
 is the host whose pods are the folders in `folder`, with the reference tables beside them; in a browser the same import
-gives `browserHost({ samples })`, whose pods are the IndexedDB databases. `remoteApi(base)` calls the same operations
+gives `browserHost({ samples })`, whose pods are the IndexedDB databases. Both take `app`, the package.json's name
+and version of your app, which each pod opens with; without it the API gives no session, so it refuses a bring-in and a connect record, and its other
+writes say the host gives no session, so nothing is written. `remoteApi(base)` calls the same operations
 at a server's `POST /api/<operation>`. Close it once, as a pod is closed. The starter is built on it: its code shows
 the server, the page and the build around it.
 
 ```js
 import { nodeHost, podApi } from "cascade-runtime/app";
-const api = podApi(nodeHost({ folder: "pods" }));
-const { rows } = await api.ask({
+const api = podApi(
+  nodeHost({ folder: "pods", app: { name: "my-health-app", version: "1.0.0" } }),
+);
+const allergies = await api.entries({
   pod: "alex-rivera",
-  question: "pod/My active allergies",
+  kind: "allergy",
 });
-await showPerson(rows);
+await showPerson(allergies);
 await api.close();
 ```
 
@@ -715,17 +798,17 @@ its `dist/`, runs every call. A pod's name names
 its IndexedDB database, `cascade-pod:<name>`; `openPod(name, { from })` starts
 an empty one as a copy of the pod published at the URL `from`: from its pack,
 `<folder>.pack.json`, when one is published beside it, else as its `files.json`
-lists it, with the `answers.json` and `pod.json` published beside it. Its
-answers are kept in `cascade-answers:<name>`, `podTitle(name)` reads the title typed when
-it was made (undefined where none is kept), and `deletePod(name)` deletes both. Its address is a name, never the page's. A browser may clear its storage,
-and the pod with it. A pod with kept answers opens and answers its questions
+lists it, with the `pod.json` published beside it. A plain pod keeps its
+`pod.json` in its own database, `podTitle(name)` reads the title typed when
+it was made (undefined where none is kept), and `deletePod(name)` deletes the pod
+and its store, `cascade-store:<name>`. Its address is a name, never the page's. A browser may clear its storage,
+and the pod with it. A plain pod with a kept store opens and answers the store's calls
 without the engine, a 4 MB module; the first call that computes loads it, and
-`warm()` loads it and compiles the Bridge ahead, so both are ready when a
-record arrives.
+`warm()` loads it ahead, so it is ready when a record arrives.
 A browser has no path, so `look` and `import` take the files the person picked,
 each by its path: `new Map([...input.files].map((file) => [file.webkitRelativePath || file.name, file]))`
 from an `<input type="file">`, with `webkitdirectory` for an export's folder.
-Node takes such a map too. The first `import` loads the Bridge, about 4.5 MB.
+Node takes such a map too. The first `import` loads the adapters' modules, a few megabytes each.
 A browser keeps its tables in one IndexedDB database for the app,
 `<name>:cascade-tables`, `name` the page's folder unless
 `configureTables({ name, fetch })` says otherwise before the first pod opens.

@@ -151,7 +151,7 @@ export const openSharedHandles = (): number => sharedOpen;
 const replacing = new Map<string, Promise<unknown>>();
 
 /** The calls a folder that refuses links makes to look at a path, handed in so that a test can count them. */
-export interface LinkChecks {
+interface LinkChecks {
   readonly lstat: (path: string) => Promise<Stats>;
   readonly realpath: (path: string) => Promise<string>;
   readonly mkdir: (path: string) => Promise<unknown>;
@@ -166,7 +166,7 @@ const NODE_CHECKS: LinkChecks = {
   noFollow: constants.O_NOFOLLOW,
 };
 
-export interface FolderFilesOptions {
+interface FolderFilesOptions {
   /**
    * Refuses, with a `Refusal`, a read or a write of a path with a link in any part under the folder, the file's own
    * included. The folder itself may be behind a link, and a hard link is no link. Off, a link is followed.

@@ -10,7 +10,7 @@ import {
   checkReply,
   downloadsSource,
   holdsRecords,
-  type PodAsker,
+  type PodFacts,
   pointsAtEntry,
   type Ran,
   type Tie,
@@ -322,7 +322,7 @@ export async function checkAnswer(options: {
   reading: readonly string[];
   key: Key;
   toolCalls: readonly ToolCallRecord[];
-  pod: PodAsker | undefined;
+  pod: PodFacts | undefined;
   /** Whether the answer was asked under the contract that copies what a record says, not the one that points. */
   copies: boolean;
 }): Promise<SubjectChecks> {
@@ -366,7 +366,7 @@ export async function checkAnswer(options: {
   const checked =
     podLike(job.arm) && pod !== undefined
       ? await (options.copies ? checkCopiedReply : checkReply)(options.answer, {
-          ask: (question) => pod.ask(question),
+          pod,
           ran,
           tie,
         })

@@ -1,0 +1,686 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { openPod, type Pod, type Session } from "cascade-runtime";
+import { enteredRecordName } from "@cascade-runtime/runtime";
+import { APP, enterAsSubject } from "./writing.js";
+import { checkedPod } from "./answers.js";
+
+// An app enters what a person says as JSON on a session (the vocabulary's runtime/writes.feature, D3): the records are
+// typed by the vocabulary's own ranges, matched, and answered by reference. Each thing is reached through the
+// references the call answered. The tests run in order on one pod, each leaving what the next reads.
+
+const id = () => `urn:uuid:${crypto.randomUUID()}`;
+const RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm";
+const SNOMED = "http://snomed.info/sct";
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const V3_ROLE = "http://terminology.hl7.org/CodeSystem/v3-RoleCode";
+
+interface Entered {
+  records: { ref: string; version: string; entry: string }[];
+}
+
+describe("A session enters records as JSON · session.write.enter", () => {
+  let pod: Pod;
+  let session: Session;
+  let asthma: Entered["records"][number];
+  const firstId = id();
+
+  const entry = (reference: string) =>
+    pod.store.entry(pod.refs.resolve(reference)!.iri)!;
+  const audits = () => pod.store.audit().items;
+  const held = () =>
+    JSON.stringify([pod.store.activity().items.length, pod.store.counts()]);
+
+  before(async () => {
+    pod = await checkedPod(await openPod(undefined, { app: APP }));
+    session = await pod.session({ requestingPerson: pod.subject });
+  });
+  after(() => pod.close());
+
+  it("enters a resolved condition with an onset year and an allergy with a coded allergen, reads each back from its list by the references answered; the same body again answers them", async () => {
+    const body = {
+      id: firstId,
+      records: [
+        {
+          kind: "condition",
+          fields: {
+            conditionName: "Asthma",
+            clinicalStatus: "resolved",
+            onsetDate: "2019",
+          },
+        },
+        {
+          kind: "allergy",
+          fields: {
+            allergenName: "Codeine phosphate",
+            allergenCode: { system: RXNORM, code: "2670" },
+            onsetDate: "2019-04",
+          },
+        },
+      ],
+    };
+    const answered = (await session.write.enter(body)) as Entered;
+    assert.equal(answered.records.length, 2);
+    asthma = answered.records[0]!;
+    const conditions = pod.store.entries({
+      kind: "condition",
+      fields: ["onsetDate", "clinicalStatus"],
+    }).items;
+    assert.deepEqual(
+      conditions.map(({ ref, onsetDate, clinicalStatus }) => ({
+        ref,
+        onsetDate,
+        clinicalStatus,
+      })),
+      [{ ref: asthma.entry, onsetDate: "2019", clinicalStatus: "resolved" }],
+    );
+    const [member] = entry(asthma.entry).members;
+    assert.deepEqual(
+      { ref: member?.ref, version: member?.versionRef },
+      { ref: asthma.ref, version: asthma.version },
+    );
+    const allergy = answered.records[1]!;
+    assert.deepEqual(entry(allergy.entry).codes, [
+      "https://ns.cascadeprotocol.org/codes/rxnorm/2670",
+    ]);
+
+    const before = held();
+    const again = await session.write.enter({
+      records: body.records,
+      id: body.id,
+    });
+    assert.deepEqual(again, answered);
+    assert.equal(held(), before);
+    assert.deepEqual(
+      audits()
+        .filter(({ callId }) => callId === firstId)
+        .map(({ action, outcome }) => [action, outcome]),
+      [
+        ["enter", "succeeded"],
+        ["enter", "succeeded"],
+      ],
+    );
+  });
+
+  it("enters a medication for the condition it names by the reference answered, a coded reason and the moment it began", async () => {
+    const answered = (await session.write.enter({
+      id: id(),
+      records: [
+        {
+          kind: "medication",
+          fields: {
+            drugName: "Albuterol inhaler",
+            prescribedOrReported: "reportedUse",
+            medicationUseStartDate: "2024-01-05T08:00:00Z",
+            reasonCondition: asthma.ref,
+            reasonCode: [{ system: SNOMED, code: "195967001" }],
+          },
+        },
+      ],
+    })) as Entered;
+    const fields = entry(answered.records[0]!.entry).fields;
+    const said = (field: string) =>
+      fields.find(({ field: each }) => each.endsWith(`#${field}`))?.value;
+    assert.equal(said("reasonCondition"), pod.refs.resolve(asthma.ref)!.iri);
+    assert.equal(said("reasonCode"), "http://snomed.info/id/195967001");
+    assert.equal(said("medicationUseStartDate"), "2024-01-05T08:00:00Z");
+  });
+
+  it("enters a concern, and reads it back from the conditions list with its category, its words and its onset year", async () => {
+    await session.write.enter({
+      id: id(),
+      records: [
+        {
+          kind: "condition",
+          fields: {
+            conditionName: "Worried about her sleep",
+            conditionCategory: "health-concern",
+            narrativeText: "Wakes twice a night since the move.",
+            onsetDate: "2024",
+          },
+        },
+      ],
+    });
+    const concerns = pod.store
+      .entries({
+        kind: "condition",
+        fields: ["conditionCategory", "narrativeText", "onsetDate"],
+      })
+      .items.filter(({ conditionCategory }) => conditionCategory !== undefined);
+    assert.deepEqual(
+      concerns.map(({ name, conditionCategory, narrativeText, onsetDate }) => ({
+        name,
+        conditionCategory,
+        narrativeText,
+        onsetDate,
+      })),
+      [
+        {
+          name: "Worried about her sleep",
+          conditionCategory: "health-concern",
+          narrativeText: "Wakes twice a night since the move.",
+          onsetDate: "2024",
+        },
+      ],
+    );
+  });
+
+  it("enters a quick note as an observation of the text kind, and reads it back from the observations list with its words", async () => {
+    await session.write.enter({
+      id: id(),
+      records: [
+        {
+          kind: "observation",
+          fields: {
+            resultValueKind: `${CASCADE}TextResultValue`,
+            resultValueText: "about five hours",
+            narrativeText: "Said she felt tired.",
+          },
+        },
+      ],
+    });
+    const notes = pod.store.entries({
+      kind: "observation",
+      fields: ["resultValueText", "narrativeText"],
+    }).items;
+    assert.deepEqual(
+      notes.map(({ resultValueText, narrativeText }) => ({
+        resultValueText,
+        narrativeText,
+      })),
+      [
+        {
+          resultValueText: "about five hours",
+          narrativeText: "Said she felt tired.",
+        },
+      ],
+    );
+  });
+
+  it("enters what a model drafted, and activity() reads the entry as the model's while the person said it", async () => {
+    const drafted = id();
+    const model = {
+      iri: "https://app.example/models/drafter",
+      label: "Drafter",
+      version: "2026-11",
+    };
+    const answered = (await session.write.enter({
+      id: drafted,
+      records: [{ kind: "condition", fields: { conditionName: "Eczema" } }],
+      draftedByModel: model,
+    })) as Entered;
+    assert.equal(answered.records.length, 1);
+    const [act] = pod.store
+      .activity({ limit: 500 })
+      .items.filter(({ id: each }) => each === drafted);
+    assert.deepEqual(
+      [
+        act?.kind,
+        act?.proposedByModel,
+        act?.proposedBy,
+        act?.saidBy.map(({ name }) => name),
+      ],
+      [
+        "entry",
+        true,
+        { id: model.iri, label: "Drafter", version: "2026-11" },
+        ["the patient"],
+      ],
+    );
+  });
+
+  it("enters a parent as a related person; a session opened as them files a note said by them, which activity() reads back as theirs; the same body again answers the same reference", async () => {
+    const body = {
+      id: id(),
+      records: [
+        {
+          kind: "related-person",
+          fields: {
+            name: "Sally",
+            relationshipToSubject: { system: V3_ROLE, code: "MTH" },
+            relationshipToSubjectSince: "2015",
+          },
+        },
+      ],
+    };
+    const answered = (await session.write.enter(body)) as {
+      records: { ref: string }[];
+    };
+    const [{ ref: sallyRef = "" } = {}] = answered.records;
+    assert.match(sallyRef, /^person:[0-9a-f]{12}$/);
+    assert.deepEqual(answered.records, [{ ref: sallyRef }]);
+    const sally = pod.refs.resolve(sallyRef)!.iri;
+    assert.deepEqual(
+      pod.store.people().filter((one) => one !== pod.subject),
+      [sally],
+    );
+
+    const before = held();
+    assert.deepEqual(await session.write.enter({ ...body }), answered);
+    assert.equal(held(), before);
+
+    const asSally = await pod.session({ requestingPerson: sallyRef });
+    const note = (await asSally.write.annotate({
+      id: id(),
+      text: "She has had this since she was small.",
+      about: [asthma.ref],
+      purpose: "comment",
+    })) as { annotation: string };
+    const said = await session.write.annotate({
+      id: id(),
+      text: "Mum says the same.",
+      about: [asthma.ref],
+      purpose: "comment",
+      saidBy: sallyRef,
+    });
+    const saidBy = (answer: object) =>
+      pod.store
+        .activity()
+        .items.find(
+          ({ id: each }) =>
+            each ===
+            pod.refs.resolve((answer as { annotation: string }).annotation)
+              ?.iri,
+        )
+        ?.saidBy.map(({ name }) => name);
+    assert.deepEqual([saidBy(note), saidBy(said)], [["Sally"], ["Sally"]]);
+  });
+
+  it("refuses what the rules refuse, and writes nothing but its audit record; a reference that names nothing is invalid", async () => {
+    const asthmaFields = { conditionName: "Asthma" };
+    const record = (kind: string, fields: object) => ({ kind, fields });
+    const noOne = await pod.session({ requestingPerson: null });
+    const named = await enterAsSubject(
+      pod,
+      `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:5f0c2a7e-3b1d-4e8a-9c64-2d7b1e0a3f58> a prov:Activity ;
+  prov:qualifiedAssociation [ prov:agent <${pod.subject}> ; prov:hadRole cascade:AuthorRole, cascade:PatientRole ] .
+<urn:cascade:output-0> a cascade:ProblemOrDiagnosis .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ; cascade:patient <urn:uuid:428ff610-55f5-8b55-8661-4540e8cb2517> ; cascade:conditionName "Eczema" .
+`,
+      { match: false },
+    );
+    assert.equal(named.refused, undefined, named.refused);
+    const profileRef = pod.refs.of(
+      "urn:uuid:428ff610-55f5-8b55-8661-4540e8cb2517",
+    );
+    assert.ok(profileRef, "the pod holds no profile");
+    const medicine = (fields: object) => ({
+      records: [
+        record("medication", {
+          drugName: "Albuterol inhaler",
+          prescribedOrReported: "reportedUse",
+          ...fields,
+        }),
+      ],
+    });
+    const entering = id();
+    const table: [string, Session, object, object, RegExp][] = [
+      [
+        "no record",
+        session,
+        { records: [] },
+        {},
+        /records is a list of at least 1/,
+      ],
+      [
+        "a drafting model named like the record the call enters",
+        session,
+        {
+          id: entering,
+          records: [record("condition", asthmaFields)],
+          draftedByModel: {
+            iri: await enteredRecordName(entering, 0),
+            label: "Drafter",
+          },
+        },
+        {},
+        /name this call gives what it writes/,
+      ],
+      [
+        "a field the vocabulary does not define",
+        session,
+        { records: [record("condition", { diagnosisName: "Asthma" })] },
+        {},
+        /diagnosisName is no property[^]*keys condition takes are[^]*\bconditionName\b/,
+      ],
+      [
+        "a field of an allergy that no class declares, which its shape names",
+        session,
+        { records: [record("allergy", { allergyCritcality: "high" })] },
+        {},
+        /allergyCritcality is no property[^]*\ballergyCriticality\b[^]*\bverificationStatus\b/,
+      ],
+      [
+        "the terms a derivation gives are no keys to enter",
+        session,
+        medicine({ medicationName: "Albuterol inhaler" }),
+        {},
+        /medicationName is no property(?![^]*\b(?:statusLifecycle|medicationExposureStart)\b)[^]*\bdrugName\b/,
+      ],
+      [
+        "a date that is no date",
+        session,
+        {
+          records: [
+            record("condition", { ...asthmaFields, onsetDate: "spring 2019" }),
+          ],
+        },
+        {},
+        /a date is written as/,
+      ],
+      [
+        "a day that is not on the calendar",
+        session,
+        {
+          records: [
+            record("condition", { ...asthmaFields, onsetDate: "2019-02-30" }),
+          ],
+        },
+        {},
+        /a date is written as/,
+      ],
+      [
+        "a number where the range is a string",
+        session,
+        { records: [record("condition", { conditionName: 5 })] },
+        {},
+        /conditionName takes xsd:string, not 5/,
+      ],
+      [
+        "a kind the pod files nowhere",
+        session,
+        { records: [record("symptom", asthmaFields)] },
+        {},
+        /is no kind of record/,
+      ],
+      [
+        "a medication that does not say where it came from",
+        session,
+        { records: [record("medication", { drugName: "Albuterol inhaler" })] },
+        {},
+        /conform to the vocabulary's shapes.*once whether it came from/s,
+      ],
+      [
+        "a code in a system the vocabulary gives no IRI form",
+        session,
+        {
+          records: [
+            record("allergy", {
+              allergenName: "Codeine",
+              allergenCode: { system: "http://www.whocc.no/atc", code: "R05" },
+            }),
+          ],
+        },
+        {},
+        /no code system of the vocabulary/,
+      ],
+      [
+        "a nested value",
+        session,
+        {
+          records: [record("condition", { conditionName: { text: "Asthma" } })],
+        },
+        {},
+        /conditionName takes xsd:string, not \{/,
+      ],
+      [
+        "a version where a record is named",
+        session,
+        {
+          records: [
+            record("medication", {
+              drugName: "Albuterol inhaler",
+              prescribedOrReported: "reportedUse",
+              reasonCondition: asthma.version,
+            }),
+          ],
+        },
+        {},
+        /names a version/,
+      ],
+      [
+        "a revision where a record is named",
+        session,
+        medicine({
+          reasonCondition: pod.store.record(asthma.ref)?.current?.revisionRef,
+        }),
+        {},
+        /names a revision/,
+      ],
+      [
+        "a profile where a record is named",
+        session,
+        medicine({ reasonCondition: profileRef }),
+        {},
+        /names a profile/,
+      ],
+      [
+        "the id of another body",
+        session,
+        { id: firstId, records: [record("condition", asthmaFields)] },
+        {},
+        /names what another call wrote/,
+      ],
+      [
+        "a session for no one, though the body says who said it",
+        noOne,
+        {
+          saidBy: pod.refs.of(pod.subject),
+          records: [record("condition", asthmaFields)],
+        },
+        {},
+        /has no recorder/,
+      ],
+      [
+        "a record with no fields: the key's first sentence says what it takes",
+        session,
+        { records: [{ kind: "condition" }] },
+        {},
+        /^records\[0\] takes fields: The version's content: .*the system's URI\. It got none\.$/,
+      ],
+      [
+        "a key it does not take",
+        session,
+        { records: [record("condition", asthmaFields)], pod: "mine" },
+        {},
+        /enter takes no pod/,
+      ],
+      [
+        "a reference that names nothing",
+        session,
+        {
+          records: [
+            record("medication", {
+              drugName: "Albuterol inhaler",
+              prescribedOrReported: "reportedUse",
+              reasonCondition: "condition@r:000000000000",
+            }),
+          ],
+        },
+        {
+          invalid: [
+            { key: "reasonCondition", ref: "condition@r:000000000000" },
+          ],
+        },
+        /^reasonCondition condition@r:000000000000 is no valid reference$/,
+      ],
+      [
+        "a patient who is not the pod's subject",
+        session,
+        {
+          records: [
+            record("condition", {
+              ...asthmaFields,
+              patient: "https://example.org/someone",
+            }),
+          ],
+        },
+        {},
+        /patient/,
+      ],
+      [
+        "a version's full name where a record is named",
+        session,
+        medicine({ reasonCondition: pod.refs.resolve(asthma.version)!.iri }),
+        {},
+        /version/,
+      ],
+      [
+        "an entry's full name where a record is named",
+        session,
+        medicine({ reasonCondition: pod.refs.resolve(asthma.entry)!.iri }),
+        {},
+        /entry/,
+      ],
+      [
+        "the full name of a thing the pod holds that has no reference",
+        session,
+        medicine({ reasonCondition: firstId }),
+        {},
+        /held by the pod/,
+      ],
+      [
+        "an integer a number cannot hold exactly",
+        session,
+        medicine({ numberOfRepeatsAllowed: 1e21 }),
+        {},
+        /exactly/,
+      ],
+      [
+        "year 0000",
+        session,
+        {
+          records: [
+            record("condition", { ...asthmaFields, onsetDate: "0000" }),
+          ],
+        },
+        {},
+        /a date is written as/,
+      ],
+      [
+        "a related person whose relationship is in a system the vocabulary does not hold",
+        session,
+        {
+          records: [
+            record("related-person", {
+              name: "Dan",
+              relationshipToSubject: {
+                system: "http://snomed.info/sct",
+                code: "66839005",
+              },
+            }),
+          ],
+        },
+        {},
+        /conform to the vocabulary's shapes.*relationship to the subject/s,
+      ],
+      [
+        "a related person's relationship that is a code of no character",
+        session,
+        {
+          records: [
+            record("related-person", {
+              relationshipToSubject: { system: V3_ROLE, code: "" },
+            }),
+          ],
+        },
+        {},
+        /a code is \{ system, code \}/,
+      ],
+      [
+        "a related person's givenName, which only name stands for",
+        session,
+        { records: [record("related-person", { givenName: "Dan" })] },
+        {},
+        /givenName.*related-person|related-person.*givenName/s,
+      ],
+      [
+        "a condition's givenName",
+        session,
+        {
+          records: [record("condition", { ...asthmaFields, givenName: "Foo" })],
+        },
+        {},
+        /givenName.*condition/s,
+      ],
+      [
+        "a condition's name, which only a related person has",
+        session,
+        { records: [record("condition", { ...asthmaFields, name: "Foo" })] },
+        {},
+        /name.*related person.*condition|name.*condition.*related person/s,
+      ],
+      [
+        "a session for no one, with no saidBy, entering",
+        noOne,
+        { records: [record("condition", asthmaFields)] },
+        {},
+        /entry names who said it/,
+      ],
+    ];
+    const problems: string[] = [];
+    for (const [why, on, body, invalid, reason] of table) {
+      const call = { id: id(), ...body };
+      const before = held();
+      const calls = audits().length;
+      try {
+        const answered = (await on.write.enter(call as never)) as Record<
+          string,
+          unknown
+        >;
+        assert.equal(answered["written"], false, why);
+        assert.equal(
+          "invalid" in invalid
+            ? answered["invalid"] !== undefined
+            : answered["refused"] !== undefined,
+          true,
+          `${why}: ${JSON.stringify(answered)}`,
+        );
+        if ("invalid" in invalid)
+          assert.deepEqual(answered["invalid"], invalid.invalid, why);
+        assert.match(
+          String(answered["refused"] ?? audits()[0]?.refusedBecause),
+          reason,
+          why,
+        );
+        assert.equal(held(), before, why);
+        assert.equal(audits().length, calls + 1, why);
+        assert.equal(audits()[0]?.outcome, "refused", why);
+      } catch (error) {
+        problems.push(`${why}: ${(error as Error).message.split("\n")[0]}`);
+      }
+    }
+    assert.deepEqual(problems, []);
+  });
+
+  it("writes a decimal exactly, in no exponent form, however small or large", async () => {
+    const periods = [1e-21, 1.5e-7, 2e21, 0.1];
+    const answered = (await session.write.enter({
+      id: id(),
+      records: periods.map((dosageRepeatPeriod) => ({
+        kind: "medication",
+        fields: {
+          drugName: "Albuterol inhaler",
+          prescribedOrReported: "reportedUse",
+          dosageRepeatPeriod,
+        },
+      })),
+    })) as Entered;
+    assert.deepEqual(
+      answered.records.map(
+        ({ entry: ref }) =>
+          entry(ref).fields.find(({ field }) =>
+            field.endsWith("#dosageRepeatPeriod"),
+          )?.value,
+      ),
+      [
+        "0.000000000000000000001",
+        "0.00000015",
+        "2000000000000000000000",
+        "0.1",
+      ],
+    );
+  });
+});

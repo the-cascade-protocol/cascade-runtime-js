@@ -82,8 +82,20 @@ function quoted(text: string): string {
   return `"${escaped}"`;
 }
 
+/** Each term's written form, made once for a term that is asked for again, as a graph's terms are. */
+const writtenOnce = new WeakMap<Term, string>();
+
 /** The term as N-Triples writes it, which is also how two terms are told equal. */
 export function written(term: Term): string {
+  let made = writtenOnce.get(term);
+  if (made === undefined) {
+    made = writtenAnew(term);
+    writtenOnce.set(term, made);
+  }
+  return made;
+}
+
+function writtenAnew(term: Term): string {
   switch (term.termType) {
     case "NamedNode":
       return `<${term.value}>`;
@@ -100,43 +112,9 @@ export function written(term: Term): string {
 export function ntriples(
   triples: Iterable<Triple>,
   kept?: KeptLines,
+  counting = true,
 ): Uint8Array {
-  return lines(triples, written, kept);
-}
-
-/**
- * The triples as Turtle, a triple to a line, with every IRI that is the file's own or a node inside it written
- * relative to it (`<>`, `<#…>`), and every IRI of one of `siblings` in the file's folder, or a node inside it, as its
- * name in that folder (`<variants.ttl#…>`), so the file holds no address of its own.
- */
-export function relativeTurtle(
-  triples: Iterable<Triple>,
-  file: string,
-  siblings: readonly string[] = [],
-  kept?: KeptLines,
-): Uint8Array {
-  const folder = file.slice(0, file.lastIndexOf("/") + 1);
-  const named = siblings.filter(
-    (sibling) =>
-      sibling !== file &&
-      sibling.startsWith(folder) &&
-      /^[^/:#?]+$/.test(sibling.slice(folder.length)),
-  );
-  return lines(
-    triples,
-    (term) => {
-      if (term.termType !== "NamedNode") return written(term);
-      if (term.value === file || term.value.startsWith(`${file}#`))
-        return `<${term.value.slice(file.length)}>`;
-      const sibling = named.find(
-        (each) => term.value === each || term.value.startsWith(`${each}#`),
-      );
-      return sibling === undefined
-        ? written(term)
-        : `<${term.value.slice(folder.length)}>`;
-    },
-    kept,
-  );
+  return lines(triples, written, kept, counting);
 }
 
 /**
@@ -144,34 +122,10 @@ export function relativeTurtle(
  * a triple written before (the same object, as a kept build hands back what did not change) is not written again; and
  * the lines last written, sorted, so the next writing sorts only the lines it adds and merges them in.
  */
-export class KeptLines {
+class KeptLines {
   readonly memo = new WeakMap<Triple, string>();
   sorted: readonly string[] | undefined;
   held: ReadonlySet<string> | undefined;
-}
-
-/** The `KeptLines` of each built file by its path, which hold only the paths a rebuild still builds. */
-export class KeptFiles {
-  readonly #of = new Map<string, KeptLines>();
-
-  get size(): number {
-    return this.#of.size;
-  }
-
-  of(path: string): KeptLines {
-    let found = this.#of.get(path);
-    if (found === undefined) {
-      found = new KeptLines();
-      this.#of.set(path, found);
-    }
-    return found;
-  }
-
-  /** Forgets the lines of each path not in `paths`: a file a rebuild no longer builds. */
-  keepOnly(paths: ReadonlySet<string>): void {
-    for (const path of [...this.#of.keys()])
-      if (!paths.has(path)) this.#of.delete(path);
-  }
 }
 
 /** The two sorted runs as one, in the order `sort()` gives. */
@@ -195,6 +149,7 @@ function lines(
   triples: Iterable<Triple>,
   write: (term: Term) => string,
   kept?: KeptLines,
+  counting = true,
 ): Uint8Array {
   const memo = kept?.memo;
   const found = new Set<string>();
@@ -210,25 +165,29 @@ function lines(
     }
     found.add(line);
   }
-  counted("built.lines.total", found.size);
-  counted("built.lines.written", serialised);
+  if (counting) {
+    counted("built.lines.total", found.size);
+    counted("built.lines.written", serialised);
+  }
   let sorted: readonly string[];
   const before = kept?.held;
   if (kept?.sorted !== undefined && before !== undefined) {
     const added = [...found].filter((line) => !before.has(line)).sort();
-    counted("built.lines.sorted", added.length);
+    if (counting) counted("built.lines.sorted", added.length);
     const still =
       before.size + added.length === found.size
         ? kept.sorted
         : kept.sorted.filter((line) => found.has(line));
     sorted = added.length === 0 ? still : merged(still, added);
   } else {
-    counted("built.lines.sorted", found.size);
+    if (counting) counted("built.lines.sorted", found.size);
     sorted = [...found].sort();
   }
   if (kept !== undefined) {
     kept.sorted = sorted;
     kept.held = found;
   }
-  return new TextEncoder().encode(sorted.join(""));
+  return ENCODER.encode(sorted.join(""));
 }
+
+const ENCODER = new TextEncoder();

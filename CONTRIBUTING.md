@@ -16,6 +16,19 @@ and sandbox builds it runs on and whether they are the committed defaults or pic
 
 The runtime reads the vocabulary and the adapters from the repositories [`cascade-runtime.json`](cascade-runtime.json) names; CI checks them out beside this repository.
 
+An adapter is used as its built module, `dist/` in its repository, and the runtime never builds one:
+
+- A checkout of the adapter beside this repository that holds a built `dist/` is used as it is, where it was built
+  from the commit the checkout is at. One built from another commit is refused: build it again there with
+  `sh adapter.sh build --fast`. A change you have not committed is not noticed, so build again after it too; the
+  run's log says when the module was built.
+- A checkout with no `dist/` and nothing uncommitted uses the build its repository published for the commit it is at.
+- With no checkout, the newest published build of the adapter's default branch is used, or the head of the pull
+  request your pull request names on a `Depends-On:` line.
+
+The tests reach no network. `npm test` finds each adapter's module before it starts, and downloads into `build/cache`
+what it needs; `npm run adapters` does only that, for a run of single test files.
+
 ## What a pull request must pass
 
 Two checks are required, **`compatibility`** and **`ready-to-merge`**. Jobs that guard a platform, the starter, the

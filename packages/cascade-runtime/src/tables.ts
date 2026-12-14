@@ -287,7 +287,7 @@ export class Tables {
 
   /**
    * The version of each held series a pod opened now is given. An empty store answers from the starter copies it starts
-   * from, without waiting for them to be copied, so a pod's kept answers are read on a first visit before they are.
+   * from, without waiting for them to be copied, so a pod's kept store opens on a first visit before they are.
    */
   async current(): Promise<readonly string[]> {
     const bytes = await this.#readable(HELD);

@@ -15,7 +15,6 @@ export const CALLED = "pod/What everything is called";
 export const HISTORY = "pod/What happened, in order";
 export const PEOPLE = "pod/Who said what, by maker";
 export const IMPORTED = "pod/What each import brought in";
-export const FILED = "pod/What each matcher run filed";
 export const PULLED = "pod/What each pull answered and refused";
 const TYPE = `${RDF}type`;
 

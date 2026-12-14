@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,7 @@ import { terms } from "../src/terms.js";
 /**
  * A bundler that honours the `browser` condition gives a web page its own build of the package, the browser entry
  * point, with the same calls as in Node. A page also relies on that build's types, on its `terms`, and on the version
- * it files kept answers under, `browserBuildVersion()`, which answers published from Node must carry to be read in the
+ * it records lookups under, `browserBuildVersion()`, which lookups published from Node must carry to be read in the
  * page. A Vite app serves that build beside its bundle with `cascadeRuntime()` from `cascade-runtime/vite`.
  */
 describe("Importing the package in a web page · browserBuildVersion(), cascadeRuntime()", () => {
@@ -26,13 +26,6 @@ describe("Importing the package in a web page · browserBuildVersion(), cascadeR
 
     before(async () => {
       stage = await mkdtemp(join(tmpdir(), "cascade-entry-"));
-      const bridge = join(stage, "bridge");
-      await mkdir(bridge);
-      await writeFile(
-        join(bridge, "cascade_bridge.js"),
-        "export function initSync() {}\n",
-      );
-      await writeFile(join(bridge, "cascade_bridge_bg.wasm"), new Uint8Array());
       version = await bundleBrowser(join(stage, "dist", "browser"), {
         commit: "0123456789abcdef0123456789abcdef01234567",
         dirty: false,
@@ -42,7 +35,6 @@ describe("Importing the package in a web page · browserBuildVersion(), cascadeR
             commit: "abc",
           },
         ],
-        bridge,
       });
       await writeFile(
         join(stage, "package.json"),

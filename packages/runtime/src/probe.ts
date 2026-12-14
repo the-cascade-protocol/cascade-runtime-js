@@ -2,7 +2,7 @@
  * What a span name took: `calls`, `ms` the sum of every call's own time (calls that overlap each count in full, so it can
  * pass the time that went by), and `wallMs` the time at least one call of the name was in progress, which cannot.
  */
-export interface Spent {
+interface Spent {
   calls: number;
   ms: number;
   wallMs: number;
@@ -206,17 +206,6 @@ export function counted(name: string, by = 1): void {
   active?.add(name, by);
 }
 
-/** A count under the name of the query's first 70 characters past its prefixes, to tell the callers of one method apart. */
-export function countedQuery(name: string, query: string): void {
-  if (active === undefined) return;
-  const head = query
-    .replace(/PREFIX\s+\S*\s*<[^>]*>/gi, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 70);
-  active.add(`${name}.query: ${head}`, 1);
-}
-
 /** One pass over `quads` of a graph held in memory, from a scan of all of it or a read of the part it is asked for. */
 export function scanned(quads: number): void {
   if (active === undefined) return;
@@ -279,7 +268,7 @@ export function queried<T>(run: () => T): T {
 }
 
 /**
- * Records a span measured elsewhere (by another thread, or by the Bridge's own clock) as `calls` calls taking `ms`
+ * Records a span measured elsewhere (by another thread, or by an adapter's own clock) as `calls` calls taking `ms`
  * in all, while probing, which is also its wall time: what was measured elsewhere is not overlapped with itself here.
  * A traced run draws it as one event on the track it is `placed` on, a child of the span it is recorded inside of, ending
  * where it began plus `ms`; one not placed has a span's totals and no event, for where it ran is not known. Nothing when

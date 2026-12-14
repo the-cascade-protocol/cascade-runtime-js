@@ -51,7 +51,7 @@ const VERSION_KEPT = [
 ];
 
 /** What a check of a feed reads and writes, beside what the other modules do. */
-export interface FeedContext extends Pick<
+interface FeedContext extends Pick<
   TablesContext,
   "options" | "files" | "terms" | "indexes"
 > {

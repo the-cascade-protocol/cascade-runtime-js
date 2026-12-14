@@ -107,7 +107,7 @@ describe("The API page · apiSection", () => {
     });
 
     it("has a row for each call the page names bare, at an anchor the page holds once", () => {
-      for (const name of ["look", "ask", "enter", "judge", "close"]) {
+      for (const name of ["look", "session", "match", "close"]) {
         const row = calls.find(({ title }) => title === name);
         assert.equal(row?.path, `api/index.html#call-${name}`, name);
         assert.equal(api.split(`id="call-${name}"`).length, 2, name);
@@ -117,12 +117,47 @@ describe("The API page · apiSection", () => {
     it("has a row for a call the page names only as an argument of another", () => {
       assert.ok(calls.some(({ title }) => title === "pullFiles"));
     });
+
+    it("has each call of the session and of `session.write` at the part of the guide that describes it", () => {
+      const sectionOf = (name: string): string => {
+        const at = api.indexOf(`id="call-${name}"`);
+        assert.ok(at > 0, `no anchor for ${name}`);
+        const headings = [...api.slice(0, at).matchAll(/<h2 id="([^"]+)"/g)];
+        return headings.at(-1)?.[1] ?? "";
+      };
+      const described = {
+        import: "bring-in-an-export",
+        connect: "connect-to-a-hospital",
+        enter: "enter-what-the-person-wrote",
+        judge: "judge",
+        annotate: "judge",
+        retract: "judge",
+      };
+      for (const [name, section] of Object.entries(described)) {
+        const row = calls.find(({ title }) => title === name);
+        assert.equal(row?.path, `api/index.html#call-${name}`, name);
+        assert.equal(api.split(`id="call-${name}"`).length, 2, name);
+        assert.equal(sectionOf(name), section, name);
+      }
+    });
   });
 
   describe("given the package as it stands, `callNames()`", () => {
-    it("holds the functions the index exports and the methods of `Pod`, and no class, property or helper", async () => {
+    it("holds the functions the index exports and the methods of `Pod` and of `Session`, and no class, property or helper", async () => {
       const names = await callNames(ROOT);
-      for (const name of ["openPod", "pullFiles", "look", "retitle", "ask"])
+      for (const name of [
+        "openPod",
+        "pullFiles",
+        "look",
+        "retitle",
+        "agreement",
+        "import",
+        "connect",
+        "enter",
+        "judge",
+        "annotate",
+        "retract",
+      ])
         assert.ok(names.has(name), name);
       for (const name of ["Refusal", "titled", "text", "iri"])
         assert.ok(!names.has(name), name);
@@ -131,16 +166,18 @@ describe("The API page · apiSection", () => {
 
   describe("given calls named in code spans, `apiPages()`", () => {
     const named = new Set(["look", "import", "pullFiles", "ask", "judge"]);
+    const session = new Set(["import", "judge"]);
     const html = new TextDecoder().decode(
       apiPages(
-        "# T\n\n## A\n\n`look` first, `await pod.ask(q)`, then `pod.import(pullFiles(pull, name), { x })`, then `look()` again, and `pod.titled`.\n\n```ts\nawait pod.look(x);\n```\n\n## Judge\n\nNo span names it.\n",
+        "# T\n\n## A\n\nThe session's `import` and `judge`, named bare, are not where they are described. `look` first, `await pod.ask(q)`, then `session.import(pullFiles(pull, name), { x })`, then `look()` again, and `pod.titled`.\n\n```ts\nawait pod.look(x);\n```\n\n## Judge\n\nNo span names it.\n",
         "# R\n",
         PLAIN,
         named,
+        session,
       ).get("api/index.html"),
     );
 
-    it("puts an empty anchor before the first span that names each call, bare, with a parenthesis or as an argument, and in a heading that is the call alone", () => {
+    it("puts an empty anchor before the first span that names each call, bare, with a parenthesis or as an argument, and in a heading that is the call alone, but a session's call only where a span writes it on `session`", () => {
       assert.deepEqual(
         [...html.matchAll(/<span id="call-([^"]+)"><\/span>/g)].map(
           ([, name]) => name,
