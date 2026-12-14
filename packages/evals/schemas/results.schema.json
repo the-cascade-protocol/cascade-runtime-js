@@ -51,16 +51,16 @@
             "anyOf": [
               { "type": "string" },
               {
-            "type": "object",
-            "required": ["records", "sources", "fields"],
-            "properties": {
-              "records": { "type": "array", "items": { "type": "string" } },
-              "sources": { "type": "array", "items": { "type": "string" } },
-              "part": { "type": "string" },
-              "fields": { "type": "array" },
-              "parts": { "type": "array" }
-            }
-          }
+                "type": "object",
+                "required": ["records", "sources", "fields"],
+                "properties": {
+                  "records": { "type": "array", "items": { "type": "string" } },
+                  "sources": { "type": "array", "items": { "type": "string" } },
+                  "part": { "type": "string" },
+                  "fields": { "type": "array" },
+                  "parts": { "type": "array" }
+                }
+              }
             ]
           }
         },

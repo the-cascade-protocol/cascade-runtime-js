@@ -207,14 +207,16 @@ function keyHtml(
 }
 
 function promptHtml(s: Sitting, q: string): string {
-  const parts = s.arms.map((arm) => {
-    const t = turnOf(s, arm, q);
-    if (t === undefined) return "";
-    const asked = s.results.asked.find(
-      (it) => it.job === t.job.id && it.question === q,
-    );
-    return `<div><h4 class="${arm}">${ARM_NAME[arm]}</h4>${asked === undefined ? `<p class="muted small">Not handed out.</p>` : `<pre data-recorded>${esc(asked.message)}</pre><p class="small muted">Handed out at ${esc(asked.at.slice(11, 19))} UTC.</p>`}${t.job.promptText === undefined ? `<p class="small muted">The session's opening prompt is not recorded.</p>` : `<details class="opening"><summary class="small">The session's opening prompt</summary><pre data-recorded>${esc(t.job.promptText)}</pre></details>`}</div>`;
-  }).join("");
+  const parts = s.arms
+    .map((arm) => {
+      const t = turnOf(s, arm, q);
+      if (t === undefined) return "";
+      const asked = s.results.asked.find(
+        (it) => it.job === t.job.id && it.question === q,
+      );
+      return `<div><h4 class="${arm}">${ARM_NAME[arm]}</h4>${asked === undefined ? `<p class="muted small">Not handed out.</p>` : `<pre data-recorded>${esc(asked.message)}</pre><p class="small muted">Handed out at ${esc(asked.at.slice(11, 19))} UTC.</p>`}${t.job.promptText === undefined ? `<p class="small muted">The session's opening prompt is not recorded.</p>` : `<details class="opening"><summary class="small">The session's opening prompt</summary><pre data-recorded>${esc(t.job.promptText)}</pre></details>`}</div>`;
+    })
+    .join("");
   return `<details class="fold prompt"><summary>The exact prompt <span class="sum">· what each agent was handed for this question</span></summary><div class="body"><div class="two">${parts}</div></div></details>`;
 }
 
@@ -339,12 +341,13 @@ ${judges.map((j) => lettersOf(r, j)).join("")}</div></details>`;
         ),
       ])
       .join("");
-  const sums = s.arms.map((arm) => {
-    const a = s.instance.arms[arm];
-    return a === undefined
-      ? ""
-      : `${ARM_NAME[arm]} ${a.citations.held}/${a.citations.held + a.citations.failed} cited facts borne out`;
-  })
+  const sums = s.arms
+    .map((arm) => {
+      const a = s.instance.arms[arm];
+      return a === undefined
+        ? ""
+        : `${ARM_NAME[arm]} ${a.citations.held}/${a.citations.held + a.citations.failed} cited facts borne out`;
+    })
     .filter(Boolean)
     .join(" · ");
   const checksFold = `<details class="fold" id="checks"><summary>Every fact, checked by a program <span class="sum">· ${sums}</span></summary><div class="body"><p class="small">Each fact names the record it came from; a program opened that record and compared the fields the agent relied on. An absence is backed when the query that looked ran and returned nothing matching (pod), or every named file was read whole and holds nothing matching (grab bag).</p><div class="two">${s.arms.map((arm) => `<div><h4 class="${arm}">${ARM_NAME[arm]}</h4><table class="plain"><tr><th>Where</th><th>The record says</th><th></th></tr>${checkRow(arm)}</table></div>`).join("")}</div></div></details>`;
@@ -393,12 +396,14 @@ export function runPages(
   const { name: person, pronoun } = personIn(r, instance.case);
   const questions = questionsOf(s, found);
   const title = `${modelName(instance.model)}, run ${instance.repeat}`;
-  const head = `<div class="runhead">${s.arms.map((arm) => {
-    const a = instance.arms[arm];
-    return `<div class="rh ${arm}">${badge(arm)}<b>${a === undefined ? "–" : dollars(a.usd)}</b><span class="small muted">${a === undefined ? "did not run" : `${a.questions} answer${a.questions === 1 ? "" : "s"} · ${seconds(a.seconds)} · ${thousands(a.tokens)} tokens`}</span></div>`;
-  }).join(
-    "",
-  )}<aside class="overhead"><span class="badge b-test">The test's overhead</span><b>${dollars(instance.judging.usd)}</b><span class="small muted">judging by ${instance.judging.judges.map((id) => esc(judgeName(r, id))).join(" and ") || "no judge"} · charged to neither arm · <a href="#judges">their verdicts</a></span></aside></div>`;
+  const head = `<div class="runhead">${s.arms
+    .map((arm) => {
+      const a = instance.arms[arm];
+      return `<div class="rh ${arm}">${badge(arm)}<b>${a === undefined ? "–" : dollars(a.usd)}</b><span class="small muted">${a === undefined ? "did not run" : `${a.questions} answer${a.questions === 1 ? "" : "s"} · ${seconds(a.seconds)} · ${thousands(a.tokens)} tokens`}</span></div>`;
+    })
+    .join(
+      "",
+    )}<aside class="overhead"><span class="badge b-test">The test's overhead</span><b>${dollars(instance.judging.usd)}</b><span class="small muted">judging by ${instance.judging.judges.map((id) => esc(judgeName(r, id))).join(" and ") || "no judge"} · charged to neither arm · <a href="#judges">their verdicts</a></span></aside></div>`;
   const sections = questions
     .map(
       (q, at) =>
@@ -465,7 +470,15 @@ ${foldsHtml(s, where.run)}`;
           ["The doctor's cards, printed"],
         ],
         print: true,
-        body: `<p class="noprint small"><a href="${hrefTo(path, where.run)}">Back to the run</a> · showing the cards of: ${ARM_NAME[arm]} · ${s.arms.filter((it) => it !== arm).map((it) => `<a href="${hrefTo(path, where.print[it])}">show ${ARM_NAME[it]} instead</a>`).join(" · ")} · <a href="#" onclick="window.print();return false">Print this page</a></p>
+        body: `<p class="noprint small"><a href="${hrefTo(path, where.run)}">Back to the run</a> · showing the cards of: ${ARM_NAME[arm]} · ${s.arms
+          .filter((it) => it !== arm)
+          .map(
+            (it) =>
+              `<a href="${hrefTo(path, where.print[it])}">show ${ARM_NAME[it]} instead</a>`,
+          )
+          .join(
+            " · ",
+          )} · <a href="#" onclick="window.print();return false">Print this page</a></p>
 <h1>The doctor's cards, printed</h1><p class="muted">${esc(person)} · prepared: ${ARM_NAME[arm]} · ${esc(instance.model)} · ${esc(day(found.today))}</p>
 ${cards}`,
       }),

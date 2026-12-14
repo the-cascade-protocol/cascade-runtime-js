@@ -123,12 +123,15 @@ const cell = (
 /** The first arm's count right minus the second's, when both ran every question the group asked. */
 const difference = (group: readonly Entry[], arms: readonly Arm[]) => {
   if (arms.length < 2) return "";
-  const [pod, records] = arms.slice(0, 2).map((arm) =>
-    tally(group.map((e) => e.instance.arms[arm])),
-  ) as [ReturnType<typeof tally>, ReturnType<typeof tally>];
-  const ran = arms.slice(0, 2).every((arm) =>
-    group.every((e) => e.instance.arms[arm] !== undefined),
-  );
+  const [pod, records] = arms
+    .slice(0, 2)
+    .map((arm) => tally(group.map((e) => e.instance.arms[arm]))) as [
+    ReturnType<typeof tally>,
+    ReturnType<typeof tally>,
+  ];
+  const ran = arms
+    .slice(0, 2)
+    .every((arm) => group.every((e) => e.instance.arms[arm] !== undefined));
   if (!ran || pod.of !== records.of)
     return `<td data-cell="difference" class="n muted">–</td>`;
   const d = pod.right - records.right;
@@ -207,7 +210,9 @@ export function comparePage(entries: readonly Entry[], above: Above): string {
   const from = "compare.html";
   const reused = reuses(entries);
   const body = `<p class="small muted">Cascade evals · <a href="${hrefTo(from, "index.html")}">the front page</a> · <a href="${hrefTo(from, "how_it_works.html")}">how the test works</a></p>
-<h1>Runs side by side: ${armsOf(...entries.map((e) => e.results)).map(badge).join(" against ")}</h1>
+<h1>Runs side by side: ${armsOf(...entries.map((e) => e.results))
+    .map(badge)
+    .join(" against ")}</h1>
 <p class="lead">Every recorded run, with what each way of giving a model a person's records got right. The same model answers the same questions each way. &ldquo;Right&rdquo; counts the answer key's expected items said and its traps avoided, over every question asked, as counts, the same measure as the front page. The difference is the first arm minus the second: above zero, the first got more right.</p>
 <p class="small muted">Added up from each run's results.json. These are ${new Set(entries.flatMap((e) => e.results.cases.map((c) => c.id))).size} made-up people and a few sittings; read a count as what happened in that run, not as a rate to expect.${reused.size === 0 ? "" : ` Where every answer of an arm is word for word an earlier run's, its figure says so, because the counts then repeat: <a href="${REUSED_ISSUE}">#783</a> tracks it.`}</p>
 <h2>By run</h2>

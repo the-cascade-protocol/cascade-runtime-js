@@ -58,10 +58,12 @@ function headline(entries: readonly Entry[]): string {
   return `<div class="hl"><table class="headline"><thead><tr><th>Model</th><th>Runs</th>${arms.map((arm) => `<th>${ARM_NAME[arm]}: right</th>`).join("")}<th>Typical cost per answer<br><span class="tiny">${arms.map((arm) => ARM_NAME[arm]).join(" · ")}</span></th></tr></thead><tbody>${models
     .map((model) => {
       const own = entries.filter((it) => it.instance.model === model);
-      const cells = arms.map((arm) => {
-        const t = tally(own.map((it) => it.instance.arms[arm]));
-        return `<td data-arm="${arm}"><b>${t.right} of ${t.of}</b> ${dots(t)}${extras(t)}</td>`;
-      }).join("");
+      const cells = arms
+        .map((arm) => {
+          const t = tally(own.map((it) => it.instance.arms[arm]));
+          return `<td data-arm="${arm}"><b>${t.right} of ${t.of}</b> ${dots(t)}${extras(t)}</td>`;
+        })
+        .join("");
       const typical = arms.map((arm) =>
         dollars(
           median(own.flatMap((it) => perAnswer(it.instance.arms[arm]) ?? [])),
@@ -122,10 +124,12 @@ function citationTotals(entries: readonly Entry[]): string {
   const many = (n: number, one: string, more: string) =>
     `${n} ${n === 1 ? one : more}`;
   const named = [...models].sort().map((m) => esc(m));
-  const sums = armsOf(...entries.map((e) => e.results)).map((which) => {
-    const t = total(which);
-    return `<span data-total="${which}">${badge(which)} <b>${t.held} of ${t.of}</b></span>`;
-  }).join(" · ");
+  const sums = armsOf(...entries.map((e) => e.results))
+    .map((which) => {
+      const t = total(which);
+      return `<span data-total="${which}">${badge(which)} <b>${t.held} of ${t.of}</b></span>`;
+    })
+    .join(" · ");
   return `<section class="totals"><h2>Cited facts borne out, in all</h2>
 <p>A program checks each fact an answer cites against the record it names. Over ${many(entries.length, "run", "runs")} on this page, added up here from the recorded runs: ${sums} cited facts borne out.${repeated === 0 ? " The same figures stand under each run below." : ` ${many(repeated, "session", "sessions")} of answers a later run reused from an earlier run on this page are counted once, in the run that gave them; each run below shows all of its own.`}</p>
 <p class="small muted">The limit: these are ${many(people.size, "made-up person", "made-up people")} and ${many(models.size, "model", "models")} (${named.join(", ")}); runs vary, so read a total as what happened in these runs, not as a rate to expect.</p></section>`;
