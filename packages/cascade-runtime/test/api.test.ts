@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { answerChecker } from "../src/api-check.js";
+import { ajvOf, answerChecker } from "../src/api-check.js";
 import { API_VERSION, VERDICTS } from "../src/api.generated.js";
 import { answerProblems, checkedPod, vocabularyApi } from "./answers.js";
 
@@ -31,6 +31,23 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
         text,
         `${path} is stale: run node scripts/api.mjs`,
       );
+  });
+
+  it("compiles every api schema of the vocabulary under the runtime's strict ajv", async () => {
+    const found = await vocabularyApi();
+    assert.ok(
+      found,
+      "no cascade-vocabulary with an api/ folder is checked out beside this repository",
+    );
+    const ajv = await ajvOf(Object.values(found.schemas));
+    const failures: string[] = [];
+    for (const [file, schema] of Object.entries(found.schemas))
+      try {
+        ajv.getSchema((schema as { $id: string }).$id);
+      } catch (error) {
+        failures.push(`${file}: ${(error as Error).message}`);
+      }
+    assert.deepEqual(failures, []);
   });
 
   it("types what a schema says and refuses to guess at what it does not: a map, the keys of an allOf or a $ref, a key that names things and the properties it fills, a member key named exactly, a keyword it does not know, beside a $ref, a choice or a constant too", async () => {

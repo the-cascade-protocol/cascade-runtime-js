@@ -30,7 +30,7 @@ type Problem = ErrorObject<string, Record<string, unknown>, Schema>;
 type Schema = Record<string, unknown> & { description?: string };
 
 /** Ajv with the schemas of `schemas` added, loaded when first needed rather than with the runtime. */
-async function ajvOf(schemas: Iterable<object>): Promise<Ajv2020> {
+export async function ajvOf(schemas: Iterable<object>): Promise<Ajv2020> {
   const Ajv2020 = await ajvClass();
   const ajv = new Ajv2020({
     allErrors: true,
