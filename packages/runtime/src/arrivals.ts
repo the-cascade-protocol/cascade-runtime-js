@@ -1230,7 +1230,7 @@ async function serverRecord(
  * The adapters are asked for only once a document is found that the pod does not keep, and the pod's revisions are read
  * once the first such document is converted: an export whose documents it keeps all makes no import, and gives no name.
  * Gives the import's name, the documents it kept, the patient profiles the versions of its new revisions name, the files it wrote for each
- * record it revised, how many arrivals repeated a state the pod holds (A3, A4), and each source change time an arrival stated that its revision does not carry, being no
+ * record it revised, and each source change time an arrival stated that its revision does not carry, being no
  * `xsd:dateTime` that states its time zone.
  */
 export async function fileExport(
@@ -1244,14 +1244,11 @@ export async function fileExport(
   readonly documents: readonly string[];
   readonly patients: string[];
   readonly filesOf: ReadonlyMap<string, readonly string[]>;
-  readonly unchanged: number;
   readonly changeTimesDropped: readonly ChangeTimeDropped[];
   readonly notCarried: readonly NotCarried[];
   readonly schemaRulesBroken: readonly SchemaRuleBroken[];
 }> {
-  const { pod, writes, newStore, time, held: store } = context;
-  const repeating = new Set<string>();
-  const keptAlready = new Set<string>();
+  const { pod, writes, newStore, time } = context;
   const changeTimesDropped: ChangeTimeDropped[] = [];
   const notCarried: NotCarried[] = [];
   const schemaRulesBroken: SchemaRuleBroken[] = [];
@@ -1266,10 +1263,8 @@ export async function fileExport(
   for (const [done, found] of documents.entries()) {
     const documentIri = await documentName(found.bytes);
     if (kept.has(documentIri)) continue;
-    if ((await pod.read(layout.storedBytes.path(documentIri))) !== undefined) {
-      keptAlready.add(documentIri);
+    if ((await pod.read(layout.storedBytes.path(documentIri))) !== undefined)
       continue;
-    }
     const document: AdapterDocument = {
       iri: documentIri,
       bytes: found.bytes,
@@ -1321,7 +1316,6 @@ export async function fileExport(
       );
       for (const arrival of arriving) {
         const repeated = await held.repeats(arrival);
-        if (repeated) repeating.add(arrival.record.value);
         const older = repeated
           ? held.holding(arrival)
           : await held.revise(arrival, writes);
@@ -1378,17 +1372,12 @@ export async function fileExport(
         );
     }
   }
-  const unchanged = new Set([
-    ...repeating,
-    ...store.recordsBroughtBy([...keptAlready]),
-  ]).size;
   if (revisions === undefined || kept.size === 0)
     return {
       activity: undefined,
       documents: [],
       patients: [],
       filesOf: new Map(),
-      unchanged,
       changeTimesDropped,
       notCarried,
       schemaRulesBroken,
@@ -1422,7 +1411,6 @@ export async function fileExport(
     documents: [...kept.keys()],
     patients,
     filesOf,
-    unchanged,
     changeTimesDropped,
     notCarried,
     schemaRulesBroken,

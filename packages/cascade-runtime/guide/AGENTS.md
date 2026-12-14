@@ -147,16 +147,9 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
           await showPerson(`Not claimed: ${said.refused ?? said.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")}`);
       }
   if (options.match !== false && filed.activity) await pod.match(filed.activity);
-  const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles, unchanged } =
-    filed;
-  if (filed.wrote.length === 0 && unchanged > 0)
-    await showPerson(`Nothing new: you already had these ${unchanged}`);
-  await showPerson({
-    unclaimedProfiles,
-    disclaimedProfiles,
-    heldBackProfiles,
-    unchanged,
-  });
+  const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles } = filed;
+  if (filed.wrote.length === 0) await showPerson("Nothing new");
+  await showPerson({ unclaimedProfiles, disclaimedProfiles, heldBackProfiles });
   return filed;
 }
 
@@ -189,12 +182,7 @@ nothing and claims nothing. If a `bringIn` stopped before it claimed a profile, 
 `pod.store.review()` lists each profile a record names that no one has answered (`profile-unanswered`, with how many
 records name it), and each held back one (`profile-held-back`): claim from there, with the item's `answers`.
 
-`unchanged` is how many records arrived that the pod already held. Two kinds count: a record repeating a state the pod
-holds, so that no revision was written for it; and a record of a file the pod already keeps, which is not read again:
-the records the pod holds a revision of from that file, once each. A second import of the same files answers how many
-records they brought, so an app can show "Nothing new: you already had these 40" when `wrote` is empty and `unchanged`
-is above 0. A record of a kept file that only repeated a state the pod held is not among them, having counted when the
-file first arrived.
+When `wrote` is empty, nothing new arrived: show "Nothing new".
 
 ## Connect to a hospital
 
