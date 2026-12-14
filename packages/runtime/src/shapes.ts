@@ -138,10 +138,8 @@ export class Shapes {
         if (parsed.get(slot) === mine) parsed.delete(slot);
       });
     }
-    const [{ rest, constraints, terms, derived }, { Validator }] = await Promise.all([
-      held.reading,
-      shaclLoaded(),
-    ]);
+    const [{ rest, constraints, terms, derived }, { Validator }] =
+      await Promise.all([held.reading, shaclLoaded()]);
     return new Shapes(
       new Validator(dataset(rest)),
       constraints,
