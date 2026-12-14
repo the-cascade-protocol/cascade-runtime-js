@@ -54,7 +54,8 @@ const POD = `Your access: {PRONOUN_POSSESSIVE} records are in a pod, which you r
 It calls the pod's MCP server (cascade-mcp) and prints the tool's answer, then the call's number. \`{COMMAND} --list\`
 prints the tools and their input schemas. {PRONOUN_POSSESSIVE} pod is named "{POD}"; a tool that reads it takes that name as
 "pod". Start with \`counts\` and \`list_subjects\`, then read entries with \`list_entries\` (by kind, status or name, a
-page at a time: read on with the page's "next" as "cursor") and \`get_entry\`. Each entry has an id, an IRI such as
+page at a time: read on with the page's "next" as "cursor") and \`get_entry\`; list rows carry no values, so read a
+result's values over time with \`find_changes\`, \`lab_series\` and \`timeline\`. Each entry has an id, an IRI such as
 urn:cascade:entry:…, which is what a fact cites. For example:
 
   {COMMAND} list_entries '{"pod": "{POD}", "kind": "medication", "status": "active"}'

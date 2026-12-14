@@ -24,14 +24,14 @@ export interface HeldPart {
 /**
  * What the pod holds of one field of an entry (`fields` is that field alone), or of one part of it with the parts beneath
  * it, the way the pod holds it and never worded. Records that hold exactly the same are one item, each of them in
- * `records` and each source of them in `sources` by its short name; two records that differ are two items, so one
+ * `records` and each source of them in `sources` by its record's IRI; two records that differ are two items, so one
  * record's schedule is never shown with another's dose. Items come by record, then by part, so an app groups the
  * dosages of one record by `records`.
  */
 export interface HeldItem {
   /** The member records that state it, by IRI, in order; none for a value of the entry as a whole. */
   readonly records: readonly string[];
-  /** The sources that state it, by short name (`S3`); none for a value of the entry as a whole. */
+  /** The records that state it, by IRI, as sources; none for a value of the entry as a whole. */
   readonly sources: readonly string[];
   readonly part?: string;
   readonly fields: readonly HeldField[];
@@ -44,10 +44,6 @@ type Stated = {
   source: string | undefined;
   record: string | undefined;
 };
-
-/** Source short names in the order a compact read numbers them. */
-export const bySourceNumber = (a: string, b: string) =>
-  Number(a.slice(1)) - Number(b.slice(1));
 
 const byName = (a: HeldField, b: HeldField) =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
@@ -72,7 +68,7 @@ function joined(stated: readonly Stated[]): HeldItem[] {
   return [...items.values()]
     .map(({ content, sources, records }) => ({
       records: [...records].sort(),
-      sources: [...sources].sort(bySourceNumber),
+      sources: [...sources].sort(),
       ...content,
     }))
     .sort(
@@ -178,7 +174,7 @@ const words = (name: string) =>
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const last = (part: string) => part.slice(part.lastIndexOf("/") + 1);
 
-/** A value as a person reads it: by its label and then its code when it has a label, else as the compact read shows a code. */
+/** A value as a person reads it: by its label and then its code when it has a label, else as a code. */
 const valueOf = ({ value, label }: HeldField) =>
   label === undefined
     ? (shownCode(value) ?? value)

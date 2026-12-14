@@ -316,7 +316,7 @@ export async function evidenceOf(o: {
   reading: readonly string[];
   /** The files the job read whole, as its checks found them. */
   read?: readonly string[];
-  /** The provenance of the entry a cite names, by its IRI or its handle. */
+  /** The provenance of the entry a cite names, by its IRI. */
   provenance: (
     entry: string,
   ) => EntryProvenance | undefined | Promise<EntryProvenance | undefined>;

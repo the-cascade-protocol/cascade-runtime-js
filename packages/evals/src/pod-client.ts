@@ -28,24 +28,30 @@ const IDLE_MS = 10 * 60_000;
 /** How long a call waits for its job's server to start. */
 const START_MS = 60_000;
 
-/** Every pod entry an answer names, in the order first named. */
+/** Every pod entry an answer names, in the order first named: by the tools' `urn:cascade:entry:` id, or by the pod address a recorded run holds. */
 export function entriesIn(value: unknown, found = new Set<string>()): string[] {
   if (typeof value === "string") {
-    if (value.startsWith("pod://") && value.includes("#")) found.add(value);
+    if (
+      value.startsWith("urn:cascade:entry:") ||
+      (value.startsWith("pod://") && value.includes("#"))
+    )
+      found.add(value);
   } else if (Array.isArray(value)) for (const it of value) entriesIn(it, found);
   else if (typeof value === "object" && value !== null)
     for (const it of Object.values(value)) entriesIn(it, found);
   return [...found];
 }
 
-function rowsIn(value: unknown): number {
+export function rowsIn(value: unknown): number {
   if (Array.isArray(value)) return value.length;
   if (typeof value === "object" && value !== null) {
-    const { total, rows, views } = value as {
+    const { items, total, rows, views } = value as {
+      items?: unknown;
       total?: unknown;
       rows?: unknown;
       views?: unknown;
     };
+    if (Array.isArray(items)) return items.length;
     if (typeof total === "number") return total;
     if (Array.isArray(rows)) return rows.length;
     if (Array.isArray(views))

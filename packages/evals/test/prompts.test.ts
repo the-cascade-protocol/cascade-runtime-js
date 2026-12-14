@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
 import { checkInput } from "cascade-runtime/check";
 import { schemaOf } from "cascade-runtime/tools";
 import { toolsFor } from "cascade-runtime/tools/propose";
-import { type Arm, sessionPrompt } from "../src/prompts.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { replayKit } from "cascade-runtime/fixtures";
+import { mcpServer } from "../src/pod-client.js";
+import { ARM_PARTS, type Arm, sessionPrompt } from "../src/prompts.js";
 
 const command = "node cli.js pod --run run --job job";
 const escaped = command.replaceAll(".", "\\.");
+
+const arms = Object.keys(ARM_PARTS) as Arm[];
 
 const promptOf = (arm: Arm) =>
   sessionPrompt({
@@ -30,7 +39,7 @@ describe("What the prompts tell the model to run · sessionPrompt(), toolsFor()"
 
   it("names, in each arm's prompt, only tools the door offers, and calls them with input their schema accepts", () => {
     const named: string[] = [];
-    for (const arm of ["pod", "records"] as const) {
+    for (const arm of arms) {
       const prompt = promptOf(arm);
       const called = [
         ...prompt.matchAll(new RegExp(`${escaped} (\\w+)(?: '([^']*)')?`, "g")),
@@ -63,9 +72,60 @@ describe("What the prompts tell the model to run · sessionPrompt(), toolsFor()"
       ["a compact read", /compact/i],
       ["a column of the entry's facts", /\bcolumn\b/i],
     ] as const;
-    for (const arm of ["pod", "records"] as const) {
+    for (const arm of arms) {
       for (const [what, pattern] of given)
         assert.doesNotMatch(promptOf(arm), pattern, `${arm} names ${what}`);
     }
+  });
+
+  describe("the call the pod arm's prompt shows, run on a pod", () => {
+    let folder: string;
+    let client: Client;
+    const read = async (input: Record<string, unknown>) => {
+      const result = await client.callTool({
+        name: "list_entries",
+        arguments: input,
+      });
+      const [first] = result.content as { text: string }[];
+      return JSON.parse(first!.text) as {
+        items: { id: string }[];
+        next?: string;
+      };
+    };
+
+    before(
+      async () => {
+        folder = await mkdtemp(join(tmpdir(), "cascade-evals-prompts-"));
+        await replayKit("tamsin-vale", join(folder, "tamsin-vale"), {
+          through: "J1",
+        });
+        client = new Client({ name: "test", version: "0.0.0" });
+        await client.connect(
+          new StdioClientTransport(
+            mcpServer({ mcp: undefined, pods: folder } as never),
+          ),
+        );
+      },
+      { timeout: 120_000 },
+    );
+
+    after(async () => {
+      await client?.close();
+      await rm(folder, { recursive: true, force: true, maxRetries: 5 });
+    });
+
+    it("answers with items whose id is a `urn:cascade:entry:` IRI and a `next` that `cursor` takes", async () => {
+      const [, shown] = promptOf("pod").match(/ list_entries '([^']*)'/)!;
+      const input = JSON.parse(
+        shown!.replace("{POD}", "tamsin-vale"),
+      ) as Record<string, unknown>;
+      const all = { pod: input.pod };
+      const first = await read({ ...all, limit: 1 });
+      assert.match(first.items[0]!.id, /^urn:cascade:entry:/);
+      assert.ok(first.next !== undefined, "a page of one has a next");
+      const second = await read({ ...all, limit: 1, cursor: first.next });
+      assert.match(second.items[0]!.id, /^urn:cascade:entry:/);
+      assert.notEqual(second.items[0]!.id, first.items[0]!.id);
+    });
   });
 });

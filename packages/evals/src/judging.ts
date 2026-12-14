@@ -148,7 +148,7 @@ async function packetBody(
   );
 }
 
-/** The words of who wrote a source, without the short name that would say a compact read named it. */
+/** The words of who wrote a source, without the short name (`S12 `) a recorded run's sources lead with. */
 const writer = (source: string) => source.replace(/^S\d+ /, "");
 
 /**

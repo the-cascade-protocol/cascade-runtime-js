@@ -30,7 +30,7 @@ export const REPLY_CONTRACT = `{EXAMPLE}
     field's name, as get_entry's fields give it (the whole IRI, or just
     the part after the last "#"); the program then shows that field, the whole
     part under it if it links one, and the whole part it sits on if it sits on one, as the pod holds it. When the entry came from more than one source and your point
-    rests on what one of them says, "source": that record's IRI, as get_entry gives the entry's members.
+    rests on what one of them says, "source": that record's IRI, the member's "record" in get_entry (not the numeric "sources" of a list row).
   - "absences": each thing you say the records lack: "what"; "match", the codes and words a record of it would carry
     ({"codes": [...], "terms": [...]}), with "after": "YYYY-MM-DD" whenever the absence is about a period ("since
     February", "after the stool test", "in the last year"), since only a record from that day on would count against
