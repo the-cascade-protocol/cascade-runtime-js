@@ -82,23 +82,24 @@ export class PodIndex {
    */
   async take(files: readonly (string | WrittenFile)[]): Promise<Took> {
     let started = performance.now();
-    const parsed: [string, readonly Triple[]][] = [];
     const held = this.store.db.prepare("SELECT 1 FROM file WHERE path = ?");
-    for (const file of files) {
-      const { path, triples } =
-        typeof file === "string" ? { path: file } : file;
-      if (!this.#loads(path) || held.get(path) !== undefined) continue;
-      if (triples !== undefined) {
-        parsed.push([path, triples]);
-        continue;
-      }
-      const bytes = await this.pod.read(path);
-      if (bytes === undefined) throw new Error(`${path} is not in the pod`);
-      parsed.push([
-        path,
-        await this.#parser.parse(bytes, this.address + encodeURI(path)),
-      ]);
-    }
+    const wanted = files
+      .map((file) => (typeof file === "string" ? { path: file } : file))
+      .filter(({ path }) => this.#loads(path) && held.get(path) === undefined);
+    // Read and parsed several at a time, so one file's read and decryption overlap another's; taken in in order.
+    const parsed = await inOrder(
+      wanted,
+      READING,
+      async ({ path, triples }): Promise<[string, readonly Triple[]]> => {
+        if (triples !== undefined) return [path, triples];
+        const bytes = await this.pod.read(path);
+        if (bytes === undefined) throw new Error(`${path} is not in the pod`);
+        return [
+          path,
+          await this.#parser.parse(bytes, this.address + encodeURI(path)),
+        ];
+      },
+    );
     const parse = performance.now() - started;
     started = performance.now();
     const since = this.store.worked;
@@ -139,6 +140,35 @@ export class PodIndex {
       this.#rows.workOutAll();
     });
   }
+}
+
+/** How many of a take's files are read at once. */
+const READING = 16;
+
+/** `work` done on each of `items`, at most `limit` at a time, its results in the items' order; none starts after one fails. */
+async function inOrder<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const at = next++;
+      try {
+        results[at] = await work(items[at] as T);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  return results;
 }
 
 /**

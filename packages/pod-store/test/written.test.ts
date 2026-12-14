@@ -34,7 +34,7 @@ function said([path, [s, p, o]]: readonly [string, Triple]): string {
 }
 
 describe("a step's files taken into the store", () => {
-  it("are taken from their statements, and hold the rows a read back of the same files holds", async () => {
+  it("are taken from their statements, and hold the rows a read back of the same files, 16 at a time, holds", async () => {
     const files = new MemoryFiles(ADDRESS);
     const time = new StoryTime();
     const written: WrittenFile[] = [];
@@ -69,8 +69,32 @@ describe("a step's files taken into the store", () => {
 
     const stated = new PodIndex(newPodStore(), files, ADDRESS);
     const took = await stated.take(written);
-    const readBack = new PodIndex(newPodStore(), files, ADDRESS);
-    const read = await readBack.take(written.map(({ path }) => path));
+    // Read back from a disk that answers several reads at once, each later read of a run of 16 answered first.
+    let reading = 0;
+    let most = 0;
+    let asked = 0;
+    const slow = {
+      read: async (path: string) => {
+        reading += 1;
+        most = Math.max(most, reading);
+        const late = 16 - (asked++ % 16);
+        await new Promise((done) => setTimeout(done, late));
+        reading -= 1;
+        return files.read(path);
+      },
+    };
+    const readBack = new PodIndex(newPodStore(), slow, ADDRESS);
+    const paths = written.map(({ path }) => path);
+    const read = await readBack.take(paths);
+    assert.equal(most, 16, "reads up to 16 files at a time");
+    assert.deepEqual(
+      readBack.store.db
+        .prepare("SELECT path FROM file ORDER BY id")
+        .all()
+        .map((row) => row["path"]),
+      paths.filter((path) => path.endsWith(".ttl")),
+      "takes the files in in the order given, whatever order their reads end in",
+    );
 
     const rdf = written.filter(({ path }) => path.endsWith(".ttl"));
     assert.deepEqual(
