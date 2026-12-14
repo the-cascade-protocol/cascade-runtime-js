@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs, {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -221,6 +222,42 @@ test("a sealed store with one byte changed, a page of an older copy of itself sp
   const rebuilt = await keptStore(files, ADDRESS, beside, inputs);
   assert.equal(rebuilt.made, true);
   await rebuilt.close?.();
+});
+
+test("a sealed store is made again when a write-ahead log with frames is beside it as it opens", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "planted.db");
+  const beside = { path, revision: () => Promise.resolve("one"), ...sealing };
+  const first = await keptStore(files, ADDRESS, beside, inputs);
+  const listed = names(first.reads.entries({ kind: "allergy" }));
+  await first.close?.();
+
+  // The log of a session that wrote to a copy and did not close: frames the kept file does not hold.
+  const copy = join(folder, "planted-copy.db");
+  copyFileSync(path, copy);
+  const writer = openDatabase(copy, { key: KEY });
+  writer.exec("CREATE TABLE planted (v TEXT)");
+  const frames = readFileSync(`${copy}-wal`);
+  assert.ok(frames.length > 0);
+  writer.close();
+
+  // Planted as the store is moved to its working name, so after nothing has checked the log and before the file is opened.
+  const rename = fs.renameSync;
+  mock.method(fs, "renameSync", (from: string, to: string) => {
+    rename(from, to);
+    if (to === `${path}-open`) writeFileSync(`${to}-wal`, frames);
+  });
+  syncBuiltinESMExports();
+  try {
+    const opened = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(opened.made, true);
+    assert.deepEqual(names(opened.reads.entries({ kind: "allergy" })), listed);
+    await opened.close?.();
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });
 
 test("a store a session left without closing is made again, while that session still has it open", async () => {

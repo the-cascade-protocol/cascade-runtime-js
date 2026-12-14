@@ -302,6 +302,15 @@ async function writtenWhole(path: string, bytes: Buffer): Promise<void> {
   await moved(writing, path);
 }
 
+/** The size of the file at `path`, 0 if there is none. */
+function logSize(path: string): number {
+  try {
+    return lstatSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
 /** Whether the file and its logs are gone: false when one cannot be removed, as Windows refuses for a file held open. */
 function removed(path: string): boolean {
   try {
@@ -341,6 +350,10 @@ function sealedShelf(key: Uint8Array): StoreShelf {
       let db: ReturnType<typeof openDatabase> | undefined;
       try {
         await moved(path, open);
+        // A kept file was truncated and closed, so it has no log: a log with frames is another file's, planted to be
+        // replayed over the file the seal's digest covers.
+        if (logSize(`${open}-wal`) > 0)
+          throw new Error("a log beside a kept store");
         const kept = unsealed(readFileSync(seal), sealKey);
         if (
           kept?.revision === revision &&
@@ -348,6 +361,10 @@ function sealedShelf(key: Uint8Array): StoreShelf {
           kept.sha256 === digestOf(open, false)
         ) {
           db = openDatabase(open, { key });
+          // The same, as the engine sees it, should a log have been planted after the check above.
+          const [log] = db.prepare("PRAGMA wal_checkpoint(PASSIVE)").all();
+          if (Number((log as { log?: unknown } | undefined)?.log ?? 0) > 0)
+            throw new Error("a log beside a kept store");
           working(db);
           // Reads every page into the cache, each checked as it is unsealed: the reads after it are then as fast as on
           // a store just made (1.8 s for a 2,197-entry pod's lab values without it, 0.9 s with).

@@ -49,13 +49,14 @@ interface DatabaseOptions {
 }
 
 /**
- * The key is given in SQLite3 Multiple Ciphers' raw form, `raw:` and its 32 bytes, so it is used as it is, with no key
- * derivation; as a passphrase, one whose own first bytes were `raw:` would be refused. It is copied once into a buffer
+ * The key is given in SQLite3 Multiple Ciphers' raw form, `raw:bin:` and its 32 bytes, so it is used as it is, with no
+ * key derivation. `bin:` is needed: after `raw:` the engine looks for a second prefix, and strips one that the key's own
+ * first bytes spell (`bin:`, `hex:`), which leaves a key of the wrong length that it refuses. It is copied once into a buffer
  * the binding reads, and that copy is zeroed as soon as it has.
  */
 function keyed(db: Binding, key: Uint8Array): void {
   db.pragma("cipher='chacha20'");
-  const copy = Buffer.concat([Buffer.from("raw:"), key]);
+  const copy = Buffer.concat([Buffer.from("raw:bin:"), key]);
   try {
     db.key(copy);
   } finally {
