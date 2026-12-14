@@ -2133,7 +2133,7 @@ const DEFINITIONS: Definition[] = [
       },
   ),
   then(
-    "the review's profile-unanswered item of {name} carries no answers",
+    "the review's profile-unanswered items leave out {name}",
     ([words]) =>
       async (reading) => {
         const profile = await reading.words.thing(String(words));
@@ -2141,11 +2141,9 @@ const DEFINITIONS: Definition[] = [
           ({ kind, names }) =>
             kind === "profile-unanswered" && names.includes(profile),
         );
-        if (items.length !== 1)
-          return `the review lists ${items.length} unanswered items of ${String(words)}`;
-        return items[0]!.answers === undefined
+        return items.length === 0
           ? undefined
-          : `its item carries answers: ${Object.keys(items[0]!.answers).join(", ")}`;
+          : `the review lists ${items.length} unanswered items of ${String(words)}`;
       },
   ),
   then("{records} is/are in no entry", ([words]) => async (reading) => {

@@ -71,6 +71,11 @@ interface JudgmentRef {
   /** The member it is from, for a judgment that has one (a link: the record or note given for, or about, the others). */
   readonly from?: string;
   readonly fromRef?: string;
+  /** The revision a Before puts earlier, of the two it names, for a judgment that has one. */
+  readonly earlier?: string;
+  readonly earlierRef?: string;
+  /** Every member it names, as references, so a Before's later revision, or an Erroneous over a revision, reads apart; left out unless each has one. */
+  readonly members?: readonly string[];
 }
 
 export interface RecordRead {
@@ -340,8 +345,8 @@ export interface ReviewItem {
   readonly records?: number;
   /**
    * Of a `profile-unanswered` item whose profile is a patient profile, the two bodies of `judge` that answer it, without
-   * the `id` a screen adds. None for a related person a record names as its patient, which `judge` takes no About over,
-   * and where the pod has no one subject.
+   * the `id` a screen adds. None where the pod has no one subject, and where the item's reference is not a patient-profile: one,
+   * which `judge` takes no About over.
    */
   readonly answers?: {
     readonly isMe: ProfileAnswer<"about">;
@@ -553,16 +558,31 @@ export class Reads {
     );
   }
 
+  /** The judgments naming a thing, or a revision of it, as a member, each once. */
   #judgments(member: string): JudgmentRef[] {
+    const key = short(member);
+    const members = this.db.prepare(
+      "SELECT member FROM judgment_member WHERE judgment = ?",
+    );
     return this.db
       .prepare(
-        `SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, ${STANDS("j.iri")} AS stands
-         FROM judgment_member m JOIN judgment j ON j.iri = m.judgment
-         WHERE m.member = ? ORDER BY j.generated_at_instant, j.iri`,
+        `SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, j.earlier_member, ${STANDS("j.iri")} AS stands
+         FROM judgment j
+         WHERE j.iri IN (
+           SELECT judgment FROM judgment_member WHERE member = ?
+           UNION
+           SELECT m.judgment FROM revision r JOIN judgment_member m ON m.member = r.iri WHERE r.record = ?)
+         ORDER BY j.generated_at_instant, j.iri`,
       )
-      .all(short(member))
+      .all(key, key)
       .map((row) => {
         const from = iri(row, "from_member");
+        const earlier = iri(row, "earlier_member");
+        const refs = members
+          .all(short(String(row["iri"])))
+          .map((each) => long(String(each["member"])))
+          .sort()
+          .map((each) => this.#references.of(each));
         return {
           id: long(String(row["iri"])),
           ...refd("ref", this.#references.of(long(String(row["iri"])))),
@@ -573,6 +593,12 @@ export class Reads {
           ...(from === null
             ? {}
             : { from, ...refd("fromRef", this.#references.of(from)) }),
+          ...(earlier === null
+            ? {}
+            : { earlier, ...refd("earlierRef", this.#references.of(earlier)) }),
+          ...(refs.length > 0 && refs.every((each) => each !== undefined)
+            ? { members: refs as string[] }
+            : {}),
         };
       });
   }
