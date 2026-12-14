@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { before, describe, it, test } from "node:test";
-import { Facts } from "../src/index.js";
+import type { Database } from "@cascade-runtime/runtime";
+import { type EntrySummary, Facts, type PodStore } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
+import { labsStore } from "./lab-results.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // Kestrel Harbor's C-CDA of Priya's (the vocabulary's conformance/priya-natarajan, E3) imported into a pod with no
@@ -73,6 +75,136 @@ describe("what a screen reads of each entry, from the store", () => {
   it("names no table as joining an entry no matcher Same joined", () => {
     assert.deepEqual(priya.index.facts.joinedBy(), []);
   });
+});
+
+// The 2,000 results are built once, for the tests that read them.
+let large: Promise<PodStore> | undefined;
+const twoThousand = () => (large ??= labsStore(2000));
+
+/** The plan of each statement prepared on `db` through `read` whose text holds `marker`, with no value bound. */
+function plansOf(
+  db: Database,
+  marker: string,
+  read: (spied: Database) => void,
+): string[] {
+  const asked: string[] = [];
+  read(
+    new Proxy(db, {
+      get: (target, key) =>
+        key === "prepare"
+          ? (sql: string) => (asked.push(sql), target.prepare(sql))
+          : Reflect.get(target, key).bind?.(target),
+    }),
+  );
+  return asked
+    .filter((sql) => sql.includes(marker))
+    .map((sql) =>
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...Array<null>(sql.split("?").length - 1).fill(null))
+        .map((row) => String(row["detail"]))
+        .join("\n"),
+    );
+}
+
+test("lab results are read in time linear in their number, each with the value its shape gives", async () => {
+  const store = await twoThousand();
+  const [plan] = plansOf(
+    store.db,
+    "cascade:resultQuantity",
+    (spied) => new Facts(spied),
+  );
+  // By the property alone SQLite walks every statement of it the pod holds, for each result.
+  assert.ok(plan);
+  assert.doesNotMatch(plan, /other_value/);
+  const small = new Facts((await labsStore(500)).db);
+  const big = new Facts(store.db);
+  const best = { small: Infinity, large: Infinity };
+  let rows: ReturnType<Facts["labResults"]> = [];
+  // Interleaved, so both sizes see the same load.
+  for (let run = 0; run < 3; run++) {
+    let started = performance.now();
+    small.labResults();
+    best.small = Math.min(best.small, performance.now() - started);
+    started = performance.now();
+    rows = big.labResults();
+    best.large = Math.min(best.large, performance.now() - started);
+  }
+  const shown = new Map(
+    rows.map(({ lead, value, unit }) => [lead, { value, unit }]),
+  );
+  assert.equal(rows.length, 2000);
+  assert.deepEqual(
+    [4, 5, 6, 7].map((n) => shown.get(`urn:x:r${n}`)),
+    [
+      { value: "<4.5", unit: "mg/dl" },
+      { value: "5:80", unit: undefined },
+      { value: "6-15", unit: undefined },
+      { value: "negative", unit: "qual" },
+    ],
+  );
+  // Four times the results cost about four times as much; a quadratic read costs sixteen times.
+  assert.ok(
+    best.large < best.small * 12,
+    `${best.small} ms for 500, ${best.large} ms for 2000`,
+  );
+});
+
+test("an entry list gives a result's value, unit and flag as the lab results do, and a term of it at the cost of an own field", async () => {
+  const store = await twoThousand();
+  // By the property alone SQLite walks every statement of it the pod holds, for each field asked.
+  const plans = plansOf(
+    store.db,
+    "other_subject",
+    (spied) => new EntryCalls(spied),
+  );
+  assert.equal(plans.length, 2);
+  for (const plan of plans) assert.doesNotMatch(plan, /other_value/);
+  const calls = new EntryCalls(store.db);
+  const every = (fields: string[]) => {
+    const items: EntrySummary[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = calls.entries({
+        kind: "lab-result",
+        fields,
+        limit: 500,
+        cursor,
+      });
+      items.push(...(page.items as EntrySummary[]));
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return items;
+  };
+  const best = (fields: string[]) => {
+    const times: number[] = [];
+    for (let run = 0; run < 3; run++) {
+      const started = performance.now();
+      every(fields);
+      times.push(performance.now() - started);
+    }
+    return Math.min(...times);
+  };
+  const own = best(["date"]);
+  const stated = every(["id", "value", "unit", "flag", "testName"]);
+  const labs = new Map(
+    new Facts(calls.db).labResults().map((lab) => [lab.entry, lab]),
+  );
+  assert.equal(stated.length, 2000);
+  for (const item of stated) {
+    const lab = labs.get(String(item["id"] ?? ""));
+    assert.equal(item["value"], lab?.value);
+    assert.equal(item["unit"], lab?.unit);
+  }
+  const quantity = stated.find(({ testName }) => testName === "Test 4");
+  assert.equal(quantity?.["flag"], "H");
+  assert.deepEqual(
+    stated.find(({ testName }) => testName === "Test 5")?.["flag"],
+    ["A", "N"],
+  );
+  // A term costs about an own field and a result's value a few times it; scanning the pod for each cost ninety times.
+  assert.ok(best(["testName"]) < own * 5, `${own} ms own`);
+  assert.ok(best(["value", "unit", "flag"]) < own * 30, `${own} ms own`);
 });
 
 test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {

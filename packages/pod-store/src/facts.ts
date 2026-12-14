@@ -90,13 +90,17 @@ const pick = (column: string, property: string) =>
 
 /** The first statement of `property` by the current version of `member` (a joined `current`), to a column. */
 const from = (column: string, member: string, property: string) =>
-  `(SELECT MIN(value.object) FROM other value WHERE value.subject = ${member}.version
+  `(SELECT MIN(value.object) FROM other value INDEXED BY other_subject WHERE value.subject = ${member}.version
     AND value.predicate = '${property}') AS ${column}`;
 
-/** A value of the node the version states by `via`: the quantity, ratio parts or range ends of a result. */
+/**
+ * A value of the node the version states by `via`: the quantity, ratio parts or range ends of a result. By the nodes'
+ * names: by the property alone, SQLite reads every statement of it the pod holds, for each result.
+ */
 const nested = (column: string, via: string, property: string) =>
-  `(SELECT value.object FROM other node JOIN other value ON value.subject = node.object AND value.predicate = '${property}'
-    WHERE node.subject = current.version AND node.predicate = '${via}' ORDER BY value.object LIMIT 1) AS ${column}`;
+  `(SELECT MIN(value.object) FROM other node INDEXED BY other_subject
+      JOIN other value INDEXED BY other_subject ON value.subject = node.object AND value.predicate = '${property}'
+    WHERE node.subject = current.version AND node.predicate = '${via}') AS ${column}`;
 
 /** What a result states of its value and unit, each a column of the lab results query or a statement of the version. */
 interface ResultParts {
@@ -273,7 +277,7 @@ export class Facts {
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     const label = (thing: string) =>
       `COALESCE((SELECT label FROM activity WHERE iri = ${thing}), (SELECT label FROM agent WHERE iri = ${thing}),
-         (SELECT object FROM other WHERE subject = ${thing} AND predicate = 'rdfs:label' ORDER BY object LIMIT 1))`;
+         (SELECT object FROM other INDEXED BY other_subject WHERE subject = ${thing} AND predicate = 'rdfs:label' ORDER BY object LIMIT 1))`;
     this.#from = db.prepare(
       `WITH asked (record) AS (SELECT ?), said (thing, n) AS (
          SELECT act.activity, 1 FROM current JOIN revision_activity act ON act.revision = current.revision
