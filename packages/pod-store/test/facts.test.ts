@@ -78,6 +78,21 @@ describe("what a screen reads of each entry, from the store", () => {
     ]);
   });
 
+  it("gives a lab result's source as the hospital that wrote it, apart from the import and the document it came in", () => {
+    const lead = priya.index.facts.labResults()[0]?.lead ?? "";
+    const { from, writers, documents, activities } =
+      priya.index.facts.recordFrom(lead);
+    // The hospital is no label of an agent, but the name of its organization's record.
+    assert.deepEqual(
+      [from, writers, activities],
+      [["C-CDA download"], ["Kestrel Harbor Hospital"], ["C-CDA download"]],
+    );
+    // The file's name and the day it was retrieved are written by no file import: the document is its content's name.
+    assert.equal(documents.length, 1);
+    assert.match(documents[0]?.id ?? "", /^ni:\/\/\/sha-256;/);
+    assert.deepEqual(Object.keys(documents[0] ?? {}), ["id"]);
+  });
+
   it("names no table as joining an entry no matcher Same joined", () => {
     assert.deepEqual(priya.index.facts.joinedBy(), []);
   });
@@ -246,7 +261,7 @@ test("a record's source and a medication's own values are read by the subject, n
   assert.doesNotMatch(where, /other_value/);
   // The writers of an entry session and the names they have are found by key too, never by a scan of a table.
   assert.match(where, /SEARCH role USING PRIMARY KEY/);
-  assert.doesNotMatch(where, /SCAN (?!asked|CONSTANT ROW)/);
+  assert.doesNotMatch(where, /SCAN (?!asked|said|CONSTANT ROW)/);
   const [medications] = plansOf(
     store.db,
     "cascade:medicationUseStartDate",
@@ -362,8 +377,8 @@ test("a lab result gives the bounds of its reference range with their units, one
 });
 
 test("a record's source gives its writers, documents and activities apart, beside the flat list of names", async () => {
-  // A FHIR pull (the import is labelled "FHIR pull", its document has no label, its author is the source's name), a
-  // C-CDA download (a labelled document by a hospital), a family member's entry session, the patient's own, a model's
+  // A FHIR pull (the import is labelled "FHIR pull", its document has no label but the day it was pulled, its author is
+  // the source's name), a C-CDA download (a labelled document by a hospital, retrieved twice), a family member's entry session, the patient's own, a model's
   // own, a person nothing names, and a record with no revision.
   const store = newPodStore();
   await loadTurtle(
@@ -376,9 +391,12 @@ test("a record's source gives its writers, documents and activities apart, besid
      :nobody a prov:Person .
      :bot a prov:SoftwareAgent ; rdfs:label "Helper model" .
      :pull a cascade:DocumentImport , prov:Activity ; rdfs:label "FHIR pull" .
-     :pulled a prov:Entity ; prov:wasAttributedTo [ rdfs:label "Riverside Pediatrics" ] .
+     :pulled a prov:Entity ; prov:wasAttributedTo [ rdfs:label "Riverside Pediatrics" ] ;
+       pav:retrievedOn "2026-12-13T00:00:00Z"^^xsd:dateTime .
      :download a cascade:DocumentImport , prov:Activity ; rdfs:label "C-CDA download" .
-     :summary a prov:Entity ; rdfs:label "Discharge summary" ; prov:wasAttributedTo :hospital .
+     :summary a prov:Entity ; rdfs:label "Discharge summary" ; prov:wasAttributedTo :hospital ;
+       pav:retrievedFrom <https://portal.example/summary.xml> ;
+       pav:retrievedOn "2025-03-05T10:00:00Z"^^xsd:dateTime , "2025-03-02T10:00:00Z"^^xsd:dateTime .
      :byMom a cascade:HandEntrySession , prov:Activity ; rdfs:label "entered by hand" ;
        prov:qualifiedAssociation [ prov:agent :mom ; prov:hadRole cascade:AuthorRole , cascade:RelatedPersonRole ] ,
          [ prov:agent :nobody ; prov:hadRole cascade:EntererRole ] .
@@ -419,13 +437,20 @@ test("a record's source gives its writers, documents and activities apart, besid
   assert.deepEqual(parts("fhir"), {
     from: ["FHIR pull", "Riverside Pediatrics"],
     writers: ["Riverside Pediatrics"],
-    documents: [],
+    documents: [{ id: "urn:x:pulled", retrieved: "2026-12-13T00:00:00Z" }],
     activities: ["FHIR pull"],
   });
   assert.deepEqual(parts("ccda"), {
     from: ["C-CDA download", "Discharge summary", "Riverside Pediatrics"],
     writers: ["Riverside Pediatrics"],
-    documents: ["Discharge summary"],
+    documents: [
+      {
+        id: "urn:x:summary",
+        label: "Discharge summary",
+        retrieved: "2025-03-02T10:00:00Z",
+        retrievedFrom: "https://portal.example/summary.xml",
+      },
+    ],
     activities: ["C-CDA download"],
   });
   // The person who said it is the writer, not the one who typed it, nor the session's label.

@@ -78,6 +78,14 @@ interface JudgmentHeld {
   readonly retracted: boolean;
 }
 
+/** A document a revision came from, as far as the pod states it. */
+interface RecordDocument {
+  readonly id: string;
+  readonly label?: string;
+  readonly retrieved?: string;
+  readonly retrievedFrom?: string;
+}
+
 /**
  * A record as a person is shown it: its label, where its current revision came from, and when the runtime wrote that
  * revision.
@@ -93,8 +101,14 @@ interface RecordFrom {
    * patient". An agent nothing names is left out. Never an import's or an entry session's own label.
    */
   readonly writers: readonly string[];
-  /** The labels of the documents the revision came from. */
-  readonly documents: readonly string[];
+  /**
+   * The documents the revision came from, each once. A document is named by its content (`id`, a `ni:` IRI) and carries
+   * a label, the day it was `retrieved` (the earliest `pav:retrievedOn` it states, as written) and where from
+   * (`retrievedFrom`) only when its import wrote them. A pull writes the day and no label; a C-CDA file imported by
+   * hand writes neither, and no import writes the file's name: such a document is its `id` alone, and `arrived` is when
+   * the runtime kept it.
+   */
+  readonly documents: readonly RecordDocument[];
   /** The labels of the imports and entry sessions that generated the revision. */
   readonly activities: readonly string[];
 }
@@ -339,8 +353,12 @@ export class Facts {
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
            WHERE current.record = (SELECT record FROM asked) AND wrote.agent IS NOT NULL)
        SELECT n, CASE WHEN n < 4 THEN ${label("thing")} END AS said,
-              CASE WHEN n >= 3 THEN ${writer("thing")} END AS writer
-       FROM said ORDER BY n, said, writer`,
+              CASE WHEN n >= 3 THEN ${writer("thing")} END AS writer,
+              CASE WHEN n = 2 THEN thing END AS document,
+              CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
+                                    ORDER BY retrieved_on_instant, retrieved_on LIMIT 1) END AS retrieved,
+              CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END AS retrieved_from
+       FROM said ORDER BY n, said, writer, thing`,
     );
     this.#joinedBy = db.prepare(
       `SELECT DISTINCT member.entry, cited.source AS used
@@ -561,9 +579,32 @@ export class Facts {
       ...(arrived !== undefined &&
         arrived !== null && { arrived: String(arrived) }),
       writers: names("writer", [3, 4]),
-      documents: names("said", [2]),
+      documents: this.#documentsOf(said),
       activities: names("said", [1]),
     };
+  }
+
+  /** The documents of a record's source rows, each once, with what each states. */
+  #documentsOf(said: readonly Record<string, unknown>[]): RecordDocument[] {
+    const text = (value: unknown): string | undefined =>
+      value === null || value === undefined ? undefined : String(value);
+    const found = new Map<string, RecordDocument>();
+    for (const row of said) {
+      if (Number(row["n"]) !== 2 || row["document"] == null) continue;
+      const id = long(String(row["document"]));
+      const [label, retrieved, from] = [
+        text(row["said"]),
+        text(row["retrieved"]),
+        text(row["retrieved_from"]),
+      ];
+      found.set(id, {
+        id,
+        ...(label !== undefined && { label }),
+        ...(retrieved !== undefined && { retrieved }),
+        ...(from !== undefined && { retrievedFrom: long(from) }),
+      });
+    }
+    return [...found.values()];
   }
 
   /** The reference table versions that joined each entry's records (`tables/joined-by.rq`). */
