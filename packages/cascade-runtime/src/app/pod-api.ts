@@ -373,7 +373,10 @@ const NO_SESSION = "the host gives no session, so nothing is written";
 
 /** Why a bring-in's or a connect's answer wrote nothing; none when it wrote. */
 function refusedBy(answer: object): string | undefined {
-  if ("invalid" in answer) return (answer.invalid as string[]).join(", ");
+  if ("invalid" in answer)
+    return (answer.invalid as { key: string; ref: string }[])
+      .map(({ key, ref }) => `${key} ${ref}`)
+      .join(", ");
   return "refused" in answer ? (answer.refused as string) : undefined;
 }
 

@@ -940,8 +940,7 @@ async function writeAnswers(
     listed === undefined ? [undefined] : (answer[listed] as unknown[])
   ).map((item) => {
     const row = new Map<string, Term>(own.map(([k, v]) => [k, term(k, v)]));
-    if (listed === "invalid") row.set("invalid", term("invalid", item));
-    else if (listed === "records")
+    if (listed === "invalid" || listed === "records")
       for (const [k, v] of Object.entries(item as object))
         row.set(k, term(k, v));
     return row;
