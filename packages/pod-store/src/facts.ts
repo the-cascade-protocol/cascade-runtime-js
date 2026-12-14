@@ -2,6 +2,7 @@ import { codeIri, type Database } from "@cascade-runtime/runtime";
 import { workOutExport } from "./export.js";
 import { lifecycle as lifecycleOf } from "./medications.js";
 import { valuesReader } from "./entry-rows.js";
+import type { Agent } from "./reads.js";
 import { long, short } from "./terms.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
@@ -96,11 +97,13 @@ interface RecordFrom {
   /** When the runtime wrote the current revision: its `written` in `record(id, { history: true }).revisions`. Left out when the pod holds none. */
   readonly arrived?: string;
   /**
-   * Who wrote the revision, each once, the documents' authors first and then the authors of its entry sessions (the
-   * agents of their `cascade:AuthorRole`): an agent by its label, else its record's name, and the pod's subject as "the
-   * patient". An agent nothing names is left out. Never an import's or an entry session's own label.
+   * Who wrote the revision, each once, the documents' authors first and then the authors of its entry sessions: the
+   * agents of their `cascade:AuthorRole`, and of a document, those of its attributions that hold the role in the
+   * activity that generated it (all of them when none does, as no document states a role of a pull's source). Each is
+   * its id and its name: its label, else its record's name, and "the patient" for the pod's subject; an agent nothing
+   * names has `name: null`. Never an import's or an entry session's own label, nor a document's custodian.
    */
-  readonly writers: readonly string[];
+  readonly writers: readonly Agent[];
   /**
    * The documents the revision came from, each once. A document is named by its content (`id`, a `ni:` IRI) and carries
    * a label, the day it was `retrieved` (the earliest `pav:retrievedOn` it states, as written) and where from
@@ -338,6 +341,21 @@ export class Facts {
        WHERE current.record = ?`,
     );
     // A writer is named as the audit names an agent: the patient, else its label, else its record's name.
+    // A document's attribution is a writer when its generation gives that agent the author's role, or gives none of
+    // its attributed agents that role.
+    const authors = (document: string, agent: string) =>
+      `EXISTS (SELECT 1 FROM document_activity made
+         JOIN activity_association qualified ON qualified.activity = made.activity
+         JOIN association ON association.iri = qualified.association AND association.agent = ${agent}
+         JOIN association_role role ON role.association = association.iri AND role.role = 'cascade:AuthorRole'
+         WHERE made.document = ${document})`;
+    const wrote = (document: string, agent: string) =>
+      `(${authors(document, agent)}
+         OR NOT EXISTS (SELECT 1 FROM document_attributed_to attributed
+           WHERE attributed.document = ${document} AND ${authors(document, "attributed.agent")})
+         AND NOT EXISTS (SELECT 1 FROM other attributed INDEXED BY other_subject
+           WHERE attributed.subject = ${document} AND attributed.predicate = 'prov:wasAttributedTo'
+             AND ${authors(document, "attributed.object")}))`;
     const writer = (thing: string) =>
       `CASE WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = ${thing} AND class = 'cascade:Subject') THEN 'the patient'
          ELSE COALESCE((SELECT label FROM agent WHERE iri = ${thing}),
@@ -346,30 +364,31 @@ export class Facts {
               ON named.subject = record.version AND named.predicate = 'foaf:name'
             WHERE record.record = ${thing} ORDER BY named.object LIMIT 1)) END`;
     this.#from = db.prepare(
-      `WITH asked (record) AS (SELECT ?), said (thing, n) AS (
-         SELECT act.activity, 1 FROM current JOIN revision_activity act ON act.revision = current.revision
+      `WITH asked (record) AS (SELECT ?), said (thing, n, document) AS (
+         SELECT act.activity, 1, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
            WHERE current.record = (SELECT record FROM asked)
          UNION ALL
-         SELECT doc.document, 2 FROM current JOIN revision_document doc ON doc.revision = current.revision
+         SELECT doc.document, 2, NULL FROM current JOIN revision_document doc ON doc.revision = current.revision
            WHERE current.record = (SELECT record FROM asked)
          UNION ALL
-         SELECT by.agent, 3 FROM current JOIN revision_document doc ON doc.revision = current.revision
+         SELECT by.agent, 3, doc.document FROM current JOIN revision_document doc ON doc.revision = current.revision
            JOIN document_attributed_to by ON by.document = doc.document WHERE current.record = (SELECT record FROM asked)
          UNION ALL
-         SELECT by.object, 3 FROM current JOIN revision_document doc ON doc.revision = current.revision
+         SELECT by.object, 3, doc.document FROM current JOIN revision_document doc ON doc.revision = current.revision
            JOIN other by INDEXED BY other_subject ON by.subject = doc.document AND by.predicate = 'prov:wasAttributedTo'
            WHERE current.record = (SELECT record FROM asked)
          UNION ALL
-         SELECT wrote.agent, 4 FROM current JOIN revision_activity act ON act.revision = current.revision
+         SELECT wrote.agent, 4, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
            JOIN activity_association made ON made.activity = act.activity
            JOIN association wrote ON wrote.iri = made.association
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
            WHERE current.record = (SELECT record FROM asked) AND wrote.agent IS NOT NULL)
        SELECT n, CASE WHEN n < 4 THEN ${label("thing")} END AS said,
               CASE WHEN n >= 3 THEN ${writer("thing")} END AS writer,
+              CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END AS wrote,
               CASE WHEN n = 2 THEN thing END AS document,
               CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
-                                    ORDER BY retrieved_on_instant, retrieved_on LIMIT 1) END AS retrieved,
+                                    ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END AS retrieved,
               CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END AS retrieved_from
        FROM said ORDER BY n, said, writer, thing`,
     );
@@ -594,10 +613,26 @@ export class Facts {
       from: names("said", [1, 2, 3]),
       ...(arrived !== undefined &&
         arrived !== null && { arrived: String(arrived) }),
-      writers: names("writer", [3, 4]),
+      writers: this.#writersOf(said),
       documents: this.#documentsOf(said),
       activities: names("said", [1]),
     };
+  }
+
+  /** The writers among a record's source rows, each once by its id, in the rows' order. */
+  #writersOf(said: readonly Record<string, unknown>[]): Agent[] {
+    const found = new Map<string, Agent>();
+    for (const row of said) {
+      if (row["wrote"] === null || row["wrote"] === undefined) continue;
+      const id = long(String(row["wrote"]));
+      if (found.has(id)) continue;
+      const name = row["writer"];
+      found.set(id, {
+        id,
+        name: name === null || name === undefined ? null : String(name),
+      });
+    }
+    return [...found.values()];
   }
 
   /** The documents of a record's source rows, each once, with what each states. */

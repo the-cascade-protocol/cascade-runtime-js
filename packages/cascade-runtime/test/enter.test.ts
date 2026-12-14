@@ -294,7 +294,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
     const from = (entered: Entered) =>
       pod.store.recordFrom(pod.refs.resolve(entered.records[0]!.ref)!.iri);
     assert.deepEqual(from(family).writers, [{ id: sally, name: "Sally" }]);
-    assert.equal(from(family).activities.length, 1);
+    assert.deepEqual(from(family).activities, []);
     assert.deepEqual(from({ records: [asthma] }).writers, [
       { id: pod.subject, name: "the patient" },
     ]);

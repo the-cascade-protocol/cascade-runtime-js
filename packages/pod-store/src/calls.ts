@@ -607,9 +607,7 @@ export class EntryCalls {
       ["sources", Number(row["sources"])],
       ["codes", codes.get(iri)],
       ["takingAnswer", this.#answered(answers.get(iri) ?? [])[0]],
-      ...(String(row["kind"]) === "cascade:DiagnosticReport"
-        ? ([["results", results.get(iri)]] as const)
-        : []),
+      ["results", results.get(iri)],
     ]);
     const stated = wanted.some((field) => !own.has(field));
     const version = stated
