@@ -125,8 +125,6 @@ export interface Performed {
   readonly arrived?: readonly string[];
   /** The patient profiles the versions of an import's new revisions name, sorted. */
   readonly profilesNamed?: readonly string[];
-  /** How many of an import's arrivals repeated a state the pod holds (A3, A4); a document it kept already is not read. */
-  readonly unchanged?: number;
   /** Each source change time an import's arrival stated and its revision does not carry, being no `xsd:dateTime` that states a time zone from -14:00 to +14:00 or whose instant in UTC is outside the years 0001 to 9999. */
   readonly changeTimesDropped?: readonly ChangeTimeDropped[];
   /** Each place of a document an import brought that its adapter does not carry, as the adapter counted it. */
@@ -612,7 +610,6 @@ export class CorePod {
   ): Promise<Performed> {
     const { importers } = this.#options;
     let kept: readonly string[] = [];
-    let unchanged = 0;
     let profilesNamed: readonly string[] = [];
     let changeTimesDropped: readonly ChangeTimeDropped[] = [];
     let notCarried: readonly NotCarried[] = [];
@@ -648,7 +645,6 @@ export class CorePod {
         ),
       );
       kept = filed.documents;
-      unchanged = filed.unchanged;
       profilesNamed = filed.patients;
       changeTimesDropped = filed.changeTimesDropped;
       notCarried = filed.notCarried;
@@ -661,7 +657,6 @@ export class CorePod {
         ? {
             ...performed,
             profilesNamed,
-            unchanged,
             ...(changeTimesDropped.length === 0 ? {} : { changeTimesDropped }),
             ...(notCarried.length === 0 ? {} : { notCarried }),
             ...(schemaRulesBroken.length === 0 ? {} : { schemaRulesBroken }),

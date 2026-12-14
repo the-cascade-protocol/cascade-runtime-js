@@ -213,7 +213,6 @@ export function standIn(
             disclaimedProfiles: [],
             heldBackProfiles: [],
             profiles: [],
-            unchanged: 0,
           }),
           connect: bringing("connect", { wrote: [] }),
         } as unknown as Session,

@@ -737,11 +737,7 @@ class OpenPod implements Pod {
       return refuse(
         `import takes each file as its bytes or a Blob, not ${shown(unread.file)} for ${shown(unread.path)}`,
       );
-    const {
-      imported: done,
-      profiles,
-      unchanged,
-    } = await this.#import(
+    const { imported: done, profiles } = await this.#import(
       files as string | Exported,
       {
         ...(rest as Omit<ImportOptions, "onProgress">),
@@ -772,7 +768,6 @@ class OpenPod implements Pod {
       disclaimedProfiles: [...done.disclaimedProfiles],
       heldBackProfiles: [...done.heldBackProfiles],
       profiles: [...profiles],
-      unchanged,
     };
   }
 
@@ -1115,7 +1110,7 @@ class OpenPod implements Pod {
 
   /**
    * The import, made as the session's `call` (U1), with what only a session's import answers: each profile its
-   * versions name, by reference and whether it is claimed, and how many arrivals were unchanged. It claims none.
+   * versions name, by reference and whether it is claimed. It claims none.
    */
   async #import(
     exported: string | Exported,
@@ -1124,7 +1119,6 @@ class OpenPod implements Pod {
   ): Promise<{
     readonly imported: Imported;
     readonly profiles: readonly { ref: string; claimed: boolean }[];
-    readonly unchanged: number;
   }> {
     const nothing = {
       unclaimedProfiles: [],
@@ -1139,10 +1133,9 @@ class OpenPod implements Pod {
           ...nothing,
         },
         profiles: [],
-        unchanged: 0,
       };
     const { onProgress, sourceSchema } = options;
-    const imported = await this.#core.import(
+    const filed = await this.#core.import(
       found.files,
       found.name,
       async () => (await this.#loadedAdapters()).adapters,
@@ -1150,10 +1143,9 @@ class OpenPod implements Pod {
       { ...(sourceSchema === true && { sourceSchema }) },
       call,
     );
-    const { unchanged = 0, ...filed } = imported;
     const activity = filed.activity;
     if (filed.refused !== undefined || activity === undefined)
-      return { imported: { ...filed, ...nothing }, profiles: [], unchanged };
+      return { imported: { ...filed, ...nothing }, profiles: [] };
     const matching = options.match !== false;
     if (matching) await onProgress?.({ part: "judging", done: 0, of: 1 });
     const matched = matching
@@ -1169,7 +1161,6 @@ class OpenPod implements Pod {
         ...listed,
       },
       profiles,
-      unchanged,
     };
   }
 
