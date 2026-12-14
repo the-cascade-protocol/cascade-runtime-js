@@ -8,6 +8,7 @@ import {
   Reads,
 } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
+import type { Page } from "../src/paging.js";
 import { ShortReferences } from "../src/short-references.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
@@ -311,6 +312,90 @@ test("a record's arrival is the written time of its current revision, the one th
   assert.equal(
     read?.revisions?.find(({ id }) => id === read.current?.revision)?.written,
     facts.recordFrom("urn:x:a").arrived,
+  );
+});
+
+test("an entry list gives a report's results as the entries of the records it links, in one query for the page", async () => {
+  // Two reports share the sodium result, whose entry holds two records; a third has no results; a link to a record the
+  // pod does not hold gives none; a result's own list asks for nothing.
+  const store = newPodStore();
+  const RESULT = "<http://purl.obolibrary.org/obo/RO_0002351>";
+  const lab = (
+    name: string,
+    test: string,
+  ) => `:${name} a cascade:LaboratoryTestResult .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:testName "${test}" .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+  const report = (
+    name: string,
+    links: string,
+  ) => `:${name} a cascade:DiagnosticReport .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:reportName "${name}" ${links} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+  await loadTurtle(
+    store,
+    "reports.ttl",
+    `:subject a cascade:Subject .
+     ${lab("glucose", "Glucose")}
+     ${lab("sodium", "Sodium")}
+     ${lab("sodiumAgain", "Sodium")}
+     :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :sodium , :sodiumAgain ;
+       prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .
+     :person a prov:Person .
+     ${report("panel", `; ${RESULT} :glucose , :sodium , :sodiumAgain`)}
+     ${report("repeat", `; ${RESULT} :sodiumAgain , :nowhere`)}
+     ${report("empty", "")}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const calls = new EntryCalls(store.db);
+  const entryOf = (record: string) =>
+    String(
+      (store.db
+        .prepare("SELECT entry FROM entry_member WHERE record = ?")
+        .get(`urn:x:${record}`) ?? {})["entry"],
+    );
+  const results = (page: Page<EntrySummary>) =>
+    new Map(
+      (page.items as EntrySummary[]).map((item) => [
+        item.name,
+        item["results"] as readonly string[] | undefined,
+      ]),
+    );
+  const plans = plansOf(store.db, "obo:RO_0002351", (spied) =>
+    results(
+      new EntryCalls(spied).entries({ kind: "report", fields: ["results"] }),
+    ),
+  );
+  // One query for the page, which starts from its reports and reads each version's statements by the version.
+  assert.equal(plans.length, 1);
+  assert.match(plans[0] ?? "", /^SEARCH entry/);
+  assert.doesNotMatch(plans[0] ?? "", /other_value|SCAN other/);
+  const listed = results(
+    calls.entries({ kind: "report", fields: ["results"] }),
+  );
+  assert.deepEqual(
+    [...(listed.get("panel") ?? [])].sort(),
+    [entryOf("glucose"), entryOf("sodium")].sort(),
+  );
+  assert.deepEqual(listed.get("repeat"), [entryOf("sodiumAgain")]);
+  assert.equal(listed.get("empty"), undefined);
+  assert.equal(entryOf("sodium"), entryOf("sodiumAgain"));
+  // Not asked, not read; asked of a kind that has none, not given.
+  assert.equal(
+    [...results(calls.entries({ kind: "report" })).values()].filter(Boolean)
+      .length,
+    0,
+  );
+  assert.equal(
+    [
+      ...results(
+        calls.entries({ kind: "lab-result", fields: ["results"] }),
+      ).values(),
+    ].filter(Boolean).length,
+    0,
   );
 });
 
