@@ -37,10 +37,13 @@ const HEADER = join("settings", "encryption.json");
 let pods: string;
 /** The sealed pod's folder, and its entries when it was made. */
 let sealed: string;
+/** The folder of what is kept beside the sealed pod: its `pod.json` and its store. */
+let beside: string;
 let entries: unknown[];
 before(async () => {
   pods = await mkdtemp(join(tmpdir(), "pod-encryption-"));
   sealed = join(pods, "sealed");
+  beside = join(pods, ".answers", "sealed");
   const { pod, session } = await openWithSession(sealed, {
     secret: WORDS,
     title: TITLE,
@@ -102,14 +105,20 @@ describe("Six words to seal a pod with · sixWords(), typedWords()", () => {
 });
 
 describe("Sealing a pod with six words · openPod(folder, { secret })", () => {
-  it("writes nothing but its header in the clear: no file holds its title or any Turtle", async () => {
+  it("writes nothing but its header in the clear: no file holds its title or any Turtle, nor does the store kept beside it", async () => {
     const files = (
-      await readdir(sealed, { recursive: true, withFileTypes: true })
+      await Promise.all(
+        [sealed, beside].map((folder) =>
+          readdir(folder, { recursive: true, withFileTypes: true }),
+        ),
+      )
     )
+      .flat()
       .filter((each) => each.isFile())
       .map((each) => join(each.parentPath, each.name))
       .filter((file) => file !== join(sealed, HEADER));
     assert.ok(files.length > 1);
+    assert.ok(files.includes(join(beside, "store.db")));
     for (const file of files) {
       const text = await readFile(file, "latin1");
       for (const plain of ["@prefix", TITLE, "Natarajan"])
@@ -127,14 +136,14 @@ describe("Sealing a pod with six words · openPod(folder, { secret })", () => {
     }
   });
 
-  it("throws `Unopened`, `secret needed` with no words and `incorrect secret` with others, and writes nothing", async () => {
-    const before = await stamps(sealed);
+  it("throws `Unopened`, `secret needed` with no words and `incorrect secret` with others, and writes nothing, its kept store left as it was", async () => {
+    const before = [await stamps(sealed), await stamps(beside)];
     assert.equal((await unopenedBy(openPod(sealed))).outcome, "secret needed");
     assert.equal(
       (await unopenedBy(openPod(sealed, { secret: "a b c d e f" }))).outcome,
       "incorrect secret",
     );
-    assert.deepEqual(await stamps(sealed), before);
+    assert.deepEqual([await stamps(sealed), await stamps(beside)], before);
   });
 
   for (const [title, header, outcome] of [

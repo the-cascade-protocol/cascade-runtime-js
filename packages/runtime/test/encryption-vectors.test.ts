@@ -15,6 +15,7 @@ import {
   openHeader,
   SEALED_INDEX,
   SealedIndex,
+  storeKey,
   Unopened,
 } from "../src/encryption.js";
 import { MemoryFiles } from "../src/files.js";
@@ -520,9 +521,12 @@ describe("Matching a 1.4 pod's key wrap against known answers · newHeader(), op
   });
 
   describe("newHeader(key, derive)", () => {
-    it("wraps a 32-byte data key under HKDF-SHA-256 of the key, the wrap's 16-byte salt and `cascade-pod-key-wrap`", async () => {
+    it("wraps a 32-byte data key under HKDF-SHA-256 of the key, the wrap's 16-byte salt and `cascade-pod-key-wrap`, and seals the pod's kept store under HKDF-SHA-256 of the data key, no salt and `cascade-pod-store`", async () => {
       const key = new Uint8Array(32).map((_, at) => (at * 151 + 7) % 256);
-      const { bytes } = await newHeader(key, recordingDerive().derive);
+      const { bytes, key: opened } = await newHeader(
+        key,
+        recordingDerive().derive,
+      );
       const [wrap] = headerOf(bytes).wraps;
       const salt = bytesOf(String(wrap?.kdfParams["salt"]));
       assert.equal(salt.length, 16);
@@ -534,6 +538,12 @@ describe("Matching a 1.4 pod's key wrap against known answers · newHeader(), op
         bytesOf(wrap?.wrappedDek ?? ""),
       );
       assert.equal(raw.length, 32);
+      const store = await storeKey(opened);
+      assert.deepEqual(
+        Buffer.from(store),
+        hkdfSync("sha256", raw, new Uint8Array(), "cascade-pod-store", 32),
+      );
+      assert.notDeepEqual(Buffer.from(store), Buffer.from(raw));
     });
   });
 });

@@ -1,22 +1,33 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import {
   CorePod,
+  DatabaseKeyRefused,
   MemoryFiles,
   OxigraphStore,
   podRevision,
   StoryTime,
 } from "@cascade-runtime/runtime";
-import { thisRuntime } from "@cascade-runtime/runtime/node";
+import { openDatabase, thisRuntime } from "@cascade-runtime/runtime/node";
 import { type Kept, keptStore } from "../src/node.js";
 import { vocabulary } from "./fixtures.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // A store kept in a file beside a pod between sessions: opened as it is while the pod is at the revision it was kept at,
-// made again from the pod's files when the pod changed without it.
+// made again from the pod's files when the pod changed without it. An encrypted pod's is sealed under a key its pod gives.
 
 const ADDRESS = "https://pod.example/";
 const folder = mkdtempSync(join(tmpdir(), "kept-store-"));
@@ -27,29 +38,152 @@ const inputs = { layout: vocabulary.layout };
 const names = (page: { items: readonly { name: string | null }[] }) =>
   page.items.map(({ name }) => name);
 
-test("a store kept at the pod's revision opens as it was kept, and one kept at another is made again", async () => {
+/** The key an encrypted pod's store is sealed under, as its pod gives it: a new copy at each open. */
+const KEY = new Uint8Array(32).map((_, at) => (at * 37 + 11) % 256);
+const sealing = { key: () => Promise.resolve(new Uint8Array(KEY)) };
+
+test("a store kept at the pod's revision opens as it was kept, and one kept at another is made again, sealed or not", async () => {
   const { files, imported } = await priyasPod();
   await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
-  const path = join(folder, "store.db");
-  let revision = "one";
-  const beside = { path, revision: () => Promise.resolve(revision) };
+  for (const sealed of [false, true]) {
+    const path = join(folder, sealed ? "sealed.db" : "store.db");
+    let revision = "one";
+    const beside = {
+      path,
+      revision: () => Promise.resolve(revision),
+      ...(sealed ? sealing : {}),
+    };
 
+    const first = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(first.made, true);
+    const listed = names(first.reads.entries({ kind: "allergy" }));
+    assert.ok(listed.length > 0);
+    await first.close?.();
+
+    const again = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(again.made, false, `sealed: ${sealed}`);
+    assert.deepEqual(names(again.reads.entries({ kind: "allergy" })), listed);
+    await again.close?.();
+
+    revision = "two";
+    const changed = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(changed.made, true);
+    assert.deepEqual(names(changed.reads.entries({ kind: "allergy" })), listed);
+    await changed.close?.();
+  }
+});
+
+/** Each file under `at` that holds one of `values`, or the key, in the clear, with what it holds. */
+function inTheClear(at: string, values: readonly string[]): string[] {
+  const sought = [
+    ...values.map((value) => [value, Buffer.from(value)] as const),
+    ["the key", Buffer.from(KEY)] as const,
+  ];
+  return readdirSync(at, { recursive: true, withFileTypes: true })
+    .filter((each) => each.isFile())
+    .flatMap((each) => {
+      const bytes = readFileSync(join(each.parentPath, each.name));
+      return sought
+        .filter(([, value]) => bytes.includes(value))
+        .map(([what]) => `${each.name}: ${what}`);
+    });
+}
+
+test("a sealed store is in the clear in no file, kept, while a step writes or after a session killed as it writes; the kill leaves none kept, so the next open makes it again", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const at = mkdtempSync(join(folder, "sealed-"));
+  const path = join(at, "store.db");
+  const beside = { path, revision: () => Promise.resolve("one"), ...sealing };
   const first = await keptStore(files, ADDRESS, beside, inputs);
-  assert.equal(first.made, true);
   const listed = names(first.reads.entries({ kind: "allergy" }));
-  assert.ok(listed.length > 0);
   await first.close?.();
+  assert.ok(existsSync(path));
+  const values = [...new Set(listed.map(String))];
+  assert.deepEqual(inTheClear(at, values), []);
 
-  const again = await keptStore(files, ADDRESS, beside, inputs);
-  assert.equal(again.made, false);
-  assert.deepEqual(names(again.reads.entries({ kind: "allergy" })), listed);
-  await again.close?.();
+  const MARKER = "written-while-open";
+  const open = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(open.made, false);
+  open.index.store.db.exec("CREATE TABLE written (v TEXT)");
+  open.index.store.db.prepare("INSERT INTO written VALUES (?)").run(MARKER);
+  assert.ok(readdirSync(at).some((name) => name.endsWith("-wal")));
+  assert.deepEqual(inTheClear(at, [...values, MARKER]), []);
+  await open.close?.();
 
-  revision = "two";
-  const changed = await keptStore(files, ADDRESS, beside, inputs);
-  assert.equal(changed.made, true);
-  assert.deepEqual(names(changed.reads.entries({ kind: "allergy" })), listed);
-  await changed.close?.();
+  // Another process opens the kept store and writes to it, never committing, until it is killed.
+  const KILLED = "written-as-killed";
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `const { keptStore } = await import(${JSON.stringify(new URL("../src/node.js", import.meta.url).href)});
+const kept = await keptStore({ read: async () => undefined, list: async () => [] }, ${JSON.stringify(ADDRESS)},
+  { path: ${JSON.stringify(path)}, revision: async () => "one", key: async () => new Uint8Array(${JSON.stringify([...KEY])}) },
+  { layout: undefined });
+if (kept.made) throw new Error("the child made the store");
+const db = kept.index.store.db;
+db.exec("CREATE TABLE killed (v TEXT)");
+const insert = db.prepare("INSERT INTO killed VALUES (?)");
+db.transaction(() => { for (let i = 0; ; i++) insert.run("${KILLED}-" + i); });`,
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+  let failed = "";
+  child.stderr.on("data", (chunk) => (failed += String(chunk)));
+  const exited = new Promise((done) => child.on("exit", done));
+  const log = () =>
+    readdirSync(at)
+      .filter((name) => name.endsWith("-wal"))
+      .reduce((size, name) => size + statSync(join(at, name)).size, 0);
+  for (let waited = 0; log() < 4_000_000; waited += 50) {
+    assert.ok(waited < 60_000 && child.exitCode === null, failed);
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  child.kill("SIGKILL");
+  await exited;
+  assert.equal(
+    existsSync(path),
+    false,
+    "a killed session leaves no store kept",
+  );
+  assert.deepEqual(inTheClear(at, [...values, MARKER, KILLED]), []);
+
+  const next = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(next.made, true);
+  assert.deepEqual(names(next.reads.entries({ kind: "allergy" })), listed);
+  await next.close?.();
+  assert.ok(existsSync(path));
+});
+
+test("a sealed store with one byte changed, or kept by another build, is made again from the pod's files, never read", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "tampered.db");
+  const beside = { path, revision: () => Promise.resolve("one"), ...sealing };
+  const first = await keptStore(files, ADDRESS, beside, inputs);
+  const listed = names(first.reads.entries({ kind: "allergy" }));
+  await first.close?.();
+  assert.throws(() => openDatabase(path), DatabaseKeyRefused);
+
+  const size = statSync(path).size;
+  for (const byte of [100, Math.floor(size / 2), size - 1]) {
+    const bytes = readFileSync(path);
+    bytes[byte] = (bytes[byte] ?? 0) ^ 1;
+    writeFileSync(path, bytes);
+    const opened = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(opened.made, true, `byte ${byte} of ${size}`);
+    assert.deepEqual(names(opened.reads.entries({ kind: "allergy" })), listed);
+    await opened.close?.();
+  }
+
+  const kept = openDatabase(path, { key: KEY });
+  kept.exec("UPDATE kept SET made_by = 'another build'");
+  kept.close();
+  const rebuilt = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(rebuilt.made, true);
+  await rebuilt.close?.();
 });
 
 test("a store a session left without closing is made again, while that session still has it open", async () => {
