@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,9 +10,10 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 import {
   CorePod,
   DatabaseKeyRefused,
@@ -110,6 +111,13 @@ test("a sealed store is in the clear in no file, kept, while a step writes or af
   assert.ok(readdirSync(at).some((name) => name.endsWith("-wal")));
   assert.deepEqual(inTheClear(at, [...values, MARKER]), []);
   await open.close?.();
+  const reopened = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(reopened.made, false);
+  assert.deepEqual(
+    reopened.index.store.db.prepare("SELECT v FROM written").all(),
+    [{ v: MARKER }],
+  );
+  await reopened.close?.();
 
   // Another process opens the kept store and writes to it, never committing, until it is killed: with a small cache, so
   // that what it writes spills to the log on disk at once.
@@ -159,7 +167,10 @@ db.transaction(() => { for (let i = 0; ; i++) insert.run("${KILLED}-" + i); });`
   assert.ok(existsSync(path));
 });
 
-test("a sealed store with one byte changed, or kept by another build, is made again from the pod's files, never read", async () => {
+/** SQLite's page, the unit a sealed store's file is sealed in. */
+const PAGE = 4096;
+
+test("a sealed store with one byte changed, a page of an older copy of itself spliced in, or kept by another build, is made again from the pod's files, never read", async () => {
   const { files, imported } = await priyasPod();
   await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
   const path = join(folder, "tampered.db");
@@ -168,6 +179,30 @@ test("a sealed store with one byte changed, or kept by another build, is made ag
   const listed = names(first.reads.entries({ kind: "allergy" }));
   await first.close?.();
   assert.throws(() => openDatabase(path), DatabaseKeyRefused);
+
+  // A copy taken, then a session that writes: each page it writes is sealed anew, and a page of the copy still opens
+  // under the key where it was.
+  const older = readFileSync(path);
+  const writing = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(writing.made, false);
+  writing.index.store.db.exec("CREATE TABLE written (v TEXT)");
+  await writing.close?.();
+  const current = readFileSync(path);
+  const page = [...Array(Math.floor(older.length / PAGE)).keys()]
+    .slice(1)
+    .find(
+      (at) =>
+        !older
+          .subarray(at * PAGE, (at + 1) * PAGE)
+          .equals(current.subarray(at * PAGE, (at + 1) * PAGE)),
+    );
+  assert.ok(page !== undefined);
+  older.copy(current, page * PAGE, page * PAGE, (page + 1) * PAGE);
+  writeFileSync(path, current);
+  const spliced = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(spliced.made, true, `page ${page} of an older copy`);
+  assert.deepEqual(names(spliced.reads.entries({ kind: "allergy" })), listed);
+  await spliced.close?.();
 
   const size = statSync(path).size;
   for (const byte of [100, Math.floor(size / 2), size - 1]) {
@@ -219,6 +254,33 @@ test("a kept store that cannot be removed leaves the file alone, and this open's
   assert.equal(store.made, true);
   assert.ok(names(store.reads.entries({ kind: "allergy" })).length > 0);
   await store.close?.();
+});
+
+test("a sealed store whose every move Windows refuses at first, as while antivirus or the indexer holds a file just closed, is kept and opens as it was kept", async () => {
+  const { files, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  const path = join(folder, "refused-moves.db");
+  const beside = { path, revision: () => Promise.resolve("one"), ...sealing };
+  const rename = fs.renameSync;
+  let tries = 0;
+  mock.method(fs, "renameSync", (from: string, to: string) => {
+    if ((tries += 1) % 2 === 1)
+      throw Object.assign(new Error("EBUSY: resource busy or locked"), {
+        code: "EBUSY",
+      });
+    rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+    const again = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(again.made, false);
+    await again.close?.();
+    assert.ok(tries > 0);
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });
 
 test("a store a step's files failed to land in is not kept at the pod's revision, though a later step lands, so the next open makes it again", async () => {

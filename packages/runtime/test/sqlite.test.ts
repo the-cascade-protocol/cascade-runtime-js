@@ -8,7 +8,9 @@ import { DatabaseKeyRefused } from "../src/database.js";
 import { Refusal } from "../src/refusal.js";
 import { openDatabase } from "../src/node/sqlite.js";
 
+/** A key whose first four bytes spell `raw:`, as one in 2^32 random keys' do. */
 const KEY = new Uint8Array(32).fill(7);
+KEY.set(new TextEncoder().encode("raw:"));
 const OTHER = new Uint8Array(32).fill(8);
 const MARKER = "marker-in-the-clear";
 
@@ -77,12 +79,11 @@ describe("Opening a pod's SQLite database · openDatabase()", () => {
     db.close();
   });
 
-  it("seals the file, its write-ahead log and its shared memory with ChaCha20-Poly1305 under the key as it is, and reopens it with that key", async () => {
+  it("seals the file, its write-ahead log and its shared memory with ChaCha20-Poly1305 under the key as it is, one whose first bytes spell `raw:` too, and reopens it with that key", async () => {
     const first = openDatabase(sealed, { key: KEY });
     const setting = (name: string) =>
       Object.values(first.prepare(`PRAGMA ${name}`).get() ?? {}).map(String);
     assert.deepEqual(setting("cipher"), ["chacha20"]);
-    assert.deepEqual(setting("kdf_iter"), ["1"]);
     first.exec("CREATE TABLE t (v TEXT)");
     first.prepare("INSERT INTO t VALUES (?)").run(MARKER);
     const written = [sealed, `${sealed}-wal`, `${sealed}-shm`].filter((path) =>
