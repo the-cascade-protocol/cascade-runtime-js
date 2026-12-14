@@ -2,6 +2,7 @@ import { codeIri, type Database } from "@cascade-runtime/runtime";
 import { workOutExport } from "./export.js";
 import { lifecycle as lifecycleOf } from "./medications.js";
 import { valuesReader } from "./entry-rows.js";
+import type { Agent } from "./reads.js";
 import { long, short } from "./terms.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
@@ -22,6 +23,12 @@ type LabResult = {
   readonly unit?: string;
   readonly performed?: string;
   readonly status?: string;
+  /** The low bound of the reference range, as written (`cascade:referenceRangeLow`); left out when the source states none. */
+  readonly rangeLow?: string;
+  /** Its unit: as written, else its UCUM unit. */
+  readonly rangeLowUnit?: string;
+  readonly rangeHigh?: string;
+  readonly rangeHighUnit?: string;
 };
 
 /** A medication entry: its name and code, its status, lifecycle (L1) and dates, read as the header says. */
@@ -72,6 +79,14 @@ interface JudgmentHeld {
   readonly retracted: boolean;
 }
 
+/** A document a revision came from, as far as the pod states it. */
+interface RecordDocument {
+  readonly id: string;
+  readonly label?: string;
+  readonly retrieved?: string;
+  readonly retrievedFrom?: string;
+}
+
 /**
  * A record as a person is shown it: its label, where its current revision came from, and when the runtime wrote that
  * revision.
@@ -81,6 +96,24 @@ interface RecordFrom {
   readonly from: readonly string[];
   /** When the runtime wrote the current revision: its `written` in `record(id, { history: true }).revisions`. Left out when the pod holds none. */
   readonly arrived?: string;
+  /**
+   * Who wrote the revision, each once, the documents' authors first and then the authors of its entry sessions: the
+   * agents of their `cascade:AuthorRole`, and of a document, those of its attributions that hold the role in the
+   * activity that generated it (all of them when none does, as no document states a role of a pull's source). Each is
+   * its id and its name: its label, else its record's name, and "the patient" for the pod's subject; an agent nothing
+   * names has `name: null`. Never an import's or an entry session's own label, nor a document's custodian.
+   */
+  readonly writers: readonly Agent[];
+  /**
+   * The documents the revision came from, each once. A document is named by its content (`id`, a `ni:` IRI) and carries
+   * a label, the day it was `retrieved` (the earliest `pav:retrievedOn` it states, as written) and where from
+   * (`retrievedFrom`) only when its import wrote them. A pull writes the day and no label; a C-CDA file imported by
+   * hand writes neither, and no import writes the file's name: such a document is its `id` alone, and `arrived` is when
+   * the runtime kept it.
+   */
+  readonly documents: readonly RecordDocument[];
+  /** The labels of the imports and entry sessions that generated the revision. */
+  readonly activities: readonly string[];
 }
 
 /** An entry and a reference table version a counting matcher Same cited while joining one of its records. */
@@ -106,6 +139,14 @@ const nested = (column: string, via: string, property: string) =>
   `(SELECT MIN(value.object) FROM other node INDEXED BY other_subject
       JOIN other value INDEXED BY other_subject ON value.subject = node.object AND value.predicate = '${property}'
     WHERE node.subject = current.version AND node.predicate = '${via}') AS ${column}`;
+
+/**
+ * A value of the node a result's reference range bound is, found by the aggregated query as `node`: read only for a
+ * result that states the bound, so one that states none costs nothing more.
+ */
+const bound = (column: string, node: string, property: string) =>
+  `CASE WHEN ${node} IS NULL THEN NULL ELSE (SELECT MIN(value.object) FROM other value INDEXED BY other_subject
+      WHERE value.subject = ${node} AND value.predicate = '${property}') END AS ${column}`;
 
 /** What a result states of its value and unit, each a column of the lab results query or a statement of the version. */
 interface ResultParts {
@@ -152,11 +193,17 @@ export function resultValue({
   return { value, unit: unitText ?? ucumUnit ?? textUnit };
 }
 
-/** A row's columns that hold a value, the others left out. */
-function present<T>(row: Record<string, unknown>): T {
+/** A row's columns that hold a value, the others and the columns `except` names left out. */
+function present<T>(
+  row: Record<string, unknown>,
+  except: readonly string[] = [],
+): T {
   return Object.fromEntries(
     Object.entries(row)
-      .filter(([, value]) => value !== null && value !== undefined)
+      .filter(
+        ([key, value]) =>
+          value !== null && value !== undefined && !except.includes(key),
+      )
       .map(([key, value]) => [key, String(value)]),
   ) as T;
 }
@@ -187,7 +234,11 @@ export class Facts {
 
   constructor(readonly db: Database) {
     this.#labs = db.prepare(
-      `SELECT entry.iri AS entry, entry.lead,
+      `SELECT labs.*,
+              ${bound("rangeLow", "lowNode", "cascade:writtenValue")}, ${bound("lowUnitText", "lowNode", "cascade:unitText")},
+              ${bound("lowUcumUnit", "lowNode", "cascade:ucumUnit")}, ${bound("rangeHigh", "highNode", "cascade:writtenValue")},
+              ${bound("highUnitText", "highNode", "cascade:unitText")}, ${bound("highUcumUnit", "highNode", "cascade:ucumUnit")}
+       FROM (SELECT entry.iri AS entry, entry.lead,
               ${pick("test", "cascade:testName")}, ${pick("code", "cascade:testCode")},
               ${pick("text", "cascade:resultValueText")}, ${pick("textUnit", "cascade:resultUnitText")},
               ${nested("written", "cascade:resultQuantity", "cascade:writtenValue")},
@@ -198,13 +249,14 @@ export class Facts {
               ${nested("denominator", "cascade:resultRatioDenominator", "cascade:writtenValue")},
               ${nested("low", "cascade:resultValueRangeLow", "cascade:writtenValue")},
               ${nested("high", "cascade:resultValueRangeHigh", "cascade:writtenValue")},
-              ${pick("performed", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")}
+              ${pick("performed", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")},
+              ${pick("lowNode", "cascade:referenceRangeLow")}, ${pick("highNode", "cascade:referenceRangeHigh")}
        FROM entry
        JOIN current ON current.record = entry.lead
        LEFT JOIN other said ON said.subject = current.version
        WHERE entry.kind = 'cascade:LaboratoryTestResult'
-       GROUP BY entry.iri
-       ORDER BY COALESCE(SUBSTR(performed, 1, 10), '') DESC, COALESCE(performed, '') DESC, test, entry.iri`,
+       GROUP BY entry.iri) labs
+       ORDER BY COALESCE(SUBSTR(performed, 1, 10), '') DESC, COALESCE(performed, '') DESC, test, entry`,
     );
     this.#medications = db.prepare(
       `SELECT entry.iri AS entry, entry.lead,
@@ -288,21 +340,57 @@ export class Facts {
       `SELECT revision.generated_at AS arrived FROM current JOIN revision ON revision.iri = current.revision
        WHERE current.record = ?`,
     );
+    // A writer is named as the audit names an agent: the patient, else its label, else its record's name.
+    // A document's attribution is a writer when its generation gives that agent the author's role, or gives none of
+    // its attributed agents that role.
+    const authors = (document: string, agent: string) =>
+      `EXISTS (SELECT 1 FROM document_activity made
+         JOIN activity_association qualified ON qualified.activity = made.activity
+         JOIN association ON association.iri = qualified.association AND association.agent = ${agent}
+         JOIN association_role role ON role.association = association.iri AND role.role = 'cascade:AuthorRole'
+         WHERE made.document = ${document})`;
+    const wrote = (document: string, agent: string) =>
+      `(${authors(document, agent)}
+         OR NOT EXISTS (SELECT 1 FROM document_attributed_to attributed
+           WHERE attributed.document = ${document} AND ${authors(document, "attributed.agent")})
+         AND NOT EXISTS (SELECT 1 FROM other attributed INDEXED BY other_subject
+           WHERE attributed.subject = ${document} AND attributed.predicate = 'prov:wasAttributedTo'
+             AND ${authors(document, "attributed.object")}))`;
+    const writer = (thing: string) =>
+      `CASE WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = ${thing} AND class = 'cascade:Subject') THEN 'the patient'
+         ELSE COALESCE((SELECT label FROM agent WHERE iri = ${thing}),
+           (SELECT object FROM other INDEXED BY other_subject WHERE subject = ${thing} AND predicate = 'rdfs:label' ORDER BY object LIMIT 1),
+           (SELECT named.object FROM current record JOIN other named INDEXED BY other_subject
+              ON named.subject = record.version AND named.predicate = 'foaf:name'
+            WHERE record.record = ${thing} ORDER BY named.object LIMIT 1)) END`;
     this.#from = db.prepare(
-      `WITH asked (record) AS (SELECT ?), said (thing, n) AS (
-         SELECT act.activity, 1 FROM current JOIN revision_activity act ON act.revision = current.revision
+      `WITH asked (record) AS (SELECT ?), said (thing, n, document) AS (
+         SELECT act.activity, 1, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
            WHERE current.record = (SELECT record FROM asked)
          UNION ALL
-         SELECT doc.document, 2 FROM current JOIN revision_document doc ON doc.revision = current.revision
+         SELECT doc.document, 2, NULL FROM current JOIN revision_document doc ON doc.revision = current.revision
            WHERE current.record = (SELECT record FROM asked)
          UNION ALL
-         SELECT by.agent, 3 FROM current JOIN revision_document doc ON doc.revision = current.revision
+         SELECT by.agent, 3, doc.document FROM current JOIN revision_document doc ON doc.revision = current.revision
            JOIN document_attributed_to by ON by.document = doc.document WHERE current.record = (SELECT record FROM asked)
          UNION ALL
-         SELECT by.object, 3 FROM current JOIN revision_document doc ON doc.revision = current.revision
+         SELECT by.object, 3, doc.document FROM current JOIN revision_document doc ON doc.revision = current.revision
            JOIN other by INDEXED BY other_subject ON by.subject = doc.document AND by.predicate = 'prov:wasAttributedTo'
-           WHERE current.record = (SELECT record FROM asked))
-       SELECT ${label("thing")} AS said FROM said WHERE said IS NOT NULL ORDER BY n, said`,
+           WHERE current.record = (SELECT record FROM asked)
+         UNION ALL
+         SELECT wrote.agent, 4, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
+           JOIN activity_association made ON made.activity = act.activity
+           JOIN association wrote ON wrote.iri = made.association
+           JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
+           WHERE current.record = (SELECT record FROM asked) AND wrote.agent IS NOT NULL)
+       SELECT n, CASE WHEN n < 4 THEN ${label("thing")} END AS said,
+              CASE WHEN n >= 3 THEN ${writer("thing")} END AS writer,
+              CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END AS wrote,
+              CASE WHEN n = 2 THEN thing END AS document,
+              CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
+                                    ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END AS retrieved,
+              CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END AS retrieved_from
+       FROM said ORDER BY n, said, writer, thing`,
     );
     this.#joinedBy = db.prepare(
       `SELECT DISTINCT member.entry, cited.source AS used
@@ -333,6 +421,10 @@ export class Facts {
           denominator,
           low,
           high,
+          lowUnitText,
+          lowUcumUnit,
+          highUnitText,
+          highUcumUnit,
           ...rest
         } = row;
         const { value, unit } = resultValue({
@@ -347,13 +439,18 @@ export class Facts {
           low,
           high,
         });
-        return present<LabResult>({
-          ...rest,
-          value,
-          unit,
-          entry: long(String(rest["entry"])),
-          lead: long(String(rest["lead"])),
-        });
+        return present<LabResult>(
+          {
+            ...rest,
+            value,
+            unit,
+            entry: long(String(rest["entry"])),
+            lead: long(String(rest["lead"])),
+            rangeLowUnit: lowUnitText ?? lowUcumUnit,
+            rangeHighUnit: highUnitText ?? highUcumUnit,
+          },
+          ["lowNode", "highNode"],
+        );
       })
       .filter((row) => code === undefined || row.code === code);
   }
@@ -498,14 +595,67 @@ export class Facts {
         ? undefined
         : `${String(row["word"])}${named === null || named === undefined ? "" : ` · ${named}`}`;
     const arrived = this.#arrived.get(name)?.["arrived"];
+    const said = this.#from.all(name);
+    const names = (column: string, ranks: readonly number[]): string[] => [
+      ...new Set(
+        said
+          .filter(
+            (each) =>
+              ranks.includes(Number(each["n"])) &&
+              each[column] !== null &&
+              each[column] !== undefined,
+          )
+          .map((each) => String(each[column])),
+      ),
+    ];
     return {
       ...(label !== undefined && label !== null && { label: String(label) }),
-      from: [
-        ...new Set(this.#from.all(name).map((each) => String(each["said"]))),
-      ],
+      from: names("said", [1, 2, 3]),
       ...(arrived !== undefined &&
         arrived !== null && { arrived: String(arrived) }),
+      writers: this.#writersOf(said),
+      documents: this.#documentsOf(said),
+      activities: names("said", [1]),
     };
+  }
+
+  /** The writers among a record's source rows, each once by its id, in the rows' order. */
+  #writersOf(said: readonly Record<string, unknown>[]): Agent[] {
+    const found = new Map<string, Agent>();
+    for (const row of said) {
+      if (row["wrote"] === null || row["wrote"] === undefined) continue;
+      const id = long(String(row["wrote"]));
+      if (found.has(id)) continue;
+      const name = row["writer"];
+      found.set(id, {
+        id,
+        name: name === null || name === undefined ? null : String(name),
+      });
+    }
+    return [...found.values()];
+  }
+
+  /** The documents of a record's source rows, each once, with what each states. */
+  #documentsOf(said: readonly Record<string, unknown>[]): RecordDocument[] {
+    const text = (value: unknown): string | undefined =>
+      value === null || value === undefined ? undefined : String(value);
+    const found = new Map<string, RecordDocument>();
+    for (const row of said) {
+      if (Number(row["n"]) !== 2 || row["document"] == null) continue;
+      const id = long(String(row["document"]));
+      const [label, retrieved, from] = [
+        text(row["said"]),
+        text(row["retrieved"]),
+        text(row["retrieved_from"]),
+      ];
+      found.set(id, {
+        id,
+        ...(label !== undefined && { label }),
+        ...(retrieved !== undefined && { retrieved }),
+        ...(from !== undefined && { retrievedFrom: long(from) }),
+      });
+    }
+    return [...found.values()];
   }
 
   /** The reference table versions that joined each entry's records (`tables/joined-by.rq`). */

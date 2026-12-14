@@ -284,6 +284,20 @@ describe("A session enters records as JSON · session.write.enter", () => {
         )
         ?.saidBy.map(({ name }) => name);
     assert.deepEqual([saidBy(note), saidBy(said)], [["Sally"], ["Sally"]]);
+
+    // A record she enters reads back from its source with her as its writer, named by her record's name, and the
+    // patient as the writer of one the patient enters.
+    const family = (await asSally.write.enter({
+      id: id(),
+      records: [{ kind: "condition", fields: { conditionName: "Migraine" } }],
+    })) as Entered;
+    const from = (entered: Entered) =>
+      pod.store.recordFrom(pod.refs.resolve(entered.records[0]!.ref)!.iri);
+    assert.deepEqual(from(family).writers, [{ id: sally, name: "Sally" }]);
+    assert.deepEqual(from(family).activities, []);
+    assert.deepEqual(from({ records: [asthma] }).writers, [
+      { id: pod.subject, name: "the patient" },
+    ]);
   });
 
   it("refuses what the rules refuse, and writes nothing but its audit record; a reference that names nothing is invalid", async () => {

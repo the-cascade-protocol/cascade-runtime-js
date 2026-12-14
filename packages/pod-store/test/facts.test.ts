@@ -8,6 +8,7 @@ import {
   Reads,
 } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
+import type { Page } from "../src/paging.js";
 import { ShortReferences } from "../src/short-references.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
@@ -76,6 +77,21 @@ describe("what a screen reads of each entry, from the store", () => {
         started: "2023-06-15",
       },
     ]);
+  });
+
+  it("gives a lab result's source as the hospital that wrote it, apart from the import and the document it came in", () => {
+    const lead = priya.index.facts.labResults()[0]?.lead ?? "";
+    const { from, writers, documents, activities } =
+      priya.index.facts.recordFrom(lead);
+    // The hospital is no label of an agent, but the name of its organization's record.
+    assert.deepEqual(
+      [from, writers.map(({ name }) => name), activities],
+      [["C-CDA download"], ["Kestrel Harbor Hospital"], ["C-CDA download"]],
+    );
+    // The file's name and the day it was retrieved are written by no file import: the document is its content's name.
+    assert.equal(documents.length, 1);
+    assert.match(documents[0]?.id ?? "", /^ni:\/\/\/sha-256;/);
+    assert.deepEqual(Object.keys(documents[0] ?? {}), ["id"]);
   });
 
   it("names no table as joining an entry no matcher Same joined", () => {
@@ -244,6 +260,9 @@ test("a record's source and a medication's own values are read by the subject, n
   assert.ok(where);
   assert.match(where, /other_subject/);
   assert.doesNotMatch(where, /other_value/);
+  // The writers of an entry session and the names they have are found by key too, never by a scan of a table.
+  assert.match(where, /SEARCH role USING PRIMARY KEY/);
+  assert.doesNotMatch(where, /SCAN (?!asked|said|CONSTANT ROW)/);
   const [medications] = plansOf(
     store.db,
     "cascade:medicationUseStartDate",
@@ -294,6 +313,324 @@ test("a record's arrival is the written time of its current revision, the one th
     read?.revisions?.find(({ id }) => id === read.current?.revision)?.written,
     facts.recordFrom("urn:x:a").arrived,
   );
+});
+
+test("an entry list gives a report's results as the entries of the records it links, in one query for the page", async () => {
+  // Two reports share the sodium result, whose entry holds two records; a third has no results; a link to a record the
+  // pod does not hold gives none; a result's own list asks for nothing.
+  const store = newPodStore();
+  const RESULT = "<http://purl.obolibrary.org/obo/RO_0002351>";
+  const lab = (
+    name: string,
+    test: string,
+  ) => `:${name} a cascade:LaboratoryTestResult .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:testName "${test}" .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+  const report = (
+    name: string,
+    links: string,
+  ) => `:${name} a cascade:DiagnosticReport .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:reportName "${name}" ${links} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+  await loadTurtle(
+    store,
+    "reports.ttl",
+    `:subject a cascade:Subject .
+     ${lab("glucose", "Glucose")}
+     ${lab("sodium", "Sodium")}
+     ${lab("sodiumAgain", "Sodium")}
+     :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :sodium , :sodiumAgain ;
+       prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .
+     :person a prov:Person .
+     ${report("panel", `; ${RESULT} :glucose , :sodium , :sodiumAgain`)}
+     ${report("repeat", `; ${RESULT} :sodiumAgain , :nowhere`)}
+     ${report("empty", "")}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const calls = new EntryCalls(store.db);
+  const entryOf = (record: string) =>
+    String(
+      (store.db
+        .prepare("SELECT entry FROM entry_member WHERE record = ?")
+        .get(`urn:x:${record}`) ?? {})["entry"],
+    );
+  const results = (page: Page<EntrySummary>) =>
+    new Map(
+      (page.items as EntrySummary[]).map((item) => [
+        item.name,
+        item["results"] as readonly string[] | undefined,
+      ]),
+    );
+  const plans = plansOf(store.db, "RO_0002351", (spied) =>
+    results(
+      new EntryCalls(spied).entries({ kind: "report", fields: ["results"] }),
+    ),
+  );
+  // One query for the page, which starts from its reports and reads each version's statements by the version.
+  assert.equal(plans.length, 1);
+  assert.match(plans[0] ?? "", /^SEARCH report USING PRIMARY KEY/);
+  assert.doesNotMatch(plans[0] ?? "", /other_value|SCAN/);
+  const listed = results(
+    calls.entries({ kind: "report", fields: ["results"] }),
+  );
+  assert.deepEqual(
+    [...(listed.get("panel") ?? [])].sort(),
+    [entryOf("glucose"), entryOf("sodium")].sort(),
+  );
+  assert.deepEqual(listed.get("repeat"), [entryOf("sodiumAgain")]);
+  assert.equal(listed.get("empty"), undefined);
+  assert.equal(entryOf("sodium"), entryOf("sodiumAgain"));
+  // Not asked, not read; asked of a kind that has none, not given.
+  assert.equal(
+    [...results(calls.entries({ kind: "report" })).values()].filter(Boolean)
+      .length,
+    0,
+  );
+  assert.equal(
+    [
+      ...results(
+        calls.entries({ kind: "lab-result", fields: ["results"] }),
+      ).values(),
+    ].filter(Boolean).length,
+    0,
+  );
+  // ... and not looked up: the same statements run as when it is not asked.
+  const runs = (fields: string[]) => {
+    const ran: string[] = [];
+    const spied = new Proxy(store.db, {
+      get: (target, key) =>
+        key === "prepare"
+          ? (sql: string) => {
+              const statement = target.prepare(sql);
+              return new Proxy(statement, {
+                get: (each, name) => {
+                  const member = Reflect.get(each, name);
+                  if (typeof member !== "function") return member;
+                  return name === "all" || name === "get"
+                    ? (...bound: never[]) => (
+                        ran.push(sql),
+                        member.apply(each, bound)
+                      )
+                    : member.bind(each);
+                },
+              });
+            }
+          : Reflect.get(target, key).bind?.(target),
+    });
+    new EntryCalls(spied).entries({ kind: "lab-result", fields });
+    return ran.length;
+  };
+  assert.equal(runs(["date", "results"]), runs(["date"]));
+});
+
+test("a lab result gives the bounds of its reference range with their units, one, both or none", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "ranges.ttl",
+    `:subject a cascade:Subject .
+     ${[
+       [
+         "both",
+         `cascade:referenceRangeLow [ cascade:writtenValue "3.50" ; cascade:unitText "mmol/l" ; cascade:ucumUnit "mmol/L" ] ;
+          cascade:referenceRangeHigh [ cascade:writtenValue "5.1" ; cascade:ucumUnit "mmol/L" ]`,
+       ],
+       [
+         "low",
+         `cascade:referenceRangeLow [ cascade:writtenValue "60" ; cascade:unitText "mg/dl" ]`,
+       ],
+       ["none", `cascade:resultUnitText "mmol/l"`],
+     ]
+       .map(
+         ([name, range]) => `:${name} a cascade:LaboratoryTestResult .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:testName "Test" ;
+       cascade:resultQuantity [ cascade:writtenValue "4.1" ; cascade:unitText "mmol/l" ] ; ${range} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+       )
+       .join("\n")}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const labs = new Map(
+    new Facts(store.db).labResults().map((lab) => [lab.lead, lab]),
+  );
+  const range = (name: string) => {
+    const { value, unit, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit } =
+      labs.get(`urn:x:${name}`) ?? {};
+    return { value, unit, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit };
+  };
+  // A bound's unit is its unit as written, else its UCUM unit; a bound the source does not state is left out.
+  assert.deepEqual(range("both"), {
+    value: "4.1",
+    unit: "mmol/l",
+    rangeLow: "3.50",
+    rangeLowUnit: "mmol/l",
+    rangeHigh: "5.1",
+    rangeHighUnit: "mmol/L",
+  });
+  assert.deepEqual(range("low"), {
+    value: "4.1",
+    unit: "mmol/l",
+    rangeLow: "60",
+    rangeLowUnit: "mg/dl",
+    rangeHigh: undefined,
+    rangeHighUnit: undefined,
+  });
+  assert.deepEqual(
+    Object.keys(labs.get("urn:x:none") ?? {}).filter((key) =>
+      key.startsWith("range"),
+    ),
+    [],
+  );
+});
+
+test("a record's source gives its writers, documents and activities apart, beside the flat list of names", async () => {
+  // A FHIR pull (the import is labelled "FHIR pull", its document has no label but the day it was pulled, its author is
+  // the source's name), a C-CDA download (a labelled document by a hospital, retrieved twice), a family member's entry session, the patient's own, a model's
+  // own, a person nothing names, and a record with no revision.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "sources.ttl",
+    `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+     :subject a cascade:Subject .
+     :hospital a prov:Organization ; rdfs:label "Riverside Pediatrics" .
+     :mom a prov:Person ; rdfs:label "Maria" .
+     :nobody a prov:Person .
+     :bot a prov:SoftwareAgent ; rdfs:label "Helper model" .
+     :pull a cascade:DocumentImport , prov:Activity ; rdfs:label "FHIR pull" .
+     :pulled a prov:Entity ; prov:wasAttributedTo [ rdfs:label "Riverside Pediatrics" ] ;
+       pav:retrievedOn "2026-12-13T00:00:00Z"^^xsd:dateTime .
+     :download a cascade:DocumentImport , prov:Activity ; rdfs:label "C-CDA download" .
+     :summary a prov:Entity ; rdfs:label "Discharge summary" ; prov:wasAttributedTo :hospital ;
+       pav:retrievedFrom <https://portal.example/summary.xml> ;
+       pav:retrievedOn "2025-03-05T10:00:00Z"^^xsd:dateTime , "2025-03-02T10:00:00Z"^^xsd:dateTime .
+     :byMom a cascade:HandEntrySession , prov:Activity ; rdfs:label "entered by hand" ;
+       prov:qualifiedAssociation [ prov:agent :mom ; prov:hadRole cascade:AuthorRole , cascade:RelatedPersonRole ] ,
+         [ prov:agent :nobody ; prov:hadRole cascade:EntererRole ] .
+     :byPatient a cascade:HandEntrySession , prov:Activity ; rdfs:label "entered by hand" ;
+       prov:qualifiedAssociation [ prov:agent :subject ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
+     :byModel a cascade:HandEntrySession , prov:Activity ; rdfs:label "entered by a model in its own name" ;
+       prov:qualifiedAssociation [ prov:agent :bot ; prov:hadRole cascade:AuthorRole ] .
+     :byNobody a cascade:HandEntrySession , prov:Activity ;
+       prov:qualifiedAssociation [ prov:agent :nobody ; prov:hadRole cascade:AuthorRole ] .
+     :hie a prov:Organization ; rdfs:label "Regional HIE" .
+     :upload a prov:Activity .
+     :visit a prov:Entity ; rdfs:label "Visit summary" ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :upload .
+     :upload prov:qualifiedAssociation [ prov:agent :hospital ; prov:hadRole cascade:AuthorRole ] ,
+       [ prov:agent :hie ; prov:hadRole cascade:CustodianRole ] .
+     :unsaid a prov:Activity .
+     :loose a prov:Entity ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :unsaid .
+     :unsaid prov:qualifiedAssociation [ prov:agent :hie ; prov:hadRole cascade:TransmitterRole ] .
+     ${[
+       ["fhir", ":pulled", ":pull"],
+       ["ccda", ":summary", ":download"],
+       ["mom", undefined, ":byMom"],
+       ["patient", undefined, ":byPatient"],
+       ["model", undefined, ":byModel"],
+       ["nobody", undefined, ":byNobody"],
+       ["custodian", ":visit", ":download"],
+       ["noAuthor", ":loose", ":download"],
+     ]
+       .map(
+         ([name, document, activity]) => `:${name} a cascade:Condition .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:conditionName "Eczema" .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       ${document === undefined ? "" : `prov:wasDerivedFrom ${document} ;`}
+       prov:wasGeneratedBy ${activity} .`,
+       )
+       .join("\n")}
+     :bare a cascade:Condition .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const facts = new Facts(store.db);
+  const parts = (name: string) => {
+    const { from, writers, documents, activities } = facts.recordFrom(
+      `urn:x:${name}`,
+    );
+    return { from, writers, documents, activities };
+  };
+  // A Full Picture source line built from the writers alone names the hospital only. A pull's source is a blank node,
+  // which has no stable name, so its writer is checked by its name.
+  const pulled = parts("fhir");
+  assert.deepEqual(
+    pulled.writers.map(({ name }) => name),
+    ["Riverside Pediatrics"],
+  );
+  assert.deepEqual(
+    { ...pulled, writers: [] },
+    {
+      from: ["FHIR pull", "Riverside Pediatrics"],
+      writers: [],
+      documents: [{ id: "urn:x:pulled", retrieved: "2026-12-13T00:00:00Z" }],
+      activities: ["FHIR pull"],
+    },
+  );
+  assert.deepEqual(parts("ccda"), {
+    from: ["C-CDA download", "Discharge summary", "Riverside Pediatrics"],
+    writers: [{ id: "urn:x:hospital", name: "Riverside Pediatrics" }],
+    documents: [
+      {
+        id: "urn:x:summary",
+        label: "Discharge summary",
+        retrieved: "2025-03-02T10:00:00Z",
+        retrievedFrom: "https://portal.example/summary.xml",
+      },
+    ],
+    activities: ["C-CDA download"],
+  });
+  // The person who said it is the writer, not the one who typed it, nor the session's label.
+  assert.deepEqual(parts("mom"), {
+    from: ["entered by hand"],
+    writers: [{ id: "urn:x:mom", name: "Maria" }],
+    documents: [],
+    activities: ["entered by hand"],
+  });
+  assert.deepEqual(parts("patient"), {
+    from: ["entered by hand"],
+    writers: [{ id: "urn:x:subject", name: "the patient" }],
+    documents: [],
+    activities: ["entered by hand"],
+  });
+  assert.deepEqual(parts("model"), {
+    from: ["entered by a model in its own name"],
+    writers: [{ id: "urn:x:bot", name: "Helper model" }],
+    documents: [],
+    activities: ["entered by a model in its own name"],
+  });
+  // A document's custodian, the other organization its generation names, holds the document and did not write it; where
+  // the generation names no author the document's attributions are all kept.
+  assert.deepEqual(parts("custodian").writers, [
+    { id: "urn:x:hospital", name: "Riverside Pediatrics" },
+  ]);
+  assert.deepEqual(parts("custodian").from, [
+    "C-CDA download",
+    "Visit summary",
+    "Regional HIE",
+    "Riverside Pediatrics",
+  ]);
+  assert.deepEqual(parts("noAuthor").writers, [
+    { id: "urn:x:hie", name: "Regional HIE" },
+    { id: "urn:x:hospital", name: "Riverside Pediatrics" },
+  ]);
+  // An agent nothing names is a writer with an id and no name.
+  assert.deepEqual(parts("nobody"), {
+    from: [],
+    writers: [{ id: "urn:x:nobody", name: null }],
+    documents: [],
+    activities: [],
+  });
+  assert.deepEqual(parts("bare"), {
+    from: [],
+    writers: [],
+    documents: [],
+    activities: [],
+  });
 });
 
 test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {
