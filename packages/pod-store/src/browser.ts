@@ -61,12 +61,19 @@ const IN_INDEXEDDB: StoreImages = {
  * A store kept beside a pod in a browser, for `openPod`'s store: every file of the pod a build loads taken in when it opens,
  * then every file a step writes as the step writes it. Given `beside`, the store is kept between sessions in IndexedDB;
  * one kept at the pod's revision now is opened as it is, and any other is made again from the pod's files. Without it
- * (a pod in memory, or an encrypted one, whose store is never written in the clear) the store is in memory.
+ * (a pod in memory), or given a key (an encrypted pod's, whose store a browser does not seal and so never writes), the
+ * store is in memory.
  */
 export async function keptStore(
   pod: Pick<Files, "read" | "list">,
   address: string,
-  beside: { readonly path: string; revision(): Promise<string> } | undefined,
+  beside:
+    | {
+        readonly path: string;
+        revision(): Promise<string>;
+        key?(): Promise<Uint8Array>;
+      }
+    | undefined,
   inputs: StoreInputs,
 ): Promise<Kept> {
   return keptOn(
@@ -74,7 +81,7 @@ export async function keptStore(
     SQL,
     pod,
     address,
-    beside,
+    beside?.key === undefined ? beside : undefined,
     inputs,
   );
 }

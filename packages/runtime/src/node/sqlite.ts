@@ -48,11 +48,15 @@ interface DatabaseOptions {
   readonly functions?: readonly DatabaseFunction[];
 }
 
-/** The key is copied once into a buffer the binding reads, and that copy is zeroed as soon as it has. */
+/**
+ * The key is given in SQLite3 Multiple Ciphers' raw form, `raw:bin:` and its 32 bytes, so it is used as it is, with no
+ * key derivation. `bin:` is needed: after `raw:` the engine looks for a second prefix, and strips one that the key's own
+ * first bytes spell (`bin:`, `hex:`), which leaves a key of the wrong length that it refuses. It is copied once into a buffer
+ * the binding reads, and that copy is zeroed as soon as it has.
+ */
 function keyed(db: Binding, key: Uint8Array): void {
   db.pragma("cipher='chacha20'");
-  db.pragma("kdf_iter=1");
-  const copy = Buffer.from(key);
+  const copy = Buffer.concat([Buffer.from("raw:bin:"), key]);
   try {
     db.key(copy);
   } finally {
@@ -64,7 +68,7 @@ function keyed(db: Binding, key: Uint8Array): void {
  * Opens the database at `path`, or makes it, in write-ahead mode with temporary tables kept in memory, with each of
  * `functions` registered for its SQL to call. Given a `key`, the file is sealed page by page with ChaCha20-Poly1305 under
  * it, so nothing of what it holds, its journal included, is written in the clear; the key is the file's own random bytes,
- * not a passphrase, so it is used as it is (`kdf_iter=1`). A database that does not open under the key it is given, or
+ * not a passphrase, so it is used as it is (`keyed`). A database that does not open under the key it is given, or
  * without one, throws `DatabaseKeyRefused` at once, and a `key` that is not 32 bytes throws before anything is opened.
  */
 export function openDatabase(

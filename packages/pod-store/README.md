@@ -39,8 +39,11 @@ files should never say is found by a view that lists it: `revision_of_another_re
 ## Kept between sessions
 
 A folder pod keeps its store in a file beside it, with the pod's revision it was kept at. An open that finds the same
-revision reads the store as it is; any other open makes it again from the files. An encrypted pod keeps its store in
-memory, so nothing is written unencrypted. In a browser the store runs on SQLite's WebAssembly build.
+revision reads the store as it is; any other open makes it again from the files. On Node an encrypted pod keeps its
+store sealed page by page with ChaCha20-Poly1305 under a key HKDF derives from the data key, beside a seal of its
+revision, its build and its file's SHA-256: a file that is not byte for byte the one kept is made again. Someone who can
+read the disk learns its size and when each session opened and closed it, nothing of what it holds. In a browser an
+encrypted pod keeps its store in memory, and the store runs on SQLite's WebAssembly build.
 
 The vocabulary's `queries/reads/` asks the same questions as these calls in SPARQL over the pod's files. The tests run
 each over the fixtures and check that the call and the query agree.

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
   checkSecret,
+  type KeepStore,
   openPod,
   Refusal,
   sixWords,
@@ -20,6 +21,7 @@ import {
   Unopened,
 } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { keptStore } from "cascade-runtime/store";
 import { EFF_LARGE_WORDLIST_LINES } from "../src/eff-wordlist.js";
 import { claimingImport } from "./claiming.js";
 import { openWithSession } from "./writing.js";
@@ -37,10 +39,13 @@ const HEADER = join("settings", "encryption.json");
 let pods: string;
 /** The sealed pod's folder, and its entries when it was made. */
 let sealed: string;
+/** The folder of what is kept beside the sealed pod: its `pod.json` and its store. */
+let beside: string;
 let entries: unknown[];
 before(async () => {
   pods = await mkdtemp(join(tmpdir(), "pod-encryption-"));
   sealed = join(pods, "sealed");
+  beside = join(pods, ".answers", "sealed");
   const { pod, session } = await openWithSession(sealed, {
     secret: WORDS,
     title: TITLE,
@@ -102,14 +107,20 @@ describe("Six words to seal a pod with · sixWords(), typedWords()", () => {
 });
 
 describe("Sealing a pod with six words · openPod(folder, { secret })", () => {
-  it("writes nothing but its header in the clear: no file holds its title or any Turtle", async () => {
+  it("writes nothing but its header in the clear: no file holds its title or any Turtle, nor does the store kept beside it", async () => {
     const files = (
-      await readdir(sealed, { recursive: true, withFileTypes: true })
+      await Promise.all(
+        [sealed, beside].map((folder) =>
+          readdir(folder, { recursive: true, withFileTypes: true }),
+        ),
+      )
     )
+      .flat()
       .filter((each) => each.isFile())
       .map((each) => join(each.parentPath, each.name))
       .filter((file) => file !== join(sealed, HEADER));
     assert.ok(files.length > 1);
+    assert.ok(files.includes(join(beside, "store.db")));
     for (const file of files) {
       const text = await readFile(file, "latin1");
       for (const plain of ["@prefix", TITLE, "Natarajan"])
@@ -117,24 +128,35 @@ describe("Sealing a pod with six words · openPod(folder, { secret })", () => {
     }
   });
 
-  it("opens again with its words as a person types them, and holds the entries it held when made", async () => {
-    const pod = await openPod(sealed, { secret: TYPED });
-    try {
-      assert.equal(pod.encrypted, true);
-      assert.deepEqual(pod.store.entries().items, entries);
-    } finally {
-      await pod.close();
+  it("opens again with its words as a person types them, and holds the entries it held when made; a store an app gives is given no place beside it, so keeps it in memory, never in the clear", async () => {
+    const given: unknown[] = [];
+    const appStore: KeepStore = (pod, address, at, inputs) => {
+      given.push(at);
+      return keptStore(pod, address, at, inputs);
+    };
+    for (const store of [undefined, appStore]) {
+      const pod = await openPod(sealed, {
+        secret: TYPED,
+        ...(store === undefined ? {} : { store }),
+      });
+      try {
+        assert.equal(pod.encrypted, true);
+        assert.deepEqual(pod.store.entries().items, entries);
+      } finally {
+        await pod.close();
+      }
     }
+    assert.deepEqual(given, [undefined]);
   });
 
-  it("throws `Unopened`, `secret needed` with no words and `incorrect secret` with others, and writes nothing", async () => {
-    const before = await stamps(sealed);
+  it("throws `Unopened`, `secret needed` with no words and `incorrect secret` with others, and writes nothing, its kept store left as it was", async () => {
+    const before = [await stamps(sealed), await stamps(beside)];
     assert.equal((await unopenedBy(openPod(sealed))).outcome, "secret needed");
     assert.equal(
       (await unopenedBy(openPod(sealed, { secret: "a b c d e f" }))).outcome,
       "incorrect secret",
     );
-    assert.deepEqual(await stamps(sealed), before);
+    assert.deepEqual([await stamps(sealed), await stamps(beside)], before);
   });
 
   for (const [title, header, outcome] of [

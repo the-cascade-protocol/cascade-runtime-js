@@ -240,7 +240,10 @@ export async function openPod(
     title?: string;
     secret?: string;
     key?: Uint8Array;
-    /** The store kept beside the pod (#1124), which its matcher runs over: `keptStore` of `@cascade-runtime/pod-store/node` unless given. */
+    /**
+     * The store kept beside the pod (#1124), which its matcher runs over: `keptStore` of `@cascade-runtime/pod-store/node`
+     * unless given. Any other keeps an encrypted pod's store in memory: only that one seals it.
+     */
     store?: KeepStore;
     /** The app, as its package.json names it, `{ name, version }`, that every session on the pod writes through. */
     app?: AppPackage;
@@ -256,9 +259,12 @@ export async function openPod(
   const { store, app, ...rest } = options;
   const opening =
     app === undefined ? rest : { ...rest, app: appPackageUrl(app) };
+  const resolvedParts = await resolved();
   const parts = {
-    ...(await resolved()),
-    ...(store === undefined ? {} : { keepStore: store }),
+    ...resolvedParts,
+    ...(store === undefined
+      ? {}
+      : { keepStore: sealedOnlyByOurs(store, resolvedParts.keepStore) }),
   };
   if (folder === undefined) return openFolderPod(parts, folder, opening);
   const pods = dirname(absolute(folder));
@@ -282,6 +288,16 @@ export async function openPod(
     release();
     throw error;
   }
+}
+
+/**
+ * `store`, unless it is the runtime's own (`ours`), given no place beside an encrypted pod: a store that does not know to
+ * seal it under the key would write it there in the clear, so it is kept in memory.
+ */
+function sealedOnlyByOurs(store: KeepStore, ours: KeepStore): KeepStore {
+  if (store === ours) return store;
+  return (pod, address, beside, inputs) =>
+    store(pod, address, beside?.key === undefined ? beside : undefined, inputs);
 }
 
 /**

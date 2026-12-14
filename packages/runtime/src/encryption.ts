@@ -172,6 +172,18 @@ export interface PodKey {
   readonly key: CryptoKey;
   /** HMAC-SHA-256 under HKDF-SHA-256 of the data key, no salt, info `cascade-pod-names`: what a 1.3 pod's files are named by. */
   readonly names: CryptoKey;
+  /**
+   * HKDF-SHA-256 of the data key, no salt, info `cascade-pod-store`: what the store kept beside the pod is sealed under,
+   * which `storeKey` gives as bytes. It opens nothing of the pod's own.
+   */
+  readonly store: CryptoKey;
+}
+
+/** The 32 bytes the store kept beside the pod is sealed under: a new copy at each call, for the caller to zero. */
+export async function storeKey(key: PodKey): Promise<Uint8Array> {
+  return new Uint8Array(
+    await globalThis.crypto.subtle.exportKey("raw", key.store),
+  );
 }
 
 const changed = (what: string): Unopened =>
@@ -461,7 +473,15 @@ async function opened(
   }
 }
 
-async function namesKey(raw: Uint8Array): Promise<CryptoKey> {
+/**
+ * A 32-byte key HKDF-SHA-256 derives from the data key, no salt, under `info`. Only the store's is extractable: the
+ * store kept beside the pod is sealed under its bytes.
+ */
+async function hkdfOf(
+  raw: Uint8Array,
+  info: string,
+  extractable: boolean,
+): Promise<CryptoKey> {
   const bytes = copied(raw);
   try {
     const base = await globalThis.crypto.subtle.importKey(
@@ -476,11 +496,11 @@ async function namesKey(raw: Uint8Array): Promise<CryptoKey> {
         name: "HKDF",
         hash: "SHA-256",
         salt: new Uint8Array(),
-        info: encoded("cascade-pod-names"),
+        info: encoded(info),
       },
       base,
       { name: "HMAC", hash: "SHA-256", length: 256 },
-      false,
+      extractable,
       ["sign"],
     );
   } finally {
@@ -488,13 +508,19 @@ async function namesKey(raw: Uint8Array): Promise<CryptoKey> {
   }
 }
 
-/** The data key, and the key its files are named by, derived before its raw bytes are zeroed. */
-async function dataKey(
-  raw: Uint8Array,
-): Promise<{ readonly key: CryptoKey; readonly names: CryptoKey }> {
+/** The data key, the key its files are named by and its store's, derived before its raw bytes are zeroed. */
+async function dataKey(raw: Uint8Array): Promise<{
+  readonly key: CryptoKey;
+  readonly names: CryptoKey;
+  readonly store: CryptoKey;
+}> {
   try {
-    const [key, names] = await Promise.all([aesKey(raw), namesKey(raw)]);
-    return { key, names };
+    const [key, names, store] = await Promise.all([
+      aesKey(raw),
+      hkdfOf(raw, "cascade-pod-names", false),
+      hkdfOf(raw, "cascade-pod-store", true),
+    ]);
+    return { key, names, store };
   } finally {
     raw.fill(0);
   }

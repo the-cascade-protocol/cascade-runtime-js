@@ -9,6 +9,12 @@ import { Refusal } from "../src/refusal.js";
 import { openDatabase } from "../src/node/sqlite.js";
 
 const KEY = new Uint8Array(32).fill(7);
+/** Keys whose first four bytes spell a prefix SQLite3 Multiple Ciphers reads in a key, as one in 2^32 random keys' do each. */
+const PREFIXED = ["raw:", "bin:", "hex:"].map((prefix) => {
+  const key = new Uint8Array(32).fill(9);
+  key.set(new TextEncoder().encode(prefix));
+  return key;
+});
 const OTHER = new Uint8Array(32).fill(8);
 const MARKER = "marker-in-the-clear";
 
@@ -82,7 +88,6 @@ describe("Opening a pod's SQLite database · openDatabase()", () => {
     const setting = (name: string) =>
       Object.values(first.prepare(`PRAGMA ${name}`).get() ?? {}).map(String);
     assert.deepEqual(setting("cipher"), ["chacha20"]);
-    assert.deepEqual(setting("kdf_iter"), ["1"]);
     first.exec("CREATE TABLE t (v TEXT)");
     first.prepare("INSERT INTO t VALUES (?)").run(MARKER);
     const written = [sealed, `${sealed}-wal`, `${sealed}-shm`].filter((path) =>
@@ -101,6 +106,19 @@ describe("Opening a pod's SQLite database · openDatabase()", () => {
     const again = openDatabase(sealed, { key: KEY });
     assert.deepEqual(again.prepare("SELECT v FROM t").all(), [{ v: MARKER }]);
     again.close();
+  });
+
+  it("opens a file sealed under a key whose first bytes spell `raw:`, `bin:` or `hex:` as under any other, the key used as it is", () => {
+    for (const [at, key] of PREFIXED.entries()) {
+      const path = join(folder, `prefixed-${at}.db`);
+      const first = openDatabase(path, { key });
+      first.exec("CREATE TABLE t (v TEXT)");
+      first.prepare("INSERT INTO t VALUES (?)").run(MARKER);
+      first.close();
+      const again = openDatabase(path, { key });
+      assert.deepEqual(again.prepare("SELECT v FROM t").all(), [{ v: MARKER }]);
+      again.close();
+    }
   });
 
   it("throws DatabaseKeyRefused, no Refusal, carrying the engine's error, for a sealed file without its key or with another, and for a plain file given a key", () => {
