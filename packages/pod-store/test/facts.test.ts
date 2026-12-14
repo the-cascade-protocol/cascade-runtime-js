@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { before, describe, it, test } from "node:test";
-import { Facts } from "../src/index.js";
+import { type EntrySummary, Facts } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
@@ -113,7 +113,7 @@ test("lab results are read in time linear in their number, each with the value i
 test("an entry list gives a result's value, unit and flag as the lab results do, and a term of it at the cost of an own field", async () => {
   const calls = new EntryCalls((await labsStore(2000)).db);
   const every = (fields: string[]) => {
-    const items: ReturnType<EntryCalls["entries"]>["items"] = [];
+    const items: EntrySummary[] = [];
     let cursor: string | undefined;
     do {
       const page = calls.entries({
@@ -122,7 +122,7 @@ test("an entry list gives a result's value, unit and flag as the lab results do,
         limit: 500,
         cursor,
       });
-      items.push(...page.items);
+      items.push(...(page.items as EntrySummary[]));
       cursor = page.next;
     } while (cursor !== undefined);
     return items;
@@ -153,9 +153,9 @@ test("an entry list gives a result's value, unit and flag as the lab results do,
     stated.find(({ testName }) => testName === "Test 5")?.["flag"],
     ["A", "N"],
   );
-  // Asking for what a result states costs a few times an own field, not the hundred times it cost by scanning the pod.
-  assert.ok(best(["value", "unit", "flag"]) < own * 20, `${own} ms own`);
-  assert.ok(best(["testName"]) < own * 20, `${own} ms own`);
+  // A term costs about an own field and a result's value a few times it; scanning the pod for each cost ninety times.
+  assert.ok(best(["testName"]) < own * 5, `${own} ms own`);
+  assert.ok(best(["value", "unit", "flag"]) < own * 15, `${own} ms own`);
 });
 
 test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {

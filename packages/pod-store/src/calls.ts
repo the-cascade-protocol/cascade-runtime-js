@@ -162,6 +162,9 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
 /** The fields every entry has, which `fields` need not name. */
 const ALWAYS = new Set(["ref", "name"]);
 
+/** The fields a result's version gives by what it states of its value, which cost more than a term. */
+const RESULT = new Set(["value", "unit", "flag"]);
+
 /** The words `fields` names, refused when it is no list of words that name a short field or a term. */
 function fieldsAsked(fields: unknown): readonly string[] {
   if (fields === undefined) return [];
@@ -215,11 +218,12 @@ export class EntryCalls {
     this.#ids = db.prepare("SELECT iri FROM entry ORDER BY iri");
     this.#version = db.prepare("SELECT version FROM current WHERE record = ?");
     this.#said = db.prepare(
-      "SELECT object, datatype, lang FROM other WHERE subject = ? AND predicate = ? ORDER BY object",
+      "SELECT object, datatype, lang FROM other INDEXED BY other_subject WHERE subject = ? AND predicate = ? ORDER BY object",
     );
     this.#inNode = db.prepare(
-      `SELECT value.object FROM other node JOIN other value ON value.subject = node.object AND value.predicate = ?
-       WHERE node.subject = ? AND node.predicate = ? ORDER BY value.object LIMIT 1`,
+      `SELECT MIN(value.object) AS object FROM other node INDEXED BY other_subject
+         JOIN other value INDEXED BY other_subject ON value.subject = node.object AND value.predicate = ?
+       WHERE node.subject = ? AND node.predicate = ?`,
     );
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     this.#label = db.prepare(
@@ -565,7 +569,9 @@ export class EntryCalls {
       ? this.#version.get(String(row["lead"]))?.["version"]
       : undefined;
     const result =
-      typeof version === "string" ? this.#resultOf(version) : new Map();
+      typeof version === "string" && wanted.some((field) => RESULT.has(field))
+        ? this.#resultOf(version)
+        : new Map();
     const items: Record<
       string,
       string | number | readonly string[] | TakingAnswer
