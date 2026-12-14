@@ -31,7 +31,7 @@ export interface HeldPart {
 export interface HeldItem {
   /** The member records that state it, by IRI, in order; none for a value of the entry as a whole. */
   readonly records: readonly string[];
-  /** The records that state it, by IRI, as sources; none for a value of the entry as a whole. */
+  /** The same IRIs as `records`, the reply's sources of the value; none for a value of the entry as a whole. */
   readonly sources: readonly string[];
   readonly part?: string;
   readonly fields: readonly HeldField[];
@@ -68,6 +68,7 @@ function joined(stated: readonly Stated[]): HeldItem[] {
   return [...items.values()]
     .map(({ content, sources, records }) => ({
       records: [...records].sort(),
+      // Sources are record IRIs, so IRI order.
       sources: [...sources].sort(),
       ...content,
     }))

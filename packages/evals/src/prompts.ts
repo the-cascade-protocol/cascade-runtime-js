@@ -58,7 +58,7 @@ page at a time: read on with the page's "next" as "cursor") and \`get_entry\`; l
 result's values over time with \`find_changes\`, \`lab_series\` and \`timeline\`. Each entry has an id, an IRI such as
 urn:cascade:entry:…, which is what a fact cites. For example:
 
-  {COMMAND} list_entries '{"pod": "{POD}", "kind": "medication", "status": "active"}'
+  {COMMAND} list_entries '{"pod": "{POD}", "kind": "condition", "status": "active"}'
 
 Run the command once per Bash call, exactly as written, with one tool and its input: no
 loops, variables, pipes or chained commands (several Bash calls in one turn run together). Use no other command and

@@ -484,6 +484,7 @@ function pointedAt(
         }),
     ...(date === undefined ? {} : { date, dateKind: dateKind! }),
     held: values,
+    // Sources are record IRIs, so IRI order.
     sources: (ofField === undefined
       ? once(theirs.flatMap((it) => sourceOf(it) ?? []))
       : whose

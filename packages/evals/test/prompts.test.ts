@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { configureTables } from "cascade-runtime";
 import { checkInput } from "cascade-runtime/check";
 import { schemaOf } from "cascade-runtime/tools";
 import { toolsFor } from "cascade-runtime/tools/propose";
@@ -11,6 +12,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { replayKit } from "cascade-runtime/fixtures";
 import { mcpServer } from "../src/pod-client.js";
 import { ARM_PARTS, type Arm, sessionPrompt } from "../src/prompts.js";
+
+// Else the open's background check of the feeds writes `.tables` into the folder after `after` has removed it.
+configureTables({ checkOnOpen: false });
 
 const command = "node cli.js pod --run run --job job";
 const escaped = command.replaceAll(".", "\\.");
@@ -26,7 +30,7 @@ const promptOf = (arm: Arm) =>
     today: "2026-01-01",
     ask: "ask",
     command,
-    pod: "tamsin-vale",
+    pod: "alex-rivera",
     folder: "records",
     files: ["a.json"],
   });
@@ -96,14 +100,10 @@ describe("What the prompts tell the model to run · sessionPrompt(), toolsFor()"
     before(
       async () => {
         folder = await mkdtemp(join(tmpdir(), "cascade-evals-prompts-"));
-        await replayKit("tamsin-vale", join(folder, "tamsin-vale"), {
-          through: "J1",
-        });
+        await replayKit("alex-rivera", join(folder, "alex-rivera"));
         client = new Client({ name: "test", version: "0.0.0" });
         await client.connect(
-          new StdioClientTransport(
-            mcpServer({ mcp: undefined, pods: folder } as never),
-          ),
+          new StdioClientTransport(mcpServer({ mcp: undefined, pods: folder })),
         );
       },
       { timeout: 120_000 },
@@ -116,14 +116,11 @@ describe("What the prompts tell the model to run · sessionPrompt(), toolsFor()"
 
     it("answers with items whose id is a `urn:cascade:entry:` IRI and a `next` that `cursor` takes", async () => {
       const [, shown] = promptOf("pod").match(/ list_entries '([^']*)'/)!;
-      const input = JSON.parse(
-        shown!.replace("{POD}", "tamsin-vale"),
-      ) as Record<string, unknown>;
-      const all = { pod: input.pod };
-      const first = await read({ ...all, limit: 1 });
+      const input = JSON.parse(shown!) as Record<string, unknown>;
+      const first = await read({ ...input, limit: 1 });
       assert.match(first.items[0]!.id, /^urn:cascade:entry:/);
       assert.ok(first.next !== undefined, "a page of one has a next");
-      const second = await read({ ...all, limit: 1, cursor: first.next });
+      const second = await read({ ...input, limit: 1, cursor: first.next });
       assert.match(second.items[0]!.id, /^urn:cascade:entry:/);
       assert.notEqual(second.items[0]!.id, first.items[0]!.id);
     });
