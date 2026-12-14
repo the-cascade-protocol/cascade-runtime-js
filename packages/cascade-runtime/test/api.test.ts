@@ -33,12 +33,12 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       );
   });
 
-  it("compiles every api/*.schema.json of the vocabulary, read from disk, as the runtime's ajv compiles its own", async (t) => {
+  it("compiles every api schema of the vocabulary under the runtime's strict ajv", async () => {
     const found = await vocabularyApi();
-    if (found === undefined)
-      return t.skip(
-        "no cascade-vocabulary with an api/ folder is checked out beside this repository",
-      );
+    assert.ok(
+      found,
+      "no cascade-vocabulary with an api/ folder is checked out beside this repository",
+    );
     const ajv = await ajvOf(Object.values(found.schemas));
     const failures: string[] = [];
     for (const [file, schema] of Object.entries(found.schemas))
