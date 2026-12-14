@@ -85,7 +85,7 @@ describe("what a screen reads of each entry, from the store", () => {
       priya.index.facts.recordFrom(lead);
     // The hospital is no label of an agent, but the name of its organization's record.
     assert.deepEqual(
-      [from, writers, activities],
+      [from, writers.map(({ name }) => name), activities],
       [["C-CDA download"], ["Kestrel Harbor Hospital"], ["C-CDA download"]],
     );
     // The file's name and the day it was retrieved are written by no file import: the document is its content's name.
@@ -397,6 +397,33 @@ test("an entry list gives a report's results as the entries of the records it li
     ].filter(Boolean).length,
     0,
   );
+  // ... and not looked up: the same statements run as when it is not asked.
+  const runs = (fields: string[]) => {
+    const ran: string[] = [];
+    const spied = new Proxy(store.db, {
+      get: (target, key) =>
+        key === "prepare"
+          ? (sql: string) => {
+              const statement = target.prepare(sql);
+              return new Proxy(statement, {
+                get: (each, name) => {
+                  const member = Reflect.get(each, name);
+                  if (typeof member !== "function") return member;
+                  return name === "all" || name === "get"
+                    ? (...bound: never[]) => (
+                        ran.push(sql),
+                        member.apply(each, bound)
+                      )
+                    : member.bind(each);
+                },
+              });
+            }
+          : Reflect.get(target, key).bind?.(target),
+    });
+    new EntryCalls(spied).entries({ kind: "lab-result", fields });
+    return ran.length;
+  };
+  assert.equal(runs(["date", "results"]), runs(["date"]));
 });
 
 test("a lab result gives the bounds of its reference range with their units, one, both or none", async () => {
@@ -491,6 +518,14 @@ test("a record's source gives its writers, documents and activities apart, besid
        prov:qualifiedAssociation [ prov:agent :bot ; prov:hadRole cascade:AuthorRole ] .
      :byNobody a cascade:HandEntrySession , prov:Activity ;
        prov:qualifiedAssociation [ prov:agent :nobody ; prov:hadRole cascade:AuthorRole ] .
+     :hie a prov:Organization ; rdfs:label "Regional HIE" .
+     :upload a prov:Activity .
+     :visit a prov:Entity ; rdfs:label "Visit summary" ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :upload .
+     :upload prov:qualifiedAssociation [ prov:agent :hospital ; prov:hadRole cascade:AuthorRole ] ,
+       [ prov:agent :hie ; prov:hadRole cascade:CustodianRole ] .
+     :unsaid a prov:Activity .
+     :loose a prov:Entity ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :unsaid .
+     :unsaid prov:qualifiedAssociation [ prov:agent :hie ; prov:hadRole cascade:TransmitterRole ] .
      ${[
        ["fhir", ":pulled", ":pull"],
        ["ccda", ":summary", ":download"],
@@ -498,6 +533,8 @@ test("a record's source gives its writers, documents and activities apart, besid
        ["patient", undefined, ":byPatient"],
        ["model", undefined, ":byModel"],
        ["nobody", undefined, ":byNobody"],
+       ["custodian", ":visit", ":download"],
+       ["noAuthor", ":loose", ":download"],
      ]
        .map(
          ([name, document, activity]) => `:${name} a cascade:Condition .
@@ -518,16 +555,25 @@ test("a record's source gives its writers, documents and activities apart, besid
     );
     return { from, writers, documents, activities };
   };
-  // A Full Picture source line built from the writers alone names the hospital only.
-  assert.deepEqual(parts("fhir"), {
-    from: ["FHIR pull", "Riverside Pediatrics"],
-    writers: ["Riverside Pediatrics"],
-    documents: [{ id: "urn:x:pulled", retrieved: "2026-12-13T00:00:00Z" }],
-    activities: ["FHIR pull"],
-  });
+  // A Full Picture source line built from the writers alone names the hospital only. A pull's source is a blank node,
+  // which has no stable name, so its writer is checked by its name.
+  const pulled = parts("fhir");
+  assert.deepEqual(
+    pulled.writers.map(({ name }) => name),
+    ["Riverside Pediatrics"],
+  );
+  assert.deepEqual(
+    { ...pulled, writers: [] },
+    {
+      from: ["FHIR pull", "Riverside Pediatrics"],
+      writers: [],
+      documents: [{ id: "urn:x:pulled", retrieved: "2026-12-13T00:00:00Z" }],
+      activities: ["FHIR pull"],
+    },
+  );
   assert.deepEqual(parts("ccda"), {
     from: ["C-CDA download", "Discharge summary", "Riverside Pediatrics"],
-    writers: ["Riverside Pediatrics"],
+    writers: [{ id: "urn:x:hospital", name: "Riverside Pediatrics" }],
     documents: [
       {
         id: "urn:x:summary",
@@ -541,29 +587,50 @@ test("a record's source gives its writers, documents and activities apart, besid
   // The person who said it is the writer, not the one who typed it, nor the session's label.
   assert.deepEqual(parts("mom"), {
     from: ["entered by hand"],
-    writers: ["Maria"],
+    writers: [{ id: "urn:x:mom", name: "Maria" }],
     documents: [],
     activities: ["entered by hand"],
   });
   assert.deepEqual(parts("patient"), {
     from: ["entered by hand"],
-    writers: ["the patient"],
+    writers: [{ id: "urn:x:subject", name: "the patient" }],
     documents: [],
     activities: ["entered by hand"],
   });
   assert.deepEqual(parts("model"), {
     from: ["entered by a model in its own name"],
-    writers: ["Helper model"],
+    writers: [{ id: "urn:x:bot", name: "Helper model" }],
     documents: [],
     activities: ["entered by a model in its own name"],
   });
-  for (const name of ["nobody", "bare"])
-    assert.deepEqual(parts(name), {
-      from: [],
-      writers: [],
-      documents: [],
-      activities: [],
-    });
+  // A document's custodian, the other organization its generation names, holds the document and did not write it; where
+  // the generation names no author the document's attributions are all kept.
+  assert.deepEqual(parts("custodian").writers, [
+    { id: "urn:x:hospital", name: "Riverside Pediatrics" },
+  ]);
+  assert.deepEqual(parts("custodian").from, [
+    "C-CDA download",
+    "Visit summary",
+    "Regional HIE",
+    "Riverside Pediatrics",
+  ]);
+  assert.deepEqual(parts("noAuthor").writers, [
+    { id: "urn:x:hie", name: "Regional HIE" },
+    { id: "urn:x:hospital", name: "Riverside Pediatrics" },
+  ]);
+  // An agent nothing names is a writer with an id and no name.
+  assert.deepEqual(parts("nobody"), {
+    from: [],
+    writers: [{ id: "urn:x:nobody", name: null }],
+    documents: [],
+    activities: [],
+  });
+  assert.deepEqual(parts("bare"), {
+    from: [],
+    writers: [],
+    documents: [],
+    activities: [],
+  });
 });
 
 test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {
