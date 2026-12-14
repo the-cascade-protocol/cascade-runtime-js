@@ -25,6 +25,7 @@ import {
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
 import { loadHospital } from "@the-cascade-protocol/sandbox/node";
+import * as signingIn from "@the-cascade-protocol/sandbox/testing";
 import { type ExportSource, openPod, type Pod } from "cascade-runtime";
 import { STORE_TOOLS } from "cascade-runtime/tools";
 import { JUDGE_VERDICTS } from "../src/api.generated.js";
@@ -330,6 +331,20 @@ async function showPerson(shown) {
         );
       });
 
+      it("files each record the Enter example enters, a medication by its `drugName` among them, and shows the person no refusal", () => {
+        assert.deepEqual(
+          shownBy<{ shown: unknown }>(
+            '"Enter what the person wrote", example 1',
+            "shown",
+          ),
+          [],
+        );
+        const drugs = examplesPod()
+          .store.entries({ kind: "medication", fields: ["drugName"] })
+          .items.map(({ drugName }) => drugName);
+        assert.ok(drugs.includes("Lisinopril 10 mg tablet"), String(drugs));
+      });
+
       it("leaves a pod that conforms to the vocabulary's shapes", async () => {
         const pod = examplesPod();
         const at = join(folder!, "pods", "mine");
@@ -361,6 +376,15 @@ async function showPerson(shown) {
     });
 
     describe("given the guide's lists", () => {
+      it("tells a script with no browser to sign in at a demo hospital with the `answerSignIn` the sandbox's testing module exports", () => {
+        const connecting = guide.sections
+          .get("Connect to a hospital")!
+          .join("\n");
+        assert.equal(typeof signingIn.answerSignIn, "function");
+        assert.match(connecting, /\banswerSignIn\b/);
+        assert.ok(connecting.includes("@the-cascade-protocol/sandbox/testing"));
+      });
+
       it("lists under The model's tools exactly the store's tools, under What a pod holds exactly the vocabulary's kinds of record, and under Judge exactly the verdicts the schema's arms take", () => {
         const { sections } = guide;
         assert.deepEqual(

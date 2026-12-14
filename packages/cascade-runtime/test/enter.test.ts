@@ -343,7 +343,21 @@ describe("A session enters records as JSON · session.write.enter", () => {
         session,
         { records: [record("condition", { diagnosisName: "Asthma" })] },
         {},
-        /is no property the vocabulary defines/,
+        /diagnosisName is no property[^]*keys condition takes are[^]*\bconditionName\b/,
+      ],
+      [
+        "a field of an allergy that no class declares, which its shape names",
+        session,
+        { records: [record("allergy", { allergyCritcality: "high" })] },
+        {},
+        /allergyCritcality is no property[^]*\ballergyCriticality\b[^]*\bverificationStatus\b/,
+      ],
+      [
+        "the terms a derivation gives are no keys to enter",
+        session,
+        medicine({ medicationName: "Albuterol inhaler" }),
+        {},
+        /medicationName is no property(?![^]*\b(?:statusLifecycle|medicationExposureStart)\b)[^]*\bdrugName\b/,
       ],
       [
         "a date that is no date",

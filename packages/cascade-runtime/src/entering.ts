@@ -21,6 +21,7 @@ const FOAF = "http://xmlns.com/foaf/0.1/";
 const PROV = "http://www.w3.org/ns/prov#";
 const OWL = "http://www.w3.org/2002/07/owl#";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const SH = "http://www.w3.org/ns/shacl#";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const VOID = "http://rdfs.org/ns/void#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
@@ -42,12 +43,18 @@ interface Property {
   readonly object: boolean;
   /** The datatypes a literal property's values are of, as its range gives them: none when it gives none. */
   readonly ranges: readonly string[];
+  /** The classes the property is declared of, as its domain gives them: none when it gives none. */
+  readonly domains: readonly string[];
 }
 
 /** What the pod's vocabulary says that an entry's fields need: its properties and its code systems' IRI stems. */
 export interface Vocabulary {
   readonly properties: ReadonlyMap<string, Property>;
   readonly stems: ReadonlyMap<string, string>;
+  /** For each class, the full names of the properties its shape names: by `sh:targetSubjectsOf` and by a top-level `sh:path`. */
+  readonly shaped: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The full names of the properties the vocabulary's derivations give, which are not entered. */
+  readonly derived: ReadonlySet<string>;
 }
 
 const READ = new WeakMap<Shapes, Vocabulary>();
@@ -94,17 +101,21 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
       (namespace === CASCADE ||
         !properties.has(s.value.slice(namespace.length)))
     ) {
-      const ranges = of(s, `${RDFS}range`).flatMap((range) =>
-        range.termType === "NamedNode"
-          ? [range.value]
-          : of(range, `${OWL}unionOf`)
-              .flatMap(list)
-              .map(({ value }) => value),
-      );
+      const classesOf = (predicate: string) =>
+        of(s, predicate).flatMap((each) =>
+          each.termType === "NamedNode"
+            ? [each.value]
+            : of(each, `${OWL}unionOf`)
+                .flatMap(list)
+                .map(({ value }) => value),
+        );
+      const ranges = classesOf(`${RDFS}range`);
+      const domains = classesOf(`${RDFS}domain`);
       properties.set(s.value.slice(namespace.length), {
         iri: s.value,
         object: o.value === `${OWL}ObjectProperty`,
         ranges,
+        domains,
       });
     }
     if (o.value === `${CASCADE}CodeSystem`) {
@@ -114,9 +125,47 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
         stems.set(uri.value, space.value);
     }
   }
-  const read = { properties, stems };
+  const shaped = new Map<string, Set<string>>();
+  const shapeBy = new Map<string, Triple[]>();
+  for (const triple of shapes.shapeTriples) {
+    const key = `${triple[0].termType}:${triple[0].value}`;
+    shapeBy.set(key, [...(shapeBy.get(key) ?? []), triple]);
+  }
+  const shapeOf = (term: { termType: string; value: string }, p: string) =>
+    (shapeBy.get(`${term.termType}:${term.value}`) ?? [])
+      .filter(([, predicate]) => predicate.value === p)
+      .map(([, , o]) => o);
+  for (const [shape, p, cls] of shapes.shapeTriples) {
+    if (p.value !== `${SH}targetClass`) continue;
+    const named = shaped.get(cls.value) ?? new Set<string>();
+    shaped.set(cls.value, named);
+    for (const each of shapeOf(shape, `${SH}targetSubjectsOf`))
+      named.add(each.value);
+    for (const property of shapeOf(shape, `${SH}property`))
+      for (const path of shapeOf(property, `${SH}path`))
+        if (path.termType === "NamedNode") named.add(path.value);
+  }
+  const read = { properties, stems, shaped, derived: shapes.derived };
   READ.set(shapes, read);
   return read;
+}
+
+/**
+ * The keys a record of class `cls` takes: the properties declared of it, those its shape names (a few fields declare no class), and for a related
+ * person the one FOAF key, `name`; never one a derivation gives.
+ */
+function keysTaken(vocabulary: Vocabulary, cls: string): string[] {
+  const shaped = vocabulary.shaped.get(cls);
+  return [...vocabulary.properties]
+    .filter(
+      ([key, { iri, domains }]) =>
+        (domains.includes(cls) ||
+          shaped?.has(iri) === true ||
+          (cls === RELATED_PERSON && key === "name")) &&
+        !vocabulary.derived.has(iri),
+    )
+    .map(([key]) => key)
+    .sort();
 }
 
 const iriOf = (value: string) =>
@@ -422,7 +471,7 @@ export function entryTurtle(args: {
       const property = vocabulary.properties.get(key);
       if (property === undefined)
         throw new Refusal(
-          `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE} or, for a person's name, of ${FOAF}`,
+          `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE} or, for a person's name, of ${FOAF}; the keys ${kind} takes are ${keysTaken(vocabulary, cls).join(", ")}`,
         );
       if (property.iri.startsWith(FOAF)) {
         if (key !== "name")

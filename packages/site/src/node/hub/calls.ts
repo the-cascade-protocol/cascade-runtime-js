@@ -5,11 +5,40 @@ import ts from "typescript";
 
 const PACKAGE = ["packages", "cascade-runtime"];
 
+const methodsOf = async (
+  root: string,
+  file: string,
+  declared: string,
+): Promise<string[]> => {
+  const source = ts.createSourceFile(
+    file,
+    await readFile(join(root, ...PACKAGE, "src", file), "utf8"),
+    ts.ScriptTarget.Latest,
+  );
+  return source.statements
+    .filter(ts.isInterfaceDeclaration)
+    .filter(({ name }) => name.text === declared)
+    .flatMap(({ members }) => members.filter(ts.isMethodSignature))
+    .map(({ name }) => name.getText(source));
+};
+
+/**
+ * The calls a session makes, as `src/session.ts` and `src/writes.ts` declare them: its own (`import`, `connect`) and
+ * those of `session.write` (`enter`, `judge`, `annotate`, `retract`).
+ */
+export async function sessionCallNames(
+  root: string,
+): Promise<ReadonlySet<string>> {
+  return new Set([
+    ...(await methodsOf(root, "session.ts", "Session")),
+    ...(await methodsOf(root, "writes.ts", "SessionWrites")),
+  ]);
+}
+
 /**
  * The calls of `cascade-runtime`, read from the package and never listed by hand: the functions its index exports, as the
- * built index has them, and the methods of the `Pod` interface an app opens, as `src/pod.ts` declares them, and of the
- * `Session` interface its writes are made on, as `src/session.ts` does (`import` and `connect` are the session's). A
- * class is not a call. The package must be built, as `tsc -b` leaves it.
+ * built index has them, the methods of the `Pod` interface an app opens, as `src/pod.ts` declares them, and the session's
+ * (`sessionCallNames`). A class is not a call. The package must be built, as `tsc -b` leaves it.
  */
 export async function callNames(root: string): Promise<ReadonlySet<string>> {
   const index = (await import(
@@ -22,21 +51,9 @@ export async function callNames(root: string): Promise<ReadonlySet<string>> {
         !/^class\b/.test(Function.prototype.toString.call(value)),
     )
     .map(([name]) => name);
-  const methodsOf = async (file: string, declared: string) => {
-    const source = ts.createSourceFile(
-      file,
-      await readFile(join(root, ...PACKAGE, "src", file), "utf8"),
-      ts.ScriptTarget.Latest,
-    );
-    return source.statements
-      .filter(ts.isInterfaceDeclaration)
-      .filter(({ name }) => name.text === declared)
-      .flatMap(({ members }) => members.filter(ts.isMethodSignature))
-      .map(({ name }) => name.getText(source));
-  };
-  const methods = [
-    ...(await methodsOf("pod.ts", "Pod")),
-    ...(await methodsOf("session.ts", "Session")),
-  ];
-  return new Set([...exported, ...methods]);
+  return new Set([
+    ...exported,
+    ...(await methodsOf(root, "pod.ts", "Pod")),
+    ...(await sessionCallNames(root)),
+  ]);
 }
