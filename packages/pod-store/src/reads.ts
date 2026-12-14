@@ -345,8 +345,8 @@ export interface ReviewItem {
   readonly records?: number;
   /**
    * Of a `profile-unanswered` item whose profile is a patient profile, the two bodies of `judge` that answer it, without
-   * the `id` a screen adds. None for a related person a record names as its patient, which `judge` takes no About over,
-   * and where the pod has no one subject.
+   * the `id` a screen adds. None where the pod has no one subject, and where the item's reference is not a patient-profile: one,
+   * which `judge` takes no About over.
    */
   readonly answers?: {
     readonly isMe: ProfileAnswer<"about">;

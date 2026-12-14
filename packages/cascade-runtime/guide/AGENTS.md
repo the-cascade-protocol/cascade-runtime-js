@@ -170,7 +170,7 @@ The look names no patient: `holdsSubjectsRecords` means the pod holds the subjec
 from that server, or from a document that custodian wrote, not that this
 export's are theirs; a second server is a source of its own, and so is a
 hospital's custodian beside its server. `import` claims no profile: `bringIn` files the export with `match: false`, then a `judge` About for
-each profile the import names that nothing answers yet and whose review item carries `answers` (a related person's carries none, and is left for the person), then runs the matcher once for both (call no `match`), and writes nothing of an
+each profile the import names that nothing answers yet and whose review item carries `answers` (the review lists no item for a related person), then runs the matcher once for both (call no `match`), and writes nothing of an
 export already in. An import takes no `claimProfiles`, and no About can be filed before it: a profile is claimed after the import that names it, as the About is over a profile the pod holds.
 
 `import` with `{ sourceSchema: true }` also checks each document against the schema its format publishes (HL7's JSON
@@ -388,7 +388,7 @@ if (labs.next)
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins. A `profile-unanswered`
   item of a patient profile carries `answers`: `isMe` and `notMe`, each the body of a `judge` (an About and a NotAbout
   of the pod's subject over that profile) but for its `id`. Send one with an `id` of your own, `{ id, ...item.answers.isMe }`.
-  A related person that a record names as its patient is listed too, and has no `answers`.
+  A related person that a record names as its patient is no patient profile and is not listed.
 - `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
@@ -539,8 +539,8 @@ and says why:
 - `judge({ id, verdict, subject, members, saidBy })` with `verdict` `about` or `notAbout`: that a source's patient
   profile is, or is not, the pod's subject's. `subject` is the subject's `person:` reference (`store.subjects()` gives
   it), never a related person's; `members` is one profile, its `patient-profile:` reference as `store.review()`'s
-  `profile-unanswered` item or `store.subjects()` gives it (the item's `answers` hold the whole body). When a version names a related person as its patient, that
-  item's reference is the related person's `person:` reference, it carries no `answers`, and `judge` refuses an About over it. An About makes the records naming the profile the
+  `profile-unanswered` item or `store.subjects()` gives it (the item's `answers` hold the whole body). A version that names a related person as its patient has no
+  `profile-unanswered` item, and `judge` refuses an About over a `person:` reference. An About makes the records naming the profile the
   subject's, filed as the person's own statement; a NotAbout leaves them out (`store.leftOut()`). Answers
   `{ judgment: "judgment:..." }`.
 - `judge({ id, verdict, earlier, later, saidBy })` with `verdict` `before`: that one revision is a state before another,
