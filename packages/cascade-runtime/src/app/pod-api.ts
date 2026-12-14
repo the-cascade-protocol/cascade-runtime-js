@@ -361,7 +361,7 @@ async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
 
 /**
  * Those of `profiles` that are patient profiles, which `judge` takes an About over: a related person that a record names
- * as its patient is listed as an unanswered profile and is left for the person, as its review item carries no answers.
+ * as its patient is none, and the review lists no item for them.
  */
 function claimable(pod: Pod, profiles: readonly string[]) {
   return profiles.filter((profile) =>
@@ -373,7 +373,10 @@ const NO_SESSION = "the host gives no session, so nothing is written";
 
 /** Why a bring-in's or a connect's answer wrote nothing; none when it wrote. */
 function refusedBy(answer: object): string | undefined {
-  if ("invalid" in answer) return (answer.invalid as string[]).join(", ");
+  if ("invalid" in answer)
+    return (answer.invalid as { key: string; ref: string }[])
+      .map(({ key, ref }) => `${key} ${ref}`)
+      .join(", ");
   return "refused" in answer ? (answer.refused as string) : undefined;
 }
 

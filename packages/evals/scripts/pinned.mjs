@@ -102,7 +102,7 @@ if (command === "build") {
               if (said.written === false)
                 done = {
                   ...done,
-                  refused: `not claimed: ${said.refused ?? said.invalid.join(", ")}`,
+                  refused: `not claimed: ${said.refused ?? said.invalid.map((e) => (typeof e === "string" ? e : `${e.key} ${e.ref}`)).join(", ")}`,
                 };
             }
       } else if (!onSession)
@@ -124,7 +124,16 @@ if (command === "build") {
           0,
         ),
         ...((done.refused ?? done.invalid)
-          ? { refused: String(done.refused ?? done.invalid.join(", ")) }
+          ? {
+              refused: String(
+                done.refused ??
+                  done.invalid
+                    .map((e) =>
+                      typeof e === "string" ? e : `${e.key} ${e.ref}`,
+                    )
+                    .join(", "),
+              ),
+            }
           : {}),
       });
     }

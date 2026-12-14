@@ -38,7 +38,7 @@ It never writes a pod's files, and reads them only through `pod.store`. It never
 thing: it uses the templates' placeholders and the IRIs a call returned. It never imports or claims what the person
 has not said is theirs. It opens a folder once, awaits each call, and passes no address.
 
-A result with `refused` is the rules turning the person's data down: nothing was written, so show them the reason. The JSON writes (`judge`, `annotate`, `retract`, and `import` and `connect` on a session) say it as `{ written: false, refused }`, or `{ written: false, invalid }` for references that name nothing. A
+A result with `refused` is the rules turning the person's data down: nothing was written, so show them the reason. The JSON writes (`judge`, `annotate`, `retract`, and `import` and `connect` on a session) say it as `{ written: false, refused }`, or `{ written: false, invalid }` for references that name nothing, each with the key of the body it was in (below). A
 thrown error is the app's mistake: an unknown kind, a member that names no record, a folder holding files but no pod,
 a call after `close`. Only `look` of a folder or file that is no export is the
 person's doing, caught below.
@@ -144,7 +144,7 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
           ...item.answers.isMe,
         });
         if (said.written === false)
-          await showPerson(`Not claimed: ${said.refused ?? said.invalid}`);
+          await showPerson(`Not claimed: ${said.refused ?? said.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")}`);
       }
   if (options.match !== false && filed.activity) await pod.match(filed.activity);
   const { unclaimedProfiles, disclaimedProfiles, heldBackProfiles, unchanged } =
@@ -170,7 +170,7 @@ The look names no patient: `holdsSubjectsRecords` means the pod holds the subjec
 from that server, or from a document that custodian wrote, not that this
 export's are theirs; a second server is a source of its own, and so is a
 hospital's custodian beside its server. `import` claims no profile: `bringIn` files the export with `match: false`, then a `judge` About for
-each profile the import names that nothing answers yet and whose review item carries `answers` (a related person's carries none, and is left for the person), then runs the matcher once for both (call no `match`), and writes nothing of an
+each profile the import names that nothing answers yet and whose review item carries `answers` (the review lists no item for a related person), then runs the matcher once for both (call no `match`), and writes nothing of an
 export already in. An import takes no `claimProfiles`, and no About can be filed before it: a profile is claimed after the import that names it, as the About is over a profile the pod holds.
 
 `import` with `{ sourceSchema: true }` also checks each document against the schema its format publishes (HL7's JSON
@@ -379,8 +379,8 @@ if (labs.next)
   answer that stands, the newest first. The newest is picked before anything else, so where its person or judgment has no
   reference, neither key is there, and an older answer is never shown in its place. Undefined for an entry the pod does not hold.
 - `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision (`revisionRef`) and version (`versionRef`), the
-  `entry` it is in (`entryRef`), and the `judgments` naming it, each with its `ref`, `verdict`, who made it (`by`),
-  when (`at`) and whether it `stands`. With `history: true`, every revision in the order the pod wrote them, each with
+  `entry` it is in (`entryRef`), and the `judgments` naming it or one of its revisions, each with its `ref`, `verdict`,
+  who made it (`by`), when (`at`), whether it `stands` and its `members`, every record, revision or profile it names, each as a reference. With `history: true`, every revision in the order the pod wrote them, each with
   its `ref` and its version's `versionRef`. It takes the record's full name too.
 - `counts()`: for each kind, how many records, how many with a current version, and how many entries.
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
@@ -388,7 +388,7 @@ if (labs.next)
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins. A `profile-unanswered`
   item of a patient profile carries `answers`: `isMe` and `notMe`, each the body of a `judge` (an About and a NotAbout
   of the pod's subject over that profile) but for its `id`. Send one with an `id` of your own, `{ id, ...item.answers.isMe }`.
-  A related person that a record names as its patient is listed too, and has no `answers`.
+  A related person that a record names as its patient is no patient profile and is not listed.
 - `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
@@ -493,7 +493,7 @@ async function enterOne(kind, fields) {
     records: [{ kind, fields }],
   });
   if (done.written === false)
-    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.join(", ")} is no reference of this pod`}`);
+    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")} is no reference of this pod`}`);
   return done;
 }
 
@@ -539,8 +539,8 @@ and says why:
 - `judge({ id, verdict, subject, members, saidBy })` with `verdict` `about` or `notAbout`: that a source's patient
   profile is, or is not, the pod's subject's. `subject` is the subject's `person:` reference (`store.subjects()` gives
   it), never a related person's; `members` is one profile, its `patient-profile:` reference as `store.review()`'s
-  `profile-unanswered` item or `store.subjects()` gives it (the item's `answers` hold the whole body). When a version names a related person as its patient, that
-  item's reference is the related person's `person:` reference, it carries no `answers`, and `judge` refuses an About over it. An About makes the records naming the profile the
+  `profile-unanswered` item or `store.subjects()` gives it (the item's `answers` hold the whole body). A version that names a related person as its patient has no
+  `profile-unanswered` item, and `judge` refuses an About over a `person:` reference. An About makes the records naming the profile the
   subject's, filed as the person's own statement; a NotAbout leaves them out (`store.leftOut()`). Answers
   `{ judgment: "judgment:..." }`.
 - `judge({ id, verdict, earlier, later, saidBy })` with `verdict` `before`: that one revision is a state before another,
@@ -548,7 +548,11 @@ and says why:
   (`store.record(...).revisions[].ref`, or its `current.revisionRef`), two different revisions, never a record's or an
   entry's reference. It outranks every clock: the earlier state is not the record's current one while the later stands,
   and an entry whose members' current states a Before orders leads with the later's record. Revisions of two records no
-  Same joins are filed too, and change nothing. Answers `{ judgment: "judgment:..." }`.
+  Same joins are filed too, and change nothing. Answers `{ judgment: "judgment:..." }`. A Before is read back in
+  `store.record(...).judgments` of the record of each revision, once, its `earlier` (and `earlierRef`, a `revision:`
+  reference) saying which revision is the earlier, and its `members` the two revisions it names (compare with the record's
+  `current.revisionRef` or its `revisions[].ref`): the member that is not the `earlier` is the later, so two Befores of one
+  revision tell apart by it. Its `ref` is what `retract` takes, and `stands` is false once retracted.
 - `judge({ id, verdict, from, to, saidBy })` with `verdict` `givenForLink` or `isAboutLink`: that a medicine, test or
   procedure was given for conditions, or that a concern or question is about records. `from` is one record (an
   `isAboutLink`'s may be a note, its `annotation:` reference) and `to` is one or more records, none of them the `from`;
@@ -583,8 +587,10 @@ model's full name and names a model and nothing else: it is no short reference, 
 a character that is no space. The pod keeps one label and one version for an `iri`, so a model that changes either is named by another `iri`;
 a write naming it with another label or version is refused.
 
-A call that wrote nothing answers `{ written: false, invalid: [...] }`, listing as written the references that are not
-valid (the list `pod.refs.check` gives), or `{ written: false, refused: "why" }`, for a body of no shape (a key the call does
+A call that wrote nothing answers `{ written: false, invalid: [...] }`, listing the references that are not valid (those
+`pod.refs.check` finds), each as `{ key, ref }`: the key of the body it was written under (`subject`, `members`, `earlier`, `later`,
+`from`, `to`, `about`, `what`, `saidBy`, or on `enter` the name of the record's field) and the reference as written, so a body
+with a bad `subject` and a bad member says which is which; or `{ written: false, refused: "why" }`, for a body of no shape (a key the call does
 not take, an `id` in capitals, an empty list or text) and for what the rules refuse. A body is held to the schema of its
 call in the vocabulary (`api/<call>.schema.json`, whose words the reason gives: the key, and what it takes). Show the person
 the reason.
@@ -599,7 +605,7 @@ const newId = () => `urn:uuid:${crypto.randomUUID()}`;
 async function saved(call) {
   const done = await call;
   if (done.written === false)
-    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.join(", ")} is no reference of this pod`}`);
+    await showPerson(`Not saved: ${done.refused ?? `${done.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")} is no reference of this pod`}`);
   return done;
 }
 const judge = (verdict, members) => saved(session.write.judge({ id: newId(), verdict, members }));
