@@ -3,6 +3,7 @@ import { before, describe, it, test } from "node:test";
 import { Facts } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
+import { labsStore } from "./lab-results.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // Kestrel Harbor's C-CDA of Priya's (the vocabulary's conformance/priya-natarajan, E3) imported into a pod with no
@@ -73,6 +74,40 @@ describe("what a screen reads of each entry, from the store", () => {
   it("names no table as joining an entry no matcher Same joined", () => {
     assert.deepEqual(priya.index.facts.joinedBy(), []);
   });
+});
+
+test("lab results are read in time linear in their number, each with the value its shape gives", async () => {
+  const read = async (count: number) => {
+    const facts = new Facts((await labsStore(count)).db);
+    const times: number[] = [];
+    let rows: ReturnType<Facts["labResults"]> = [];
+    for (let run = 0; run < 3; run++) {
+      const started = performance.now();
+      rows = facts.labResults();
+      times.push(performance.now() - started);
+    }
+    return { rows, best: Math.min(...times) };
+  };
+  const small = await read(500);
+  const large = await read(2000);
+  const shown = new Map(
+    large.rows.map(({ lead, value, unit }) => [lead, { value, unit }]),
+  );
+  assert.equal(large.rows.length, 2000);
+  assert.deepEqual(
+    [4, 5, 6, 7].map((n) => shown.get(`urn:x:r${n}`)),
+    [
+      { value: "<4.5", unit: "mg/dl" },
+      { value: "5:80", unit: undefined },
+      { value: "6-15", unit: undefined },
+      { value: "negative", unit: "qual" },
+    ],
+  );
+  // Four times the results cost about four times as much; a quadratic read costs sixteen times.
+  assert.ok(
+    large.best < small.best * 8,
+    `${small.best} ms for 500, ${large.best} ms for 2000`,
+  );
 });
 
 test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {
