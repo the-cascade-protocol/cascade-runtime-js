@@ -299,6 +299,68 @@ test("a record's arrival is the written time of its current revision, the one th
   );
 });
 
+test("a lab result gives the bounds of its reference range with their units, one, both or none", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "ranges.ttl",
+    `:subject a cascade:Subject .
+     ${[
+       [
+         "both",
+         `cascade:referenceRangeLow [ cascade:writtenValue "3.50" ; cascade:unitText "mmol/l" ; cascade:ucumUnit "mmol/L" ] ;
+          cascade:referenceRangeHigh [ cascade:writtenValue "5.1" ; cascade:ucumUnit "mmol/L" ]`,
+       ],
+       [
+         "low",
+         `cascade:referenceRangeLow [ cascade:writtenValue "60" ; cascade:unitText "mg/dl" ]`,
+       ],
+       ["none", `cascade:resultUnitText "mmol/l"`],
+     ]
+       .map(
+         ([name, range]) => `:${name} a cascade:LaboratoryTestResult .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:testName "Test" ;
+       cascade:resultQuantity [ cascade:writtenValue "4.1" ; cascade:unitText "mmol/l" ] ; ${range} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+       )
+       .join("\n")}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const labs = new Map(
+    new Facts(store.db).labResults().map((lab) => [lab.lead, lab]),
+  );
+  const range = (name: string) => {
+    const { value, unit, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit } =
+      labs.get(`urn:x:${name}`) ?? {};
+    return { value, unit, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit };
+  };
+  // A bound's unit is its unit as written, else its UCUM unit; a bound the source does not state is left out.
+  assert.deepEqual(range("both"), {
+    value: "4.1",
+    unit: "mmol/l",
+    rangeLow: "3.50",
+    rangeLowUnit: "mmol/l",
+    rangeHigh: "5.1",
+    rangeHighUnit: "mmol/L",
+  });
+  assert.deepEqual(range("low"), {
+    value: "4.1",
+    unit: "mmol/l",
+    rangeLow: "60",
+    rangeLowUnit: "mg/dl",
+    rangeHigh: undefined,
+    rangeHighUnit: undefined,
+  });
+  assert.deepEqual(
+    Object.keys(labs.get("urn:x:none") ?? {}).filter((key) =>
+      key.startsWith("range"),
+    ),
+    [],
+  );
+});
+
 test("a record's source gives its writers, documents and activities apart, beside the flat list of names", async () => {
   // A FHIR pull (the import is labelled "FHIR pull", its document has no label, its author is the source's name), a
   // C-CDA download (a labelled document by a hospital), a family member's entry session, the patient's own, a model's

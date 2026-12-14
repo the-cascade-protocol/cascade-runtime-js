@@ -22,6 +22,10 @@ type LabResult = {
   readonly unit?: string;
   readonly performed?: string;
   readonly status?: string;
+  readonly rangeLow?: string;
+  readonly rangeLowUnit?: string;
+  readonly rangeHigh?: string;
+  readonly rangeHighUnit?: string;
 };
 
 /** A medication entry: its name and code, its status, lifecycle (L1) and dates, read as the header says. */
