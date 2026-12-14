@@ -10,7 +10,7 @@ import {
   type TakingWord,
 } from "./taking-answers.js";
 import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
-import { long } from "./terms.js";
+import { long, short } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 
 /** `GET /entries`: which entries, in what order, and which page. */
@@ -64,6 +64,8 @@ export interface EntrySummary {
   readonly abatement?: string;
   readonly sources?: number;
   readonly codes?: readonly string[];
+  /** A report's result entries, as `id` names them (`HAS_RESULT`); left out when it links none. */
+  readonly results?: readonly string[];
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
@@ -156,14 +158,18 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
  * What `fields` takes besides the name of a term the entry's lead's current version states: the short words `id` and
  * `kind` (the entry's full name and kind word), `status`, `criticality`, `date` and `abatement` (what the entry's list
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
- * "are you taking this?", the newest that stands, which `TakingAnswers` reads), and for a result `value`, `unit` and `flag`
- * (`resultInterpretationCode`), as the vocabulary's lab results view gives them. A word that is neither is read as a term.
+ * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
+ * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, and for a report `results` (the entries
+ * of the records it links by `RO_0002351`). A word that is none of these is read as a term.
  */
 /** The fields every entry has, which `fields` need not name. */
 const ALWAYS = new Set(["ref", "name"]);
 
 /** The fields a result's version gives by what it states of its value, which cost more than a term. */
 const RESULT = new Set(["value", "unit", "flag"]);
+
+/** The property a report's version states its result records by (`obo:RO_0002351`). */
+const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
 
 /** The words `fields` names, refused when it is no list of words that name a short field or a term. */
 function fieldsAsked(fields: unknown): readonly string[] {
@@ -394,6 +400,15 @@ export class EntryCalls {
         ? page
         : page.filter((row) => wanted(row).includes("codes")),
     );
+    const results = this.#resultsOf(
+      rows === "whole"
+        ? []
+        : page.filter(
+            (row) =>
+              row["kind"] === "cascade:DiagnosticReport" &&
+              wanted(row).includes("results"),
+          ),
+    );
     const answers = this.#answers.of(
       rows === "whole"
         ? []
@@ -414,7 +429,7 @@ export class EntryCalls {
       ? { items: page.map((row) => this.#listed(row, codes)), ...next }
       : {
           items: page.map((row) =>
-            this.#shown(row, codes, wanted(row), answers),
+            this.#shown(row, codes, wanted(row), answers, results),
           ),
           ...next,
         };
@@ -540,6 +555,32 @@ export class EntryCalls {
   }
 
   /**
+   * The entries of the result records each report names, in one query for the page: of each report's lead's current
+   * version, each record it links by `RO_0002351` that an entry holds, as that entry, each once, by the entry's name.
+   * `CROSS JOIN` keeps the page's reports first, as `#codesOf` does.
+   */
+  #resultsOf(rows: readonly Record<string, unknown>[]): Map<string, string[]> {
+    const found = new Map<string, string[]>();
+    if (rows.length === 0) return found;
+    const said = this.db
+      .prepare(
+        `SELECT DISTINCT report.iri AS report, member.entry AS result
+         FROM entry report
+         CROSS JOIN current ON current.record = report.lead
+         CROSS JOIN other link INDEXED BY other_subject ON link.subject = current.version AND link.predicate = '${HAS_RESULT}'
+         CROSS JOIN entry_member member ON member.record = link.object
+         WHERE report.iri IN (${rows.map(() => "?").join(", ")})
+         ORDER BY report.iri, member.entry`,
+      )
+      .all(...rows.map((row) => String(row["iri"])));
+    for (const row of said) {
+      const report = String(row["report"]);
+      found.set(report, [...(found.get(report) ?? []), String(row["result"])]);
+    }
+    return found;
+  }
+
+  /**
    * An entry as `EntrySummary` has it: its reference and name, then each of `wanted` it has, in order, the kind's current
    * version read only when a field needs it.
    */
@@ -548,6 +589,7 @@ export class EntryCalls {
     codes: ReadonlyMap<string, string[]>,
     wanted: readonly string[],
     answers: ReadonlyMap<string, readonly TakingAnswered[]>,
+    results: ReadonlyMap<string, string[]>,
   ): EntrySummary {
     const iri = String(row["iri"]);
     const text = (value: unknown): string | undefined =>
@@ -565,6 +607,9 @@ export class EntryCalls {
       ["sources", Number(row["sources"])],
       ["codes", codes.get(iri)],
       ["takingAnswer", this.#answered(answers.get(iri) ?? [])[0]],
+      ...(String(row["kind"]) === "cascade:DiagnosticReport"
+        ? ([["results", results.get(iri)]] as const)
+        : []),
     ]);
     const stated = wanted.some((field) => !own.has(field));
     const version = stated

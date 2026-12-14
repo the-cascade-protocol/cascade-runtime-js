@@ -364,15 +364,15 @@ test("an entry list gives a report's results as the entries of the records it li
         item["results"] as readonly string[] | undefined,
       ]),
     );
-  const plans = plansOf(store.db, "obo:RO_0002351", (spied) =>
+  const plans = plansOf(store.db, "RO_0002351", (spied) =>
     results(
       new EntryCalls(spied).entries({ kind: "report", fields: ["results"] }),
     ),
   );
   // One query for the page, which starts from its reports and reads each version's statements by the version.
   assert.equal(plans.length, 1);
-  assert.match(plans[0] ?? "", /^SEARCH entry/);
-  assert.doesNotMatch(plans[0] ?? "", /other_value|SCAN other/);
+  assert.match(plans[0] ?? "", /^SEARCH report USING PRIMARY KEY/);
+  assert.doesNotMatch(plans[0] ?? "", /other_value|SCAN/);
   const listed = results(
     calls.entries({ kind: "report", fields: ["results"] }),
   );
