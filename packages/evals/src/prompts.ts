@@ -53,14 +53,15 @@ const POD = `Your access: {PRONOUN_POSSESSIVE} records are in a pod, which you r
 
 It calls the pod's MCP server (cascade-mcp) and prints the tool's answer, then the call's number. \`{COMMAND} --list\`
 prints the tools and their input schemas. {PRONOUN_POSSESSIVE} pod is named "{POD}"; a tool that reads it takes that name as
-"pod". To read the whole pod in one compact answer, a page at a time (every view's entries as tab-separated
-rows, each entry by a short handle), run:
+"pod". Start with \`counts\` and \`list_subjects\`, then read entries with \`list_entries\` (by kind, status or name, a
+page at a time: read on with the page's "next" as "cursor") and \`get_entry\`. Each entry has an id, an IRI such as
+urn:cascade:entry:…, which is what a fact cites. For example:
 
-  {COMMAND} ask '{"pod": "{POD}", "format": "compact"}'
+  {COMMAND} list_entries '{"pod": "{POD}", "kind": "medication", "status": "active"}'
 
 Run the command once per Bash call, exactly as written, with one tool and its input: no
 loops, variables, pipes or chained commands (several Bash calls in one turn run together). Use no other command and
-read no file; use no tool except Bash for these two commands and Write for each answer.`;
+read no file; use no tool except Bash for these commands and Write for each answer.`;
 
 const QUESTION = `{ASKS}
 

@@ -33,15 +33,16 @@ describe("What the prompts tell the model to run · sessionPrompt(), toolsFor()"
     for (const arm of ["pod", "records"] as const) {
       const prompt = promptOf(arm);
       const called = [
-        ...prompt.matchAll(
-          new RegExp(`${escaped} (\\w+)(?: '([^']*)')?`, "g"),
-        ),
+        ...prompt.matchAll(new RegExp(`${escaped} (\\w+)(?: '([^']*)')?`, "g")),
       ];
       const mentioned = [
-        ...prompt.matchAll(/`([a-z]+(?:_[a-z]+)*)`/g),
-      ].map((it) => it[1]!);
+        ...prompt.matchAll(/`([a-z]+(?:_[a-z]+)*)`|\b([a-z]+(?:_[a-z]+)+)\b/g),
+      ].map((it) => it[1] ?? it[2]!);
       for (const name of [...called.map((it) => it[1]!), ...mentioned]) {
-        assert.ok(offered.has(name), `${arm}: "${name}" is a tool the door offers`);
+        assert.ok(
+          offered.has(name),
+          `${arm}: "${name}" is a tool the door offers`,
+        );
         named.push(name);
       }
       for (const [, name, input] of called) {
@@ -50,5 +51,21 @@ describe("What the prompts tell the model to run · sessionPrompt(), toolsFor()"
       }
     }
     assert.ok(named.length > 0, "the pod arm names a tool");
+  });
+
+  it("names, in each arm's prompt, nothing a read gives that no tool gives", () => {
+    const given = [
+      ["a legend", /legend/i],
+      [
+        "a short name or handle for a source or an entry",
+        /short (name|handle)/i,
+      ],
+      ["a compact read", /compact/i],
+      ["a column of the entry's facts", /\bcolumn\b/i],
+    ] as const;
+    for (const arm of ["pod", "records"] as const) {
+      for (const [what, pattern] of given)
+        assert.doesNotMatch(promptOf(arm), pattern, `${arm} names ${what}`);
+    }
   });
 });

@@ -118,12 +118,14 @@ describe("Asking a session its questions one at a time · sessionPrompt(), ask()
         command,
         pod: "tamsin-vale",
       });
-      shown = [...prompt.matchAll(/ ask '([^']*)'/g)].map((it) => it[1]!);
+      shown = [...prompt.matchAll(/ list_entries '([^']*)'/g)].map(
+        (it) => it[1]!,
+      );
     });
 
-    it("shows one command that reads the whole pod", () => {
+    it("shows one example call that reads the pod's entries", () => {
       assert.equal(shown.length, 1);
-      assert.ok(prompt.includes(`${command} ask '${shown[0]}'`));
+      assert.ok(prompt.includes(`${command} list_entries '${shown[0]}'`));
     });
 
     it("names the job's own pod in that input", () => {
