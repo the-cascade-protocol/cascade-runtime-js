@@ -29,6 +29,7 @@ interface Item {
   readonly name: string | null;
   readonly status: string | null;
   readonly date: string | null;
+  readonly codes?: readonly string[];
 }
 
 /** An entry, as `get_entry` gives it. */
@@ -41,8 +42,10 @@ interface Shown {
 
 /**
  * What pod-slice gives, as Full Picture's limits do: the reads it makes, each by its tool and input, and of their entries
- * only these. A medication is kept unless it stopped more than `stoppedMedicationMonths` before today, a result when it is
- * the newest of its test within `resultMonths` of today, and at most `results` of them.
+ * only these. A medication is kept unless it was entered in error or stopped more than `stoppedMedicationMonths` before
+ * today (one stopped with no end date is kept), a result when it is the newest of its test (by its first code, else its
+ * name) within `resultMonths` of today, and at most `results` of them. Each list is given as cut: its answer carries
+ * `next: "fence"`, so an absence from it is never backed.
  */
 export const FENCE = {
   reads: [
@@ -134,7 +137,7 @@ async function slice(read: Read, pod: string, today: string): Promise<Given[]> {
     given.push({
       tool: "list_entries",
       input: listed[0]!.input,
-      answer: { items: kept },
+      answer: { items: kept, next: "fence" },
       milliseconds: listed.reduce((sum, it) => sum + it.milliseconds, 0),
     });
     for (const { id } of kept) given.push(await entry(id));
@@ -143,6 +146,7 @@ async function slice(read: Read, pod: string, today: string): Promise<Given[]> {
   const medicines = await pages(read, pod, medications.input);
   const current: Item[] = [];
   for (const it of itemsOf(medicines)) {
+    if (it.status === "entered-in-error") continue;
     const ended =
       it.status === "stopped" ? endedOf(await entry(it.id)) : undefined;
     if (ended === undefined || ended >= stopped) current.push(it);
@@ -159,22 +163,23 @@ async function slice(read: Read, pod: string, today: string): Promise<Given[]> {
     (items) => (items.at(-1)?.date ?? "").slice(0, 10) < since,
   );
   const newest = new Set<string>();
+  const test = (it: Item) => it.codes?.[0] ?? it.name ?? "";
   await keeping(
     labs,
     itemsOf(labs)
       .filter((it) => (it.date ?? "").slice(0, 10) >= since)
-      .filter((it) => !newest.has(it.name ?? "") && newest.add(it.name ?? ""))
+      .filter((it) => !newest.has(test(it)) && newest.add(test(it)))
       .slice(0, FENCE.results),
   );
   return given;
 }
 
-/** The calls as the prompt gives them: each tool, its input and its answer as the tool gave it. */
+/** The calls as the prompt gives them: each numbered as it is logged, with its tool, its input and its answer as the tool gave it. */
 const contextText = (given: readonly Given[]) =>
   given
     .map(
-      (it) =>
-        `${it.tool} ${JSON.stringify(it.input)}\n${JSON.stringify(it.answer)}`,
+      (it, at) =>
+        `call ${at + 1}: ${it.tool} ${JSON.stringify(it.input)}\n${JSON.stringify(it.answer)}`,
     )
     .join("\n\n");
 
@@ -217,15 +222,14 @@ export async function readContext(
       arm === "pod-everything"
         ? await everything(read, prepared.pod)
         : await slice(read, prepared.pod, today);
-    let made = 0;
     await appendFile(
       join(folder, "tool-calls.jsonl"),
       given
         .map(
-          (it) =>
+          (it, at) =>
             `${JSON.stringify({
               job,
-              call: ++made,
+              call: at + 1,
               at: new Date().toISOString(),
               tool: it.tool,
               input: it.input,
