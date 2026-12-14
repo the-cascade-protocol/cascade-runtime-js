@@ -33,7 +33,7 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
   });
 
   describe("given a pod opened with an app", () => {
-    it("takes an enter and an import of a small pull, each body held to its schema", async () => {
+    it("takes an enter and an import of a small pull, each body held to its schema, and the import waits for a paint after each part it tells", async () => {
       const seen = await page.evaluate(async () => {
         const url = "/dist/browser/index.js";
         const { openPod, deletePod } = (await import(url)) as {
@@ -81,6 +81,15 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
         );
         const bytes = (value: object): Uint8Array =>
           new TextEncoder().encode(JSON.stringify(value));
+        // Each part the import tells, with the animation frames requested by the time it is told: the import asks for
+        // a frame after each part, so one is requested between one part and the next.
+        let frames = 0;
+        const request = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = (callback) => {
+          frames += 1;
+          return request(callback);
+        };
+        const told: { part: string; frames: number }[] = [];
         const imported = await thrown(() =>
           session.import(
             new Map([
@@ -118,11 +127,15 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
                 }),
               ],
             ]),
+            {
+              onProgress: ({ part }: { part: string }) =>
+                void told.push({ part, frames }),
+            },
           ),
         );
         await pod.close();
         await deletePod(name);
-        return { entered, imported };
+        return { entered, imported, told };
       });
       assert.ok("records" in (seen.entered as object), String(seen.entered));
       const imported = seen.imported as {
@@ -131,6 +144,14 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
       };
       assert.equal(typeof imported.activity, "string", String(imported));
       assert.ok((imported.wrote ?? []).length > 0, JSON.stringify(imported));
+      assert.ok(seen.told.length > 1, JSON.stringify(seen.told));
+      assert.deepEqual(
+        seen.told.filter(
+          ({ frames }, at, all) => frames === all[at - 1]?.frames,
+        ),
+        [],
+        "a part told with no frame painted since the one before",
+      );
     });
   });
 });
