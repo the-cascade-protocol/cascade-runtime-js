@@ -541,7 +541,9 @@ describe("Matching a 1.4 pod's key wrap against known answers · newHeader(), op
       const store = await storeKey(opened);
       assert.deepEqual(
         Buffer.from(store),
-        hkdfSync("sha256", raw, new Uint8Array(), "cascade-pod-store", 32),
+        Buffer.from(
+          hkdfSync("sha256", raw, new Uint8Array(), "cascade-pod-store", 32),
+        ),
       );
       assert.notDeepEqual(Buffer.from(store), Buffer.from(raw));
     });

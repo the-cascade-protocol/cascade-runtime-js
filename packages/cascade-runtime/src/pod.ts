@@ -35,6 +35,7 @@ import {
   Refusal,
   type Store,
   type StoreFactory,
+  storeKey,
   storeMatcherInputs,
   type StoreRuleList,
   type StoreTables,
@@ -178,12 +179,17 @@ function storeInputs(parts: Parts, references: References): StoreInputs {
 }
 
 /**
- * Where a store may be kept between sessions, for a pod in a folder that is not encrypted: a file beside the pod's
- * database, and the pod's revision, which the store compares with the one it was kept at to tell whether it is current.
+ * Where a store may be kept between sessions, for a pod in a folder: a file beside the pod's database, and the pod's
+ * revision, which the store compares with the one it was kept at to tell whether it is current.
  */
 export interface StoreBeside {
   readonly path: string;
   revision(): Promise<string>;
+  /**
+   * For an encrypted pod, the 32 bytes its store is sealed under (`storeKey`), a new copy at each call: a store that
+   * cannot be kept sealed is kept in memory.
+   */
+  key?(): Promise<Uint8Array>;
 }
 
 export interface Pod {
@@ -1499,7 +1505,7 @@ export async function openPodWith(
     const kept = await parts.keepStore(
       files,
       address,
-      storeBeside(parts, folder, files, address, encrypted),
+      storeBeside(parts, folder, files, address, key),
       storeInputs(parts, references),
     );
     const core = coreOver(
@@ -1560,7 +1566,7 @@ export async function openPodWith(
   const kept = await parts.keepStore(
     files,
     address,
-    storeBeside(parts, folder, files, address, encrypted),
+    storeBeside(parts, folder, files, address, key),
     storeInputs(parts, references),
   );
   const core = coreOver(
@@ -1590,19 +1596,20 @@ export async function openPodWith(
   return pod;
 }
 
-/** Where the store of a pod in a folder is kept between sessions: beside the pod, unless the pod is encrypted. */
+/** Where the store of a pod in a folder is kept between sessions: beside the pod, sealed under `key`'s when it is encrypted. */
 function storeBeside(
   parts: Parts,
   folder: string | undefined,
   files: Files,
   address: string,
-  encrypted: boolean,
+  key: PodKey | undefined,
 ): StoreBeside | undefined {
   const path = folder === undefined ? undefined : parts.storeBeside?.(folder);
-  if (path === undefined || encrypted) return undefined;
+  if (path === undefined) return undefined;
   return {
     path,
     revision: () => podRevision(files, parts.layout, address),
+    ...(key === undefined ? {} : { key: () => storeKey(key) }),
   };
 }
 

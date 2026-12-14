@@ -111,7 +111,8 @@ test("a sealed store is in the clear in no file, kept, while a step writes or af
   assert.deepEqual(inTheClear(at, [...values, MARKER]), []);
   await open.close?.();
 
-  // Another process opens the kept store and writes to it, never committing, until it is killed.
+  // Another process opens the kept store and writes to it, never committing, until it is killed: with a small cache, so
+  // that what it writes spills to the log on disk at once.
   const KILLED = "written-as-killed";
   const child = spawn(
     process.execPath,
@@ -124,6 +125,7 @@ const kept = await keptStore({ read: async () => undefined, list: async () => []
   { layout: undefined });
 if (kept.made) throw new Error("the child made the store");
 const db = kept.index.store.db;
+db.exec("PRAGMA cache_size=-2000");
 db.exec("CREATE TABLE killed (v TEXT)");
 const insert = db.prepare("INSERT INTO killed VALUES (?)");
 db.transaction(() => { for (let i = 0; ; i++) insert.run("${KILLED}-" + i); });`,
