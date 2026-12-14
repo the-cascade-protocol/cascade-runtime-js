@@ -15,6 +15,7 @@ import type { Store, StoreFactory } from "./store.js";
 
 const ONTOLOGIES = "ontologies/";
 const SHAPES = ".shapes.ttl";
+const DERIVATIONS = "queries/derivations/";
 const SUBCLASS_OF = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
@@ -97,6 +98,8 @@ export class Shapes {
     readonly terms: readonly Triple[],
     readonly newStore: StoreFactory,
     readonly shapeTriples: readonly Triple[],
+    /** The full names of the properties a derivation query of the vocabulary CONSTRUCTs, which the runtime derives and a person never states. */
+    readonly derived: ReadonlySet<string>,
   ) {}
 
   /**
@@ -135,7 +138,7 @@ export class Shapes {
         if (parsed.get(slot) === mine) parsed.delete(slot);
       });
     }
-    const [{ rest, constraints, terms }, { Validator }] = await Promise.all([
+    const [{ rest, constraints, terms, derived }, { Validator }] = await Promise.all([
       held.reading,
       shaclLoaded(),
     ]);
@@ -145,6 +148,7 @@ export class Shapes {
       terms,
       newStore,
       rest,
+      derived,
     );
   }
 
@@ -257,6 +261,7 @@ interface ParsedShapes {
   readonly rest: readonly Triple[];
   readonly constraints: readonly SparqlConstraint[];
   readonly terms: readonly Triple[];
+  readonly derived: ReadonlySet<string>;
 }
 
 /** The latest parse of each set of paths, with a digest of the text it was made from: a set whose text changed is parsed again and the old parse let go. */
@@ -279,7 +284,27 @@ async function parseShapes(
   }
   const { rest, constraints } = takeSparqlConstraints(shapes);
   await checkSparqlConstraints(constraints, newStore);
-  return { rest, constraints, terms };
+  return { rest, constraints, terms, derived: await derivedBy(vocabulary) };
+}
+
+/** The properties the `CONSTRUCT` templates of the vocabulary's derivation queries give, by their full names. */
+async function derivedBy(vocabulary: Files): Promise<Set<string>> {
+  const derived = new Set<string>();
+  for (const path of await vocabulary.list(DERIVATIONS)) {
+    if (!path.endsWith(".rq")) continue;
+    const text = await readText(vocabulary, path);
+    const prefixes = new Map(
+      [...text.matchAll(/^PREFIX\s+(\w*):\s*<([^>]*)>/gim)].map(
+        ([, name, base]) => [name!, base!] as const,
+      ),
+    );
+    const template = /CONSTRUCT\s*\{([^}]*)\}/i.exec(text)?.[1] ?? "";
+    for (const [, name, local] of template.matchAll(
+      /(?:\?\w+|[;])\s+(\w+):(\w+)/g,
+    ))
+      if (prefixes.has(name!)) derived.add(`${prefixes.get(name!)}${local}`);
+  }
+  return derived;
 }
 
 function shapeResult(
