@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { before, describe, it, test } from "node:test";
 import type { Database } from "@cascade-runtime/runtime";
-import { type EntrySummary, Facts, type PodStore } from "../src/index.js";
+import {
+  type EntrySummary,
+  Facts,
+  type PodStore,
+  Reads,
+} from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
+import { ShortReferences } from "../src/short-references.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
 import { priyasPod } from "./priyas-pod.js";
@@ -158,7 +164,7 @@ test("an entry list gives a result's value, unit and flag as the lab results do,
     "other_subject",
     (spied) => new EntryCalls(spied),
   );
-  assert.equal(plans.length, 2);
+  assert.equal(plans.length, 3);
   for (const plan of plans) assert.doesNotMatch(plan, /other_value/);
   const calls = new EntryCalls(store.db);
   const every = (fields: string[]) => {
@@ -205,6 +211,87 @@ test("an entry list gives a result's value, unit and flag as the lab results do,
   // A term costs about an own field and a result's value a few times it; scanning the pod for each cost ninety times.
   assert.ok(best(["testName"]) < own * 5, `${own} ms own`);
   assert.ok(best(["value", "unit", "flag"]) < own * 30, `${own} ms own`);
+});
+
+test("an entry list's codes are found from the page's entries, not from every statement of the code properties", async () => {
+  const store = await twoThousand();
+  // A page of 500 entries: with no statistics SQLite starts from `other` when it can, and tests the 500 for each
+  // statement of the property the pod holds.
+  const plans = plansOf(store.db, "other.predicate IN", (spied) =>
+    new EntryCalls(spied).entries({
+      kind: "lab-result",
+      fields: ["codes"],
+      limit: 500,
+    }),
+  );
+  assert.equal(plans.length, 1);
+  assert.match(plans[0] ?? "", /^SEARCH entry/);
+  assert.doesNotMatch(plans[0] ?? "", /other_value/);
+  const [first] = new EntryCalls(store.db).entries({
+    kind: "lab-result",
+    fields: ["codes"],
+    limit: 1,
+  }).items as EntrySummary[];
+  assert.deepEqual(first?.["codes"], ["http://loinc.org/rdf/1000-1"]);
+});
+
+test("a record's source, its label and a result's own values are read by the subject, never by every statement of a property", async () => {
+  const store = await twoThousand();
+  // The document's author, and a label outside the activity and agent tables.
+  const [where] = plansOf(store.db, "revision_activity", (spied) =>
+    new Facts(spied).recordFrom("urn:x:r1"),
+  );
+  assert.ok(where);
+  assert.match(where, /other_subject/);
+  assert.doesNotMatch(where, /other_value/);
+  const [results] = plansOf(
+    store.db,
+    "cascade:resultQuantity",
+    (spied) => new Facts(spied),
+  );
+  assert.match(results ?? "", /other_subject/);
+});
+
+test("a record's arrival is the written time of its current revision, the one the ladder picks", async () => {
+  // Three revisions of one allergy: the ladder picks the latest observed, which is neither the first nor the last
+  // written. A record with no revision of its own has none, and so has a revision with no written time.
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "allergy.ttl",
+    `:subject a cascade:Subject .
+     :a a cascade:AllergyOrIntolerance .
+     :aV1 prov:specializationOf :a ; cascade:patient :subject ; cascade:substance "Peanut" .
+     :aV2 prov:specializationOf :a ; cascade:patient :subject ; cascade:substance "Peanut" .
+     :aV3 prov:specializationOf :a ; cascade:patient :subject ; cascade:substance "Peanut" .
+     :aR1 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV1 ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-02-01T09:00:00Z"^^xsd:dateTime .
+     :aR2 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV2 ;
+       cascade:observedAsOf "2026-03-01T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .
+     :aR3 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV3 ;
+       cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-04-03T09:00:00Z"^^xsd:dateTime .
+     :b a cascade:AllergyOrIntolerance .
+     :bV1 prov:specializationOf :b ; cascade:patient :subject ; cascade:substance "Latex" .
+     :bR1 a cascade:Revision ; cascade:revisionOf :b ; cascade:version :bV1 ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :bare a cascade:AllergyOrIntolerance .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  const facts = new Facts(store.db);
+  assert.deepEqual(
+    ["urn:x:a", "urn:x:b", "urn:x:bare"].map(
+      (iri) => facts.recordFrom(iri).arrived,
+    ),
+    ["2026-03-02T09:00:00Z", undefined, undefined],
+  );
+  // The value the record's history gives for its current revision.
+  const read = new Reads(store.db).record("urn:x:a", { history: true });
+  assert.equal(
+    read?.revisions?.find(({ id }) => id === read.current?.revision)?.written,
+    facts.recordFrom("urn:x:a").arrived,
+  );
 });
 
 test("a medication's lead gives every RxNorm code it carries, none of them selected, as a table query reads it", async () => {
