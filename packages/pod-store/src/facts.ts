@@ -72,10 +72,15 @@ interface JudgmentHeld {
   readonly retracted: boolean;
 }
 
-/** A record as a person is shown it: its label, and where its current revision came from. */
+/**
+ * A record as a person is shown it: its label, where its current revision came from, and when the runtime wrote that
+ * revision.
+ */
 interface RecordFrom {
   readonly label?: string;
   readonly from: readonly string[];
+  /** When the runtime wrote the current revision: its `written` in `record(id, { history: true }).revisions`. Left out when the pod holds none. */
+  readonly arrived?: string;
 }
 
 /** An entry and a reference table version a counting matcher Same cited while joining one of its records. */
@@ -178,6 +183,7 @@ export class Facts {
   readonly #label;
   readonly #values;
   readonly #from;
+  readonly #arrived;
 
   constructor(readonly db: Database) {
     this.#labs = db.prepare(
@@ -278,6 +284,10 @@ export class Facts {
     const label = (thing: string) =>
       `COALESCE((SELECT label FROM activity WHERE iri = ${thing}), (SELECT label FROM agent WHERE iri = ${thing}),
          (SELECT object FROM other INDEXED BY other_subject WHERE subject = ${thing} AND predicate = 'rdfs:label' ORDER BY object LIMIT 1))`;
+    this.#arrived = db.prepare(
+      `SELECT revision.generated_at AS arrived FROM current JOIN revision ON revision.iri = current.revision
+       WHERE current.record = ?`,
+    );
     this.#from = db.prepare(
       `WITH asked (record) AS (SELECT ?), said (thing, n) AS (
          SELECT act.activity, 1 FROM current JOIN revision_activity act ON act.revision = current.revision
@@ -290,7 +300,7 @@ export class Facts {
            JOIN document_attributed_to by ON by.document = doc.document WHERE current.record = (SELECT record FROM asked)
          UNION ALL
          SELECT by.object, 3 FROM current JOIN revision_document doc ON doc.revision = current.revision
-           JOIN other by ON by.subject = doc.document AND by.predicate = 'prov:wasAttributedTo'
+           JOIN other by INDEXED BY other_subject ON by.subject = doc.document AND by.predicate = 'prov:wasAttributedTo'
            WHERE current.record = (SELECT record FROM asked))
        SELECT ${label("thing")} AS said FROM said WHERE said IS NOT NULL ORDER BY n, said`,
     );
@@ -475,7 +485,7 @@ export class Facts {
     };
   }
 
-  /** A record's label and where its current revision came from. */
+  /** A record's label, where its current revision came from and when it was written. */
   recordFrom(iri: string): RecordFrom {
     const name = short(iri);
     const row = this.#label.get(name);
@@ -487,11 +497,14 @@ export class Facts {
       row === undefined
         ? undefined
         : `${String(row["word"])}${named === null || named === undefined ? "" : ` · ${named}`}`;
+    const arrived = this.#arrived.get(name)?.["arrived"];
     return {
       ...(label !== undefined && label !== null && { label: String(label) }),
       from: [
         ...new Set(this.#from.all(name).map((each) => String(each["said"]))),
       ],
+      ...(arrived !== undefined &&
+        arrived !== null && { arrived: String(arrived) }),
     };
   }
 
