@@ -24,7 +24,8 @@ export async function labsStore(count: number): Promise<PodStore> {
     return `:r${n} a cascade:LaboratoryTestResult .
       :r${n}V prov:specializationOf :r${n} ; cascade:patient :subject ; cascade:testName "Test ${n % 40}" ;
         cascade:testCode <http://loinc.org/rdf#${1000 + (n % 40)}-1> ; ${stated} ;
-        cascade:resultClinicallyRelevantTime "2025-01-01T00:00:00Z"^^xsd:dateTime ; cascade:workflowStatus "final" .
+        cascade:resultClinicallyRelevantTime "2025-01-01T00:00:00Z"^^xsd:dateTime ; cascade:workflowStatus "final" ;
+        ${n % 4 === 0 ? 'cascade:resultInterpretationCode "H"' : 'cascade:resultInterpretationCode "N" , "A"'} .
       ${nodes}
       :r${n}Revision a cascade:Revision ; cascade:revisionOf :r${n} ; cascade:version :r${n}V ;
         cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
