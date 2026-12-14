@@ -17,7 +17,7 @@ import { PERFORMERS } from "../src/replay.js";
 import { Shapes } from "../src/shapes.js";
 import { Union } from "../src/store.js";
 import { storeKept } from "../src/node/store-kept.js";
-import { layout, RUNTIME, ROOT, vocabulary } from "./vocabulary.js";
+import { APP, layout, RUNTIME, ROOT, vocabulary } from "./vocabulary.js";
 
 const EARL = "http://www.w3.org/ns/earl#";
 const CLI = join(ROOT, "packages", "runtime", "dist", "src", "node", "cli.js");
@@ -76,6 +76,7 @@ async function inMemory(
     await files.write(path, new TextEncoder().encode(text));
   return runConformance({
     runtime: RUNTIME,
+    app: APP,
     vocabulary: files,
     newStore,
     newPod: (address) => new MemoryFiles(address),
@@ -99,6 +100,7 @@ const NO_ENTRIES: EntriesRead = {
   memberships: () => Promise.resolve([]),
   subjects: () => Promise.resolve([]),
   lapsed: () => Promise.resolve(false),
+  referenceOf: () => Promise.resolve(undefined),
   review: () => Promise.resolve([]),
   leftOut: () => Promise.resolve([]),
 };

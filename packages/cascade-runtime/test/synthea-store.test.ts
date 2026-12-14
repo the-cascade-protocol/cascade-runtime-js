@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, describe, it } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { openPod, type Pod } from "cascade-runtime";
+import type { Pod } from "cascade-runtime";
+import { openWithSession, subjectSession, written } from "./writing.js";
+import { claimProfiles, claimingImport } from "./claiming.js";
 import {
   atServer,
   inputOf,
@@ -23,6 +25,7 @@ function entriesOf(pod: Pod, kind: string): string[] {
     const page = pod.store.entries({
       kind,
       limit: 500,
+      fields: ["status", "date"],
       ...(cursor !== undefined && { cursor }),
     });
     for (const { name, status, date } of page.items)
@@ -54,13 +57,13 @@ describe("the ten-year Synthea record imported into a pod that keeps a store", (
       ],
     };
     const observations = async (claiming: boolean): Promise<number> => {
-      const pod = await openPod();
+      const { pod, session } = await openWithSession();
       try {
-        const imported = await pod.import(pullOf(data, few), {
-          match: false,
-          claimProfiles: (named) => (claiming ? named : []),
-        });
-        assert.equal(imported.refused, undefined, imported.refused);
+        const imported = written(
+          await session.import(pullOf(data, few), { match: false }),
+        );
+        if (claiming)
+          await claimProfiles(pod, session, imported.unclaimedProfiles);
         const kinds = counts(pod);
         return (kinds.get("lab-result") ?? 0) + (kinds.get("observation") ?? 0);
       } finally {
@@ -94,15 +97,20 @@ describe("the lifetime Synthea record, whose Bundle names its entries urn:uuid:,
   /** A pod that keeps a store, with the Bundle imported into it and its profiles claimed. */
   const podOf = async (bundle: object): Promise<Pod> => {
     const patient = generated.entry[0]!.resource.id;
-    const pod = await openPod();
-    const imported = await pod.import(
-      pullOf(
-        { fhirBase: BASE, patient } as Awaited<ReturnType<typeof loadDataset>>,
-        bundle,
+    const { pod, session } = await openWithSession();
+    written(
+      await claimingImport(
+        pod,
+        session,
+        pullOf(
+          { fhirBase: BASE, patient } as Awaited<
+            ReturnType<typeof loadDataset>
+          >,
+          bundle,
+        ),
+        { match: false },
       ),
-      { match: false, claimProfiles: (named) => named },
     );
-    assert.equal(imported.refused, undefined, imported.refused);
     return pod;
   };
 
@@ -112,15 +120,19 @@ describe("the lifetime Synthea record, whose Bundle names its entries urn:uuid:,
     before(async () => {
       const served = atServer(structuredClone(generated), BASE);
       pod = await podOf(served);
-      const more = await pod.import(
-        pullOf(
-          {
-            fhirBase: BASE,
-            patient: generated.entry[0]!.resource.id,
-          } as Awaited<ReturnType<typeof loadDataset>>,
-          oneMoreBundle(served).bundle,
+      const more = written(
+        await claimingImport(
+          pod,
+          await subjectSession(pod),
+          pullOf(
+            {
+              fhirBase: BASE,
+              patient: generated.entry[0]!.resource.id,
+            } as Awaited<ReturnType<typeof loadDataset>>,
+            oneMoreBundle(served).bundle,
+          ),
+          { match: false },
         ),
-        { match: false, claimProfiles: (named) => named },
       );
       wrote = more.wrote.length;
     });

@@ -19,6 +19,10 @@ import {
   type Exported,
   exportedNames,
   ExportedFiles,
+  fileBytes,
+  filesBody,
+  folderBody,
+  isFileBytes,
   MemoryFiles,
   podRevision,
   type PodKey,
@@ -35,21 +39,37 @@ import {
   type StoreRuleList,
   type StoreTables,
   type Triple,
+  turtleCallId,
   Union,
+  type WriteCall,
 } from "@cascade-runtime/runtime";
 import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
 import { type Agreement, storeAgreement } from "./pod-tools.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import { type Described, Description } from "./described.js";
-import { checkJudgment, judged } from "./judging.js";
+import { checkJudgment, judged, type Judging } from "./judging.js";
 import { acceptOptions } from "./options.js";
+import { type PodRefs, podRefs } from "./refs.js";
 import { THIS_JUDGMENT } from "./proposals.js";
 import type { TextRow } from "./row-text.js";
+import { requestingPersonOf, type Session } from "./session.js";
+import { bodyRefusal } from "./api-check.js";
+import type {
+  ConnectAnswer,
+  ImportAnswer,
+  NotWritten,
+} from "./api.generated.js";
+import {
+  type JsonCall,
+  judgmentTurtle,
+  type WriteContext,
+  writeCall,
+} from "./writes.js";
+import { withTurtleWrites } from "./turtle-writes.js";
 import { ofKinds, shipped, type Tables } from "./tables.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-const PROV = "http://www.w3.org/ns/prov#";
 const PAV = "http://purl.org/pav/";
 const TYPE = `${RDF}type`;
 const UUID = "urn:uuid:";
@@ -77,28 +97,21 @@ export interface ImportOptions {
    */
   readonly sourceSchema?: boolean;
   /**
-   * The profiles the person confirmed are theirs: the import files an About for the owner for each one that a version
-   * it wrote names, when no counting About or counting NotAbout answers it. An export the pod already holds wrote no
-   * version, so a re-import claims nothing, whatever the list: claim a profile found through
-   * `profile/What needs review` with `ownerAbout`. An import claims no profile by itself, and `true` is refused.
-   *
-   * A function takes the profiles the import's versions name, each once, in a frozen list, and returns the list: an app that learns
-   * them only from the import imports and claims in this one call, where the import and each claim would rebuild
-   * the pod, and these share one rebuild. It is called once, after the documents are converted and filed and before
-   * the claims, and not at all for an import that is refused. What it returns that the import does not name is
-   * ignored, as a list's is, and a result that is no list of IRIs throws a `TypeError`, with the import filed and no
-   * claim. It is not awaited: the profiles are in hand, and an app that must ask the person first claims with
-   * `pod.judge`.
-   */
-  readonly claimProfiles?:
-    readonly string[] | ((named: readonly string[]) => readonly string[]);
-  /**
    * Runs the matcher on the import; on unless false. An import stopped before its match, or made with this false and
    * never matched, is matched at the pod's next open, and before the next import, connect, entry or `match()`.
    */
   readonly match?: boolean;
   /** Told as each part of the import begins, with what is done so far; the import goes on once what it returns settles. */
   readonly onProgress?: (progress: ImportProgress) => void | Promise<void>;
+}
+
+/** The first path of `files` whose value is no file's bytes (`isFileBytes`), with that value. */
+function badFile(
+  files: ReadonlyMap<unknown, unknown>,
+): { path: unknown; file: unknown } | undefined {
+  for (const [path, file] of files)
+    if (!isFileBytes(file)) return { path, file };
+  return undefined;
 }
 
 function shown(value: unknown): string {
@@ -109,35 +122,26 @@ function shown(value: unknown): string {
   }
 }
 
-function isProfileList(given: unknown): given is readonly string[] {
-  return (
-    Array.isArray(given) &&
-    given.every((profile) => typeof profile === "string" && profile !== "")
-  );
-}
+const object = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Throws for an option `pod.import` does not take; the browser's pod checks before it loads the engine. */
-export function acceptImportOptions(options: ImportOptions): void {
-  acceptOptions("pod.import", options, {
-    claimProfiles: true,
-    match: true,
-    onProgress: true,
-    sourceSchema: true,
-  });
-  if (options === undefined) return;
-  const { claimProfiles, sourceSchema } = options;
-  if (
-    claimProfiles !== undefined &&
-    typeof claimProfiles !== "function" &&
-    !isProfileList(claimProfiles)
-  )
-    throw new TypeError(
-      `pod.import options.claimProfiles takes the list of the profile IRIs the person confirmed, or a function of the profiles the import names that returns it, not ${shown(claimProfiles)}: an import claims no profile by itself. To claim one profile at a time, file its About with pod.judge, then call pod.match(activity).`,
-    );
-  if (sourceSchema !== undefined && typeof sourceSchema !== "boolean")
-    throw new TypeError(
-      `pod.import options.sourceSchema is true or false, not ${shown(sourceSchema)}`,
-    );
+/** The options of a JavaScript call as its JSON body holds them: a key left undefined is no key. */
+const asJson = (options: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(options).filter(([, value]) => value !== undefined),
+  );
+
+/** The `urn:uuid:` id a session's import or connect carried, of any case, which its audit record names (U1). */
+const callIdOf = (id: unknown): string | undefined =>
+  typeof id === "string" && /^urn:uuid:/i.test(id) ? id : undefined;
+
+/** A matcher run as an import's or a connect's answer gives it: what it wrote, the run, or why it was refused. */
+function matcherRun({ wrote, activity, refused }: Done) {
+  return {
+    wrote: [...wrote],
+    ...(activity === undefined ? {} : { activity }),
+    ...(refused === undefined ? {} : { refused }),
+  };
 }
 
 /**
@@ -187,6 +191,8 @@ export interface Pod {
   readonly address: string;
   /** The store's calls over the pod: every pod keeps a store beside it (#1124). */
   readonly store: StoreCalls;
+  /** Short references to the pod's things: one made from a full name, resolved back, found in a text, and checked. */
+  readonly refs: PodRefs;
   /** The one cascade:Subject. */
   readonly subject: string;
   /** The pod's owner, who acts in it as the subject: the subject's IRI. */
@@ -227,35 +233,24 @@ export interface Pod {
    * authors it holds and writes nothing.
    */
   look(exported: string | Exported): Promise<readonly ExportSource[]>;
-  import(
-    exported: string | Exported,
-    options?: ImportOptions,
-  ): Promise<Imported>;
   /**
-   * A connect to a server, saved as `connectFiles` saves it: its act and a version of the server's record (A16), and the
-   * matcher run taking the server (M20), on unless false.
+   * A session for the person `requestingPerson` names, which every write is made on: the pod's subject or a related
+   * person it holds, by a `person:` reference or IRI, or null for no one, given so on purpose. Nothing defaults, and
+   * nothing is authenticated. The pod itself writes nothing a person said: each write is a session's, and leaves an
+   * audit record naming the person, the app the pod was opened with and the call (U1), which `store.audit` lists.
+   * Throws `Refusal` for a pod opened with no app, and for a person left out, empty, or not held.
    */
-  connect(saved: Exported, options?: { match?: boolean }): Promise<Done>;
+  session(options: { requestingPerson: string | null }): Promise<Session>;
   /**
-   * An entry, matched as `connect` is. One whose session names no recorder (`cascade:EntererRole`) is recorded by
-   * `recorder`, whoever is running the pod when it is made, by the IRI that names them in the pod: the subject, or a
-   * related person's record. It is the subject unless the app says another.
-   */
-  enter(
-    turtle: string,
-    options?: { match?: boolean; recorder?: string },
-  ): Promise<Done>;
-  /**
-   * What `enter` would say to the entry, writing nothing: `refused` with why when the vocabulary refuses it or it states
-   * a property the vocabulary does not declare, else its `statements` and the `labels` the vocabulary gives its terms.
+   * What an entry would be told, writing nothing: `refused` with why when the vocabulary refuses it or it states a
+   * property the vocabulary does not declare, else its `statements` and the `labels` the vocabulary gives its terms.
    */
   checkEntry(turtle: string): Promise<{
     refused?: string;
     statements?: readonly Triple[];
     labels?: ReadonlyMap<string, string>;
   }>;
-  judge(turtle: string, options?: { recorder?: string }): Promise<Done>;
-  /** Why `judge` would fail on the Turtle before the pod's rules are asked, or nothing, writing nothing. */
+  /** Why filing the judgment's Turtle would fail before the pod's rules are asked, or nothing, writing nothing. */
   checkJudgment(turtle: string): Promise<string | undefined>;
   /**
    * A matcher run taking the import, entry session or connect `activity` made, or, with none, a recheck of the pod's
@@ -385,17 +380,13 @@ export interface Imported extends Done {
     readonly at: string;
     readonly message: string;
   }[];
-  readonly claimedProfiles: readonly {
-    readonly profile: string;
-    readonly judgment: string;
-  }[];
   /**
    * The profiles of the versions this import wrote that no counting About or counting NotAbout answers. An export the pod
    * already holds wrote none, so a re-import lists nothing in any of the three lists: a profile left unclaimed is found
-   * again through `profile/What needs review`.
+   * again through `profile/What needs review`, and claimed with a session's `judge` About.
    */
   readonly unclaimedProfiles: readonly string[];
-  /** The profiles of the versions this import wrote that a counting NotAbout answers and no person's About stands against: an import claims none. */
+  /** The profiles of the versions this import wrote that a counting NotAbout answers and no person's About stands against. */
   readonly disclaimedProfiles: readonly string[];
   /** The profiles of the versions this import wrote that a person's About stands against a counting NotAbout, which `profile/What needs review` lists. */
   readonly heldBackProfiles: readonly string[];
@@ -522,22 +513,20 @@ function failure(error: unknown): string {
 }
 
 /**
- * The Turtle of the owner's About, the claim that `profile` is the pod's subject's by the owner's statement, for
- * `pod.judge`: what `claimProfiles` files for each profile it names, and what an app files for a profile the person says
- * is theirs, one at a time.
+ * The Turtle of the owner's About, the claim that `profile` is the pod's subject's by the owner's statement: the
+ * judgment a session's `judge` About of the owner's files, for a test or a tool that files it as Turtle.
  */
 export function ownerAbout(
   { subject }: { readonly subject: string },
   profile: string,
 ): string {
-  return `@prefix cascade: <${CASCADE}> .
-@prefix prov: <${PROV}> .
-<${THIS_JUDGMENT}> a cascade:Judgment ;
-    cascade:verdict cascade:About ; cascade:subject <${subject}> ; cascade:basis cascade:OwnerStatement ;
-    prov:hadMember <${profile}> ; prov:wasAttributedTo <${subject}> ;
-    prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:PatientRole ] ] .
-<${subject}> a prov:Person .
-`;
+  return judgmentTurtle({
+    id: THIS_JUDGMENT,
+    verdict: "about",
+    names: { subject: [subject], members: [profile] },
+    author: subject,
+    role: "PatientRole",
+  });
 }
 
 /** A new pod's naming base: `pod://` and a fresh version-4 UUID. */
@@ -547,10 +536,13 @@ function newBase(): string {
 
 class OpenPod implements Pod {
   readonly store: StoreCalls;
+  readonly refs: PodRefs;
   readonly #kept: KeptStore;
   readonly #parts: Parts;
   readonly #core: CorePod;
   readonly #description: Description | undefined;
+  /** The app the pod was opened with, by its package URL; none for a pod no session writes on. */
+  readonly #app: string | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   #adapters: Promise<LoadedAdapters> | undefined;
   #closed = false;
@@ -574,9 +566,12 @@ class OpenPod implements Pod {
     readonly encrypted: boolean,
     titled: boolean,
     kept: KeptStore & { readonly reads: StoreCalls },
+    app: string | undefined,
     adopting?: Adopting,
   ) {
+    this.#app = app;
     this.store = kept.reads;
+    this.refs = podRefs(kept.reads);
     this.#kept = kept;
     this.#titled = titled;
     this.#parts = parts;
@@ -669,62 +664,243 @@ class OpenPod implements Pod {
     return this.#next(() => this.#look(exported));
   }
 
-  async import(
-    exported: string | Exported,
-    options: ImportOptions = {},
-  ): Promise<Imported> {
-    acceptImportOptions(options);
-    return this.#next(() => this.#import(exported, options));
+  /** The connect, made as the session's `call` (U1). */
+  async #connect(
+    saved: Exported,
+    options: { match?: boolean },
+    call: WriteCall,
+  ): Promise<Done> {
+    const refuse = (why: string) => this.#core.refuseCall(why, call);
+    let names: string[];
+    try {
+      names = exportedNames(saved);
+    } catch (error) {
+      return refuse(failure(error));
+    }
+    const [name] = names;
+    if (names.length !== 1 || name === undefined)
+      return refuse(
+        `a connect is saved as one folder, not ${names.length === 0 ? "no file" : names.join(" and ")}`,
+      );
+    const connected = await this.#core.connect(
+      new ExportedFiles(saved, name),
+      name,
+      call,
+    );
+    if (
+      options.match === false ||
+      connected.refused !== undefined ||
+      connected.activity === undefined
+    )
+      return connected;
+    return {
+      ...connected,
+      matched: await this.#core.matchWithTheOwed(connected.activity),
+    };
   }
 
-  async connect(
-    saved: Exported,
-    options: { match?: boolean } = {},
-  ): Promise<Done> {
-    acceptOptions("pod.connect", options, { match: true });
-    return this.#next(async () => {
-      let names: string[];
-      try {
-        names = exportedNames(saved);
-      } catch (error) {
-        return this.#core.refuse(failure(error));
-      }
-      const [name] = names;
-      if (names.length !== 1 || name === undefined)
-        return this.#core.refuse(
-          `a connect is saved as one folder, not ${names.length === 0 ? "no file" : names.join(" and ")}`,
-        );
-      const connected = await this.#core.connect(
-        new ExportedFiles(saved, name),
-        name,
+  /**
+   * `session.import`: the import of `files`, made as the session's call, which leaves its audit record whatever comes of
+   * it, and answered as `api/import.schema.json` says.
+   */
+  async #sessionImport(
+    session: Session,
+    files: unknown,
+    options: unknown,
+  ): Promise<ImportAnswer> {
+    const given = object(options) ? options : {};
+    const call: WriteCall = {
+      requestingPerson: session.requestingPerson,
+      app: session.app,
+      action: "import",
+      callId: callIdOf(given["id"]),
+      body: await this.#filesBody(files),
+    };
+    const refuse = async (refused: string): Promise<NotWritten> => {
+      await this.#core.refuseCall(refused, call);
+      return { written: false, refused };
+    };
+    const { onProgress, ...rest } = given;
+    const bad =
+      options !== undefined && !object(options)
+        ? `import's options are an object, not ${shown(options)}`
+        : onProgress !== undefined && typeof onProgress !== "function"
+          ? `onProgress is a function, told as each part of the import begins, not ${shown(onProgress)}`
+          : await bodyRefusal("import", asJson({ files: {}, ...rest }));
+    if (bad !== undefined) return refuse(bad);
+    if (typeof files !== "string" && !(files instanceof Map))
+      return refuse(
+        `import takes the files, a Map from each path to its bytes, or in Node the path of a folder or a file, not ${shown(files)}`,
       );
-      if (
-        options.match === false ||
-        connected.refused !== undefined ||
-        connected.activity === undefined
-      )
-        return connected;
-      return {
-        ...connected,
-        matched: await this.#core.matchWithTheOwed(connected.activity),
+    const unread = files instanceof Map ? badFile(files) : undefined;
+    if (unread !== undefined)
+      return refuse(
+        `import takes each file as its bytes or a Blob, not ${shown(unread.file)} for ${shown(unread.path)}`,
+      );
+    const { imported: done, profiles } = await this.#import(
+      files as string | Exported,
+      {
+        ...(rest as Omit<ImportOptions, "onProgress">),
+        ...(onProgress === undefined
+          ? {}
+          : { onProgress: onProgress as ImportOptions["onProgress"] }),
+      },
+      call,
+    );
+    if (done.refused !== undefined)
+      return { written: false, refused: done.refused };
+    return {
+      wrote: [...done.wrote],
+      ...(done.activity === undefined ? {} : { activity: done.activity }),
+      ...(done.matched === undefined
+        ? {}
+        : { matched: matcherRun(done.matched) }),
+      ...(done.changeTimesDropped === undefined
+        ? {}
+        : { changeTimesDropped: [...done.changeTimesDropped] }),
+      ...(done.notCarried === undefined
+        ? {}
+        : { notCarried: [...done.notCarried] }),
+      ...(done.schemaRulesBroken === undefined
+        ? {}
+        : { schemaRulesBroken: [...done.schemaRulesBroken] }),
+      unclaimedProfiles: [...done.unclaimedProfiles],
+      disclaimedProfiles: [...done.disclaimedProfiles],
+      heldBackProfiles: [...done.heldBackProfiles],
+      profiles: [...profiles],
+    };
+  }
+
+  /** `session.connect`: the connect of `files`, made as the session's call, and answered as `api/connect.schema.json` says. */
+  async #sessionConnect(
+    session: Session,
+    files: unknown,
+    options: unknown,
+  ): Promise<ConnectAnswer> {
+    const given = object(options) ? options : {};
+    const call: WriteCall = {
+      requestingPerson: session.requestingPerson,
+      app: session.app,
+      action: "connect",
+      callId: callIdOf(given["id"]),
+      body: files instanceof Map ? await this.#filesBody(files) : undefined,
+    };
+    const unread = files instanceof Map ? badFile(files) : undefined;
+    const bad =
+      options !== undefined && !object(options)
+        ? `connect's options are an object, not ${shown(options)}`
+        : !(files instanceof Map)
+          ? `connect takes the files connectFiles saved, a Map from each path to its bytes, not ${shown(files)}`
+          : unread !== undefined
+            ? `connect takes each file as its bytes or a Blob, not ${shown(unread.file)} for ${shown(unread.path)}`
+            : await bodyRefusal("connect", asJson({ files: {}, ...given }));
+    if (bad !== undefined) {
+      await this.#core.refuseCall(bad, call);
+      return { written: false, refused: bad };
+    }
+    const done = await this.#connect(
+      files as Exported,
+      given as { match?: boolean },
+      call,
+    );
+    if (done.refused !== undefined)
+      return { written: false, refused: done.refused };
+    return {
+      wrote: [...done.wrote],
+      ...(done.activity === undefined ? {} : { activity: done.activity }),
+      ...(done.matched === undefined
+        ? {}
+        : { matched: matcherRun(done.matched) }),
+    };
+  }
+
+  /**
+   * The body of an import or a connect of `files` (U1). None, which U1 digests as no bytes, when `files` is neither a
+   * Map of bytes and Blobs nor the path of such files.
+   */
+  async #filesBody(files: unknown): Promise<string | undefined> {
+    if (files instanceof Map)
+      return badFile(files) !== undefined
+        ? undefined
+        : filesBody(
+            [...(files as Exported)].map(
+              ([path, file]) => [path, () => fileBytes(file)] as const,
+            ),
+          );
+    if (typeof files !== "string") return undefined;
+    const found = this.#parts.exportAt(files);
+    return typeof found === "string"
+      ? undefined
+      : folderBody(found.files, found.name);
+  }
+
+  session(options: { requestingPerson: string | null }): Promise<Session> {
+    acceptOptions("pod.session", options, { requestingPerson: true });
+    return this.#next(async () => {
+      const who = {
+        requestingPerson: requestingPersonOf(
+          options ?? {},
+          this.store.people(),
+          this.#app,
+          (reference) => this.refs.resolve(reference)?.iri,
+        ),
+        app: this.#app!,
       };
+      const call =
+        (name: JsonCall) =>
+        (body: never): Promise<never> =>
+          this.#next(
+            () =>
+              writeCall(this.#writing(), session, name, body) as Promise<never>,
+          );
+      const session: Session = Object.freeze({
+        ...who,
+        write: {
+          enter: call("enter"),
+          judge: call("judge"),
+          annotate: call("annotate"),
+          retract: call("retract"),
+        },
+        import: (files: unknown, given?: unknown) =>
+          this.#next(() => this.#sessionImport(session, files, given)),
+        connect: (files: unknown, given?: unknown) =>
+          this.#next(() => this.#sessionConnect(session, files, given)),
+      });
+      return withTurtleWrites(session, {
+        enter: (turtle, given) => this.#enter(session, turtle, given),
+        judge: (turtle) =>
+          this.#next(() =>
+            judged(this.#judging(), turtle, session.requestingPerson, session),
+          ),
+      });
     });
   }
 
-  async enter(
+  /** The entry, made on the session as `enterTurtle` says. */
+  #enter(
+    session: Session,
     turtle: string,
-    options: { match?: boolean; recorder?: string } = {},
+    options: { match?: boolean },
   ): Promise<Done> {
-    acceptOptions("pod.enter", options, { match: true, recorder: true });
+    acceptOptions("enterTurtle", options, { match: true });
     return this.#next(async () => {
-      const entered = await this.#core.enter(
-        {
-          bytes: new TextEncoder().encode(turtle),
-          base: this.address,
-          name: "the entry",
-        },
-        options.recorder,
-      );
+      const entry = {
+        bytes: new TextEncoder().encode(turtle),
+        base: this.address,
+        name: "the entry",
+      };
+      const entered = await this.#core.enter(entry, session.requestingPerson, {
+        requestingPerson: session.requestingPerson,
+        app: session.app,
+        action: "enter",
+        callId: await turtleCallId(
+          "enter",
+          entry.bytes,
+          entry.base,
+          this.#parts.newStore,
+        ),
+        body: turtle,
+      });
       if (
         options.match === false ||
         entered.refused !== undefined ||
@@ -749,23 +925,29 @@ class OpenPod implements Pod {
     });
   }
 
-  judge(turtle: string, options: { recorder?: string } = {}): Promise<Done> {
-    acceptOptions("pod.judge", options, { recorder: true });
-    return this.#next(() => this.#judge(turtle, options.recorder));
+  checkJudgment(turtle: string): Promise<string | undefined> {
+    return this.#next(() => checkJudgment(this.#judging(), turtle));
   }
 
-  checkJudgment(turtle: string): Promise<string | undefined> {
-    return this.#next(() =>
-      checkJudgment(
-        {
-          core: this.#core,
-          newStore: this.#parts.newStore,
-          address: this.address,
-          time: clock,
-        },
-        turtle,
-      ),
-    );
+  /** What the JSON writes of a session are made over. */
+  #writing(): WriteContext {
+    return {
+      core: this.#core,
+      judging: this.#judging(),
+      refs: this.refs,
+      store: this.store,
+      subject: this.subject,
+    };
+  }
+
+  /** What files a judgment in this pod, as `judged` takes it. */
+  #judging(): Judging {
+    return {
+      core: this.#core,
+      newStore: this.#parts.newStore,
+      address: this.address,
+      time: clock,
+    };
   }
 
   match(activity?: string): Promise<Done> {
@@ -926,96 +1108,59 @@ class OpenPod implements Pod {
       }));
   }
 
+  /**
+   * The import, made as the session's `call` (U1), with what only a session's import answers: each profile its
+   * versions name, by reference and whether it is claimed. It claims none.
+   */
   async #import(
     exported: string | Exported,
     options: ImportOptions,
-  ): Promise<Imported> {
+    call: WriteCall,
+  ): Promise<{
+    readonly imported: Imported;
+    readonly profiles: readonly { ref: string; claimed: boolean }[];
+  }> {
+    const nothing = {
+      unclaimedProfiles: [],
+      disclaimedProfiles: [],
+      heldBackProfiles: [],
+    };
     const found = this.#exportOf(exported);
     if (typeof found === "string")
       return {
-        ...(await this.#core.refuse(found)),
-        claimedProfiles: [],
-        unclaimedProfiles: [],
-        disclaimedProfiles: [],
-        heldBackProfiles: [],
+        imported: {
+          ...(await this.#core.refuseCall(found, call)),
+          ...nothing,
+        },
+        profiles: [],
       };
     const { onProgress, sourceSchema } = options;
-    const { claimProfiles } = options;
-    const confirmedBy =
-      typeof claimProfiles === "function" ? claimProfiles : undefined;
-    const confirmed = new Set(
-      typeof claimProfiles === "function" ? [] : claimProfiles,
+    const filed = await this.#core.import(
+      found.files,
+      found.name,
+      async () => (await this.#loadedAdapters()).adapters,
+      onProgress,
+      { ...(sourceSchema === true && { sourceSchema }) },
+      call,
     );
-    // What the import writes holds no judgment, so which profiles are answered now is which are answered once it is
-    // written.
-    const answered =
-      confirmedBy !== undefined || confirmed.size > 0
-        ? await timed("pod.profilesTied", async () => this.#profilesAnswered())
-        : new Map<string, "About" | "NotAbout">();
-    // The import and the judgments that claim its profiles come before the matcher's run, which reads them.
-    const done = await (async () => {
-      const { profilesNamed, ...filed } = await this.#core.import(
-        found.files,
-        found.name,
-        async () => (await this.#loadedAdapters()).adapters,
-        onProgress,
-        { ...(sourceSchema === true && { sourceSchema }) },
-      );
-      const activity = filed.activity;
-      const claimedProfiles: { profile: string; judgment: string }[] = [];
-      if (filed.refused !== undefined || activity === undefined)
-        return {
-          filed,
-          activity: undefined,
-          matched: undefined,
-          claimedProfiles,
-        };
-      const matching = options.match !== false;
-      const named = [...new Set(profilesNamed ?? [])];
-      if (confirmedBy !== undefined) {
-        const returned: unknown = confirmedBy(Object.freeze([...named]));
-        if (!isProfileList(returned))
-          throw new TypeError(
-            `pod.import options.claimProfiles, a function, returned ${shown(returned)}, not a list of the profile IRIs the person confirmed.`,
-          );
-        for (const profile of returned) confirmed.add(profile);
-      }
-      const profiles = named.filter(
-        (profile) =>
-          confirmed.has(profile) &&
-          profile !== this.subject &&
-          !answered.has(profile),
-      );
-      const of = profiles.length + (matching ? 1 : 0);
-      if (of > 0) await onProgress?.({ part: "judging", done: 0, of });
-      for (const [index, profile] of profiles.entries()) {
-        const { judgment } = await timedAside("pod.judge", () =>
-          this.#judge(ownerAbout(this, profile)),
-        );
-        if (judgment !== undefined) claimedProfiles.push({ profile, judgment });
-        await onProgress?.({ part: "judging", done: index + 1, of });
-      }
-      const matched = matching
-        ? await timedAside("pod.match", () =>
-            this.#core.matchWithTheOwed(activity),
-          )
-        : undefined;
-      return { filed, activity, matched, claimedProfiles };
-    })();
-    const { filed, activity, matched, claimedProfiles } = done;
-    if (activity === undefined)
-      return {
-        ...filed,
-        claimedProfiles: [],
-        unclaimedProfiles: [],
-        disclaimedProfiles: [],
-        heldBackProfiles: [],
-      };
+    const activity = filed.activity;
+    if (filed.refused !== undefined || activity === undefined)
+      return { imported: { ...filed, ...nothing }, profiles: [] };
+    const matching = options.match !== false;
+    if (matching) await onProgress?.({ part: "judging", done: 0, of: 1 });
+    const matched = matching
+      ? await timedAside("pod.match", () =>
+          this.#core.matchWithTheOwed(activity),
+        )
+      : undefined;
+    const { profiles, ...listed } = await this.#profilesOf(activity);
     return {
-      ...filed,
-      ...(matched === undefined ? {} : { matched }),
-      claimedProfiles,
-      ...(await this.#profilesOf(activity)),
+      imported: {
+        ...filed,
+        ...(matched === undefined ? {} : { matched }),
+        ...listed,
+      },
+      profiles,
     };
   }
 
@@ -1034,7 +1179,8 @@ class OpenPod implements Pod {
    * The patient profiles the import's revisions' versions name, in three lists by what answers them: those no counting
    * About or NotAbout answers; those a counting NotAbout answers; those held back, a person's About standing against a
    * counting NotAbout. Which About stands against which NotAbout is the vocabulary's, read as the reason it leaves a
-   * record out, and the runtime decides none of it.
+   * record out, and the runtime decides none of it. Beside them, every one of them by its reference, and whether a
+   * counting About says it is the subject's.
    */
   #profilesOf(
     activity: string,
@@ -1042,7 +1188,7 @@ class OpenPod implements Pod {
     Pick<
       Imported,
       "unclaimedProfiles" | "disclaimedProfiles" | "heldBackProfiles"
-    >
+    > & { readonly profiles: readonly { ref: string; claimed: boolean }[] }
   > {
     return timed("pod.unclaimedProfiles", async () => {
       const named = this.#kept.held
@@ -1058,6 +1204,14 @@ class OpenPod implements Pod {
             answered.get(profile) === "NotAbout" && !held.has(profile),
         ),
         heldBackProfiles: profiles.filter((profile) => held.has(profile)),
+        profiles: profiles.map((profile) => {
+          const ref = this.refs.of(profile);
+          if (ref === undefined)
+            throw new Error(
+              `${profile} is a patient profile the import names, and has no reference`,
+            );
+          return { ref, claimed: answered.get(profile) === "About" };
+        }),
       };
     });
   }
@@ -1077,19 +1231,6 @@ class OpenPod implements Pod {
         )
           by.set(id, "NotAbout");
     return by;
-  }
-
-  #judge(turtle: string, recorder?: string): Promise<Done> {
-    return judged(
-      {
-        core: this.#core,
-        newStore: this.#parts.newStore,
-        address: this.address,
-        time: clock,
-      },
-      turtle,
-      recorder,
-    );
   }
 
   /**
@@ -1320,6 +1461,8 @@ export async function openPodWith(
     adopt?: boolean;
     key?: PodKey;
     index?: SealedIndex;
+    /** The app, by its package URL, that every session on the pod writes through. */
+    app?: string;
   } = {},
 ): Promise<Pod> {
   const { key } = options;
@@ -1389,6 +1532,7 @@ export async function openPodWith(
       encrypted,
       title !== undefined,
       kept,
+      options.app,
     );
     return pod;
   }
@@ -1438,6 +1582,7 @@ export async function openPodWith(
     encrypted,
     title !== undefined,
     kept,
+    options.app,
     options.adopt === false
       ? undefined
       : await tablesChanged(parts.tables, references, core, address, disk.name),

@@ -65,7 +65,7 @@ test("an import is said by the hospital its document names, one whose documents 
   );
 });
 
-test("an act a model proposed is marked, and a retraction is said by whom it is associated with", async () => {
+test("an act a model proposed is marked and names the model, by its label and, when it states one, its version, and a retraction is said by whom it is associated with; an act two models are in that role of is one row, the model of least IRI, with the label and version of least text", async () => {
   const rows = await activity(
     "a-model-proposal-and-a-retraction-in-the-history",
   );
@@ -74,14 +74,48 @@ test("an act a model proposed is marked, and a retraction is said by whom it is 
       bare(row.id),
       row.kind,
       row.proposedByModel,
+      row.proposedBy && [
+        bare(row.proposedBy.id),
+        row.proposedBy.label,
+        row.proposedBy.version,
+      ],
       row.saidBy.map((one) => one.name).join(),
       row.writtenDownBy.map((one) => one.name).join(),
     ]),
     [
-      ["proposed", "entry", true, "Alex Rivera", "Alex Rivera"],
-      ["erroneous", "judgment", true, "the patient", "Alex Rivera"],
-      ["withdrawn", "retraction", false, "Alex Rivera", "the patient"],
-      ["proposedWithdrawal", "retraction", true, "the patient", ""],
+      [
+        "proposed",
+        "entry",
+        true,
+        ["assistant", "Family assistant", "2026-11"],
+        "Alex Rivera",
+        "Alex Rivera",
+      ],
+      [
+        "erroneous",
+        "judgment",
+        true,
+        ["assistant", "Family assistant", "2026-11"],
+        "the patient",
+        "Alex Rivera",
+      ],
+      ["withdrawn", "retraction", false, null, "Alex Rivera", "the patient"],
+      [
+        "proposedWithdrawal",
+        "retraction",
+        true,
+        ["helper", "Drafting helper", null],
+        "the patient",
+        "",
+      ],
+      [
+        "twoModels",
+        "entry",
+        true,
+        ["alpha", "Alpha", "1"],
+        "Alex Rivera",
+        "Alex Rivera",
+      ],
     ],
   );
 });

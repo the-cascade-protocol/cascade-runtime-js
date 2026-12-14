@@ -31,6 +31,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { resolved } from "../src/node/resolved.js";
 import { podReads, podsIn } from "cascade-runtime/tools/node";
+import { APP, enterAsSubject } from "./writing.js";
 import {
   type Door,
   offeredTools,
@@ -628,7 +629,7 @@ describe("proposals.test.ts", () => {
       owner = made.owner;
       await made.close();
       patient = subject;
-      reads = podReads(podsIn(folder));
+      reads = podReads(podsIn(folder, { app: APP }), { runner: subject });
       const entry = await reads.write!({
         pod: "p",
         model: FILED_BY,
@@ -694,7 +695,9 @@ describe("proposals.test.ts", () => {
 
     /** What the check says of `proposal`, and what a write of it answers, over a fresh read of the pod; nothing is written. */
     async function refusedBy(proposal: Proposal) {
-      const again = podReads(podsIn(folder));
+      const again = podReads(podsIn(folder, { app: APP }), {
+        runner: patient,
+      });
       try {
         const before = await filesNow();
         const checked = await again.check!({ pod: "p", proposal });
@@ -813,7 +816,9 @@ describe("proposals.test.ts", () => {
     });
 
     it("passes the check of an entry, a judgment and a retraction the pod accepts, and shows each", async () => {
-      const again = podReads(podsIn(folder));
+      const again = podReads(podsIn(folder, { app: APP }), {
+        runner: patient,
+      });
       try {
         for (const proposal of [
           {
@@ -832,13 +837,69 @@ describe("proposals.test.ts", () => {
       }
     });
 
+    it("refuses a write for a runner that is none, or no person the pod holds, before the person is asked", async () => {
+      const turtle = ASTHMA.replace(/<urn:uuid:1b4e[^>]*>/, `<${patient}>`);
+      const refusals: [string, Record<string, string>, RegExp][] = [
+        ["none", {}, /give the `runner` option/],
+        [
+          "a person the pod does not hold",
+          { runner: "urn:uuid:7d1c2b3a-0f4e-4a5b-9c6d-8e7f6a5b4c3d" },
+          /is no person this pod holds/,
+        ],
+      ];
+      for (const [what, options, why] of refusals) {
+        const again = podReads(podsIn(folder, { app: APP }), options);
+        try {
+          const { door, asked } = asking("yes");
+          await toolNamed("propose_entry").run(
+            again,
+            { pod: "p", turtle },
+            door,
+          );
+          const proposal: Proposal = { kind: "entry", turtle };
+          assert.match(
+            (await again.check!({ pod: "p", proposal })).refused ?? "",
+            why,
+            what,
+          );
+          assert.match(
+            (await again.write!({ pod: "p", proposal, model: FILED_BY }))
+              .refused ?? "",
+            why,
+            what,
+          );
+          assert.deepEqual(asked, [], `${what}: the person was asked`);
+        } finally {
+          await again.close();
+        }
+      }
+    });
+
     it("reads a write as a related person's when the host names her as the person who runs the pod", async () => {
       const own = await mkdtemp(join(tmpdir(), "runner-"));
       try {
-        const made = await openPod(join(own, "p"));
+        // The pod holds her, a related person its subject entered, under the name the pod gave her.
+        const made = await openPod(join(own, "p"), { app: APP });
         const subject = made.subject;
-        await made.close();
-        const again = podReads(podsIn(own), { runner: SALLY });
+        let sally = "";
+        try {
+          const family = await enterAsSubject(
+            made,
+            `@prefix cascade: <${CASCADE}> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix prov: <${PROV}> .
+<urn:uuid:5f0c2a7e-3b1d-4e8a-9c64-2d7b1e0a3f58> a prov:Activity ;
+  prov:qualifiedAssociation [ prov:agent <${subject}> ; prov:hadRole cascade:AuthorRole, cascade:PatientRole ] .
+<urn:cascade:output-0> a cascade:RelatedPerson .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ; foaf:name "Sally" .
+`,
+          );
+          assert.equal(family.refused, undefined, family.refused);
+          sally = made.store.people().find((one) => one !== subject)!;
+        } finally {
+          await made.close();
+        }
+        const again = podReads(podsIn(own, { app: APP }), { runner: sally });
         try {
           const written = await again.write!({
             pod: "p",
@@ -860,7 +921,7 @@ describe("proposals.test.ts", () => {
           // The act that wrote the entry names her as the person who said it and wrote it down.
           assert.ok(
             texts.some(
-              (text) => text.includes(written.id!) && text.includes(SALLY),
+              (text) => text.includes(written.id!) && text.includes(sally),
             ),
             "no file of the pod names her with the entry",
           );
@@ -874,15 +935,10 @@ describe("proposals.test.ts", () => {
 
     describe("given the question a person is asked", () => {
       /** The question the tool for `proposal` puts to the person over this pod, which says no. */
-      async function questionFor(
-        name: string,
-        input: Record<string, unknown>,
-        runner?: string,
-      ) {
-        const again = podReads(
-          podsIn(folder),
-          runner === undefined ? {} : { runner },
-        );
+      async function questionFor(name: string, input: Record<string, unknown>) {
+        const again = podReads(podsIn(folder, { app: APP }), {
+          runner: patient,
+        });
         try {
           const { door, asked } = asking("no");
           await toolNamed(name).run(again, { pod: "p", ...input }, door);
@@ -903,20 +959,7 @@ problem or diagnosis
 - condition name: Asthma
 - patient: the person this pod is about
 
-Say yes, as the patient, to write it; nothing is written otherwise.`,
-        );
-      });
-
-      it("names the person who runs the pod as the one asked, when the host names them", async () => {
-        assert.match(
-          (await questionFor(
-            "propose_judgment",
-            { verdict: "erroneous", members: [held.record] },
-            SALLY,
-          ))!,
-          new RegExp(
-            `\\n\\nSay yes, as ${SALLY}, who runs this pod, to write it; nothing is written otherwise\\.$`,
-          ),
+Say yes, as ${patient}, who runs this pod, to write it; nothing is written otherwise.`,
         );
       });
 
@@ -930,7 +973,7 @@ Say yes, as the patient, to write it; nothing is written otherwise.`,
 
 - Condition · Eczema (entered by a model, which the person said yes to)
 
-Say yes, as the patient, to write it; nothing is written otherwise.`,
+Say yes, as ${patient}, who runs this pod, to write it; nothing is written otherwise.`,
         );
       });
 
@@ -943,7 +986,7 @@ Say yes, as the patient, to write it; nothing is written otherwise.`,
 
 Retracting a judgment sets aside what it said.
 
-Say yes, as the patient, to write it; nothing is written otherwise.`,
+Say yes, as ${patient}, who runs this pod, to write it; nothing is written otherwise.`,
         );
       });
     });

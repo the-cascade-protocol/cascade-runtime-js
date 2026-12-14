@@ -185,7 +185,8 @@ describe("mcp.test.ts", () => {
           await made.close();
           await runs.connect(
             new StdioClientTransport(
-              command(["--pods", own, "--runner", RUNNER]),
+              // The runner is a person the pod holds, its subject here: a write is made on a session for them.
+              command(["--pods", own, "--runner", subject]),
             ),
           );
           const turtle = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
@@ -206,7 +207,7 @@ describe("mcp.test.ts", () => {
           );
           assert.match(
             asked[0]!,
-            new RegExp(`as ${RUNNER}, who runs this pod`),
+            new RegExp(`as ${subject}, who runs this pod`),
           );
           const read = await runs.callTool({
             name: "list_entries",

@@ -1,6 +1,14 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { DEFAULT_FIELDS } from "./default-fields.generated.js";
 import { searchKey, valuesReader } from "./entry-rows.js";
+import { resultValue } from "./facts.js";
 import { KINDS, type MemberRead, Reads } from "./reads.js";
+import { ShortReferences } from "./short-references.js";
+import {
+  type TakingAnswered,
+  TakingAnswers,
+  type TakingWord,
+} from "./taking-answers.js";
 import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
 import { long } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
@@ -19,11 +27,55 @@ interface EntriesAsked {
   readonly limit?: number;
   /** The `next` of the page before. */
   readonly cursor?: string;
+  /** More fields on each row, each a short word (`fieldsAsked`) or the name of a term the entry's current version states. */
+  readonly fields?: readonly string[];
 }
 
-/** One entry as a list shows it. */
+/**
+ * A person's standing answer to "are you taking this?" over a medication or any member of its entry, beside its status
+ * and never in it (the vocabulary's runtime/lifecycle.feature, L3).
+ */
+export interface TakingAnswer {
+  readonly answer: TakingWord;
+  /** The person who said it, `person:id`. */
+  readonly saidBy: string;
+  /** When it was said, as the judgment states it. */
+  readonly at: string;
+  /** The judgment, `judgment:id`. */
+  readonly judgment: string;
+}
+
+/**
+ * One entry as a list shows it by default: its reference and name, and the one or two fields that make its kind useful
+ * (`DEFAULT_FIELDS`), then any field `fields` asks for, each under the word it was asked by. A field the entry does not
+ * have is left out.
+ */
+export interface EntrySummary {
+  /** `kind@e:id`; none for an entry whose reference two entries share. */
+  readonly ref?: string;
+  readonly name: string | null;
+  readonly id?: string;
+  readonly kind?: string;
+  readonly status?: string;
+  /** The entry's own answer, the newest that stands; left out when none does. */
+  readonly takingAnswer?: TakingAnswer;
+  readonly criticality?: string;
+  readonly date?: string;
+  readonly abatement?: string;
+  readonly sources?: number;
+  readonly codes?: readonly string[];
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flag?: string | readonly string[];
+  readonly [field: string]:
+    string | number | readonly string[] | TakingAnswer | null | undefined;
+}
+
+/** One entry as a list shows it when every field is asked for: what the model's tools list. */
 export interface EntryListed {
   readonly id: string;
+  /** The entry's reference, `kind@e:id`. */
+  readonly ref?: string;
   readonly kind: string;
   readonly name: string | null;
   readonly status: string | null;
@@ -38,11 +90,12 @@ export interface EntryListed {
   readonly codes: readonly string[];
 }
 
-/** A page of entries. */
-type EntriesPage = Page<EntryListed>;
-
 /** A member of an entry with what its current version says a list shows. */
 interface MemberShown extends MemberRead {
+  /** The record's reference, `kind@r:id`. */
+  readonly ref?: string;
+  /** The reference of its current version, `kind@v:id`. */
+  readonly versionRef?: string;
   readonly lead: boolean;
   readonly name: string | null;
   readonly status: string | null;
@@ -75,6 +128,10 @@ export interface EntryShown extends EntryListed {
   readonly members: readonly MemberShown[];
   /** Every value the entry shows, its lead's first (`EntryFact`). */
   readonly fields: readonly EntryFact[];
+  /** The entry's own answer, the first of `takingAnswers`; left out when none stands. */
+  readonly takingAnswer?: TakingAnswer;
+  /** Every answer that stands over any member, the newest first; left out when none stands. */
+  readonly takingAnswers?: readonly [TakingAnswer, ...TakingAnswer[]];
 }
 
 /** The property each kind states its codes by. */
@@ -95,6 +152,29 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
+/**
+ * What `fields` takes besides the name of a term the entry's lead's current version states: the short words `id` and
+ * `kind` (the entry's full name and kind word), `status`, `criticality`, `date` and `abatement` (what the entry's list
+ * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
+ * "are you taking this?", the newest that stands, which `TakingAnswers` reads), and for a result `value`, `unit` and `flag`
+ * (`resultInterpretationCode`), as the vocabulary's lab results view gives them. A word that is neither is read as a term.
+ */
+/** The fields every entry has, which `fields` need not name. */
+const ALWAYS = new Set(["ref", "name"]);
+
+/** The words `fields` names, refused when it is no list of words that name a short field or a term. */
+function fieldsAsked(fields: unknown): readonly string[] {
+  if (fields === undefined) return [];
+  if (!Array.isArray(fields) || fields.some((one) => typeof one !== "string"))
+    throw new Refusal("fields must be a list of field names");
+  for (const field of fields as string[])
+    if (!/^[a-z][A-Za-z0-9]*$/.test(field))
+      throw new Refusal(
+        `${JSON.stringify(field)} is not a field name: a short word such as value, or a term's name such as onsetDate`,
+      );
+  return [...new Set(fields as string[])].filter((one) => !ALWAYS.has(one));
+}
+
 /** The IRI a table finds a variant's literal code by (R13). */
 const LITERAL_CODES: Readonly<Record<string, string>> = {
   "cascade:clinvarVariationId": "https://identifiers.org/clinvar:",
@@ -110,8 +190,12 @@ export class EntryCalls {
   readonly #row;
   readonly #values;
   readonly #kindOf;
+  readonly #references;
+  readonly #answers;
 
   constructor(readonly db: Database) {
+    this.#references = new ShortReferences(db);
+    this.#answers = new TakingAnswers(db);
     const clinical = new Set(
       db
         .prepare("SELECT class FROM record_kind WHERE clinical = 1")
@@ -129,6 +213,14 @@ export class EntryCalls {
       "SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object",
     );
     this.#ids = db.prepare("SELECT iri FROM entry ORDER BY iri");
+    this.#version = db.prepare("SELECT version FROM current WHERE record = ?");
+    this.#said = db.prepare(
+      "SELECT object, datatype, lang FROM other WHERE subject = ? AND predicate = ? ORDER BY object",
+    );
+    this.#inNode = db.prepare(
+      `SELECT value.object FROM other node JOIN other value ON value.subject = node.object AND value.predicate = ?
+       WHERE node.subject = ? AND node.predicate = ? ORDER BY value.object LIMIT 1`,
+    );
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     this.#label = db.prepare(
       `SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?),
@@ -139,6 +231,9 @@ export class EntryCalls {
   readonly #statements;
   readonly #ids;
   readonly #label;
+  readonly #version;
+  readonly #said;
+  readonly #inNode;
 
   /** A statement's object, with its `rdfs:label` when it is a thing the pod labels. */
   #valueOf(said: Record<string, unknown>): {
@@ -227,8 +322,18 @@ export class EntryCalls {
     return [...this.#classOf.keys()].sort();
   }
 
-  /** `GET /entries`. */
-  entries(asked: EntriesAsked = {}): EntriesPage {
+  /**
+   * `GET /entries`: each entry as `EntrySummary` (its reference, name and its kind's default fields, then each of
+   * `asked.fields`); or, given `"whole"`, as `EntryListed`, every field, which the model's tools list until they move
+   * to references.
+   */
+  entries(asked?: EntriesAsked): Page<EntrySummary>;
+  entries(asked: EntriesAsked, rows: "whole"): Page<EntryListed>;
+  entries(
+    asked: EntriesAsked = {},
+    rows?: "whole",
+  ): Page<EntrySummary> | Page<EntryListed> {
+    const fields = fieldsAsked(asked.fields);
     const where: string[] = [];
     const values: (string | number)[] = [];
     if (asked.kind !== undefined) {
@@ -268,27 +373,47 @@ export class EntryCalls {
     }
     const limit = pageLimit(asked.limit);
     const direction = descending ? "DESC" : "ASC";
-    const rows = this.db
+    const found = this.db
       .prepare(
         `SELECT *, ${key} AS sort_key FROM entry
          ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
          ORDER BY ${key} ${direction}, iri ${direction} LIMIT ?`,
       )
       .all(...values, limit + 1);
-    const page = rows.slice(0, limit);
+    const page = found.slice(0, limit);
     const last = page.at(-1);
-    const codes = this.#codesOf(page);
-    return {
-      items: page.map((row) => this.#listed(row, codes)),
-      ...(rows.length > limit && last !== undefined
+    const wanted = (row: Record<string, unknown>) => [
+      ...new Set([...(DEFAULT_FIELDS[String(row["kind"])] ?? []), ...fields]),
+    ];
+    const codes = this.#codesOf(
+      rows === "whole"
+        ? page
+        : page.filter((row) => wanted(row).includes("codes")),
+    );
+    const answers = this.#answers.of(
+      rows === "whole"
+        ? []
+        : page
+            .filter((row) => wanted(row).includes("takingAnswer"))
+            .map((row) => String(row["iri"])),
+    );
+    const next =
+      found.length > limit && last !== undefined
         ? {
             next: toCursor(query, [
               String(last["sort_key"]),
               String(last["iri"]),
             ]),
           }
-        : {}),
-    };
+        : {};
+    return rows === "whole"
+      ? { items: page.map((row) => this.#listed(row, codes)), ...next }
+      : {
+          items: page.map((row) =>
+            this.#shown(row, codes, wanted(row), answers),
+          ),
+          ...next,
+        };
   }
 
   /** `GET /entries/{id}`: undefined for an entry the pod does not hold. */
@@ -306,6 +431,13 @@ export class EntryCalls {
             : this.#values(kind, member.version);
         return {
           ...member,
+          ...refd("ref", this.#references.of(member.record)),
+          ...refd(
+            "versionRef",
+            member.version === null
+              ? undefined
+              : this.#references.of(member.version),
+          ),
           lead: member.record === lead,
           name: said?.name ?? null,
           status: said?.status ?? null,
@@ -315,13 +447,36 @@ export class EntryCalls {
     const text = (value: unknown): string | null =>
       value === null || value === undefined ? null : String(value);
     const from = text(row["status_from"]);
+    const answers = this.#answered(this.#answers.of([id]).get(id) ?? []);
+    const [newest, ...older] = answers;
     return {
       ...this.#listed(row, this.#codesOf([row])),
       statusFrom: from === null ? null : long(from),
       abatement: text(row["abatement"]),
       members,
       fields: this.facts(id),
+      ...(newest === undefined
+        ? {}
+        : { takingAnswer: newest, takingAnswers: [newest, ...older] as const }),
     };
+  }
+
+  /**
+   * Answers as the API gives them, newest first, the person and the judgment by reference. One whose person or judgment
+   * has none (a name that is no UUID or hash, or one two things share) cannot be named, and is left out; but where the
+   * newest is such, none is given, never an older one in its place.
+   */
+  #answered(answers: readonly TakingAnswered[]): TakingAnswer[] {
+    const named = answers.map(({ answer, saidBy, at, judgment }) => {
+      const person = this.#references.of(saidBy);
+      const filed = this.#references.of(judgment);
+      return person === undefined || filed === undefined
+        ? undefined
+        : { answer, saidBy: person, at, judgment: filed };
+    });
+    return named[0] === undefined
+      ? []
+      : named.filter((one): one is TakingAnswer => one !== undefined);
   }
 
   /**
@@ -378,6 +533,103 @@ export class EntryCalls {
     return found;
   }
 
+  /**
+   * An entry as `EntrySummary` has it: its reference and name, then each of `wanted` it has, in order, the kind's current
+   * version read only when a field needs it.
+   */
+  #shown(
+    row: Record<string, unknown>,
+    codes: ReadonlyMap<string, string[]>,
+    wanted: readonly string[],
+    answers: ReadonlyMap<string, readonly TakingAnswered[]>,
+  ): EntrySummary {
+    const iri = String(row["iri"]);
+    const text = (value: unknown): string | undefined =>
+      value === null || value === undefined ? undefined : String(value);
+    const own = new Map<
+      string,
+      string | number | readonly string[] | TakingAnswer | undefined
+    >([
+      ["id", iri],
+      ["kind", this.#wordOf.get(String(row["kind"])) ?? String(row["kind"])],
+      ["status", text(row["status"])],
+      ["criticality", text(row["criticality"])],
+      ["date", text(row["date"])],
+      ["abatement", text(row["abatement"])],
+      ["sources", Number(row["sources"])],
+      ["codes", codes.get(iri)],
+      ["takingAnswer", this.#answered(answers.get(iri) ?? [])[0]],
+    ]);
+    const stated = wanted.some((field) => !own.has(field));
+    const version = stated
+      ? this.#version.get(String(row["lead"]))?.["version"]
+      : undefined;
+    const result =
+      typeof version === "string" ? this.#resultOf(version) : new Map();
+    const items: Record<
+      string,
+      string | number | readonly string[] | TakingAnswer
+    > = {};
+    for (const field of wanted) {
+      const value = own.has(field)
+        ? own.get(field)
+        : typeof version !== "string"
+          ? undefined
+          : (result.get(field) ?? this.#termOf(version, field));
+      if (value !== undefined && !(Array.isArray(value) && value.length === 0))
+        items[field] = value;
+    }
+    return {
+      ...refd("ref", this.#references.of(iri)),
+      name: text(row["name"]) ?? null,
+      ...items,
+    };
+  }
+
+  /** What a version states of a result: its `value` and `unit` as the lab results view gives them, and its `flag`. */
+  #resultOf(version: string): Map<string, string | readonly string[]> {
+    const first = (property: string) =>
+      this.#said.get(version, `cascade:${property}`)?.["object"];
+    const inside = (via: string, property: string) =>
+      this.#inNode.get(`cascade:${property}`, version, `cascade:${via}`)?.[
+        "object"
+      ];
+    const { value, unit } = resultValue({
+      text: first("resultValueText"),
+      textUnit: first("resultUnitText"),
+      written: inside("resultQuantity", "writtenValue"),
+      comparator: inside("resultQuantity", "quantityComparator"),
+      unitText: inside("resultQuantity", "unitText"),
+      ucumUnit: inside("resultQuantity", "ucumUnit"),
+      numerator: inside("resultRatioNumerator", "writtenValue"),
+      denominator: inside("resultRatioDenominator", "writtenValue"),
+      low: inside("resultValueRangeLow", "writtenValue"),
+      high: inside("resultValueRangeHigh", "writtenValue"),
+    });
+    const flag = this.#termOf(version, "resultInterpretationCode");
+    const found = new Map<string, string | readonly string[]>();
+    if (value != null) found.set("value", String(value));
+    if (unit != null) found.set("unit", String(unit));
+    if (flag !== undefined) found.set("flag", flag);
+    return found;
+  }
+
+  /** What a version states by the term `term` (`cascade:` and its name): its value, or its values when it states more. */
+  #termOf(
+    version: string,
+    term: string,
+  ): string | readonly string[] | undefined {
+    const values = this.#said
+      .all(version, `cascade:${term}`)
+      .filter((said) => !String(said["object"]).startsWith("_:"))
+      .map((said) => objectOf(said));
+    return values.length === 0
+      ? undefined
+      : values.length === 1
+        ? values[0]
+        : values;
+  }
+
   #listed(
     row: Record<string, unknown>,
     codes: ReadonlyMap<string, string[]>,
@@ -386,6 +638,7 @@ export class EntryCalls {
       value === null || value === undefined ? null : String(value);
     return {
       id: String(row["iri"]),
+      ...refd("ref", this.#references.of(String(row["iri"]))),
       kind: this.#wordOf.get(String(row["kind"])) ?? String(row["kind"]),
       name: text(row["name"]),
       status: text(row["status"]),
@@ -396,6 +649,13 @@ export class EntryCalls {
     };
   }
 }
+
+/** `{ [key]: reference }` of a thing that has one, else nothing. */
+const refd = (
+  key: string,
+  reference: string | undefined,
+): Record<string, string> =>
+  reference === undefined ? {} : { [key]: reference };
 
 /** Whether a statement's object is an IRI or a blank node, which has neither datatype nor language. */
 const isNode = (said: Record<string, unknown>): boolean =>

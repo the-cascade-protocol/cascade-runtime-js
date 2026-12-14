@@ -178,7 +178,7 @@ CREATE TABLE judgment (
   generated_at            TEXT,       -- prov:generatedAtTime, xsd:dateTime
   generated_at_instant    TEXT,       -- the instant of generated_at
   earlier_member          TEXT,       -- cascade:earlierMember (a revision)
-  from_member             TEXT,       -- cascade:fromMember (a record)
+  from_member             TEXT,       -- cascade:fromMember
   about                   TEXT,       -- cascade:subject (an agent)
   basis                   TEXT,       -- cascade:basis
   matcher_rule            TEXT,       -- cascade:matcherRule
@@ -285,7 +285,7 @@ CREATE TABLE activity_agent (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX activity_agent_agent ON activity_agent (agent);
 
--- rows: each prov:used of an activity (a document, a version)
+-- rows: each prov:used of an activity (a document, a version, a message)
 CREATE TABLE activity_used (
   activity TEXT NOT NULL REFERENCES activity,
   used     TEXT NOT NULL,
@@ -393,7 +393,8 @@ CREATE TABLE document_refused_for (
 -- rows: a prov:Person, prov:SoftwareAgent, prov:Organization, prov:Agent, cascade:Subject, cascade:Organization,
 --   cascade:RelatedPerson, cascade:Server;
 --   named by prov:agent of an association; named by prov:wasAttributedTo of a judgment;
---   named by prov:wasAttributedTo of a document; named by prov:wasAssociatedWith of an activity
+--   named by prov:wasAttributedTo of a document; named by prov:wasAttributedTo of a message;
+--   named by prov:wasAssociatedWith of an activity
 CREATE TABLE agent (
   iri             TEXT PRIMARY KEY,
   label           TEXT,               -- rdfs:label, a literal
@@ -401,6 +402,39 @@ CREATE TABLE agent (
   version         TEXT,               -- pav:version, a literal
   version_datatype TEXT,              -- the datatype of version
   file            INTEGER NOT NULL REFERENCES file
+) STRICT, WITHOUT ROWID;
+
+-- One thing said in a conversation, by whom, at what place in it. The conversation has no row: it is found through its
+-- messages.
+-- rows: a cascade:ConversationMessage
+CREATE TABLE message (
+  iri                  TEXT PRIMARY KEY,
+  conversation         TEXT,          -- dct:isPartOf
+  position             INTEGER,       -- cascade:positionInConversation, xsd:integer
+  generated_at         TEXT,          -- prov:generatedAtTime, xsd:dateTime
+  generated_at_instant TEXT,          -- the instant of generated_at
+  said_by              TEXT,          -- prov:wasAttributedTo (an agent)
+  words                TEXT,          -- rdf:value, xsd:string
+  kind                 TEXT,          -- cascade:messageKind
+  file                 INTEGER NOT NULL REFERENCES file
+) STRICT, WITHOUT ROWID;
+CREATE INDEX message_conversation ON message (conversation, position);
+CREATE INDEX message_said_by ON message (said_by);
+
+-- The act that generated a message, whose association says in what part its speaker said it.
+-- rows: each prov:wasGeneratedBy of a message (an activity)
+CREATE TABLE message_activity (
+  message  TEXT NOT NULL REFERENCES message,
+  activity TEXT NOT NULL,
+  PRIMARY KEY (message, activity)
+) STRICT, WITHOUT ROWID;
+
+-- The records and notes a message's words cite.
+-- rows: each dct:references of a message
+CREATE TABLE message_reference (
+  message TEXT NOT NULL REFERENCES message,
+  cited   TEXT NOT NULL,
+  PRIMARY KEY (message, cited)
 ) STRICT, WITHOUT ROWID;
 
 -- What a record said at one time. A version has no class of its own: it is whatever names the record it is a
@@ -413,6 +447,34 @@ CREATE TABLE version (
   file    INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX version_record ON version (record);
+
+-- What the runtime recorded of one write call (U1): the call, how it ended, for whom, through which app, and when.
+-- rows: a cascade:WriteAuditRecord
+CREATE TABLE write_audit_record (
+  iri                 TEXT PRIMARY KEY,
+  action              TEXT,           -- cascade:auditAction
+  outcome             TEXT,           -- cascade:auditOutcome
+  refused_because     TEXT,           -- cascade:auditRefusedBecause, xsd:string
+  requesting_person   TEXT,           -- cascade:auditRequestingPerson
+  app                 TEXT,           -- cascade:auditApp
+  observer            TEXT,           -- cascade:auditObserver
+  patient             TEXT,           -- cascade:auditPatient
+  recorded            TEXT,           -- cascade:auditRecorded, xsd:dateTime
+  recorded_instant    TEXT,           -- the instant of recorded
+  call_id             TEXT,           -- cascade:auditCallId
+  request_body_digest TEXT,           -- cascade:auditRequestBodyDigest
+  file                INTEGER NOT NULL REFERENCES file
+) STRICT, WITHOUT ROWID;
+CREATE INDEX write_audit_record_recorded ON write_audit_record (recorded_instant);
+CREATE INDEX write_audit_record_call ON write_audit_record (call_id);
+
+-- What a write call wrote: the records an entry revised, or the judgment, note or retraction it filed.
+-- rows: each cascade:auditEntity of a write_audit_record
+CREATE TABLE write_audit_entity (
+  audit  TEXT NOT NULL REFERENCES write_audit_record,
+  entity TEXT NOT NULL,
+  PRIMARY KEY (audit, entity)
+) STRICT, WITHOUT ROWID;
 
 -- What the files should never say, as views that list where they do. The database refuses none of it: a file in the
 -- pod is loaded whatever it says, since files arrive in any order and the folder is the record. A view here is how

@@ -7,8 +7,10 @@ import type {
 import { PodMatcher } from "./matcher.js";
 import { takeTables } from "./tables.js";
 import { workOutExport } from "./export.js";
-import { KINDS, Reads } from "./reads.js";
+import { KINDS, Reads, type ReviewItem } from "./reads.js";
 import { PodIndex } from "./pod-index.js";
+import { ShortReferences } from "./short-references.js";
+import { type TakingAnswered, TakingAnswers } from "./taking-answers.js";
 import type { PodStore } from "./index.js";
 import { long, short } from "./terms.js";
 
@@ -30,10 +32,18 @@ export interface EntriesRead {
   memberships(): Promise<readonly (readonly [string, string])[]>;
   /** Whom the record is about: its current version's patient when that is a subject, else whom a counting About ties it to (P8). */
   subjects(record: string): Promise<readonly string[]>;
+  /** The short reference of the thing named, or undefined for a thing with none (R3), or whose reference is a clash's (R6). */
+  referenceOf(name: string): Promise<string | undefined>;
   /** Whether the matcher judgment has lapsed: nothing took it back, and a newer table or rule list stopped it counting (M7). */
   lapsed(judgment: string): Promise<boolean>;
-  /** What `review` lists: each item's kind and the records or profiles it names. */
-  review(): Promise<readonly { kind: string; names: readonly string[] }[]>;
+  /** What `review` lists: each item's kind, the records or profiles it names, and the answers it carries. */
+  review(): Promise<
+    readonly {
+      kind: string;
+      names: readonly string[];
+      answers?: ReviewItem["answers"];
+    }[]
+  >;
   /** Why the record is in no entry, in the vocabulary's terms, each with what it is left out because of. */
   leftOut(
     record: string,
@@ -48,6 +58,8 @@ export interface EntryShows {
   readonly abatement: string | null;
   readonly statusFrom: string | null;
   readonly lead: string;
+  /** The entry's own answer to "are you taking this?" (L3), by full names; none when no answer stands. */
+  readonly takingAnswer: TakingAnswered | null;
 }
 
 const CLASSES = new Map(
@@ -92,7 +104,7 @@ export async function entriesRead(
   );
   const holding = db.prepare(`SELECT entry FROM ${members} WHERE record = ?`);
   const row = db.prepare(
-    `SELECT entry.kind, entry.status, entry.criticality, entry.abatement, entry.status_from, entry.lead
+    `SELECT entry.iri, entry.kind, entry.status, entry.criticality, entry.abatement, entry.status_from, entry.lead
      FROM entry_member member JOIN entry ON entry.iri = member.entry WHERE member.record = ?`,
   );
   const leftOut = db.prepare(
@@ -126,6 +138,8 @@ export async function entriesRead(
          JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
          WHERE denied.member = version.patient AND not_about.about IS about.about)`,
   );
+  const references = new ShortReferences(db);
+  const answers = new TakingAnswers(db);
   const text = (value: unknown): string | null =>
     value === null || value === undefined ? null : String(value);
   const profiles = (): string[] =>
@@ -166,6 +180,9 @@ export async function entriesRead(
         abatement: text(shown["abatement"]),
         statusFrom: from === null ? null : long(from),
         lead: long(String(shown["lead"])),
+        takingAnswer:
+          answers.of([String(shown["iri"])]).get(String(shown["iri"]))?.[0] ??
+          null,
       });
     },
     current(record) {
@@ -199,6 +216,9 @@ export async function entriesRead(
           .map((row) => long(String(row["subject"]))),
       );
     },
+    referenceOf(name) {
+      return Promise.resolve(references.of(name));
+    },
     lapsed(judgment) {
       return Promise.resolve(lapsed.get(short(judgment)) !== undefined);
     },
@@ -215,9 +235,10 @@ export async function entriesRead(
     },
     review() {
       return Promise.resolve(
-        new Reads(db).review().map(({ kind, names }) => ({
+        new Reads(db).review().map(({ kind, names, answers }) => ({
           kind,
           names: names.map(({ iri }) => iri),
+          ...(answers !== undefined && { answers }),
         })),
       );
     },

@@ -751,7 +751,7 @@ export function heldAt(
     : { series, version: series.versions.find(({ iri }) => iri === origin)! };
 }
 
-/** What an import is doing, as `pod.import`'s `onProgress` says it: `converting, 3 of 10 documents done`. */
+/** What an import is doing, as `session.import`'s `onProgress` says it: `converting, 3 of 10 documents done`. */
 export function importPart({
   part,
   done,

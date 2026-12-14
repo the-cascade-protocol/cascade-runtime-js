@@ -1,5 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { dispenseStatus, medicationStatus } from "./medication-status.js";
+import { ShortReferences } from "./short-references.js";
 import { long } from "./terms.js";
 import { dateKey } from "./instant.js";
 
@@ -225,6 +226,7 @@ export class EntryRows {
   readonly #drop;
   readonly #keep;
   readonly #entriesOf;
+  readonly #references;
 
   constructor(readonly db: Database) {
     // The entries a pass works out, in a table of their own, so that each step reads all of them in one query. Each query
@@ -271,6 +273,7 @@ export class EntryRows {
        CROSS JOIN current ON current.record = member.record
        CROSS JOIN other ON other.subject = current.version`,
     );
+    this.#references = new ShortReferences(db);
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
       `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, sources)
@@ -298,8 +301,11 @@ export class EntryRows {
       const rows = this.#rowsOf(named);
       for (const entry of named) {
         const row = rows.get(entry);
-        if (row === undefined) this.#drop.run(entry);
-        else
+        if (row === undefined) {
+          this.#drop.run(entry);
+          this.#references.dropEntry(entry);
+        } else {
+          this.#references.putEntry(row.iri, row.kind);
           this.#keep.run(
             row.iri,
             row.kind,
@@ -315,6 +321,7 @@ export class EntryRows {
             row.abatement,
             row.sources,
           );
+        }
       }
     });
   }
@@ -324,6 +331,7 @@ export class EntryRows {
     // The delete and the refill in one transaction: a refill that throws leaves the rows as they were.
     this.db.transaction(() => {
       this.db.exec("DELETE FROM entry");
+      this.db.exec("DELETE FROM short_reference WHERE what = 'entry'");
       this.workOut(
         this.db
           .prepare("SELECT DISTINCT entry FROM entry_member")

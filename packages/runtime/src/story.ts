@@ -21,12 +21,29 @@ export type Happened =
       readonly steps?: Readonly<Record<string, string>>;
     }
   | {
+      /** A message of a conversation, the file under `messages/`, kept under the name its input gives it (A22). */
+      readonly kind: "message";
+      readonly file: string;
+      /** The related person who keeps it, by the name their record's current version has; the subject when absent. */
+      readonly by?: string;
+    }
+  | {
       readonly kind: "proposal";
       readonly file: string;
       /** What the person answers the door's question: yes, no, a dismissed question, or none before the door stops waiting. */
       readonly answer: ProposalAnswer;
       /** The related person who says it, by the name their record's current version has; the subject when absent. */
       readonly by?: string;
+    }
+  | {
+      /** A JSON call an app makes to write, the body in `writes/<name>.json`, of the call the name's first word names. */
+      readonly kind: "write";
+      readonly file: string;
+      readonly call: string;
+      /** The related person on whose session it is made, by the name their record's current version has; the subject when absent. */
+      readonly by?: string;
+      /** Made on a session for no one, given so on purpose. */
+      readonly nobody?: true;
     }
   | { readonly kind: "runs"; readonly person?: string }
   | { readonly kind: "reference"; readonly name: string }

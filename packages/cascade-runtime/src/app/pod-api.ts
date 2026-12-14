@@ -1,7 +1,12 @@
 // What the starter reads of its pods and its reference tables, once, for every host: the Node server, the browser
 // target, the chat, the MCP server and `npm run ask`. A host gives the pods, the tables and what only it knows;
 // every operation takes and gives plain JSON, and refuses bad input with a `Refusal`.
-import { Refusal, Unopened } from "@cascade-runtime/runtime";
+import {
+  randomId,
+  referencesIn,
+  Refusal,
+  Unopened,
+} from "@cascade-runtime/runtime";
 import {
   changesIn,
   changeTools,
@@ -26,7 +31,9 @@ import {
   serverReport,
   type SignIn,
 } from "../connect/index.js";
-import { ownerAbout, type ImportProgress, type Pod } from "../pod.js";
+import { type ImportProgress, type Pod } from "../pod.js";
+import type { Session } from "../session.js";
+import type { ImportAnswer, JsonCall, NotWritten } from "../writes.js";
 import type { Row } from "../row-text.js";
 import {
   citedLabChange,
@@ -144,6 +151,10 @@ const strings: Check = [
   (value) =>
     Array.isArray(value) && value.every((each) => typeof each === "string"),
 ];
+const oneOrStrings: Check = [
+  "a reference or a list of them",
+  (value) => typeof value === "string" || strings[1](value),
+];
 const sortBy: Check = [
   "name or date",
   (value) => value === "name" || value === "date",
@@ -198,6 +209,7 @@ export const INPUTS: Readonly<
     order,
     limit: positiveInteger,
     cursor: string,
+    fields: strings,
   },
   entry: { pod: string, entry: string },
   record: { pod: string, record: string, history: boolean },
@@ -212,11 +224,20 @@ export const INPUTS: Readonly<
     cursor: string,
   },
   activity: { pod: string, limit: positiveInteger, cursor: string },
+  audit: { pod: string, limit: positiveInteger, cursor: string },
   import: { pod: string, import: string },
   subjects: { pod: string },
   codes: { pod: string, codes: strings },
   agreement: { pod: string },
   unheldTables: { pod: string },
+  refOf: { pod: string, iri: string },
+  refResolve: { pod: string, refs: oneOrStrings },
+  refFind: { text: string },
+  refCheck: { pod: string, refs: strings },
+  enter: { pod: string },
+  judge: { pod: string },
+  annotate: { pod: string },
+  retract: { pod: string },
 };
 
 /** The operations a client may call, which is every member of `podApi(host)` but `close`. */
@@ -288,6 +309,11 @@ export interface PodHost {
   unsaid?(kind: string, error: Error): void;
   hospitals?: Hospitals;
   world?: World;
+  /**
+   * The session the pod API's writes to `pod` are made on, for the person using the app (#1279); none on a host that
+   * writes nothing, which refuses every write.
+   */
+  session?(pod: Pod): Promise<Session | undefined>;
 }
 
 /** Each connection to a hospital, as the operations follow it. */
@@ -327,14 +353,55 @@ async function awaitingAnswer(pod: Pod, profiles: readonly string[]) {
         kind === "profile-unanswered" ? [about] : [],
       ),
   );
-  return profiles.filter((profile) => waiting.has(profile));
+  return claimable(
+    pod,
+    profiles.filter((profile) => waiting.has(profile)),
+  );
 }
 
-/** The owner's About for `profile`: the person says the hospital's patient is them. */
-async function claim(pod: Pod, profile: string) {
-  const { refused } = await pod.judge(ownerAbout(pod, profile));
-  if (refused !== undefined)
-    throw new Error(`the About of ${profile} was refused: ${refused}`);
+/**
+ * Those of `profiles` that are patient profiles, which `judge` takes an About over: a related person that a record names
+ * as its patient is none, and the review lists no item for them.
+ */
+function claimable(pod: Pod, profiles: readonly string[]) {
+  return profiles.filter((profile) =>
+    pod.refs.of(profile)?.startsWith("patient-profile:"),
+  );
+}
+
+const NO_SESSION = "the host gives no session, so nothing is written";
+
+/** Why a bring-in's or a connect's answer wrote nothing; none when it wrote. */
+function refusedBy(answer: object): string | undefined {
+  if ("invalid" in answer)
+    return (answer.invalid as { key: string; ref: string }[])
+      .map(({ key, ref }) => `${key} ${ref}`)
+      .join(", ");
+  return "refused" in answer ? (answer.refused as string) : undefined;
+}
+
+/** Whether a bring-in's answer wrote nothing. */
+function wroteNothing(answer: ImportAnswer): answer is NotWritten {
+  return "written" in answer;
+}
+
+/**
+ * The owner's About for `profile`, a `judge` on the host's session for the pod, the one the review item's `isMe` is: the
+ * person says the hospital's patient is them. A host that gives no session writes nothing.
+ */
+async function claim(session: Session | undefined, pod: Pod, profile: string) {
+  if (session === undefined)
+    throw new Refusal(`the About of ${profile} is not filed: ${NO_SESSION}`);
+  const answered = await session.write.judge({
+    id: randomId(),
+    verdict: "about",
+    subject: pod.refs.of(pod.subject) ?? pod.subject,
+    members: [pod.refs.of(profile) ?? profile],
+  });
+  if ("written" in answered)
+    throw new Error(
+      `the About of ${profile} was refused: ${refusedBy(answered)}`,
+    );
 }
 
 /** A connection's pull saved as files, or why there are none. */
@@ -567,6 +634,9 @@ export function podApi(
     async activity({ pod, ...asked }: Input<"activity">) {
       return STORE_READS.activity(await storeOf(pod), asked);
     },
+    async audit({ pod, ...asked }: Input<"audit">) {
+      return STORE_READS.audit(await storeOf(pod), asked);
+    },
     async import({ pod, import: id }: Input<"import">) {
       return STORE_READS.import(await storeOf(pod), id);
     },
@@ -607,12 +677,60 @@ export function podApi(
     async agreement({ pod }: Input<"agreement">) {
       return { rows: await (await podNamed(await known(pod))).agreement() };
     },
+    /** The short reference of a full name (`Pod.refs.of`): none, as `null`, for a name the pod holds nothing under. */
+    async refOf({ pod, iri = "" }: Input<"refOf">) {
+      return { ref: (await podNamed(await known(pod))).refs.of(iri) ?? null };
+    },
+    /** What a reference, or each of a list of them, points at (`Pod.refs.resolve`): `null` for one that points at nothing. */
+    async refResolve({ pod, refs = [] }: Input<"refResolve">) {
+      const found = (await podNamed(await known(pod))).refs;
+      return {
+        resolved:
+          typeof refs === "string"
+            ? (found.resolve(refs) ?? null)
+            : found.resolve(refs).map((each) => each ?? null),
+      };
+    },
+    /** The bracketed references of a text, with where each is (`Pod.refs.find`); it reads no pod. */
+    async refFind({ text = "" }: Input<"refFind">) {
+      return { found: referencesIn(text) };
+    },
+    /** Which of the references are not valid (`Pod.refs.check`). */
+    async refCheck({ pod, refs = [] }: Input<"refCheck">) {
+      return (await podNamed(await known(pod))).refs.check(refs);
+    },
+    /** `Session.write.enter` for the host's session on the pod. */
+    enter: ({ pod, ...body }: Input<"enter">) => written("enter", pod, body),
+    /** `Session.write.judge` for the host's session on the pod. */
+    judge: ({ pod, ...body }: Input<"judge">) => written("judge", pod, body),
+    /** `Session.write.annotate` for the host's session on the pod. */
+    annotate: ({ pod, ...body }: Input<"annotate">) =>
+      written("annotate", pod, body),
+    /** `Session.write.retract` for the host's session on the pod. */
+    retract: ({ pod, ...body }: Input<"retract">) =>
+      written("retract", pod, body),
     /** The current table versions the pod was matched with that the app's tables do not hold (`Pod.unheldTableVersions`). */
     async unheldTables({ pod: given }: Input<"unheldTables">) {
       const pod = await podNamed(await known(given));
       return { versions: (await pod.unheldTableVersions()) ?? [] };
     },
   };
+
+  /**
+   * The JSON write `call` of the host's session on the pod `given` names, which carries the person making the request
+   * (the request names none): what it wrote, or `{ written: false, ... }` and why. A host with no session writes nothing.
+   */
+  async function written(
+    call: JsonCall,
+    given: string | undefined,
+    body: object,
+  ) {
+    const pod = await podNamed(await known(given));
+    const session = await host.session?.(pod);
+    if (session === undefined)
+      return { written: false as const, refused: NO_SESSION };
+    return (session.write[call] as (body: object) => Promise<object>)(body);
+  }
 
   /** What the tables say of `codes`; nothing when they cannot say, which the host is told. */
   function aboutCodes(codes: readonly (string | undefined)[], pod: Pod) {
@@ -1038,19 +1156,25 @@ export function podApi(
     }
   }
 
-  /** The pod's record of a connect, before its pull; a server's refusal is kept to be shown, and the pull goes on. */
+  /**
+   * The pod's record of a connect, before its pull, on the host's session for the pod, which audits it; a host that
+   * gives no session records nothing, and says so. A server's refusal is kept to be shown, and the pull goes on.
+   */
   async function record(
     connection: Underway,
     signed: Awaited<ReturnType<typeof connect>>,
   ) {
     try {
-      const done = (await podNamed(connection.pod)).connect(
-        connectFiles(
-          await serverReport(signed, { signal: connection.stop.signal }),
-          connection.name,
-        ),
+      const pod = await podNamed(connection.pod);
+      const session = await host.session?.(pod);
+      const files = connectFiles(
+        await serverReport(signed, { signal: connection.stop.signal }),
+        connection.name,
       );
-      const { refused } = await done;
+      const refused =
+        session === undefined
+          ? `the connect is not recorded: ${NO_SESSION}`
+          : refusedBy(await session.connect(files));
       if (refused !== undefined) connection.notRecorded = `Refused: ${refused}`;
     } catch (error) {
       if (error instanceof ConnectRefused)
@@ -1226,6 +1350,9 @@ export function podApi(
       connection.step === "pulled" ? await filesOf(connection) : {};
     if (files === undefined) throw new Refusal("nothing pulled to bring in");
     const pod = await podNamed(name);
+    const session = await host.session?.(pod);
+    if (session === undefined)
+      throw new Refusal(`the import is not filed: ${NO_SESSION}`);
     if (connection.bringing !== undefined || connection.imported)
       return { step: stepOf(connection) };
     connection.failed = undefined;
@@ -1237,75 +1364,52 @@ export function podApi(
       changed(connection);
     };
     // The sign-in was the patient's, which is the person's yes to each profile the pull names, so each one a counting
-    // About or NotAbout does not already answer is claimed by the import that files it, in the one call: the import
-    // is told the profiles it names, and the pod is rebuilt once for the import and its claims. The matcher runs
-    // after. A bring retried after its import threw (`connection.profiles` holds what that import named) imports
-    // again, which files nothing, and claims what is left of those profiles one at a time, and the matcher then
-    // rechecks the whole pod. A pull that files nothing and claims nothing runs no matcher, unless an earlier try of
-    // this bring-in began one that did not finish (`matchOwed`). No hospital's other profile is claimed: the sign-in was
-    // the person's yes for this patient only. A pull the pod held before this connection's import is claimed nothing:
-    // no store read tells which import brought a pull's documents (`GET /import` names records, not documents). The pod's page lists what waits (`waiting`).
+    // About or NotAbout does not already answer is claimed, once the import has filed its records: the import is told
+    // not to match, each claim is a `judge` About of its own on the host's session, with its audit record, and the
+    // matcher runs after the claims, once, over the import (an About filed after the import does not match it again).
+    // A bring retried after a claim failed (`connection.profiles` holds what the import left unclaimed) imports again,
+    // which files nothing, and claims what is left of those profiles one at a time, and the matcher then rechecks the
+    // whole pod. A pull that files nothing and claims nothing runs no matcher, unless an earlier try of this bring-in
+    // began one that did not finish (`matchOwed`). No hospital's other profile is claimed: the sign-in was the person's
+    // yes for this patient only. A pull the pod held before this connection's import is claimed nothing: no store read
+    // tells which import brought a pull's documents (`GET /import` names records, not documents). The pod's page lists
+    // what waits (`waiting`). A host that gives no session brings nothing in.
     void (async () => {
       try {
         const earlier = connection.profiles;
-        const done = await pod.import(files, {
+        const done = await session.import(files, {
           match: false,
-          onProgress: (part) => {
-            if (
-              earlier === undefined &&
-              part.part === "judging" &&
-              part.of !== undefined
-            ) {
-              if (part.done === 0) connection.claiming = part.of;
-              // The matcher's run is the step after the claims.
-              told({ ...part, of: part.of + 1 });
-            } else told(part);
-          },
-          ...(earlier === undefined && {
-            claimProfiles: (named: readonly string[]) => {
-              connection.profiles = named;
-              if (named.length > 0) connection.matchOwed = true;
-              return named;
-            },
-          }),
+          onProgress: told,
         });
-        if (done.refused !== undefined) {
+        if (wroteNothing(done)) {
           connection.imported = true;
-          connection.failed = `Refused: ${done.refused}`;
+          connection.failed = `Refused: ${refusedBy(done)}`;
           return;
         }
         const filed = done.wrote.length > 0;
         if (filed) connection.matchOwed = true;
-        let titling: boolean;
-        if (earlier === undefined) {
-          // A profile the import was told to claim and left unclaimed was not claimed: its About was refused. A profile
-          // something already answers is not among the unclaimed. The retry claims it, and says why it cannot.
-          const refused = done.unclaimedProfiles.filter((profile) =>
-            connection.profiles?.includes(profile),
-          );
-          if (refused.length > 0)
-            throw new Error(`the About of ${refused.join(", ")} was not filed`);
-          const claimed = done.claimedProfiles.length;
-          if (claimed === 0) told({ part: "judging", done: 0, of: 1 });
-          // A profile's label names no patient, so the title is the bundle's first Patient's: right when one profile was filed
-          // (a two-Patient pull with one of them filed is titled after the first even if the second was filed), and never when two were.
-          titling = claimed === 1 && done.unclaimedProfiles.length === 0;
-        } else {
-          const newer = done.unclaimedProfiles.filter(
-            (profile) => !earlier.includes(profile),
-          );
-          connection.profiles = [...earlier, ...newer];
-          const profiles = await awaitingAnswer(pod, connection.profiles);
-          if (profiles.length > 0) connection.matchOwed = true;
-          told({ part: "judging", done: 0, of: profiles.length + 1 });
-          for (const [at, profile] of profiles.entries()) {
-            await claim(pod, profile);
-            told({ part: "judging", done: at + 1, of: profiles.length + 1 });
-          }
-          titling =
-            profiles.length > 0 &&
-            (connection.claiming ?? 0) + newer.length === 1;
+        const newer = done.unclaimedProfiles.filter(
+          (profile) => !earlier?.includes(profile),
+        );
+        connection.profiles = [...(earlier ?? []), ...newer];
+        // The import has just listed the first try's profiles, which no review need confirm.
+        const profiles =
+          earlier === undefined
+            ? claimable(pod, done.unclaimedProfiles)
+            : await awaitingAnswer(pod, connection.profiles);
+        if (earlier === undefined) connection.claiming = profiles.length;
+        if (profiles.length > 0) connection.matchOwed = true;
+        told({ part: "judging", done: 0, of: profiles.length + 1 });
+        for (const [at, profile] of profiles.entries()) {
+          await claim(session, pod, profile);
+          told({ part: "judging", done: at + 1, of: profiles.length + 1 });
         }
+        // A pull of one profile the bring can claim is titled, and of two is not, a related person counting for neither.
+        const titling =
+          earlier === undefined
+            ? profiles.length === 1
+            : profiles.length > 0 &&
+              (connection.claiming ?? 0) + claimable(pod, newer).length === 1;
         if (titling) await titledAfter(name, pod, patientName(pulled!.bundle));
         if (connection.matchOwed === true) {
           await pod.match(filed ? done.activity : undefined);
@@ -1314,8 +1418,12 @@ export function podApi(
         connection.imported = true;
         connection.broughtIn = true;
       } catch (error) {
-        globalThis.console.error(error);
-        connection.failed = NOT_BROUGHT_IN;
+        if (error instanceof Refusal)
+          connection.failed = `Refused: ${error.message}`;
+        else {
+          globalThis.console.error(error);
+          connection.failed = NOT_BROUGHT_IN;
+        }
         connection.retry = true;
       } finally {
         connection.bringing = undefined;
@@ -1406,7 +1514,7 @@ export function podApi(
     }),
     /** Not an operation: it gives functions, which cross no wire, for the tools that run where the pods are. */
     tables: live("tables", tablesFor),
-    /** Not an operation: the store's calls over the pod `pod` names, for the tools, which read them through `STORE_READS` as the operations do. */
+    /** Not an operation: the store's calls over the pod `pod` names, for the tools, which read them through `TOOL_READS`, the operations through `STORE_READS`. */
     store: live("store", ({ pod }: { pod: string }) => storeOf(pod)),
     close: async () => {
       globalThis.clearInterval(watching);

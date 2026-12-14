@@ -5,10 +5,12 @@ import { type Pod } from "cascade-runtime";
 import { probing, type Seen } from "@cascade-runtime/runtime/probe";
 import { type DatasetId, DATASETS, loadDataset, pullOf } from "./perf-data.js";
 import { openedAt } from "./perf-job.js";
+import { subjectSession, written } from "./writing.js";
+import { claimingImport } from "./claiming.js";
 
 /**
  * `node --import ./dist/test/offline.js dist/test/time-app-import.js <synthea-10y|synthea-lifetime>`, a tool, not a
- * test: a record imported into an empty folder pod as an app imports it, timed in its two calls, `pod.import` (filing,
+ * test: a record imported into an empty folder pod as an app imports it, timed in its two calls, `session.import` (filing, its audit record,
  * profile claims) and `pod.match` (the matcher on the import). Run once plain, for the times an app sees, and once
  * probed into a second empty pod, for the spans that took the most time in each call.
  */
@@ -35,12 +37,11 @@ async function inEmptyPod<T>(run: (pod: Pod) => Promise<T>): Promise<T> {
 async function imported(
   pod: Pod,
 ): Promise<{ filed: number; matched: number; files: number }> {
+  const session = await subjectSession(pod);
   let since = performance.now();
-  const filed = await pod.import(pull, {
-    claimProfiles: (named) => named,
-    match: false,
-  });
-  if (filed.refused !== undefined) throw new Error(filed.refused);
+  const filed = written(
+    await claimingImport(pod, session, pull, { match: false }),
+  );
   const filedMs = ms(since);
   since = performance.now();
   if (filed.activity !== undefined) await pod.match(filed.activity);
@@ -60,17 +61,18 @@ function top(seen: Seen, count: number): string {
 
 const plain = await inEmptyPod(imported);
 console.log(
-  `${size}: ${String((data.bundle as { entry: unknown[] }).entry.length)} resources, ${String(plain.files)} files; pod.import ${plain.filed.toFixed(0)} ms, pod.match ${plain.matched.toFixed(0)} ms, total ${(plain.filed + plain.matched).toFixed(0)} ms`,
+  `${size}: ${String((data.bundle as { entry: unknown[] }).entry.length)} resources, ${String(plain.files)} files; session.import ${plain.filed.toFixed(0)} ms, pod.match ${plain.matched.toFixed(0)} ms, total ${(plain.filed + plain.matched).toFixed(0)} ms`,
 );
 
 await inEmptyPod(async (pod) => {
+  const session = await subjectSession(pod);
   let since = performance.now();
   const filed = await probing(() =>
-    pod.import(pull, { claimProfiles: (named) => named, match: false }),
+    claimingImport(pod, session, pull, { match: false }),
   );
-  console.log(`  probed pod.import: ${ms(since).toFixed(0)} ms`);
+  console.log(`  probed session.import: ${ms(since).toFixed(0)} ms`);
   console.log(top(filed.seen, 15));
-  const activity = filed.result.activity;
+  const activity = written(filed.result).activity;
   if (activity === undefined) return;
   since = performance.now();
   const matched = await probing(() => pod.match(activity));

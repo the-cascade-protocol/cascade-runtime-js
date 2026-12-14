@@ -185,7 +185,7 @@ jobs:
             node --max-old-space-size=6000 --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/time-writes.js "$size" | tee -a "$GITHUB_STEP_SUMMARY"
           done
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      # The ten-year and the lifetime record imported as an app imports them: pod.import, then pod.match, each timed, then by span.
+      # The ten-year and the lifetime record imported as an app imports them: session.import, its audit record included, then pod.match, each timed, then by span.
       - name: an app's import
         shell: bash
         run: |

@@ -3,9 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { openPod } from "cascade-runtime";
 import { nodeHost, podApi } from "cascade-runtime/app";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { claimingImport } from "../claiming.js";
+import { openWithSession, judgeAsSubject, written } from "../writing.js";
 
 // The app's API answers the store's calls (#1124) over a pod its host opens keeping a store. Priya's kit: Kestrel
 // Harbor sends her aspirin allergy through Apple Health (E2) and as a C-CDA (E3), each active; Priya claims the
@@ -20,16 +21,15 @@ describe("the app's API over a pod that keeps a store", () => {
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), "store-calls-"));
     // Imported keeping a store, so that its matcher files the Same.
-    const pod = await openPod(join(folder, "priya"));
+    const { pod, session } = await openWithSession(join(folder, "priya"));
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, {
-        claimProfiles: (named) => named,
-      });
-      assert.equal(imported.refused, undefined, imported.refused);
+      written(await claimingImport(pod, session, download));
     }
+    // One write, refused: Turtle that holds no judgment.
+    await judgeAsSubject(pod, "");
     await pod.close();
     api = podApi(nodeHost({ folder }));
   });
@@ -39,7 +39,11 @@ describe("the app's API over a pod that keeps a store", () => {
   });
 
   it("lists the one aspirin allergy, active, of two sources", async () => {
-    const page = await api.entries({ pod: "priya", kind: "allergy" });
+    const page = await api.entries({
+      pod: "priya",
+      kind: "allergy",
+      fields: ["sources"],
+    });
     assert.deepEqual(
       page.items.map(({ name, status, sources }) => ({
         name,
@@ -76,7 +80,7 @@ describe("the app's API over a pod that keeps a store", () => {
   it("gives the entry with its two records, and each record with its history", async () => {
     const [listed] = (await api.entries({ pod: "priya", kind: "allergy" }))
       .items;
-    const entry = await api.entry({ pod: "priya", entry: listed!.id });
+    const entry = await api.entry({ pod: "priya", entry: listed!.ref });
     assert.equal(entry.members.length, 2);
     assert.equal(entry.members.filter(({ lead }) => lead).length, 1);
     const record = await api.record({
@@ -84,7 +88,8 @@ describe("the app's API over a pod that keeps a store", () => {
       record: entry.members[0]!.record,
       history: true,
     });
-    assert.equal(record.entry, listed!.id);
+    assert.equal(record.entry, entry.id);
+    assert.equal(record.entryRef, listed!.ref);
     assert.equal(record.revisions?.length, 1);
   });
 
@@ -98,6 +103,37 @@ describe("the app's API over a pod that keeps a store", () => {
     );
     const { items } = await api.imports({ pod: "priya" });
     assert.equal(items.length, 2);
+  });
+
+  it("lists the audit record of each write of the pod, the two imports, the About that claims the profile of each and the refused judgment, made for the patient through the app the pod was opened with", async () => {
+    const { items } = await api.audit({ pod: "priya" });
+    assert.deepEqual(
+      items
+        .map(({ action, outcome, requestedBy, app }) => ({
+          action,
+          outcome,
+          requestedBy: requestedBy?.name,
+          app,
+        }))
+        .sort((a, b) =>
+          `${a.action}${a.outcome}` < `${b.action}${b.outcome}` ? -1 : 1,
+        ),
+      [
+        { action: "import", outcome: "succeeded" },
+        { action: "import", outcome: "succeeded" },
+        { action: "judge", outcome: "refused" },
+        { action: "judge", outcome: "succeeded" },
+        { action: "judge", outcome: "succeeded" },
+      ].map((record) => ({
+        ...record,
+        requestedBy: "the patient",
+        app: "pkg:npm/cascade-runtime-tests@0.0.0",
+      })),
+    );
+    assert.deepEqual(
+      items.find(({ outcome }) => outcome === "refused")?.entities,
+      [],
+    );
   });
 
   it("gives each code asked once, with no name and no retirement for a code no table holds", async () => {

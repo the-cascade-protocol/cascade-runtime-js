@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve as absolute } from "node:path";
 import { fileURLToPath } from "node:url";
+import { appPackageUrl } from "../audit.js";
 import {
   packedCommit,
   parseConfig,
@@ -140,4 +141,24 @@ export function thisRuntime(): Promise<string> {
     return `${RUNTIME_REPOSITORY}#unidentified`;
   })();
   return performing;
+}
+
+let app: Promise<string> | undefined;
+
+/**
+ * This runtime's own package, by its package URL, as a replay's write calls name the app they are made through (U1):
+ * the name and version of the nearest package.json above this module, read once.
+ */
+export function thisApp(): Promise<string> {
+  app ??= (async () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    for (let folder = here; ; folder = dirname(folder)) {
+      const manifest = join(folder, "package.json");
+      if (existsSync(manifest))
+        return appPackageUrl(JSON.parse(await readFile(manifest, "utf8")));
+      if (dirname(folder) === folder)
+        throw new Error(`no package.json holds ${here}`);
+    }
+  })();
+  return app;
 }

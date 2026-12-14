@@ -10,11 +10,13 @@ import {
   ntriples,
   OxigraphStore,
   type Triple,
+  appPackageUrl,
 } from "@cascade-runtime/runtime";
 import { checkouts, findRoot } from "@cascade-runtime/runtime/node";
 import { filesBeside, partsOf } from "../src/node/resolved.js";
 import { keptStore } from "../src/node/store.js";
 import { openPodWith, type Parts, type Pod } from "../src/pod.js";
+import { APP, enterAsSubject } from "./writing.js";
 import { Tables, versionName, writeStarterCopies } from "../src/tables.js";
 
 // What the app's reference tables say of a code, and of a pod's records: tables.search(), tables.inPanels(),
@@ -215,11 +217,15 @@ async function podWith(name: string, records: string): Promise<Pod> {
   const pod = await openPodWith(
     { ...parts, tables, beside: filesBeside },
     join(scratch, name),
+    { app: appPackageUrl(APP) },
   );
-  const entered = await pod.enter(`${TURTLE}
+  const entered = await enterAsSubject(
+    pod,
+    `${TURTLE}
 <urn:uuid:${crypto.randomUUID()}> a prov:Activity ;
   prov:qualifiedAssociation [ prov:agent <${pod.owner}> ; prov:hadRole cascade:PatientRole ] .
-${records.replaceAll("SUBJECT", `<${pod.subject}>`)}`);
+${records.replaceAll("SUBJECT", `<${pod.subject}>`)}`,
+  );
   assert.equal(entered.refused, undefined, entered.refused);
   return pod;
 }

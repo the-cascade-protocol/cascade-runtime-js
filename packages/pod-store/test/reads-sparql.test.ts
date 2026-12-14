@@ -11,6 +11,7 @@ import { KINDS, long, type PodStore } from "../src/index.js";
 import { derivationsOf } from "./derive.js";
 import { PodMatcher } from "../src/matcher.js";
 import { EntryRows } from "../src/node.js";
+import { TakingAnswers } from "../src/taking-answers.js";
 import { fixtureStore, reads } from "./derived.js";
 import { ADDRESS, fixtureNames, vocabulary } from "./fixtures.js";
 
@@ -83,33 +84,65 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
             ]),
           ),
     ),
-  entry: (store) =>
-    each(store, "SELECT DISTINCT entry FROM entry_member", "entry").flatMap(
-      (entry) =>
-        reads(store)
-          .membersOf(entry)
-          .flatMap((one) =>
-            documentsOr(one.documents).map((document) => [
-              entry,
-              one.record,
-              one.revision ?? "",
-              one.version ?? "",
-              document,
-            ]),
-          ),
-    ),
-  entries: (store) =>
-    store.db
+  entry: (store) => {
+    const entries = each(
+      store,
+      "SELECT DISTINCT entry FROM entry_member",
+      "entry",
+    );
+    const answers = new TakingAnswers(store.db).of(entries);
+    return entries.flatMap((entry) => [
+      ...reads(store)
+        .membersOf(entry)
+        .flatMap((one) =>
+          documentsOr(one.documents).map((document) => [
+            entry,
+            one.record,
+            one.revision ?? "",
+            one.version ?? "",
+            document,
+            "",
+            "",
+            "",
+            "",
+          ]),
+        ),
+      ...(answers.get(entry) ?? []).map((one) => [
+        entry,
+        "",
+        "",
+        "",
+        "",
+        one.answer,
+        one.saidBy,
+        one.at,
+        one.judgment,
+      ]),
+    ]);
+  },
+  entries: (store) => {
+    const rows = store.db
       .prepare("SELECT iri, lead, name, status, criticality, date FROM entry")
-      .all()
-      .map((row) =>
-        ["iri", "lead", "name", "status", "criticality", "date"].map(
+      .all();
+    const answers = new TakingAnswers(store.db).of(
+      rows.map((row) => String(row["iri"])),
+    );
+    return rows.map((row) => {
+      const newest = answers.get(String(row["iri"]))?.[0];
+      return [
+        ...["iri", "lead", "name", "status", "criticality", "date"].map(
           (column) =>
             column === "iri" || column === "lead"
               ? long(String(row[column]))
               : String(row[column] ?? ""),
         ),
-      ),
+        newest?.answer ?? "",
+        newest?.saidBy ?? "",
+        newest?.at ?? "",
+        newest?.judgment ?? "",
+      ];
+    });
+  },
   counts: (store) => {
     // The call names a kind by the API's word; the vocabulary by the kind's word in its table of record kinds.
     const word = new Map(
@@ -176,6 +209,9 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
             one.label ?? "",
             one.adapter ?? "",
             String(one.proposedByModel),
+            one.proposedBy?.id ?? "",
+            one.proposedBy?.label ?? "",
+            one.proposedBy?.version ?? "",
             said?.id ?? "",
             said?.name ?? "",
             wrote?.id ?? "",
@@ -184,6 +220,25 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
             one.cause ?? "",
           ]),
         ),
+      ),
+  audit: (store) =>
+    reads(store)
+      .audit({ limit: Number.MAX_SAFE_INTEGER })
+      .items.flatMap((one) =>
+        (one.entities.length > 0 ? one.entities : [""]).map((entity) => [
+          one.id,
+          one.recorded,
+          one.action,
+          one.outcome,
+          one.refusedBecause ?? "",
+          one.requestedBy?.id ?? "",
+          one.requestedBy?.name ?? "",
+          one.app,
+          one.observer,
+          entity,
+          one.callId ?? "",
+          one.requestBodyDigest,
+        ]),
       ),
   "not-carried": (store) =>
     imports(store).flatMap((one) =>
@@ -195,6 +250,52 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         place.first ?? "",
       ]),
     ),
+  messages: (store) =>
+    each(store, "SELECT DISTINCT conversation FROM message", "conversation")
+      .flatMap((conversation) => reads(store).messages(long(conversation)))
+      .flatMap((one) =>
+        (one.cited.length > 0 ? one.cited : [""]).map((cited) => [
+          one.conversation,
+          String(one.position),
+          one.message,
+          one.at,
+          one.saidBy,
+          one.saidByName ?? "",
+          one.role ?? "",
+          String(one.byAIModel),
+          one.version ?? "",
+          one.kind ?? "",
+          one.words,
+          cited,
+        ]),
+      ),
+  conversations: (store) =>
+    reads(store)
+      .conversations()
+      .flatMap((one) =>
+        one.tookPart.map((who) => [
+          one.conversation,
+          String(one.messages),
+          one.firstAt,
+          one.lastAt,
+          who,
+        ]),
+      ),
+  "made-from-messages": (store) =>
+    reads(store)
+      .madeFromMessages()
+      .map((one) => [
+        one.thing,
+        one.kind,
+        one.message,
+        one.conversation,
+        String(one.position),
+        one.words,
+      ]),
+  "ai-involvement": (store) =>
+    reads(store)
+      .aiInvolvement()
+      .map((one) => [one.thing, one.kind, one.involvement, one.model]),
 };
 
 function each(store: PodStore, sql: string, column: string): string[] {

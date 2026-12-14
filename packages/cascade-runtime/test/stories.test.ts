@@ -18,6 +18,7 @@ import { replayKit } from "cascade-runtime/fixtures";
 import { importClaimingEveryProfile } from "./claiming.js";
 import { pulled } from "./hospitals.js";
 import { settled } from "./settled.js";
+import { APP, refusal } from "./writing.js";
 
 // The sandbox's stories, each written to show the lab changes in its `findings`, pulled from the demo hospital and
 // imported end to end: what `findChanges` gives of the pod is what the story says. The rules each change follows are
@@ -62,13 +63,13 @@ describe("Finding each story's lab changes in its pull, imported · findChanges(
 
   before(async () => {
     for (const { patient } of stories) {
-      const pod = await openPod();
+      const pod = await openPod(undefined, { app: APP });
       pods.push(pod);
       const imported = await importClaimingEveryProfile(
         pod,
         pullFiles(await pullOf(patient), "north"),
       );
-      assert.equal(imported.refused, undefined, patient);
+      assert.equal(refusal(imported), undefined, patient);
       found.set(patient, await findChanges(pod, { limit: 20 }));
     }
   });
@@ -140,13 +141,13 @@ describe("Finding a story's lab change in its pull and its C-CDA document, impor
 
   before(async () => {
     story = stories.find(({ ccdaFile }) => ccdaFile !== undefined)!;
-    pod = await openPod();
+    pod = await openPod(undefined, { app: APP });
     for (const files of [
       pullFiles(await pullOf(story.patient), "n"),
       story.ccdaFile!,
     ]) {
       const imported = await importClaimingEveryProfile(pod, files);
-      assert.equal(imported.refused, undefined);
+      assert.equal(refusal(imported), undefined);
     }
   });
 
@@ -154,7 +155,11 @@ describe("Finding a story's lab change in its pull and its C-CDA document, impor
 
   it("joins each lab result and medication of the two sources into one entry of two records", () => {
     for (const kind of ["lab-result", "medication"]) {
-      const { items } = pod.store.entries({ kind, limit: 500 });
+      const { items } = pod.store.entries({
+        kind,
+        limit: 500,
+        fields: ["sources"],
+      });
       assert.ok(items.length > 0, kind);
       assert.deepEqual(
         items.filter(({ sources }) => sources !== 2).map(({ name }) => name),

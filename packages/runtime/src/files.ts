@@ -1,3 +1,5 @@
+import { Refusal } from "./refusal.js";
+
 /**
  * Reads and writes bytes under one root, by a path relative to it or by an IRI under the root's IRI. A path uses
  * forward slashes and never starts with one.
@@ -204,6 +206,20 @@ export class MemoryFiles implements Files {
  */
 export type Exported = ReadonlyMap<string, Blob | Uint8Array>;
 
+/** Whether `value` is a file's bytes as an export holds them: a view on bytes, of any realm, or a `Blob`. */
+export function isFileBytes(value: unknown): value is ArrayBufferView | Blob {
+  return ArrayBuffer.isView(value) || value instanceof Blob;
+}
+
+/** The bytes of a file `isFileBytes` accepts: a view is read as it is, never copied. */
+export async function fileBytes(
+  file: ArrayBufferView | Blob,
+): Promise<Uint8Array> {
+  return ArrayBuffer.isView(file)
+    ? new Uint8Array(file.buffer, file.byteOffset, file.byteLength)
+    : new Uint8Array(await file.arrayBuffer());
+}
+
 const EXPORTED = "urn:cascade:exported/";
 
 /** Each top-level name the export holds, sorted, once each; one is the export's name. A key that is no path throws. */
@@ -238,9 +254,12 @@ export class ExportedFiles implements Files {
   async read(pathOrIri: string): Promise<Uint8Array | undefined> {
     const file = this.#files.get(relative(this, pathOrIri));
     if (file === undefined) return undefined;
-    return ArrayBuffer.isView(file)
-      ? new Uint8Array(file)
-      : new Uint8Array(await file.arrayBuffer());
+    if (!isFileBytes(file))
+      throw new Refusal(
+        `${this.#name} holds ${pathOrIri} as neither bytes nor a Blob`,
+      );
+    const bytes = await fileBytes(file);
+    return ArrayBuffer.isView(file) ? bytes.slice() : bytes;
   }
 
   async write(pathOrIri: string): Promise<void> {

@@ -22,21 +22,29 @@ import { type ExplorerData, explorerBuild } from "../src/explorer.js";
 
 const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 const KIT = "priya-natarajan";
+const APP = { name: "cascade-site-tests", version: "0.0.0" };
 
 describe("the explorer of a pod read from the store", () => {
   let folder: string;
   let data: ExplorerData;
   before(async () => {
     folder = await mkdtemp(join(tmpdir(), "store-explorer-"));
-    const pod = await openPod(folder, { store: keptStore });
+    const pod = await openPod(folder, { store: keptStore, app: APP });
+    const session = await pod.session({ requestingPerson: pod.subject });
     for (const download of [
       join(await kitDownload(KIT, "x-e2"), "apple_health_export"),
       await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
     ]) {
-      const imported = await pod.import(download, {
-        claimProfiles: (named) => named,
-      });
-      assert.equal(imported.refused, undefined, imported.refused);
+      const imported = await session.import(download, { match: false });
+      assert.ok(!("written" in imported), JSON.stringify(imported));
+      for (const profile of imported.unclaimedProfiles)
+        await session.write.judge({
+          id: `urn:uuid:${crypto.randomUUID()}`,
+          verdict: "about",
+          subject: pod.refs.of(pod.subject) ?? pod.subject,
+          members: [pod.refs.of(profile) ?? profile],
+        });
+      if (imported.activity !== undefined) await pod.match(imported.activity);
     }
     await pod.close();
     const vocabulary = await localVocabulary(ROOT);

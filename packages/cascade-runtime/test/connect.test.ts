@@ -17,7 +17,6 @@ import {
   DEMO_PLAN,
   type FailureKind,
   loopbackSignIn,
-  openPod,
   type Pull,
   pull,
   pullFiles,
@@ -41,6 +40,7 @@ import {
   type Setup,
   signedIn as signedInAt,
 } from "./hospitals.js";
+import { openWithSession } from "./writing.js";
 
 const A_NORTH = "pt-1001";
 const B_NORTH = "pt-1002";
@@ -316,7 +316,7 @@ describe("Signing a person in to a hospital · connect(), loopbackSignIn()", () 
 /**
  * `serverReport` asks a connected hospital's server for its CapabilityStatement, the server's own account of what it
  * is, and returns it with the SMART configuration the sign-in read. `connectFiles` saves that report as the files
- * `pod.connect()` stores, from which a pod can tell one hospital's server from another's. Reading those files back,
+ * `session.connect()` stores, from which a pod can tell one hospital's server from another's. Reading those files back,
  * and the connects refused, are on the fhir-pull page, under "Saving and reading what a hospital's server said of
  * itself".
  * @rule runtime/arrivals.feature A16
@@ -368,16 +368,13 @@ describe("Reading what a hospital's server says of itself · serverReport(), con
 
   describe("connectFiles(report, name)", () => {
     it("is kept once by a pod that is handed it twice: the second connect finds the server's record at that version and writes nothing (A4)", async () => {
-      const pod = await openPod();
+      const { pod, session } = await openWithSession();
       try {
-        const first = await pod.connect(connectFiles(report, "north"));
-        assert.equal(first.refused, undefined, first.refused);
+        const first = await session.connect(connectFiles(report, "north"));
+        assert.ok("wrote" in first, JSON.stringify(first));
         assert.notEqual(first.wrote.length, 0);
-        const again = await pod.connect(connectFiles(report, "north"));
-        assert.deepEqual(
-          { refused: again.refused, wrote: again.wrote },
-          { refused: undefined, wrote: [] },
-        );
+        const again = await session.connect(connectFiles(report, "north"));
+        assert.deepEqual(again, { wrote: [] });
       } finally {
         await pod.close();
       }

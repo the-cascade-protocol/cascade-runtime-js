@@ -10,7 +10,7 @@ import {
 } from "./adapter.js";
 import { Graph, parseGraph } from "./graph.js";
 import type { ExportDocument } from "./importer.js";
-import type { Layout, Placement } from "./layout.js";
+import { DOCUMENT_IMPORT, type Layout, type Placement } from "./layout.js";
 import {
   canonical,
   contentName,
@@ -78,7 +78,7 @@ const CONTENT_WAVE = 1;
 const REVISION_WAVE = 2;
 const FINDING_WAVE = 3;
 const SERVER = `${CASCADE}Server`;
-const DOCUMENT_IMPORT = `${CASCADE}DocumentImport`;
+const CONVERSATION_MESSAGE = `${CASCADE}ConversationMessage`;
 const RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label";
 const HAND_ENTRY_SESSION = `${CASCADE}HandEntrySession`;
 const ENTERER_ROLE = `${CASCADE}EntererRole`;
@@ -1229,7 +1229,7 @@ async function serverRecord(
  * whether it accepts the document, and refuses it, once converted, where its conversion says it does not. Where `asked.sourceSchema` is set, each document is also checked against the schema its format publishes.
  * The adapters are asked for only once a document is found that the pod does not keep, and the pod's revisions are read
  * once the first such document is converted: an export whose documents it keeps all makes no import, and gives no name.
- * Gives the import's name, the patient profiles the versions of its new revisions name, the files it wrote for each
+ * Gives the import's name, the documents it kept, the patient profiles the versions of its new revisions name, the files it wrote for each
  * record it revised, and each source change time an arrival stated that its revision does not carry, being no
  * `xsd:dateTime` that states its time zone.
  */
@@ -1241,6 +1241,7 @@ export async function fileExport(
   asked: Pick<ConvertOptions, "sourceSchema"> = {},
 ): Promise<{
   readonly activity: string | undefined;
+  readonly documents: readonly string[];
   readonly patients: string[];
   readonly filesOf: ReadonlyMap<string, readonly string[]>;
   readonly changeTimesDropped: readonly ChangeTimeDropped[];
@@ -1261,10 +1262,8 @@ export async function fileExport(
   const served = new Set<string>();
   for (const [done, found] of documents.entries()) {
     const documentIri = await documentName(found.bytes);
-    if (
-      kept.has(documentIri) ||
-      (await pod.read(layout.storedBytes.path(documentIri))) !== undefined
-    )
+    if (kept.has(documentIri)) continue;
+    if ((await pod.read(layout.storedBytes.path(documentIri))) !== undefined)
       continue;
     const document: AdapterDocument = {
       iri: documentIri,
@@ -1376,6 +1375,7 @@ export async function fileExport(
   if (revisions === undefined || kept.size === 0)
     return {
       activity: undefined,
+      documents: [],
       patients: [],
       filesOf: new Map(),
       changeTimesDropped,
@@ -1396,7 +1396,7 @@ export async function fileExport(
     );
   writes.act({
     name,
-    path: layout.place(`${PROV}Activity`, [USED]).path(name),
+    path: layout.place(DOCUMENT_IMPORT).path(name),
     triples: [
       ...typedAs(descriptions[0] ?? [], iri(name), DOCUMENT_IMPORT),
       ...[...kept.keys()].map((document): Triple => [
@@ -1408,6 +1408,7 @@ export async function fileExport(
   });
   return {
     activity: name,
+    documents: [...kept.keys()],
     patients,
     filesOf,
     changeTimesDropped,
@@ -1425,7 +1426,7 @@ async function entryGraph(
   { newStore, time }: Pick<StepContext, "newStore" | "time">,
   entry: StepFile,
   shapes: Shapes,
-  recorder?: { iri: string; typedInPod: boolean },
+  recorder?: { iri: string; typedInPod: boolean } | null,
 ): Promise<{ graph: Graph; session: Triple[0] }> {
   let graph = await parseStepFile(entry, newStore);
   const activities = [
@@ -1458,14 +1459,16 @@ async function entryGraph(
       `${entry.name}'s session's start: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  if (
-    recorder !== undefined &&
-    !graph
-      .closure(session)
-      .some(
-        ([, p, o]) => p.value === `${PROV}hadRole` && o.value === ENTERER_ROLE,
-      )
-  ) {
+  const named = graph
+    .closure(session)
+    .some(
+      ([, p, o]) => p.value === `${PROV}hadRole` && o.value === ENTERER_ROLE,
+    );
+  if (recorder === null && !named)
+    throw new Refusal(
+      `${entry.name} names no recorder, and no one is recorded as asking: every entry needs an author`,
+    );
+  if (recorder != null && !named) {
     const association = blank("recorder");
     const typed =
       recorder.typedInPod ||
@@ -1532,18 +1535,27 @@ export async function entryChecked(
 
 /**
  * An entry: its session's description, and each draft as a record (N2) with its version and first revision (A12). An
- * entry that names no association in `cascade:EntererRole` is recorded by `recorder`, whoever runs the pod.
+ * entry that names no association in `cascade:EntererRole` is recorded by `recorder`, whoever runs the pod. Gives the
+ * session and each record it revised, which a version it already had as current is not.
  */
 export async function fileEntry(
   context: StepContext,
   entry: StepFile,
   shapes: Shapes,
-  recorder: string,
-): Promise<string> {
-  const { graph, session } = await entryGraph(context, entry, shapes, {
-    iri: recorderIri(recorder),
-    typedInPod: await typedInPod(context, recorder),
-  });
+  recorder: string | null,
+): Promise<{ session: string; revised: string[] }> {
+  const revised: string[] = [];
+  const { graph, session } = await entryGraph(
+    context,
+    entry,
+    shapes,
+    recorder === null
+      ? null
+      : {
+          iri: recorderIri(recorder),
+          typedInPod: await typedInPod(context, recorder),
+        },
+  );
   const [at] = graph.objects(session, STARTED) as [Literal];
   const revisions = Revisions.of(context);
   const records = new Map<string, NamedNode>();
@@ -1568,6 +1580,20 @@ export async function fileEntry(
     throw new Refusal(
       `${entry.name}: its session states what the layout files in ${stated.folder}, not ${sessions.folder}`,
     );
+  const used = graph.objects(session, USED);
+  const messages = new Set(
+    context.held
+      .statedOf(used.map(({ value }) => value))
+      .filter(
+        ([, p, o]) => p.value === TYPE && o.value === CONVERSATION_MESSAGE,
+      )
+      .map(([s]) => s.value),
+  );
+  for (const object of used)
+    if (object.termType !== "NamedNode" || !messages.has(object.value))
+      throw new Refusal(
+        `${entry.name}: its session states prov:used of ${object.value}, which is no message the pod holds`,
+      );
   const drafts = graph
     .subjects(SPECIALIZATION_OF)
     .sort((a, b) => (a.value < b.value ? -1 : 1));
@@ -1627,6 +1653,7 @@ export async function fileEntry(
       },
       context.writes,
     );
+    revised.push(record.value);
   }
   await revisions.write(context.writes);
   const act = graph.closure(session);
@@ -1643,7 +1670,7 @@ export async function fileEntry(
       ...described,
     ],
   });
-  return session.value;
+  return { session: session.value, revised };
 }
 
 /**

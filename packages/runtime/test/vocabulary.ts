@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { featureStory } from "../src/conformance.js";
-import { Layout } from "../src/layout.js";
+import { DOCUMENT_IMPORT, Layout } from "../src/layout.js";
 import type { Story } from "../src/story.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { FolderFiles } from "../src/node/folder-files.js";
@@ -15,6 +15,7 @@ import {
 import { adaptersOfCheckouts } from "../src/node/story-pod.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { readConfig, resolveVocabulary } from "../src/node/runtime.js";
+import { appPackageUrl } from "../src/audit.js";
 import { runtimeIri } from "../src/config.js";
 import { parseGraph } from "../src/graph.js";
 import { blank, type BlankNode, type Term, type Triple } from "../src/rdf.js";
@@ -28,10 +29,7 @@ const TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 export async function filed(pod: MemoryFiles): Promise<Triple[]> {
   const newStore = (): OxigraphStore => new OxigraphStore();
   const triples: Triple[] = [];
-  const { folder: imports } = (await layout()).place(
-    "http://www.w3.org/ns/prov#Activity",
-    ["http://www.w3.org/ns/prov#used"],
-  );
+  const { folder: imports } = (await layout()).place(DOCUMENT_IMPORT);
   for (const path of await pod.list("")) {
     if (!(await layout()).isRdf(path) || path.startsWith(imports ?? ""))
       continue;
@@ -130,6 +128,12 @@ export async function storyFrom(
 /** The runtime the tests' acts name (N7): this repository at a commit no checkout is at. */
 export const RUNTIME = runtimeIri("0".repeat(40));
 
+/** The app the tests' write calls are made through (U1). */
+export const APP = appPackageUrl({
+  name: "@cascade-runtime/runtime",
+  version: "0.0.0",
+});
+
 /**
  * The example of a feature replayed on a new pod, its story's files those `source` gives for the example's folder and
  * otherwise the vocabulary's. `importers` and `performers` are the replay's.
@@ -149,6 +153,7 @@ export async function replayed(
   const { story, folder } = await storyFrom(feature, example);
   const done = await replay({
     runtime: RUNTIME,
+    app: APP,
     story,
     source:
       options.source === undefined

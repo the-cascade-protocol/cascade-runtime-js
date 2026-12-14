@@ -28,6 +28,7 @@ import {
 } from "./rdf.js";
 import { versionsNumbered } from "./references.js";
 import type { Replayed } from "./replay.js";
+import { idOf } from "./short-references.js";
 import { type Row, selected, type Dataset } from "./store.js";
 import { CASCADE } from "./step.js";
 import type { Happened, ProposalAnswer, Step, ToolsDoor } from "./story.js";
@@ -115,6 +116,8 @@ export interface EntriesRead {
   subjects(record: string): Promise<readonly string[]>;
   /** Whether the matcher judgment has lapsed (M7). */
   lapsed(judgment: string): Promise<boolean>;
+  /** The short reference of the thing named, or undefined for a thing with none, or whose reference is a clash's. */
+  referenceOf(name: string): Promise<string | undefined>;
   /** What the store's `review` lists: each item's kind and the records or profiles it names. */
   review(): Promise<readonly ReviewLine[]>;
   /** Why the record is in no entry, each reason with what it is left out because of: none when it is in one. */
@@ -135,12 +138,28 @@ export interface EntryShows {
   readonly abatement: string | null;
   readonly statusFrom: string | null;
   readonly lead: string;
+  /** The entry's own answer to "are you taking this?" (L3), by full names; none when no answer stands. */
+  readonly takingAnswer: {
+    readonly answer: string;
+    readonly saidBy: string;
+    readonly at: string;
+    readonly judgment: string;
+  } | null;
 }
 
 /** One line of the store's review. */
 interface ReviewLine {
   readonly kind: string;
   readonly names: readonly string[];
+  /** The two bodies of `judge` an unanswered patient profile's item carries. */
+  readonly answers?: Readonly<Record<"isMe" | "notMe", ReviewAnswer>>;
+}
+
+/** A body of `judge` an item of the review carries, without its `id`. */
+interface ReviewAnswer {
+  readonly verdict: string;
+  readonly subject: string;
+  readonly members: readonly string[];
 }
 
 /** Each entry of the kind, named as the store's API names kinds, as its members. */
@@ -170,6 +189,8 @@ export interface Compiled {
   writers?: number;
   /** The writer that takes the steps that follow, numbered from 0, the pod's first. */
   writer?: number;
+  /** The write step the `it answers` steps after it read, by its name: the last step, if a write, that none of the query steps came after. */
+  written?: string;
   /** The query the last `When the query is:` or `When the query {name} is asked` gave, which the `it answers` steps after it read. */
   query?: string;
   /** Whether `When the tools offered a model are listed` came before, and for what door: the pod is then read beside the tools' graphs. */
@@ -413,6 +434,8 @@ interface Field {
   readonly of?: "record" | "version";
   /** Its values are things, which a cell names in words. */
   readonly thing?: true;
+  /** Its values are times, which a cell writes as a step's `{time}`. */
+  readonly time?: true;
   /** A value as a cell shows it, when not as itself; undefined leaves it out. */
   readonly shows?: (
     term: Term,
@@ -451,6 +474,10 @@ const FIELDS: Readonly<Record<string, Field>> = {
     entry: true,
     thing: true,
   },
+  "taking answer": { predicates: [], entry: true },
+  "taking answer said by": { predicates: [], entry: true, thing: true },
+  "taking answer at": { predicates: [], entry: true, time: true },
+  "taking answer judgment": { predicates: [], entry: true, thing: true },
   kind: {
     predicates: [`${RDF}type`],
     of: "record",
@@ -502,7 +529,11 @@ const cellShown = async (
   cell: string,
   field: Field | undefined,
 ): Promise<string> =>
-  field?.thing ? reading.words.shown(await reading.words.thing(cell)) : cell;
+  field?.thing
+    ? reading.words.shown(await reading.words.thing(cell))
+    : field?.time
+      ? cellTime(cell)
+      : cell;
 
 /** A property of a version named in words: `verification status` names any property whose local name is `verificationStatus`. */
 const propertyOf = (words: string): string =>
@@ -854,6 +885,19 @@ async function queryAnswers(
   const [header = [], ...rows] = none
     ? [found.variables]
     : (stated.table ?? []);
+  const expected = await expectedRows(reading, header, rows, prefixes);
+  const why = differences({ variables: header, rows: expected }, found);
+  if (why === undefined) return undefined;
+  return shownIn(reading, why);
+}
+
+/** The rows a table gives, each cell a Turtle term or a thing in words, an empty cell leaving its variable unbound. */
+async function expectedRows(
+  reading: Reading,
+  header: readonly string[],
+  rows: readonly (readonly string[])[],
+  prefixes: Readonly<Record<string, string>>,
+): Promise<Row[]> {
   const expected: Row[] = [];
   for (const row of rows) {
     const terms = new Map<string, Term>();
@@ -867,8 +911,59 @@ async function queryAnswers(
     }
     expected.push(terms);
   }
-  const why = differences({ variables: header, rows: expected }, found);
-  if (why === undefined) return undefined;
+  return expected;
+}
+
+/** What a write answered as rows, one for each item of the list it holds, and compared with the table. */
+async function writeAnswers(
+  reading: Reading,
+  name: string,
+  stated: StatedStep,
+  none: boolean,
+): Promise<string | undefined> {
+  const done = reading.replayed.steps.find(({ step }) => step.name === name);
+  if (done?.answered === undefined) return `${name} answered nothing`;
+  const { answer, named } = done.answered;
+  const listed = ["records", "invalid"].find((key) =>
+    Array.isArray(answer[key]),
+  );
+  const term = (key: string, value: unknown): Term =>
+    typeof value === "boolean" || key === "refused"
+      ? literal(String(key === "refused" ? true : value), `${XSD}boolean`)
+      : typeof value === "number"
+        ? literal(String(value), `${XSD}integer`)
+        : typeof value === "string" && named[value] !== undefined
+          ? iri(named[value])
+          : literal(String(value));
+  const own = Object.entries(answer).filter(([key]) => key !== listed);
+  const found: Row[] = (
+    listed === undefined ? [undefined] : (answer[listed] as unknown[])
+  ).map((item) => {
+    const row = new Map<string, Term>(own.map(([k, v]) => [k, term(k, v)]));
+    if (listed === "invalid" || listed === "records")
+      for (const [k, v] of Object.entries(item as object))
+        row.set(k, term(k, v));
+    return row;
+  });
+  const variables = [...new Set(found.flatMap((row) => [...row.keys()]))];
+  const [header = variables, ...rows] = none
+    ? [variables]
+    : (stated.table ?? []);
+  const unnamed = variables.filter((key) => !header.includes(key));
+  if (unnamed.length > 0)
+    return `the answer holds ${unnamed.join(", ")}, which the table has no column for`;
+  const why = differences(
+    {
+      variables: header,
+      rows: await expectedRows(reading, header, rows, PREFIXES),
+    },
+    { variables: header, rows: found },
+  );
+  return why === undefined ? undefined : shownIn(reading, why);
+}
+
+/** The IRIs of a message, each with the thing it names in words where the pod knows it by them. */
+function shownIn(reading: Reading, why: string): string {
   return why.replace(/<([^>]+)>/g, (whole, name: string) => {
     const shown = reading.words.shown(name);
     return shown === whole ? whole : `${shown} ${whole}`;
@@ -975,6 +1070,17 @@ async function storeEntryShows(
 ): Promise<string | undefined> {
   const shows = await entries.shows(record);
   if (shows === undefined) return `0 entries hold ${record}`;
+  // A cell names a thing in words before the thing is read back as those words.
+  const named = new Set(rows.map((row) => row.field ?? ""));
+  const expected: string[] = [];
+  for (const row of rows)
+    if (
+      (row.value ?? "") !== "" &&
+      !(row.field === "taking answer" && row.value === "none")
+    )
+      expected.push(
+        `${row.field ?? ""} | ${await cellShown(reading, row.value ?? "", FIELDS[row.field ?? ""])}`,
+      );
   const values: Readonly<Record<string, string | null>> = {
     type: localName(shows.type),
     status: shows.status,
@@ -983,14 +1089,18 @@ async function storeEntryShows(
     "status from":
       shows.statusFrom === null ? null : reading.words.shown(shows.statusFrom),
     "lead member": reading.words.shown(shows.lead),
+    "taking answer": shows.takingAnswer?.answer ?? null,
+    "taking answer said by":
+      shows.takingAnswer === null
+        ? null
+        : reading.words.shown(shows.takingAnswer.saidBy),
+    "taking answer at":
+      shows.takingAnswer === null ? null : shownTime(shows.takingAnswer.at),
+    "taking answer judgment":
+      shows.takingAnswer === null
+        ? null
+        : reading.words.shown(shows.takingAnswer.judgment),
   };
-  const named = new Set(rows.map((row) => row.field ?? ""));
-  const expected: string[] = [];
-  for (const row of rows)
-    if ((row.value ?? "") !== "")
-      expected.push(
-        `${row.field ?? ""} | ${await cellShown(reading, row.value ?? "", FIELDS[row.field ?? ""])}`,
-      );
   const found = Object.entries(values)
     .filter(([, value]) => value !== null && value !== "")
     .filter(([field]) =>
@@ -999,6 +1109,10 @@ async function storeEntryShows(
     .map(([field, value]) => `${field} | ${String(value)}`);
   return compared(expected, found);
 }
+
+/** A body of `judge`, by what it says apart from its `id`. */
+const bodyShown = ({ verdict, subject, members }: ReviewAnswer): string =>
+  JSON.stringify([verdict, subject, members]);
 
 /**
  * The store's review lines, as `needs | records` with the records in words, sorted: those of the kinds the table names,
@@ -1098,6 +1212,9 @@ const byUnlessSubject = (
 ): { by?: string } =>
   someone === compiled.person?.name ? {} : { by: someone as string };
 
+/** The calls a write's body is made to, by the first word of its file's name. */
+const WRITE_CALLS = ["enter", "judge", "annotate", "retract"];
+
 const DEFINITIONS: Definition[] = [
   // Given and When: what happened.
   [
@@ -1156,6 +1273,30 @@ const DEFINITIONS: Definition[] = [
     },
   ],
   ...[
+    [`{someone} writes {name} on {time}`, false],
+    [`an app writes {name} with no requesting person on {time}`, true],
+  ].map(([expression, nobody]): Definition => [
+    expression as string,
+    (compiled, args, _stated, _compiling, label) => {
+      const [someone, name, when] = nobody ? [undefined, ...args] : args;
+      const call = /^[a-z]+/.exec(String(name))?.[0] ?? "";
+      if (!WRITE_CALLS.includes(call))
+        throw new Error(
+          `"${String(name)}" is no call: a write's name begins with ${WRITE_CALLS.join(", ")} or ${"retract"}`,
+        );
+      happen(compiled, label, name as string, when as string, {
+        kind: "write",
+        file: `writes/${String(name)}.json`,
+        call,
+        ...(nobody
+          ? { nobody: true as const }
+          : byUnlessSubject(compiled, someone)),
+      });
+      compiled.written = label ?? (name as string);
+      compiled.query = undefined;
+    },
+  ]),
+  ...[
     ["judgment", "judgments"],
     ["note", "annotations"],
   ].map(([thing, folder]): Definition => [
@@ -1168,6 +1309,16 @@ const DEFINITIONS: Definition[] = [
       });
     },
   ]),
+  [
+    `{someone} keeps the message {name} on {time}`,
+    (compiled, [someone, name, when], _stated, _compiling, label) => {
+      happen(compiled, label, name as string, when as string, {
+        kind: "message",
+        file: `messages/${String(name)}.ttl`,
+        ...byUnlessSubject(compiled, someone),
+      });
+    },
+  ],
   [
     "version {name} of {name} arrives on {time}",
     async (
@@ -1307,6 +1458,7 @@ const DEFINITIONS: Definition[] = [
       if (stated.docString === undefined)
         throw new Error("the step gives no query beneath it");
       compiled.query = selectOnly(stated.docString);
+      compiled.written = undefined;
     },
   ],
   [
@@ -1317,6 +1469,7 @@ const DEFINITIONS: Definition[] = [
       if (bytes === undefined)
         throw new Error(`the vocabulary has no query ${path}`);
       compiled.query = selectOnly(new TextDecoder().decode(bytes));
+      compiled.written = undefined;
     },
   ],
 
@@ -1943,6 +2096,56 @@ const DEFINITIONS: Definition[] = [
   then("the review lists:", reviewLists("table")),
   then("the review lists nothing", reviewLists("nothing")),
   then("the review lists no {name}", reviewLists("kind")),
+  then(
+    "the review's one profile-unanswered item answers with the bodies of {name} and {name}, each but for its id",
+    ([isMe, notMe]) =>
+      async (reading) => {
+        const items = (await entriesOf(reading).review()).filter(
+          ({ kind }) => kind === "profile-unanswered",
+        );
+        if (items.length !== 1)
+          return `the review lists ${items.length} unanswered profiles`;
+        const body = async (name: unknown): Promise<string> => {
+          const file = `${reading.person.folder}/writes/${String(name)}.json`;
+          const bytes = await reading.vocabulary.read(file);
+          if (bytes === undefined)
+            throw new Error(`the vocabulary has no ${file}`);
+          return bodyShown(
+            JSON.parse(new TextDecoder().decode(bytes)) as ReviewAnswer,
+          );
+        };
+        const { answers } = items[0]!;
+        const extra = Object.entries(answers ?? {}).flatMap(([which, each]) =>
+          Object.keys(each)
+            .filter((key) => !["verdict", "subject", "members"].includes(key))
+            .map((key) => `${which} carries \`${key}\``),
+        );
+        if (extra.length > 0) return extra.join(", ");
+        return compared(
+          [`isMe ${await body(isMe)}`, `notMe ${await body(notMe)}`],
+          answers === undefined
+            ? []
+            : [
+                `isMe ${bodyShown(answers.isMe)}`,
+                `notMe ${bodyShown(answers.notMe)}`,
+              ],
+        );
+      },
+  ),
+  then(
+    "the review's profile-unanswered items leave out {name}",
+    ([words]) =>
+      async (reading) => {
+        const profile = await reading.words.thing(String(words));
+        const items = (await entriesOf(reading).review()).filter(
+          ({ kind, names }) =>
+            kind === "profile-unanswered" && names.includes(profile),
+        );
+        return items.length === 0
+          ? undefined
+          : `the review lists ${items.length} unanswered items of ${String(words)}`;
+      },
+  ),
   then("{records} is/are in no entry", ([words]) => async (reading) => {
     const shown: string[] = [];
     for (const thing of listed(words as string)) {
@@ -2005,6 +2208,41 @@ const DEFINITIONS: Definition[] = [
       return failures.length === 0 ? undefined : failures.join("\n");
     };
   }),
+  then("these are referred to:", (_args, stated) => {
+    const rows = table(stated, ["thing", "name", "reference"]);
+    return async (reading) => {
+      const failures: string[] = [];
+      for (const row of rows) {
+        const name = await reading.words.thing(row.thing ?? "");
+        if (row.name !== undefined && row.name !== "" && name !== row.name) {
+          failures.push(`${row.thing ?? ""} is named ${name}, not ${row.name}`);
+          continue;
+        }
+        const reference = (await entriesOf(reading).referenceOf(name)) ?? "";
+        if (reference !== (row.reference ?? ""))
+          failures.push(
+            `${row.thing ?? ""} is referred to as ${reference === "" ? "nothing" : reference}, not ${row.reference ?? ""}`,
+          );
+      }
+      return failures.length === 0 ? undefined : failures.join("\n");
+    };
+  }),
+  then("these are referred to by the id of their names:", (_args, stated) => {
+    const rows = table(stated, ["thing", "kind"]);
+    return async (reading) => {
+      const failures: string[] = [];
+      for (const row of rows) {
+        const name = await reading.words.thing(row.thing ?? "");
+        const reference = (await entriesOf(reading).referenceOf(name)) ?? "";
+        const expected = `${row.kind ?? ""}:${idOf(name) ?? ""}`;
+        if (reference !== expected)
+          failures.push(
+            `${row.thing ?? ""} is referred to as ${reference === "" ? "nothing" : reference}, not ${expected}`,
+          );
+      }
+      return failures.length === 0 ? undefined : failures.join("\n");
+    };
+  }),
   then(
     "that step's import is named by a new random UUID",
     newRandomUuid(`?activity a <${PROV}Activity> ; <${PROV}used> ?document`),
@@ -2018,9 +2256,11 @@ const DEFINITIONS: Definition[] = [
   ...[false, true].map((none) =>
     then(
       none ? "it answers nothing" : "it answers:",
-      (_args, stated, { query }) => {
+      (_args, stated, { query, written }) => {
+        if (written !== undefined)
+          return (reading) => writeAnswers(reading, written, stated, none);
         if (query === undefined)
-          throw new Error("no query comes before this step");
+          throw new Error("no query or write comes before this step");
         return (reading) => queryAnswers(reading, query, stated, none);
       },
     ),

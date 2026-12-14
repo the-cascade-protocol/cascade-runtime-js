@@ -1,5 +1,6 @@
 import type { CorePod } from "./core-pod.js";
 import { Graph } from "./graph.js";
+import { canonical } from "./names.js";
 import { blank, iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
 import type { Shapes } from "./shapes.js";
@@ -48,16 +49,17 @@ export async function fileCreation(context: StepContext): Promise<void> {
  * A person's judgment, note or retraction, filed by its name (N10), a note where the layout files what states
  * oa:motivatedBy and a retraction where it files what states prov:invalidated: as N16 keeps it (`judgmentFiled`), which
  * is its file as it is when that changes nothing, but that an act that names no association in `cascade:EntererRole`
- * is given one for `recorder`, whoever runs the pod. `store` is the store kept beside the pod.
+ * is given one for `recorder`, whoever runs the pod. `store` is the store kept beside the pod. Gives what it filed, by
+ * its name, and the write call that files that kind: a judgment's, a note's or a retraction's.
  */
 export async function fileJudgment(
   context: StepContext,
   judgment: StepFile,
   store: Pick<CorePod, "shownFrom">,
   shapes: () => Promise<Shapes>,
-  recorder: string,
-): Promise<void> {
-  recorderIri(recorder);
+  recorder: string | null,
+): Promise<{ filed: string; action: "judge" | "annotate" | "retract" }> {
+  if (recorder !== null) recorderIri(recorder);
   const graph = await parseStepFile(judgment, context.newStore);
   const stated = (kind: string, property?: string) =>
     graph
@@ -102,6 +104,15 @@ export async function fileJudgment(
     triples: recorded,
     changed: kept.changed || recorded.length !== kept.triples.length,
   };
+  const done = {
+    filed: one.value,
+    action:
+      judgments.length === 1
+        ? ("judge" as const)
+        : notes.length === 1
+          ? ("annotate" as const)
+          : ("retract" as const),
+  };
   const path = placement.path(one.value);
   const held = await context.pod.read(path);
   if (held !== undefined) {
@@ -121,9 +132,63 @@ export async function fileJudgment(
           : `${one.value} names a judgment the pod holds already, and this one states something else: a retry states the same`,
       );
     }
-    return;
+    return done;
   }
   context.writes.add(path, filed.changed ? filed.triples : judgment.bytes);
+  return done;
+}
+
+const MESSAGE_NAME =
+  /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A message of a conversation, filed under the name its input gives it (A22), where the layout files a
+ * `cascade:ConversationMessage`. Kept again with the same statements it writes nothing.
+ *
+ * @throws Refusal when the file holds other than one message, names it other than by a lower-case `urn:uuid:`, names it
+ * as the pod holds something else, or states under a name the pod holds a message other than what that message states.
+ */
+export async function fileMessage(
+  context: StepContext,
+  file: StepFile,
+): Promise<void> {
+  const graph = await parseStepFile(file, context.newStore);
+  const kind = iri(`${CASCADE}ConversationMessage`);
+  const messages = graph.subjects(`${RDF}type`, kind);
+  const [one] = messages;
+  if (messages.length !== 1 || one === undefined)
+    throw new Refusal(
+      `${file.name} holds ${messages.length} messages, not one`,
+    );
+  const name = one.value;
+  if (one.termType !== "NamedNode" || !MESSAGE_NAME.test(name))
+    throw new Refusal(
+      `${file.name} names its message ${name}: a message is named by a lower-case urn:uuid:`,
+    );
+  const stated = context.held.statedOf([name]);
+  if (
+    stated.length > 0 &&
+    !stated.some(
+      ([, p, o]) => p.value === `${RDF}type` && o.value === kind.value,
+    )
+  )
+    throw new Refusal(
+      `${name} is the name of something else in the pod already: a message is named with an IRI nothing else has`,
+    );
+  const path = context.layout.place(kind.value).path(name);
+  const held = await context.pod.read(path);
+  if (held === undefined) {
+    context.writes.add(path, file.bytes);
+    return;
+  }
+  const before = await parseStepFile(
+    { ...file, bytes: held },
+    context.newStore,
+  );
+  if ((await canonical(before.triples)) !== (await canonical(graph.triples)))
+    throw new Refusal(
+      `${name} names a message the pod holds already, and this one states something else: a message kept again states the same`,
+    );
 }
 
 /**
@@ -136,21 +201,25 @@ async function recordedBy(
   triples: readonly Triple[],
   statement: Triple[0],
   retracting: boolean,
-  recorder: string,
+  recorder: string | null,
 ): Promise<Triple[]> {
   const graph = new Graph(triples);
   const [act] = retracting
     ? [statement]
     : graph.objects(statement, `${PROV}wasGeneratedBy`);
   const role = iri(`${CASCADE}EntererRole`);
-  if (
-    act === undefined ||
-    act.termType === "Literal" ||
+  const named =
+    act !== undefined &&
+    act.termType !== "Literal" &&
     graph
       .objects(act, `${PROV}qualifiedAssociation`)
-      .some((each) => graph.match(each, `${PROV}hadRole`, role).length > 0)
-  )
-    return [...triples];
+      .some((each) => graph.match(each, `${PROV}hadRole`, role).length > 0);
+  if (named) return [...triples];
+  if (recorder === null)
+    throw new Refusal(
+      "the judgment names no recorder, and no one is recorded as asking: every judgment, note and retraction needs an author",
+    );
+  if (act === undefined || act.termType === "Literal") return [...triples];
   const association = blank("recorder");
   const typed =
     graph.match(iri(recorder), `${RDF}type`).length > 0 ||

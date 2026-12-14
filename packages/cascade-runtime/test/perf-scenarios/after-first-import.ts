@@ -285,8 +285,6 @@ export async function measureAgain(job: Job): Promise<Measured> {
       ),
     );
     pull = undefined;
-    if (done.refused !== undefined)
-      throw new Error(`the import was refused: ${done.refused}`);
     wrote = done.wrote;
     parts = partsOf(marks, performance.now());
     converts = marks.filter(({ part: named }) => named === "converting").length;

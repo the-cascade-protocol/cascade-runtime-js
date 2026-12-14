@@ -200,6 +200,7 @@ const NAMING_RULES = Object.freeze({
   MatcherJudgment: `${CASCADE}MatcherJudgmentNamingRule`,
   MatcherJudgmentAssertion: `${CASCADE}MatcherJudgmentAssertionNamingRule`,
   ReleaseRetraction: `${CASCADE}ReleaseRetractionNamingRule`,
+  WriteAuditRecord: `${CASCADE}WriteAuditRecordNamingRule`,
 });
 
 /** Orders strings by their Unicode code points, where `<` orders UTF-16 code units. */
@@ -555,6 +556,33 @@ export function releaseRetractionName(
     release,
     assertion,
     rule,
+  ]);
+}
+
+/**
+ * A write call's audit record (N17), from what it states: the id the call carried, or "" for none; its time, as the
+ * lexical form it is written in; the call and its outcome; the requesting person, or "" for none; the app, the runtime
+ * that observed it and the digest of the call's body.
+ */
+export function writeAuditRecordName(record: {
+  readonly callId: string | undefined;
+  readonly recorded: string;
+  readonly action: string;
+  readonly outcome: string;
+  readonly requestingPerson: string | undefined;
+  readonly app: string;
+  readonly observer: string;
+  readonly requestBodyDigest: string;
+}): Promise<string> {
+  return derivedName(NAMING_RULES.WriteAuditRecord, [
+    record.callId ?? "",
+    record.recorded,
+    record.action,
+    record.outcome,
+    record.requestingPerson ?? "",
+    record.app,
+    record.observer,
+    record.requestBodyDigest,
   ]);
 }
 

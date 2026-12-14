@@ -24,7 +24,7 @@ each code system's IRI stem, keyed by the system's local name. `cascade-runtime/
 is the tools a model reads pods by (`TOOLS`), each with its input schema, in Node and in a
 page: the store's calls (`list_entries`, `get_entry`, `get_record`, `counts`, `review`, `left_out`,
 `list_imports`, `list_activity`, `get_import`, `list_subjects`); `cascade-runtime/tools/node` is the reads and the write they run over a folder of pods
-(`podReads(podsIn(folder))`); everything they give names its entry or record. `cascade-runtime/tools/propose` is the tools a model proposes a write with (`PROPOSAL_TOOLS`: `propose_entry`,
+(`podReads(podsIn(folder, { app }), { runner })`: a write needs the app and a runner the pod holds); everything they give names its entry or record. `cascade-runtime/tools/propose` is the tools a model proposes a write with (`PROPOSAL_TOOLS`: `propose_entry`,
 `propose_judgment`, `propose_retraction`), at `ask`: each writes only when the `door` it is called through asks the person and
 the person says yes, and `toolsFor({ canAsk })` offers them to a door that can ask and to none that cannot. None opens an
 encrypted pod. `cascade-mcp` serves them over MCP.

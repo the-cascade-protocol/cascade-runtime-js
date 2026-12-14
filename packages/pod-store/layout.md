@@ -183,10 +183,46 @@ erDiagram
     TEXT version "pav:version, a literal"
     TEXT version_datatype "the datatype of version"
   }
+  message {
+    TEXT iri PK
+    TEXT conversation "dct:isPartOf"
+    INTEGER position "cascade:positionInConversation, xsd:integer"
+    TEXT generated_at "prov:generatedAtTime, xsd:dateTime"
+    TEXT generated_at_instant "the instant of generated_at"
+    TEXT said_by "prov:wasAttributedTo"
+    TEXT words "rdf:value, xsd:string"
+    TEXT kind "cascade:messageKind"
+  }
+  message_activity {
+    TEXT message PK
+    TEXT activity PK "prov:wasGeneratedBy"
+  }
+  message_reference {
+    TEXT message PK
+    TEXT cited PK "dct:references"
+  }
   version {
     TEXT iri PK
     TEXT record "prov:specializationOf"
     TEXT patient "cascade:patient"
+  }
+  write_audit_record {
+    TEXT iri PK
+    TEXT action "cascade:auditAction"
+    TEXT outcome "cascade:auditOutcome"
+    TEXT refused_because "cascade:auditRefusedBecause, xsd:string"
+    TEXT requesting_person "cascade:auditRequestingPerson"
+    TEXT app "cascade:auditApp"
+    TEXT observer "cascade:auditObserver"
+    TEXT patient "cascade:auditPatient"
+    TEXT recorded "cascade:auditRecorded, xsd:dateTime"
+    TEXT recorded_instant "the instant of recorded"
+    TEXT call_id "cascade:auditCallId"
+    TEXT request_body_digest "cascade:auditRequestBodyDigest"
+  }
+  write_audit_entity {
+    TEXT audit PK
+    TEXT entity PK "cascade:auditEntity"
   }
   record }o--|| record_kind : kind
   record ||--o{ record_base_url : "cascade:serverBaseUrl"
@@ -213,7 +249,6 @@ erDiagram
   judgment_derived_from }o--o| version : source
   judgment }o--o| agent : attributed_to
   judgment }o--o| revision : earlier_member
-  judgment }o--o| record : from_member
   judgment }o--o| agent : about
   matcher_assertion }o--o| judgment : judgment
   matcher_assertion }o--o| version : rule_list_version
@@ -229,6 +264,7 @@ erDiagram
   activity ||--o{ activity_used : "prov:used"
   activity_used }o--o| document : used
   activity_used }o--o| version : used
+  activity_used }o--o| message : used
   activity ||--o{ activity_informed_by : "prov:wasInformedBy"
   activity_informed_by }o--o| activity : earlier
   activity ||--o{ activity_invalidated : "prov:invalidated"
@@ -245,5 +281,10 @@ erDiagram
   document ||--o{ document_base_url : "cascade:serverBaseUrl"
   document ||--o{ document_answers_for : "cascade:answersForRecordClass"
   document ||--o{ document_refused_for : "cascade:refusedForRecordClass"
+  message ||--o{ message_activity : "prov:wasGeneratedBy"
+  message_activity }o--o| activity : activity
+  message ||--o{ message_reference : "dct:references"
+  message }o--o| agent : said_by
   version }o--o| record : record
+  write_audit_record ||--o{ write_audit_entity : "cascade:auditEntity"
 ```

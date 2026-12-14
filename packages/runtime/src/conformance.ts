@@ -36,6 +36,7 @@ import {
   type Performers,
   PERFORMERS,
   type Proposer,
+  type Writer,
   Replay,
   type Replayed,
   titleOf,
@@ -164,6 +165,8 @@ export interface ConformanceOptions {
   readonly vocabulary: Files;
   /** The runtime performing the examples' acts, as N7 names it. */
   readonly runtime: string;
+  /** The app the examples' write calls are made through, by its package URL (U1). */
+  readonly app: string;
   readonly newStore: StoreFactory;
   /** An empty pod at the address, for an example to be replayed into. */
   readonly newPod: (address: string) => Files;
@@ -179,6 +182,8 @@ export interface ConformanceOptions {
     readonly OfferedTool[] | ((door: ToolsDoor) => readonly OfferedTool[]);
   /** Performs what a model proposes, which `When a model proposes` steps do; without it, a runtime cannot perform them. */
   readonly proposer?: Proposer;
+  /** Performs a JSON write, which `{someone} writes {name}` steps do; without it, a runtime cannot perform them. */
+  readonly writer?: Writer;
   /** The vocabulary's layout, when already read. */
   readonly layout?: Layout;
   /** The vocabulary's shapes, which a kit's check 2 reads; without them, no kit's checks are run. */
@@ -387,6 +392,7 @@ function lazyEntries(make: () => Promise<EntriesRead>): EntriesRead {
     counting: async () => (await read()).counting(),
     memberships: async () => (await read()).memberships(),
     lapsed: async (judgment) => (await read()).lapsed(judgment),
+    referenceOf: async (name) => (await read()).referenceOf(name),
     subjects: async (record) => (await read()).subjects(record),
   };
 }
@@ -612,6 +618,7 @@ class Run {
           pod: options.newPod(person.address),
           layout: this.layout,
           runtime: options.runtime,
+          app: options.app,
           newStore: options.newStore,
           importers: options.importers ?? [],
           ...(options.adapters === undefined
@@ -627,6 +634,7 @@ class Run {
           ...(options.proposer === undefined
             ? {}
             : { proposer: options.proposer }),
+          ...(options.writer === undefined ? {} : { writer: options.writer }),
           keptStore: options.keptStore,
         }),
       );

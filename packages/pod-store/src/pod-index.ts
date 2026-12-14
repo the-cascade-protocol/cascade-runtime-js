@@ -13,6 +13,7 @@ import { Facts } from "./facts.js";
 import { StoreHeld } from "./held.js";
 import { Medications } from "./medications.js";
 import { Reads } from "./reads.js";
+import { ShortReferences } from "./short-references.js";
 import type { PodStore } from "./index.js";
 
 /** How long each part of taking files in took, in milliseconds. */
@@ -36,6 +37,8 @@ export class PodIndex {
   readonly facts: Facts;
   /** What the store holds of the records an import names, for the pod's `held` option. */
   readonly held: StoreHeld;
+  /** What each short reference points at (the vocabulary's runtime/short-references.feature). */
+  readonly references: ShortReferences;
   readonly #current: CurrentRevisions;
   readonly #entries: Entries;
   readonly #rows: EntryRows;
@@ -64,6 +67,7 @@ export class PodIndex {
     this.reads = new Reads(store.db);
     this.facts = new Facts(store.db);
     this.held = new StoreHeld(store);
+    this.references = new ShortReferences(store.db);
     this.#current = new CurrentRevisions(store.db);
     this.#entries = new Entries(store.db);
     this.#rows = new EntryRows(store.db);
@@ -109,6 +113,7 @@ export class PodIndex {
       records = touched(this.store, since + 1);
       load = performance.now() - started;
       started = performance.now();
+      this.references.workOut(since + 1);
       this.#current.workOut(records);
       const moved = this.#entries.workOut(records);
       // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).

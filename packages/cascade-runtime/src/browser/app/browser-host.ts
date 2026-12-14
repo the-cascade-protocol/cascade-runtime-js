@@ -2,11 +2,13 @@
 // here, and the samples are published beside the app.
 import type { Hospitals, PodHost, World } from "../../app/pod-api.js";
 import {
+  type AppPackage,
   appTables,
   checkSecret,
   checkTables,
   deletePod,
   openPod,
+  type Pod,
   podTitle,
 } from "../index.js";
 import { DATABASE, STORE_DATABASE } from "../databases.js";
@@ -31,6 +33,11 @@ interface BrowserHostOptions {
   readonly hospitals?: Hospitals;
   /** The world's date the demo hospitals answer as of. */
   readonly world?: World;
+  /**
+   * The app, its package.json's name and version, that each pod opens with: the pod API's writes are then made on a
+   * session for the pod's owner, the app's one person. With none, it writes nothing.
+   */
+  readonly app?: AppPackage;
 }
 
 /** The names of the databases here whose name starts with `prefix`, without it. */
@@ -52,7 +59,9 @@ export function browserHost({
   unsaid = () => {},
   hospitals,
   world,
+  app,
 }: BrowserHostOptions = {}): PodHost {
+  const withApp = app === undefined ? {} : { app };
   const published = samples && new URL(samples.at, location.href);
   if (published !== undefined && !published.pathname.endsWith("/"))
     throw new Error(
@@ -62,7 +71,7 @@ export function browserHost({
     pods: {
       names: () => databases(DATABASE),
       title: (name) => podTitle(name),
-      open: (name, options) => openPod(name, options),
+      open: (name, options) => openPod(name, { ...options, ...withApp }),
       checkSecret: (name, secret) => checkSecret(name, secret),
       /** Deletes the pods and their stores, with `all` every store database; never the tables. */
       async remove(names, { all = false } = {}) {
@@ -84,6 +93,7 @@ export function browserHost({
     copySample: (name) =>
       openPod(name, {
         from: new URL(`${name}/pod/`, published).href,
+        ...withApp,
       }),
     tables: (pod) => appTables(pod),
     checkTables: () => checkTables(),
@@ -91,5 +101,8 @@ export function browserHost({
     opensEncrypted: true,
     ...(hospitals !== undefined && { hospitals }),
     ...(world !== undefined && { world }),
+    ...(app !== undefined && {
+      session: (pod: Pod) => pod.session({ requestingPerson: pod.owner }),
+    }),
   };
 }

@@ -22,7 +22,7 @@ import {
   type TestedWith,
 } from "../conformance.js";
 import { repositoryName, type RuntimeConfig } from "../config.js";
-import type { Proposer } from "../replay.js";
+import type { Proposer, Writer } from "../replay.js";
 import { Shapes } from "../shapes.js";
 import { MemoryFiles } from "../files.js";
 import { Layout } from "../layout.js";
@@ -44,6 +44,7 @@ import {
   readConfig,
   resolveVocabulary,
   siblingsOf,
+  thisApp,
   thisRuntime,
 } from "./runtime.js";
 import { featurePod } from "./story-pod.js";
@@ -92,6 +93,19 @@ async function proposerOf(): Promise<Proposer> {
   } catch (error) {
     throw new Error(
       `${name} performs a model's proposals, and did not load (tsc -b packages/cascade-runtime builds it)`,
+      { cause: error },
+    );
+  }
+}
+
+/** What makes the JSON writes of the examples: the package's writer, loaded as the proposer is. */
+async function writerOf(): Promise<Writer> {
+  const name = "cascade-runtime/tools/node";
+  try {
+    return ((await import(name)) as { writer: Writer }).writer;
+  } catch (error) {
+    throw new Error(
+      `${name} makes the JSON writes, and did not load (tsc -b packages/cascade-runtime builds it)`,
       { cause: error },
     );
   }
@@ -370,6 +384,7 @@ async function conformed(
   return runConformance({
     vocabulary: files,
     runtime: await thisRuntime(),
+    app: await thisApp(),
     newStore: () => new OxigraphStore(),
     newPod: (address) => new MemoryFiles(address),
     importers: importersNamed(importers),
@@ -379,6 +394,7 @@ async function conformed(
     shapes: await Shapes.read(files, () => new OxigraphStore()),
     tools: await toolsOffered(),
     proposer: await proposerOf(),
+    writer: await writerOf(),
     entriesOf: await storeEntries(),
     keptStore: await storeKept(),
     ...(features === undefined ? {} : { features }),

@@ -22,7 +22,9 @@ import {
   snapshotName,
   THIS_REVISION,
   THIS_VERSION,
+  writeAuditRecordName,
 } from "./names.js";
+import { WRITE_AUDIT_RECORD } from "./audit.js";
 import { iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import type { Replayed } from "./replay.js";
 import {
@@ -181,7 +183,7 @@ async function inputGraph(
     : new Graph(await run.newStore().parse(bytes, run.vocabulary.iri + path));
 }
 
-/** Check 3: N1 to N7, N9, N10, N14 and N15, and A9 and A11, from the run's own inputs. */
+/** Check 3: N1 to N7, N9, N10, N14, N15 and N17, and A9 and A11, from the run's own inputs. */
 async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
   const { replayed, vocabulary, kit, folder, layout } = run;
   const { story } = replayed;
@@ -473,6 +475,25 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
       );
   }
 
+  // N17: each audit record is named from what it states.
+  for (const audit of whole.subjects(TYPE, iri(WRITE_AUDIT_RECORD))) {
+    const stated = (property: string): string | undefined =>
+      whole.objects(audit, `${CASCADE}${property}`)[0]?.value;
+    if (
+      (await writeAuditRecordName({
+        callId: stated("auditCallId"),
+        recorded: stated("auditRecorded") ?? "",
+        action: stated("auditAction") ?? "",
+        outcome: stated("auditOutcome") ?? "",
+        requestingPerson: stated("auditRequestingPerson"),
+        app: stated("auditApp") ?? "",
+        observer: stated("auditObserver") ?? "",
+        requestBodyDigest: stated("auditRequestBodyDigest") ?? "",
+      })) !== audit.value
+    )
+      faults.push(`N17: ${audit.value} is not named from what it records`);
+  }
+
   // A9, A11: each converted output is in the pod less its arrivals, with the import its step wrote.
   const stored = new Set(
     [...by.keys()]
@@ -645,7 +666,7 @@ export async function snapshotFaults(
   };
   let previous: string | undefined;
   let last: { readonly set: string[]; readonly hash: string } | undefined;
-  for (const { step, wrote, activity } of steps) {
+  for (const { step, wrote, activity, audited } of steps) {
     let found = 0;
     let acts = 0;
     let from = 0;
@@ -729,8 +750,12 @@ export async function snapshotFaults(
         last = { set, hash };
       }
     }
+    // A write call's audit record is in the set after every file of its step, and no snapshot names it (N14, W1).
     held.push(
-      ...wrote.slice(from).filter((file) => layout.inSnapshotSet(file)),
+      ...[
+        ...wrote.slice(from),
+        ...(audited === undefined ? [] : [audited]),
+      ].filter((file) => layout.inSnapshotSet(file)),
     );
     if (activity !== undefined && wrote.length > 0 && found === 0)
       faults.push(`N14: step ${step.name} wrote no snapshot`);
@@ -860,7 +885,11 @@ export async function kitChecks(run: KitRun): Promise<Assertion[]> {
   const pod = await podFiles(run.final, address);
   const by = new Map<string, ReplayedStep>();
   for (const step of run.replayed.steps)
-    for (const path of step.wrote) by.set(path, step);
+    for (const path of [
+      ...step.wrote,
+      ...(step.audited === undefined ? [] : [step.audited]),
+    ])
+      by.set(path, step);
   const files = new Map(
     [...pod].filter(([path]) => by.has(path) && run.layout.isRdf(path)),
   );

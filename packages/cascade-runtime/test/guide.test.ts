@@ -25,8 +25,10 @@ import {
   localVocabulary,
 } from "@cascade-runtime/runtime/node";
 import { loadHospital } from "@the-cascade-protocol/sandbox/node";
+import * as signingIn from "@the-cascade-protocol/sandbox/testing";
 import { type ExportSource, openPod, type Pod } from "cascade-runtime";
 import { STORE_TOOLS } from "cascade-runtime/tools";
+import { JUDGE_VERDICTS } from "../src/api.generated.js";
 import { shipped } from "../pack/notes.js";
 import { settled } from "./settled.js";
 
@@ -50,7 +52,8 @@ interface Block {
 
 /**
  * Each part of the guide, by its heading, and each block fenced as js in document order; a block fenced as ts is an
- * app's configuration, shown and not run.
+ * app's configuration, and one fenced as `js internal` writes through the runtime's internal path, each shown and not
+ * run.
  */
 function read(guide: string): {
   sections: Map<string, string[]>;
@@ -64,10 +67,10 @@ function read(guide: string): {
     if (fence !== undefined) {
       if (line.startsWith("```")) {
         assert.ok(
-          ["js", "ts"].includes(fence.language),
-          `a block under "${heading}" is fenced as "${fence.language}", not js or ts`,
+          ["js", "ts", "js internal"].includes(fence.language),
+          `a block under "${heading}" is fenced as "${fence.language}", not js, js internal or ts`,
         );
-        if (fence.language === "ts") {
+        if (fence.language !== "js") {
           fence = undefined;
           continue;
         }
@@ -300,6 +303,17 @@ async function showPerson(shown) {
         );
       });
 
+      it("shows the person nothing new for a second import of the same export, and nothing for the first", () => {
+        const lines = shownBy<{ shown: unknown }>(
+          '"Bring in an export", example 1',
+          "shown",
+        ).filter(({ shown }) => typeof shown === "string");
+        assert.deepEqual(
+          lines.map(({ shown }) => shown),
+          ["Nothing new"],
+        );
+      });
+
       it("asks the person once before the hospital example imports, showing one source that holds none of the subject's records yet", async () => {
         const { hospital } = await loadHospital("cascade-north");
         const looked = shownBy<{ asked: unknown }>(
@@ -315,6 +329,20 @@ async function showPerson(shown) {
           })),
           [{ server: hospital.fhirBase, holdsSubjectsRecords: false }],
         );
+      });
+
+      it("files each record the Enter example enters, a medication by its `drugName` among them, and shows the person no refusal", () => {
+        assert.deepEqual(
+          shownBy<{ shown: unknown }>(
+            '"Enter what the person wrote", example 1',
+            "shown",
+          ),
+          [],
+        );
+        const drugs = examplesPod()
+          .store.entries({ kind: "medication", fields: ["drugName"] })
+          .items.map(({ drugName }) => drugName);
+        assert.ok(drugs.includes("Lisinopril 10 mg tablet"), String(drugs));
       });
 
       it("leaves a pod that conforms to the vocabulary's shapes", async () => {
@@ -348,7 +376,16 @@ async function showPerson(shown) {
     });
 
     describe("given the guide's lists", () => {
-      it("lists under The model's tools exactly the store's tools, and under What a pod holds exactly the vocabulary's kinds of record", () => {
+      it("tells a script with no browser to sign in at a demo hospital with the `answerSignIn` the sandbox's testing module exports", () => {
+        const connecting = guide.sections
+          .get("Connect to a hospital")!
+          .join("\n");
+        assert.equal(typeof signingIn.answerSignIn, "function");
+        assert.match(connecting, /\banswerSignIn\b/);
+        assert.ok(connecting.includes("@the-cascade-protocol/sandbox/testing"));
+      });
+
+      it("lists under The model's tools exactly the store's tools, under What a pod holds exactly the vocabulary's kinds of record, and under Judge exactly the verdicts the schema's arms take", () => {
         const { sections } = guide;
         assert.deepEqual(
           sorted(itemsUnder(sections, "The model's tools")),
@@ -357,6 +394,15 @@ async function showPerson(shown) {
         assert.deepEqual(
           sorted(itemsUnder(sections, "What a pod holds")),
           sorted(vocabulary.layout.kinds.flatMap(({ title }) => title ?? [])),
+        );
+        const taken = /`verdict` is ((?:`\w+`(?:, | or )?)+);/.exec(
+          (sections.get("Judge") ?? []).join(" ").replace(/\s+/g, " "),
+        );
+        assert.deepEqual(
+          sorted(
+            [...(taken?.[1] ?? "").matchAll(/`(\w+)`/g)].map((m) => m[1]!),
+          ),
+          sorted(JUDGE_VERDICTS),
         );
       });
 

@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Reads } from "../src/index.js";
 import { named, newPodStore } from "../src/node.js";
-import { workOutAll } from "./derived.js";
+import { ShortReferences } from "../src/short-references.js";
+import { fixtureStore, workOutAll } from "./derived.js";
 import { fixtureFiles, parsed, vocabulary } from "./fixtures.js";
 
 const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix : <urn:x:> .
-@prefix pav: <http://purl.org/pav/> . @prefix dct: <http://purl.org/dc/terms/> . @prefix oa: <http://www.w3.org/ns/oa#> . `;
+@prefix pav: <http://purl.org/pav/> . @prefix dct: <http://purl.org/dc/terms/> . @prefix oa: <http://www.w3.org/ns/oa#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> . `;
 const X = "urn:x:";
 const C = "https://ns.cascadeprotocol.org/cascade#";
 
@@ -16,6 +18,7 @@ async function reads(files: Readonly<Record<string, string>>): Promise<Reads> {
   for (const [path, turtle] of Object.entries(files))
     store.load(path, await parsed(PREFIXES + turtle, path));
   workOutAll(store);
+  new ShortReferences(store.db).workOut(0);
   return new Reads(store.db);
 }
 
@@ -88,21 +91,75 @@ test("a record the pod does not hold is not found", async () => {
   );
 });
 
-test("a judgment naming a record is listed with it, and does not stand once withdrawn", async () => {
+test("a judgment naming a record, or a revision of it, is listed with it once, says which revision a Before puts earlier, and does not stand once withdrawn", async () => {
   const pod = await reads({
     ...TWO_ALLERGIES_AND_AN_ENTRY,
     "j.ttl": `:same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a, :c ;
       prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-03T09:00:00Z"^^xsd:dateTime .
-    :undo a prov:Activity ; prov:invalidated :same ; prov:wasAssociatedWith :alex .`,
+    :undo a prov:Activity ; prov:invalidated :same ; prov:wasAssociatedWith :alex .
+    :within a cascade:Judgment ; cascade:verdict cascade:Before ; cascade:earlierMember :aR2 ; prov:hadMember :aR1, :aR2 ;
+      prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-04T09:00:00Z"^^xsd:dateTime .
+    :across a cascade:Judgment ; cascade:verdict cascade:Before ; cascade:earlierMember :bR1 ; prov:hadMember :bR1, :cR1 ;
+      prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-05T09:00:00Z"^^xsd:dateTime .`,
   });
-  assert.deepEqual(
-    pod.record(`${X}c`)?.judgments.map(({ id, verdict, stands }) => ({
-      id,
-      verdict,
-      stands,
-    })),
-    [{ id: `${X}same`, verdict: `${C}Same`, stands: false }],
-  );
+  const listed = (record: string) =>
+    pod
+      .record(`${X}${record}`)
+      ?.judgments.map(({ id, verdict, stands, earlier }) => ({
+        id,
+        verdict: verdict?.replace(C, ""),
+        stands,
+        ...(earlier === undefined ? {} : { earlier }),
+      }));
+  const same = { id: `${X}same`, verdict: "Same", stands: false };
+  const before = (id: string, earlier: string) => ({
+    id: `${X}${id}`,
+    verdict: "Before",
+    stands: true,
+    earlier: `${X}${earlier}`,
+  });
+  assert.deepEqual(listed("a"), [same, before("within", "aR2")]);
+  assert.deepEqual(listed("b"), [before("across", "bR1")]);
+  assert.deepEqual(listed("c"), [same, before("across", "bR1")]);
+
+  // A record with three revisions, two Befores of its third and two Erroneous (one over a revision, one over the record and one): the
+  // members, as references, tell them apart. Named as a pod names things, so that each has a reference.
+  const u = (n: number, kind: string) =>
+    `<urn:uuid:a000000${n}-0000-4000-8000-000000000000> a cascade:${kind}`;
+  const named3 = await reads({
+    "u.ttl": `${u(0, "AllergyOrIntolerance")} .
+${[1, 2, 3].map((n) => `${u(n, "Revision")} ; cascade:revisionOf <urn:uuid:a0000000-0000-4000-8000-000000000000> ; cascade:observedAsOf "2026-03-0${n}T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-0${n}T09:00:05Z"^^xsd:dateTime .`).join("\n")}
+${[
+  ["b1", "Before", [1, 3]],
+  ["b2", "Before", [2, 3]],
+  ["e1", "Erroneous", [1]],
+  ["e2", "Erroneous", [0, 2]],
+]
+  .map(
+    ([id, verdict, members], index) =>
+      `<urn:uuid:b000000${index}-0000-4000-8000-000000000000> a cascade:Judgment ; cascade:verdict cascade:${verdict} ;
+  ${verdict === "Before" ? "cascade:earlierMember <urn:uuid:a0000003-0000-4000-8000-000000000000> ;" : ""}
+  prov:hadMember ${(members as number[]).map((n) => `<urn:uuid:a000000${n}-0000-4000-8000-000000000000>`).join(", ")} ;
+  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-1${index}T09:00:00Z"^^xsd:dateTime . # ${String(id)}`,
+  )
+  .join("\n")}
+<urn:uuid:b0000009-0000-4000-8000-000000000000> a cascade:Judgment ; cascade:verdict cascade:Erroneous ;
+  prov:hadMember <urn:uuid:a0000001-0000-4000-8000-000000000000>, :unnamed ;
+  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-19T09:00:00Z"^^xsd:dateTime .`,
+  });
+  const rows = named3
+    .record("urn:uuid:a0000000-0000-4000-8000-000000000000")
+    ?.judgments.map(({ verdict, members }) => [
+      verdict?.replace(C, ""),
+      members,
+    ]);
+  assert.deepEqual(rows, [
+    ["Before", ["revision:a00000010000", "revision:a00000030000"]],
+    ["Before", ["revision:a00000020000", "revision:a00000030000"]],
+    ["Erroneous", ["revision:a00000010000"]],
+    ["Erroneous", ["allergy@r:a00000000000", "revision:a00000020000"]],
+    ["Erroneous", undefined], // a member with no reference leaves members out
+  ]);
 });
 
 test("an import counts the records it began and those it revised, and an entry session is listed beside it", async () => {
@@ -181,6 +238,71 @@ test("one import lists each record it wrote, as added or changed", async () => {
       { record: `${X}c`, arrived: "added" },
     ],
   );
+});
+
+test("an entry session lists the documents it used and none of the messages it used", async () => {
+  const read = await reads({
+    "a.ttl": `
+:entered a prov:Activity, cascade:HandEntrySession ; prov:startedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime ;
+  prov:used :bundle , :m1 .
+:m1 a cascade:ConversationMessage ; dct:isPartOf :talk ; cascade:positionInConversation 1 ; rdf:value "Add it." ;
+  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-02T08:00:00Z"^^xsd:dateTime .
+:a a cascade:AllergyOrIntolerance .
+:aR1 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV1 ; prov:wasGeneratedBy :entered ;
+  cascade:observedAsOf "2026-03-02T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .`,
+  });
+  assert.deepEqual(read.import(`${X}entered`)?.documents, [`${X}bundle`]);
+  assert.deepEqual(
+    read.imports().items.map(({ documents }) => documents),
+    [[`${X}bundle`]],
+  );
+});
+
+test("the message reads answer for one conversation, one thing or one message, and for none the pod does not hold", async () => {
+  const store = await fixtureStore(
+    "what-was-made-from-a-conversation-names-its-messages",
+  );
+  const read = new Reads(store.db);
+  const ids = (rows: readonly { message: string }[]) =>
+    rows.map(({ message }) => message.replace(X, ""));
+  assert.deepEqual(ids(read.messages(`${X}wheezing`)), ["m2", "m3", "m5"]);
+  assert.deepEqual(read.messages(`${X}elsewhere`), []);
+  assert.deepEqual(
+    read.conversations().map(({ conversation, messages, tookPart }) => ({
+      conversation,
+      messages,
+      tookPart: tookPart.map((who) => who.replace(X, "")),
+    })),
+    [
+      {
+        conversation: `${X}wheezing`,
+        messages: 3,
+        tookPart: ["alex", "assistant"],
+      },
+    ],
+  );
+  assert.deepEqual(ids(read.madeFromMessages({ thing: `${X}suggestion` })), [
+    "m2",
+    "m3",
+  ]);
+  assert.deepEqual(
+    read
+      .madeFromMessages({ message: `${X}m5` })
+      .map(({ thing, kind }) => ({ thing: thing.replace(X, ""), kind })),
+    [
+      { thing: "decline", kind: "judgment" },
+      { thing: "question", kind: "note" },
+    ],
+  );
+  assert.deepEqual(read.madeFromMessages({ message: `${X}m3` }).length, 1);
+  assert.deepEqual(
+    read.aiInvolvement({ thing: `${X}m2` }).map(({ kind, involvement }) => ({
+      kind,
+      involvement: involvement.replace(C, ""),
+    })),
+    [{ kind: "message", involvement: "AIGenerated" }],
+  );
+  assert.deepEqual(read.aiInvolvement({ thing: `${X}m3` }), []);
 });
 
 test("an import lists what its document held that the adapter did not carry, the place counted most first", async () => {
@@ -281,4 +403,29 @@ test("a person's judgment another withdrew waits on the person", async () => {
       ],
     },
   ]);
+});
+
+test("the audit records of one call id are found by the call id's index, and every record is listed without an id", () => {
+  const store = newPodStore();
+  const asked: string[] = [];
+  const spy = new Proxy(store.db, {
+    get: (target, key) =>
+      key === "prepare"
+        ? (sql: string) => (asked.push(sql), target.prepare(sql))
+        : Reflect.get(target, key).bind?.(target),
+  });
+  const audit = new Reads(spy);
+  audit.audit({ callId: `${X}call` });
+  audit.audit();
+  const [byId, all] = asked.filter((sql) => sql.includes("write_audit_record"));
+  const plan = (sql: string, ...values: string[]) =>
+    store.db
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...values, null, null, null, null, 1)
+      .map((row) => String(row["detail"]));
+  assert.match(
+    plan(byId!, "x").join("\n"),
+    /USING INDEX write_audit_record_call/,
+  );
+  assert.doesNotMatch(plan(all!).join("\n"), /write_audit_record_call/);
 });

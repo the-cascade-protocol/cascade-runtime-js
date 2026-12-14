@@ -59,8 +59,8 @@ async function loaded(
 /**
  * The pod as it stood after the step, in the store: each RDF file a named graph, named by the pod's address plus its
  * path, as the writer that took the step holds it, nothing derived; and `urn:cascade:steps`, outside the
- * union, listing each file new to the pod that each step through this one wrote, the files that arrived from another
- * writer under the step that wrote them there.
+ * union, listing each file new to the pod that each step through this one wrote, the audit record of a write call
+ * among them, and the files that arrived from another writer under the step that wrote them there.
  */
 export async function dataset(
   replayed: Replayed,
@@ -84,8 +84,8 @@ export async function dataset(
   await loaded(replayed.pod, replayed.layout, address, filesRead(steps), union);
   await addLayout(union, replayed.layout, address);
   await store.add(
-    steps.flatMap(({ step, wrote }) =>
-      wrote.map(
+    steps.flatMap(({ step, wrote, audited }) =>
+      [...wrote, ...(audited === undefined ? [] : [audited])].map(
         (path) =>
           [iri(STEP + step.name), iri(GENERATED), iri(address + path)] as const,
       ),
@@ -108,9 +108,13 @@ export function filesRead(steps: Replayed["steps"]): string[] {
           ({ step }) =>
             step.happened.kind === "writer" && step.writer === reader,
         );
-  return steps.flatMap(({ step, wrote, arrived }, at) =>
+  return steps.flatMap(({ step, wrote, arrived, audited }, at) =>
     at < started || (step.writer ?? 0) === reader
-      ? [...wrote, ...(arrived ?? [])]
+      ? [
+          ...wrote,
+          ...(arrived ?? []),
+          ...(audited === undefined ? [] : [audited]),
+        ]
       : [],
   );
 }

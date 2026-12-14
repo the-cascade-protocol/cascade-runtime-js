@@ -15,7 +15,12 @@ import {
 import { importersNamed } from "../importers.js";
 import type { References } from "../references.js";
 import { checkouts } from "./components.js";
-import { type LocalVocabulary, findRoot, thisRuntime } from "./runtime.js";
+import {
+  type LocalVocabulary,
+  findRoot,
+  thisApp,
+  thisRuntime,
+} from "./runtime.js";
 import { loadSharedAdapters } from "./adapters.js";
 import { type KeptStore, storeKept } from "./store-kept.js";
 
@@ -89,6 +94,7 @@ export async function featurePod(
     layout: vocabulary.layout,
     newStore,
     runtime: await thisRuntime(),
+    app: await thisApp(),
     importers: importersNamed(vocabulary.config.importers),
     performers: {
       ...PERFORMERS,
