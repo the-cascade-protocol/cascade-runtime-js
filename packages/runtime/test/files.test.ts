@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { after, before, describe, it, mock } from "node:test";
@@ -348,6 +349,189 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
       } finally {
         await rm(folder, { recursive: true, force: true });
       }
+    });
+  });
+
+  /**
+   * What a flushed write asks of the system, in order, on a folder that is a Windows one, one that is not, and one run
+   * under the permission model; each call to `open`, `link` and `rename`, and each `fsync`, recorded, and a flush of the
+   * folder made to fail with a code when asked.
+   */
+  describe("when a flushed write makes its name last", () => {
+    type Calls = Record<string, (...args: unknown[]) => Promise<unknown>>;
+    let folder: string;
+    before(async () => {
+      folder = await mkdtemp(join(tmpdir(), "named-"));
+    });
+    after(() => rm(folder, { recursive: true, force: true }));
+
+    async function traced(
+      options: { platform: NodeJS.Platform; permitted?: boolean },
+      folderFails: string | undefined,
+      doing: (files: FolderFiles) => Promise<unknown>,
+    ): Promise<{ events: string[]; failure: unknown }> {
+      const fs = createRequire(import.meta.url)("node:fs/promises") as Calls;
+      const events: string[] = [];
+      const [open, link, rename] = [fs.open, fs.link, fs.rename] as [
+        NonNullable<Calls[string]>,
+        NonNullable<Calls[string]>,
+        NonNullable<Calls[string]>,
+      ];
+      const sub = join(folder, "w");
+      const label = (path: string) =>
+        path.endsWith(".writing") ? "temp" : "file";
+      const opening = mock.method(fs, "open", async (...args: unknown[]) => {
+        const path = String(args[0]);
+        if (path === sub) {
+          events.push(`open folder ${String(args[1])}`);
+          return {
+            sync: async () => {
+              events.push("sync folder");
+              if (folderFails !== undefined)
+                throw Object.assign(new Error(folderFails), {
+                  code: folderFails,
+                });
+            },
+            close: async () => undefined,
+          };
+        }
+        const handle = (await open(...args)) as {
+          sync: () => Promise<void>;
+        };
+        events.push(`open ${label(path)} ${String(args[1])}`);
+        const sync = handle.sync.bind(handle);
+        handle.sync = async () => {
+          events.push(`sync ${label(path)}`);
+          return sync();
+        };
+        return handle;
+      });
+      const linking = mock.method(fs, "link", async (...args: unknown[]) => {
+        events.push("link");
+        return link(...args);
+      });
+      const renaming = mock.method(fs, "rename", async (...args: unknown[]) => {
+        events.push("rename");
+        return rename(...args);
+      });
+      syncBuiltinESMExports();
+      if (options.permitted === true)
+        Object.defineProperty(process, "permission", {
+          value: {},
+          configurable: true,
+        });
+      try {
+        const files = new FolderFiles(folder, POD, {
+          platform: options.platform,
+        });
+        let failure: unknown;
+        await doing(files).catch((error: unknown) => {
+          failure = error;
+        });
+        return { events, failure };
+      } finally {
+        if (options.permitted === true)
+          Reflect.deleteProperty(process, "permission");
+        for (const mocked of [opening, linking, renaming])
+          mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
+
+    it("flushes the file itself after the link or the rename on Windows, where no folder can be opened for a flush, and opens no folder", async () => {
+      const made = await traced(
+        { platform: "win32" },
+        undefined,
+        async (files) => {
+          assert.equal(await files.writeNew("w/new", bytes("1"), true), true);
+          await files.writeFlushed("w/over", bytes("2"));
+        },
+      );
+      assert.equal(made.failure, undefined);
+      assert.deepEqual(made.events, [
+        "open temp w",
+        "sync temp",
+        "link",
+        "open file r+",
+        "sync file",
+        "open temp w",
+        "sync temp",
+        "rename",
+        "open file r+",
+        "sync file",
+      ]);
+    });
+
+    it("flushes the folder after the link or the rename elsewhere", async () => {
+      const made = await traced(
+        { platform: "linux" },
+        undefined,
+        async (files) => {
+          await files.writeNew("w/new2", bytes("1"), true);
+          await files.writeFlushed("w/over2", bytes("2"));
+        },
+      );
+      assert.equal(made.failure, undefined);
+      assert.deepEqual(made.events, [
+        "open temp w",
+        "sync temp",
+        "link",
+        "open folder r",
+        "sync folder",
+        "open temp w",
+        "sync temp",
+        "rename",
+        "open folder r",
+        "sync folder",
+      ]);
+    });
+
+    it("passes over a folder that cannot be flushed (EINVAL, ENOTSUP, EISDIR), and fails the write on EIO and any other error", async () => {
+      for (const code of ["EINVAL", "ENOTSUP", "EISDIR"]) {
+        const made = await traced({ platform: "linux" }, code, (files) =>
+          files.writeNew(`w/${code}`, bytes("1"), true),
+        );
+        assert.equal(made.failure, undefined, code);
+      }
+      for (const code of ["EIO", "ENOSPC", "EPERM"]) {
+        const made = await traced({ platform: "linux" }, code, (files) =>
+          files.writeNew(`w/${code}`, bytes("1"), true),
+        );
+        assert.equal(
+          (made.failure as NodeJS.ErrnoException | undefined)?.code,
+          code,
+        );
+        const over = await traced({ platform: "linux" }, code, (files) =>
+          files.writeFlushed(`w/${code}-over`, bytes("1")),
+        );
+        assert.equal(
+          (over.failure as NodeJS.ErrnoException | undefined)?.code,
+          code,
+        );
+      }
+    });
+
+    it("writes every file as it is made under the permission model, flushed or not, since nothing can be flushed after: `fsync` is refused", async () => {
+      const made = await traced(
+        { platform: "linux", permitted: true },
+        undefined,
+        async (files) => {
+          await files.write("w/plain", bytes("1"));
+          await files.writeNew("w/plain-new", bytes("2"));
+          await files.writeNew("w/flushed-new", bytes("3"), true);
+          await files.writeFlushed("w/flushed", bytes("4"));
+          await files.flush(["w/plain", "w/flushed"]);
+        },
+      );
+      assert.equal(made.failure, undefined);
+      assert.deepEqual(
+        made.events.filter((event) => event.startsWith("open")),
+        Array(4).fill("open temp as"),
+      );
+      assert.ok(
+        made.events.every((event) => !event.includes("sync")),
+        made.events.join("\n"),
+      );
     });
   });
 

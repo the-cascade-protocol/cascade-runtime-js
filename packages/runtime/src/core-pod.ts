@@ -862,8 +862,10 @@ export class CorePod {
 
   /**
    * The outermost call: the writer's head and the acts it holds are moved by its steps before the pod's commit, which
-   * can be refused. When the commit is, and `run` itself finished, they are put back as they were, the acts to be read
-   * again from the pod, so that none names an act the pod does not hold.
+   * can be refused. On any throw they are put back, the acts to be read again from the pod, so that none names an act
+   * the pod does not hold. When `run` finished and the commit was refused, what it wrote is gone and the head is as it
+   * was. When `run` threw, the pod's commit still made what the steps before the throw wrote, and its refusal is not
+   * seen here: the head stays as it was only if the pod still has it as a head, else it is read again at the next act.
    */
   async #committed<T>(
     together: NonNullable<Files["together"]>,
@@ -879,16 +881,32 @@ export class CorePod {
         return result;
       });
     } catch (error) {
-      if (ran) {
+      this.#hashed = undefined;
+      this.#chain.clear();
+      this.#revision = undefined;
+      if (!ran) await this.#headAfterThrow(head, headHeld);
+      else {
         this.#head = head;
         this.#headHeld = headHeld;
-        this.#hashed = undefined;
-        this.#chain.clear();
-        this.#revision = undefined;
       }
       throw error;
     } finally {
       this.#calls -= 1;
+    }
+  }
+
+  /** Puts the head back where a call that threw found it if the pod still has it as a head; else the next act reads the pod's heads. */
+  async #headAfterThrow(head: Head | undefined, held: boolean): Promise<void> {
+    const heads = await this.#chainHeld().then(
+      headsOf,
+      () => undefined as string[] | undefined,
+    );
+    if (head !== undefined && heads?.includes(head.snapshot) === true) {
+      this.#head = head;
+      this.#headHeld = held;
+    } else {
+      this.#head = undefined;
+      this.#headHeld = false;
     }
   }
 

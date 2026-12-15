@@ -1561,6 +1561,42 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
       assert.deepEqual(await (await reopened(again)).list("notes"), NOTES(3));
     });
 
+    /**
+     * A commit flushes its delta, name included, before it writes its mark, so a power cut leaves the mark behind the last
+     * delta, never past it: a mark past the last delta the pod holds is a delta taken away, and a pod never rolled back
+     * in silence.
+     */
+    it("opens a pod whose mark is equal to or behind its last delta, and refuses one whose mark names a commit past the last delta it holds", async () => {
+      const copied = async (from: Files): Promise<MemoryFiles> => {
+        const copy = new MemoryFiles(from.iri);
+        for (const path of await from.list(""))
+          await copy.write(path, (await from.read(path)) ?? new Uint8Array());
+        return copy;
+      };
+      const files = new MemoryFiles("urn:test:pod/");
+      const { pod } = await longPod(files, 200);
+      await pod.write(...note(0));
+      const one = await copied(files);
+      await pod.write(...note(1));
+      const two = await copied(files);
+      const tipOne = await one.read("sealed/tip");
+      const tipTwo = await two.read("sealed/tip");
+      assert.ok(tipOne !== undefined && tipTwo !== undefined);
+      assert.notDeepEqual(tipOne, tipTwo);
+
+      assert.deepEqual(await (await reopened(two)).list("notes"), NOTES(2));
+      const behind = await copied(two);
+      await behind.write("sealed/tip", tipOne);
+      assert.deepEqual(await (await reopened(behind)).list("notes"), NOTES(2));
+
+      const ahead = await copied(one);
+      await ahead.write("sealed/tip", tipTwo);
+      assert.equal(
+        await outcomeOf(reopened(ahead)),
+        "changed outside the runtime",
+      );
+    });
+
     it("refuses with `changed outside the runtime` a pod whose first index file is cut short, or one between the first and the last is cut short or gone", async () => {
       const outcomes: string[] = [];
       for (const damage of ["first", "middle", "middle gone"] as const) {

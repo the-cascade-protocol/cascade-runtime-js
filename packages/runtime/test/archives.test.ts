@@ -180,6 +180,27 @@ describe("Reading a pod's files from archives · ArchivedFiles, archivedFiles()"
     assert.equal(seen.counts.get("archives.entries.read"), 2);
   });
 
+  it("hands on to the files under it the asking for a flushed `writeNew`", async () => {
+    const { host } = await memoryPod();
+    const asked: (boolean | undefined)[] = [];
+    const real = host.writeNew.bind(host);
+    host.writeNew = (async (
+      path: string,
+      written: Uint8Array,
+      flushed?: boolean,
+    ) => {
+      asked.push(flushed);
+      return real(path, written);
+    }) as typeof host.writeNew;
+    const files = new ArchivedFiles(host, layout);
+    assert.equal(
+      await files.writeNew?.("loose/new.txt", bytes("1"), true),
+      true,
+    );
+    assert.equal(await files.writeNew?.("loose/other.txt", bytes("2")), true);
+    assert.deepEqual(asked, [true, undefined]);
+  });
+
   it("lists once a file held at its own path and in an archive with the same bytes", async () => {
     const { host } = await memoryPod();
     await host.write(STORED, bytes(BODY[STORED]));
