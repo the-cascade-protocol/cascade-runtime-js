@@ -124,6 +124,11 @@ CREATE TABLE IF NOT EXISTS entry (
   -- The member the status comes from, and its abatement date, for a condition.
   status_from TEXT,
   abatement   TEXT,
+  -- What the lead's current version states of a result, as the lab results view gives it (src/entry-rows.ts): its value
+  -- and unit, and its interpretation codes as a JSON list; none for a lead that states none.
+  result_value TEXT,
+  result_unit  TEXT,
+  result_flag  TEXT,
   sources     INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, name, iri);

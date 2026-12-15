@@ -1,7 +1,8 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { dispenseStatus, medicationStatus } from "./medication-status.js";
 import { ShortReferences } from "./short-references.js";
-import { long } from "./terms.js";
+import { resultValue } from "./result-value.js";
+import { long, objectOf } from "./terms.js";
 import { dateKey } from "./instant.js";
 
 /**
@@ -118,7 +119,7 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
 ]);
 
 /** What a version of a kind says a list shows. */
-interface Values {
+export interface Values {
   readonly name: string | null;
   /** The status as the API gives it: a medication's or a dispense's classed, one that states none "unknown". */
   readonly status: string | null;
@@ -135,7 +136,8 @@ export function valuesReader(
   db: Database,
 ): (kind: string, version: string) => Values | undefined {
   const statements = db.prepare(
-    "SELECT predicate, object FROM other WHERE subject = ?",
+    // The order `valuesManyReader` reads in, so that a predicate a version states twice gives the same first value.
+    "SELECT predicate, object FROM other WHERE subject = ? ORDER BY predicate, file, object, datatype, lang",
   );
   return (kind, version) => {
     if (!CONTENT.has(kind)) return undefined;
@@ -144,6 +146,46 @@ export function valuesReader(
       if (!said.has(String(row["predicate"])))
         said.set(String(row["predicate"]), String(row["object"]));
     return valuesOf(kind, said);
+  };
+}
+
+/**
+ * `valuesReader` for many versions in one query: what each says a list shows, by version. A version whose kind `CONTENT`
+ * does not list has none.
+ */
+export function valuesManyReader(
+  db: Database,
+): (
+  versions: readonly { kind: string; version: string }[],
+) => Map<string, Values | undefined> {
+  const statements = db.prepare(
+    `SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted
+     CROSS JOIN other INDEXED BY other_subject ON other.subject = wanted.value
+     ORDER BY other.subject, other.predicate, other.file, other.object, other.datatype, other.lang`,
+  );
+  return (versions) => {
+    const kinds = new Map(
+      versions
+        .filter(({ kind }) => CONTENT.has(kind))
+        .map(({ kind, version }) => [version, kind]),
+    );
+    const said = new Map<string, Map<string, string>>();
+    if (kinds.size > 0)
+      for (const row of statements.all(JSON.stringify([...kinds.keys()]))) {
+        const version = String(row["subject"]);
+        let of = said.get(version);
+        if (of === undefined) said.set(version, (of = new Map()));
+        if (!of.has(String(row["predicate"])))
+          of.set(String(row["predicate"]), String(row["object"]));
+      }
+    return new Map(
+      versions.map(({ kind, version }) => [
+        version,
+        kinds.has(version)
+          ? valuesOf(kind, said.get(version) ?? new Map())
+          : undefined,
+      ]),
+    );
   };
 }
 
@@ -194,6 +236,14 @@ export interface EntryRow {
   /** The abatement date of the member the status comes from, for a condition. */
   readonly abatement: string | null;
   readonly sources: number;
+  /** The lead's current version. */
+  readonly leadVersion: string;
+  /** What the lead's current version states of a result: its value and unit, and its interpretation codes as a JSON list. */
+  readonly result: {
+    readonly value: string | null;
+    readonly unit: string | null;
+    readonly flag: string | null;
+  };
 }
 
 interface Member {
@@ -211,6 +261,15 @@ interface Member {
   readonly statusOnlyFromDocuments: number;
 }
 
+/** The properties a result links the nodes that hold its quantity, ratio and range to. */
+const NODES = [
+  "resultQuantity",
+  "resultRatioNumerator",
+  "resultRatioDenominator",
+  "resultValueRangeLow",
+  "resultValueRangeHigh",
+];
+
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
@@ -227,6 +286,8 @@ export class EntryRows {
   readonly #keep;
   readonly #entriesOf;
   readonly #references;
+  readonly #results;
+  readonly #inNodes;
 
   constructor(readonly db: Database) {
     // The entries a pass works out, in a table of their own, so that each step reads all of them in one query. Each query
@@ -274,10 +335,29 @@ export class EntryRows {
        CROSS JOIN other ON other.subject = current.version`,
     );
     this.#references = new ShortReferences(db);
+    // A result's own statements of the lead's current version, and the statements of the nodes it links its quantity,
+    // ratio and range to, each by the version's and the nodes' names, as the lab results view reads them.
+    this.#results = db.prepare(
+      `SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang
+       FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
+         AND said.predicate IN ('cascade:resultValueText', 'cascade:resultUnitText', 'cascade:resultInterpretationCode',
+                                'cascade:value', 'cascade:unit', 'cascade:flag')
+       ORDER BY said.subject, said.predicate, said.object, said.datatype, said.lang`,
+    );
+    this.#inNodes = db.prepare(
+      `SELECT node.subject AS version, node.predicate AS via, value.predicate AS property, MIN(value.object) AS object
+       FROM json_each(?) wanted
+       CROSS JOIN other node INDEXED BY other_subject ON node.subject = wanted.value
+         AND node.predicate IN (${NODES.map((via) => `'cascade:${via}'`).join(", ")})
+       CROSS JOIN other value INDEXED BY other_subject ON value.subject = node.object
+         AND value.predicate IN ('cascade:writtenValue', 'cascade:quantityComparator', 'cascade:unitText', 'cascade:ucumUnit')
+       GROUP BY node.subject, node.predicate, value.predicate`,
+    );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, sources)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -319,6 +399,9 @@ export class EntryRows {
             row.dateFrom,
             row.statusFrom,
             row.abatement,
+            row.result.value,
+            row.result.unit,
+            row.result.flag,
             row.sources,
           );
         }
@@ -374,7 +457,74 @@ export class EntryRows {
           valuesOf(member.kind, said.get(member.version) ?? new Map()),
         ),
       );
-    return rows;
+    return this.#withResults(rows);
+  }
+
+  /** The rows with what each lead's current version states of a result, from two queries for all the rows. */
+  #withResults(rows: Map<string, EntryRow>): Map<string, EntryRow> {
+    if (rows.size === 0) return rows;
+    const asked = JSON.stringify([
+      ...new Set([...rows.values()].map(({ leadVersion }) => leadVersion)),
+    ]);
+    const direct = new Map<string, Record<string, unknown>[]>();
+    for (const row of this.#results.all(asked)) {
+      const version = String(row["version"]);
+      direct.set(version, [...(direct.get(version) ?? []), row]);
+    }
+    const nodes = new Map<string, Map<string, unknown>>();
+    for (const row of this.#inNodes.all(asked)) {
+      const version = String(row["version"]);
+      const of = nodes.get(version) ?? new Map<string, unknown>();
+      of.set(`${String(row["via"])} ${String(row["property"])}`, row["object"]);
+      nodes.set(version, of);
+    }
+    const withResult = (row: EntryRow): EntryRow => {
+      const said = direct.get(row.leadVersion) ?? [];
+      const inside = nodes.get(row.leadVersion);
+      if (said.length === 0 && inside === undefined) return row;
+      const first = (property: string) =>
+        said.find((each) => each["predicate"] === `cascade:${property}`)?.[
+          "object"
+        ];
+      const within = (via: string, property: string) =>
+        inside?.get(`cascade:${via} cascade:${property}`);
+      const { value, unit } = resultValue({
+        text: first("resultValueText"),
+        textUnit: first("resultUnitText"),
+        written: within("resultQuantity", "writtenValue"),
+        comparator: within("resultQuantity", "quantityComparator"),
+        unitText: within("resultQuantity", "unitText"),
+        ucumUnit: within("resultQuantity", "ucumUnit"),
+        numerator: within("resultRatioNumerator", "writtenValue"),
+        denominator: within("resultRatioDenominator", "writtenValue"),
+        low: within("resultValueRangeLow", "writtenValue"),
+        high: within("resultValueRangeHigh", "writtenValue"),
+      });
+      // A result that states none of its own shows a plain `cascade:value`, `unit` or `flag` term the version states.
+      const terms = (term: string): string[] =>
+        said
+          .filter(
+            (each) =>
+              each["predicate"] === `cascade:${term}` &&
+              !String(each["object"]).startsWith("_:"),
+          )
+          .map((each) => objectOf(each));
+      const own = terms("resultInterpretationCode");
+      const flags = own.length === 0 ? terms("flag") : own;
+      const shown = (own: unknown, term: string): string | null =>
+        own != null ? String(own) : (terms(term)[0] ?? null);
+      return {
+        ...row,
+        result: {
+          value: shown(value, "value"),
+          unit: shown(unit, "unit"),
+          flag: flags.length === 0 ? null : JSON.stringify(flags),
+        },
+      };
+    };
+    return new Map(
+      [...rows].map(([entry, row]) => [entry, withResult(row)] as const),
+    );
   }
 }
 
@@ -441,6 +591,8 @@ function rowOf(
     statusFrom: stating?.record ?? null,
     abatement: stated?.abatement ?? null,
     sources: members.length,
+    leadVersion: lead.version,
+    result: { value: null, unit: null, flag: null },
   };
 }
 

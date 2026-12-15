@@ -1,7 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { DEFAULT_FIELDS } from "./default-fields.generated.js";
 import { searchKey, valuesReader } from "./entry-rows.js";
-import { resultValue } from "./facts.js";
 import { KINDS, type MemberRead, Reads } from "./reads.js";
 import { ShortReferences } from "./short-references.js";
 import {
@@ -10,8 +9,23 @@ import {
   type TakingWord,
 } from "./taking-answers.js";
 import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
-import { long, short } from "./terms.js";
+import {
+  type Included,
+  Includes,
+  includesAsked,
+  type LeadShown,
+  type MemberIncluded,
+} from "./includes.js";
+import type { MedicationHistory, RecordFrom } from "./facts.js";
+import { isNode, long, objectOf, short } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
+
+/**
+ * What `include` names: a join each page of entries reads in one query, beside its fields. `lead` is the lead record's
+ * statements, `members` the entry's records each with its own fields, `history` the composed status and dates a
+ * medication has, and `from` what `recordFrom` gives for the lead, or for each member when `members` is included.
+ */
+export type Include = "lead" | "members" | "history" | "from";
 
 /** `GET /entries`: which entries, in what order, and which page. */
 interface EntriesAsked {
@@ -29,6 +43,8 @@ interface EntriesAsked {
   readonly cursor?: string;
   /** More fields on each row, each a short word (`fieldsAsked`) or the name of a term the entry's current version states. */
   readonly fields?: readonly string[];
+  /** Joins to read for the page, each in one query: `INCLUDES`. */
+  readonly include?: readonly Include[];
 }
 
 /**
@@ -69,8 +85,25 @@ export interface EntrySummary {
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
+  /** With `include: lead`: the lead record and each statement of its current version. */
+  readonly lead?: LeadShown;
+  /** With `include: members`: each record of the entry, its lead's first, with its own fields. */
+  readonly members?: readonly MemberIncluded[];
+  /** With `include: history`: what `medicationHistory` gives of a medication, but its entry. */
+  readonly history?: Omit<MedicationHistory, "entry">;
+  /** With `include: from`: what `recordFrom` gives of the lead, or, with `members`, of each member. */
+  readonly from?: RecordFrom;
   readonly [field: string]:
-    string | number | readonly string[] | TakingAnswer | null | undefined;
+    | string
+    | number
+    | readonly string[]
+    | TakingAnswer
+    | LeadShown
+    | readonly MemberIncluded[]
+    | Omit<MedicationHistory, "entry">
+    | RecordFrom
+    | null
+    | undefined;
 }
 
 /** One entry as a list shows it when every field is asked for: what the model's tools list. */
@@ -93,7 +126,7 @@ export interface EntryListed {
 }
 
 /** A member of an entry with what its current version says a list shows. */
-interface MemberShown extends MemberRead {
+export interface MemberShown extends MemberRead {
   /** The record's reference, `kind@r:id`. */
   readonly ref?: string;
   /** The reference of its current version, `kind@v:id`. */
@@ -127,7 +160,13 @@ export interface EntryShown extends EntryListed {
   readonly statusFrom: string | null;
   /** A condition's abatement date, from the member its status comes from. */
   readonly abatement: string | null;
-  readonly members: readonly MemberShown[];
+  readonly members: readonly (MemberShown | MemberIncluded)[];
+  /** With `include: lead`: the lead record and each statement of its current version. */
+  readonly lead?: LeadShown;
+  /** With `include: history`: what `medicationHistory` gives of a medication, but its entry. */
+  readonly history?: Omit<MedicationHistory, "entry">;
+  /** With `include: from` and not `members`: what `recordFrom` gives of the lead. */
+  readonly from?: RecordFrom;
   /** Every value the entry shows, its lead's first (`EntryFact`). */
   readonly fields: readonly EntryFact[];
   /** The entry's own answer, the first of `takingAnswers`; left out when none stands. */
@@ -165,7 +204,7 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
 /** The fields every entry has, which `fields` need not name. */
 const ALWAYS = new Set(["ref", "name"]);
 
-/** The fields a result's version gives by what it states of its value, which cost more than a term. */
+/** The fields an entry's row gives by what its lead states of a result's value, worked out as the row is. */
 const RESULT = new Set(["value", "unit", "flag"]);
 
 /** The property a report's version states its result records by (`obo:RO_0002351`). */
@@ -226,11 +265,6 @@ export class EntryCalls {
     this.#said = db.prepare(
       "SELECT object, datatype, lang FROM other INDEXED BY other_subject WHERE subject = ? AND predicate = ? ORDER BY object, datatype, lang",
     );
-    this.#inNode = db.prepare(
-      `SELECT MIN(value.object) AS object FROM other node INDEXED BY other_subject
-         JOIN other value INDEXED BY other_subject ON value.subject = node.object AND value.predicate = ?
-       WHERE node.subject = ? AND node.predicate = ?`,
-    );
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     this.#label = db.prepare(
       `SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?),
@@ -238,12 +272,20 @@ export class EntryCalls {
     );
   }
 
+  #includes: Includes | undefined;
   readonly #statements;
   readonly #ids;
   readonly #label;
   readonly #version;
   readonly #said;
-  readonly #inNode;
+
+  #joins(): Includes {
+    return (this.#includes ??= new Includes(
+      this.db,
+      this.#reads,
+      this.#references,
+    ));
+  }
 
   /** A statement's object, with its `rdfs:label` when it is a thing the pod labels. */
   #valueOf(said: Record<string, unknown>): {
@@ -344,6 +386,7 @@ export class EntryCalls {
     rows?: "whole",
   ): Page<EntrySummary> | Page<EntryListed> {
     const fields = fieldsAsked(asked.fields);
+    const include = includesAsked(asked.include);
     const where: string[] = [];
     const values: (string | number)[] = [];
     if (asked.kind !== undefined) {
@@ -416,6 +459,22 @@ export class EntryCalls {
             .filter((row) => wanted(row).includes("takingAnswer"))
             .map((row) => String(row["iri"])),
     );
+    const references = this.#references.ofMany([
+      ...page.map((row) => String(row["iri"])),
+      ...[...answers.values()].flatMap((each) =>
+        each.flatMap(({ saidBy, judgment }) => [saidBy, judgment]),
+      ),
+    ]);
+    const joined =
+      rows === "whole"
+        ? new Map<string, Included>()
+        : this.#joins().of(
+            page.map((row) => ({
+              iri: String(row["iri"]),
+              lead: String(row["lead"]),
+            })),
+            include,
+          );
     const next =
       found.length > limit && last !== undefined
         ? {
@@ -426,22 +485,44 @@ export class EntryCalls {
           }
         : {};
     return rows === "whole"
-      ? { items: page.map((row) => this.#listed(row, codes)), ...next }
+      ? {
+          items: page.map((row) =>
+            this.#listed(row, codes, references.get(String(row["iri"]))),
+          ),
+          ...next,
+        }
       : {
           items: page.map((row) =>
-            this.#shown(row, codes, wanted(row), answers, results),
+            this.#shown(
+              row,
+              codes,
+              wanted(row),
+              answers,
+              results,
+              references,
+              joined.get(String(row["iri"])) ?? {},
+            ),
           ),
           ...next,
         };
   }
 
   /** `GET /entries/{id}`: undefined for an entry the pod does not hold. */
-  entry(id: string): EntryShown | undefined {
+  entry(
+    id: string,
+    options: { readonly include?: readonly Include[] } = {},
+  ): EntryShown | undefined {
+    const include = includesAsked(options.include);
     const row = this.#row.get(id);
     if (row === undefined) return undefined;
     const lead = String(row["lead"]);
-    const members = this.#reads
-      .membersOf(id)
+    const joined =
+      this.#joins()
+        .of([{ iri: id, lead }], include)
+        .get(id) ?? {};
+    const members = (
+      include.includes("members") ? [] : this.#reads.membersOf(id)
+    )
       .map((member): MemberShown => {
         const kind = this.#kindOf.get(member.record)?.["kind"];
         const said =
@@ -469,10 +550,11 @@ export class EntryCalls {
     const answers = this.#answered(this.#answers.of([id]).get(id) ?? []);
     const [newest, ...older] = answers;
     return {
-      ...this.#listed(row, this.#codesOf([row])),
+      ...this.#listed(row, this.#codesOf([row]), this.#references.of(id)),
       statusFrom: from === null ? null : long(from),
       abatement: text(row["abatement"]),
       members,
+      ...joined,
       fields: this.facts(id),
       ...(newest === undefined
         ? {}
@@ -485,10 +567,14 @@ export class EntryCalls {
    * has none (a name that is no UUID or hash, or one two things share) cannot be named, and is left out; but where the
    * newest is such, none is given, never an older one in its place.
    */
-  #answered(answers: readonly TakingAnswered[]): TakingAnswer[] {
+  #answered(
+    answers: readonly TakingAnswered[],
+    reference: (iri: string) => string | undefined = (iri) =>
+      this.#references.of(iri),
+  ): TakingAnswer[] {
     const named = answers.map(({ answer, saidBy, at, judgment }) => {
-      const person = this.#references.of(saidBy);
-      const filed = this.#references.of(judgment);
+      const person = reference(saidBy);
+      const filed = reference(judgment);
       return person === undefined || filed === undefined
         ? undefined
         : { answer, saidBy: person, at, judgment: filed };
@@ -590,6 +676,8 @@ export class EntryCalls {
     wanted: readonly string[],
     answers: ReadonlyMap<string, readonly TakingAnswered[]>,
     results: ReadonlyMap<string, string[]>,
+    references: ReadonlyMap<string, string>,
+    joined: Included,
   ): EntrySummary {
     const iri = String(row["iri"]);
     const text = (value: unknown): string | undefined =>
@@ -606,17 +694,21 @@ export class EntryCalls {
       ["abatement", text(row["abatement"])],
       ["sources", Number(row["sources"])],
       ["codes", codes.get(iri)],
-      ["takingAnswer", this.#answered(answers.get(iri) ?? [])[0]],
+      [
+        "takingAnswer",
+        this.#answered(answers.get(iri) ?? [], (each) =>
+          references.get(each),
+        )[0],
+      ],
       ["results", results.get(iri)],
     ]);
-    const stated = wanted.some((field) => !own.has(field));
+    const result = resultOf(row);
+    const stated = wanted.some(
+      (field) => !own.has(field) && !RESULT.has(field),
+    );
     const version = stated
       ? this.#version.get(String(row["lead"]))?.["version"]
       : undefined;
-    const result =
-      typeof version === "string" && wanted.some((field) => RESULT.has(field))
-        ? this.#resultOf(version)
-        : new Map();
     const items: Record<
       string,
       string | number | readonly string[] | TakingAnswer
@@ -624,45 +716,20 @@ export class EntryCalls {
     for (const field of wanted) {
       const value = own.has(field)
         ? own.get(field)
-        : typeof version !== "string"
-          ? undefined
-          : (result.get(field) ?? this.#termOf(version, field));
+        : RESULT.has(field)
+          ? result.get(field)
+          : typeof version !== "string"
+            ? undefined
+            : this.#termOf(version, field);
       if (value !== undefined && !(Array.isArray(value) && value.length === 0))
         items[field] = value;
     }
     return {
-      ...refd("ref", this.#references.of(iri)),
+      ...refd("ref", references.get(iri)),
       name: text(row["name"]) ?? null,
       ...items,
+      ...joined,
     };
-  }
-
-  /** What a version states of a result: its `value` and `unit` as the lab results view gives them, and its `flag`. */
-  #resultOf(version: string): Map<string, string | readonly string[]> {
-    const first = (property: string) =>
-      this.#said.get(version, `cascade:${property}`)?.["object"];
-    const inside = (via: string, property: string) =>
-      this.#inNode.get(`cascade:${property}`, version, `cascade:${via}`)?.[
-        "object"
-      ];
-    const { value, unit } = resultValue({
-      text: first("resultValueText"),
-      textUnit: first("resultUnitText"),
-      written: inside("resultQuantity", "writtenValue"),
-      comparator: inside("resultQuantity", "quantityComparator"),
-      unitText: inside("resultQuantity", "unitText"),
-      ucumUnit: inside("resultQuantity", "ucumUnit"),
-      numerator: inside("resultRatioNumerator", "writtenValue"),
-      denominator: inside("resultRatioDenominator", "writtenValue"),
-      low: inside("resultValueRangeLow", "writtenValue"),
-      high: inside("resultValueRangeHigh", "writtenValue"),
-    });
-    const flag = this.#termOf(version, "resultInterpretationCode");
-    const found = new Map<string, string | readonly string[]>();
-    if (value != null) found.set("value", String(value));
-    if (unit != null) found.set("unit", String(unit));
-    if (flag !== undefined) found.set("flag", flag);
-    return found;
   }
 
   /** What a version states by the term `term` (`cascade:` and its name): its value, or its values when it states more. */
@@ -684,12 +751,13 @@ export class EntryCalls {
   #listed(
     row: Record<string, unknown>,
     codes: ReadonlyMap<string, string[]>,
+    reference?: string,
   ): EntryListed {
     const text = (value: unknown): string | null =>
       value === null || value === undefined ? null : String(value);
     return {
       id: String(row["iri"]),
-      ...refd("ref", this.#references.of(String(row["iri"]))),
+      ...refd("ref", reference),
       kind: this.#wordOf.get(String(row["kind"])) ?? String(row["kind"]),
       name: text(row["name"]),
       status: text(row["status"]),
@@ -708,10 +776,17 @@ const refd = (
 ): Record<string, string> =>
   reference === undefined ? {} : { [key]: reference };
 
-/** Whether a statement's object is an IRI or a blank node, which has neither datatype nor language. */
-const isNode = (said: Record<string, unknown>): boolean =>
-  String(said["datatype"] ?? "") === "" && String(said["lang"] ?? "") === "";
-
-/** A statement's object: an IRI written out in full, a literal as it is. */
-const objectOf = (said: Record<string, unknown>): string =>
-  isNode(said) ? long(String(said["object"])) : String(said["object"]);
+/** What an entry's row says of its lead's result: `value`, `unit` and `flag` (one code, or the list of them), as worked out. */
+function resultOf(
+  row: Record<string, unknown>,
+): Map<string, string | readonly string[]> {
+  const found = new Map<string, string | readonly string[]>();
+  if (row["result_value"] != null)
+    found.set("value", String(row["result_value"]));
+  if (row["result_unit"] != null) found.set("unit", String(row["result_unit"]));
+  if (row["result_flag"] != null) {
+    const flags = JSON.parse(String(row["result_flag"])) as string[];
+    found.set("flag", flags.length === 1 ? (flags[0] ?? "") : flags);
+  }
+  return found;
+}

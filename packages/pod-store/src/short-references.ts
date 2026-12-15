@@ -62,6 +62,7 @@ export class ShortReferences {
   readonly #at: Statement;
   readonly #named: Statement;
   readonly #versionRecord: Statement;
+  readonly #namedMany: Statement;
 
   constructor(db: Database) {
     this.#put = db.prepare(
@@ -104,6 +105,13 @@ export class ShortReferences {
     );
     this.#versionRecord = db.prepare(
       "SELECT record FROM version WHERE iri = ?",
+    );
+    this.#namedMany = db.prepare(
+      `SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted
+       CROSS JOIN short_reference me ON me.id = wanted.value
+       WHERE NOT EXISTS (SELECT 1 FROM short_reference other WHERE other.id = me.id AND other.kind = me.kind
+                         AND other.marker = me.marker AND other.iri <> me.iri)
+       ORDER BY me.id, me.kind, me.marker`,
     );
   }
 
@@ -199,5 +207,34 @@ export class ShortReferences {
       marker: marker === "" ? null : (marker as ReferenceMarker),
       id,
     });
+  }
+
+  /**
+   * `of` for each of `iris`, in one query: the reference of each that has one, and none for a thing with none or whose
+   * reference is a clash's.
+   */
+  ofMany(iris: Iterable<string>): Map<string, string> {
+    const wanted = new Map<string, string[]>();
+    for (const iri of new Set(iris)) {
+      const id = idOf(iri);
+      if (id === undefined) continue;
+      wanted.set(id, [...(wanted.get(id) ?? []), iri]);
+    }
+    const found = new Map<string, string>();
+    if (wanted.size === 0) return found;
+    for (const row of this.#namedMany.all(JSON.stringify([...wanted.keys()]))) {
+      const [id, iri] = [String(row["id"]), String(row["iri"])];
+      if (found.has(iri) || !wanted.get(id)?.includes(iri)) continue;
+      const marker = String(row["marker"]);
+      found.set(
+        iri,
+        referenceWritten({
+          kind: String(row["kind"]),
+          marker: marker === "" ? null : (marker as ReferenceMarker),
+          id,
+        }),
+      );
+    }
+    return found;
   }
 }
