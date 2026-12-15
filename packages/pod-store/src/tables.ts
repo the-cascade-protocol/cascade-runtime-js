@@ -231,7 +231,12 @@ async function takeWhatCodesFind(
     Number(last["file"]) <= upTo
       ? Number(last["file"])
       : undefined;
-  if (since === undefined) db.exec("DELETE FROM reference_version_scanned");
+  // A version that left current is read whole again when it comes back: files may have stated more of it meanwhile.
+  db.exec(
+    since === undefined
+      ? "DELETE FROM reference_version_scanned"
+      : "DELETE FROM reference_version_scanned WHERE version NOT IN (SELECT version FROM current)",
+  );
   const unscanned = db
     .prepare(
       `SELECT current.version FROM current
@@ -498,24 +503,65 @@ export function lensBasisOf(rules: StoreRuleList, tables: StoreTables): string {
   return basis;
 }
 
-const basisDigest = (basis: string): string =>
-  bytesToHex(sha256(utf8ToBytes(basis)));
+/**
+ * Which Sames count under the everyday lens, and so which the check judges, depends on the judgments the pod holds as
+ * well as on the rule list and tables: a judgment replaces one, an act takes one back, a person is judged to be one.
+ * A digest of every row that decides it, so any change of them since the check was worked out is seen.
+ */
+function judgmentsDigest(db: Database): string {
+  const hash = sha256.create();
+  const add = (sql: string, columns: readonly string[]) => {
+    hash.update(utf8ToBytes(`${columns.join(",")}\n`));
+    for (const row of db.prepare(sql).all())
+      hash.update(
+        utf8ToBytes(`${columns.map((name) => String(row[name])).join(" ")}\n`),
+      );
+  };
+  add(
+    "SELECT iri, verdict, attributed_to, matcher_rule FROM judgment ORDER BY iri",
+    ["iri", "verdict", "attributed_to", "matcher_rule"],
+  );
+  add(
+    "SELECT judgment, replaced FROM judgment_replaces ORDER BY judgment, replaced",
+    ["judgment", "replaced"],
+  );
+  add(
+    "SELECT activity, thing FROM activity_invalidated ORDER BY activity, thing",
+    ["activity", "thing"],
+  );
+  add(
+    "SELECT iri, judgment, rule_list_version FROM matcher_assertion ORDER BY iri",
+    ["iri", "judgment", "rule_list_version"],
+  );
+  add(
+    `SELECT is_a.subject FROM (SELECT DISTINCT attributed_to FROM judgment) judged
+     JOIN is_a ON is_a.subject = judged.attributed_to AND is_a.class = 'prov:Person' ORDER BY is_a.subject`,
+    ["subject"],
+  );
+  return bytesToHex(hash.digest());
+}
 
-/** Whether the store holds that its lens check was last worked out under `basis`. */
+const basisDigest = (db: Database, basis: string): string =>
+  bytesToHex(sha256(utf8ToBytes(`${basis}\n${judgmentsDigest(db)}`)));
+
+/**
+ * Whether the store holds that its lens check was last worked out under `basis` and the judgments the pod holds now: a
+ * judgment filed or taken back since forces the check again.
+ */
 export function lensBasisHeld(db: Database, basis: string): boolean {
   db.exec(SCHEMA);
   return (
     db.prepare("SELECT digest FROM lens_basis").get()?.["digest"] ===
-    basisDigest(basis)
+    basisDigest(db, basis)
   );
 }
 
-/** Notes in the store that its lens check is worked out under `basis`. */
+/** Notes in the store that its lens check is worked out under `basis` and the judgments the pod holds now. */
 export function keepLensBasis(db: Database, basis: string): void {
   db.exec(SCHEMA);
   db.prepare(
     "INSERT OR REPLACE INTO lens_basis (id, digest) VALUES (1, ?)",
-  ).run(basisDigest(basis));
+  ).run(basisDigest(db, basis));
 }
 
 /** A short name for a set of triples, the same whatever their order. */
