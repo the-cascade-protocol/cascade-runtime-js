@@ -31,32 +31,6 @@ export async function matching(): Promise<StoreInputs> {
   };
 }
 
-/**
- * The value with its blank nodes named apart from the number of the file they are in, which a store made whole and one
- * that took files in give alike only by chance, and a list of them in an order that does not depend on it.
- */
-function unnumbered(value: unknown): unknown {
-  if (typeof value === "string") return value.replaceAll(/_:\d+\./g, "_:");
-  if (Array.isArray(value)) {
-    const items = value.map(unnumbered);
-    return items.some(
-      (each) =>
-        typeof each === "object" &&
-        each !== null &&
-        String((each as { id?: unknown }).id).startsWith("_:"),
-    )
-      ? items.sort((one, other) =>
-          JSON.stringify(one).localeCompare(JSON.stringify(other)),
-        )
-      : items;
-  }
-  if (typeof value === "object" && value !== null)
-    return Object.fromEntries(
-      Object.entries(value).map(([key, each]) => [key, unnumbered(each)]),
-    );
-  return value;
-}
-
 /** Every read the store gives, each as a plain value, or the words it refused in. */
 export function everyRead(kept: Kept): Record<string, unknown> {
   const { reads } = kept;
@@ -84,7 +58,7 @@ export function everyRead(kept: Kept): Record<string, unknown> {
   const read: Record<string, unknown> = {};
   const answer = (name: string, run: () => unknown) => {
     try {
-      read[name] = unnumbered(JSON.parse(JSON.stringify(run() ?? null)));
+      read[name] = JSON.parse(JSON.stringify(run() ?? null));
     } catch (error) {
       read[name] = `refused: ${String(error)}`;
     }
@@ -104,6 +78,9 @@ export function everyRead(kept: Kept): Record<string, unknown> {
     );
     for (const member of item.members ?? []) {
       answer(`from ${member.record}`, () => reads.recordFrom(member.record));
+      answer(`record ${member.record}`, () =>
+        reads.record(member.record, { history: true }),
+      );
       answer(`judgment ${member.record}`, () => reads.judgment(member.record));
       answer(`holds ${member.record}`, () => reads.holds(member.record));
     }
