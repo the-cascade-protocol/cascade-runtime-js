@@ -182,7 +182,8 @@ export function keptMadeBy(store: PodStore, madeBy: string): boolean {
 /** The store's read calls, as the model's tools call them. */
 export interface StoreCalls {
   record: Reads["record"];
-  counts: Reads["counts"];
+  counts: PodIndex["calls"]["counts"];
+  entriesOf: PodIndex["calls"]["entriesOf"];
   review: Reads["review"];
   leftOut: Reads["leftOut"];
   imports: Reads["imports"];
@@ -452,7 +453,9 @@ export async function keptOn(
     },
     reads: {
       record: (id, options) => reads.record(named(id, "record"), options),
-      counts: () => reads.counts(),
+      counts: (asked) => calls.counts(asked),
+      entriesOf: (records) =>
+        calls.entriesOf(records.map((record) => named(record, "record"))),
       review: () => reads.review(),
       leftOut: () => reads.leftOut(),
       imports: (options) => reads.imports(options),

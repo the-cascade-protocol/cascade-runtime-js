@@ -368,7 +368,9 @@ if (labs.next)
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
   none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (its
-  `resultInterpretationCode`); for a report `results`, the ids of the entries of the result records it links (left out
+  `resultInterpretationCode`); for a lab result its reference range, `rangeLow`, `rangeLowUnit`, `rangeHigh` and
+  `rangeHighUnit`, as `labResults` gives them (each bound as written, a unit as written else its UCUM one, a field a bound
+  does not state left out); for a report `results`, the ids of the entries of the result records it links (left out
   when it links none), read in one query for the page; or the name of any term its lead's current version states, such as `onsetDate`, a
   single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
@@ -381,7 +383,7 @@ if (labs.next)
   its lead's first, and its own `fields`, each `{ field, value }` with `valueLabel` and `part` where it has them),
   `history` (what `medicationHistory` gives of a medication: `medication`, `code`, `status`, `lifecycle`, `started`,
   `written`, `ended`, `lead`), and `from` (what `recordFrom` gives of the lead, or, with `members`, of each member: put
-  on each member's `from`). `lead` and `members` may be given with the fields they carry, `{ name: "members", fields: ["value", "unit", "flag", "date"] }`, each a short word as `fields` takes it (`value`, `unit`, `flag` and `date` read the terms a result's value, unit, interpretation codes and date are stated by) or the name of a term: a member's `fields` (or the lead's `statements`) then hold only the statements of those terms, and of the nodes they link to, the same as the full include's with the others left out, and are read from the store in fewer rows; with no `fields`, every one. An `include` that names none of the four, a `fields` on `history` or `from`, a `fields` that is no list of words, or one include named twice when one has `fields`, is refused. Only `pod.store` takes `include`: `/api`, `PodApi` and the model's tools do not, since the vocabulary's request and answer schemas do not name it yet.
+  on each member's `from`, which also lists the `sessions` that wrote the revision, each `{ id, kind, label }` with `kind` `import` or `entry` (a family member's entry session), as `imports` gives them). `lead` and `members` may be given with the fields they carry, `{ name: "members", fields: ["value", "unit", "flag", "date"] }`, each a short word as `fields` takes it (`value`, `unit`, `flag` and `date` read the terms a result's value, unit, interpretation codes and date are stated by) or the name of a term: a member's `fields` (or the lead's `statements`) then hold only the statements of those terms, and of the nodes they link to, the same as the full include's with the others left out, and are read from the store in fewer rows; with no `fields`, every one. An `include` that names none of the four, a `fields` on `history` or `from`, a `fields` that is no list of words, or one include named twice when one has `fields`, is refused. Only `pod.store` takes `include`: `/api`, `PodApi` and the model's tools do not, since the vocabulary's request and answer schemas do not name it yet.
 - `entry(ref, { include })`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
   `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
   `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
@@ -392,7 +394,13 @@ if (labs.next)
   `entry` it is in (`entryRef`), and the `judgments` naming it or one of its revisions, each with its `ref`, `verdict`,
   who made it (`by`), when (`at`), whether it `stands` and its `members`, every record, revision or profile it names, each as a reference. With `history: true`, every revision in the order the pod wrote them, each with
   its `ref` and its version's `versionRef`. It takes the record's full name too.
-- `counts()`: for each kind, how many records, how many with a current version, and how many entries.
+- `counts({ kind, status, q })`: for each kind, how many records, how many with a current version, and how many entries, one query. The entries
+  are those `entries` lists. Given `status` or `q`, as `entries` takes them, they are those it lists with the same filters, and the records
+  and those with a current version are the records in them; `kind` keeps that kind's row alone. Only `pod.store` takes
+  the filters: `/api` and the model's tools do not.
+- `entriesOf(records)`: the entry of each record named, one query for all, as `record(ref).entry` and `entryRef` give it:
+  `[{ record, entry, entryRef }]` in the order asked, with no row for a record in no entry or one the pod does not hold. Only
+  `pod.store` has it.
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
   (a record and a profile each have a `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins. A `profile-unanswered`

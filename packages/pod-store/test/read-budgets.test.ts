@@ -5,7 +5,11 @@ import { EntryCalls } from "../src/node.js";
 import { ShortReferences } from "../src/short-references.js";
 import { labsStore } from "./lab-results.js";
 import { medicationsStore } from "./medications-store.js";
-import { statementsRead, statementsRun } from "./statements-run.js";
+import {
+  statementsOfCall,
+  statementsRead,
+  statementsRun,
+} from "./statements-run.js";
 
 // The budgets of the reads a screen makes on a pod of 2,197 entries, held on stores of that size: the fastest of five
 // runs after two that warm the statements and the compiler. A loaded machine only slows a run, so the fastest is kept.
@@ -22,10 +26,13 @@ const fastest = (read: () => unknown): number => {
 };
 
 let labs: PodStore;
+let ranged: PodStore;
 let sharing: PodStore;
 before(async () => {
   labs = await labsStore(2000);
   new ShortReferences(labs.db).workOut(0);
+  ranged = await labsStore(2000, { ranges: true });
+  new ShortReferences(ranged.db).workOut(0);
   sharing = await medicationsStore(75, { sharing: true });
 });
 
@@ -83,6 +90,46 @@ test("500 lab result entries with value, unit and flag run as many queries as on
       }),
     );
   assert.equal(queries(1), queries(500));
+});
+
+const RANGE = ["rangeLow", "rangeLowUnit", "rangeHigh", "rangeHighUnit"];
+
+test("500 lab result entries with value, unit, flag and reference range take under 150 ms", () => {
+  const calls = new EntryCalls(ranged.db);
+  const took = fastest(
+    () =>
+      calls.entries({
+        kind: "lab-result",
+        fields: ["value", "unit", "flag", ...RANGE],
+        limit: 500,
+      }).items,
+  );
+  assert.ok(took < 150, `${took.toFixed(1)} ms`);
+});
+
+test("counts with filters on 2,000 lab results takes under 100 ms, in one query", () => {
+  const calls = new EntryCalls(labs.db);
+  const asked = { status: "final", q: "test 1" };
+  const [lab] = calls.counts(asked).filter(({ kind }) => kind === "lab-result");
+  assert.ok((lab?.entries ?? 0) > 100, "a filter that leaves many entries");
+  const took = fastest(() => calls.counts(asked));
+  assert.ok(took < 100, `${took.toFixed(1)} ms`);
+  assert.equal(
+    statementsOfCall(labs, (calls) => calls.counts(asked)),
+    1,
+  );
+});
+
+test("the entries of 500 records take under 100 ms, and run two queries, as one record's do", () => {
+  const records = Array.from({ length: 500 }, (_, n) => `urn:x:r${n}`);
+  const calls = new EntryCalls(ranged.db);
+  assert.equal(calls.entriesOf(records).length, 500);
+  const took = fastest(() => calls.entriesOf(records));
+  assert.ok(took < 100, `${took.toFixed(1)} ms`);
+  const queries = (asked: string[]) =>
+    statementsOfCall(ranged, (calls) => calls.entriesOf(asked));
+  assert.equal(queries(records), 2);
+  assert.equal(queries(["urn:x:r1"]), 2);
 });
 
 const LABS_WITH_MEMBERS = (limit: number) => ({

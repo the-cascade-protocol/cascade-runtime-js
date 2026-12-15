@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { before, describe, it } from "node:test";
+import { before, describe, it, test } from "node:test";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
-import { Facts, long, type PodStore } from "../src/index.js";
+import { Facts, long, Reads, type PodStore } from "../src/index.js";
 import {
   EntryCalls,
   EntryRows,
@@ -13,7 +13,11 @@ import { ShortReferences } from "../src/short-references.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
 import { medicationsStore } from "./medications-store.js";
-import { statementsRead, statementsRun } from "./statements-run.js";
+import {
+  statementsOfCall,
+  statementsRead,
+  statementsRun,
+} from "./statements-run.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const ALL: Include[] = ["lead", "members", "history", "from"];
@@ -339,6 +343,431 @@ describe("entries and entry include the same on a mix of kinds, clashing referen
     for (const item of items)
       assert.equal(item["ref"], calls.entry(String(item["id"]))?.["ref"]);
   });
+});
+
+/**
+ * Five lab results by the reference range they state: both bounds with a unit as written beside a UCUM one, a low bound
+ * with a UCUM unit alone, a high bound with a unit as written alone, a bound with no unit, and no range.
+ */
+async function rangesStore(): Promise<PodStore> {
+  const store = newPodStore();
+  const lab = (n: number, bounds: string, nodes: string) =>
+    `:r${n} a cascade:LaboratoryTestResult .
+     :r${n}V prov:specializationOf :r${n} ; cascade:patient :subject ; cascade:testName "Test ${n}" ;
+       cascade:resultValueText "1" ; ${bounds} cascade:resultClinicallyRelevantTime "2025-01-0${n}T00:00:00Z"^^xsd:dateTime .
+     ${nodes}
+     :r${n}R a cascade:Revision ; cascade:revisionOf :r${n} ; cascade:version :r${n}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+  await loadTurtle(
+    store,
+    "ranges.ttl",
+    `:subject a cascade:Subject .
+     ${lab(1, "cascade:referenceRangeLow :lo1 ; cascade:referenceRangeHigh :hi1 ;", ':lo1 cascade:writtenValue "3.5" ; cascade:unitText "mmol/L" ; cascade:ucumUnit "mmol/L" . :hi1 cascade:writtenValue "5.1" ; cascade:unitText "mM" ; cascade:ucumUnit "mmol/L" .')}
+     ${lab(2, "cascade:referenceRangeLow :lo2 ;", ':lo2 cascade:writtenValue "10" ; cascade:ucumUnit "mg/dL" .')}
+     ${lab(3, "cascade:referenceRangeHigh :hi3 ;", ':hi3 cascade:writtenValue "200" ; cascade:unitText "mg/dl" .')}
+     ${lab(4, "cascade:referenceRangeLow :lo4 ; cascade:referenceRangeHigh :hi4 ;", ':lo4 cascade:writtenValue "1" . :hi4 cascade:writtenValue "2" ; cascade:ucumUnit "g" .')}
+     ${lab(5, "", "")}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  return store;
+}
+
+const RANGE = ["rangeLow", "rangeLowUnit", "rangeHigh", "rangeHighUnit"];
+
+describe("a lab result's row gives its reference range, as labResults does", () => {
+  it("gives each bound and its unit (as written, else UCUM) as labResults gives them, for one result, several and none", async () => {
+    const store = await rangesStore();
+    const calls = new EntryCalls(store.db);
+    const labs = new Facts(store.db).labResults();
+    assert.equal(labs.length, 5);
+    const rows = calls.entries({
+      kind: "lab-result",
+      fields: ["id", ...RANGE],
+    }).items as unknown as Loose[];
+    assert.equal(rows.length, 5);
+    for (const lab of labs) {
+      const row = rows.find((each) => each["id"] === lab.entry);
+      assert.ok(row);
+      for (const field of RANGE)
+        assert.equal(
+          row[field],
+          (lab as unknown as Loose)[field],
+          `${lab.test} ${field}`,
+        );
+    }
+    const named = (test: string) =>
+      rows.find((each) => each["name"] === test) as Loose;
+    assert.equal(named("Test 1")["rangeLowUnit"], "mmol/L");
+    assert.equal(named("Test 1")["rangeHighUnit"], "mM");
+    assert.equal(named("Test 2")["rangeLowUnit"], "mg/dL");
+    assert.equal(named("Test 3")["rangeLow"], undefined);
+    assert.equal(named("Test 3")["rangeHighUnit"], "mg/dl");
+    assert.equal(named("Test 4")["rangeLowUnit"], undefined);
+    for (const field of RANGE)
+      assert.equal(named("Test 5")[field], undefined, "no range, no fields");
+    const [asked] = calls.entries({ kind: "lab-result", limit: 1 })
+      .items as unknown as Loose[];
+    for (const field of RANGE)
+      assert.equal(asked?.[field], undefined, "left out unless asked for");
+  });
+
+  it("gives none for an entry that is no lab result", async () => {
+    const store = await medicationsStore(3);
+    const [first] = new EntryCalls(store.db).entries({
+      fields: RANGE,
+    }).items as unknown as Loose[];
+    for (const field of RANGE) assert.equal(first?.[field], undefined);
+  });
+});
+
+/** The entries the filters leave, by kind word, read by paging through `entries`. */
+function listedPerKind(
+  calls: EntryCalls,
+  filters: { kind?: string; status?: string; q?: string },
+): Map<string, number> {
+  const found = new Map<string, number>();
+  let cursor: string | undefined;
+  do {
+    const page = calls.entries({
+      ...filters,
+      limit: 7,
+      ...(cursor === undefined ? {} : { cursor }),
+      fields: ["kind"],
+    });
+    for (const item of page.items)
+      found.set(String(item.kind), (found.get(String(item.kind)) ?? 0) + 1);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return found;
+}
+
+describe("counts takes the filters entries takes, and counts the entries those filters list", () => {
+  let store: PodStore;
+  let calls: EntryCalls;
+  before(async () => {
+    store = await mixedStore();
+    calls = new EntryCalls(store.db);
+  });
+
+  const FILTERS = [
+    {},
+    { status: "all" },
+    { status: "active" },
+    { status: "Completed" },
+    { status: "refuted" },
+    { q: "alpha" },
+    { q: "potassium" },
+    { q: "nothing of the sort" },
+    { kind: "medication" },
+    { kind: "medication", status: "active" },
+    { kind: "lab-result", q: "potas" },
+  ];
+
+  it("gives, for each kind, as many entries as entries lists with the same filters: one entry, several, none", () => {
+    let several = false;
+    for (const filters of FILTERS) {
+      const listed = listedPerKind(calls, filters);
+      const counted = new Map(
+        calls
+          .counts(filters)
+          .map(({ kind, entries }) => [kind, entries] as const),
+      );
+      for (const [kind, entries] of counted)
+        assert.equal(
+          entries,
+          listed.get(kind) ?? 0,
+          `${kind} ${JSON.stringify(filters)}`,
+        );
+      for (const kind of listed.keys())
+        assert.ok(counted.has(kind), `${kind} counted`);
+      several ||= [...counted.values()].some((entries) => entries > 1);
+    }
+    assert.ok(several, "a filter that leaves several entries of a kind");
+    assert.ok(
+      calls.counts({ status: "refuted" }).every(({ entries }) => entries === 0),
+      "none",
+    );
+  });
+
+  it("counts every kind and every record as it did when no filter narrows the entries, and the records of the entries left when one does", () => {
+    const all = new Reads(store.db).counts();
+    assert.deepEqual(calls.counts(), all);
+    assert.deepEqual(calls.counts({ status: "all" }), all);
+    assert.deepEqual(
+      calls.counts({ kind: "medication" }),
+      all.filter(({ kind }) => kind === "medication"),
+    );
+    const narrowed = calls.counts({ status: "active" });
+    assert.deepEqual(
+      narrowed.map(({ kind }) => kind),
+      all.map(({ kind }) => kind),
+    );
+    const medication = narrowed.find(({ kind }) => kind === "medication");
+    const members = store.db
+      .prepare(
+        `SELECT count(*) AS records, count(current.record) AS current
+         FROM entry JOIN entry_member member ON member.entry = entry.iri
+         LEFT JOIN current ON current.record = member.record
+         WHERE entry.kind = 'cascade:PrescribedOrReportedMedication' AND lower(entry.status) = 'active'`,
+      )
+      .get() as { records: number; current: number };
+    assert.equal(medication?.records, members.records);
+    assert.equal(medication?.current, members.current);
+  });
+
+  it("refuses a kind it does not know, as entries does", () => {
+    assert.throws(
+      () => calls.counts({ kind: "gadget" }),
+      (error: unknown) =>
+        error instanceof Refusal && /no kind gadget/.test(error.message),
+    );
+  });
+
+  it("runs as many queries for a pod of many entries as for one of few", async () => {
+    const run = (store: PodStore, status?: string) =>
+      statementsOfCall(store, (calls) =>
+        calls.counts(status === undefined ? {} : { status }),
+      );
+    const [small, large] = [
+      await medicationsStore(3),
+      await medicationsStore(30),
+    ];
+    for (const status of [undefined, "active"]) {
+      assert.equal(run(small, status), run(large, status), String(status));
+      assert.equal(run(large, status), 1, `one query, status ${status}`);
+    }
+  });
+
+  it("gives as many entries as entries lists when an entry has no row, whichever way the filters narrow", async () => {
+    const lonely = await mixedStore();
+    // An entry whose members have no current version has a member row and no row of its own (the lab result's, here).
+    const dropped = lonely.db
+      .prepare(
+        `DELETE FROM entry WHERE iri = (SELECT entry FROM entry_member WHERE record = ?)`,
+      )
+      .run(uuid("cccccccc3333", 4));
+    assert.equal(dropped.changes, 1);
+    const own = new EntryCalls(lonely.db);
+    const members = lonely.db
+      .prepare(
+        "SELECT count(DISTINCT entry) AS n FROM entry_member WHERE record IN (SELECT iri FROM record WHERE kind = 'cascade:LaboratoryTestResult')",
+      )
+      .get() as { n: number };
+    assert.equal(members.n, 1, "a member row says one entry of labs");
+    for (const filters of [
+      {},
+      { status: "all" },
+      { kind: "lab-result" },
+      { kind: "lab-result", status: "all" },
+      { q: "potassium" },
+      { status: "active" },
+      { kind: "lab-result", q: "potas" },
+    ]) {
+      const listed = listedPerKind(own, filters);
+      assert.equal(listed.get("lab-result"), undefined, "none listed");
+      for (const { kind, entries } of own.counts(filters))
+        assert.equal(
+          entries,
+          listed.get(kind) ?? 0,
+          `${kind} ${JSON.stringify(filters)}`,
+        );
+    }
+    assert.equal(
+      own.counts({ kind: "lab-result" })[0]?.entries,
+      0,
+      "the kind alone",
+    );
+  });
+});
+
+/** What `record(id)` says of the entry of each of `asked`: a row for each that has one, in the order asked. */
+function entriesAsRecordSays(reads: Reads, asked: readonly string[]) {
+  return [...new Set(asked)].flatMap((record) => {
+    const read = reads.record(record);
+    return read?.entry == null
+      ? []
+      : [
+          {
+            record,
+            entry: read.entry,
+            ...(read.entryRef === undefined ? {} : { entryRef: read.entryRef }),
+          },
+        ];
+  });
+}
+
+describe("entriesOf gives the entry of each record, as record(id) does", () => {
+  let store: PodStore;
+  let calls: EntryCalls;
+  let reads: Reads;
+  before(async () => {
+    store = await medicationsStore(9);
+    calls = new EntryCalls(store.db);
+    reads = new Reads(store.db);
+  });
+
+  const ids = (...numbers: string[]) => numbers.map((n) => `urn:x:m${n}`);
+
+  it("gives the entry and its reference of one record, of several (two of one entry among them) and of none", () => {
+    for (const asked of [
+      ids("1"),
+      ids("0", "0b", "1", "6", "6b", "8"),
+      ids("4", "nowhere"),
+      ["urn:x:nowhere"],
+      [],
+    ])
+      assert.deepEqual(
+        calls.entriesOf(asked),
+        entriesAsRecordSays(reads, asked),
+        asked.join(" "),
+      );
+    const [one, joined] = calls.entriesOf(ids("0", "0b"));
+    assert.equal(one?.entry, joined?.entry, "records of one entry");
+    assert.ok(one?.entryRef);
+  });
+
+  it("runs two queries, whatever the number of records: the entries and their references", () => {
+    const run = (records: string[]) =>
+      statementsOfCall(store, (calls) => calls.entriesOf(records));
+    const twelve = ids(
+      "0",
+      "0b",
+      "1",
+      "2",
+      "3",
+      "3b",
+      "4",
+      "5",
+      "6",
+      "6b",
+      "7",
+      "8",
+    );
+    assert.equal(run(twelve), 2);
+    assert.equal(run(ids("1")), 2);
+    assert.equal(run(["urn:x:nowhere"]), 1, "no entry, no references to read");
+    assert.equal(run([]), 0);
+  });
+});
+
+describe("entriesOf over records of several kinds, one in no entry, one with no version, and references that clash", () => {
+  let store: PodStore;
+  let reads: Reads;
+  const [first, twin, joined, lab] = [
+    uuid("aaaaaaaa1111", 1),
+    uuid("aaaaaaaa1111", 2),
+    uuid("bbbbbbbb2222", 3),
+    uuid("cccccccc3333", 4),
+  ] as const;
+  const bare = "urn:x:in-no-entry";
+  before(async () => {
+    store = await mixedStore();
+    reads = new Reads(store.db);
+    // A record the pod holds, of a kind that has no entries: it has no member row.
+    await loadTurtle(
+      store,
+      "relative.ttl",
+      `<${bare}> a cascade:RelatedPerson .`,
+    );
+  });
+
+  it("gives each record's entry as record(id) does, for each kind, the record with no version, and none for the one in no entry or unknown", () => {
+    const asked = [lab, bare, first, "urn:x:nowhere", joined, twin];
+    const found = new EntryCalls(store.db).entriesOf(asked);
+    assert.deepEqual(found, entriesAsRecordSays(reads, asked));
+    assert.deepEqual(
+      found.map(({ record }) => record),
+      [lab, first, joined, twin],
+      "the order asked, with no row for two",
+    );
+    assert.notEqual(found[0]?.entry, found[1]?.entry, "two kinds, two entries");
+    assert.equal(found[1]?.entry, found[2]?.entry, "joined by a Same");
+    assert.ok(
+      reads.record(bare) !== undefined && reads.record(bare)?.entry == null,
+      "the pod holds it, in no entry",
+    );
+    assert.ok(found.every(({ entryRef }) => entryRef !== undefined));
+  });
+});
+
+describe("a record's source names the imports and entry sessions that wrote it, as imports and import(id) do", () => {
+  it("gives each record's current revision's sessions, by id, kind and label", async () => {
+    const store = await medicationsStore(9);
+    const facts = new Facts(store.db);
+    const reads = new Reads(store.db);
+    const imports = reads.imports({ limit: 500 }).items;
+    assert.deepEqual(
+      new Set(imports.map(({ kind }) => kind)),
+      new Set(["import", "entry"]),
+    );
+    const wrote = new Map<string, Set<string>>();
+    for (const row of imports)
+      for (const { revision } of reads.import(row.id)?.records ?? [])
+        wrote.set(revision, (wrote.get(revision) ?? new Set()).add(row.id));
+    const byId = new Map(imports.map((row) => [row.id, row]));
+    const seen = new Set<string>();
+    for (const n of [0, 1, 2, 3, 4, 5]) {
+      const record = `urn:x:m${n}`;
+      const current = reads.record(record)?.current?.revision;
+      assert.ok(current);
+      const expected = [...(wrote.get(current) ?? [])]
+        .map((id) => ({
+          id,
+          kind: byId.get(id)?.kind,
+          label: byId.get(id)?.label,
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+      assert.ok(expected.length > 0);
+      for (const { kind } of expected) seen.add(String(kind));
+      const { sessions, activities } = facts.recordFrom(record);
+      assert.deepEqual(
+        [...sessions].sort((a, b) => a.id.localeCompare(b.id)),
+        expected,
+        record,
+      );
+      assert.deepEqual(
+        new Set(activities),
+        new Set(expected.map(({ label }) => label)),
+      );
+      assert.deepEqual(
+        calls(store)
+          .entries({
+            kind: "medication",
+            include: ["members", "from"],
+            limit: 50,
+          })
+          .items.flatMap((item) => item.members ?? [])
+          .find((member) => member.record === record)?.from?.sessions,
+        sessions,
+        "as an include gives it",
+      );
+    }
+    assert.deepEqual(seen, new Set(["import", "entry"]));
+    assert.deepEqual(facts.recordFrom("urn:x:nowhere").sessions, []);
+  });
+});
+
+const calls = (store: PodStore) => new EntryCalls(store.db);
+
+test("500 lab results with their ranges run as many queries as one", async () => {
+  const store = await labsStore(500, { ranges: true });
+  new ShortReferences(store.db).workOut(0);
+  const run = (limit: number) =>
+    statementsRun(store, (db) =>
+      new EntryCalls(db).entries({
+        kind: "lab-result",
+        fields: ["value", "unit", "flag", ...RANGE],
+        limit,
+      }),
+    );
+  assert.equal(run(500), run(1));
+  const items = calls(store).entries({
+    kind: "lab-result",
+    fields: RANGE,
+    limit: 500,
+  }).items as unknown as Loose[];
+  assert.ok(items.some((item) => item["rangeLow"] !== undefined));
 });
 
 describe("an include's fields list gives only the fields asked for, the same as those of the full include", () => {

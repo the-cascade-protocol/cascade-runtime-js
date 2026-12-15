@@ -115,6 +115,15 @@ export interface RecordFrom {
   readonly documents: readonly RecordDocument[];
   /** The labels of the imports and entry sessions that generated the revision. */
   readonly activities: readonly string[];
+  /** The imports and entry sessions that generated the revision, each by its id and kind, as `imports` gives them. */
+  readonly sessions: readonly RecordSession[];
+}
+
+/** An import or an entry session (a family member's, by hand) that generated a revision. */
+export interface RecordSession {
+  readonly id: string;
+  readonly kind: "import" | "entry";
+  readonly label: string | null;
 }
 
 /** An entry and a reference table version a counting matcher Same cited while joining one of its records. */
@@ -387,16 +396,20 @@ export class Facts {
            JOIN association wrote ON wrote.iri = made.association
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
            WHERE current.record IN (SELECT record FROM asked) AND wrote.agent IS NOT NULL),
-       described (thing, n, document, said, writer, wrote, retrieved, retrieved_from) AS MATERIALIZED (
+       described (thing, n, document, said, writer, wrote, retrieved, retrieved_from, session_kind) AS MATERIALIZED (
          SELECT thing, n, document, CASE WHEN n < 4 THEN ${label("thing")} END,
                 CASE WHEN n >= 3 THEN ${writer("thing")} END,
                 CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END,
                 CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
                                       ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END,
-                CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END
+                CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END,
+                CASE WHEN n = 1 THEN CASE
+                  WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:DocumentImport') THEN 'import'
+                  WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:HandEntrySession') THEN 'entry' END END
          FROM (SELECT DISTINCT thing, n, document FROM said) said)
        SELECT said.record, said.n, described.said, described.writer, described.wrote,
-              CASE WHEN said.n = 2 THEN said.thing END AS document, described.retrieved, described.retrieved_from
+              CASE WHEN said.n = 2 THEN said.thing END AS document, described.retrieved, described.retrieved_from,
+              CASE WHEN said.n = 1 THEN said.thing END AS session, described.session_kind
        FROM said JOIN described ON described.thing IS said.thing AND described.n = said.n AND described.document IS said.document
        ORDER BY said.record, said.n, described.said, described.writer, said.thing`;
     this.#from = db.prepare(fromSql(false));
@@ -689,7 +702,24 @@ export class Facts {
       writers: this.#writersOf(said),
       documents: this.#documentsOf(said),
       activities: names("said", [1]),
+      sessions: this.#sessionsOf(said),
     };
+  }
+
+  /** The imports and entry sessions among a record's source rows, each once, as `imports` gives their id, kind and label. */
+  #sessionsOf(said: readonly Record<string, unknown>[]): RecordSession[] {
+    const found = new Map<string, RecordSession>();
+    for (const row of said) {
+      if (Number(row["n"]) !== 1 || row["session_kind"] == null) continue;
+      const id = long(String(row["session"]));
+      if (found.has(id)) continue;
+      found.set(id, {
+        id,
+        kind: row["session_kind"] === "import" ? "import" : "entry",
+        label: row["said"] == null ? null : String(row["said"]),
+      });
+    }
+    return [...found.values()];
   }
 
   /** The writers among a record's source rows, each once by its id, in the rows' order. */

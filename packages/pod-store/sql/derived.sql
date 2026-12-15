@@ -129,6 +129,12 @@ CREATE TABLE IF NOT EXISTS entry (
   result_value TEXT,
   result_unit  TEXT,
   result_flag  TEXT,
+  -- A lab result's reference range, as the lab results view gives it: each bound's written value and its unit (as written,
+  -- else UCUM), from the lead's current version; none for a bound it states none of, and for any other kind.
+  range_low       TEXT,
+  range_low_unit  TEXT,
+  range_high      TEXT,
+  range_high_unit TEXT,
   sources     INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 -- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '', so that the

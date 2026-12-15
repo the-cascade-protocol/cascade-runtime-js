@@ -4,4 +4,4 @@
  * that changes only how the store is read keeps it. Raise it with any change to the code or SQL listed as deriving in
  * test/derive-stamp.test.ts, which fails until it is.
  */
-export const DERIVE_STAMP = 7;
+export const DERIVE_STAMP = 8;
