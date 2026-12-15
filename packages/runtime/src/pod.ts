@@ -1,4 +1,4 @@
-import { type Files, writeAll, writeEach } from "./files.js";
+import { equalBytes, type Files, writeAll, writeEach } from "./files.js";
 import { counted, timedAside } from "./probe.js";
 import { ntriples, type Triple } from "./rdf.js";
 
@@ -16,7 +16,7 @@ function lists(pod: Files): pod is ListedFiles {
 }
 
 export function same(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+  return equalBytes(a, b);
 }
 
 /**

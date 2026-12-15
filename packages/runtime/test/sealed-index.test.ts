@@ -641,8 +641,9 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         [
           "the index cut short",
           async ({ files }) => {
-            const [path, index] = await storedIndex(files);
-            await files.write(path, index.subarray(0, 40));
+            const [path] = (await files.list(SEALED_INDEX)).sort();
+            const index = (await files.read(path ?? "")) ?? new Uint8Array();
+            await files.write(path ?? "", index.subarray(0, 40));
             return reopened(files);
           },
         ],
@@ -1260,13 +1261,14 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
         pod.together(async () => {
           await pod.write(...note(0));
           await pod.writeAll([note(1), note(2)]);
+          await pod.write("notes/0.ttl", encoded("<#n0> <#b> <#d> ."));
         });
       const probe = new StoppingFiles();
       const { pod: whole } = await longPod(probe, 200);
       const before = probe.changes.length;
       await call(whole);
       const steps = probe.changes.length - before;
-      assert.ok(steps >= 5, probe.changes.slice(before).join("\n"));
+      assert.ok(steps >= 6, probe.changes.slice(before).join("\n"));
       const held: string[] = [];
       for (let stop = 1; stop <= steps; stop++) {
         const files = new StoppingFiles();

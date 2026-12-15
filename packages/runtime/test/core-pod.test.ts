@@ -898,3 +898,45 @@ describe("The pod's revision · podRevision()", () => {
     assert.notEqual(await podRevision(pod, laidOut, ADDRESS), first);
   });
 });
+
+describe("Reading what a pod's first write reads as it opens · CorePod.warm()", () => {
+  it("reads the vocabulary's shapes and the tables' versions, so that the first entry reads none of them again, and never rejects", async () => {
+    const files = await vocabulary();
+    const { story, folder } = await storyFrom(
+      "runtime/matcher.feature",
+      "three records of one code are two judgments, each record compared with those taken before it",
+    );
+    const reads: string[] = [];
+    const counting: Files = {
+      iri: files.iri,
+      read: (path) => {
+        reads.push(path);
+        return files.read(path);
+      },
+      write: (path, bytes) => files.write(path, bytes),
+      list: (path) => files.list(path),
+    };
+    const core = new CorePod({
+      ...(await options(new MemoryFiles(story.address))),
+      address: story.address,
+      subject: story.subject,
+      vocabulary: counting,
+      references: () =>
+        References.of(files, `${folder}/references/`, newStore, files),
+    });
+    await core.warm();
+    const warmed = reads.length;
+    assert.ok(warmed > 0, "nothing was read");
+    assert.equal((await core.create()).refused, undefined);
+    const path = "runtime/scripted-input/cleo/entries/entry.ttl";
+    const entered = await core.enter({
+      bytes: (await files.read(path)) ?? new Uint8Array(),
+      base: files.iri + path,
+      name: path,
+    });
+    assert.equal(entered.refused, undefined, entered.refused);
+    assert.deepEqual(reads.slice(warmed), []);
+    const broken = new CorePod(await options(new MemoryFiles(ADDRESS)));
+    await broken.warm();
+  });
+});

@@ -168,6 +168,11 @@ class HeldFiles implements ListedFiles {
     this.#pod = pod;
     if (pod.writeMany !== undefined)
       this.writeMany = (files) => this.#writeChanged(files, writeEach);
+    if (pod.together !== undefined)
+      this.together = (run) =>
+        (pod.together as NonNullable<Files["together"]>)(run);
+    if (pod.settle !== undefined)
+      this.settle = () => (pod.settle as NonNullable<Files["settle"]>)();
     if (pod.writeStep !== undefined)
       this.writeStep = (files) =>
         this.#writeChanged(files, (host, changed) =>
@@ -242,6 +247,12 @@ class HeldFiles implements ListedFiles {
   readonly writeMany?: (
     files: Iterable<readonly [string, Uint8Array]>,
   ) => Promise<void>;
+
+  /** One commit of the pod's own record of its files for all `run` writes; only where the pod keeps one. */
+  readonly together?: <T>(run: () => Promise<T>) => Promise<T>;
+
+  /** The pod's own record of its files made whole at the end of a session; only where the pod keeps one. */
+  readonly settle?: () => Promise<void>;
 
   /** A step's files in one `writeStep` of the pod, which keeps them together as its host does (X1); only where the pod has one. */
   readonly writeStep?: (
@@ -600,7 +611,20 @@ export class CorePod {
    * `asked.sourceSchema` has each document checked against the schema its format publishes. Made as `call`, it leaves
    * the call's audit record after it, done or refused, naming the import and each document it kept.
    */
-  async import(
+  import(
+    exported: Pick<Files, "read" | "list">,
+    folder: string,
+    adapters: () => Promise<AdaptersOf>,
+    onProgress?: OnProgress,
+    asked?: Pick<ConvertOptions, "sourceSchema">,
+    call?: WriteCall,
+  ): Promise<Performed> {
+    return this.#together(() =>
+      this.#import(exported, folder, adapters, onProgress, asked, call),
+    );
+  }
+
+  async #import(
     exported: Pick<Files, "read" | "list">,
     folder: string,
     adapters: () => Promise<AdaptersOf>,
@@ -674,7 +698,15 @@ export class CorePod {
    * A connect to a server, as the folder of the files saves it (A16, A14). Made as `call`, it leaves the call's audit
    * record after it, done or refused, naming the connect.
    */
-  async connect(
+  connect(
+    saved: Pick<Files, "read">,
+    folder: string,
+    call?: WriteCall,
+  ): Promise<Performed> {
+    return this.#together(() => this.#connect(saved, folder, call));
+  }
+
+  async #connect(
     saved: Pick<Files, "read">,
     folder: string,
     call?: WriteCall,
@@ -703,9 +735,17 @@ export class CorePod {
    * by `recorder`, whoever runs the pod as the app says: the subject unless it says another; with `null` no one is recorded as asking, and an entry that
    * names no recorder is refused. Made as `call`, it leaves the call's audit record after it, done or refused.
    */
-  async enter(
+  enter(
     entry: StepFile,
     recorder: string | null = this.#options.subject,
+    call?: WriteCall,
+  ): Promise<Performed> {
+    return this.#together(() => this.#enter(entry, recorder, call));
+  }
+
+  async #enter(
+    entry: StepFile,
+    recorder: string | null,
     call?: WriteCall,
   ): Promise<Performed> {
     let revised: readonly string[] = [];
@@ -739,9 +779,17 @@ export class CorePod {
    * says another; with `null`, one that names no recorder is refused. Made as `call`, it leaves the call's audit record after it, done or refused, naming what it filed, a
    * retry's too, by the call that files its kind.
    */
-  async judge(
+  judge(
     judgment: StepFile,
     recorder: string | null = this.#options.subject,
+    call?: WriteCall,
+  ): Promise<Performed> {
+    return this.#together(() => this.#judge(judgment, recorder, call));
+  }
+
+  async #judge(
+    judgment: StepFile,
+    recorder: string | null,
     call?: WriteCall,
   ): Promise<Performed> {
     let filed: WriteOutcome | undefined;
@@ -777,10 +825,12 @@ export class CorePod {
 
   /** A write call refused before the pod was given its input: it writes nothing but its audit record. */
   refuseCall(why: string, call: WriteCall): Promise<Performed> {
-    return this.#audited({ wrote: [], refused: why }, call, {
-      action: call.action,
-      entities: [],
-    });
+    return this.#together(() =>
+      this.#audited({ wrote: [], refused: why }, call, {
+        action: call.action,
+        entities: [],
+      }),
+    );
   }
 
   /**
@@ -788,10 +838,22 @@ export class CorePod {
    * which succeeded and names `entities`, what the first call wrote (U1).
    */
   retryCall(call: WriteCall, entities: readonly string[]): Promise<Performed> {
-    return this.#audited({ wrote: [] }, call, {
-      action: call.action,
-      entities,
-    });
+    return this.#together(() =>
+      this.#audited({ wrote: [] }, call, {
+        action: call.action,
+        entities,
+      }),
+    );
+  }
+
+  /**
+   * `run` with one commit of the pod's sealed index for all it writes, where the pod keeps such an index: a step's files
+   * and its manifest, and a write call's step, audit record and manifests, so that a stop leaves the whole of what `run`
+   * wrote or none of it.
+   */
+  #together<T>(run: () => Promise<T>): Promise<T> {
+    const { pod } = this.#options;
+    return pod.together === undefined ? run() : pod.together(run);
   }
 
   /** `performed`, and the audit record of the call it was, written after every file of its step (U1, W1). */
@@ -1257,6 +1319,22 @@ export class CorePod {
     return this.#shapes();
   }
 
+  /**
+   * Reads what the first write of a session reads and keeps: the vocabulary's shapes, and the tables' rows a matcher run
+   * finds by code. Meant to be begun as the pod opens and left to run, so that the first write costs what a later one
+   * does; it never rejects, a read that fails being made again, and refused, by the write that needs it.
+   */
+  async warm(): Promise<void> {
+    const { vocabulary, newStore } = this.#options;
+    try {
+      const terms = await tableTerms(vocabulary, newStore);
+      await this.#shapes();
+      await (await this.#tables()).warm(terms);
+    } catch {
+      // The write that needs it reads it again.
+    }
+  }
+
   #shapes(): Promise<Shapes> {
     return (
       this.#readShapes ??
@@ -1275,9 +1353,16 @@ export class CorePod {
     return reading;
   }
 
-  async #step(
+  #step(
     perform: (context: StepContext) => Promise<string | void>,
     kind = "other",
+  ): Promise<Performed> {
+    return this.#together(() => this.#stepped(perform, kind));
+  }
+
+  async #stepped(
+    perform: (context: StepContext) => Promise<string | void>,
+    kind: string,
   ): Promise<Performed> {
     const options = this.#options;
     const at = options.time.now();

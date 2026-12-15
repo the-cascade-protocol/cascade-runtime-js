@@ -258,7 +258,7 @@ describe("Sealing a pod with an app's key · openPod(folder, { key })", () => {
   });
 });
 
-describe("Writing a sealed pod · session.write.enter, pod.close()", () => {
+describe("Writing a sealed pod · session.write.judge, pod.close()", () => {
   it("commits the pod's sealed index once for a write call: its step, its manifest and its audit record; and once more, whole, when the pod closes", async () => {
     const at = join(pods, "counted");
     await cp(sealed, at, { recursive: true });
@@ -266,26 +266,20 @@ describe("Writing a sealed pod · session.write.enter, pod.close()", () => {
     const stored = async () =>
       (await readdir(join(at, "sealed", "index"))).map(Number).sort();
     const { pod, session } = await openWithSession(at, { secret: WORDS });
-    const conditions = () =>
-      pod.store.entries({ kind: "condition" }).items.length;
-    let held = 0;
+    let judged: number;
     try {
       await pod.opened;
-      held = conditions();
+      const [medication] = pod.store.entries({ kind: "medication" }).items;
+      assert.ok(medication?.ref !== undefined, "the pod holds no medication");
+      const [member] = pod.store.entry(medication.ref)?.members ?? [];
+      assert.ok(member?.ref !== undefined);
+      judged = pod.store.audit().items.length;
       const [before] = (await stored()).slice(-1);
       assert.ok(before !== undefined);
-      await session.write.enter({
+      await session.write.judge({
         id: `urn:uuid:${crypto.randomUUID()}`,
-        records: [
-          {
-            kind: "condition",
-            fields: {
-              conditionName: "Asthma",
-              clinicalStatus: "resolved",
-              onsetDate: "2019",
-            },
-          },
-        ],
+        verdict: "taking",
+        members: [member.ref],
       });
       assert.deepEqual((await stored()).slice(-1), [before + 1]);
     } finally {
@@ -294,7 +288,7 @@ describe("Writing a sealed pod · session.write.enter, pod.close()", () => {
     assert.equal((await stored()).length, 1);
     const again = await openPod(at, { secret: WORDS });
     try {
-      assert.equal(again.store.entries({ kind: "condition" }).items.length, 1);
+      assert.equal(again.store.audit().items.length, judged + 1);
     } finally {
       await again.close();
     }

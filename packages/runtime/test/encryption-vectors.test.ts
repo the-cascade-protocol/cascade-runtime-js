@@ -297,6 +297,18 @@ interface KnownAnswer13 extends Positive {
     readonly plaintext: string;
     readonly sealed: string;
   };
+  /** A commit after the index: its delta, and the file it names. */
+  readonly delta?: {
+    readonly stored: string;
+    readonly plaintext: string;
+    readonly sealed: string;
+    readonly file: {
+      readonly path: string;
+      readonly plaintext: string;
+      readonly stored: string;
+      readonly sealed: string;
+    };
+  };
 }
 
 async function knownAnswers13(): Promise<readonly KnownAnswer13[]> {
@@ -313,6 +325,13 @@ async function pod13Of(vector: KnownAnswer13) {
   for (const { stored, sealed } of vector.files)
     await memory.write(stored, bytesOf(sealed));
   await memory.write(vector.index.stored, bytesOf(vector.index.sealed));
+  if (vector.delta !== undefined) {
+    await memory.write(
+      vector.delta.file.stored,
+      bytesOf(vector.delta.file.sealed),
+    );
+    await memory.write(vector.delta.stored, bytesOf(vector.delta.sealed));
+  }
   return memory;
 }
 
@@ -348,12 +367,16 @@ describe("Matching a 1.3 pod's sealing against known answers · SealedIndex.open
           const files = new EncryptedFiles(memory, key, {
             index: await SealedIndex.open(memory, key),
           });
+          const held = [
+            ...vector.files,
+            ...(vector.delta ? [vector.delta.file] : []),
+          ];
           assert.deepEqual(
             await files.list(""),
-            vector.files.map(({ path }) => path).sort(),
+            held.map(({ path }) => path).sort(),
             vector.id,
           );
-          for (const { path, plaintext } of vector.files)
+          for (const { path, plaintext } of held)
             assert.equal(
               text(await files.read(path)),
               plaintext,
@@ -387,7 +410,7 @@ describe("Matching a 1.3 pod's sealing against known answers · SealedIndex.open
   });
 
   describe("given EncryptedFiles over a new header's sealed index", () => {
-    it("stores each file at `sealed/` and the hex HMAC, under HKDF of the data key, of its path, a zero byte and its tag; sealed bound to `cascade-pod-resource`, `3` and its path; named by an index bound to `cascade-pod-index`, `3`", async () => {
+    it("stores each file at `sealed/` and the hex HMAC, under HKDF of the data key, of its path, a zero byte and its tag; sealed bound to `cascade-pod-resource`, `3` and its path; named by an index bound to `cascade-pod-index`, `4`", async () => {
       const { derive } = recordingDerive();
       const made = await newHeader(SECRET, derive);
       const { bytes, key } = made;
@@ -420,7 +443,7 @@ describe("Matching a 1.3 pod's sealing against known answers · SealedIndex.open
             new Uint8Array([
               ...encoded("cascade-pod-index"),
               0,
-              ...encoded("3"),
+              ...encoded("4"),
             ]),
           ),
         ),
@@ -501,12 +524,16 @@ describe("Matching a 1.4 pod's key wrap against known answers · newHeader(), op
           const files = new EncryptedFiles(memory, opened, {
             index: await SealedIndex.open(memory, opened),
           });
+          const held = [
+            ...vector.files,
+            ...(vector.delta ? [vector.delta.file] : []),
+          ];
           assert.deepEqual(
             await files.list(""),
-            vector.files.map(({ path }) => path).sort(),
+            held.map(({ path }) => path).sort(),
             vector.id,
           );
-          for (const { path, plaintext } of vector.files)
+          for (const { path, plaintext } of held)
             assert.equal(text(await files.read(path)), plaintext, path);
         }
         for (const wrong of vector.mustNotOpenWith)

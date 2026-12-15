@@ -1,5 +1,5 @@
 {
-  "description": "Known-answer vectors for a version 1.3 pod header and the resources sealed under it (resourceFormat 3): the data key is wrapped under an Argon2id key; each resource is AES-256-GCM sealed under it with the additional data `cascade-pod-resource 0x00 3 0x00 <path>` and stored at `sealed/<two letters>/<the rest>`, the lower-case hex of HMAC-SHA-256 under HKDF-SHA-256(data key, no salt, info `cascade-pod-names`) of `<path> 0x00 <its GCM tag>`; the sealed index, at `sealed/index/<n>` for its counter n, is the UTF-8 JSON `{\"counter\":n,\"files\":[[path, name, tag in hex], ...]}` sorted by path, sealed with the additional data `cascade-pod-index 0x00 3`. Every value was computed by an implementation other than the runtime's; a reader must open each pod to the plaintexts stated. Plain JSON: nothing here needs the runtime to be read.",
+  "description": "Known-answer vectors for a version 1.3 pod header and the resources sealed under it (resourceFormat 3): the data key is wrapped under an Argon2id key; each resource is AES-256-GCM sealed under it with the additional data `cascade-pod-resource 0x00 3 0x00 <path>` and stored at `sealed/<two letters>/<the rest>`, the lower-case hex of HMAC-SHA-256 under HKDF-SHA-256(data key, no salt, info `cascade-pod-names`) of `<path> 0x00 <its GCM tag>`; the sealed index is the files at `sealed/index/<n>` for the counters n it holds: the highest whole index, the UTF-8 JSON `{\"counter\":n,\"files\":[[path, name, tag in hex], ...]}` sorted by path, and after it one delta for each later counter, `{\"counter\":n,\"delta\":true,\"files\":[...]}` naming the files written, or written again, by that commit; the pod holds each file of the whole index and then of each delta in order, a later name for a path replacing an earlier. Each is sealed with the additional data `cascade-pod-index 0x00 4`; `cascade-pod-index 0x00 3` sealed one whole index that every write replaced, which a reader of 4 does not read. Every value was computed by an implementation other than the runtime's; a reader must open each pod to the plaintexts stated. Plain JSON: nothing here needs the runtime to be read.",
   "generatedBy": {
     "script": "a one-off Python 3.12 script, not kept; the runtime's code was not used",
     "argon2id": "argon2-cffi 23.1.0 (libargon2, the reference implementation), type id, version 0x13, a 32-byte output, no secret value or associated data",
@@ -15,7 +15,7 @@
       "headerVersion": "1.3",
       "passphrases": ["lantern quartz meadow violet tide ember"],
       "mustNotOpenWith": ["lantern quartz meadow violet tide amber"],
-      "proves": "a 1.3 header whose one wrap uses a new header's parameters (t=3, m=65536, p=1); two resources, one at a non-ASCII path, each stored under the keyed name of its path and tag, and the sealed index naming both",
+      "proves": "a 1.3 header whose one wrap uses a new header's parameters (t=3, m=65536, p=1); two resources, one at a non-ASCII path, each stored under the keyed name of its path and tag, and the sealed index naming both; a third resource, written after the index, that a delta at the next counter names",
       "header": "{\n  \"version\": \"1.3\",\n  \"algorithm\": \"aes-256-gcm\",\n  \"resourceFormat\": 3,\n  \"wraps\": [\n    {\n      \"by\": \"passphrase\",\n      \"label\": \"primary\",\n      \"createdAt\": \"2026-01-01T00:00:00.000Z\",\n      \"kdf\": \"argon2id\",\n      \"kdfParams\": {\n        \"salt\": \"BQwTGiEoLzY9REtSWWBnbg==\",\n        \"t\": 3,\n        \"m\": 65536,\n        \"p\": 1\n      },\n      \"wrappedDek\": \"ERgfJi00O0JJUFdepBGnPeaY5Ppoa8zu2cijIpffTFOWQQlzmzDrZlAN9JhwX/BUoprWUv7D6PLd+OlQ\"\n    }\n  ]\n}\n",
       "files": [
         {
@@ -34,7 +34,18 @@
       "index": {
         "stored": "sealed/index/4",
         "plaintext": "{\"counter\":4,\"files\":[[\"clinical/medications.ttl\",\"a4c9c22a61ecab5ff3f304a1de75fb776b74babf72e8795453f0c03521ad6203\",\"5f41d7b2483adb4b3ef07006621f1d7d\"],[\"records/née-café.ttl\",\"ee2a3f6566a5d7eb89d78a877499355852769b7f7c16f1239482a245967d69f4\",\"dea9098b9b19da0fda09eb1ceb83edf5\"]]}",
-        "sealed": "WmFob3Z9hIuSmaCnItw08WKRE5Ten2uP1xBTCWk7T3YPsjpGfH2auOwBDkJOnpJT//LDBix1/gJxDpkP4/Q0kOqNO6XoMO7hKYk4hMnc52wfpoHgy872exg1sgwBtsVbeu9NEiLcrsYewEG9c9M4wPr8a/vM9rSQvGyqmCIDbNVbC7x8UqJ1k6ABZkd47C2tHWqTkXqSBk6lLimKUMLX2v5NnKf8hKc/y+rLFTKb8KgiK1D4M/i/PmFZ6QWBwLPsiGUlZ/Rmm3upqCFp0Aa8q8nFjCexbbPF0Z19ouQ/qDs8jVaTY7ToF2G/giHPmiC+pkJkT8UlB5y9trBInIvlmuOmudjeNZ+/kJHc8Z0CYnBRRDu0fhJ+CnLspwMctPkNcrsnjtyYZeDWKJQ+UZCZ4WE2jgHLWoM="
+        "sealed": "vp+N2htjNp9DeLBJ4JmTyOHEybr1gtZ9Mf03YqYlHUO5hvVQ3IPW0EpmOHvQUuQBDO9NIZPE9c1y5LBeyMHAg8p/QBdVdbL22a+t8WvbIzvqA3iRiFQEWz3VLA5RkDmE1isPW/y2j68woXsxsT+H40RpaxtA23X06Z+ia2ViP93WzGdBecyuJXC8Jgi6yf7XsxWXrWq1EBGLNsCRWfG3B6e/J3VtxjCa0i+JycaTDEc2mzi0ZXa8dITjCnUzDnD16UjsLd0z6BTDTwn2ze87guQvgkT8ez/e1iy2Pl+ETFKiWeum/7u5QGRlTzjTkCrpPwo2NLOxzbeuQy4WMQlOlLlwEGd1Sd8skYYdHeBpuO0+xXRLznaWQi/91VWsSOTDiz5xV5nKTbcZmsjID8Yx4hiJElyuhSQ="
+      },
+      "delta": {
+        "stored": "sealed/index/5",
+        "plaintext": "{\"counter\":5,\"delta\":true,\"files\":[[\"notes/after-the-index.ttl\",\"14f995926f05a024cf77d516f269ccfa4da8ef5ddef397b6509dd94ded910eac\",\"a4881153763547e25d89259204e946b1\"]]}",
+        "sealed": "dhNjKp/sQosAf4W2JVlm9pDETtLBo96NHPdZZpO/pCyLtYpYxmKgDf6/dMT/Yj9nmG3Vy7YNjt+mHFh1ksKGDNtv9xKQ0zK94NHhJEhK23Ikdnl+6vif6GhlRHCTlzO/OqjLKGNArPB5e5eciyywlaOc/L8ogTwl+qEwCMMwtix6Do9CINhZNXU/Ms42aBRz2Zd7TnC27APQO+OqVe2zgmselBpO+9LYBiIO4EsmWULWTPIxrsTY5NA7Cq370tsCMgl4Ww==",
+        "file": {
+          "path": "notes/after-the-index.ttl",
+          "plaintext": "<#note> a <#Note> .\n",
+          "stored": "sealed/14/f995926f05a024cf77d516f269ccfa4da8ef5ddef397b6509dd94ded910eac",
+          "sealed": "MWU3DMaL5q0Z/OpKivXCTQ7KNI+Mc4aW0WEkyY5Zh56kiBFTdjVH4l2JJZIE6Uax"
+        }
       }
     },
     {
@@ -60,7 +71,7 @@
       "index": {
         "stored": "sealed/index/1",
         "plaintext": "{\"counter\":1,\"files\":[[\"profile/card.ttl\",\"cd81da39e12c24e0102381b46b890d0a684f42127e1530cbc16f34148525127b\",\"573d3652bca7f24cff4faac0341cc28f\"]]}",
-        "sealed": "WmFob3Z9hIuSmaCnaPp3doPEXKbB4LI9wOal23APi4kkXKKoNqT9zdRdgfvSoo6sXqbEaYVnssTLtZ/RvL6XXwxr9ytKz4bWIYUejjdSbExI2xFkF/qHVybN7wZdSRcBQUanGVJUojOdaHCOf2siWXMbLFLTBiWSbr88YvTZjL1EH6EAuXtnWgqdbk78aXAHXblMBEOkpOJ0PZU3mAce+chqHcofPu+TDesSUTzK"
+        "sealed": "LezjyHPlS8oHIecGYsQS0/SV6nDjVGhW2qxMJ8Itir1LvJzNcXt/66GPVLh0zMlatrPjsyCNXWgB8jxMpDJqZQBfGB0pMj3fWyzp7UK5hF40So9XkXw5sJVcQes2mog00Xgydyo3ztvbKpWzy6QBj7247op1cZnXp7KGE9cI7HjazbYNaKH2okydRVwi1OW14cCAMphIGH9l4/J6mA53HVDo1uDvnlZDkCwJK64P"
       }
     }
   ]
