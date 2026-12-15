@@ -863,9 +863,11 @@ export class CorePod {
   /**
    * The outermost call: the writer's head and the acts it holds are moved by its steps before the pod's commit, which
    * can be refused. On any throw they are put back, the acts to be read again from the pod, so that none names an act
-   * the pod does not hold. When `run` finished and the commit was refused, what it wrote is gone and the head is as it
-   * was. When `run` threw, the pod's commit still made what the steps before the throw wrote, and its refusal is not
-   * seen here: the head stays as it was only if the pod still has it as a head, else it is read again at the next act.
+   * the pod does not hold. When `run` finished and the commit was refused (a `Refusal`), what it wrote is gone and the
+   * head is as it was. When the commit threw any other error, it may have landed (a name that could not be flushed after
+   * its link), so the head is dropped, and the next act reads the pod's heads and chains from them. When `run` threw, the
+   * pod's commit still made what the steps before the throw wrote, and its refusal is not seen here: the head stays as it
+   * was only if the pod still has it as a head, else it is read again at the next act.
    */
   async #committed<T>(
     together: NonNullable<Files["together"]>,
@@ -885,9 +887,13 @@ export class CorePod {
       this.#chain.clear();
       this.#revision = undefined;
       if (!ran) await this.#headAfterThrow(head, headHeld);
-      else {
+      else if (error instanceof Refusal) {
+        // Only a refusal says the commit did not stand.
         this.#head = head;
         this.#headHeld = headHeld;
+      } else {
+        this.#head = undefined;
+        this.#headHeld = false;
       }
       throw error;
     } finally {

@@ -3,6 +3,14 @@ import { before, describe, it } from "node:test";
 import { appleHealthExport } from "@cascade-runtime/apple-health";
 import { archivedFiles } from "../src/archives.js";
 import { CorePod, type CorePodOptions, podRevision } from "../src/core-pod.js";
+import {
+  type DeriveKey,
+  EncryptedFiles,
+  madeNewPod,
+  newHeader,
+  SEALED_INDEX,
+  SealedIndex,
+} from "../src/encryption.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { parseGraph } from "../src/graph.js";
 import { randomId } from "../src/ids.js";
@@ -740,6 +748,27 @@ class FailingCall extends MemoryFiles {
   }
 }
 
+/**
+ * Files whose commit lands and then throws, as a flush of a name does that fails after the link: everything the call wrote
+ * stays, and the call still fails with an error that is no refusal.
+ */
+class LandingThenThrowing extends MemoryFiles {
+  throws = false;
+  #depth = 0;
+
+  async together<T>(run: () => Promise<T>): Promise<T> {
+    this.#depth += 1;
+    try {
+      const result = await run();
+      if (this.#depth === 1 && this.throws)
+        throw new Error("the name could not be flushed");
+      return result;
+    } finally {
+      this.#depth -= 1;
+    }
+  }
+}
+
 describe("A write call that throws, or whose commit is refused · CorePod", () => {
   const entry = async (name: string) => {
     const source = await vocabulary();
@@ -752,11 +781,7 @@ describe("A write call that throws, or whose commit is refused · CorePod", () =
   };
 
   /** The acts the pod holds make one chain: one head, and no act naming a parent the pod does not hold. */
-  async function assertChained(
-    files: MemoryFiles,
-    pod: CorePod,
-    count: number,
-  ) {
+  async function assertChained(files: Files, pod: CorePod, count: number) {
     const snapshots = new Set<string>();
     const parents = new Set<string>();
     for (const path of await files.list(""))
@@ -805,6 +830,75 @@ describe("A write call that throws, or whose commit is refused · CorePod", () =
       undefined,
     );
     await assertChained(files, pod, 2);
+  });
+
+  it("chains the next act from what the pod holds when a commit lands and still throws, so that one chain holds every write", async () => {
+    const files = new LandingThenThrowing(ADDRESS);
+    const pod = new CorePod(await options(files));
+    await pod.create();
+    await pod.enter(await entry("entry"));
+    files.throws = true;
+    await assert.rejects(
+      pod.enter(await entry("second-entry")),
+      /could not be flushed/,
+    );
+    files.throws = false;
+    assert.equal(
+      (await pod.enter(await entry("third-entry"))).refused,
+      undefined,
+    );
+    await assertChained(files, pod, 3);
+  });
+
+  /** A sealed pod, whose commit of its index is made and then fails to flush the name of the file, as the fsync of a folder does after a link. */
+  it("chains the next act from the acts the pod holds when the pod's index lands and its name then fails to flush, and a pod opened again holds one chain with every write", async () => {
+    const derive: DeriveKey = async (secret, salt) =>
+      new Uint8Array(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new Uint8Array([...secret, ...salt]),
+        ),
+      );
+    const SECRET = "abacus abdomen abdominal abide abiding zoom";
+    class FlushFailing extends MemoryFiles {
+      failing = false;
+      override async writeNew(
+        path: string,
+        bytes: Uint8Array,
+        flushed?: boolean,
+      ): Promise<boolean> {
+        const made = await super.writeNew(path, bytes);
+        if (this.failing && made && path.startsWith(`${SEALED_INDEX}/`)) {
+          this.failing = false;
+          throw Object.assign(new Error("EIO: the folder did not flush"), {
+            code: "EIO",
+          });
+        }
+        void flushed;
+        return made;
+      }
+    }
+    const raw = new FlushFailing(ADDRESS);
+    const made = await newHeader(SECRET, derive);
+    assert.ok(await madeNewPod(raw, made));
+    const opened = async () => {
+      const index = await SealedIndex.open(raw, made.key);
+      return new EncryptedFiles(raw, index.key, { index });
+    };
+    const files = await opened();
+    const pod = new CorePod(await options(files));
+    await pod.create();
+    await pod.enter(await entry("entry"));
+    raw.failing = true;
+    await assert.rejects(
+      pod.enter(await entry("second-entry")),
+      /did not flush/,
+    );
+    const third = await pod.enter(await entry("third-entry"));
+    assert.equal(third.refused, undefined);
+    await assertChained(files, pod, 3);
+
+    await assertChained(await opened(), pod, 3);
   });
 
   /**

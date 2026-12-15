@@ -1895,6 +1895,13 @@ export class SealedIndex {
       await this.#flushLoose(staged);
       committed = await this.#commit(whole);
     } catch (error) {
+      // A name that fails to flush after its link throws with the commit landed: the index then held is the pod's as it
+      // stored it, not as it was, and the write is still reported failed. A refusal is not that.
+      if (
+        !(error instanceof Refusal) &&
+        (await this.#survived().catch(() => false))
+      )
+        throw error;
       this.#unstaged();
       throw error;
     }

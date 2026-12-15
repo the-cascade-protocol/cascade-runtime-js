@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -486,8 +494,8 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
       ]);
     });
 
-    it("passes over a folder that cannot be flushed (EINVAL, ENOTSUP, EISDIR), and fails the write on EIO and any other error", async () => {
-      for (const code of ["EINVAL", "ENOTSUP", "EISDIR"]) {
+    it("passes over a folder that cannot be flushed (EINVAL, ENOTSUP, ENOSYS, EISDIR, EBADF), and fails the write on EIO and any other error", async () => {
+      for (const code of ["EINVAL", "ENOTSUP", "ENOSYS", "EISDIR", "EBADF"]) {
         const made = await traced({ platform: "linux" }, code, (files) =>
           files.writeNew(`w/${code}`, bytes("1"), true),
         );
@@ -526,12 +534,85 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
       assert.equal(made.failure, undefined);
       assert.deepEqual(
         made.events.filter((event) => event.startsWith("open")),
-        Array(4).fill("open temp as"),
+        Array(4).fill(
+          `open temp ${constants.O_WRONLY | constants.O_CREAT | (constants.O_SYNC ?? 0) | constants.O_TRUNC}`,
+        ),
       );
       assert.ok(
         made.events.every((event) => !event.includes("sync")),
         made.events.join("\n"),
       );
+    });
+
+    /** Plants a file at the first temp name a write opens, as a crashed write of a process with the same id leaves, under the permission model. */
+    async function withStaleTemp(
+      refuseLinks: boolean,
+      doing: (files: FolderFiles, at: string) => Promise<unknown>,
+    ): Promise<{ failure: unknown; at: string }> {
+      const fs = createRequire(import.meta.url)("node:fs/promises") as Calls;
+      const open = fs.open as NonNullable<Calls[string]>;
+      const at = await mkdtemp(join(folder, "stale-"));
+      let planted = false;
+      const opening = mock.method(fs, "open", async (...args: unknown[]) => {
+        const path = String(args[0]);
+        if (!planted && path.endsWith(".writing")) {
+          planted = true;
+          await writeFile(path, "stale bytes of a crashed write");
+        }
+        return open(...args);
+      });
+      syncBuiltinESMExports();
+      Object.defineProperty(process, "permission", {
+        value: {},
+        configurable: true,
+      });
+      try {
+        const files = new FolderFiles(at, POD, { refuseLinks });
+        let failure: unknown;
+        await doing(files, at).catch((error: unknown) => {
+          failure = error;
+        });
+        return { failure, at };
+      } finally {
+        Reflect.deleteProperty(process, "permission");
+        opening.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
+
+    it("never writes onto a temp file left at its name under the permission model: a folder that refuses links refuses it, then writes whole once it is gone", async () => {
+      const made = await withStaleTemp(true, (files) =>
+        files.write("held.json", bytes("new")),
+      );
+      assert.equal(
+        (made.failure as NodeJS.ErrnoException | undefined)?.code,
+        "EEXIST",
+      );
+      assert.deepEqual(
+        (await readdir(made.at)).filter((name) => name.endsWith(".writing")),
+        [],
+      );
+      assert.equal(
+        await new FolderFiles(made.at, POD).read("held.json"),
+        undefined,
+      );
+      const files = new FolderFiles(made.at, POD, { refuseLinks: true });
+      await files.write("held.json", bytes("new"));
+      assert.equal(text(await files.read("held.json")), "new");
+    });
+
+    it("empties a temp file left at its name under the permission model, in a folder that follows links, so that what is renamed in is what was written", async () => {
+      for (const write of ["write", "writeNew", "writeFlushed"] as const) {
+        const made = await withStaleTemp(false, (files) =>
+          files[write]("held.json", bytes("new")),
+        );
+        assert.equal(made.failure, undefined, write);
+        assert.equal(
+          await readFile(join(made.at, "held.json"), "utf8"),
+          "new",
+          write,
+        );
+      }
     });
   });
 

@@ -92,7 +92,9 @@ const renamedOver = (from: string, to: string): Promise<void> =>
 /**
  * Writes the file as `writeFile` does, new, and flushes its bytes to storage before closing it. Node's permission model
  * refuses `fsync` on a handle, so there each write goes to storage as it is made, by a handle opened to do that; every
- * write is made so there, flushed or not, because `flush` can do nothing for it afterwards.
+ * write is made so there, flushed or not, because `flush` can do nothing for it afterwards. There the file is opened by
+ * flags, as `writeFile` opens it: created exclusively when `isNew`, so that a link or a file left at the temp name is
+ * refused and never written through or onto, and truncated otherwise, so that bytes left by a crashed write are gone.
  */
 async function writtenAndFlushed(
   path: string,
@@ -100,7 +102,10 @@ async function writtenAndFlushed(
   isNew: boolean,
 ): Promise<void> {
   const permitted = process.permission !== undefined;
-  const handle = await open(path, permitted ? "as" : isNew ? "wx" : "w");
+  const handle = await open(
+    path,
+    permitted ? writeThrough(isNew) : isNew ? "wx" : "w",
+  );
   try {
     await handle.writeFile(bytes);
     if (!permitted) await handle.sync();
@@ -109,8 +114,24 @@ async function writtenAndFlushed(
   }
 }
 
-/** The codes of a system that cannot flush a folder: no such call on it, or no folder to open for it. Any other failure is a failed flush. */
-const NO_FOLDER_FLUSH = new Set(["EINVAL", "ENOTSUP", "EISDIR"]);
+/** The flags of a write-through open for writing only, that creates the file, and fails on one there when `isNew`, else empties it. O_SYNC is no flag on Windows. */
+const writeThrough = (isNew: boolean): number =>
+  constants.O_WRONLY |
+  constants.O_CREAT |
+  (constants.O_SYNC ?? 0) |
+  (isNew ? constants.O_EXCL : constants.O_TRUNC);
+
+/**
+ * The codes of a system that cannot flush a folder: no such call on it (EINVAL, ENOTSUP, ENOSYS: some network and FUSE
+ * file systems), no folder to open for it (EISDIR), or a handle it will not flush (EBADF). Any other failure is a failed flush.
+ */
+const NO_FOLDER_FLUSH = new Set([
+  "EINVAL",
+  "ENOTSUP",
+  "ENOSYS",
+  "EISDIR",
+  "EBADF",
+]);
 
 /**
  * Flushes a folder's entries, so a rename or a link in it survives a power cut. A system that cannot flush a folder
@@ -480,7 +501,9 @@ export class FolderFiles implements Files {
   }
 
   /**
-   * Flushes the bytes of each file there is to storage, several at once, then each folder they are in. A file another
+   * Flushes the bytes of each file there is to storage, several at once, then each folder they are in, except on Windows,
+   * which opens no folder for a flush: there a file's own flush writes its directory entry with it, on NTFS, as
+   * `flushedEntry` relies on. A file another
    * process removed since it was written is passed over. Under Node's permission model, which refuses `fsync` on a
    * handle, it flushes nothing, and needs to flush nothing: every write there goes to storage as it is made.
    */
