@@ -109,6 +109,8 @@ export interface Head {
   readonly snapshot: string;
   readonly setHash: string;
   readonly set?: KeptSet;
+  /** The path of the act file that holds the snapshot, which the writer reads to see the pod holds it; none in a head kept without it. */
+  readonly act?: string;
 }
 
 /** What a step did. */

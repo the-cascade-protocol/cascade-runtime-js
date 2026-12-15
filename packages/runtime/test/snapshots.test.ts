@@ -908,6 +908,90 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
     });
   });
 
+  /**
+   * A writer handed the head it kept at its first step looks at the act file the head names, not at every act file
+   * of the pod, to see that the pod holds the head's snapshot: a pod keeps one act file for each act it ever wrote.
+   */
+  describe("given a writer opened again with the head, at its first step", () => {
+    let outcome: Kept<{
+      head: Head;
+      acts: string[];
+      readByHead: ReadonlySet<string>;
+      readWithout: ReadonlySet<string>;
+      snapshot: Awaited<ReturnType<typeof snapshotIn>>;
+      firstParent: string;
+      setHash: string;
+    }>;
+
+    before(async () => {
+      outcome = await kept(async () => {
+        const { local, replayed: story } = await cleosReplay();
+        const pod = new RecordsReads(await copied(story.pod));
+        const first = await cleosWriter(pod, await replayHead());
+        await enterInto(first, "second-entry");
+        const head = first.head;
+        assert.ok(head !== undefined, "the first session kept no head");
+        const acts = (await pod.list("")).filter((path) =>
+          local.layout.inActFolder(path),
+        );
+        pod.reads.clear();
+        const { actFile } = await enterInto(
+          await cleosWriter(pod, head),
+          "third-entry",
+        );
+        const readByHead = new Set(pod.reads);
+        const bare: Head = {
+          snapshot: head.snapshot,
+          setHash: head.setHash,
+          ...(head.set === undefined ? {} : { set: head.set }),
+        };
+        const without = new RecordsReads(await copied(story.pod));
+        const again = await cleosWriter(without, await replayHead());
+        await enterInto(again, "second-entry");
+        without.reads.clear();
+        await enterInto(await cleosWriter(without, bare), "third-entry");
+        return {
+          head,
+          acts,
+          readByHead,
+          readWithout: new Set(without.reads),
+          snapshot: await snapshotIn(pod, actFile),
+          firstParent: head.snapshot,
+          setHash: await setHashOf(pod, local.layout, actFile),
+        };
+      });
+    });
+
+    it("keeps the path of the act file that holds its snapshot", () => {
+      const { head, acts } = got(outcome);
+      assert.ok(head.act !== undefined && acts.includes(head.act), head.act);
+    });
+
+    it("reads no act file but the head's", () => {
+      const { head, acts, readByHead } = got(outcome);
+      assert.ok(acts.length > 1, "the pod holds one act file");
+      assert.deepEqual(
+        acts.filter((path) => readByHead.has(path) && path !== head.act),
+        [],
+      );
+    });
+
+    it("chains its snapshot to the head's and writes the set hash of the whole set", () => {
+      const { snapshot, firstParent, setHash: whole } = got(outcome);
+      assert.deepEqual(snapshot.values("firstParentSnapshot"), [firstParent]);
+      assert.deepEqual(snapshot.values("mergedParentSnapshot"), []);
+      assert.deepEqual(snapshot.values("setHash"), [whole]);
+    });
+
+    it("reads every act file when the head names none", () => {
+      const { acts, readWithout } = got(outcome);
+      assert.deepEqual(
+        acts.filter((path) => !readWithout.has(path)),
+        [],
+      );
+    });
+  });
+
   /** The same, with the head the first session kept handed back without its `set`. */
   describe("given a writer handed the head without the set", () => {
     let outcome: Kept<{ untouched: string[]; reads: ReadonlySet<string> }>;
