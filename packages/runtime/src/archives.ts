@@ -423,8 +423,16 @@ export class ArchivedFiles implements Files {
     this.#newStore = newStore;
     this.iri = files.iri;
     this.#folder = folder.endsWith("/") ? folder : `${folder}/`;
-    const { writeAll, writeMany, writeNew, replace, remove, identities } =
-      files;
+    const {
+      writeAll,
+      writeMany,
+      writeNew,
+      writeFlushed,
+      flush,
+      replace,
+      remove,
+      identities,
+    } = files;
     if (identities !== undefined)
       this.identities = async (paths) => {
         const held = await this.#index();
@@ -461,6 +469,17 @@ export class ArchivedFiles implements Files {
         if ((await this.#index()).has(path)) return false;
         return writeNew.call(files, path, bytes, flushed);
       };
+    if (writeFlushed !== undefined)
+      this.writeFlushed = async (pathOrIri, bytes) => {
+        for (const [path, kept] of await this.#kept([[pathOrIri, bytes]]))
+          await writeFlushed.call(files, path, kept);
+      };
+    if (flush !== undefined)
+      this.flush = (pathsOrIris) =>
+        flush.call(
+          files,
+          pathsOrIris.map((pathOrIri) => relative(this, pathOrIri)),
+        );
     if (replace !== undefined)
       this.replace = async (pathOrIri, bytes, holds) => {
         const path = this.#path(pathOrIri);
@@ -505,6 +524,13 @@ export class ArchivedFiles implements Files {
     bytes: Uint8Array,
     flushed?: boolean,
   ) => Promise<boolean>;
+  /** Written whole and flushed to storage as the host does; a file an archive holds with the same bytes is not written. */
+  readonly writeFlushed?: (
+    pathOrIri: string,
+    bytes: Uint8Array,
+  ) => Promise<void>;
+  /** Flushed as the host does: what a commit's index names reaches storage before the index does. */
+  readonly flush?: (pathsOrIris: readonly string[]) => Promise<void>;
   readonly replace?: (
     pathOrIri: string,
     bytes: Uint8Array,

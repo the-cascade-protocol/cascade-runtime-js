@@ -21,9 +21,11 @@ import {
   Unopened,
 } from "../src/encryption.js";
 import { type Files, MemoryFiles, sameBytes } from "../src/files.js";
+import { archivedFiles } from "../src/archives.js";
 import { FolderFiles } from "../src/node/folder-files.js";
 import { PowerCut } from "./power-cut.js";
 import { Refusal } from "../src/step.js";
+import { layout as vocabularyLayout } from "./vocabulary.js";
 
 const SECRET = "abacus abdomen abdominal abide abiding zoom";
 const text = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
@@ -1610,9 +1612,9 @@ describe("Losing power part way through a write · SealedIndex, EncryptedFiles",
   const WORK = ["call 1", "call 2", "call 3", "settle"] as const;
 
   /** The workload, up to the cut: which of its steps was running, or `WORK.length` when it ended. */
-  async function worked(cutAt: number) {
+  async function worked(cutAt: number, over: Over = (files) => files) {
     const files = new PowerCut();
-    const { pod } = await longPod(files, 50);
+    const { pod } = await longPod(over(files), 50);
     await call(pod, 0);
     files.arm();
     files.cutAt = cutAt;
@@ -1630,14 +1632,18 @@ describe("Losing power part way through a write · SealedIndex, EncryptedFiles",
     return { files, running };
   }
 
-  it("opens, whatever step of a write call or a compaction the power is lost at, with every call that finished, the call that did not whole or not there, and writes on", async () => {
-    const { files: whole, running } = await worked(Infinity);
+  /** The files a pod is written through, over the ones that lose power. */
+  type Over = (files: Files) => Files;
+
+  /** A pod opened whatever step the power is lost at, with every call that finished, the call that did not whole or not there. */
+  async function opensAtEveryCut(over: Over) {
+    const { files: whole, running } = await worked(Infinity, over);
     assert.equal(running, WORK.length);
     const steps = whole.steps;
     assert.ok(steps >= 20, `${steps} steps`);
     for (const loose of ["absent", "empty"] as const)
       for (let cutAt = 1; cutAt <= steps; cutAt++) {
-        const { files, running: at } = await worked(cutAt);
+        const { files, running: at } = await worked(cutAt, over);
         const where = `${loose}, cut at step ${cutAt} of ${WORK[at] ?? "the end"}`;
         const disk = await files.crashed(loose);
         const again = await reopened(disk);
@@ -1678,5 +1684,13 @@ describe("Losing power part way through a write · SealedIndex, EncryptedFiles",
           where,
         );
       }
+  }
+
+  it("opens, whatever step of a write call or a compaction the power is lost at, with every call that finished, the call that did not whole or not there, and writes on", () =>
+    opensAtEveryCut((files) => files));
+
+  it("does so for a pod held through ArchivedFiles, which flushes a commit's sealed files before the index that names them", async () => {
+    const layout = await vocabularyLayout();
+    await opensAtEveryCut((files) => archivedFiles(files, layout));
   });
 });

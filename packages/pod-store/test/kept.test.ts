@@ -779,8 +779,9 @@ test("a file rewritten in place from outside, beside files that arrived, is not 
 
 test("a file taken away from outside beside files that arrived, makes the store again", async () => {
   const { pod, beside, arrive } = await arriving();
-  await arrive();
+  // A file the store holds: the first listed after the arrival may be one that arrived, which the store never held.
   const gone = (await pod.list("records/"))[0] as string;
+  await arrive();
   (pod as MemoryFiles).remove([gone]);
   const taken = await keptStore(pod, ADDRESS, beside, inputs);
   assert.equal(taken.made, true);

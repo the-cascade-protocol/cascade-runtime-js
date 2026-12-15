@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { before, describe, it } from "node:test";
+import { before, describe, it, mock } from "node:test";
 import { type Files, MemoryFiles, readText } from "../src/files.js";
 import { Graph } from "../src/graph.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
@@ -386,6 +386,184 @@ describe("Reading only the rows a pod's codes find · References.rows(), rowsByC
       const references = await over(files, reads);
       await references.warm(terms);
       assert.ok(reads.includes(`${stem(VERSION.groups)}${CODES}`));
+    });
+  });
+
+  /**
+   * A table holds a code index of every code it has, which a session that asks for a few codes must not parse whole. The
+   * codes asked are found by their keys in the index's text, so a key is read as the code it names, whatever characters
+   * the code holds, and a code that is another's prefix or another row's subject is not mistaken for it.
+   */
+  describe("given a version whose code index holds hundreds of codes", () => {
+    const AWKWARD = [
+      "urn:code:a,b",
+      "urn:code:c:",
+      "urn:code:f%22:%5B",
+      'say "hi"',
+      "a\\b,\\u00e9\n",
+      "urn:code:\u00e9",
+      "urn:code:1",
+      "urn:code:10",
+      "urn:row:0005",
+      "foundBy",
+      "rows",
+    ];
+    const CODES_OF = [
+      ...AWKWARD,
+      ...Array.from({ length: 300 }, (_, at) => `urn:code:n${at}`),
+    ];
+    const ROW = (at: number) => `urn:row:${String(at).padStart(4, "0")}`;
+    /** The rows that map each code to a target: two rows find `urn:code:1`, and one finds each other code. */
+    const WIDE: [string, string][] = CODES_OF.map((code, at) => [
+      ROW(at),
+      code,
+    ]);
+    WIDE.push([ROW(CODES_OF.length), "urn:code:1"]);
+    let wide: MemoryFiles;
+
+    const expected = (...codes: string[]): string[] =>
+      WIDE.filter(([, code]) => codes.includes(code))
+        .map(([row]) => row)
+        .sort();
+
+    before(async () => {
+      const object = (code: string): string =>
+        code.startsWith("urn:")
+          ? `<${code}>`
+          : `"${code.replace(/[\\"]/g, "\\$&").replace(/\n/g, "\\n")}"`;
+      const lines = WIDE.map(
+        ([row, code]) =>
+          `<${row}> <${OWL}annotatedSource> ${object(code)} .\n<${row}> <${OWL}annotatedTarget> <urn:group:flu> .`,
+      ).join("\n");
+      const rows = `${lines}\n`;
+      const index = rowsByCode(await newStore().parse(rows, "urn:x"), [
+        `${OWL}annotatedSource`,
+      ]);
+      assert.ok(index);
+      wide = await copy();
+      await wide.write(`${stem(VERSION.groups)}.ttl`, enc(rows));
+      await wide.write(`${stem(VERSION.groups)}${CODES}`, index);
+    });
+
+    it("returns the rows each code finds, whatever the code holds, and none for a code with no row", async () => {
+      const references = await over(wide);
+      for (const code of [...CODES_OF, "urn:code:absent", "urn:code:"])
+        assert.deepEqual(
+          subjectsOf(await references.rows(VERSION.groups, find(code))),
+          expected(code),
+          code,
+        );
+    });
+
+    it("returns the rows of every code asked together, as many as it takes to read the index whole", async () => {
+      const references = await over(wide);
+      for (const asked of [AWKWARD, CODES_OF.slice(0, 30), CODES_OF])
+        assert.deepEqual(
+          subjectsOf(await references.rows(VERSION.groups, find(...asked))),
+          expected(...asked),
+        );
+    });
+
+    it("reads none of the version's rows when the codes asked find none", async () => {
+      const reads: string[] = [];
+      const references = await over(wide, reads);
+      assert.deepEqual(
+        await references.rows(VERSION.groups, find("urn:code:absent")),
+        [],
+      );
+      assert.equal(reads.includes(`${stem(VERSION.groups)}.ttl`), false);
+      assert.equal(reads.includes(`${stem(VERSION.groups)}${CODES}`), true);
+    });
+
+    /** A copy of the wide version's files whose code index is changed by `damage`. */
+    const damaged = async (
+      damage: (index: string) => string,
+    ): Promise<MemoryFiles> => {
+      const made = new MemoryFiles(wide.iri);
+      for (const path of await wide.list(""))
+        await made.write(path, (await wide.read(path)) ?? new Uint8Array());
+      const path = `${stem(VERSION.groups)}${CODES}`;
+      const text = new TextDecoder().decode(await made.read(path));
+      const changed = damage(text);
+      assert.notEqual(changed, text);
+      await made.write(path, enc(changed));
+      return made;
+    };
+
+    it("reads every row when the index is damaged in the middle, whichever codes are asked, as an index that cannot be trusted", async () => {
+      for (const [what, damage, asked] of [
+        [
+          "a key mangled, the code asked elsewhere",
+          (index: string) =>
+            index.replace('"urn:code:n200":[', '"urn:code:n200"[]'),
+          "urn:code:n7",
+        ],
+        [
+          "the key of the code asked mangled",
+          (index: string) =>
+            index.replace('"urn:code:n150":[', '"urn:code:n150:['),
+          "urn:code:n150",
+        ],
+        [
+          "a subject left unquoted",
+          (index: string) =>
+            index.replace(
+              '"urn:code:n90":["urn:row',
+              '"urn:code:n90":[urn:row',
+            ),
+          "urn:code:n7",
+        ],
+      ] as const) {
+        const reads: string[] = [];
+        const references = await over(await damaged(damage), reads);
+        const rows = await references.rows(VERSION.groups, find(asked));
+        assert.equal(reads.includes(`${stem(VERSION.groups)}.ttl`), true, what);
+        assert.ok(
+          expected(asked).every((row) => subjectsOf(rows).includes(row)),
+          what,
+        );
+      }
+    });
+
+    it("refuses a version whose rows file is missing, whether or not the index finds the codes asked", async () => {
+      const files = new MemoryFiles(wide.iri);
+      for (const path of await wide.list(""))
+        await files.write(path, (await wide.read(path)) ?? new Uint8Array());
+      await files.remove([`${stem(VERSION.groups)}.ttl`]);
+      for (const code of ["urn:code:absent", "urn:code:n7"])
+        await assert.rejects(
+          (await over(files)).rows(VERSION.groups, find(code)),
+          (error: unknown) =>
+            error instanceof Refusal && /holds no rows for/.test(error.message),
+          code,
+        );
+    });
+
+    it("parses none of the index to return the rows of a few codes", async () => {
+      const references = await over(wide);
+      const parsed: number[] = [];
+      const parse = JSON.parse;
+      const spy = mock.method(JSON, "parse", (text: string, ...rest: []) => {
+        parsed.push(text.length);
+        return parse(text, ...rest);
+      });
+      try {
+        assert.deepEqual(
+          subjectsOf(
+            await references.rows(
+              VERSION.groups,
+              find("urn:code:n7", "urn:code:1"),
+            ),
+          ),
+          expected("urn:code:n7", "urn:code:1"),
+        );
+      } finally {
+        spy.mock.restore();
+      }
+      assert.ok(
+        parsed.every((length) => length < 1000),
+        `parsed ${parsed.join(" ")} characters`,
+      );
     });
   });
 
