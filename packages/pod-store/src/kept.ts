@@ -14,15 +14,23 @@ import { PodMatcher } from "./matcher.js";
 import { loadedBy, PodIndex } from "./pod-index.js";
 import { Reads } from "./reads.js";
 import type { Referred } from "./short-references.js";
-import { TABLES_INDEX, TableRows, takeTables } from "./tables.js";
+import {
+  dumpTables,
+  restoreTables,
+  TABLES_INDEX,
+  TableRows,
+  type TakenTables,
+  takeTables,
+  tablesGrown,
+} from "./tables.js";
 
 /** The store's SQL, as the package ships it: read from its files on Node, bundled in a browser. */
 export interface StoreSql {
   readonly layout: string;
   readonly derived: string;
   /**
-   * The build of the code that works the store out: on Node a digest of the package's compiled files, in a browser the
-   * runtime's commit. A store kept by another build is made again, so a change to what it works out needs no bump.
+   * The build of the code that works the store out: on Node the stamp of what the package derives (`DERIVE_STAMP`), in a
+   * browser the runtime's commit. A store kept by another build is made again.
    */
   readonly build: string;
 }
@@ -57,6 +65,10 @@ export interface StoreShelf {
     madeBy: string,
     revision: string,
   ): Promise<void>;
+  /** What `keepRows` kept beside the store at `place`: none when nothing is kept, or what is kept is no longer sound. */
+  rowsKept?(place: string): Promise<unknown>;
+  /** Keeps, beside the store at `place`, what a store took in of the reference tables, for the store made after it. */
+  keepRows?(place: string, rows: TakenTables): Promise<void>;
   /**
    * Keeps a copy of a store held in memory at `place`, as `keep` does, and leaves the store open: a browser's, which
    * keeps nothing until it is copied out. A store kept in a file has none.
@@ -106,8 +118,7 @@ export function keptBy(
 export function keptMadeBy(store: PodStore, madeBy: string): boolean {
   try {
     const kept = store.db.prepare("SELECT made_by FROM kept").get() as
-      | { made_by: string }
-      | undefined;
+      { made_by: string } | undefined;
     return kept?.made_by === madeBy;
   } catch {
     return false;
@@ -230,6 +241,9 @@ export async function keptOn(
   /** How many files the store had taken in when it last matched the pod. */
   let synced = 0;
   const caughtUp = !made && arrived !== undefined;
+  // The tables' rows an earlier session found for the pod's codes, which the store made again need not find again.
+  if (made && kept !== undefined)
+    restoreTables(store.db, await shelf.rowsKept?.(kept.path));
   if (made || caughtUp) {
     // Making the store parses the pod's files, which needs the parser ready: a browser's loads with its engine.
     await inputs.parsing?.();
@@ -313,6 +327,11 @@ export async function keptOn(
       else {
         // What this session wrote changed the tables' sizes: the statistics of those that changed enough are taken again.
         store.db.exec("PRAGMA analysis_limit=1000; PRAGMA optimize");
+        // What the tables gave for the pod's codes this session is kept beside the store, so one made again takes it in.
+        if (shelf.keepRows !== undefined && (made || tablesGrown(store.db))) {
+          const taken = dumpTables(store.db);
+          if (taken !== undefined) await shelf.keepRows(kept.path, taken);
+        }
         await shelf.keep(store, kept.path, by, await keptAt(kept));
       }
     },

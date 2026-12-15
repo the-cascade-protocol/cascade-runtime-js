@@ -1,6 +1,12 @@
 import type { Sqlite3Static } from "@sqlite.org/sqlite-wasm";
 import { PodStore } from "./index.js";
-import { keptBy, keptMadeBy, noteKept, type StoreShelf, type StoreSql } from "./kept.js";
+import {
+  keptBy,
+  keptMadeBy,
+  noteKept,
+  type StoreShelf,
+  type StoreSql,
+} from "./kept.js";
 import { openWasmDatabase } from "./wasm-database.js";
 
 /** Where the database file of a store in memory is kept between sessions, by the place `openPod` gives. */
@@ -36,7 +42,9 @@ export function wasmShelf(
         store = made(image);
         if (
           keptBy(store, by, revision) ||
-          (behind !== undefined && keptMadeBy(store, by) && (await behind(store)))
+          (behind !== undefined &&
+            keptMadeBy(store, by) &&
+            (await behind(store)))
         )
           return store;
       } catch {

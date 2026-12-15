@@ -190,7 +190,9 @@ async function takeWhatCodesFind(
     .filter(({ origin }) => tableRows.current(origin));
   if (origins.length === 0) return;
   const signature = bytesToHex(
-    sha256(utf8ToBytes(JSON.stringify(origins.map(({ origin }) => origin).sort()))),
+    sha256(
+      utf8ToBytes(JSON.stringify(origins.map(({ origin }) => origin).sort())),
+    ),
   ).slice(0, 32);
   const values = db
     .prepare(
@@ -230,7 +232,9 @@ async function takeWhatCodesFind(
         ? new Set(
             takenOf
               .all(origin)
-              .map((row) => `${String(row["literal"])} ${String(row["value"])}`),
+              .map(
+                (row) => `${String(row["literal"])} ${String(row["value"])}`,
+              ),
           )
         : undefined;
     const fresh = values.filter(({ value, literal }) =>
@@ -250,6 +254,7 @@ async function takeWhatCodesFind(
       continue;
     }
     putTableRows(db, version, rows, false);
+    grown.add(db);
     db.transaction(() => {
       take(fresh.map(({ value, literal }) => [origin, value, literal]));
     });
@@ -263,6 +268,127 @@ async function takeWhatCodesFind(
 
 /** How many values are looked up one by one in what a version holds; more are read from it whole and compared. */
 const FEW = 64;
+
+/**
+ * What a store took in of the reference tables, in a form kept beside it between sessions: the rows found for the pod's
+ * codes and the values each version was asked for. A version's rows never change, so what its rows found for a value
+ * does not either: a store made again takes these in and asks for the values it has not asked for.
+ */
+export interface TakenTables {
+  readonly format: 1;
+  /** The values asked, each as `[value, literal]`. */
+  readonly values: readonly (readonly [string, number])[];
+  /** The values each version was asked for, by their place in `values`. */
+  readonly taken: Readonly<Record<string, readonly number[]>>;
+  /** Each row, as `[version, subject, predicate, object, datatype]`. */
+  readonly rows: readonly (readonly [string, string, string, string, string])[];
+}
+
+/** The stores that took tables' rows in since a `TakenTables` was last made or restored from them. */
+const grown = new WeakSet<Database>();
+
+/** Whether the store took rows in or noted values taken since it was made or its tables restored, so those kept are old. */
+export function tablesGrown(db: Database): boolean {
+  return grown.has(db);
+}
+
+/** What the store holds of the reference tables, to keep; none when it holds none. */
+export function dumpTables(db: Database): TakenTables | undefined {
+  db.exec(SCHEMA);
+  const index = new Map<string, number>();
+  const values: [string, number][] = [];
+  const taken: Record<string, number[]> = {};
+  for (const row of db
+    .prepare("SELECT origin, value, literal FROM reference_value_taken")
+    .all()) {
+    const value = String(row["value"]);
+    const literal = Number(row["literal"]);
+    const key = `${literal} ${value}`;
+    let at = index.get(key);
+    if (at === undefined) {
+      at = values.length;
+      index.set(key, at);
+      values.push([value, literal]);
+    }
+    (taken[String(row["origin"])] ??= []).push(at);
+  }
+  const rows = db
+    .prepare(
+      "SELECT origin, subject, predicate, object, datatype FROM reference_row",
+    )
+    .all()
+    .map(
+      (row) =>
+        [
+          String(row["origin"]),
+          String(row["subject"]),
+          String(row["predicate"]),
+          String(row["object"]),
+          String(row["datatype"]),
+        ] as const,
+    );
+  if (rows.length === 0 && values.length === 0) return undefined;
+  return { format: 1, values, taken, rows };
+}
+
+/** Whether `kept` is a `TakenTables` as `dumpTables` makes them: anything else is not taken in. */
+function isTaken(kept: unknown): kept is TakenTables {
+  if (typeof kept !== "object" || kept === null) return false;
+  const { format, values, taken, rows } = kept as Record<string, unknown>;
+  const text = (each: unknown) => typeof each === "string";
+  return (
+    format === 1 &&
+    Array.isArray(values) &&
+    values.every(
+      (each) =>
+        Array.isArray(each) &&
+        each.length === 2 &&
+        text(each[0]) &&
+        (each[1] === 0 || each[1] === 1),
+    ) &&
+    typeof taken === "object" &&
+    taken !== null &&
+    Object.values(taken).every(
+      (each) =>
+        Array.isArray(each) &&
+        each.every(
+          (at) => Number.isInteger(at) && at >= 0 && at < values.length,
+        ),
+    ) &&
+    Array.isArray(rows) &&
+    rows.every(
+      (each) => Array.isArray(each) && each.length === 5 && each.every(text),
+    )
+  );
+}
+
+/** Takes in what `dumpTables` made, into a store that holds none of the reference tables' rows; false for anything else. */
+export function restoreTables(db: Database, kept: unknown): boolean {
+  if (!isTaken(kept)) return false;
+  db.exec(SCHEMA);
+  const putRows = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES",
+    5,
+  );
+  const putTaken = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES",
+    3,
+  );
+  db.transaction(() => {
+    putRows(kept.rows);
+    for (const [origin, at] of Object.entries(kept.taken))
+      putTaken(
+        at.map((one) => {
+          const [value, literal] = kept.values[one] as [string, number];
+          return [origin, value, literal];
+        }),
+      );
+  });
+  grown.delete(db);
+  return true;
+}
 
 /** A short name for a set of triples, the same whatever their order. */
 function digest(triples: readonly Triple[]): string {

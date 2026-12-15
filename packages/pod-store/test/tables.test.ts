@@ -316,8 +316,9 @@ test("taking the tables again, for a pod of 500 codes of which one is new, runs 
     get: (target, key) =>
       key === "db"
         ? counted(target.db)
-        : (Reflect.get(target, key) as { bind?: (to: unknown) => unknown })
-            .bind?.(target) ?? Reflect.get(target, key),
+        : ((
+            Reflect.get(target, key) as { bind?: (to: unknown) => unknown }
+          ).bind?.(target) ?? Reflect.get(target, key)),
   });
   await holds(1, 501);
   await takeTables(store, tables);

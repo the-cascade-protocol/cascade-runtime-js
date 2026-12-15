@@ -93,10 +93,28 @@ export class PodIndex {
    */
   async take(files: readonly (string | WrittenFile)[]): Promise<Took> {
     let started = performance.now();
-    const held = this.store.db.prepare("SELECT 1 FROM file WHERE path = ?");
+    // A few files are looked up one by one; many, as a store made takes in, against the paths the store holds.
+    const some = files.length <= FEW;
+    const held = some
+      ? this.store.db.prepare("SELECT 1 FROM file WHERE path = ?")
+      : undefined;
+    const have = some
+      ? undefined
+      : new Set(
+          this.store.db
+            .prepare("SELECT path FROM file")
+            .all()
+            .map((row) => String(row["path"])),
+        );
     const wanted = files
       .map((file) => (typeof file === "string" ? { path: file } : file))
-      .filter(({ path }) => this.#loads(path) && held.get(path) === undefined);
+      .filter(
+        ({ path }) =>
+          this.#loads(path) &&
+          (held === undefined
+            ? !(have as Set<string>).has(path)
+            : held.get(path) === undefined),
+      );
     // Read and parsed several at a time, so one file's read and decryption overlap another's; taken in in order.
     const parsed = await inOrder(
       wanted,
@@ -121,7 +139,7 @@ export class PodIndex {
     let load = 0;
     // One transaction: the files and everything worked out from them land together, or none of it does.
     this.store.transaction(() => {
-      for (const [path, triples] of parsed) this.store.load(path, triples);
+      this.store.loadAll(parsed);
       records = this.#touched.of(since + 1);
       load = performance.now() - started;
       started = performance.now();
@@ -152,6 +170,9 @@ export class PodIndex {
     });
   }
 }
+
+/** How many files a take looks up one by one among those the store holds. */
+const FEW = 64;
 
 /** How many of a take's files are read at once. */
 const READING = 16;
@@ -253,8 +274,7 @@ class Touched {
         .map((row) => String(row["member"]));
       if (named.length > 0) {
         const members = JSON.stringify(named);
-        for (const statement of this.#by)
-          add(statement.all(members), "record");
+        for (const statement of this.#by) add(statement.all(members), "record");
       }
     }
     add(this.#subject.all(first), "record");

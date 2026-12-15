@@ -25,7 +25,8 @@ import {
 } from "@cascade-runtime/runtime";
 import { openDatabase, thisRuntime } from "@cascade-runtime/runtime/node";
 import { type Kept, keptStore } from "../src/node.js";
-import { vocabulary } from "./fixtures.js";
+import { PREFIXES } from "./derived.js";
+import { parsed, vocabulary } from "./fixtures.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // A store kept in a file beside a pod between sessions: opened as it is while the pod is at the revision it was kept at,
@@ -98,7 +99,9 @@ test("a store kept before files arrived from outside takes them in and is kept a
       names(kept.reads.entries({ limit: 500 })).sort();
     const filed = (kept: Kept) =>
       kept.index.store.db
-        .prepare("SELECT count(*) AS n FROM file WHERE path NOT LIKE 'tables/%'")
+        .prepare(
+          "SELECT count(*) AS n FROM file WHERE path NOT LIKE 'tables/%'",
+        )
         .get()?.["n"];
 
     const taken = await keptStore(files, ADDRESS, beside, inputs);
@@ -132,6 +135,80 @@ test("a store kept before files arrived from outside takes them in and is kept a
     assert.equal(Number(filed(removed)), Number(filed(whole)) - 1);
     await removed.close?.();
     await whole.close?.();
+  }
+});
+
+test("a store made again takes in the tables' rows its last session found for the pod's codes, sealed or not, and asks for none of them", async () => {
+  const V1 = "ni:///sha-256;mfQf1uccDdLJ_urp_klfVjRogedk-P026HuAJ7vftqA";
+  const index = await parsed(
+    `${PREFIXES}:ingredients a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${V1}> .
+<${V1}> a prov:Entity ; prov:specializationOf :ingredients ; pav:version "1" .`,
+    "references.ttl",
+  );
+  for (const sealed of [false, true]) {
+    const { files, imported } = await priyasPod();
+    await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+    const at = mkdtempSync(join(folder, "rows-"));
+    const path = join(at, "store.db");
+    let revision = "one";
+    const beside = {
+      path,
+      revision: () => Promise.resolve(revision),
+      ...(sealed ? sealing : {}),
+    };
+    const asked: string[] = [];
+    const matching = {
+      ...inputs,
+      matcher: () =>
+        Promise.resolve({
+          tables: {
+            index,
+            rows: () => Promise.reject(new Error("no version is read whole")),
+            rowsAbout: (
+              _version: string,
+              found: { readonly literals: ReadonlySet<string> },
+            ) => {
+              asked.push(...found.literals);
+              return Promise.resolve(
+                parsed(
+                  `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> .
+                   :row a owl:Axiom ; owl:annotatedSource <urn:code:1> .`,
+                  "rows.ttl",
+                ),
+              );
+            },
+          },
+          ruleList: () => Promise.resolve(undefined),
+        }),
+    };
+    const first = await keptStore(files, ADDRESS, beside, matching);
+    assert.equal(first.made, true);
+    assert.ok(
+      asked.length > 0,
+      "the first make asks the tables for the pod's codes",
+    );
+    const rowsOf = (kept: Kept) =>
+      kept.index.store.db
+        .prepare("SELECT count(*) AS n FROM reference_row")
+        .get()?.["n"];
+    const rows = rowsOf(first);
+    assert.ok(Number(rows) > 0);
+    await first.close?.();
+    const found = asked.length;
+
+    // The store is gone, as after a session killed while it had the store open, or a file removed from the pod.
+    revision = "two";
+    for (const each of [path, `${path}-kept`]) rmSync(each, { force: true });
+    const again = await keptStore(files, ADDRESS, beside, matching);
+    assert.equal(again.made, true);
+    assert.equal(
+      asked.length,
+      found,
+      `sealed: ${sealed}: no code is asked for again`,
+    );
+    assert.equal(rowsOf(again), rows);
+    await again.close?.();
+    if (sealed) assert.deepEqual(inTheClear(at, [...new Set(asked)]), []);
   }
 });
 
