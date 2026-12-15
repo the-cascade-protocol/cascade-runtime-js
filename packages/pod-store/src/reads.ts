@@ -531,6 +531,7 @@ export class Reads {
   readonly #revisionRows;
   readonly #subjects;
   readonly #members;
+  readonly #membersMany;
   readonly #references;
 
   constructor(readonly db: Database) {
@@ -555,6 +556,15 @@ export class Reads {
        LEFT JOIN revision_document read ON read.revision = current.revision
        WHERE member.entry = ?
        GROUP BY member.record ORDER BY member.record`,
+    );
+    this.#membersMany = db.prepare(
+      `SELECT member.entry, member.record, current.revision, current.version,
+              json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
+       FROM json_each(?) wanted
+       CROSS JOIN entry_member member ON member.entry = wanted.value
+       LEFT JOIN current ON current.record = member.record
+       LEFT JOIN revision_document read ON read.revision = current.revision
+       GROUP BY member.entry, member.record ORDER BY member.entry, member.record`,
     );
   }
 
@@ -1691,7 +1701,7 @@ export class Reads {
       });
     // A person's judgment withdrawn by an act someone else is associated with (prov:wasAssociatedWith), or replaced with
     // a judgment no act retracted (N10). A recorder or a proposing model, named on a qualified association alone, is not.
-    for (const row of this.db
+    const withdrawn = this.db
       .prepare(
         `SELECT j.iri, 'withdrawn-by-another' AS kind FROM judgment j
          JOIN activity_invalidated i ON i.thing = j.iri
@@ -1704,25 +1714,42 @@ export class Reads {
            AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = later.iri)
          ORDER BY 1, 2`,
       )
-      .all()) {
+      .all();
+    const taken = this.#judgmentMembers(
+      withdrawn.map((row) => String(row["iri"])),
+    );
+    for (const row of withdrawn) {
       const judgment = String(row["iri"]);
       items.push({
         kind: String(row["kind"]) as ReviewItem["kind"],
         about: long(judgment),
-        names: list(
-          this.db
-            .prepare(
-              "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
-            )
-            .all(judgment),
-          "member",
-        ),
+        names: (taken.get(judgment) ?? []).map(long),
       });
     }
     // Joined, not spread into push: a lifetime record has more picks than a call takes arguments.
     return this.#named(
       items.concat(this.#reviewedLater(), this.#picks(), this.#clashes()),
     );
+  }
+
+  /** The members of each of `judgments`, by judgment, in one query: each judgment's least first. */
+  #judgmentMembers(judgments: readonly string[]): Map<string, string[]> {
+    const found = new Map<string, string[]>();
+    if (judgments.length === 0) return found;
+    for (const row of this.db
+      .prepare(
+        `SELECT member.judgment, member.member FROM json_each(?) wanted
+         CROSS JOIN judgment_member member ON member.judgment = wanted.value
+         ORDER BY member.judgment, member.member`,
+      )
+      .all(JSON.stringify(judgments))) {
+      const judgment = String(row["judgment"]);
+      found.set(judgment, [
+        ...(found.get(judgment) ?? []),
+        String(row["member"]),
+      ]);
+    }
+    return found;
   }
 
   /** R6: each short reference two things share, with the full names of the things; neither is refused. */
@@ -1777,15 +1804,6 @@ export class Reads {
   /** What `review` lists after A18, A19 and the judgments someone else took back. */
   #reviewedLater(): Listed[] {
     const items: Listed[] = [];
-    const membersOf = (judgment: string): string[] =>
-      list(
-        this.db
-          .prepare(
-            "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
-          )
-          .all(judgment),
-        "member",
-      );
     // A counting judgment of a verdict over both records, and over no other when `exactly`.
     const over = (verdict: string, exactly: boolean, also = ""): string =>
       `EXISTS (SELECT 1 FROM counting_judgment v
@@ -1796,7 +1814,7 @@ export class Reads {
     // A Same that counts, a member of which has changed since it was judged: a person's, once a member's current
     // revision came from a document it does not name; a machine's, once a member has a version it was not made from,
     // unless a person's counting Same holding all its members names the document that member's current revision came from.
-    for (const row of this.db
+    const changed = this.db
       .prepare(
         `SELECT DISTINCT j.iri FROM counting_judgment j
          JOIN judgment_member m ON m.judgment = j.iri
@@ -1819,12 +1837,16 @@ export class Reads {
                                                 WHERE x.judgment = a.iri AND x.member = jm.member)))))
          ORDER BY j.iri`,
       )
-      .all()) {
+      .all();
+    const changedMembers = this.#judgmentMembers(
+      changed.map((row) => String(row["iri"])),
+    );
+    for (const row of changed) {
       const judgment = String(row["iri"]);
       items.push({
         kind: "changed-since-judged",
         about: long(judgment),
-        names: membersOf(judgment),
+        names: (changedMembers.get(judgment) ?? []).map(long),
       });
     }
     const naming = this.db.prepare(
@@ -2006,12 +2028,15 @@ export class Reads {
         `${String(row["a"])} ${String(row["b"])}`,
         String(row["judgment"]),
       );
-    const entryOf = db.prepare(
-      "SELECT entry FROM entry_member WHERE record = ?",
-    );
+    let entriesOf: Map<string, string> | undefined;
     const inEntry = (record: string): string | undefined => {
-      const entry = entryOf.get(record)?.["entry"];
-      return entry === undefined ? undefined : String(entry);
+      entriesOf ??= new Map(
+        db
+          .prepare("SELECT record, entry FROM entry_member")
+          .all()
+          .map((row) => [String(row["record"]), String(row["entry"])]),
+      );
+      return entriesOf.get(record);
     };
     for (const [pair, judgment] of [...different].sort(([a], [b]) =>
       a < b ? -1 : a > b ? 1 : 0,
@@ -2086,25 +2111,22 @@ export class Reads {
       });
     }
     // R15: a Same of one result on one day, listed with each entry it joins.
-    for (const row of db
+    const sameDay = db
       .prepare(
         `SELECT DISTINCT j.iri FROM counting_judgment j
          WHERE j.verdict = 'cascade:Same' AND j.justification = 'cascade:SameResultOnOneDay'
          ORDER BY j.iri`,
       )
-      .all()) {
+      .all();
+    const sameDayMembers = this.#judgmentMembers(
+      sameDay.map((row) => String(row["iri"])),
+    );
+    for (const row of sameDay) {
       const judgment = String(row["iri"]);
       items.push({
         kind: "joined-on-one-day",
         about: long(judgment),
-        names: list(
-          db
-            .prepare(
-              "SELECT member FROM judgment_member WHERE judgment = ? ORDER BY member",
-            )
-            .all(judgment),
-          "member",
-        ).map(long),
+        names: (sameDayMembers.get(judgment) ?? []).map(long),
       });
     }
     return items;
@@ -2124,19 +2146,25 @@ export class Reads {
       ),
     );
     const subjects = this.#subjects.all();
-    const subject =
+    const only =
       subjects.length === 1
-        ? this.#references.of(long(String(subjects[0]?.["subject"])))
+        ? long(String(subjects[0]?.["subject"]))
         : undefined;
+    const references = this.#references.ofMany([
+      ...asked,
+      ...items.map(({ about }) => about),
+      ...(only === undefined ? [] : [only]),
+    ]);
+    const subject = only === undefined ? undefined : references.get(only);
     return items.map((item) => {
-      const aboutRef = this.#references.of(item.about);
+      const aboutRef = references.get(item.about);
       return {
         ...item,
         ...refd("aboutRef", aboutRef),
         ...this.#answers(item, aboutRef, subject),
         names: item.names.map((iri) => ({
           iri,
-          ...refd("ref", this.#references.of(iri)),
+          ...refd("ref", references.get(iri)),
           is: item.kind.startsWith("profile-")
             ? "profile"
             : item.kind === "reference-clash"
@@ -2175,6 +2203,34 @@ export class Reads {
       documents: JSON.parse(String(row["documents"] ?? "[]")) as string[],
       current: Boolean(row["current"]),
     }));
+  }
+
+  /** `membersOf` of each of `entries`, in one query for all of them and one for the documents' references. */
+  membersOfMany(entries: readonly string[]): Map<string, MemberRead[]> {
+    const found = new Map<string, MemberRead[]>(
+      entries.map((entry) => [entry, []]),
+    );
+    if (entries.length === 0) return found;
+    const rows = this.#membersMany.all(JSON.stringify(entries));
+    const documents = (row: DatabaseRow) =>
+      JSON.parse(String(row["documents"] ?? "[]")) as string[];
+    const references = this.#references.ofMany(
+      rows.flatMap((row) => documents(row).map(long)),
+    );
+    for (const row of rows) {
+      const named = documents(row);
+      const refs = named.map((each) => references.get(long(each)));
+      found.get(String(row["entry"]))?.push({
+        record: String(row["record"]),
+        revision: row["revision"] === null ? null : String(row["revision"]),
+        version: row["version"] === null ? null : String(row["version"]),
+        documents: named,
+        ...(refs.length > 0 && refs.every((each) => each !== undefined)
+          ? { documentRefs: refs as string[] }
+          : {}),
+      });
+    }
+    return found;
   }
 
   /** Each member of an entry as it stands now, as the vocabulary's `queries/reads/entry.rq` gives them. */

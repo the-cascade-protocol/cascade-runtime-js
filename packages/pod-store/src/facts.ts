@@ -1,7 +1,8 @@
 import { codeIri, type Database } from "@cascade-runtime/runtime";
 import { workOutExport } from "./export.js";
 import { lifecycle as lifecycleOf } from "./medications.js";
-import { valuesReader } from "./entry-rows.js";
+import { valuesManyReader, valuesReader } from "./entry-rows.js";
+import { resultValue } from "./result-value.js";
 import type { Agent } from "./reads.js";
 import { long, short } from "./terms.js";
 
@@ -32,7 +33,7 @@ type LabResult = {
 };
 
 /** A medication entry: its name and code, its status, lifecycle (L1) and dates, read as the header says. */
-type MedicationHistory = {
+export type MedicationHistory = {
   readonly entry: string;
   readonly lead: string;
   readonly medication?: string;
@@ -80,7 +81,7 @@ interface JudgmentHeld {
 }
 
 /** A document a revision came from, as far as the pod states it. */
-interface RecordDocument {
+export interface RecordDocument {
   readonly id: string;
   readonly label?: string;
   readonly retrieved?: string;
@@ -91,7 +92,7 @@ interface RecordDocument {
  * A record as a person is shown it: its label, where its current revision came from, and when the runtime wrote that
  * revision.
  */
-interface RecordFrom {
+export interface RecordFrom {
   readonly label?: string;
   readonly from: readonly string[];
   /** When the runtime wrote the current revision: its `written` in `record(id, { history: true }).revisions`. Left out when the pod holds none. */
@@ -148,50 +149,7 @@ const bound = (column: string, node: string, property: string) =>
   `CASE WHEN ${node} IS NULL THEN NULL ELSE (SELECT MIN(value.object) FROM other value INDEXED BY other_subject
       WHERE value.subject = ${node} AND value.predicate = '${property}') END AS ${column}`;
 
-/** What a result states of its value and unit, each a column of the lab results query or a statement of the version. */
-interface ResultParts {
-  readonly text?: unknown;
-  readonly textUnit?: unknown;
-  readonly written?: unknown;
-  readonly comparator?: unknown;
-  readonly unitText?: unknown;
-  readonly ucumUnit?: unknown;
-  readonly numerator?: unknown;
-  readonly denominator?: unknown;
-  readonly low?: unknown;
-  readonly high?: unknown;
-}
-
-/**
- * The value and unit of a result as the vocabulary's lab results view gives them: a quantity (with its comparator), else
- * a ratio, else a range, else the result as text; the quantity's unit as written, else its UCUM unit, else the text's.
- */
-export function resultValue({
-  text,
-  textUnit,
-  written,
-  comparator,
-  unitText,
-  ucumUnit,
-  numerator,
-  denominator,
-  low,
-  high,
-}: ResultParts): { value: unknown; unit: unknown } {
-  const value =
-    written != null
-      ? `${String(comparator ?? "")}${String(written)}`
-      : numerator != null && denominator != null
-        ? `${String(numerator)}:${String(denominator)}`
-        : low != null && high != null
-          ? `${String(low)}-${String(high)}`
-          : low != null
-            ? `>=${String(low)}`
-            : high != null
-              ? `<=${String(high)}`
-              : text;
-  return { value, unit: unitText ?? ucumUnit ?? textUnit };
-}
+export { resultValue };
 
 /** A row's columns that hold a value, the others and the columns `except` names left out. */
 function present<T>(
@@ -215,9 +173,42 @@ interface LensCount {
   readonly export: boolean;
 }
 
+/** A record's name as its label has it, after its kind: ` · Eczema`, or nothing. */
+const namedAfter = (name: string | null | undefined): string =>
+  name === null || name === undefined ? "" : ` · ${name}`;
+
+/** A medication entry's row of the query as `MedicationHistory`: its code and lifecycle worked out, its gaps left out. */
+function historyRow(row: Record<string, unknown>): MedicationHistory {
+  const { selected, rxnorm, codes, ...rest } = row;
+  // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
+  // that code's IRI.
+  const asIri = (value: unknown): string =>
+    String(value).includes("://")
+      ? long(String(value))
+      : codeIri(RXNORM, String(value));
+  const chosen =
+    selected === null || selected === undefined ? null : asIri(selected);
+  const code =
+    chosen !== null && chosen.startsWith(RXNORM)
+      ? chosen
+      : Number(codes) === 1 && rxnorm !== null && rxnorm !== undefined
+        ? asIri(rxnorm)
+        : null;
+  return present<MedicationHistory>({
+    ...rest,
+    entry: long(String(rest["entry"])),
+    lead: long(String(rest["lead"])),
+    lifecycle: long(
+      lifecycleOf(rest["status"] === null ? undefined : String(rest["status"])),
+    ),
+    code,
+  });
+}
+
 export class Facts {
   readonly #labs;
   readonly #medications;
+  readonly #medicationsOf;
   readonly #joinedBy;
   readonly #variants;
   readonly #reports;
@@ -229,7 +220,11 @@ export class Facts {
   readonly #retracted;
   readonly #label;
   readonly #values;
+  readonly #namesOf;
   readonly #from;
+  readonly #fromMany;
+  readonly #labelMany;
+  readonly #arrivedMany;
   readonly #arrived;
 
   constructor(readonly db: Database) {
@@ -258,7 +253,7 @@ export class Facts {
        GROUP BY entry.iri) labs
        ORDER BY COALESCE(SUBSTR(performed, 1, 10), '') DESC, COALESCE(performed, '') DESC, test, entry`,
     );
-    this.#medications = db.prepare(
+    const medications = (page: boolean) =>
       `SELECT entry.iri AS entry, entry.lead,
               ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
               ${from("started", "dating", "cascade:medicationUseStartDate")},
@@ -271,10 +266,11 @@ export class Facts {
        LEFT JOIN current stating ON stating.record = entry.status_from
        LEFT JOIN current dating ON dating.record = entry.date_from
        LEFT JOIN other said ON said.subject = current.version
-       WHERE entry.kind = 'cascade:PrescribedOrReportedMedication'
+       WHERE entry.kind = 'cascade:PrescribedOrReportedMedication'${page ? " AND entry.iri IN (SELECT value FROM json_each(?))" : ""}
        GROUP BY entry.iri
-       ORDER BY medication, entry.iri`,
-    );
+       ORDER BY medication, entry.iri`;
+    this.#medications = db.prepare(medications(false));
+    this.#medicationsOf = db.prepare(medications(true));
     // A variant entry's codes, from every member's current version: a row for each HGVS expression and each
     // VariationID, and one row with neither for an entry that states none (the codes a page looks a variant up by).
     const variantMember = `FROM entry JOIN entry_member member ON member.entry = entry.iri
@@ -331,6 +327,14 @@ export class Facts {
        WHERE record.iri = ? AND kind.kind_word IS NOT NULL`,
     );
     this.#values = valuesReader(db);
+    const valuesMany = valuesManyReader(db);
+    this.#namesOf = (versions: readonly { kind: string; version: string }[]) =>
+      new Map(
+        [...valuesMany(versions)].map(([version, values]) => [
+          version,
+          values?.name ?? null,
+        ]),
+      );
     // Where a record's current revision came from: its import's label, its documents' labels and who wrote them.
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     const label = (thing: string) =>
@@ -363,34 +367,46 @@ export class Facts {
            (SELECT named.object FROM current record JOIN other named INDEXED BY other_subject
               ON named.subject = record.version AND named.predicate = 'foaf:name'
             WHERE record.record = ${thing} ORDER BY named.object LIMIT 1)) END`;
-    this.#from = db.prepare(
-      `WITH asked (record) AS (SELECT ?), said (thing, n, document) AS (
-         SELECT act.activity, 1, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
-           WHERE current.record = (SELECT record FROM asked)
+    const fromSql = (batch: boolean) =>
+      `WITH asked (record) AS (${batch ? "SELECT value FROM json_each(?)" : "SELECT ?"}), said (record, thing, n, document) AS (
+         SELECT current.record, act.activity, 1, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
+           WHERE current.record IN (SELECT record FROM asked)
          UNION ALL
-         SELECT doc.document, 2, NULL FROM current JOIN revision_document doc ON doc.revision = current.revision
-           WHERE current.record = (SELECT record FROM asked)
+         SELECT current.record, doc.document, 2, NULL FROM current JOIN revision_document doc ON doc.revision = current.revision
+           WHERE current.record IN (SELECT record FROM asked)
          UNION ALL
-         SELECT by.agent, 3, doc.document FROM current JOIN revision_document doc ON doc.revision = current.revision
-           JOIN document_attributed_to by ON by.document = doc.document WHERE current.record = (SELECT record FROM asked)
+         SELECT current.record, by.agent, 3, doc.document FROM current JOIN revision_document doc ON doc.revision = current.revision
+           JOIN document_attributed_to by ON by.document = doc.document WHERE current.record IN (SELECT record FROM asked)
          UNION ALL
-         SELECT by.object, 3, doc.document FROM current JOIN revision_document doc ON doc.revision = current.revision
+         SELECT current.record, by.object, 3, doc.document FROM current JOIN revision_document doc ON doc.revision = current.revision
            JOIN other by INDEXED BY other_subject ON by.subject = doc.document AND by.predicate = 'prov:wasAttributedTo'
-           WHERE current.record = (SELECT record FROM asked)
+           WHERE current.record IN (SELECT record FROM asked)
          UNION ALL
-         SELECT wrote.agent, 4, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
+         SELECT current.record, wrote.agent, 4, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
            JOIN activity_association made ON made.activity = act.activity
            JOIN association wrote ON wrote.iri = made.association
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
-           WHERE current.record = (SELECT record FROM asked) AND wrote.agent IS NOT NULL)
-       SELECT n, CASE WHEN n < 4 THEN ${label("thing")} END AS said,
+           WHERE current.record IN (SELECT record FROM asked) AND wrote.agent IS NOT NULL)
+       SELECT record, n, CASE WHEN n < 4 THEN ${label("thing")} END AS said,
               CASE WHEN n >= 3 THEN ${writer("thing")} END AS writer,
               CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END AS wrote,
               CASE WHEN n = 2 THEN thing END AS document,
               CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
                                     ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END AS retrieved,
               CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END AS retrieved_from
-       FROM said ORDER BY n, said, writer, thing`,
+       FROM said ORDER BY record, n, said, writer, thing`;
+    this.#from = db.prepare(fromSql(false));
+    this.#fromMany = db.prepare(fromSql(true));
+    this.#labelMany = db.prepare(
+      `SELECT record.iri AS record, kind.kind_word AS word, record.kind, current.version
+       FROM json_each(?) wanted CROSS JOIN record ON record.iri = wanted.value
+       JOIN record_kind kind ON kind.class = record.kind
+       LEFT JOIN current ON current.record = record.iri
+       WHERE kind.kind_word IS NOT NULL`,
+    );
+    this.#arrivedMany = db.prepare(
+      `SELECT current.record, revision.generated_at AS arrived FROM json_each(?) wanted
+       CROSS JOIN current ON current.record = wanted.value JOIN revision ON revision.iri = current.revision`,
     );
     this.#joinedBy = db.prepare(
       `SELECT DISTINCT member.entry, cited.source AS used
@@ -457,34 +473,20 @@ export class Facts {
 
   /** Every medication entry, by name. */
   medicationHistory(): MedicationHistory[] {
-    return this.#medications.all().map((row) => {
-      const { selected, rxnorm, codes, ...rest } = row;
-      // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
-      // that code's IRI.
-      const asIri = (value: unknown): string =>
-        String(value).includes("://")
-          ? long(String(value))
-          : codeIri(RXNORM, String(value));
-      const chosen =
-        selected === null || selected === undefined ? null : asIri(selected);
-      const code =
-        chosen !== null && chosen.startsWith(RXNORM)
-          ? chosen
-          : Number(codes) === 1 && rxnorm !== null && rxnorm !== undefined
-            ? asIri(rxnorm)
-            : null;
-      return present<MedicationHistory>({
-        ...rest,
-        entry: long(String(rest["entry"])),
-        lead: long(String(rest["lead"])),
-        lifecycle: long(
-          lifecycleOf(
-            rest["status"] === null ? undefined : String(rest["status"]),
-          ),
-        ),
-        code,
-      });
-    });
+    return this.#medications.all().map((row) => historyRow(row));
+  }
+
+  /** `medicationHistory` of the entries named, by entry, in one query: an entry that is no medication has none. */
+  historyOf(entries: readonly string[]): Map<string, MedicationHistory> {
+    const found = new Map<string, MedicationHistory>();
+    if (entries.length === 0) return found;
+    for (const row of this.#medicationsOf.all(
+      JSON.stringify(entries.map(short)),
+    )) {
+      const history = historyRow(row);
+      found.set(history.entry, history);
+    }
+    return found;
   }
 
   /**
@@ -590,12 +592,66 @@ export class Facts {
       row?.["version"] === null || row?.["version"] === undefined
         ? null
         : this.#values(String(row["kind"]), String(row["version"]))?.name;
-    const label =
+    return this.#fromOf(
       row === undefined
         ? undefined
-        : `${String(row["word"])}${named === null || named === undefined ? "" : ` · ${named}`}`;
-    const arrived = this.#arrived.get(name)?.["arrived"];
-    const said = this.#from.all(name);
+        : `${String(row["word"])}${namedAfter(named)}`,
+      this.#arrived.get(name)?.["arrived"],
+      this.#from.all(name),
+    );
+  }
+
+  /** `recordFrom` of each of `records`, in four queries for all of them. */
+  recordsFrom(records: readonly string[]): Map<string, RecordFrom> {
+    const found = new Map<string, RecordFrom>();
+    if (records.length === 0) return found;
+    const asked = JSON.stringify(records.map(short));
+    const labels = new Map(
+      this.#labelMany.all(asked).map((row) => [String(row["record"]), row]),
+    );
+    const names = this.#namesOf(
+      [...labels.values()].flatMap((row) =>
+        row["version"] === null || row["version"] === undefined
+          ? []
+          : [{ kind: String(row["kind"]), version: String(row["version"]) }],
+      ),
+    );
+    const arrived = new Map(
+      this.#arrivedMany
+        .all(asked)
+        .map((row) => [String(row["record"]), row["arrived"]]),
+    );
+    const said = new Map<string, Record<string, unknown>[]>();
+    for (const row of this.#fromMany.all(asked)) {
+      const record = String(row["record"]);
+      said.set(record, [...(said.get(record) ?? []), row]);
+    }
+    for (const record of records) {
+      const name = short(record);
+      const row = labels.get(name);
+      found.set(
+        record,
+        this.#fromOf(
+          row === undefined
+            ? undefined
+            : `${String(row["word"])}${namedAfter(
+                row["version"] === null || row["version"] === undefined
+                  ? null
+                  : names.get(String(row["version"])),
+              )}`,
+          arrived.get(name),
+          said.get(name) ?? [],
+        ),
+      );
+    }
+    return found;
+  }
+
+  #fromOf(
+    label: string | undefined,
+    arrived: unknown,
+    said: readonly Record<string, unknown>[],
+  ): RecordFrom {
     const names = (column: string, ranks: readonly number[]): string[] => [
       ...new Set(
         said
@@ -609,7 +665,7 @@ export class Facts {
       ),
     ];
     return {
-      ...(label !== undefined && label !== null && { label: String(label) }),
+      ...(label !== undefined && { label }),
       from: names("said", [1, 2, 3]),
       ...(arrived !== undefined &&
         arrived !== null && { arrived: String(arrived) }),

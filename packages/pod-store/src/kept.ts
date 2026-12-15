@@ -208,6 +208,9 @@ export async function keptOn(
         }).recheck(false);
     }
   }
+  // The planner has no statistics for a store just made, which no read of it has yet had: it learns the tables' sizes now,
+  // from a sample, so that no query is planned as if each table held one row.
+  if (made) store.db.exec("PRAGMA analysis_limit=1000; ANALYZE");
   synced = store.loads;
   // A store kept in a file is the file itself: until this session keeps it, it says it holds no revision, so a session
   // that ends without keeping it (a crash, a step the pod never committed) leaves it to be made again.
@@ -270,7 +273,11 @@ export async function keptOn(
     },
     async close() {
       if (kept === undefined) store.db.close();
-      else await shelf.keep(store, kept.path, by, await keptAt(kept));
+      else {
+        // What this session wrote changed the tables' sizes: the statistics of those that changed enough are taken again.
+        store.db.exec("PRAGMA analysis_limit=1000; PRAGMA optimize");
+        await shelf.keep(store, kept.path, by, await keptAt(kept));
+      }
     },
     reads: {
       record: (id, options) => reads.record(named(id, "record"), options),
@@ -288,7 +295,7 @@ export async function keptOn(
       import: (id) => reads.import(id),
       subjects: () => reads.subjects(),
       entries: calls.entries.bind(calls),
-      entry: (id) => calls.entry(named(id, "entry")),
+      entry: (id, options) => calls.entry(named(id, "entry"), options),
       allFacts: () => calls.allFacts(),
       personFacts: () => calls.personFacts(),
       labResults: (options) => facts.labResults(options),

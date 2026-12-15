@@ -48,3 +48,11 @@ export function thing(cell: string): Term {
     label += unit.toString(16).padStart(2, "0");
   return { termType: "BlankNode", value: label };
 }
+
+/** Whether a statement's object is an IRI or a blank node, which has neither datatype nor language. */
+export const isNode = (said: Record<string, unknown>): boolean =>
+  String(said["datatype"] ?? "") === "" && String(said["lang"] ?? "") === "";
+
+/** A statement's object: an IRI written out in full, a literal as it is. */
+export const objectOf = (said: Record<string, unknown>): string =>
+  isNode(said) ? long(String(said["object"])) : String(said["object"]);
