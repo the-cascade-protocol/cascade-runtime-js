@@ -1213,3 +1213,102 @@ describe("Reading what a pod's first write reads as it opens · CorePod.warm()",
     await broken.warm();
   });
 });
+
+/** Files that take everything a write call writes in one commit, as an encrypted pod's index does, and count each path written. */
+class Committing extends MemoryFiles {
+  readonly written = new Map<string, number>();
+
+  override async write(path: string, bytes: Uint8Array): Promise<void> {
+    this.written.set(path, (this.written.get(path) ?? 0) + 1);
+    return super.write(path, bytes);
+  }
+
+  together<T>(run: () => Promise<T>): Promise<T> {
+    return run();
+  }
+}
+
+describe("What a write call reads and rewrites besides its files · CorePod.judge(), CorePod.enter()", () => {
+  const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
+  const RECORD = "urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e";
+  const CALL = {
+    requestingPerson: SUBJECT,
+    app: "cascade-workbench",
+    action: "judge" as const,
+    callId: "urn:uuid:5b1c0f6e-7a24-4d93-8e1b-3c9a2f7d4e68",
+    body: "{}",
+  };
+  const AGREED = `@prefix cascade: <${CASCADE}> .
+@prefix prov: <${PROV}> .
+<urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15> a cascade:Judgment ; cascade:verdict cascade:Agreed ;
+  prov:hadMember <${RECORD}> , <urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> ;
+  prov:wasAttributedTo <${SALLY}> ;
+  prov:generatedAtTime "2026-03-04T07:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+
+  it("asks what the pod states of a judgment's name, members and recorder in one read of its store, for the checks before the step and the step's own", async () => {
+    let reads = 0;
+    const kept = await storeKept();
+    const pod = new CorePod({
+      ...(await options(new MemoryFiles(ADDRESS))),
+      keptStore: async (...made) => {
+        const store = await kept(...made);
+        return {
+          ...store,
+          held: new Proxy(store.held, {
+            get: (held, key) => {
+              const member = Reflect.get(held, key) as unknown;
+              if (key !== "statedOf")
+                return typeof member === "function"
+                  ? member.bind(held)
+                  : member;
+              return (subjects: readonly string[]) => {
+                reads += 1;
+                return held.statedOf(subjects);
+              };
+            },
+          }),
+        };
+      },
+    });
+    await pod.create();
+    reads = 0;
+    const done = await pod.judge({
+      name: "it.ttl",
+      base: ADDRESS,
+      bytes: body(AGREED),
+    });
+    assert.equal(done.refused, undefined);
+    assert.equal(reads, 1);
+  });
+
+  it("writes the manifest once for a write call, not after each step it takes", async () => {
+    const files = new Committing(ADDRESS);
+    const laidOut = await layout();
+    // A clock that moves on, so that the manifest of each step says something its last did not.
+    let seconds = 0;
+    const pod = new CorePod({
+      ...(await options(files)),
+      time: {
+        newId: randomId,
+        now: () =>
+          new Date(Date.UTC(2026, 1, 1, 8, 0, seconds++)).toISOString(),
+      },
+    });
+    await pod.create();
+    files.written.clear();
+    const done = await pod.judge(
+      {
+        name: "it.ttl",
+        base: ADDRESS,
+        bytes: body(AGREED),
+      },
+      undefined,
+      CALL,
+    );
+    assert.equal(done.refused, undefined);
+    assert.ok(done.audited !== undefined, "the call left its audit record");
+    assert.equal(files.written.get(laidOut.manifest), 1);
+    assert.equal(files.written.get(laidOut.typeIndex), 1);
+  });
+});
