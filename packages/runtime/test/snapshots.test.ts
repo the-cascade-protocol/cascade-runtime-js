@@ -810,6 +810,104 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
     });
   });
 
+  /**
+   * A judgment is a file of the set that makes no snapshot. The writer keeps the set with the judgment's file in it, so a
+   * session that enters after it, its own or the next, multiplies in only the files an act adds.
+   */
+  describe("given a writer that filed a judgment before it entered", () => {
+    const FILED = (subject: string) => `@prefix cascade: <${CASCADE}> .
+@prefix prov: <${PROV}> .
+<urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15> a cascade:Judgment ; cascade:verdict cascade:Same ;
+  prov:hadMember <urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e>, <urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> ;
+  prov:wasAttributedTo <${subject}> ;
+  prov:generatedAtTime "2026-03-04T07:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+
+    /** A writer handed the head of one that entered `second-entry`; it files the judgment. */
+    async function judging(pod: Files) {
+      const { replayed: story } = await cleosReplay();
+      const first = await cleosWriter(pod, await replayHead());
+      await enterInto(first, "second-entry");
+      const writer = await cleosWriter(pod, first.head);
+      const { wrote, refused } = await writer.judge({
+        name: "judgment.ttl",
+        base: ADDRESS,
+        bytes: new TextEncoder().encode(FILED(story.story.subject)),
+      });
+      assert.equal(refused, undefined);
+      assert.ok(wrote.length > 0, "the judgment wrote no file");
+      return { writer, before: first.head };
+    }
+
+    type Reads = { untouched: string[]; reads: ReadonlySet<string> };
+    let outcome: Kept<{
+      added: number;
+      sameSession: Reads;
+      nextSession: Reads;
+      snapshot: Awaited<ReturnType<typeof snapshotIn>>;
+      setHash: string;
+    }>;
+
+    before(async () => {
+      outcome = await kept(async () => {
+        const { local, replayed: story } = await cleosReplay();
+        const pod = new RecordsReads(await copied(story.pod));
+        const { writer, before } = await judging(pod);
+        const head = writer.head;
+        assert.ok(
+          head?.set !== undefined && before?.set !== undefined,
+          "no set kept",
+        );
+        const untouched = await pod.list("attachments/");
+        pod.reads.clear();
+        const next = await enterInto(
+          await cleosWriter(pod, head),
+          "third-entry",
+        );
+        const nextSession = { untouched, reads: new Set(pod.reads) };
+
+        const again = new RecordsReads(await copied(story.pod));
+        const { writer: same } = await judging(again);
+        again.reads.clear();
+        await enterInto(same, "third-entry");
+        return {
+          added: head.set.files - before.set.files,
+          sameSession: { untouched, reads: new Set(again.reads) },
+          nextSession,
+          snapshot: await snapshotIn(pod, next.actFile),
+          setHash: await setHashOf(pod, local.layout, next.actFile),
+        };
+      });
+    });
+
+    it("keeps a set that holds the judgment's file, as many files more as it wrote of the set", () => {
+      const { added } = got(outcome);
+      assert.ok(added > 0, `${added} files added to the kept set`);
+    });
+
+    it("reads none of the documents the pod keeps when the next session enters", () => {
+      const { nextSession } = got(outcome);
+      assert.ok(nextSession.untouched.length > 0, "the pod keeps no document");
+      assert.deepEqual(
+        nextSession.untouched.filter((path) => nextSession.reads.has(path)),
+        [],
+      );
+    });
+
+    it("reads none of them when the same session enters after it", () => {
+      const { sameSession } = got(outcome);
+      assert.deepEqual(
+        sameSession.untouched.filter((path) => sameSession.reads.has(path)),
+        [],
+      );
+    });
+
+    it("writes on its next act the set hash of the whole set", () => {
+      const { snapshot, setHash: whole } = got(outcome);
+      assert.deepEqual(snapshot.values("setHash"), [whole]);
+    });
+  });
+
   /** The same, with the head the first session kept handed back without its `set`. */
   describe("given a writer handed the head without the set", () => {
     let outcome: Kept<{ untouched: string[]; reads: ReadonlySet<string> }>;
