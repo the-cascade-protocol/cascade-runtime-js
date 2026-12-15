@@ -737,6 +737,46 @@ async function fetching(packed: boolean): Promise<Fetching> {
   }
 }
 
+describe("Naming what a file holds without reading it � Files.identities()", () => {
+  it("gives a file's path another identity once its bytes are written again, even to the same size, and the same while they are not", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "identities-"));
+    try {
+      for (const [kind, files] of [
+        ["memory", new MemoryFiles(POD)],
+        ["folder", new FolderFiles(folder, POD)],
+      ] as const) {
+        await files.write("records/a.ttl", bytes("one"));
+        await files.write("records/b.ttl", bytes("two"));
+        const paths = ["records/a.ttl", "records/b.ttl", "records/none.ttl"];
+        const before = await files.identities(paths);
+        assert.deepEqual(
+          [...before.keys()],
+          ["records/a.ttl", "records/b.ttl"],
+          kind,
+        );
+        assert.deepEqual(await files.identities(paths), before, kind);
+        // In place, as another process writes a file: the same size, so only its times say so.
+        if (kind === "folder")
+          await writeFile(join(folder, "records/a.ttl"), bytes("ONE"));
+        else await files.write("records/a.ttl", bytes("ONE"));
+        const after = await files.identities(paths);
+        assert.notEqual(
+          after.get("records/a.ttl"),
+          before.get("records/a.ttl"),
+          kind,
+        );
+        assert.equal(
+          after.get("records/b.ttl"),
+          before.get("records/b.ttl"),
+          kind,
+        );
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+});
+
 /**
  * In a browser the vocabulary and a sample's pod are folders on a web server. `FetchedFiles` reads one over HTTP, and in
  * one request where the server also holds the folder's pack: one JSON file that holds every file of the folder.

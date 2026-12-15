@@ -79,6 +79,13 @@ export interface Files {
   remove?(pathsOrIris: readonly string[]): Promise<void>;
   /** The path of every file under the folder, the whole root when it is "", sorted. */
   list(folder: string): Promise<string[]>;
+  /**
+   * What names the bytes each of the paths holds now, with no read of them: a path's identity is the same at two
+   * looks only when the file's bytes are the same, and another when they were written again, even to the same size.
+   * A path with no file is left out. For a host that can say so cheaply (a sealed pod's index names each file and its
+   * sealing's tag; a folder's files have a size, a time and an inode); a host that cannot leaves it out.
+   */
+  identities?(paths: readonly string[]): Promise<ReadonlyMap<string, string>>;
 }
 
 /** Whether two files' bytes are the same, none being the same as none. */
@@ -179,6 +186,17 @@ export function under(folder: string, path: string): boolean {
   );
 }
 
+/** The SHA-256 of the bytes, in hex. */
+async function digestOf(bytes: Uint8Array): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest(
+    "SHA-256",
+    bytes as Uint8Array<ArrayBuffer>,
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 export class MemoryFiles implements Files {
   #files = new Map<string, Uint8Array>();
 
@@ -236,6 +254,19 @@ export class MemoryFiles implements Files {
   async list(folder: string): Promise<string[]> {
     const prefix = relative(this, folder);
     return [...this.#files.keys()].filter((path) => under(prefix, path)).sort();
+  }
+
+  /** A file's bytes are its identity: a digest of them. */
+  async identities(
+    paths: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    const found = new Map<string, string>();
+    for (const given of paths) {
+      const path = relative(this, given);
+      const bytes = this.#files.get(path);
+      if (bytes !== undefined) found.set(path, await digestOf(bytes));
+    }
+    return found;
   }
 }
 

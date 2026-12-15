@@ -1929,6 +1929,16 @@ export class SealedIndex {
       .catch(() => undefined);
   }
 
+  /** Each of the paths the index names, with the keyed name it holds the file under, which the file's tag is part of: another sealing of the path is another name. */
+  identities(paths: readonly string[]): ReadonlyMap<string, string> {
+    const found = new Map<string, string>();
+    for (const path of paths) {
+      const named = this.#entries.get(path);
+      if (named !== undefined) found.set(path, named.name);
+    }
+    return found;
+  }
+
   /** Each path the index names under the folder, and each plaintext file there is, sorted; nothing is read. */
   async list(folder: string): Promise<string[]> {
     this.#sorted ??= [...this.#entries.keys(), ...this.#plaintext].sort();
@@ -2023,7 +2033,16 @@ export class EncryptedFiles implements Files {
       );
     if (files.writeMany !== undefined && this.#index === undefined)
       this.writeMany = (written) => this.#writeSealed(written);
+    const index = this.#index;
+    if (index !== undefined)
+      this.identities = async (paths) =>
+        index.identities(paths.map((path) => this.#path(path)));
   }
+
+  /** What names each file's sealing, from the pod's sealed index; there only with one. */
+  readonly identities?: (
+    paths: readonly string[],
+  ) => Promise<ReadonlyMap<string, string>>;
 
   get iri(): string {
     return this.#files.iri;

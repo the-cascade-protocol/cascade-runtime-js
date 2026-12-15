@@ -138,6 +138,10 @@ export async function loadReferences(
   }
 }
 
+/** Where the store holds the tables' index as `tables` gives it: the index's digest follows `TABLES_INDEX`. */
+export const tablesIndexPath = (tables: Pick<StoreTables, "index">): string =>
+  `${TABLES_INDEX}#${digest(tables.index)}`;
+
 /**
  * Takes a pod's tables into the store before a matcher run: their index, when the store does not hold that index
  * already, and the rows of each version it lists that the store holds none of. A version's rows never change, so a
@@ -150,7 +154,7 @@ export async function takeTables(
 ): Promise<void> {
   const { db } = store;
   db.exec(SCHEMA);
-  const path = `${TABLES_INDEX}#${digest(tables.index)}`;
+  const path = tablesIndexPath(tables);
   if (db.prepare("SELECT 1 FROM file WHERE path = ?").get(path) === undefined)
     store.load(path, tables.index);
   const held = db.prepare(
@@ -276,6 +280,8 @@ const FEW = 64;
  */
 export interface TakenTables {
   readonly format: 1;
+  /** What made the store these were taken in (`madeBy`): rows a build stored one way are no rows to a build that stores them another. */
+  readonly madeBy: string;
   /** The values asked, each as `[value, literal]`. */
   readonly values: readonly (readonly [string, number])[];
   /** The values each version was asked for, by their place in `values`. */
@@ -292,8 +298,11 @@ export function tablesGrown(db: Database): boolean {
   return grown.has(db);
 }
 
-/** What the store holds of the reference tables, to keep; none when it holds none. */
-export function dumpTables(db: Database): TakenTables | undefined {
+/** What the store holds of the reference tables, to keep for a store `madeBy` makes; none when it holds none. */
+export function dumpTables(
+  db: Database,
+  madeBy: string,
+): TakenTables | undefined {
   db.exec(SCHEMA);
   const index = new Map<string, number>();
   const values: [string, number][] = [];
@@ -328,16 +337,20 @@ export function dumpTables(db: Database): TakenTables | undefined {
         ] as const,
     );
   if (rows.length === 0 && values.length === 0) return undefined;
-  return { format: 1, values, taken, rows };
+  return { format: 1, madeBy, values, taken, rows };
 }
 
 /** Whether `kept` is a `TakenTables` as `dumpTables` makes them: anything else is not taken in. */
 function isTaken(kept: unknown): kept is TakenTables {
   if (typeof kept !== "object" || kept === null) return false;
-  const { format, values, taken, rows } = kept as Record<string, unknown>;
+  const { format, madeBy, values, taken, rows } = kept as Record<
+    string,
+    unknown
+  >;
   const text = (each: unknown) => typeof each === "string";
   return (
     format === 1 &&
+    text(madeBy) &&
     Array.isArray(values) &&
     values.every(
       (each) =>
@@ -362,9 +375,16 @@ function isTaken(kept: unknown): kept is TakenTables {
   );
 }
 
-/** Takes in what `dumpTables` made, into a store that holds none of the reference tables' rows; false for anything else. */
-export function restoreTables(db: Database, kept: unknown): boolean {
-  if (!isTaken(kept)) return false;
+/**
+ * Takes in what `dumpTables` made, into a store `madeBy` made that holds none of the reference tables' rows; false for
+ * anything else, and for rows kept for a store another build made.
+ */
+export function restoreTables(
+  db: Database,
+  kept: unknown,
+  madeBy: string,
+): boolean {
+  if (!isTaken(kept) || kept.madeBy !== madeBy) return false;
   db.exec(SCHEMA);
   const putRows = inserter(
     db,

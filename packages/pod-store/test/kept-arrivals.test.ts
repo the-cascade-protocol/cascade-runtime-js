@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { MemoryFiles, podRevision } from "@cascade-runtime/runtime";
+import { keptStore } from "../src/node.js";
+import { arrivedFrom, copied, everyRead, matching } from "./kept-arrivals.js";
+import { vocabulary } from "./fixtures.js";
+import { priyasPod } from "./priyas-pod.js";
+
+// The rule a store kept between sessions answers to: it holds what a store made whole from the pod's files holds, every
+// read of it the same. Files that arrived from outside are taken in rather than the store made again, so each way a pod
+// changes is taken in here and compared with a store made whole, on every read the store gives, not on the names of its
+// entries.
+
+const ADDRESS = "https://pod.example/";
+const SUBJECT = "urn:uuid:3c9f1a2e-7b64-4d08-9e5a-6f2b8c1d4e70";
+const folder = mkdtempSync(join(tmpdir(), "kept-arrivals-"));
+after(() => rmSync(folder, { recursive: true, force: true }));
+
+type Writer = Awaited<ReturnType<typeof priyasPod>>;
+
+const APPLE = "x-e2/apple_health_export";
+const KESTREL = "kestrel-harbor-health-summary.xml";
+const FERNHILL = "fernhill-family-clinic-summary.xml";
+const KESTREL_3 = "kestrel-harbor-health-summary-3.xml";
+
+const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+`;
+
+/** A step of the person's the pod files: the judgment in `turtle`, taken into the writer's own store. */
+async function judged(writer: Writer, turtle: string): Promise<string[]> {
+  const done = await writer.pod.judge({
+    name: "judgment.ttl",
+    base: ADDRESS,
+    bytes: new TextEncoder().encode(PREFIXES + turtle),
+  });
+  assert.equal(done.refused, undefined, done.refused);
+  await writer.took();
+  return [...done.wrote];
+}
+
+const stamped = (day: string) =>
+  `prov:generatedAtTime "2025-05-${day}T00:00:00Z"^^xsd:dateTime ; prov:wasAttributedTo <${SUBJECT}>`;
+
+/** The one entry of allergies the writer's pod has two records in, and its lead, its other member, and each one's current revision. */
+function joinedAllergy(writer: Writer) {
+  const entry = writer.index.calls
+    .entries({ kind: "allergy", limit: 20, include: ["lead", "members"] })
+    .items.find((each) => (each.members ?? []).length === 2);
+  assert.ok(entry?.lead !== undefined, "two allergy records are one entry");
+  const lead = entry.lead.record;
+  const other = (entry.members ?? [])
+    .map(({ record }) => record)
+    .find((each) => each !== lead) as string;
+  const current = (record: string) =>
+    String(
+      writer.index.store.db
+        .prepare("SELECT revision FROM current WHERE record = ?")
+        .get(record)?.["revision"],
+    );
+  return { lead, other, current };
+}
+
+/** Two allergy records of the writer's pod that are in two entries, which a Same joins. */
+function twoAllergies(writer: Writer): [string, string] {
+  const items = writer.index.calls
+    .entries({ kind: "allergy", limit: 20, include: ["members"] })
+    .items.filter((each) => (each.members ?? []).length === 1);
+  const [one, two] = items;
+  assert.ok(one !== undefined && two !== undefined, "two entries of allergies");
+  return [
+    (one.members ?? [])[0]?.record as string,
+    (two.members ?? [])[0]?.record as string,
+  ];
+}
+
+const same = (
+  members: readonly string[],
+  day: string,
+  name = randomUUID(),
+) => ({
+  name: `urn:uuid:${name}`,
+  turtle: `<urn:uuid:${name}> a cascade:Judgment ; cascade:verdict cascade:Same ;
+  prov:hadMember ${members.map((each) => `<${each}>`).join(", ")} ; ${stamped(day)} .`,
+});
+
+interface Shape {
+  /** What the pod holds before the store is first kept: the writer's work, which the pod the store is kept beside is given whole. */
+  before(writer: Writer): Promise<void>;
+  /** What arrives from outside after it: the writer's work, returning nothing; its new files are what arrives. */
+  work(writer: Writer): Promise<void>;
+  /** The files that arrive in each batch, when not all at once; every batch brings the manifest. */
+  batches?(arrived: readonly string[]): readonly (readonly string[])[];
+}
+
+const kestrelAndFernhill = async (writer: Writer) => {
+  await writer.imported(KESTREL, "2025-04-03T09:20:04Z");
+  await writer.imported(FERNHILL, "2025-04-04T09:20:04Z");
+};
+
+/** A Same of two allergies, the Before that moves its lead, and the retraction of that Before, one after the other. */
+const SHAPES: Readonly<Record<string, Shape>> = {
+  "a new record": {
+    before: async () => undefined,
+    work: async (writer) => {
+      await writer.imported(FERNHILL, "2025-04-04T09:20:04Z");
+    },
+  },
+  "a lab result": {
+    before: async () => undefined,
+    work: async (writer) => {
+      await writer.imported(KESTREL, "2025-04-03T09:20:04Z");
+      assert.ok(
+        writer.index.calls.entries({ kind: "lab-result" }).items.length > 1,
+        "the import brought a lab result",
+      );
+    },
+  },
+  "a new version of an entry": {
+    before: async (writer) => {
+      await writer.imported(KESTREL, "2025-04-03T09:20:04Z");
+    },
+    work: async (writer) => {
+      const versions = () =>
+        writer.index.store.db
+          .prepare("SELECT count(*) AS n FROM revision")
+          .get()?.["n"];
+      const before = versions();
+      await writer.imported(KESTREL_3, "2025-04-06T09:20:04Z");
+      assert.ok(Number(versions()) > Number(before), "a new revision arrived");
+    },
+  },
+  "a Same that joins two entries": {
+    before: kestrelAndFernhill,
+    work: async (writer) => {
+      const entries = () =>
+        writer.index.calls.entries({ kind: "allergy", limit: 50 }).items.length;
+      const was = entries();
+      await judged(writer, same(twoAllergies(writer), "01").turtle);
+      assert.equal(entries(), was - 1, "the Same joined two entries");
+    },
+  },
+  "a Before that changes a lead": {
+    before: async (writer) => {
+      await kestrelAndFernhill(writer);
+      await judged(writer, same(twoAllergies(writer), "01").turtle);
+    },
+    work: async (writer) => {
+      const { lead, other, current } = joinedAllergy(writer);
+      const earlier = current(lead);
+      await judged(
+        writer,
+        `<urn:uuid:${randomUUID()}> a cascade:Judgment ; cascade:verdict cascade:Before ;
+  prov:hadMember <${earlier}>, <${current(other)}> ; cascade:earlierMember <${earlier}> ; ${stamped("02")} .`,
+      );
+      assert.notEqual(
+        joinedAllergy(writer).lead,
+        lead,
+        "the Before moved the lead",
+      );
+    },
+  },
+  "a retraction of a Same": {
+    before: async (writer) => {
+      await kestrelAndFernhill(writer);
+      const made = same(
+        twoAllergies(writer),
+        "01",
+        "5a5a5a5a-1111-4222-8333-444455556666",
+      );
+      await judged(writer, made.turtle);
+    },
+    work: async (writer) => {
+      await judged(
+        writer,
+        `<urn:uuid:${randomUUID()}> a prov:Activity ; prov:invalidated <urn:uuid:5a5a5a5a-1111-4222-8333-444455556666> ;
+  prov:wasAssociatedWith <${SUBJECT}> ; prov:startedAtTime "2025-05-03T00:00:00Z"^^xsd:dateTime .`,
+      );
+      const joined = writer.index.calls
+        .entries({ kind: "allergy", limit: 50, include: ["members"] })
+        .items.filter((each) => (each.members ?? []).length === 2);
+      assert.equal(joined.length, 0, "the retraction split the entry");
+    },
+  },
+  "a judgment that arrives before the records it names, then the records": {
+    before: async () => undefined,
+    work: async (writer) => {
+      await kestrelAndFernhill(writer);
+      await judged(writer, same(twoAllergies(writer), "01").turtle);
+    },
+    batches: (arrived) => [
+      arrived.filter((path) => path.startsWith("judgments/")),
+      arrived.filter((path) => !path.startsWith("judgments/")),
+    ],
+  },
+  "files that arrive in two batches": {
+    before: async () => undefined,
+    work: async (writer) => {
+      await writer.imported(KESTREL, "2025-04-03T09:20:04Z");
+    },
+    batches: (arrived) => {
+      const files = arrived.filter((path) => path !== "manifest.ttl");
+      const half = Math.floor(files.length / 2);
+      return [files.slice(0, half), files.slice(half)];
+    },
+  },
+};
+
+for (const [name, shape] of Object.entries(SHAPES))
+  test(`a store kept before ${name} arrived from outside takes it in and holds what a store made whole from the pod holds, on every read`, async () => {
+    const writer = await priyasPod();
+    await writer.imported(APPLE, "2025-03-29T18:45:04Z");
+    await shape.before(writer);
+    const pod = new MemoryFiles(ADDRESS);
+    await copied(writer.files, pod);
+    const path = join(folder, `${randomUUID()}.db`);
+    const inputs = await matching();
+    const beside = {
+      path,
+      revision: () => podRevision(pod, vocabulary.layout, ADDRESS),
+    };
+    const first = await keptStore(pod, ADDRESS, beside, inputs);
+    assert.equal(first.made, true);
+    await first.close?.();
+
+    await shape.work(writer);
+    const everything = await arrivedFrom(writer.files, pod);
+    assert.ok(everything.length > 0);
+    const batches = shape.batches?.(everything) ?? [everything];
+    for (const [at, batch] of batches.entries()) {
+      for (const each of [...batch, "manifest.ttl"])
+        await copied(writer.files, pod, (path) => path === each);
+      const whole = await keptStore(pod, ADDRESS, undefined, inputs);
+      const taken = await keptStore(pod, ADDRESS, beside, inputs);
+      assert.equal(taken.made, false, `batch ${at}: the files were taken in`);
+      assert.deepEqual(everyRead(taken), everyRead(whole), `batch ${at}`);
+      await taken.close?.();
+      const again = await keptStore(pod, ADDRESS, beside, inputs);
+      assert.equal(again.made, false, `batch ${at}: kept as taken in`);
+      assert.deepEqual(everyRead(again), everyRead(whole), `batch ${at}, kept`);
+      await again.close?.();
+      await whole.close?.();
+    }
+  });

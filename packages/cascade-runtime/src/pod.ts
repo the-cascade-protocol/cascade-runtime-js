@@ -151,7 +151,7 @@ function matcherRun({ wrote, activity, refused }: Done) {
  * host gives it from `@cascade-runtime/pod-store`.
  */
 export type KeepStore = (
-  pod: Pick<Files, "read" | "list">,
+  pod: Pick<Files, "read" | "list" | "identities">,
   address: string,
   beside: StoreBeside | undefined,
   inputs: StoreInputs,
