@@ -442,9 +442,17 @@ export class EntryCalls {
       .all(...values, limit + 1);
     const page = found.slice(0, limit);
     const last = page.at(-1);
-    const wanted = (row: Record<string, unknown>) => [
-      ...new Set([...(DEFAULT_FIELDS[String(row["kind"])] ?? []), ...fields]),
-    ];
+    const wantedOf = new Map<string, string[]>();
+    const wanted = (row: Record<string, unknown>): string[] => {
+      const kind = String(row["kind"]);
+      let each = wantedOf.get(kind);
+      if (each === undefined)
+        wantedOf.set(
+          kind,
+          (each = [...new Set([...(DEFAULT_FIELDS[kind] ?? []), ...fields])]),
+        );
+      return each;
+    };
     const codes = this.#codesOf(
       rows === "whole"
         ? page

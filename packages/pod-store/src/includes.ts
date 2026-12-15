@@ -212,7 +212,7 @@ export class Includes {
          CROSS JOIN entry ON entry.iri = wanted.value
          CROSS JOIN current ON current.record = entry.lead
          CROSS JOIN other said INDEXED BY other_subject ON said.subject = current.version
-           ${some ? "AND said.predicate IN (SELECT value FROM json_each(?))" : ""}`,
+           ${some ? "AND +said.predicate IN (SELECT value FROM json_each(?))" : ""}`,
       );
     this.#lead = lead(false);
     this.#leadSome = lead(true);
@@ -224,7 +224,7 @@ export class Includes {
         `SELECT said.subject, said.predicate, said.object, said.datatype, said.lang
          FROM json_each(?) wanted
          CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
-           ${some ? "AND said.predicate IN (SELECT value FROM json_each(?))" : ""}`,
+           ${some ? "AND +said.predicate IN (SELECT value FROM json_each(?))" : ""}`,
       );
     this.#statements = statements(false);
     this.#statementsSome = statements(true);
@@ -418,13 +418,16 @@ export class Includes {
         : undefined;
       return label === undefined ? { value } : { value, valueLabel: label };
     };
+    const parts = new Map<string, string>();
     for (const version of versions) {
       const facts: MemberFact[] = [];
       for (const each of said.get(version) ?? []) {
         const field = long(String(each["predicate"]));
         facts.push({ field, ...valued(each) });
         if (!isNode(each) || objectOf(each) === version) continue;
-        const part = field.split(/[#/]/).pop() ?? field;
+        let part = parts.get(field);
+        if (part === undefined)
+          parts.set(field, (part = field.split(/[#/]/).pop() ?? field));
         for (const inner of under.get(String(each["object"])) ?? [])
           facts.push({
             field: long(String(inner["predicate"])),
