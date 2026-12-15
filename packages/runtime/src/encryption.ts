@@ -932,12 +932,28 @@ const created = (
  */
 const writtenWhole = (files: Files): boolean => files.writeNew !== undefined;
 
+const markNames = new WeakMap<CryptoKey, Promise<string>>();
+
 /**
- * The file a pod on files that write whole keeps the counter of its last commit in, sealed, written after the index file
- * the commit made (and so lagging it at most by a commit that stopped between the two). An index that ends before it has
+ * Where a pod on files that write whole keeps the counter of its last commit, sealed, written after the index file the
+ * commit made (and so lagging it at most by a commit that stopped between the two). An index that ends before it has
  * lost files deleted from outside, since a commit never removes the highest index file. A pod on other files has none.
+ * The name is keyed as a sealed file's is, HMAC-SHA-256 under the names key of the mark's own domain, so that nothing in
+ * the pod but its sealed index's counters has a name that is readable.
  */
-const TIP = `${SEALED}/tip`;
+export function markName(key: PodKey): Promise<string> {
+  let name = markNames.get(key.names);
+  if (name === undefined) {
+    name = globalThis.crypto.subtle
+      .sign("HMAC", key.names, TIP_BOUND)
+      .then((mac) => {
+        const text = hex(new Uint8Array(mac));
+        return `${SEALED}/${text.slice(0, 2)}/${text.slice(2)}`;
+      });
+    markNames.set(key.names, name);
+  }
+  return name;
+}
 
 /** Marks the counter as the last commit's, where the files write whole; a failure leaves the earlier mark, which only lags. */
 async function marked(
@@ -948,8 +964,9 @@ async function marked(
   if (!writtenWhole(files)) return;
   try {
     const bytes = await seal(key.key, encoded(String(counter)), TIP_BOUND);
-    if (files.writeFlushed !== undefined) await files.writeFlushed(TIP, bytes);
-    else await files.write(TIP, bytes);
+    const at = await markName(key);
+    if (files.writeFlushed !== undefined) await files.writeFlushed(at, bytes);
+    else await files.write(at, bytes);
   } catch {
     // The commit stands; the mark of the one before it stays.
   }
@@ -957,7 +974,7 @@ async function marked(
 
 /** The counter the last mark says; none before the first mark. Throws `changed` when the file there does not open. */
 async function markOf(files: Files, key: PodKey): Promise<number | undefined> {
-  const bytes = await files.read(TIP);
+  const bytes = await files.read(await markName(key));
   if (bytes === undefined) return undefined;
   const plain = await opened(key.key, bytes, TIP_BOUND);
   const counter = plain === undefined ? "" : new TextDecoder().decode(plain);
@@ -1172,8 +1189,9 @@ export async function madeNewPod(
  *
  * What is refused: on files that write an index whole or not at all (`writeNew`), an index file that does not open, a
  * delta missing between the whole index and the end, and an index that ends before the mark of its last commit, all
- * `changed outside the runtime`. What is not: deleting the mark with the last deltas and the files they name, which
- * leaves an older whole commit chain that opens; and putting back a copy of the pod saved earlier. On files with no
+ * `changed outside the runtime`. What is not: a pod with no mark, which is what a pod written by another implementation
+ * is (the known-answer pods hold none), and so deleting the mark, alone or with the last deltas and the files they
+ * name, which leaves an older whole commit chain that opens; and putting back a copy of the pod saved earlier. On files with no
  * `writeNew`, which write in place, a last file cut short is a write that stopped, and is left out, with no mark kept.
  */
 export class SealedIndex {
@@ -1656,15 +1674,16 @@ export class SealedIndex {
     return true;
   }
 
-  /** Each file of the listing under `sealed/` that the index does not name, the index's own aside. */
-  #unnamed(listing: readonly string[]): string[] {
+  /** Each file of the listing under `sealed/` that the index does not name, the index's own and the mark aside. */
+  async #unnamed(listing: readonly string[]): Promise<string[]> {
     if (listing.length === 0) return [];
     const named = new Set([...this.#entries.values()].map(({ name }) => name));
+    const mark = await markName(this.#key);
     return listing.filter(
       (path) =>
         under(SEALED, path) &&
         !under(SEALED_INDEX, path) &&
-        path !== TIP &&
+        path !== mark &&
         !named.has(path),
     );
   }
@@ -1924,7 +1943,7 @@ export class SealedIndex {
           .filter((counter) => counter < this.#base)
           .map(indexAt),
         ...replaced,
-        ...this.#unnamed(looked.sealed),
+        ...(await this.#unnamed(looked.sealed)),
       ])
       .catch(() => undefined);
   }
