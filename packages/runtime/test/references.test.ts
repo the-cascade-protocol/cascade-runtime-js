@@ -363,6 +363,32 @@ describe("Reading only the rows a pod's codes find · References.rows(), rowsByC
     await folder.write(`${stem(VERSION.substances)}.ttl`, enc(SUBSTANCE_ROWS));
   });
 
+  describe("References.warm(terms)", () => {
+    it("reads what the first rows of each series' current version read, so that they read nothing more", async () => {
+      const reads: string[] = [];
+      const references = await over(folder, reads);
+      await references.warm(terms);
+      const warmed = reads.length;
+      assert.ok(
+        reads.includes(`${stem(VERSION.groups)}${CODES}`),
+        reads.join(" "),
+      );
+      assert.ok(reads.includes(`${stem(VERSION.names)}.ttl`), reads.join(" "));
+      await references.rows(VERSION.groups, find(`${CVX}141`));
+      await references.rows(VERSION.names, find(`${CVX}141`));
+      assert.deepEqual(reads.slice(warmed), []);
+    });
+
+    it("leaves a version it cannot read for the run to refuse, and warms the others", async () => {
+      const files = await copy();
+      await files.remove([`${stem(VERSION.names)}.ttl`]);
+      const reads: string[] = [];
+      const references = await over(files, reads);
+      await references.warm(terms);
+      assert.ok(reads.includes(`${stem(VERSION.groups)}${CODES}`));
+    });
+  });
+
   describe("rowsByCode(rows, foundBy)", () => {
     it("returns an index from each code to the rows that name it by the kind's property", () => {
       assert.deepEqual(JSON.parse(new TextDecoder().decode(groupIndex)), {

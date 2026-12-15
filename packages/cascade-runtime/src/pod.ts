@@ -55,7 +55,7 @@ import { type PodRefs, podRefs } from "./refs.js";
 import { THIS_JUDGMENT } from "./proposals.js";
 import type { TextRow } from "./row-text.js";
 import { requestingPersonOf, type Session } from "./session.js";
-import { bodyRefusal } from "./api-check.js";
+import { bodyRefusal, warmBodyChecks } from "./api-check.js";
 import type {
   ConnectAnswer,
   ImportAnswer,
@@ -583,6 +583,10 @@ class OpenPod implements Pod {
     this.#parts = parts;
     this.#core = core;
     this.#description = description;
+    if (app !== undefined) {
+      void core.warm();
+      void warmBodyChecks();
+    }
     if (adopting === undefined) {
       this.opened = Promise.resolve(undefined);
       return;
@@ -989,6 +993,7 @@ class OpenPod implements Pod {
     return this.#next(async () => {
       this.#closed = true;
       this.#core.close();
+      await this.#core.files.settle?.();
       await this.#kept.close?.();
       const loaded = this.#adapters;
       this.#adapters = undefined;

@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { runInNewContext } from "node:vm";
 import { ExportedFiles, folderOf, MemoryFiles } from "../src/files.js";
 import { Refusal } from "../src/refusal.js";
@@ -187,6 +197,58 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
     });
   });
 
+  describe("given a folder on disk, writing a file only where none is, flushing, and reading a file another process is removing", () => {
+    let folder: string;
+    before(async () => {
+      folder = await mkdtemp(join(tmpdir(), "files-"));
+    });
+    after(() => rm(folder, { recursive: true, force: true }));
+
+    it("writes a file only where none is, with its bytes flushed when asked, and flushes files already written, passing over one that is gone", async () => {
+      const files = new FolderFiles(folder, POD);
+      assert.equal(await files.writeNew("flushed/one", bytes("1"), true), true);
+      assert.equal(
+        await files.writeNew("flushed/one", bytes("2"), true),
+        false,
+      );
+      await files.write("flushed/two", bytes("2"));
+      await files.flush(["flushed/two", "flushed/gone", "flushed/one"]);
+      assert.equal(text(await files.read("flushed/one")), "1");
+      assert.equal(text(await files.read("flushed/two")), "2");
+    });
+
+    it("reads again a file that Windows refuses with EPERM or EBUSY while another process removes or holds it, and reads it absent once it is gone", async () => {
+      const files = new FolderFiles(folder, POD);
+      await files.write("held/file", bytes("held"));
+      const fs = createRequire(import.meta.url)("node:fs/promises") as {
+        readFile: (...args: unknown[]) => Promise<Uint8Array>;
+      };
+      const real = fs.readFile;
+      let refused = 0;
+      const reading = mock.method(
+        fs,
+        "readFile",
+        async (...args: unknown[]) => {
+          if (String(args[0]).includes("held") && refused < 3) {
+            refused += 1;
+            throw Object.assign(new Error("EPERM: operation not permitted"), {
+              code: refused === 2 ? "EBUSY" : "EPERM",
+            });
+          }
+          return real.apply(fs, args);
+        },
+      );
+      syncBuiltinESMExports();
+      try {
+        assert.equal(text(await files.read("held/file")), "held");
+        assert.equal(refused, 3);
+      } finally {
+        reading.mock.restore();
+        syncBuiltinESMExports();
+      }
+    });
+  });
+
   describe("folderOf(path)", () => {
     it("returns the folder a path is in, and an empty string for a file at the root", () => {
       assert.equal(
@@ -294,6 +356,262 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
         );
       } finally {
         await rm(folder, { recursive: true, force: true });
+      }
+    });
+  });
+
+  /**
+   * What a flushed write asks of the system, in order, on a folder that is a Windows one, one that is not, and one run
+   * under the permission model; each call to `open`, `link` and `rename`, and each `fsync`, recorded, and a flush of the
+   * folder made to fail with a code when asked.
+   */
+  describe("when a flushed write makes its name last", () => {
+    type Calls = Record<string, (...args: unknown[]) => Promise<unknown>>;
+    let folder: string;
+    before(async () => {
+      folder = await mkdtemp(join(tmpdir(), "named-"));
+    });
+    after(() => rm(folder, { recursive: true, force: true }));
+
+    async function traced(
+      options: { platform: NodeJS.Platform; permitted?: boolean },
+      folderFails: string | undefined,
+      doing: (files: FolderFiles) => Promise<unknown>,
+    ): Promise<{ events: string[]; failure: unknown }> {
+      const fs = createRequire(import.meta.url)("node:fs/promises") as Calls;
+      const events: string[] = [];
+      const [open, link, rename] = [fs.open, fs.link, fs.rename] as [
+        NonNullable<Calls[string]>,
+        NonNullable<Calls[string]>,
+        NonNullable<Calls[string]>,
+      ];
+      const sub = join(folder, "w");
+      const label = (path: string) =>
+        path.endsWith(".writing") ? "temp" : "file";
+      const opening = mock.method(fs, "open", async (...args: unknown[]) => {
+        const path = String(args[0]);
+        if (path === sub) {
+          events.push(`open folder ${String(args[1])}`);
+          return {
+            sync: async () => {
+              events.push("sync folder");
+              if (folderFails !== undefined)
+                throw Object.assign(new Error(folderFails), {
+                  code: folderFails,
+                });
+            },
+            close: async () => undefined,
+          };
+        }
+        const handle = (await open(...args)) as {
+          sync: () => Promise<void>;
+        };
+        events.push(`open ${label(path)} ${String(args[1])}`);
+        const sync = handle.sync.bind(handle);
+        handle.sync = async () => {
+          events.push(`sync ${label(path)}`);
+          return sync();
+        };
+        return handle;
+      });
+      const linking = mock.method(fs, "link", async (...args: unknown[]) => {
+        events.push("link");
+        return link(...args);
+      });
+      const renaming = mock.method(fs, "rename", async (...args: unknown[]) => {
+        events.push("rename");
+        return rename(...args);
+      });
+      syncBuiltinESMExports();
+      if (options.permitted === true)
+        Object.defineProperty(process, "permission", {
+          value: {},
+          configurable: true,
+        });
+      try {
+        const files = new FolderFiles(folder, POD, {
+          platform: options.platform,
+        });
+        let failure: unknown;
+        await doing(files).catch((error: unknown) => {
+          failure = error;
+        });
+        return { events, failure };
+      } finally {
+        if (options.permitted === true)
+          Reflect.deleteProperty(process, "permission");
+        for (const mocked of [opening, linking, renaming])
+          mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
+
+    it("flushes the file itself after the link or the rename on Windows, where no folder can be opened for a flush, and opens no folder", async () => {
+      const made = await traced(
+        { platform: "win32" },
+        undefined,
+        async (files) => {
+          assert.equal(await files.writeNew("w/new", bytes("1"), true), true);
+          await files.writeFlushed("w/over", bytes("2"));
+        },
+      );
+      assert.equal(made.failure, undefined);
+      assert.deepEqual(made.events, [
+        "open temp w",
+        "sync temp",
+        "link",
+        "open file r+",
+        "sync file",
+        "open temp w",
+        "sync temp",
+        "rename",
+        "open file r+",
+        "sync file",
+      ]);
+    });
+
+    it("flushes the folder after the link or the rename elsewhere", async () => {
+      const made = await traced(
+        { platform: "linux" },
+        undefined,
+        async (files) => {
+          await files.writeNew("w/new2", bytes("1"), true);
+          await files.writeFlushed("w/over2", bytes("2"));
+        },
+      );
+      assert.equal(made.failure, undefined);
+      assert.deepEqual(made.events, [
+        "open temp w",
+        "sync temp",
+        "link",
+        "open folder r",
+        "sync folder",
+        "open temp w",
+        "sync temp",
+        "rename",
+        "open folder r",
+        "sync folder",
+      ]);
+    });
+
+    it("passes over a folder that cannot be flushed (EINVAL, ENOTSUP, ENOSYS, EISDIR, EBADF), and fails the write on EIO and any other error", async () => {
+      for (const code of ["EINVAL", "ENOTSUP", "ENOSYS", "EISDIR", "EBADF"]) {
+        const made = await traced({ platform: "linux" }, code, (files) =>
+          files.writeNew(`w/${code}`, bytes("1"), true),
+        );
+        assert.equal(made.failure, undefined, code);
+      }
+      for (const code of ["EIO", "ENOSPC", "EPERM"]) {
+        const made = await traced({ platform: "linux" }, code, (files) =>
+          files.writeNew(`w/${code}`, bytes("1"), true),
+        );
+        assert.equal(
+          (made.failure as NodeJS.ErrnoException | undefined)?.code,
+          code,
+        );
+        const over = await traced({ platform: "linux" }, code, (files) =>
+          files.writeFlushed(`w/${code}-over`, bytes("1")),
+        );
+        assert.equal(
+          (over.failure as NodeJS.ErrnoException | undefined)?.code,
+          code,
+        );
+      }
+    });
+
+    it("writes every file as it is made under the permission model, flushed or not, since nothing can be flushed after: `fsync` is refused", async () => {
+      const made = await traced(
+        { platform: "linux", permitted: true },
+        undefined,
+        async (files) => {
+          await files.write("w/plain", bytes("1"));
+          await files.writeNew("w/plain-new", bytes("2"));
+          await files.writeNew("w/flushed-new", bytes("3"), true);
+          await files.writeFlushed("w/flushed", bytes("4"));
+          await files.flush(["w/plain", "w/flushed"]);
+        },
+      );
+      assert.equal(made.failure, undefined);
+      assert.deepEqual(
+        made.events.filter((event) => event.startsWith("open")),
+        Array(4).fill(
+          `open temp ${constants.O_WRONLY | constants.O_CREAT | (constants.O_SYNC ?? 0) | constants.O_TRUNC}`,
+        ),
+      );
+      assert.ok(
+        made.events.every((event) => !event.includes("sync")),
+        made.events.join("\n"),
+      );
+    });
+
+    /** Plants a file at the first temp name a write opens, as a crashed write of a process with the same id leaves, under the permission model. */
+    async function withStaleTemp(
+      refuseLinks: boolean,
+      doing: (files: FolderFiles, at: string) => Promise<unknown>,
+    ): Promise<{ failure: unknown; at: string }> {
+      const fs = createRequire(import.meta.url)("node:fs/promises") as Calls;
+      const open = fs.open as NonNullable<Calls[string]>;
+      const at = await mkdtemp(join(folder, "stale-"));
+      let planted = false;
+      const opening = mock.method(fs, "open", async (...args: unknown[]) => {
+        const path = String(args[0]);
+        if (!planted && path.endsWith(".writing")) {
+          planted = true;
+          await writeFile(path, "stale bytes of a crashed write");
+        }
+        return open(...args);
+      });
+      syncBuiltinESMExports();
+      Object.defineProperty(process, "permission", {
+        value: {},
+        configurable: true,
+      });
+      try {
+        const files = new FolderFiles(at, POD, { refuseLinks });
+        let failure: unknown;
+        await doing(files, at).catch((error: unknown) => {
+          failure = error;
+        });
+        return { failure, at };
+      } finally {
+        Reflect.deleteProperty(process, "permission");
+        opening.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
+
+    it("never writes onto a temp file left at its name under the permission model: a folder that refuses links refuses it, then writes whole once it is gone", async () => {
+      const made = await withStaleTemp(true, (files) =>
+        files.write("held.json", bytes("new")),
+      );
+      assert.equal(
+        (made.failure as NodeJS.ErrnoException | undefined)?.code,
+        "EEXIST",
+      );
+      assert.deepEqual(
+        (await readdir(made.at)).filter((name) => name.endsWith(".writing")),
+        [],
+      );
+      assert.equal(
+        await new FolderFiles(made.at, POD).read("held.json"),
+        undefined,
+      );
+      const files = new FolderFiles(made.at, POD, { refuseLinks: true });
+      await files.write("held.json", bytes("new"));
+      assert.equal(text(await files.read("held.json")), "new");
+    });
+
+    it("empties a temp file left at its name under the permission model, in a folder that follows links, so that what is renamed in is what was written", async () => {
+      for (const write of ["write", "writeNew", "writeFlushed"] as const) {
+        const made = await withStaleTemp(false, (files) =>
+          files[write]("held.json", bytes("new")),
+        );
+        assert.equal(made.failure, undefined, write);
+        assert.equal(
+          await readFile(join(made.at, "held.json"), "utf8"),
+          "new",
+          write,
+        );
       }
     });
   });
