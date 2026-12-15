@@ -127,6 +127,7 @@ export class PodStore {
   /** `#statements`' reads, by their SQL: a few for each table, of every subject or of those asked, prepared once. */
   readonly #reads = new Map<string, Statement>();
   #spoiled = false;
+  #undoings = 0;
   #worked: number;
 
   /** Over a database the layout has been run in. */
@@ -303,6 +304,14 @@ export class PodStore {
     return this.#spoiled;
   }
 
+  /**
+   * How many times what the store wrote was undone: what a statement or a temporary table made since is gone with it, so
+   * whatever was prepared against them is made again.
+   */
+  get undoings(): number {
+    return this.#undoings;
+  }
+
   /** Runs `work` and undoes what it wrote, leaving the database and what the store keeps in memory as they were. */
   undone<T>(work: () => T): T {
     let done: { readonly value: T } | undefined;
@@ -323,6 +332,7 @@ export class PodStore {
    * holds once a transaction undid what it loaded.
    */
   #forget(): void {
+    this.#undoings += 1;
     for (const held of this.#names.keys()) this.#names.set(held, undefined);
     this.#worked = Math.min(this.#worked, this.loads);
   }

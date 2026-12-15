@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { before, describe, it } from "node:test";
+import { before, describe, it, mock } from "node:test";
+import type { StoreRuleList, StoreTables } from "@cascade-runtime/runtime";
 import { StoreHeld } from "../src/held.js";
+import { PodMatcher } from "../src/matcher.js";
 import { newPodStore } from "../src/node.js";
 import { fixtureStore, loadTurtle, PREFIXES, workOutAll } from "./derived.js";
-import { parsed } from "./fixtures.js";
+import { parsed, vocabulary } from "./fixtures.js";
 
 // A pod of one allergy with two revisions, the later from a document and the earlier from another, one condition entered
 // by hand, and a table series of which the pod's own files describe two versions, the second revising the first.
@@ -290,5 +292,88 @@ describe("a record's revisions as the ladder reads them", () => {
         .revisions.map(({ revision, version }) => [revision, version]),
       [["urn:x:allergyR1", "urn:x:allergyV1"]],
     );
+  });
+});
+
+describe("the matcher a store's held state runs for a step", () => {
+  const tables: StoreTables = {
+    index: [],
+    rows: () => Promise.resolve(undefined),
+  };
+  /** The rule list as a run reads it: one list for a version, whoever asks. */
+  const listed = (version: string) => {
+    const list: StoreRuleList = { version, rules: [] };
+    return () => Promise.resolve(list);
+  };
+  const stored = async () => {
+    const store = newPodStore();
+    await loadTurtle(store, "acts.ttl", ARRIVALS);
+    workOutAll(store);
+    return store;
+  };
+
+  it("works the everyday lens's check out at the first match of each session, and not again in it under the rule list version and tables it was worked out under (M7)", async () => {
+    const store = await stored();
+    const worked = mock.method(PodMatcher.prototype, "recheck");
+    try {
+      const held = new StoreHeld(store);
+      const match = (session: StoreHeld, version: string) =>
+        session.match("urn:x:done", listed(version), vocabulary.layout, tables);
+      await match(held, "urn:x:rules1");
+      assert.equal(worked.mock.callCount(), 1, "a session's first match");
+      await match(held, "urn:x:rules1");
+      assert.equal(worked.mock.callCount(), 1, "the same session, as it was");
+      await match(held, "urn:x:rules2");
+      assert.equal(worked.mock.callCount(), 2, "another rule list version");
+      await match(new StoreHeld(store), "urn:x:rules2");
+      assert.equal(worked.mock.callCount(), 3, "a later session's first match");
+    } finally {
+      worked.mock.restore();
+    }
+  });
+
+  it("is prepared once for the rule list and tables it runs, not for each step", async () => {
+    const store = await stored();
+    let prepared = 0;
+    const counting = new Proxy(store, {
+      get: (target, key) =>
+        key === "db"
+          ? new Proxy(target.db, {
+              get: (db, name) =>
+                name === "prepare"
+                  ? (sql: string) => (prepared++, db.prepare(sql))
+                  : (
+                      Reflect.get(db, name) as { bind(to: unknown): unknown }
+                    ).bind(db),
+            })
+          : ((
+              Reflect.get(target, key) as { bind?(to: unknown): unknown }
+            ).bind?.(target) ?? Reflect.get(target, key)),
+    });
+    const held = new StoreHeld(counting);
+    const rules = listed("urn:x:rules1");
+    const match = () =>
+      held.match("urn:x:done", rules, vocabulary.layout, tables);
+    await match();
+    const first = prepared;
+    prepared = 0;
+    await match();
+    assert.ok(prepared < first / 2, `${prepared} statements, after ${first}`);
+  });
+
+  it("runs again after a step that made its temporary tables was undone", async () => {
+    const store = await stored();
+    const held = new StoreHeld(store);
+    const rules = listed("urn:x:rules1");
+    const match = () =>
+      held.match("urn:x:done", rules, vocabulary.layout, tables);
+    await assert.rejects(
+      store.step(async () => {
+        await match();
+        throw new Error("the step is refused");
+      }),
+      /refused/,
+    );
+    await match();
   });
 });

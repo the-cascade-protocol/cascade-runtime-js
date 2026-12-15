@@ -18,6 +18,7 @@ import type { Layout } from "../src/layout.js";
 import { storeKept } from "../src/node/store-kept.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { StepWrites } from "../src/pod.js";
+import { PowerCut } from "./power-cut.js";
 import { Refusal } from "../src/refusal.js";
 import type { Triple } from "../src/rdf.js";
 import { References } from "../src/references.js";
@@ -1211,5 +1212,232 @@ describe("Reading what a pod's first write reads as it opens · CorePod.warm()",
     assert.deepEqual(reads.slice(warmed), []);
     const broken = new CorePod(await options(new MemoryFiles(ADDRESS)));
     await broken.warm();
+  });
+});
+
+/** Files that take everything a write call writes in one commit, as an encrypted pod's index does, and count each path written. */
+class Committing extends MemoryFiles {
+  readonly written = new Map<string, number>();
+
+  override async write(path: string, bytes: Uint8Array): Promise<void> {
+    this.written.set(path, (this.written.get(path) ?? 0) + 1);
+    return super.write(path, bytes);
+  }
+
+  together<T>(run: () => Promise<T>): Promise<T> {
+    return run();
+  }
+}
+
+describe("What a write call reads and rewrites besides its files · CorePod.judge(), CorePod.enter()", () => {
+  const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
+  const RECORD = "urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e";
+  const CALL = {
+    requestingPerson: SUBJECT,
+    app: "cascade-workbench",
+    action: "judge" as const,
+    callId: "urn:uuid:5b1c0f6e-7a24-4d93-8e1b-3c9a2f7d4e68",
+    body: "{}",
+  };
+  const AGREED = `@prefix cascade: <${CASCADE}> .
+@prefix prov: <${PROV}> .
+<urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15> a cascade:Judgment ; cascade:verdict cascade:Agreed ;
+  prov:hadMember <${RECORD}> , <urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> ;
+  prov:wasAttributedTo <${SALLY}> ;
+  prov:generatedAtTime "2026-03-04T07:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+
+  it("asks what the pod states of a judgment's name, members and recorder in one read of its store, for the checks before the step and the step's own", async () => {
+    let reads = 0;
+    const kept = await storeKept();
+    const pod = new CorePod({
+      ...(await options(new MemoryFiles(ADDRESS))),
+      keptStore: async (...made) => {
+        const store = await kept(...made);
+        return {
+          ...store,
+          held: new Proxy(store.held, {
+            get: (held, key) => {
+              const member = Reflect.get(held, key) as unknown;
+              if (key !== "statedOf")
+                return typeof member === "function"
+                  ? member.bind(held)
+                  : member;
+              return (subjects: readonly string[]) => {
+                reads += 1;
+                return held.statedOf(subjects);
+              };
+            },
+          }),
+        };
+      },
+    });
+    await pod.create();
+    reads = 0;
+    const done = await pod.judge({
+      name: "it.ttl",
+      base: ADDRESS,
+      bytes: body(AGREED),
+    });
+    assert.equal(done.refused, undefined);
+    assert.equal(reads, 1);
+  });
+
+  it("writes the manifest once for a write call, not after each step it takes", async () => {
+    const files = new Committing(ADDRESS);
+    const laidOut = await layout();
+    // A clock that moves on, so that the manifest of each step says something its last did not.
+    let seconds = 0;
+    const pod = new CorePod({
+      ...(await options(files)),
+      time: {
+        newId: randomId,
+        now: () =>
+          new Date(Date.UTC(2026, 1, 1, 8, 0, seconds++)).toISOString(),
+      },
+    });
+    await pod.create();
+    files.written.clear();
+    const done = await pod.judge(
+      {
+        name: "it.ttl",
+        base: ADDRESS,
+        bytes: body(AGREED),
+      },
+      undefined,
+      CALL,
+    );
+    assert.equal(done.refused, undefined);
+    assert.ok(done.audited !== undefined, "the call left its audit record");
+    assert.equal(files.written.get(laidOut.manifest), 1);
+  });
+});
+
+describe("Losing power part way through a write call, its audit record and manifest included · CorePod.judge()", () => {
+  const SECRET = "abacus abdomen abdominal abide abiding zoom";
+  const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
+  const RECORD = "urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e";
+  const derive: DeriveKey = async (secret, salt) =>
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new Uint8Array([...secret, ...salt]),
+      ),
+    );
+  const text = (bytes: Uint8Array | undefined) =>
+    new TextDecoder().decode(bytes);
+  const judgmentId = (k: number) =>
+    `urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b1${k}`;
+  const callId = (k: number) =>
+    `urn:uuid:5b1c0f6e-7a24-4d93-8e1b-3c9a2f7d4e6${k}`;
+  const judgment = (k: number) => ({
+    name: `it-${k}.ttl`,
+    base: ADDRESS,
+    bytes: body(`@prefix cascade: <${CASCADE}> .
+@prefix prov: <${PROV}> .
+<${judgmentId(k)}> a cascade:Judgment ; cascade:verdict cascade:Agreed ;
+  prov:hadMember <${RECORD}> , <urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> ;
+  prov:wasAttributedTo <${SALLY}> ;
+  prov:generatedAtTime "2026-03-04T07:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`),
+  });
+  const call = (k: number) => ({
+    requestingPerson: SUBJECT,
+    app: "cascade-workbench",
+    action: "judge" as const,
+    callId: callId(k),
+    body: "{}",
+  });
+  const CALLS = 2;
+
+  /** A pod made and opened over files that lose power at step `cutAt` of the calls, and the pod after the cut. */
+  async function worked(cutAt: number) {
+    const raw = new PowerCut();
+    const made = await newHeader(SECRET, derive);
+    assert.ok(await madeNewPod(raw, made));
+    const open = async (files: Files) => {
+      const index = await SealedIndex.open(files, made.key);
+      return new EncryptedFiles(files, index.key, { index });
+    };
+    // A clock that moves on, so that the manifest of each step says something its last did not.
+    let seconds = 0;
+    const pod = async (files: Files) =>
+      new CorePod({
+        ...(await options(await open(files))),
+        time: {
+          newId: randomId,
+          now: () =>
+            new Date(Date.UTC(2026, 1, 1, 8, 0, seconds++)).toISOString(),
+        },
+      });
+    const first = await pod(raw);
+    await first.create();
+    raw.arm();
+    raw.cutAt = cutAt;
+    let finished = 0;
+    for (; finished < CALLS; finished++) {
+      try {
+        const done = await first.judge(
+          judgment(finished + 1),
+          undefined,
+          call(finished + 1),
+        );
+        assert.equal(done.refused, undefined);
+        assert.ok(done.audited !== undefined);
+      } catch {
+        break;
+      }
+      if (raw.cut) break;
+    }
+    return { raw, finished, pod };
+  }
+
+  /** Whether the pod's files hold a judgment, and whether they hold the audit record of its call. */
+  async function held(files: Files, k: number) {
+    let judged = false;
+    let audited = false;
+    for (const path of await files.list(""))
+      if (path.endsWith(".ttl")) {
+        const turtle = text(await files.read(path));
+        judged ||= turtle.includes(judgmentId(k));
+        audited ||= turtle.includes(callId(k));
+      }
+    return { judged, audited };
+  }
+
+  it("opens, whatever step of a write call, its audit record and manifest the power is lost at, with every call that finished whole and the call that did not whole or not there, and writes on", async () => {
+    const { raw: whole, finished } = await worked(Infinity);
+    assert.equal(finished, CALLS);
+    const steps = whole.steps;
+    assert.ok(steps >= 10, `${steps} steps`);
+    for (const loose of ["absent", "empty"] as const)
+      for (let cutAt = 1; cutAt <= steps; cutAt++) {
+        const { raw, finished: done, pod } = await worked(cutAt);
+        const where = `${loose}, cut at step ${cutAt}`;
+        const disk = await raw.crashed(loose);
+        const again = await pod(disk);
+        for (let k = 1; k <= CALLS; k++) {
+          const { judged, audited } = await held(again.files, k);
+          // A call is whole or not there: its judgment and its audit record are written in one commit.
+          assert.equal(
+            judged,
+            audited,
+            `${where}: call ${k} judged ${judged}, audited ${audited}`,
+          );
+          if (k <= done)
+            assert.ok(judged, `${where}: call ${k} was finished and is gone`);
+          if (k > done + 1)
+            assert.ok(!judged, `${where}: call ${k} was never made`);
+        }
+        const next = await again.judge(
+          judgment(CALLS + 1),
+          undefined,
+          call(CALLS + 1),
+        );
+        assert.equal(next.refused, undefined, where);
+        assert.ok(next.audited !== undefined, where);
+        const reopened = await pod(disk);
+        assert.ok((await held(reopened.files, CALLS + 1)).judged, where);
+      }
   });
 });

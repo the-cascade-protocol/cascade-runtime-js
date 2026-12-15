@@ -4,6 +4,7 @@ import {
   codeIri,
   type Database,
   fileStem,
+  type StoreRuleList,
   type StoreTables,
   type Triple,
 } from "@cascade-runtime/runtime";
@@ -51,6 +52,17 @@ CREATE TABLE IF NOT EXISTS reference_value_done (
   literal   INTEGER NOT NULL,
   signature TEXT NOT NULL,
   PRIMARY KEY (value, literal)
+) STRICT, WITHOUT ROWID;
+-- How far a scan of the pod's current versions for values has got: the set of table versions it asked for (its
+-- signature), and the last file the store held then. Under that signature, a later scan reads the values of the files
+-- after it, and of the versions made current since (reference_version_scanned), not those of every current version.
+CREATE TABLE IF NOT EXISTS reference_value_scanned (
+  id        INTEGER PRIMARY KEY CHECK (id = 1),
+  signature TEXT NOT NULL,
+  file      INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS reference_version_scanned (
+  version TEXT NOT NULL PRIMARY KEY
 ) STRICT, WITHOUT ROWID;
 -- The version of each series the pod names (M10): of the versions the pod's own files describe, the one no version
 -- they describe revises. A tables folder's index, kept under tables/references.ttl, names none.
@@ -198,20 +210,76 @@ async function takeWhatCodesFind(
       utf8ToBytes(JSON.stringify(origins.map(({ origin }) => origin).sort())),
     ),
   ).slice(0, 32);
-  const values = db
+  // The values of the pod's strings and IRIs that no take found under these versions. Once a scan has been made under
+  // them, the values to look at are those of the files taken since and of the versions made current since: a version
+  // already scanned, and its statements, are as they were.
+  const upTo = Number(
+    db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM file").get()?.["id"],
+  );
+  const last = db
+    .prepare("SELECT signature, file FROM reference_value_scanned")
+    .get();
+  const since =
+    last !== undefined &&
+    last["signature"] === signature &&
+    Number(last["file"]) <= upTo
+      ? Number(last["file"])
+      : undefined;
+  // A version that left current is read whole again when it comes back: files may have stated more of it meanwhile.
+  db.exec(
+    since === undefined
+      ? "DELETE FROM reference_version_scanned"
+      : "DELETE FROM reference_version_scanned WHERE version NOT IN (SELECT version FROM current)",
+  );
+  const unscanned = db
     .prepare(
-      `SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal
-       FROM current JOIN other ON other.subject = current.version
-       WHERE (other.datatype = '' OR other.datatype = 'xsd:string' OR other.datatype LIKE '%#string')
-         AND NOT EXISTS (SELECT 1 FROM reference_value_done done WHERE done.value = other.object
-                         AND done.literal = (other.datatype <> '') AND done.signature = ?)`,
+      `SELECT current.version FROM current
+       WHERE NOT EXISTS (SELECT 1 FROM reference_version_scanned scanned WHERE scanned.version = current.version)`,
     )
-    .all(signature)
-    .map((row) => ({
-      value: String(row["value"]),
-      literal: Number(row["literal"]),
-    }));
-  if (values.length === 0) return;
+    .all()
+    .map((row) => String(row["version"]));
+  const unseen = `(other.datatype = '' OR other.datatype = 'xsd:string' OR other.datatype LIKE '%#string')
+         AND NOT EXISTS (SELECT 1 FROM reference_value_done done WHERE done.value = other.object
+                         AND done.literal = (other.datatype <> '') AND done.signature = ?)`;
+  const values = (
+    since === undefined
+      ? db
+          .prepare(
+            `SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal
+             FROM current JOIN other ON other.subject = current.version
+             WHERE ${unseen}`,
+          )
+          .all(signature)
+      : db
+          .prepare(
+            `SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal
+             FROM other CROSS JOIN current ON current.version = other.subject
+             WHERE other.file > ? AND ${unseen}
+             UNION
+             SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal
+             FROM json_each(?) fresh CROSS JOIN other ON other.subject = fresh.value
+             WHERE ${unseen}`,
+          )
+          .all(since, signature, JSON.stringify(unscanned), signature)
+  ).map((row) => ({
+    value: String(row["value"]),
+    literal: Number(row["literal"]),
+  }));
+  // The scan up to now is done once the values it found are noted done.
+  const scanned = () => {
+    db.prepare(
+      "INSERT OR REPLACE INTO reference_value_scanned (id, signature, file) VALUES (1, ?, ?)",
+    ).run(signature, upTo);
+    inserter(
+      db,
+      "INSERT OR IGNORE INTO reference_version_scanned (version) VALUES",
+      1,
+    )(unscanned.map((version) => [version]));
+  };
+  if (values.length === 0) {
+    db.transaction(scanned);
+    return;
+  }
   const taken = db.prepare(
     "SELECT 1 FROM reference_value_taken WHERE origin = ? AND value = ? AND literal = ?",
   );
@@ -267,6 +335,7 @@ async function takeWhatCodesFind(
   if (complete)
     db.transaction(() => {
       done(values.map(({ value, literal }) => [value, literal, signature]));
+      scanned();
     });
 }
 
@@ -408,6 +477,24 @@ export function restoreTables(
   });
   grown.delete(db);
   return true;
+}
+
+/** The bases made, by the tables' index and the rule list version: an index does not change, so a step does not sort it again. */
+const bases = new WeakMap<object, Map<string, string>>();
+
+/** What the lens check depends on besides the pod: the rule list version and the tables' index. */
+export function lensBasisOf(rules: StoreRuleList, tables: StoreTables): string {
+  const known = bases.get(tables.index) ?? new Map<string, string>();
+  bases.set(tables.index, known);
+  let basis = known.get(rules.version);
+  if (basis === undefined) {
+    basis = `${rules.version} ${tables.index.length} ${tables.index
+      .map(([s, p, o]) => `${s.value} ${p.value} ${o.value}`)
+      .sort()
+      .join(" ; ")}`;
+    known.set(rules.version, basis);
+  }
+  return basis;
 }
 
 /** A short name for a set of triples, the same whatever their order. */
