@@ -462,6 +462,17 @@ describe("Reading only the rows a pod's codes find · References.rows(), rowsByC
         );
     });
 
+    it("reads none of the version's rows when the codes asked find none", async () => {
+      const reads: string[] = [];
+      const references = await over(wide, reads);
+      assert.deepEqual(
+        await references.rows(VERSION.groups, find("urn:code:absent")),
+        [],
+      );
+      assert.equal(reads.includes(`${stem(VERSION.groups)}.ttl`), false);
+      assert.equal(reads.includes(`${stem(VERSION.groups)}${CODES}`), true);
+    });
+
     it("parses none of the index to return the rows of a few codes", async () => {
       const references = await over(wide);
       const parsed: number[] = [];

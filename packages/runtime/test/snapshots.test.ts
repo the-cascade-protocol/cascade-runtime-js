@@ -4,7 +4,7 @@ import { CorePod, type Head } from "../src/core-pod.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { Graph } from "../src/graph.js";
 import { randomId } from "../src/ids.js";
-import { HashedSet } from "../src/kept-set.js";
+import { HashedSet, type KeptSet } from "../src/kept-set.js";
 import { snapshotFaults } from "../src/kit.js";
 import type { Layout } from "../src/layout.js";
 import { fileDigest, setHash } from "../src/names.js";
@@ -840,12 +840,13 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
       });
       assert.equal(refused, undefined);
       assert.ok(wrote.length > 0, "the judgment wrote no file");
-      return { writer, before: first.head };
+      return { writer, earlier: first.head };
     }
 
     type Reads = { untouched: string[]; reads: ReadonlySet<string> };
     let outcome: Kept<{
-      added: number;
+      kept: KeptSet | undefined;
+      whole: KeptSet;
       sameSession: Reads;
       nextSession: Reads;
       snapshot: Awaited<ReturnType<typeof snapshotIn>>;
@@ -856,12 +857,20 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
       outcome = await kept(async () => {
         const { local, replayed: story } = await cleosReplay();
         const pod = new RecordsReads(await copied(story.pod));
-        const { writer, before } = await judging(pod);
+        const { writer, earlier } = await judging(pod);
         const head = writer.head;
         assert.ok(
-          head?.set !== undefined && before?.set !== undefined,
+          head?.set !== undefined && earlier?.set !== undefined,
           "no set kept",
         );
+        const files = new Map<string, Uint8Array>();
+        for (const path of await pod.list(""))
+          if (local.layout.inSnapshotSet(path))
+            files.set(
+              path,
+              await fileDigest((await pod.read(path)) ?? new Uint8Array()),
+            );
+        const whole = await (await HashedSet.of(files)).kept();
         const untouched = await pod.list("attachments/");
         pod.reads.clear();
         const next = await enterInto(
@@ -875,7 +884,8 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
         again.reads.clear();
         await enterInto(same, "third-entry");
         return {
-          added: head.set.files - before.set.files,
+          kept: head.set,
+          whole,
           sameSession: { untouched, reads: new Set(again.reads) },
           nextSession,
           snapshot: await snapshotIn(pod, next.actFile),
@@ -884,9 +894,9 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
       });
     });
 
-    it("keeps a set that holds the judgment's file, as many files more as it wrote of the set", () => {
-      const { added } = got(outcome);
-      assert.ok(added > 0, `${added} files added to the kept set`);
+    it("keeps the set that hashing every file of the set the pod holds makes", () => {
+      const { kept: held, whole } = got(outcome);
+      assert.deepEqual(held, whole);
     });
 
     it("reads none of the documents the pod keeps when the next session enters", () => {
