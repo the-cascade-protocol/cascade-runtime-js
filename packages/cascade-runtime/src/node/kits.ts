@@ -32,16 +32,12 @@ export interface KitStep {
 }
 
 /**
- * A step of a kit's story as a hook is given it, which is `kitStory`'s step with its kind lifted out: `name` and `when`
- * as the story gives them, `kind` as `KitStep` does.
+ * A step of a kit's story as a hook is given it: `kitStory`'s own step (`name`, `when`, `happened`, and `writer` where it
+ * has one), so an app matches it to a step of `kitStory`'s list by `name`, with what a hook adds to it.
  */
-export interface KitHookStep {
-  /** The story's name for it, as `E2`; the `step` of the `KitStep` it returns. */
-  readonly name: string;
-  /** creation, import, entry, judgment, reference or matcher, as `KitStep.kind`. */
+export interface KitHookStep extends Step {
+  /** creation, import, entry, judgment, reference or matcher, as `KitStep.kind`; the same as `happened.kind`. */
   readonly kind: string;
-  /** The time the story performs it at. */
-  readonly when: string;
   /** Who did it, by the name their record has, where the story names one: the subject does it when absent. */
   readonly by?: string;
   /** For an import, the path of the download it brings in, in the vocabulary, as `downloadsImportedBy` gives it. */
@@ -86,9 +82,8 @@ function hookStep(
         ? happened.person
         : undefined;
   return {
-    name: step.name,
+    ...step,
     kind: happened.kind,
-    when: step.when,
     ...(by === undefined ? {} : { by }),
     ...(happened.kind === "import"
       ? { download: `${person.folder}/${happened.export}` }
