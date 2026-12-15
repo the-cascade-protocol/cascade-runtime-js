@@ -698,6 +698,56 @@ async function arriving(where: "memory" | "folder" = "memory") {
   };
 }
 
+test("entriesOf of a kept store takes a record by its reference or its name, and gives the entry as record gives it, none for what is no record", async () => {
+  const { files, imported } = await priyasPod();
+  await imported(APPLE, "2025-03-29T18:45:04Z");
+  const kept = await keptStore(files, ADDRESS, undefined, inputs);
+  const { reads } = kept;
+  const members = reads
+    .entries({ limit: 200, include: ["members"] })
+    .items.flatMap((item) => item.members ?? []);
+  const refs = members.flatMap((member) =>
+    member.ref === undefined ? [] : [member.ref],
+  );
+  assert.ok(refs.length >= 3 && members.length >= 3);
+  const [byRef, byName, another] = [
+    refs[0] as string,
+    members[1]?.record as string,
+    members[2]?.record as string,
+  ];
+  // What `record` says of each: the entry, its reference, and the record's own name.
+  const says = (asked: readonly string[]) =>
+    asked.flatMap((record) => {
+      const read = reads.record(record);
+      return read?.entry == null
+        ? []
+        : [
+            {
+              record: read.id,
+              entry: read.entry,
+              ...(read.entryRef === undefined
+                ? {}
+                : { entryRef: read.entryRef }),
+            },
+          ];
+    });
+  for (const asked of [
+    [byRef],
+    [byName],
+    [byRef, byName, another],
+    [another, "urn:x:nowhere", byRef],
+    ["urn:x:nowhere"],
+    [],
+  ]) {
+    assert.deepEqual(reads.entriesOf(asked), says(asked), asked.join(" "));
+  }
+  const [named] = reads.entriesOf([byRef]);
+  assert.equal(named?.record, reads.record(byRef)?.id, "named, not as asked");
+  assert.notEqual(named?.record, byRef);
+  assert.ok(named?.entryRef);
+  await kept.close?.();
+});
+
 test("a file rewritten in place from outside, beside files that arrived, is not kept as it was: the store is made again, as a folder or not", async () => {
   for (const where of ["memory", "folder"] as const) {
     const { pod, dir, beside, arrive } = await arriving(where);

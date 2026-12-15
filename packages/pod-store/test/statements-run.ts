@@ -1,5 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import type { PodStore } from "../src/index.js";
+import { EntryCalls } from "../src/node.js";
 
 /**
  * How many statements `read` runs on `store`: `read` is handed the store's database, which counts each statement it
@@ -53,4 +54,18 @@ export function statementsRead(
   });
   read(spied);
   return { runs, rows, ran };
+}
+
+/**
+ * How many statements a call of an `EntryCalls` runs on `store`, the ones its constructor runs not counted: `use` is handed
+ * calls on the store's database, which counts each statement they run by `all` or `get`.
+ */
+export function statementsOfCall(
+  store: PodStore,
+  use: (calls: EntryCalls) => void,
+): number {
+  return (
+    statementsRun(store, (db) => use(new EntryCalls(db))) -
+    statementsRun(store, (db) => void new EntryCalls(db))
+  );
 }

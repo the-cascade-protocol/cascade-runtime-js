@@ -17,7 +17,7 @@ const POD = `
 :subject a cascade:Subject .
 :lab a prov:Organization ; rdfs:label "Northwind Genetics" .
 :document a prov:Entity ; rdfs:label "Genetic report 2024" ; prov:wasAttributedTo :lab .
-:import a prov:Activity ; rdfs:label "C-CDA download" .
+:import a prov:Activity , cascade:DocumentImport ; rdfs:label "C-CDA download" .
 :v a cascade:GeneticVariantFinding .
 :vV prov:specializationOf :v ; cascade:patient :subject ; cascade:geneSymbol "MLH1" ;
   cascade:hgvsCodingDnaExpression "NM_000249.4:c.2042C>T" ; cascade:clinvarVariationId "17096" .
@@ -97,6 +97,9 @@ describe("what the store says of variants, and of what a proposal names", () => 
       writers: [{ id: "urn:x:lab", name: "Northwind Genetics" }],
       documents: [{ id: "urn:x:document", label: "Genetic report 2024" }],
       activities: ["C-CDA download"],
+      sessions: [
+        { id: "urn:x:import", kind: "import", label: "C-CDA download" },
+      ],
     });
   });
 });

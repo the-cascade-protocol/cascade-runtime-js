@@ -13,7 +13,11 @@ import { ShortReferences } from "../src/short-references.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
 import { medicationsStore } from "./medications-store.js";
-import { statementsRead, statementsRun } from "./statements-run.js";
+import {
+  statementsOfCall,
+  statementsRead,
+  statementsRun,
+} from "./statements-run.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const ALL: Include[] = ["lead", "members", "history", "from"];
@@ -522,17 +526,76 @@ describe("counts takes the filters entries takes, and counts the entries those f
 
   it("runs as many queries for a pod of many entries as for one of few", async () => {
     const run = (store: PodStore, status?: string) =>
-      statementsRun(store, (db) =>
-        new EntryCalls(db).counts(status === undefined ? {} : { status }),
+      statementsOfCall(store, (calls) =>
+        calls.counts(status === undefined ? {} : { status }),
       );
     const [small, large] = [
       await medicationsStore(3),
       await medicationsStore(30),
     ];
-    assert.equal(run(small, "active"), run(large, "active"));
-    assert.ok(run(large, "active") <= 3);
+    for (const status of [undefined, "active"]) {
+      assert.equal(run(small, status), run(large, status), String(status));
+      assert.equal(run(large, status), 1, `one query, status ${status}`);
+    }
+  });
+
+  it("gives as many entries as entries lists when an entry has no row, whichever way the filters narrow", async () => {
+    const lonely = await mixedStore();
+    // An entry whose members have no current version has a member row and no row of its own (the lab result's, here).
+    const dropped = lonely.db
+      .prepare(
+        `DELETE FROM entry WHERE iri = (SELECT entry FROM entry_member WHERE record = ?)`,
+      )
+      .run(uuid("cccccccc3333", 4));
+    assert.equal(dropped.changes, 1);
+    const own = new EntryCalls(lonely.db);
+    const members = lonely.db
+      .prepare(
+        "SELECT count(DISTINCT entry) AS n FROM entry_member WHERE record IN (SELECT iri FROM record WHERE kind = 'cascade:LaboratoryTestResult')",
+      )
+      .get() as { n: number };
+    assert.equal(members.n, 1, "a member row says one entry of labs");
+    for (const filters of [
+      {},
+      { status: "all" },
+      { kind: "lab-result" },
+      { kind: "lab-result", status: "all" },
+      { q: "potassium" },
+      { status: "active" },
+      { kind: "lab-result", q: "potas" },
+    ]) {
+      const listed = listedPerKind(own, filters);
+      assert.equal(listed.get("lab-result"), undefined, "none listed");
+      for (const { kind, entries } of own.counts(filters))
+        assert.equal(
+          entries,
+          listed.get(kind) ?? 0,
+          `${kind} ${JSON.stringify(filters)}`,
+        );
+    }
+    assert.equal(
+      own.counts({ kind: "lab-result" })[0]?.entries,
+      0,
+      "the kind alone",
+    );
   });
 });
+
+/** What `record(id)` says of the entry of each of `asked`: a row for each that has one, in the order asked. */
+function entriesAsRecordSays(reads: Reads, asked: readonly string[]) {
+  return [...new Set(asked)].flatMap((record) => {
+    const read = reads.record(record);
+    return read?.entry == null
+      ? []
+      : [
+          {
+            record,
+            entry: read.entry,
+            ...(read.entryRef === undefined ? {} : { entryRef: read.entryRef }),
+          },
+        ];
+  });
+}
 
 describe("entriesOf gives the entry of each record, as record(id) does", () => {
   let store: PodStore;
@@ -553,36 +616,78 @@ describe("entriesOf gives the entry of each record, as record(id) does", () => {
       ids("4", "nowhere"),
       ["urn:x:nowhere"],
       [],
-    ]) {
-      const found = calls.entriesOf(asked);
-      const expected = asked.flatMap((record) => {
-        const read = reads.record(record);
-        return read?.entry == null
-          ? []
-          : [
-              {
-                record,
-                entry: read.entry,
-                ...(read.entryRef === undefined
-                  ? {}
-                  : { entryRef: read.entryRef }),
-              },
-            ];
-      });
-      assert.deepEqual(found, expected, asked.join(" "));
-    }
+    ])
+      assert.deepEqual(
+        calls.entriesOf(asked),
+        entriesAsRecordSays(reads, asked),
+        asked.join(" "),
+      );
     const [one, joined] = calls.entriesOf(ids("0", "0b"));
     assert.equal(one?.entry, joined?.entry, "records of one entry");
     assert.ok(one?.entryRef);
   });
 
-  it("runs as many queries for 12 records as for one", () => {
+  it("runs two queries, whatever the number of records: the entries and their references", () => {
     const run = (records: string[]) =>
-      statementsRun(store, (db) => new EntryCalls(db).entriesOf(records));
-    assert.equal(
-      run(ids("0", "0b", "1", "2", "3", "3b", "4", "5", "6", "6b", "7", "8")),
-      run(ids("1")),
+      statementsOfCall(store, (calls) => calls.entriesOf(records));
+    const twelve = ids(
+      "0",
+      "0b",
+      "1",
+      "2",
+      "3",
+      "3b",
+      "4",
+      "5",
+      "6",
+      "6b",
+      "7",
+      "8",
     );
+    assert.equal(run(twelve), 2);
+    assert.equal(run(ids("1")), 2);
+    assert.equal(run(["urn:x:nowhere"]), 1, "no entry, no references to read");
+    assert.equal(run([]), 0);
+  });
+});
+
+describe("entriesOf over records of several kinds, one in no entry, one with no version, and references that clash", () => {
+  let store: PodStore;
+  let reads: Reads;
+  const [first, twin, joined, lab] = [
+    uuid("aaaaaaaa1111", 1),
+    uuid("aaaaaaaa1111", 2),
+    uuid("bbbbbbbb2222", 3),
+    uuid("cccccccc3333", 4),
+  ] as const;
+  const bare = "urn:x:in-no-entry";
+  before(async () => {
+    store = await mixedStore();
+    reads = new Reads(store.db);
+    // A record the pod holds, of a kind that has no entries: it has no member row.
+    await loadTurtle(
+      store,
+      "relative.ttl",
+      `<${bare}> a cascade:RelatedPerson .`,
+    );
+  });
+
+  it("gives each record's entry as record(id) does, for each kind, the record with no version, and none for the one in no entry or unknown", () => {
+    const asked = [lab, bare, first, "urn:x:nowhere", joined, twin];
+    const found = new EntryCalls(store.db).entriesOf(asked);
+    assert.deepEqual(found, entriesAsRecordSays(reads, asked));
+    assert.deepEqual(
+      found.map(({ record }) => record),
+      [lab, first, joined, twin],
+      "the order asked, with no row for two",
+    );
+    assert.notEqual(found[0]?.entry, found[1]?.entry, "two kinds, two entries");
+    assert.equal(found[1]?.entry, found[2]?.entry, "joined by a Same");
+    assert.ok(
+      reads.record(bare) !== undefined && reads.record(bare)?.entry == null,
+      "the pod holds it, in no entry",
+    );
+    assert.ok(found.every(({ entryRef }) => entryRef !== undefined));
   });
 });
 

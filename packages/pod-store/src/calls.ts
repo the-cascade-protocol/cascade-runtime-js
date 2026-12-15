@@ -552,46 +552,46 @@ export class EntryCalls {
   }
 
   /**
-   * `counts` of the kinds the pod holds (`Reads.counts`), as the entries `entries` lists with the same `kind`, `status`
-   * and `q` are: of each kind, `entries` is how many of them, and, when `status` or `q` leaves some out, `records` and
-   * `current` are those of the records in them; the kind's records, current or not, when nothing narrows its entries.
-   * One query for the filtered counts and one for the kinds.
+   * `counts` of the kinds the pod holds, in one query. Of each kind, `entries` is how many `entries` lists with the same
+   * `kind`, `status` and `q`, whether or not they narrow its entries (one that has no row in the `entry` table is in
+   * neither). When `status` or `q` narrows, `records` and `current` are those of the records in those entries; else the
+   * kind's records, current or not, including any that are in no entry.
    */
   counts(asked: EntryFilters = {}): KindCount[] {
     const { where, values } = this.#filters(asked, "entry.");
-    const all = this.#reads.counts();
-    const wanted =
-      asked.kind === undefined
-        ? all
-        : all.filter(({ kind }) => kind === asked.kind);
     const narrowed =
       (asked.status !== undefined && asked.status !== "all") ||
       (asked.q !== undefined && asked.q !== "");
-    if (!narrowed) return wanted;
-    const found = new Map(
-      this.db
-        .prepare(
-          `SELECT entry.kind, count(*) AS records, count(current.record) AS current,
-             count(DISTINCT entry.iri) AS entries
-           FROM entry JOIN entry_member member ON member.entry = entry.iri
-           LEFT JOIN current ON current.record = member.record
-           WHERE ${where.join(" AND ")} GROUP BY entry.kind`,
-        )
-        .all(...values)
-        .map(
-          (row) =>
-            [
-              KINDS[String(row["kind"])] ?? long(String(row["kind"])),
-              row,
-            ] as const,
-        ),
-    );
-    return wanted.map(({ kind }) => ({
-      kind,
-      records: Number(found.get(kind)?.["records"] ?? 0),
-      current: Number(found.get(kind)?.["current"] ?? 0),
-      entries: Number(found.get(kind)?.["entries"] ?? 0),
-    }));
+    const rows = narrowed
+      ? this.db
+          .prepare(
+            `SELECT kinds.kind, count(member.record) AS records, count(current.record) AS current,
+               count(DISTINCT entry.iri) AS entries
+             FROM (SELECT DISTINCT kind FROM record WHERE kind IS NOT NULL) kinds
+             LEFT JOIN entry ON entry.kind = kinds.kind AND ${where.join(" AND ")}
+             LEFT JOIN entry_member member ON member.entry = entry.iri
+             LEFT JOIN current ON current.record = member.record
+             GROUP BY kinds.kind`,
+          )
+          .all(...values)
+      : this.db
+          .prepare(
+            `SELECT record.kind, count(*) AS records, count(current.record) AS current,
+               COALESCE(listed.entries, 0) AS entries
+             FROM record LEFT JOIN current ON current.record = record.iri
+             LEFT JOIN (SELECT kind, count(*) AS entries FROM entry GROUP BY kind) listed ON listed.kind = record.kind
+             WHERE record.kind IS NOT NULL GROUP BY record.kind`,
+          )
+          .all();
+    return rows
+      .map((row) => ({
+        kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
+        records: Number(row["records"]),
+        current: Number(row["current"]),
+        entries: Number(row["entries"]),
+      }))
+      .filter(({ kind }) => asked.kind === undefined || kind === asked.kind)
+      .sort((a, b) => a.kind.localeCompare(b.kind));
   }
 
   /**

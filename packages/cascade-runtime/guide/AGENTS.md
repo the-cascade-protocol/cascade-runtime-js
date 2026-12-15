@@ -394,8 +394,8 @@ if (labs.next)
   `entry` it is in (`entryRef`), and the `judgments` naming it or one of its revisions, each with its `ref`, `verdict`,
   who made it (`by`), when (`at`), whether it `stands` and its `members`, every record, revision or profile it names, each as a reference. With `history: true`, every revision in the order the pod wrote them, each with
   its `ref` and its version's `versionRef`. It takes the record's full name too.
-- `counts({ kind, status, q })`: for each kind, how many records, how many with a current version, and how many entries. Given
-  `status` or `q`, as `entries` takes them, the entries are those `entries` lists with the same filters, and the records
+- `counts({ kind, status, q })`: for each kind, how many records, how many with a current version, and how many entries, one query. The entries
+  are those `entries` lists. Given `status` or `q`, as `entries` takes them, they are those it lists with the same filters, and the records
   and those with a current version are the records in them; `kind` keeps that kind's row alone. Only `pod.store` takes
   the filters: `/api` and the model's tools do not.
 - `entriesOf(records)`: the entry of each record named, one query for all, as `record(ref).entry` and `entryRef` give it:

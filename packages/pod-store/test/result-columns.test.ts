@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import type { Triple } from "@cascade-runtime/runtime";
-import { newPodStore, PodIndex } from "../src/node.js";
-import { ADDRESS, parsed } from "./fixtures.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import {
+  MemoryFiles,
+  podRevision,
+  type Triple,
+} from "@cascade-runtime/runtime";
+import { type Kept, keptStore, newPodStore, PodIndex } from "../src/node.js";
+import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
 import { PREFIXES } from "./derived.js";
 
 // A result's value, unit, flag and reference range are columns of its entry's row, worked out with the row. Whichever write moves the
@@ -48,10 +55,11 @@ function shown(index: PodIndex): string[] {
     .sort();
 }
 
-test("a result's value, unit and flag follow a new version, a Same and a Before that change the lead, and a retraction, as a store built whole shows them", async () => {
+/** Takes each file given into a store, and gives what the store shows then, after checking it is what a store built whole shows. */
+function following() {
   const taken: File[] = [];
   const index = new PodIndex(newPodStore(), unread, ADDRESS);
-  const take = async (path: string, turtle: string) => {
+  return async (path: string, turtle: string) => {
     const file: File = [path, await parsed(PREFIXES + turtle, path)];
     taken.push(file);
     await index.take([{ path, triples: file[1] }]);
@@ -76,6 +84,10 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
     }
     return shown(index);
   };
+}
+
+test("a result's value, unit and flag follow a new version, a Same and a Before that change the lead, and a retraction, as a store built whole shows them", async () => {
+  const take = following();
   const said = (value: string, unit: string, flag?: string) =>
     JSON.stringify({ value, unit, ...(flag === undefined ? {} : { flag }) });
 
@@ -156,6 +168,142 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
     ),
     [said("9", "mmol/l", "L")],
   );
+});
+
+/** What a lab result entry shows of a value and the reference range `range` says, as `shown` writes it. */
+const rowOf = (value: string, range: Record<string, string> = {}) =>
+  JSON.stringify({ value, ...range });
+
+/** A reference range of two bounds as the lab results view gives it, each of its nodes named `id` and `-lo` or `-hi`. */
+const bounds = (id: string, low: string, high: string) => ({
+  link: `cascade:referenceRangeLow :${id}lo ; cascade:referenceRangeHigh :${id}hi`,
+  nodes: `:${id}lo cascade:writtenValue "${low}" ; cascade:unitText "mg/dl" . :${id}hi cascade:writtenValue "${high}" ; cascade:ucumUnit "mg/dL" .`,
+});
+
+test("a result's reference range follows a version that drops it, one that states part of it, a Same, and the retraction of the lead that has it, as a store built whole shows it", async () => {
+  const take = following();
+  const first = bounds("a1", "3", "8");
+  assert.deepEqual(
+    await take(
+      "records/a.ttl",
+      `:subject a cascade:Subject .
+       ${lab("a", `cascade:resultValueText "4.1" ; ${first.link}`, 1, first.nodes)}`,
+    ),
+    [
+      rowOf("4.1", {
+        rangeLow: "3",
+        rangeLowUnit: "mg/dl",
+        rangeHigh: "8",
+        rangeHighUnit: "mg/dL",
+      }),
+    ],
+  );
+  // A newer version of the record that states none: the range goes with it.
+  assert.deepEqual(
+    await take(
+      "records/a-drops.ttl",
+      `:aV2 prov:specializationOf :a ; cascade:patient :subject ; cascade:testName "Potassium" ; cascade:resultValueText "4.4" .
+       :aR2 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV2 ;
+         cascade:observedAsOf "2026-03-02T00:00:00Z"^^xsd:dateTime .`,
+    ),
+    [rowOf("4.4")],
+  );
+  // A newer version again, that states one bound.
+  assert.deepEqual(
+    await take(
+      "records/a-high.ttl",
+      `:aV3 prov:specializationOf :a ; cascade:patient :subject ; cascade:testName "Potassium" ; cascade:resultValueText "4.6" ;
+         cascade:referenceRangeHigh :a3hi .
+       :a3hi cascade:writtenValue "9" ; cascade:ucumUnit "mg/dL" .
+       :aR3 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV3 ;
+         cascade:observedAsOf "2026-03-03T00:00:00Z"^^xsd:dateTime .`,
+    ),
+    [rowOf("4.6", { rangeHigh: "9", rangeHighUnit: "mg/dL" })],
+  );
+  // A record observed earlier, with no range, joined to it by a Same: a still leads and keeps its range.
+  await take("records/b.ttl", lab("b", `cascade:resultValueText "9"`, 1));
+  const joined = await take(
+    "judgments/same.ttl",
+    `:person a prov:Person .
+     :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a , :b ;
+       prov:wasAttributedTo :person ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  assert.deepEqual(joined, [
+    rowOf("4.6", { rangeHigh: "9", rangeHighUnit: "mg/dL" }),
+  ]);
+  // The retraction of a, the lead that has the range: whatever the store shows then, a store built whole shows (`take`
+  // checks it), and its range is the one its lead's version states.
+  const retracted = await take(
+    "retractions/a.ttl",
+    `:retractionOfA a prov:Activity ; prov:invalidated :a ; prov:wasAssociatedWith :person ;
+       prov:startedAtTime "2026-04-04T00:00:00Z"^^xsd:dateTime .`,
+  );
+  assert.equal(retracted.length, 1);
+});
+
+// A store kept beside a pod takes in the files that arrived from outside when it opens, rather than being made again.
+
+const folder = mkdtempSync(join(tmpdir(), "result-columns-"));
+after(() => rmSync(folder, { recursive: true, force: true }));
+
+test("a store kept before a result's files arrived from outside takes in its reference range at open, and shows what a store made whole shows", async () => {
+  const pod = new MemoryFiles(ADDRESS);
+  const write = (path: string, turtle: string) =>
+    pod.write(path, new TextEncoder().encode(PREFIXES + turtle));
+  const first = bounds("a1", "3", "8");
+  await write(
+    "records/a.ttl",
+    `:subject a cascade:Subject .
+     ${lab("a", `cascade:resultValueText "4.1" ; ${first.link}`, 1, first.nodes)}`,
+  );
+  const inputs = { layout: vocabulary.layout };
+  const beside = {
+    path: join(folder, "store.db"),
+    revision: () => podRevision(pod, vocabulary.layout, ADDRESS),
+  };
+  const asked = (kept: Kept) =>
+    (
+      kept.reads.entries({
+        kind: "lab-result",
+        fields: ["value", ...RANGE],
+      }).items as unknown as Record<string, unknown>[]
+    )
+      .map((item) => JSON.stringify(item))
+      .sort();
+  const kept = await keptStore(pod, ADDRESS, beside, inputs);
+  assert.equal(kept.made, true);
+  assert.equal(asked(kept).length, 1);
+  assert.ok(asked(kept)[0]?.includes('"rangeLow":"3"'));
+  await kept.close?.();
+
+  // From outside: a new version of a that states another range, and another result that states one.
+  const again = bounds("a2", "2", "7");
+  await write(
+    "records/a-again.ttl",
+    `:aV2 prov:specializationOf :a ; cascade:patient :subject ; cascade:testName "Potassium" ;
+       cascade:resultValueText "4.9" ; ${again.link} .
+     ${again.nodes}
+     :aR2 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV2 ;
+       cascade:observedAsOf "2026-03-02T00:00:00Z"^^xsd:dateTime .`,
+  );
+  const other = bounds("c1", "10", "20");
+  await write(
+    "records/c.ttl",
+    lab("c", `cascade:resultValueText "15" ; ${other.link}`, 4, other.nodes),
+  );
+  const whole = await keptStore(pod, ADDRESS, undefined, inputs);
+  const taken = await keptStore(pod, ADDRESS, beside, inputs);
+  assert.equal(taken.made, false, "the files were taken in");
+  assert.equal(asked(taken).length, 2);
+  assert.ok(asked(taken).some((row) => row.includes('"rangeLow":"2"')));
+  assert.ok(asked(taken).some((row) => row.includes('"rangeLow":"10"')));
+  assert.deepEqual(asked(taken), asked(whole));
+  await taken.close?.();
+  const next = await keptStore(pod, ADDRESS, beside, inputs);
+  assert.equal(next.made, false, "kept as taken in");
+  assert.deepEqual(asked(next), asked(whole));
+  await next.close?.();
+  await whole.close?.();
 });
 
 test("a result that states no value, unit or flag of its own shows the plain terms of that name its version states", async () => {
