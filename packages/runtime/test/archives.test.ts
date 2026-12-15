@@ -202,6 +202,29 @@ describe("Reading a pod's files from archives · ArchivedFiles, archivedFiles()"
     assert.deepEqual(asked, [true, undefined]);
   });
 
+  it("hands on to the files under it a `flush` and a `writeFlushed`, with the files it holds none of", async () => {
+    const { host } = await memoryPod();
+    const asked: string[] = [];
+    Object.assign(host, {
+      flush: async (paths: readonly string[]) => {
+        asked.push(`flush ${paths.join(" ")}`);
+      },
+      writeFlushed: async (path: string, written: Uint8Array) => {
+        asked.push(`writeFlushed ${path}`);
+        await host.write(path, written);
+      },
+    });
+    const files: Files = new ArchivedFiles(host, layout);
+    await files.write("loose/one.txt", bytes("1"));
+    await files.flush?.(["loose/one.txt", "loose/missing.txt"]);
+    await files.writeFlushed?.("loose/two.txt", bytes("2"));
+    assert.deepEqual(asked, [
+      "flush loose/one.txt loose/missing.txt",
+      "writeFlushed loose/two.txt",
+    ]);
+    assert.equal(text(await files.read("loose/two.txt")), "2");
+  });
+
   it("lists once a file held at its own path and in an archive with the same bytes", async () => {
     const { host } = await memoryPod();
     await host.write(STORED, bytes(BODY[STORED]));
