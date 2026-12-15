@@ -526,7 +526,7 @@ export async function writeCall(
       const named = judgedBy.map(({ key }, at) => ({
         ...resolved[at]!,
         key,
-        item: things[at]!,
+        item: things[at]!.item,
       }));
       for (const one of named) {
         const forms = formsOf(one.key);
@@ -610,7 +610,7 @@ export async function writeCall(
               : undefined;
         if (target === undefined)
           return refuse(
-            `${things[at]!} is ${each.is === "entry" ? "an" : "a"} ${each.is}: a note is about records, documents or notes`,
+            `${things[at]!.item} is ${each.is === "entry" ? "an" : "a"} ${each.is}: a note is about records, documents or notes`,
           );
         targets.push(target);
       }
@@ -627,7 +627,7 @@ ${attributed(author, role, model)}`;
       const [what] = resolved;
       if (!["judgment", "annotation", "record"].includes(what!.is))
         return refuse(
-          `${things[0]!} is ${what!.is === "entry" ? "an" : "a"} ${what!.is}: a retraction takes back a person's judgment, a note or a record`,
+          `${things[0]!.item} is ${what!.is === "entry" ? "an" : "a"} ${what!.is}: a retraction takes back a person's judgment, a note or a record`,
         );
       turtle = `<${sent.id}> a <${PROV}Activity> ;
   <${PROV}invalidated> <${what!.iri}> ;
