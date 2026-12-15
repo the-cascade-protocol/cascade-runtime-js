@@ -13,6 +13,15 @@ import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
 import { long, short } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 
+/**
+ * What `include` names: a join each page of entries reads in one query, beside its fields. `lead` is the lead record's
+ * statements, `members` the entry's records each with its own fields, `history` the composed status and dates a
+ * medication has, and `from` what `recordFrom` gives for the lead, or for each member when `members` is included.
+ */
+export const INCLUDES = ["lead", "members", "history", "from"] as const;
+
+export type Include = (typeof INCLUDES)[number];
+
 /** `GET /entries`: which entries, in what order, and which page. */
 interface EntriesAsked {
   /** A kind's word, as `kinds()` gives them: `allergy`, `lab-result`. Every clinical kind when not given. */
@@ -29,6 +38,8 @@ interface EntriesAsked {
   readonly cursor?: string;
   /** More fields on each row, each a short word (`fieldsAsked`) or the name of a term the entry's current version states. */
   readonly fields?: readonly string[];
+  /** Joins to read for the page, each in one query: `INCLUDES`. */
+  readonly include?: readonly Include[];
 }
 
 /**
@@ -436,7 +447,10 @@ export class EntryCalls {
   }
 
   /** `GET /entries/{id}`: undefined for an entry the pod does not hold. */
-  entry(id: string): EntryShown | undefined {
+  entry(
+    id: string,
+    _options?: { readonly include?: readonly Include[] },
+  ): EntryShown | undefined {
     const row = this.#row.get(id);
     if (row === undefined) return undefined;
     const lead = String(row["lead"]);
