@@ -27,6 +27,13 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
  */
 export type Include = "lead" | "members" | "history" | "from";
 
+/**
+ * An include as a call names it: its name, or, for `lead` and `members`, its name with the `fields` it gives, each a short
+ * word (`value`, `unit`, `flag`, `date`) or the name of a term, as `entries` takes them. Without `fields`, every one.
+ */
+export type IncludeAsked =
+  Include | { readonly name: Include; readonly fields?: readonly string[] };
+
 /** `GET /entries`: which entries, in what order, and which page. */
 interface EntriesAsked {
   /** A kind's word, as `kinds()` gives them: `allergy`, `lab-result`. Every clinical kind when not given. */
@@ -44,7 +51,7 @@ interface EntriesAsked {
   /** More fields on each row, each a short word (`fieldsAsked`) or the name of a term the entry's current version states. */
   readonly fields?: readonly string[];
   /** Joins to read for the page, each in one query: `INCLUDES`. */
-  readonly include?: readonly Include[];
+  readonly include?: readonly IncludeAsked[];
 }
 
 /**
@@ -510,7 +517,7 @@ export class EntryCalls {
   /** `GET /entries/{id}`: undefined for an entry the pod does not hold. */
   entry(
     id: string,
-    options: { readonly include?: readonly Include[] } = {},
+    options: { readonly include?: readonly IncludeAsked[] } = {},
   ): EntryShown | undefined {
     const include = includesAsked(options.include);
     const row = this.#row.get(id);

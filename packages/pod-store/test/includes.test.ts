@@ -6,10 +6,12 @@ import {
   EntryCalls,
   EntryRows,
   type Include,
+  type IncludeAsked,
   newPodStore,
 } from "../src/node.js";
 import { ShortReferences } from "../src/short-references.js";
 import { loadTurtle, workOutAll } from "./derived.js";
+import { labsStore } from "./lab-results.js";
 import { medicationsStore } from "./medications-store.js";
 import { statementsRun } from "./statements-run.js";
 
@@ -313,5 +315,145 @@ describe("entries and entry include the same on a mix of kinds, clashing referen
     );
     for (const item of items)
       assert.equal(item["ref"], calls.entry(String(item["id"]))?.["ref"]);
+  });
+});
+
+describe("an include's fields list gives only the fields asked for, the same as those of the full include", () => {
+  let store: PodStore;
+  let calls: EntryCalls;
+  before(async () => {
+    store = await labsStore(8);
+    calls = new EntryCalls(store.db);
+  });
+
+  const listed = (include: IncludeAsked[]): Loose[] =>
+    calls.entries({ kind: "lab-result", fields: ["id"], include })
+      .items as unknown as Loose[];
+
+  /** The facts of the full include that a name selects: a term's own, and the statements of the node it links to. */
+  const taken = (facts: Loose[], names: string[]): Loose[] =>
+    facts.filter((fact) =>
+      names.some((name) =>
+        fact["part"] === undefined
+          ? fact["field"] === `${CASCADE}${name}`
+          : fact["part"] === name,
+      ),
+    );
+  const membersOf = (item: Loose) => item["members"] as Loose[];
+  const factsOf = (member: Loose) => member["fields"] as Loose[];
+
+  const WORDS: Record<string, string[]> = {
+    value: [
+      "resultQuantity",
+      "resultRatioNumerator",
+      "resultRatioDenominator",
+      "resultValueRangeLow",
+      "resultValueRangeHigh",
+      "resultValueText",
+      "value",
+    ],
+    unit: ["resultQuantity", "resultUnitText", "unit"],
+    flag: ["resultInterpretationCode", "flag"],
+    date: ["resultClinicallyRelevantTime", "date"],
+  };
+
+  it("gives a member the facts of the terms named and of the nodes they link to, and all else of the member as the full include does", () => {
+    const names = ["resultInterpretationCode", "resultQuantity"];
+    const full = listed(["members", "from"]);
+    const some = listed([{ name: "members", fields: names }, "from"]);
+    assert.equal(some.length, 8);
+    let linked = 0;
+    for (const [at, item] of some.entries()) {
+      const all = membersOf(full[at] as Loose);
+      assert.deepEqual(
+        membersOf(item).map((member) => without(member, "fields")),
+        all.map((member) => without(member, "fields")),
+      );
+      membersOf(item).forEach((member, each) => {
+        const expected = taken(factsOf(all[each] as Loose), names);
+        assert.ok(expected.length > 0 && expected.length < 10);
+        assert.deepEqual(factsOf(member), expected);
+        linked += expected.filter((fact) => fact["part"] !== undefined).length;
+      });
+    }
+    assert.ok(linked > 0, "a quantity's own statements");
+  });
+
+  it("gives a member no facts for a name its version does not state, and every fact for no fields list", () => {
+    const none = listed([{ name: "members", fields: ["onsetDate"] }]);
+    for (const item of none)
+      for (const member of membersOf(item))
+        assert.deepEqual(factsOf(member), []);
+    const plain = listed(["members"]);
+    assert.deepEqual(
+      listed([{ name: "members" }]),
+      plain,
+      "an include with no list is the include",
+    );
+  });
+
+  it("takes value, unit, flag and date as the terms the entry's fields read them from", () => {
+    const words = ["value", "unit", "flag", "date"];
+    const names = [...new Set(words.flatMap((word) => WORDS[word] ?? []))];
+    const full = listed(["members"]);
+    const some = listed([{ name: "members", fields: words }]);
+    for (const [at, item] of some.entries())
+      membersOf(item).forEach((member, each) =>
+        assert.deepEqual(
+          factsOf(member),
+          taken(factsOf(membersOf(full[at] as Loose)[each] as Loose), names),
+        ),
+      );
+  });
+
+  it("gives the lead the statements of the terms named only, in the same order", () => {
+    const names = ["resultInterpretationCode", "resultValueText"];
+    const full = listed(["lead"]);
+    const some = listed([{ name: "lead", fields: names }]);
+    let kept = 0;
+    for (const [at, item] of some.entries()) {
+      const lead = item["lead"] as { record: string; statements: Loose[] };
+      const all = (full[at] as Loose)["lead"] as typeof lead;
+      assert.equal(lead.record, all.record);
+      const expected = all.statements.filter((statement) =>
+        names.some((name) => statement["predicate"] === `${CASCADE}${name}`),
+      );
+      assert.deepEqual(lead.statements, expected);
+      kept += expected.length;
+    }
+    assert.ok(kept > 0);
+  });
+
+  it("refuses a fields list on an include that has none, a list that is no list of words, and an include named twice with lists", () => {
+    const refused = (include: unknown) => () =>
+      calls.entries({ include: include as IncludeAsked[] });
+    for (const include of [
+      [{ name: "history", fields: ["value"] }],
+      [{ name: "from", fields: ["value"] }],
+      [{ name: "members", fields: "value" }],
+      [{ name: "members", fields: ["a b"] }],
+      [{ name: "members", fields: [1] }],
+      [{ name: "members", fields: ["value"] }, "members"],
+      [
+        { name: "lead", fields: ["value"] },
+        { name: "lead", fields: [] },
+      ],
+      [{ name: "leads" }],
+      [{}],
+    ])
+      assert.throws(refused(include), (error: unknown) => {
+        assert.ok(error instanceof Refusal, JSON.stringify(include));
+        return true;
+      });
+  });
+
+  it("gives entry(id) the same members with a fields list as entries does", () => {
+    const include: IncludeAsked[] = [
+      { name: "members", fields: ["value", "flag"] },
+    ];
+    for (const item of listed(include)) {
+      const shown = calls.entry(String(item["id"]), { include });
+      assert.deepEqual((shown as unknown as Loose)["members"], item["members"]);
+    }
   });
 });
