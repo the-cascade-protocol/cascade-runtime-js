@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { DERIVE_STAMP } from "../src/derive-stamp.js";
+import { storeSql } from "../src/node.js";
+
+// A store kept beside a pod is made again when what made it changes. What makes it is what the package derives from the
+// pod's files: the SQL of its tables and views, and the code that works the rows out, not the code that reads them. A
+// version stamp stands for both, so that a release that changes only how the store is read keeps every pod's store
+// (#1382); this test is what makes a change to either bump the stamp, since a forgotten bump would serve rows worked out
+// by the old code.
+
+const SRC = fileURLToPath(new URL("../../src/", import.meta.url));
+const SQL = fileURLToPath(new URL("../../sql/", import.meta.url));
+
+/** The source files that put rows in the store or decide what a row is: a change to one changes what a store holds. */
+const DERIVING = [
+  "batch.ts",
+  "current.ts",
+  "entries.ts",
+  "entry-rows.ts",
+  "export.ts",
+  "index.ts",
+  "instant.ts",
+  "kept.ts",
+  "layout.ts",
+  "matcher.ts",
+  "medication-status.ts",
+  "medications.ts",
+  "node.ts",
+  "pod-index.ts",
+  "result-value.ts",
+  "short-references.ts",
+  "tables.ts",
+  "terms.ts",
+  "wasm-database.ts",
+  "wasm-shelf.ts",
+  "writes.ts",
+];
+
+/** The source files that read the store, or are not code that runs. */
+const READING = [
+  "browser.ts",
+  "calls.ts",
+  "conformance.ts",
+  "default-fields.generated.ts",
+  "derive-stamp.ts",
+  "diagram.ts",
+  "facts.ts",
+  "held.ts",
+  "includes.ts",
+  "paging.ts",
+  "profiles.ts",
+  "reads.ts",
+  "sql.d.ts",
+  "taking-answers.ts",
+];
+
+/**
+ * The runtime's source files whose code gives the store's rows their names or their terms: how a pod's files are parsed
+ * (`OxigraphStore`), a code's IRI (`codeIri`, `ntriples`), a finding's, a matcher judgment's and a file's names
+ * (`findingName`, `matcherJudgmentName`, `fileStem`), and which files a build loads (`Layout.loads`).
+ */
+const RUNTIME = ["layout.ts", "names.ts", "oxigraph-store.ts", "rdf.ts"];
+
+const RUNTIME_SRC = fileURLToPath(
+  new URL("../../../runtime/src/", import.meta.url),
+);
+const RUNTIME_PACKAGE = fileURLToPath(
+  new URL("../../../runtime/package.json", import.meta.url),
+);
+
+/** What the stamps were, each with the digest of the derived SQL and code it stood for. A change adds the next stamp. */
+const STAMPED: Readonly<Record<number, string>> = {
+  1: "39209851452835bfb07398e3fbb04d33f1d37384c8c626b6b49f80829fdf4866",
+  2: "7f4daa1bd90be84ab7acd63843d5d95f459ac7835963c67505631b229870a7ed",
+};
+
+/** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */
+interface Sources {
+  readonly sql: Readonly<Record<string, string>>;
+  readonly code: Readonly<Record<string, string>>;
+  readonly runtime: Readonly<Record<string, string>>;
+  /** The version of oxigraph the runtime pins, which parses the pod's files. */
+  readonly parser: string;
+}
+
+const readAll = (folder: string, names: readonly string[]) =>
+  Object.fromEntries(
+    names.map((name) => [name, readFileSync(folder + name, "utf8")]),
+  );
+
+/** The sources as they are on disk. */
+function sources(): Sources {
+  const pinned = (
+    JSON.parse(readFileSync(RUNTIME_PACKAGE, "utf8")) as {
+      dependencies: Record<string, string>;
+    }
+  ).dependencies["oxigraph"];
+  assert.ok(pinned !== undefined, "the runtime pins oxigraph");
+  return {
+    sql: readAll(SQL, ["layout.sql", "derived.sql"]),
+    code: readAll(SRC, DERIVING),
+    runtime: readAll(RUNTIME_SRC, RUNTIME),
+    parser: pinned,
+  };
+}
+
+/** The code as it runs: without its comments, types or layout. */
+function compiled(text: string): string {
+  const { outputText } = ts.transpileModule(text.replaceAll("\r\n", "\n"), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2023,
+      module: ts.ModuleKind.NodeNext,
+      removeComments: true,
+      verbatimModuleSyntax: true,
+    },
+  });
+  return outputText.replaceAll("\r\n", "\n");
+}
+
+/** A digest of the derived SQL, the code that derives and the parser's version, as they run. */
+function digest(from: Sources = sources()): string {
+  const hash = createHash("sha256");
+  for (const [name, text] of Object.entries(from.sql))
+    hash.update(`${name}\n${text.replaceAll("\r\n", "\n")}\n`);
+  for (const [name, text] of Object.entries(from.code))
+    hash.update(`${name}\n${compiled(text)}\n`);
+  for (const [name, text] of Object.entries(from.runtime))
+    hash.update(`runtime/${name}\n${compiled(text)}\n`);
+  hash.update(`oxigraph ${from.parser}\n`);
+  return hash.digest("hex");
+}
+
+test("every source file of the package is derive code or read code, so a new one is placed", () => {
+  const found = readdirSync(SRC)
+    .filter((name) => name.endsWith(".ts"))
+    .sort();
+  assert.deepEqual(found, [...DERIVING, ...READING].sort());
+});
+
+test("a change to the derived SQL or the code that derives changes the stamp: record the new one beside the digest", () => {
+  const now = digest();
+  assert.equal(
+    STAMPED[DERIVE_STAMP],
+    now,
+    `the SQL or the code that derives changed: raise DERIVE_STAMP in src/derive-stamp.ts to ${DERIVE_STAMP + 1} and add ${DERIVE_STAMP + 1}: "${now}" to STAMPED`,
+  );
+});
+
+test("the stamps run from 1 to the current one, each for a digest of its own, so a stamp is raised and no earlier one is edited to fit", () => {
+  const stamps = Object.keys(STAMPED).map(Number);
+  assert.deepEqual(
+    stamps,
+    Array.from({ length: DERIVE_STAMP }, (_, at) => at + 1),
+  );
+  assert.equal(new Set(Object.values(STAMPED)).size, stamps.length);
+});
+
+test("a store is kept by the stamp, not by a digest of the compiled files, so a release that derives the same keeps it", () => {
+  assert.equal(storeSql().build, `derived-${DERIVE_STAMP}`);
+});
+
+test("the stamp stands for the SQL, the package's code, the runtime's naming and parsing code and the parser's version: a change to any of them changes the digest", () => {
+  const now = sources();
+  const was = digest(now);
+  const first = (record: Readonly<Record<string, string>>) =>
+    Object.keys(record)[0] as string;
+  const changed: Record<string, Sources> = {
+    "a table's SQL": {
+      ...now,
+      sql: {
+        ...now.sql,
+        [first(now.sql)]: `${now.sql[first(now.sql)]}\n-- more`,
+      },
+    },
+    "the package's code": {
+      ...now,
+      code: {
+        ...now.code,
+        [first(now.code)]:
+          `${now.code[first(now.code)]}\nexport const more = 1;`,
+      },
+    },
+    "the runtime's code": {
+      ...now,
+      runtime: {
+        ...now.runtime,
+        [first(now.runtime)]:
+          `${now.runtime[first(now.runtime)]}\nexport const more = 1;`,
+      },
+    },
+    "the parser's version": { ...now, parser: `${now.parser}.1` },
+  };
+  for (const [what, sourced] of Object.entries(changed))
+    assert.notEqual(digest(sourced), was, what);
+  // A comment, or the layout of the code, is no change.
+  assert.equal(
+    digest({
+      ...now,
+      runtime: {
+        ...now.runtime,
+        [first(now.runtime)]:
+          `// said again\n${now.runtime[first(now.runtime)]}`,
+      },
+    }),
+    was,
+  );
+});

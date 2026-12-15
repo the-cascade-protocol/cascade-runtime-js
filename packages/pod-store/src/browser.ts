@@ -65,7 +65,7 @@ const IN_INDEXEDDB: StoreImages = {
  * store is in memory.
  */
 export async function keptStore(
-  pod: Pick<Files, "read" | "list">,
+  pod: Pick<Files, "read" | "list" | "identities">,
   address: string,
   beside:
     | {

@@ -1,6 +1,12 @@
 import type { Sqlite3Static } from "@sqlite.org/sqlite-wasm";
 import { PodStore } from "./index.js";
-import { keptBy, noteKept, type StoreShelf, type StoreSql } from "./kept.js";
+import {
+  keptBy,
+  keptMadeBy,
+  noteKept,
+  type StoreShelf,
+  type StoreSql,
+} from "./kept.js";
 import { openWasmDatabase } from "./wasm-database.js";
 
 /** Where the database file of a store in memory is kept between sessions, by the place `openPod` gives. */
@@ -28,13 +34,19 @@ export function wasmShelf(
     return store;
   };
   return {
-    async open(place, by, revision) {
+    async open(place, by, revision, behind) {
       const image = await images.read(place);
       if (image === undefined) return undefined;
       let store: PodStore | undefined;
       try {
         store = made(image);
-        if (keptBy(store, by, revision)) return store;
+        if (
+          keptBy(store, by, revision) ||
+          (behind !== undefined &&
+            keptMadeBy(store, by) &&
+            (await behind(store)))
+        )
+          return store;
       } catch {
         // An image that is no store this runtime kept is made again.
       }

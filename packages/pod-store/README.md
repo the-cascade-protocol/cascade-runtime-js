@@ -46,7 +46,18 @@ files should never say is found by a view that lists it: `revision_of_another_re
 ## Kept between sessions
 
 A folder pod keeps its store in a file beside it, with the pod's revision it was kept at. An open that finds the same
-revision reads the store as it is; any other open makes it again from the files. On Node an encrypted pod keeps its
+revision reads the store as it is. A store kept at another revision is taken up to date, not made again, only when it
+was kept whole (a session that did not close, a step that failed, a take that failed leave it at no revision), the pod
+names what each of its files holds (`Files.identities`: a sealed pod's index names each file's sealing, a folder's files
+have a size, times and an inode, a memory pod's a digest), every file the store holds is as it was when the store took it
+in, and the tables' index is the one it holds: then the files that arrived from outside (a sync, another device) are
+taken in. A pod's files are not write-once, so a file written again, one the pod no longer has, a pod that cannot name
+what its files hold (a browser's), or a store that another build made, is made again from the files. On Node a build is
+a stamp, `DERIVE_STAMP`, for the SQL and the code that work the rows out, the runtime's code that parses and names what
+they are worked out from, and the parser's version (`test/derive-stamp.test.ts` fails until a change to any raises it),
+with the vocabulary's layout of the pod, so a release that changes only how the store is read keeps every pod's store.
+Beside the store, a file keeps what the reference tables found for the pod's codes, sealed like the store and kept for
+the build that found it, so a store made again by that build does not find it again. On Node an encrypted pod keeps its
 store sealed page by page with ChaCha20-Poly1305 under a key HKDF derives from the data key, beside a seal of its
 revision, its build and its file's SHA-256: a file that is not byte for byte the one kept is made again. Someone who can
 read the disk learns its size and when each session opened and closed it, nothing of what it holds. In a browser an

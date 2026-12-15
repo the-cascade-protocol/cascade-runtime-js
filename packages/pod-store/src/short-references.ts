@@ -74,8 +74,8 @@ export class ShortReferences {
     this.#records = db.prepare("SELECT iri, kind FROM record WHERE file >= ?");
     // A version of a record, whose later file this take loaded: the version's, or else the record's.
     this.#versions = db.prepare(
-      `SELECT version.iri, record.kind FROM version JOIN record ON record.iri = version.record WHERE version.file >= ?
-       UNION ALL SELECT version.iri, record.kind FROM record JOIN version ON version.record = record.iri
+      `SELECT version.iri, record.kind FROM version INDEXED BY version_file JOIN record ON record.iri = version.record WHERE version.file >= ?
+       UNION ALL SELECT version.iri, record.kind FROM record INDEXED BY record_file JOIN version ON version.record = record.iri
          WHERE record.file >= ? AND version.file < ?`,
     );
     this.#documents = db.prepare("SELECT iri FROM document WHERE file >= ?");

@@ -332,38 +332,49 @@ export class PodStore {
    * file at it is refused. Load a pod's files in a fixed order, so which file each row came from is fixed too.
    */
   load(path: string, triples: Iterable<Triple>): void {
+    this.loadAll([[path, triples]]);
+  }
+
+  /** Loads each file, as `load` does, in one transaction: all of them land, or none of them does. */
+  loadAll(
+    files: Iterable<readonly [path: string, triples: Iterable<Triple>]>,
+  ): void {
     this.transaction(() => {
-      const file = Number(this.#newFile.get(path)?.["id"]);
-      const bySubject = new Map<string, Said[]>();
-      const seen = new Set<string>();
-      for (const [subject, predicate, object] of triples) {
-        const named = kept(subject, file);
-        const said: Said =
-          object.termType === "Literal"
-            ? {
-                property: short(predicate.value),
-                object: object.value,
-                datatype: short(object.datatype.value),
-                lang: object.language,
-              }
-            : {
-                property: short(predicate.value),
-                object: kept(object, file),
-                datatype: "",
-                lang: "",
-              };
-        const key = JSON.stringify([named, said]);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const each = bySubject.get(named);
-        if (each === undefined) bySubject.set(named, [said]);
-        else each.push(said);
-      }
-      const tables = this.#tablesOf(bySubject);
-      for (const [subject, said] of bySubject)
-        this.#place(subject, said, file, tables.get(subject) ?? []);
-      this.#placeNamedElsewhere(bySubject, tables);
+      for (const [path, triples] of files) this.#loadFile(path, triples);
     });
+  }
+
+  #loadFile(path: string, triples: Iterable<Triple>): void {
+    const file = Number(this.#newFile.get(path)?.["id"]);
+    const bySubject = new Map<string, Said[]>();
+    const seen = new Set<string>();
+    for (const [subject, predicate, object] of triples) {
+      const named = kept(subject, file);
+      const said: Said =
+        object.termType === "Literal"
+          ? {
+              property: short(predicate.value),
+              object: object.value,
+              datatype: short(object.datatype.value),
+              lang: object.language,
+            }
+          : {
+              property: short(predicate.value),
+              object: kept(object, file),
+              datatype: "",
+              lang: "",
+            };
+      const key = JSON.stringify([named, said]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const each = bySubject.get(named);
+      if (each === undefined) bySubject.set(named, [said]);
+      else each.push(said);
+    }
+    const tables = this.#tablesOf(bySubject);
+    for (const [subject, said] of bySubject)
+      this.#place(subject, said, file, tables.get(subject) ?? []);
+    this.#placeNamedElsewhere(bySubject, tables);
   }
 
   /**

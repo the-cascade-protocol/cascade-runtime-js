@@ -264,7 +264,9 @@ describe("Writing a sealed pod · session.write.judge, pod.close()", () => {
     await cp(sealed, at, { recursive: true });
     await cp(beside, join(pods, ".answers", "counted"), { recursive: true });
     const stored = async () =>
-      (await readdir(join(at, "sealed", "index"))).map(Number).sort();
+      (await readdir(join(at, "sealed", "index")))
+        .map(Number)
+        .sort((one, other) => one - other);
     const { pod, session } = await openWithSession(at, { secret: WORDS });
     let judged: number;
     try {

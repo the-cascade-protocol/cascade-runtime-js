@@ -18,14 +18,21 @@ import { after, mock, test } from "node:test";
 import {
   CorePod,
   DatabaseKeyRefused,
+  Layout,
   MemoryFiles,
   OxigraphStore,
   podRevision,
   StoryTime,
 } from "@cascade-runtime/runtime";
-import { openDatabase, thisRuntime } from "@cascade-runtime/runtime/node";
+import {
+  FolderFiles,
+  openDatabase,
+  thisRuntime,
+} from "@cascade-runtime/runtime/node";
 import { type Kept, keptStore } from "../src/node.js";
-import { vocabulary } from "./fixtures.js";
+import { PREFIXES } from "./derived.js";
+import { parsed, vocabulary } from "./fixtures.js";
+import { copied, everyRead } from "./kept-arrivals.js";
 import { priyasPod } from "./priyas-pod.js";
 
 // A store kept in a file beside a pod between sessions: opened as it is while the pod is at the revision it was kept at,
@@ -72,6 +79,142 @@ test("a store kept at the pod's revision opens as it was kept, and one kept at a
     assert.equal(changed.made, true);
     assert.deepEqual(names(changed.reads.entries({ kind: "allergy" })), listed);
     await changed.close?.();
+  }
+});
+
+test("a store kept before files arrived from outside takes them in and is kept as it opens, as sealed or not; one kept before a file went is made again", async () => {
+  for (const sealed of [false, true]) {
+    const { files, imported } = await priyasPod();
+    await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+    const path = join(folder, sealed ? "arrived-sealed.db" : "arrived.db");
+    let revision = "one";
+    const beside = {
+      path,
+      revision: () => Promise.resolve(revision),
+      ...(sealed ? sealing : {}),
+    };
+    await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+
+    const before = new Set(await files.list(""));
+    await imported("kestrel-harbor-health-summary.xml", "2025-04-03T09:20:04Z");
+    const added = (await files.list("")).filter((each) => !before.has(each));
+    assert.ok(added.length > 0);
+    revision = "two";
+    const whole = await keptStore(files, ADDRESS, undefined, inputs);
+    const everything = (kept: Kept) =>
+      names(kept.reads.entries({ limit: 500 })).sort();
+    const filed = (kept: Kept) =>
+      kept.index.store.db
+        .prepare(
+          "SELECT count(*) AS n FROM file WHERE path NOT LIKE 'tables/%'",
+        )
+        .get()?.["n"];
+
+    const taken = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(taken.made, false, `sealed: ${sealed}`);
+    assert.deepEqual(everything(taken), everything(whole));
+    assert.equal(filed(taken), filed(whole));
+    await taken.close?.();
+
+    const again = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(again.made, false, `sealed: ${sealed}, kept again`);
+    assert.equal(filed(again), filed(whole));
+    await again.close?.();
+
+    // A file that went from the pod: the store holds what the pod does not, and is made again.
+    revision = "three";
+    const loaded = new Set(
+      whole.index.store.db
+        .prepare("SELECT path FROM file")
+        .all()
+        .map((row) => String(row["path"])),
+    );
+    const gone = added.find((each) => loaded.has(each)) as string;
+    assert.ok(gone !== undefined);
+    const without = {
+      read: (path: string) => files.read(path),
+      list: async (folder: string) =>
+        (await files.list(folder)).filter((each) => each !== gone),
+    };
+    const removed = await keptStore(without, ADDRESS, beside, inputs);
+    assert.equal(removed.made, true, `sealed: ${sealed}, a file removed`);
+    assert.equal(Number(filed(removed)), Number(filed(whole)) - 1);
+    await removed.close?.();
+    await whole.close?.();
+  }
+});
+
+test("a store made again takes in the tables' rows its last session found for the pod's codes, sealed or not, and asks for none of them", async () => {
+  const V1 = "ni:///sha-256;mfQf1uccDdLJ_urp_klfVjRogedk-P026HuAJ7vftqA";
+  const index = await parsed(
+    `${PREFIXES}:ingredients a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${V1}> .
+<${V1}> a prov:Entity ; prov:specializationOf :ingredients ; pav:version "1" .`,
+    "references.ttl",
+  );
+  for (const sealed of [false, true]) {
+    const { files, imported } = await priyasPod();
+    await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+    const at = mkdtempSync(join(folder, "rows-"));
+    const path = join(at, "store.db");
+    let revision = "one";
+    const beside = {
+      path,
+      revision: () => Promise.resolve(revision),
+      ...(sealed ? sealing : {}),
+    };
+    const asked: string[] = [];
+    const matching = {
+      ...inputs,
+      matcher: () =>
+        Promise.resolve({
+          tables: {
+            index,
+            rows: () => Promise.reject(new Error("no version is read whole")),
+            rowsAbout: (
+              _version: string,
+              found: { readonly literals: ReadonlySet<string> },
+            ) => {
+              asked.push(...found.literals);
+              return Promise.resolve(
+                parsed(
+                  `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> .
+                   :row a owl:Axiom ; owl:annotatedSource <urn:code:1> .`,
+                  "rows.ttl",
+                ),
+              );
+            },
+          },
+          ruleList: () => Promise.resolve(undefined),
+        }),
+    };
+    const first = await keptStore(files, ADDRESS, beside, matching);
+    assert.equal(first.made, true);
+    assert.ok(
+      asked.length > 0,
+      "the first make asks the tables for the pod's codes",
+    );
+    const rowsOf = (kept: Kept) =>
+      kept.index.store.db
+        .prepare("SELECT count(*) AS n FROM reference_row")
+        .get()?.["n"];
+    const rows = rowsOf(first);
+    assert.ok(Number(rows) > 0);
+    await first.close?.();
+    const found = asked.length;
+
+    // The store is gone, as after a session killed while it had the store open, or a file removed from the pod.
+    revision = "two";
+    for (const each of [path, `${path}-kept`]) rmSync(each, { force: true });
+    const again = await keptStore(files, ADDRESS, beside, matching);
+    assert.equal(again.made, true);
+    assert.equal(
+      asked.length,
+      found,
+      `sealed: ${sealed}: no code is asked for again`,
+    );
+    assert.equal(rowsOf(again), rows);
+    await again.close?.();
+    if (sealed) assert.deepEqual(inTheClear(at, [...new Set(asked)]), []);
   }
 });
 
@@ -131,7 +274,7 @@ test("a sealed store is in the clear in no file, kept, while a step writes or af
       `const { keptStore } = await import(${JSON.stringify(new URL("../src/node.js", import.meta.url).href)});
 const kept = await keptStore({ read: async () => undefined, list: async () => [] }, ${JSON.stringify(ADDRESS)},
   { path: ${JSON.stringify(path)}, revision: async () => "one", key: async () => new Uint8Array(${JSON.stringify([...KEY])}) },
-  { layout: undefined });
+  { layout: (await import(${JSON.stringify(new URL("./fixtures.js", import.meta.url).href)})).vocabulary.layout });
 if (kept.made) throw new Error("the child made the store");
 const db = kept.index.store.db;
 db.exec("PRAGMA cache_size=-2000");
@@ -520,4 +663,255 @@ test("a step whose savepoint SQLite took back with the whole transaction throws 
   const next = await keptStore(files, ADDRESS, beside, inputs);
   assert.equal(next.made, true);
   await next.close?.();
+});
+
+const FERNHILL = "fernhill-family-clinic-summary.xml";
+const APPLE = "x-e2/apple_health_export";
+
+/**
+ * Priya's pod as a store is first kept beside it, and what arrives from outside after: the files a second import wrote,
+ * copied in, the pod's own revision with them.
+ */
+async function arriving(where: "memory" | "folder" = "memory") {
+  const writer = await priyasPod();
+  await writer.imported(APPLE, "2025-03-29T18:45:04Z");
+  const dir = mkdtempSync(join(folder, "pod-"));
+  const pod =
+    where === "memory"
+      ? new MemoryFiles(ADDRESS)
+      : new FolderFiles(dir, ADDRESS);
+  await copied(writer.files, pod);
+  const beside = {
+    path: join(mkdtempSync(join(folder, "beside-")), "store.db"),
+    revision: () => podRevision(pod, vocabulary.layout, ADDRESS),
+  };
+  await (await keptStore(pod, ADDRESS, beside, inputs)).close?.();
+  return {
+    pod,
+    dir,
+    beside,
+    writer,
+    arrive: async () => {
+      await writer.imported(FERNHILL, "2025-04-04T09:20:04Z");
+      return copied(writer.files, pod);
+    },
+  };
+}
+
+test("a file rewritten in place from outside, beside files that arrived, is not kept as it was: the store is made again, as a folder or not", async () => {
+  for (const where of ["memory", "folder"] as const) {
+    const { pod, dir, beside, arrive } = await arriving(where);
+    let rewritten = "";
+    for (const path of await pod.list("records/")) {
+      const text = new TextDecoder().decode(await pod.read(path));
+      if (text.includes("Aspirin")) rewritten = path;
+    }
+    assert.ok(rewritten !== "");
+    const text = new TextDecoder().decode(await pod.read(rewritten));
+    const other = new TextEncoder().encode(
+      text.replaceAll("Aspirin", "Aspirib"),
+    );
+    await arrive();
+    if (where === "folder") writeFileSync(join(dir, rewritten), other);
+    else await pod.write(rewritten, other);
+    const whole = await keptStore(pod, ADDRESS, undefined, inputs);
+    const taken = await keptStore(pod, ADDRESS, beside, inputs);
+    assert.ok(
+      names(whole.reads.entries({ kind: "allergy" })).includes("Aspirib"),
+      "the rewrite is in the pod",
+    );
+    assert.equal(taken.made, true, where);
+    assert.deepEqual(everyRead(taken), everyRead(whole), where);
+    await taken.close?.();
+    await whole.close?.();
+  }
+});
+
+test("a file taken away from outside beside files that arrived, makes the store again", async () => {
+  const { pod, beside, arrive } = await arriving();
+  await arrive();
+  const gone = (await pod.list("records/"))[0] as string;
+  (pod as MemoryFiles).remove([gone]);
+  const taken = await keptStore(pod, ADDRESS, beside, inputs);
+  assert.equal(taken.made, true);
+  await taken.close?.();
+});
+
+test("a store kept at no revision (a session that did not close, a spoiled step, a failed take) is made again when files arrive from outside, never taken in", async () => {
+  const left: Record<string, (kept: Kept) => Promise<void>> = {
+    "a session that did not close": async (kept) => {
+      kept.index.store.db.close();
+    },
+    "a step SQLite took back whole": async (kept) => {
+      await assert.rejects(
+        kept.step!(async () => {
+          kept.index.store.load("records/never-kept.ttl", []);
+          kept.index.store.db.exec("ROLLBACK");
+          throw new Error("disk full");
+        }),
+        /disk full/,
+      );
+      await kept.close?.();
+    },
+    "a take that failed": async (kept) => {
+      await assert.rejects(kept.written([{ path: "records/not-written.ttl" }]));
+      await kept.close?.();
+    },
+  };
+  for (const [what, leave] of Object.entries(left)) {
+    const { pod, beside, arrive } = await arriving();
+    const opened = await keptStore(pod, ADDRESS, beside, inputs);
+    assert.equal(opened.made, false, what);
+    await leave(opened);
+    await arrive();
+    const next = await keptStore(pod, ADDRESS, beside, inputs);
+    assert.equal(next.made, true, what);
+    const whole = await keptStore(pod, ADDRESS, undefined, inputs);
+    assert.deepEqual(everyRead(next), everyRead(whole), what);
+    await next.close?.();
+    await whole.close?.();
+  }
+});
+
+/** The matcher's inputs for a tables index of the given series, none of whose versions holds rows. */
+async function tablesOf(series: readonly string[]) {
+  const versions = series.map(
+    (name, at) => `ni:///sha-256;${String(at).padStart(43, "A")}`,
+  );
+  const index = await parsed(
+    series
+      .map(
+        (
+          name,
+          at,
+        ) => `${PREFIXES}:${name} a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${versions[at]}> .
+<${versions[at]}> a prov:Entity ; prov:specializationOf :${name} ; pav:version "1" .`,
+      )
+      .join("\n"),
+    "references.ttl",
+  );
+  return {
+    ...inputs,
+    matcher: () =>
+      Promise.resolve({
+        tables: { index, rows: () => Promise.resolve(undefined) },
+        ruleList: () => Promise.resolve(undefined),
+      }),
+  };
+}
+
+const tablePaths = (kept: Kept) =>
+  kept.index.store.db
+    .prepare("SELECT path FROM file WHERE path LIKE 'tables/%' ORDER BY path")
+    .all()
+    .map((row) => String(row["path"]));
+
+test("a store that took files in holds the tables' index it holds as a store made whole does, one, whether the tables changed or not", async () => {
+  for (const changed of [false, true]) {
+    const writer = await priyasPod();
+    await writer.imported(APPLE, "2025-03-29T18:45:04Z");
+    const pod = new MemoryFiles(ADDRESS);
+    await copied(writer.files, pod);
+    const beside = {
+      path: join(mkdtempSync(join(folder, "tables-")), "store.db"),
+      revision: () => podRevision(pod, vocabulary.layout, ADDRESS),
+    };
+    const first = await keptStore(
+      pod,
+      ADDRESS,
+      beside,
+      await tablesOf(["ingredients"]),
+    );
+    assert.equal(first.made, true);
+    assert.equal(tablePaths(first).length, 1);
+    await first.close?.();
+    await writer.imported(FERNHILL, "2025-04-04T09:20:04Z");
+    await copied(writer.files, pod);
+    const now = await tablesOf(
+      changed ? ["ingredients", "another"] : ["ingredients"],
+    );
+    const whole = await keptStore(pod, ADDRESS, undefined, now);
+    const taken = await keptStore(pod, ADDRESS, beside, now);
+    assert.deepEqual(
+      tablePaths(taken),
+      tablePaths(whole),
+      `changed: ${changed}`,
+    );
+    assert.equal(taken.made, changed, `changed: ${changed}`);
+    assert.deepEqual(everyRead(taken), everyRead(whole), `changed: ${changed}`);
+    await taken.close?.();
+    await whole.close?.();
+  }
+});
+
+test("a store made again by another build does not take in the rows an earlier build found for the pod's codes, and one made by the same build does", async () => {
+  const V1 = "ni:///sha-256;mfQf1uccDdLJ_urp_klfVjRogedk-P026HuAJ7vftqA";
+  const index = await parsed(
+    `${PREFIXES}:ingredients a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${V1}> .
+<${V1}> a prov:Entity ; prov:specializationOf :ingredients ; pav:version "1" .`,
+    "references.ttl",
+  );
+  const { files, imported } = await priyasPod();
+  await imported(APPLE, "2025-03-29T18:45:04Z");
+  const path = join(mkdtempSync(join(folder, "rows-build-")), "store.db");
+  const beside = { path, revision: () => Promise.resolve("one") };
+  let asked = 0;
+  const matching = (layout: Layout) => ({
+    layout,
+    matcher: () =>
+      Promise.resolve({
+        tables: {
+          index,
+          rows: () => Promise.reject(new Error("no version is read whole")),
+          rowsAbout: () => {
+            asked += 1;
+            return Promise.resolve(
+              parsed(
+                `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> .
+                 :row a owl:Axiom ; owl:annotatedSource <urn:code:1> .`,
+                "rows.ttl",
+              ),
+            );
+          },
+        },
+        ruleList: () => Promise.resolve(undefined),
+      }),
+  });
+  const now = vocabulary.layout;
+  const other = Layout.of(`${now.turtle}\n# another version\n`, now.placements);
+  await (await keptStore(files, ADDRESS, beside, matching(now))).close?.();
+  assert.ok(asked > 0);
+  for (const [layout, asksAgain] of [
+    [now, false],
+    [other, true],
+  ] as const) {
+    asked = 0;
+    for (const each of [path, `${path}-kept`]) rmSync(each, { force: true });
+    const kept = await keptStore(files, ADDRESS, beside, matching(layout));
+    assert.equal(kept.made, true);
+    assert.equal(
+      asked > 0,
+      asksAgain,
+      layout === now ? "the same build" : "another build",
+    );
+    await kept.close?.();
+  }
+});
+
+test("a store kept by a build whose layout of the vocabulary differs is made again, not opened", async () => {
+  const { files, imported } = await priyasPod();
+  await imported(APPLE, "2025-03-29T18:45:04Z");
+  const beside = {
+    path: join(mkdtempSync(join(folder, "layout-")), "store.db"),
+    revision: () => Promise.resolve("one"),
+  };
+  await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+  const same = await keptStore(files, ADDRESS, beside, inputs);
+  assert.equal(same.made, false);
+  await same.close?.();
+  const now = vocabulary.layout;
+  const other = Layout.of(`${now.turtle}\n# another version\n`, now.placements);
+  const changed = await keptStore(files, ADDRESS, beside, { layout: other });
+  assert.equal(changed.made, true);
+  await changed.close?.();
 });

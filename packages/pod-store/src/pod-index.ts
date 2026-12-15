@@ -1,7 +1,10 @@
 import {
+  type Database,
+  type DatabaseRow,
   type Files,
   type Layout,
   OxigraphStore,
+  type Statement,
   type Triple,
   type WrittenFile,
 } from "@cascade-runtime/runtime";
@@ -15,6 +18,16 @@ import { Medications } from "./medications.js";
 import { Reads } from "./reads.js";
 import { ShortReferences } from "./short-references.js";
 import type { PodStore } from "./index.js";
+
+/** Whether the store takes the file at a path in: a Turtle file a build loads, but those the runtime writes again from the others. */
+export function loadedBy(
+  layout?: Pick<Layout, "loads" | "rebuilt">,
+): (path: string) => boolean {
+  const rebuilt = new Set(layout?.rebuilt);
+  return layout === undefined
+    ? (path) => path.endsWith(".ttl")
+    : (path) => layout.loads(path) && !rebuilt.has(path);
+}
 
 /** How long each part of taking files in took, in milliseconds. */
 export interface Took {
@@ -45,6 +58,7 @@ export class PodIndex {
   readonly #medications: Medications;
   readonly #parser = new OxigraphStore();
   readonly #loads: (path: string) => boolean;
+  readonly #touched: Touched;
 
   constructor(
     readonly store: PodStore,
@@ -58,11 +72,8 @@ export class PodIndex {
      */
     layout?: Pick<Layout, "loads" | "rebuilt">,
   ) {
-    const rebuilt = new Set(layout?.rebuilt);
-    this.#loads =
-      layout === undefined
-        ? (path) => path.endsWith(".ttl")
-        : (path) => layout.loads(path) && !rebuilt.has(path);
+    this.#loads = loadedBy(layout);
+    this.#touched = new Touched(store.db);
     this.calls = new EntryCalls(store.db);
     this.reads = new Reads(store.db);
     this.facts = new Facts(store.db);
@@ -82,10 +93,28 @@ export class PodIndex {
    */
   async take(files: readonly (string | WrittenFile)[]): Promise<Took> {
     let started = performance.now();
-    const held = this.store.db.prepare("SELECT 1 FROM file WHERE path = ?");
+    // A few files are looked up one by one; many, as a store made takes in, against the paths the store holds.
+    const some = files.length <= FEW;
+    const held = some
+      ? this.store.db.prepare("SELECT 1 FROM file WHERE path = ?")
+      : undefined;
+    const have = some
+      ? undefined
+      : new Set(
+          this.store.db
+            .prepare("SELECT path FROM file")
+            .all()
+            .map((row) => String(row["path"])),
+        );
     const wanted = files
       .map((file) => (typeof file === "string" ? { path: file } : file))
-      .filter(({ path }) => this.#loads(path) && held.get(path) === undefined);
+      .filter(
+        ({ path }) =>
+          this.#loads(path) &&
+          (held === undefined
+            ? !(have as Set<string>).has(path)
+            : held.get(path) === undefined),
+      );
     // Read and parsed several at a time, so one file's read and decryption overlap another's; taken in in order.
     const parsed = await inOrder(
       wanted,
@@ -110,8 +139,8 @@ export class PodIndex {
     let load = 0;
     // One transaction: the files and everything worked out from them land together, or none of it does.
     this.store.transaction(() => {
-      for (const [path, triples] of parsed) this.store.load(path, triples);
-      records = touched(this.store, since + 1);
+      this.store.loadAll(parsed);
+      records = this.#touched.of(since + 1);
       load = performance.now() - started;
       started = performance.now();
       this.references.workOut(since + 1);
@@ -141,6 +170,9 @@ export class PodIndex {
     });
   }
 }
+
+/** How many files a take looks up one by one among those the store holds. */
+const FEW = 64;
 
 /** How many of a take's files are read at once. */
 const READING = 16;
@@ -177,33 +209,75 @@ async function inOrder<T, R>(
  * person, directly or by a revision of theirs; those with a revision an act such a judgment names brought, since a
  * ClockDiscounted may make that revision current (C7); and those whose current version names a patient profile such a
  * judgment names, or one they say is the subject, since whether those are left out of every entry turns on it.
+ *
+ * Each part is a query of its own, from the rows of the new files by their file's index, then the few judgments they
+ * name: one query over the union of them is planned as an ordered scan of whole tables.
  */
-function touched(store: PodStore, first: number): string[] {
-  return store.db
-    .prepare(
-      `WITH judged(iri) AS (
-         SELECT iri FROM judgment WHERE file >= ?
-         UNION SELECT judgment.iri FROM is_a JOIN judgment ON judgment.attributed_to = is_a.subject
-               WHERE is_a.file >= ? AND is_a.class = 'prov:Person'
-         UNION SELECT invalidated.thing FROM activity JOIN activity_invalidated invalidated
-               ON invalidated.activity = activity.iri WHERE activity.file >= ?
-         UNION SELECT replaces.replaced FROM judgment JOIN judgment_replaces replaces
-               ON replaces.judgment = judgment.iri WHERE judgment.file >= ?),
-       named(member) AS (
-         SELECT member.member FROM judged JOIN judgment_member member ON member.judgment = judged.iri)
-       SELECT iri AS record FROM record WHERE file >= ?
-       UNION SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL
-       UNION SELECT record FROM version WHERE file >= ? AND record IS NOT NULL
-       UNION SELECT record.iri FROM named JOIN record ON record.iri = named.member
-       UNION SELECT revision.record FROM named JOIN revision ON revision.iri = named.member
-             WHERE revision.record IS NOT NULL
-       UNION SELECT current.record FROM named JOIN version ON version.patient = named.member
-             JOIN current ON current.version = version.iri
-       UNION SELECT current.record FROM is_a JOIN version ON version.patient = is_a.subject
-             JOIN current ON current.version = version.iri WHERE is_a.file >= ? AND is_a.class = 'cascade:Subject'
-       UNION SELECT revision.record FROM named JOIN revision_activity brought ON brought.activity = named.member
-             JOIN revision ON revision.iri = brought.revision WHERE revision.record IS NOT NULL`,
-    )
-    .all(...Array<number>(8).fill(first))
-    .map((row) => String(row["record"]));
+class Touched {
+  readonly #fresh: readonly Statement[];
+  readonly #judged: readonly Statement[];
+  readonly #named: Statement;
+  readonly #by: readonly Statement[];
+  readonly #subject: Statement;
+
+  constructor(db: Database) {
+    const each = (...sql: string[]): Statement[] =>
+      sql.map((one) => db.prepare(one));
+    this.#fresh = each(
+      "SELECT iri AS record FROM record WHERE file >= ?",
+      "SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL",
+      "SELECT record FROM version WHERE file >= ? AND record IS NOT NULL",
+    );
+    this.#judged = each(
+      "SELECT iri FROM judgment WHERE file >= ?",
+      `SELECT judgment.iri FROM is_a JOIN judgment ON judgment.attributed_to = is_a.subject
+       WHERE is_a.file >= ? AND is_a.class = 'prov:Person'`,
+      `SELECT invalidated.thing AS iri FROM activity JOIN activity_invalidated invalidated
+       ON invalidated.activity = activity.iri WHERE activity.file >= ?`,
+      `SELECT replaces.replaced AS iri FROM judgment JOIN judgment_replaces replaces
+       ON replaces.judgment = judgment.iri WHERE judgment.file >= ?`,
+    );
+    [this.#named] = each(
+      "SELECT DISTINCT member FROM judgment_member WHERE judgment IN (SELECT value FROM json_each(?))",
+    ) as [Statement];
+    this.#by = each(
+      "SELECT iri AS record FROM record WHERE iri IN (SELECT value FROM json_each(?))",
+      "SELECT record FROM revision WHERE iri IN (SELECT value FROM json_each(?)) AND record IS NOT NULL",
+      `SELECT current.record FROM version JOIN current ON current.version = version.iri
+       WHERE version.patient IN (SELECT value FROM json_each(?))`,
+      `SELECT revision.record FROM revision_activity brought JOIN revision ON revision.iri = brought.revision
+       WHERE brought.activity IN (SELECT value FROM json_each(?)) AND revision.record IS NOT NULL`,
+    );
+    [this.#subject] = each(
+      `SELECT current.record FROM is_a JOIN version ON version.patient = is_a.subject
+       JOIN current ON current.version = version.iri WHERE is_a.file >= ? AND is_a.class = 'cascade:Subject'`,
+    ) as [Statement];
+  }
+
+  /** The records, in order, that the files from number `first` on touch. */
+  of(first: number): string[] {
+    const records = new Set<string>();
+    const add = (rows: readonly DatabaseRow[], column: string): string[] => {
+      const names = rows.map((row) => String(row[column]));
+      for (const name of names) records.add(name);
+      return names;
+    };
+    for (const statement of this.#fresh) add(statement.all(first), "record");
+    const judged = new Set(
+      this.#judged.flatMap((statement) =>
+        statement.all(first).map((row) => String(row["iri"])),
+      ),
+    );
+    if (judged.size > 0) {
+      const named = this.#named
+        .all(JSON.stringify([...judged]))
+        .map((row) => String(row["member"]));
+      if (named.length > 0) {
+        const members = JSON.stringify(named);
+        for (const statement of this.#by) add(statement.all(members), "record");
+      }
+    }
+    add(this.#subject.all(first), "record");
+    return [...records].sort();
+  }
 }

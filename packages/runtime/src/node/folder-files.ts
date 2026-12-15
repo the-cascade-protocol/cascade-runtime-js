@@ -729,7 +729,37 @@ export class FolderFiles implements Files {
     if (this.#refuse) for (const path of paths) this.#listed.add(path);
     return paths.sort();
   }
+
+  /**
+   * Each file's size, times and inode: a file written again has other times or another inode, a rename's file another
+   * inode, and a path that is no plain file, a link among them, is left out.
+   */
+  async identities(
+    paths: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    const found = new Map<string, string>();
+    for (let from = 0; from < paths.length; from += IDENTIFIED_AT_ONCE)
+      await Promise.all(
+        paths.slice(from, from + IDENTIFIED_AT_ONCE).map(async (given) => {
+          const path = relative(this, given);
+          try {
+            const stat = await lstat(this.#local(path), { bigint: true });
+            if (stat.isFile())
+              found.set(
+                path,
+                `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}`,
+              );
+          } catch (error) {
+            if (!absent(error)) throw error;
+          }
+        }),
+      );
+    return found;
+  }
 }
+
+/** How many files `identities` looks at at once. */
+const IDENTIFIED_AT_ONCE = 64;
 
 /**
  * The path, under the folder's root, of every file under the folder, `prefix` naming the folder there with a slash

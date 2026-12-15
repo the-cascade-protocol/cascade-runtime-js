@@ -423,7 +423,32 @@ export class ArchivedFiles implements Files {
     this.#newStore = newStore;
     this.iri = files.iri;
     this.#folder = folder.endsWith("/") ? folder : `${folder}/`;
-    const { writeAll, writeMany, writeNew, replace, remove } = files;
+    const { writeAll, writeMany, writeNew, replace, remove, identities } =
+      files;
+    if (identities !== undefined)
+      this.identities = async (paths) => {
+        const held = await this.#index();
+        const given = paths.map((path) => relative(this, path));
+        const entryOf = (path: string) =>
+          this.#mayBeArchived(path) ? held.get(path) : undefined;
+        const asked = new Set(
+          given.map((path) => entryOf(path)?.archive ?? path),
+        );
+        const hosts = await identities.call(files, [...asked]);
+        const found = new Map<string, string>();
+        for (const path of given) {
+          const entry = entryOf(path);
+          const host = hosts.get(entry?.archive ?? path);
+          if (host === undefined) continue;
+          found.set(
+            path,
+            entry === undefined
+              ? host
+              : `${host}#${entry.offset}:${entry.crc}:${entry.size}`,
+          );
+        }
+        return found;
+      };
     if (writeAll !== undefined)
       this.writeAll = async (written) =>
         writeAll.call(files, await this.#kept(written));
@@ -468,6 +493,10 @@ export class ArchivedFiles implements Files {
   readonly writeAll?: (
     files: Iterable<readonly [string, Uint8Array]>,
   ) => Promise<void>;
+  /** A file at its own path is the host's; one in an archive is its archive's, and where in it. There only where the host has identities. */
+  readonly identities?: (
+    paths: readonly string[],
+  ) => Promise<ReadonlyMap<string, string>>;
   readonly writeMany?: (
     files: Iterable<readonly [string, Uint8Array]>,
   ) => Promise<void>;

@@ -577,6 +577,24 @@ after(async () => {
  * upgraded to 1.3 in place on its first open with the secret.
  */
 describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), EncryptedFiles", () => {
+  describe("when a 1.3 pod names what its files hold", () => {
+    it("gives each file the name its sealing is kept under, another once the path is written again, and the same as the pod is opened again", async () => {
+      const { files, pod } = await madePod();
+      const medicines = "clinical/medications/9f/9f2c4e1a7b3d5f60.ttl";
+      const named = await pod.identities?.([medicines, VIEW, "none.ttl"]);
+      assert.deepEqual(
+        [...(named?.keys() ?? [])].sort(),
+        [medicines, VIEW].sort(),
+      );
+      const again = await reopened(files);
+      assert.deepEqual(await again.identities?.([medicines, VIEW]), named);
+      await again.write(VIEW, encoded(STOPPED));
+      const written = await again.identities?.([medicines, VIEW]);
+      assert.equal(written?.get(medicines), named?.get(medicines));
+      assert.notEqual(written?.get(VIEW), named?.get(VIEW));
+    });
+  });
+
   describe("when a 1.3 pod's files are written", () => {
     it("stores each sealed file under a name that holds no part of its path and no hash of its bytes, and reads it back", async () => {
       const { files, key, pod } = await madePod();

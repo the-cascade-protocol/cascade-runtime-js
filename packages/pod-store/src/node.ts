@@ -14,7 +14,6 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   readSync,
   renameSync,
@@ -22,17 +21,17 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Files, Refusal } from "@cascade-runtime/runtime";
 import { openDatabase } from "@cascade-runtime/runtime/node";
+import { DERIVE_STAMP } from "./derive-stamp.js";
 import { PodStore, Reads } from "./index.js";
 import { type EntriesRead, entriesRead } from "./conformance.js";
 import {
   type Kept,
   keptBy,
+  keptMadeBy,
   keptOn,
   type StoreInputs,
   noteKept,
@@ -90,34 +89,11 @@ export function writeClinical(store: PodStore, folder: string): string[] {
   return [...files.keys()];
 }
 
-/** A digest of the package's compiled files, read once: the build a kept store was made by. */
-let builtBy: string | undefined;
-function build(): string {
-  if (builtBy === undefined) {
-    const folder = dirname(fileURLToPath(import.meta.url));
-    const files = readdirSync(folder)
-      .filter((name) => name.endsWith(".js"))
-      .sort();
-    builtBy = bytesToHex(
-      sha256(
-        utf8ToBytes(
-          files
-            .map(
-              (name) => `${name}|${readFileSync(join(folder, name), "utf8")}`,
-            )
-            .join("|"),
-        ),
-      ),
-    );
-  }
-  return builtBy;
-}
-
-/** The store's SQL and the build that works it out, read once. */
-const sqlOf = (): StoreSql => ({
+/** The store's SQL and the stamp of what derives it, read once: a store kept by another stamp is made again. */
+export const storeSql = (): StoreSql => ({
   layout: layoutSql(),
   derived: derivedSql(),
-  build: build(),
+  build: `derived-${DERIVE_STAMP}`,
 });
 
 /** A store's file and the two a connection in write-ahead mode keeps beside it. */
@@ -148,14 +124,17 @@ function refusingLinks(path: string): void {
 
 /** Where Node keeps a store: in a file. */
 const fileShelf: StoreShelf = {
-  async open(path, by, revision) {
+  async open(path, by, revision, behind) {
     refusingLinks(path);
     if (!existsSync(path)) return undefined;
     let db: ReturnType<typeof openDatabase> | undefined;
     try {
       db = openDatabase(path);
       const store = PodStore.reopened(db, layoutSql());
-      if (keptBy(store, by, revision)) {
+      if (
+        keptBy(store, by, revision) ||
+        (behind !== undefined && keptMadeBy(store, by) && (await behind(store)))
+      ) {
         db.exec("PRAGMA synchronous=OFF");
         return store;
       }
@@ -188,10 +167,29 @@ const fileShelf: StoreShelf = {
     noteKept(store, by, revision);
     store.db.close();
   },
+  async rowsKept(path) {
+    try {
+      refusingLinks(rowsName(path));
+      return JSON.parse(readFileSync(rowsName(path), "utf8"));
+    } catch {
+      return undefined;
+    }
+  },
+  async keepRows(path, rows) {
+    try {
+      refusingLinks(rowsName(path));
+      await writtenWhole(rowsName(path), Buffer.from(JSON.stringify(rows)));
+    } catch {
+      // What the tables found is kept to save the next make the finding; without it the next make finds it again.
+    }
+  },
 };
 
 /** The file a session works on a sealed store in: the kept file is moved there as it opens, and back once it is kept. */
 const openName = (path: string): string => `${path}-open`;
+
+/** The file beside a store that holds what it took in of the reference tables, for the store made after it. */
+const rowsName = (path: string): string => `${path}-rows`;
 
 /** The file beside a sealed store that says, sealed, what it was kept as: its revision, its build and its digest. */
 const sealName = (path: string): string => `${path}-kept`;
@@ -258,19 +256,19 @@ interface Seal {
   readonly sha256: string;
 }
 
-/** `seal` sealed with AES-256-GCM under `key`: a random 12-byte nonce, the ciphertext, the 16-byte tag. */
-function sealed(seal: Seal, key: KeyObject): Buffer {
+/** `value` as JSON sealed with AES-256-GCM under `key`: a random 12-byte nonce, the ciphertext, the 16-byte tag. */
+function sealed(value: unknown, key: KeyObject): Buffer {
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   const text = Buffer.concat([
-    cipher.update(JSON.stringify(seal)),
+    cipher.update(JSON.stringify(value)),
     cipher.final(),
   ]);
   return Buffer.concat([nonce, text, cipher.getAuthTag()]);
 }
 
-/** The seal in `bytes`, or undefined for bytes not sealed under `key` or changed. */
-function unsealed(bytes: Buffer, key: KeyObject): Seal | undefined {
+/** The JSON in `bytes`, or undefined for bytes not sealed under `key` or changed. */
+function unsealed(bytes: Buffer, key: KeyObject): unknown {
   try {
     const decipher = createDecipheriv(
       "aes-256-gcm",
@@ -282,7 +280,7 @@ function unsealed(bytes: Buffer, key: KeyObject): Seal | undefined {
       decipher.update(bytes.subarray(12, -16)),
       decipher.final(),
     ]);
-    return JSON.parse(text.toString("utf8")) as Seal;
+    return JSON.parse(text.toString("utf8"));
   } catch {
     return undefined;
   }
@@ -338,7 +336,23 @@ function sealedShelf(key: Uint8Array): StoreShelf {
   const sealKey = createSecretKey(sealing);
   sealing.fill(0);
   return {
-    async open(path, by, revision) {
+    async rowsKept(path) {
+      try {
+        refusingLinks(rowsName(path));
+        return unsealed(readFileSync(rowsName(path)), sealKey);
+      } catch {
+        return undefined;
+      }
+    },
+    async keepRows(path, rows) {
+      try {
+        refusingLinks(rowsName(path));
+        await writtenWhole(rowsName(path), sealed(rows, sealKey));
+      } catch {
+        // What the tables found is kept to save the next make the finding; without it the next make finds it again.
+      }
+    },
+    async open(path, by, revision, behind) {
       const open = openName(path);
       const seal = sealName(path);
       refusingLinks(path);
@@ -354,10 +368,10 @@ function sealedShelf(key: Uint8Array): StoreShelf {
         // replayed over the file the seal's digest covers.
         if (logSize(`${open}-wal`) > 0)
           throw new Error("a log beside a kept store");
-        const kept = unsealed(readFileSync(seal), sealKey);
+        const kept = unsealed(readFileSync(seal), sealKey) as Seal | undefined;
         if (
-          kept?.revision === revision &&
-          kept.build === by &&
+          (kept?.revision === revision || behind !== undefined) &&
+          kept?.build === by &&
           kept.sha256 === digestOf(open, false)
         ) {
           db = openDatabase(open, { key });
@@ -372,7 +386,14 @@ function sealedShelf(key: Uint8Array): StoreShelf {
           const whole =
             checked.length === 1 && Object.values(checked[0] ?? {})[0] === "ok";
           const store = whole ? PodStore.reopened(db, layoutSql()) : undefined;
-          if (store !== undefined && keptBy(store, by, revision)) return store;
+          if (
+            store !== undefined &&
+            (keptBy(store, by, revision) ||
+              (behind !== undefined &&
+                keptMadeBy(store, by) &&
+                (await behind(store))))
+          )
+            return store;
         }
       } catch {
         // Not sealed under the key, changed, or kept by no store this runtime makes: made again.
@@ -423,7 +444,7 @@ function sealedShelf(key: Uint8Array): StoreShelf {
  * Without it the store is in memory.
  */
 export async function keptStore(
-  pod: Pick<Files, "read" | "list">,
+  pod: Pick<Files, "read" | "list" | "identities">,
   address: string,
   beside:
     | {
@@ -435,12 +456,12 @@ export async function keptStore(
   inputs: StoreInputs,
 ): Promise<Kept> {
   if (beside?.key === undefined)
-    return keptOn(fileShelf, sqlOf(), pod, address, beside, inputs);
+    return keptOn(fileShelf, storeSql(), pod, address, beside, inputs);
   const key = await beside.key();
   try {
     return await keptOn(
       sealedShelf(key),
-      sqlOf(),
+      storeSql(),
       pod,
       address,
       beside,

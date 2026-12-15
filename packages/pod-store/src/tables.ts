@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import {
   codeIri,
   type Database,
@@ -5,6 +7,7 @@ import {
   type StoreTables,
   type Triple,
 } from "@cascade-runtime/runtime";
+import { inserter } from "./batch.js";
 import type { PodStore } from "./index.js";
 import { kept, long, short } from "./terms.js";
 
@@ -41,6 +44,14 @@ CREATE TABLE IF NOT EXISTS reference_value_taken (
   literal INTEGER NOT NULL,
   PRIMARY KEY (origin, value, literal)
 ) STRICT, WITHOUT ROWID;
+-- The values of the pod every version current then was taken in the rows of, noted by the set of those versions
+-- (its signature): a value is not asked again under each version, only when the versions current change.
+CREATE TABLE IF NOT EXISTS reference_value_done (
+  value     TEXT NOT NULL,
+  literal   INTEGER NOT NULL,
+  signature TEXT NOT NULL,
+  PRIMARY KEY (value, literal)
+) STRICT, WITHOUT ROWID;
 -- The version of each series the pod names (M10): of the versions the pod's own files describe, the one no version
 -- they describe revises. A tables folder's index, kept under tables/references.ttl, names none.
 CREATE VIEW IF NOT EXISTS pod_described_version AS
@@ -73,13 +84,15 @@ function putTableRows(
   db.exec(SCHEMA);
   const name = short(origin);
   const drop = db.prepare("DELETE FROM reference_row WHERE origin = ?");
-  const put = db.prepare(
-    "INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES (?, ?, ?, ?, ?)",
+  const put = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES",
+    5,
   );
   db.transaction(() => {
     if (replace) drop.run(name);
-    for (const [subject, predicate, object] of rows)
-      put.run(
+    put(
+      rows.map(([subject, predicate, object]) => [
         name,
         kept(subject, 0),
         short(predicate.value),
@@ -90,7 +103,8 @@ function putTableRows(
                 "",
             )
           : "",
-      );
+      ]),
+    );
   });
 }
 
@@ -124,6 +138,10 @@ export async function loadReferences(
   }
 }
 
+/** Where the store holds the tables' index as `tables` gives it: the index's digest follows `TABLES_INDEX`. */
+export const tablesIndexPath = (tables: Pick<StoreTables, "index">): string =>
+  `${TABLES_INDEX}#${digest(tables.index)}`;
+
 /**
  * Takes a pod's tables into the store before a matcher run: their index, when the store does not hold that index
  * already, and the rows of each version it lists that the store holds none of. A version's rows never change, so a
@@ -136,7 +154,7 @@ export async function takeTables(
 ): Promise<void> {
   const { db } = store;
   db.exec(SCHEMA);
-  const path = `${TABLES_INDEX}#${digest(tables.index)}`;
+  const path = tablesIndexPath(tables);
   if (db.prepare("SELECT 1 FROM file WHERE path = ?").get(path) === undefined)
     store.load(path, tables.index);
   const held = db.prepare(
@@ -161,6 +179,9 @@ export async function takeTables(
 /**
  * Takes in, of the current version of each series (M10), the rows the values of the records' current versions find
  * and that no earlier take read for: the rules compare records by what their codes find, so no other row is read.
+ * A value is asked of the store once for all the current versions: `reference_value_done` notes the set of versions it
+ * was taken for, so a take asks only for the values no take found under the versions now current, not for each value
+ * under each version.
  */
 async function takeWhatCodesFind(
   db: Database,
@@ -168,28 +189,62 @@ async function takeWhatCodesFind(
   rowsAbout: NonNullable<StoreTables["rowsAbout"]>,
 ): Promise<void> {
   const tableRows = new TableRows(db);
+  const origins = [...versions]
+    .map((version) => ({ version, origin: short(version) }))
+    .filter(({ origin }) => tableRows.current(origin));
+  if (origins.length === 0) return;
+  const signature = bytesToHex(
+    sha256(
+      utf8ToBytes(JSON.stringify(origins.map(({ origin }) => origin).sort())),
+    ),
+  ).slice(0, 32);
   const values = db
     .prepare(
       `SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal
        FROM current JOIN other ON other.subject = current.version
-       WHERE other.datatype = '' OR other.datatype = 'xsd:string' OR other.datatype LIKE '%#string'`,
+       WHERE (other.datatype = '' OR other.datatype = 'xsd:string' OR other.datatype LIKE '%#string')
+         AND NOT EXISTS (SELECT 1 FROM reference_value_done done WHERE done.value = other.object
+                         AND done.literal = (other.datatype <> '') AND done.signature = ?)`,
     )
-    .all()
+    .all(signature)
     .map((row) => ({
       value: String(row["value"]),
       literal: Number(row["literal"]),
     }));
+  if (values.length === 0) return;
   const taken = db.prepare(
     "SELECT 1 FROM reference_value_taken WHERE origin = ? AND value = ? AND literal = ?",
   );
-  const take = db.prepare(
-    "INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES (?, ?, ?)",
+  const takenOf = db.prepare(
+    "SELECT value, literal FROM reference_value_taken WHERE origin = ?",
   );
-  for (const version of versions) {
-    if (!tableRows.current(short(version))) continue;
-    const origin = short(version);
-    const fresh = values.filter(
-      ({ value, literal }) => taken.get(origin, value, literal) === undefined,
+  const take = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES",
+    3,
+  );
+  const done = inserter(
+    db,
+    "INSERT OR REPLACE INTO reference_value_done (value, literal, signature) VALUES",
+    3,
+  );
+  let complete = true;
+  for (const { version, origin } of origins) {
+    // Many values are looked up in what the version holds once; few, one by one.
+    const held =
+      values.length > FEW
+        ? new Set(
+            takenOf
+              .all(origin)
+              .map(
+                (row) => `${String(row["literal"])} ${String(row["value"])}`,
+              ),
+          )
+        : undefined;
+    const fresh = values.filter(({ value, literal }) =>
+      held === undefined
+        ? taken.get(origin, value, literal) === undefined
+        : !held.has(`${literal} ${value}`),
     );
     if (fresh.length === 0) continue;
     const iris = new Set<string>();
@@ -198,12 +253,161 @@ async function takeWhatCodesFind(
       if (literal === 1) literals.add(value);
       else if (!value.startsWith("_:")) iris.add(long(value));
     const rows = await rowsAbout(version, { iris, literals });
-    if (rows === undefined) continue;
+    if (rows === undefined) {
+      complete = false;
+      continue;
+    }
     putTableRows(db, version, rows, false);
+    grown.add(db);
     db.transaction(() => {
-      for (const { value, literal } of fresh) take.run(origin, value, literal);
+      take(fresh.map(({ value, literal }) => [origin, value, literal]));
     });
   }
+  // A version the tables hold no rows of is asked again at the next take, so its values are not noted as done.
+  if (complete)
+    db.transaction(() => {
+      done(values.map(({ value, literal }) => [value, literal, signature]));
+    });
+}
+
+/** How many values are looked up one by one in what a version holds; more are read from it whole and compared. */
+const FEW = 64;
+
+/**
+ * What a store took in of the reference tables, in a form kept beside it between sessions: the rows found for the pod's
+ * codes and the values each version was asked for. A version's rows never change, so what its rows found for a value
+ * does not either: a store made again takes these in and asks for the values it has not asked for.
+ */
+export interface TakenTables {
+  readonly format: 1;
+  /** What made the store these were taken in (`madeBy`): rows a build stored one way are no rows to a build that stores them another. */
+  readonly madeBy: string;
+  /** The values asked, each as `[value, literal]`. */
+  readonly values: readonly (readonly [string, number])[];
+  /** The values each version was asked for, by their place in `values`. */
+  readonly taken: Readonly<Record<string, readonly number[]>>;
+  /** Each row, as `[version, subject, predicate, object, datatype]`. */
+  readonly rows: readonly (readonly [string, string, string, string, string])[];
+}
+
+/** The stores that took tables' rows in since a `TakenTables` was last made or restored from them. */
+const grown = new WeakSet<Database>();
+
+/** Whether the store took rows in or noted values taken since it was made or its tables restored, so those kept are old. */
+export function tablesGrown(db: Database): boolean {
+  return grown.has(db);
+}
+
+/** What the store holds of the reference tables, to keep for a store `madeBy` makes; none when it holds none. */
+export function dumpTables(
+  db: Database,
+  madeBy: string,
+): TakenTables | undefined {
+  db.exec(SCHEMA);
+  const index = new Map<string, number>();
+  const values: [string, number][] = [];
+  const taken: Record<string, number[]> = {};
+  for (const row of db
+    .prepare("SELECT origin, value, literal FROM reference_value_taken")
+    .all()) {
+    const value = String(row["value"]);
+    const literal = Number(row["literal"]);
+    const key = `${literal} ${value}`;
+    let at = index.get(key);
+    if (at === undefined) {
+      at = values.length;
+      index.set(key, at);
+      values.push([value, literal]);
+    }
+    (taken[String(row["origin"])] ??= []).push(at);
+  }
+  const rows = db
+    .prepare(
+      "SELECT origin, subject, predicate, object, datatype FROM reference_row",
+    )
+    .all()
+    .map(
+      (row) =>
+        [
+          String(row["origin"]),
+          String(row["subject"]),
+          String(row["predicate"]),
+          String(row["object"]),
+          String(row["datatype"]),
+        ] as const,
+    );
+  if (rows.length === 0 && values.length === 0) return undefined;
+  return { format: 1, madeBy, values, taken, rows };
+}
+
+/** Whether `kept` is a `TakenTables` as `dumpTables` makes them: anything else is not taken in. */
+function isTaken(kept: unknown): kept is TakenTables {
+  if (typeof kept !== "object" || kept === null) return false;
+  const { format, madeBy, values, taken, rows } = kept as Record<
+    string,
+    unknown
+  >;
+  const text = (each: unknown) => typeof each === "string";
+  return (
+    format === 1 &&
+    text(madeBy) &&
+    Array.isArray(values) &&
+    values.every(
+      (each) =>
+        Array.isArray(each) &&
+        each.length === 2 &&
+        text(each[0]) &&
+        (each[1] === 0 || each[1] === 1),
+    ) &&
+    typeof taken === "object" &&
+    taken !== null &&
+    Object.values(taken).every(
+      (each) =>
+        Array.isArray(each) &&
+        each.every(
+          (at) => Number.isInteger(at) && at >= 0 && at < values.length,
+        ),
+    ) &&
+    Array.isArray(rows) &&
+    rows.every(
+      (each) => Array.isArray(each) && each.length === 5 && each.every(text),
+    )
+  );
+}
+
+/**
+ * Takes in what `dumpTables` made, into a store `madeBy` made that holds none of the reference tables' rows; false for
+ * anything else, and for rows kept for a store another build made.
+ */
+export function restoreTables(
+  db: Database,
+  kept: unknown,
+  madeBy: string,
+): boolean {
+  if (!isTaken(kept) || kept.madeBy !== madeBy) return false;
+  db.exec(SCHEMA);
+  const putRows = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES",
+    5,
+  );
+  const putTaken = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES",
+    3,
+  );
+  db.transaction(() => {
+    putRows(kept.rows);
+    for (const [origin, at] of Object.entries(kept.taken))
+      putTaken(
+        at.map((one) => {
+          const [value, literal] = kept.values[one] as [string, number];
+          return [origin, value, literal];
+        }),
+      );
+  });
+  grown.delete(db);
+  return true;
 }
 
 /** A short name for a set of triples, the same whatever their order. */
