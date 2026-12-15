@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { PodStore } from "../src/index.js";
 import { newPodStore } from "../src/node.js";
 import {
   loadReferences,
@@ -265,4 +266,63 @@ test("a code is retired when the current version of a retired codes table says o
     ]),
     [{ code: "urn:code:2", replacedBy: ["urn:code:3"], origin: V2 }],
   );
+});
+
+test("taking the tables again, for a pod of 500 codes of which one is new, runs a few statements, not one for each code (M10)", async () => {
+  const store = newPodStore();
+  const index = await parsed(PREFIXES + series(true), "references.ttl");
+  const record = (n: number) =>
+    `<urn:uuid:00000000-0000-4000-8000-${String(n).padStart(12, "0")}>`;
+  const holds = async (from: number, to: number) => {
+    const lines: string[] = [];
+    for (let n = from; n < to; n++) {
+      lines.push(`${record(n)} cascade:code <urn:code:${n}> .`);
+      store.db
+        .prepare(
+          "INSERT INTO current (record, revision, version) VALUES (?, ?, ?)",
+        )
+        .run(`${record(n)}r`, `${record(n)}v`, record(n).slice(1, -1));
+    }
+    await loadTurtle(store, `clinical/${from}.ttl`, lines.join("\n"));
+  };
+  const tables = {
+    index,
+    rows: () => Promise.reject(new Error("no version is read whole")),
+    rowsAbout: () => Promise.resolve([]),
+  };
+  let statements = 0;
+  const counted = (db: PodStore["db"]): PodStore["db"] =>
+    new Proxy(db, {
+      get: (target, key) =>
+        key === "prepare"
+          ? (sql: string) =>
+              new Proxy(target.prepare(sql), {
+                get: (each, name) => {
+                  const member = Reflect.get(each, name);
+                  return typeof member === "function" &&
+                    ["all", "get", "run", "iterate"].includes(String(name))
+                    ? (...given: never[]) => (
+                        statements++,
+                        member.apply(each, given)
+                      )
+                    : typeof member === "function"
+                      ? member.bind(each)
+                      : member;
+                },
+              })
+          : Reflect.get(target, key).bind?.(target),
+    });
+  const spied = new Proxy(store, {
+    get: (target, key) =>
+      key === "db"
+        ? counted(target.db)
+        : (Reflect.get(target, key) as { bind?: (to: unknown) => unknown })
+            .bind?.(target) ?? Reflect.get(target, key),
+  });
+  await holds(1, 501);
+  await takeTables(store, tables);
+  await holds(501, 502);
+  statements = 0;
+  await takeTables(spied, tables);
+  assert.ok(statements < 60, `${statements} statements`);
 });
