@@ -1471,7 +1471,7 @@ export class CorePod {
         );
         if (set !== undefined) this.#head = head = { ...head, set };
         await options.keepHead?.(head).catch(() => undefined);
-      }
+      } else await this.#keptPlain(writes.written);
       if (writes.taken.length > 0) {
         const stated = writes.stated;
         await kept.written(
@@ -1663,6 +1663,49 @@ export class CorePod {
       return kept;
     } catch {
       return undefined;
+    }
+  }
+
+  /**
+   * What the writer keeps of its set once a step that made no snapshot (a judgment, a note, an audit record) wrote files
+   * of the set: the set it held, or the one kept beside its head when the pod listed exactly its files before the step,
+   * with those files multiplied in, held from then on and kept beside the head. Nothing is kept when the writer has
+   * no head or no set to start from, and the next act hashes the pod's files again.
+   */
+  async #keptPlain(
+    written: readonly (readonly [string, Uint8Array])[],
+  ): Promise<void> {
+    const head = this.#head;
+    const { pod, layout } = this.#options;
+    const added = written.filter(([path]) => layout.inSnapshotSet(path));
+    if (head === undefined || added.length === 0) return;
+    try {
+      let set = this.#hashed;
+      if (set === undefined) {
+        if (head.set === undefined) return;
+        const leaving = new Set(added.map(([path]) => path));
+        set = await HashedSet.ofKept(
+          head.set,
+          new Set(
+            (await pod.list("")).filter(
+              (path) => !leaving.has(path) && layout.inSnapshotSet(path),
+            ),
+          ),
+        );
+        if (set === undefined) return;
+      }
+      await set.add(
+        await Promise.all(
+          added.map(
+            async ([path, bytes]) => [path, await fileDigest(bytes)] as const,
+          ),
+        ),
+      );
+      this.#hashed = set;
+      this.#head = { ...head, set: await set.kept() };
+      await this.#options.keepHead?.(this.#head).catch(() => undefined);
+    } catch {
+      this.#hashed = undefined;
     }
   }
 
