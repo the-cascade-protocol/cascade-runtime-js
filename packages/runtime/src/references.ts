@@ -481,6 +481,7 @@ export class References {
     const subjects =
       find === undefined ? undefined : await this.#subjects(version, find);
     if (subjects !== undefined) {
+      if (subjects.size === 0) return [];
       const text = await this.text(version);
       const lines = [...subjects]
         .sort((a, b) => (`<${a}> ` < `<${b}> ` ? -1 : 1))
