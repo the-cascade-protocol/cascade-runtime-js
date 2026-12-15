@@ -16,7 +16,12 @@ import { after, before, describe, it } from "node:test";
 import type { FolderPack } from "@cascade-runtime/runtime";
 import { checkouts, findRoot } from "@cascade-runtime/runtime/node";
 import { openPod, Refusal } from "cascade-runtime";
-import { kitDownload, kitStory, replayKit } from "cascade-runtime/fixtures";
+import {
+  kitDownload,
+  kitStory,
+  replayKit,
+  type KitHookStep,
+} from "cascade-runtime/fixtures";
 import {
   loadSample,
   sampleExport,
@@ -118,6 +123,151 @@ describe("Replaying a kit's story into a folder · replayKit(kit, folder, { thro
       replayKit("alex-rivera", empty, { through: "no such step" }),
       /no such step/,
     );
+  });
+});
+
+describe("Hooks around each step of a kit's replay · replayKit(kit, folder, { beforeStep, afterStep })", () => {
+  /** The steps of sam-rivera's story the replay performs: the kit's own `reference` and `open` steps are left out. */
+  const performed = async (through: string) =>
+    (await kitStory("sam-rivera", { through })).steps.filter(
+      ({ happened }) =>
+        happened.kind !== "reference" && happened.kind !== "open",
+    );
+
+  it("calls both hooks once per step in the story's order, with the story's names and kinds, through the step named", async () => {
+    const folder = join(pods, "hooked");
+    const calls: string[] = [];
+    const seen: { folder?: string; address?: string; subject?: string }[] = [];
+    const steps = await replayKit("sam-rivera", folder, {
+      through: "S6",
+      beforeStep: async (step, pod) => {
+        calls.push(`before ${step.name} ${step.kind}`);
+        seen.push(pod);
+      },
+      afterStep: async (step, result, pod) => {
+        calls.push(`after ${step.name} ${step.kind} ${result.step}`);
+        seen.push(pod);
+      },
+    });
+    const story = await performed("S6");
+    assert.deepEqual(
+      calls,
+      story.flatMap(({ name, happened }) => [
+        `before ${name} ${happened.kind}`,
+        `after ${name} ${happened.kind} ${name}`,
+      ]),
+    );
+    assert.deepEqual(
+      steps.map(({ step }) => step),
+      story.map(({ name }) => name),
+    );
+    assert.equal(story.at(-1)?.name, "S6");
+    assert.ok(story.some(({ happened }) => happened.kind === "import"));
+    const { person } = await kitStory("sam-rivera", { through: "S6" });
+    for (const pod of seen)
+      assert.deepEqual(pod, {
+        folder,
+        address: person.address,
+        subject: person.subject,
+      });
+  });
+
+  it("gives a step as `kitStory` lists it, with its kind, who did it, and for an import the download's path in the kit; and an after hook what the step wrote", async () => {
+    const before: Record<string, KitHookStep> = {};
+    const after: Record<string, readonly string[]> = {};
+    await replayKit("sam-rivera", join(pods, "described"), {
+      through: "S4",
+      beforeStep: async (step) => {
+        before[step.name] = step;
+      },
+      afterStep: async (step, result) => {
+        after[step.name] = result.wrote;
+      },
+    });
+    const told = (await kitStory("sam-rivera", { through: "S4" })).steps;
+    for (const { name, when, happened } of told) {
+      const given = before[name];
+      if (given === undefined) continue;
+      assert.deepEqual(
+        [given.name, given.when, given.happened, given.kind],
+        [name, when, happened, happened.kind],
+      );
+    }
+    assert.deepEqual(
+      Object.keys(before),
+      told
+        .filter(
+          ({ happened }) => !["reference", "open"].includes(happened.kind),
+        )
+        .map(({ name }) => name),
+    );
+    assert.equal(before.pod?.by, undefined);
+    assert.equal(before.S4?.by, "Alex");
+    assert.match(before.S2?.download ?? "", /downloads\/x-s2\//);
+    assert.equal(before.S4?.download, undefined);
+    assert.ok((after.S2 ?? []).length > 0, JSON.stringify(after));
+  });
+
+  it("stops the replay at a hook that throws, naming the step and the hook, and leaves the pod as it stands", async () => {
+    const folder = join(pods, "thrown");
+    const after: string[] = [];
+    const failure = new Error("the app's own work failed");
+    await assert.rejects(
+      replayKit("sam-rivera", folder, {
+        through: "S6",
+        afterStep: async (step) => {
+          after.push(step.name);
+          if (step.name === "S1") throw failure;
+        },
+      }),
+      (error: Error) => {
+        assert.match(
+          error.message,
+          /S1.*afterStep.*the app's own work failed/s,
+        );
+        assert.equal(error.cause, failure);
+        return true;
+      },
+    );
+    assert.equal(after.at(-1), "S1");
+    assert.ok((await readdir(folder)).length > 0);
+    await assert.rejects(
+      replayKit("sam-rivera", join(pods, "thrown-before"), {
+        through: "S6",
+        beforeStep: async (step) => {
+          if (step.name === "S1") throw new Error("not ready");
+        },
+      }),
+      /S1.*beforeStep.*not ready/s,
+    );
+  });
+
+  it("changes nothing of the replay when none is given or when they do nothing", async () => {
+    const plain = await replayKit("sam-rivera", join(pods, "plain"), {
+      through: "J1",
+    });
+    const quiet = await replayKit("sam-rivera", join(pods, "quiet"), {
+      through: "J1",
+      beforeStep: async () => {},
+      afterStep: async () => {},
+    });
+    // An import's and a matcher run's random IDs name their files and records: the run-dependent names, nothing else.
+    const unnamed = (text: string) =>
+      text.replace(
+        /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
+        "<id>",
+      );
+    const told = (steps: typeof plain) =>
+      steps.map(({ wrote, ...rest }) => ({
+        ...rest,
+        wrote: wrote.map(unnamed).sort(),
+      }));
+    assert.deepEqual(told(quiet), told(plain));
+    const held = async (name: string) =>
+      (await readdir(join(pods, name), { recursive: true }))
+        .map(unnamed)
+        .sort();
+    assert.deepEqual(await held("quiet"), await held("plain"));
   });
 });
 

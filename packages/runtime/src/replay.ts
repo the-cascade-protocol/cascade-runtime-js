@@ -493,7 +493,15 @@ export interface Replayed {
   readonly stopped?: { readonly step: Step; readonly why: string };
 }
 
-export interface ReplayOptions {
+/** What the replay calls around each step it performs, awaited in order: the story's steps, as the replay performs them. */
+export interface StepHooks {
+  /** Called before the step is performed. */
+  readonly beforeStep?: (step: Step) => Promise<void>;
+  /** Called after the step is performed, with what it wrote or why it was refused; not for a step the replay stopped at. */
+  readonly afterStep?: (step: Step, result: ReplayedStep) => Promise<void>;
+}
+
+export interface ReplayOptions extends StepHooks {
   /** The pod's address and subject, and the steps to replay, in order. */
   readonly story: Story;
   readonly source: Files;
@@ -651,6 +659,11 @@ export class Replay {
     );
   };
 
+  /** The step the replay stopped at, and why, once it could not perform one. */
+  get stopped(): Replayed["stopped"] {
+    return this.#stopped;
+  }
+
   /** Performs the step, unless the replay stopped at one it could not perform. */
   async perform(step: Step): Promise<void> {
     if (this.#stopped !== undefined) return;
@@ -773,6 +786,12 @@ export class Replay {
     this.#steps.push({ step, ...performed });
   }
 
+  /** The step as recorded, when the last step performed is this one. */
+  recorded(step: Step): ReplayedStep | undefined {
+    const last = this.#steps.at(-1);
+    return last?.step === step ? last : undefined;
+  }
+
   /** A replay that stands where this one does, over a copy of each writer's pod. */
   async fork(): Promise<Replay> {
     const time = new StoryTime();
@@ -803,8 +822,41 @@ export class Replay {
   }
 }
 
+/** A hook's call, which throws naming the step and the hook if the hook does. */
+async function hooked(
+  hook: "beforeStep" | "afterStep",
+  step: Step,
+  call: () => Promise<void>,
+): Promise<void> {
+  try {
+    await call();
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    throw new Error(`at step ${step.name}, the ${hook} hook threw: ${why}`, {
+      cause: error,
+    });
+  }
+}
+
+/**
+ * The story's steps performed in order. With `beforeStep` or `afterStep`, each is awaited around every step the replay
+ * performs, and a hook that throws stops the replay with the step named, the pod as it stands.
+ */
 export async function replay(options: ReplayOptions): Promise<Replayed> {
   const replaying = new Replay(options);
-  for (const step of options.story.steps) await replaying.perform(step);
+  const { beforeStep, afterStep } = options;
+  for (const step of options.story.steps) {
+    if (beforeStep === undefined && afterStep === undefined) {
+      await replaying.perform(step);
+      continue;
+    }
+    if (replaying.stopped !== undefined) break;
+    if (beforeStep !== undefined)
+      await hooked("beforeStep", step, () => beforeStep(step));
+    await replaying.perform(step);
+    const result = replaying.recorded(step);
+    if (afterStep !== undefined && result !== undefined)
+      await hooked("afterStep", step, () => afterStep(step, result));
+  }
   return replaying.replayed();
 }

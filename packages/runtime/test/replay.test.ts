@@ -8,7 +8,13 @@ import { localVocabulary } from "../src/node/runtime.js";
 import { featurePod } from "../src/node/story-pod.js";
 import { storeKept } from "../src/node/store-kept.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
-import { importing, PERFORMERS, replay, type Replayed } from "../src/replay.js";
+import {
+  importing,
+  PERFORMERS,
+  type Performers,
+  replay,
+  type Replayed,
+} from "../src/replay.js";
 import type { Step, Story } from "../src/story.js";
 import { APP, layout, ROOT, RUNTIME, vocabulary } from "./vocabulary.js";
 
@@ -47,6 +53,27 @@ async function replaying(story: Story, pod: MemoryFiles) {
   };
 }
 
+/** An entry that states a version of no draft, which A-rules refuse. */
+const refusedEntry: NonNullable<Performers["entry"]> = (
+  pod,
+  step,
+  { time },
+) => {
+  time.begin(step.when);
+  return pod.enter({
+    bytes: new TextEncoder().encode(
+      `@prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:1e6c3a8d-5f27-4b90-9d4e-a7b2c8f0e513> a prov:Activity .
+<urn:cascade:output-0> a <https://ns.cascadeprotocol.org/cascade#AllergyOrIntolerance> .
+<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
+  <https://ns.cascadeprotocol.org/cascade#patient> <${SUBJECT}> .
+<urn:cascade:zz-version> prov:specializationOf <urn:cascade:no-draft> .`,
+    ),
+    base: ADDRESS,
+    name: "entry.ttl",
+  });
+};
+
 describe("Replaying a story whose step is refused · replay()", () => {
   const pod = new MemoryFiles(ADDRESS);
   let replayed: Replayed;
@@ -69,22 +96,7 @@ describe("Replaying a story whose step is refused · replay()", () => {
       ...(await replaying(story, pod)),
       performers: {
         creation: PERFORMERS.creation,
-        // An entry that states a version of no draft, which A-rules refuse.
-        entry: (pod, step, { time }) => {
-          time.begin(step.when);
-          return pod.enter({
-            bytes: new TextEncoder().encode(
-              `@prefix prov: <http://www.w3.org/ns/prov#> .
-<urn:uuid:1e6c3a8d-5f27-4b90-9d4e-a7b2c8f0e513> a prov:Activity .
-<urn:cascade:output-0> a <https://ns.cascadeprotocol.org/cascade#AllergyOrIntolerance> .
-<urn:cascade:output-0-version> prov:specializationOf <urn:cascade:output-0> ;
-  <https://ns.cascadeprotocol.org/cascade#patient> <${SUBJECT}> .
-<urn:cascade:zz-version> prov:specializationOf <urn:cascade:no-draft> .`,
-            ),
-            base: ADDRESS,
-            name: "entry.ttl",
-          });
-        },
+        entry: refusedEntry,
       },
     });
   });
@@ -127,6 +139,43 @@ describe("Replaying a story whose step is refused · replay()", () => {
       replayed.steps.map(({ step }) => step.name),
       ["create", "refused"],
     );
+  });
+});
+
+describe("Hooks around the steps of a replay that refuses one and stops at another � replay({ beforeStep, afterStep })", () => {
+  it("calls afterStep for a refused step, with why, and beforeStep but not afterStep for the step it stops at", async () => {
+    const story = storyOf(
+      creation("create", "2026-02-01T08:00:00Z"),
+      {
+        name: "refused",
+        when: "2026-02-01T08:30:00Z",
+        happened: { kind: "entry", file: "entry.ttl" },
+      },
+      {
+        name: "export",
+        when: "2026-02-02T08:00:00Z",
+        happened: { kind: "import", export: "e", converted: "c" },
+      },
+    );
+    const calls: string[] = [];
+    const replayed = await replay({
+      ...(await replaying(story, new MemoryFiles(ADDRESS))),
+      performers: { creation: PERFORMERS.creation, entry: refusedEntry },
+      beforeStep: async ({ name }) => {
+        calls.push(`before ${name}`);
+      },
+      afterStep: async ({ name }, { refused }) => {
+        calls.push(`after ${name} ${refused ?? "done"}`);
+      },
+    });
+    assert.deepEqual(calls, [
+      "before create",
+      "after create done",
+      "before refused",
+      "after refused entry.ttl: urn:cascade:zz-version is the version of no draft",
+      "before export",
+    ]);
+    assert.equal(replayed.stopped?.step.name, "export");
   });
 });
 
