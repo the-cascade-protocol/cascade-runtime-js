@@ -11,6 +11,12 @@ const ALL: Include[] = ["lead", "members", "history", "from"];
 
 type Loose = Record<string, unknown>;
 
+/** `row` but for the keys named. */
+const without = (row: object, ...keys: string[]): Loose =>
+  Object.fromEntries(
+    Object.entries(row).filter(([key]) => !keys.includes(key)),
+  );
+
 describe("entries and entry include the lead, members, history and source of each entry in one query each", () => {
   let store: PodStore;
   let calls: EntryCalls;
@@ -66,7 +72,7 @@ describe("entries and entry include the lead, members, history and source of eac
       const members = item["members"] as Loose[];
       assert.equal(item["from"], undefined);
       assert.deepEqual(
-        members.map(({ fields, from, ...member }) => member),
+        members.map((member) => without(member, "fields", "from")),
         shown.members,
       );
       for (const member of members) {
@@ -74,7 +80,7 @@ describe("entries and entry include the lead, members, history and source of eac
           member["fields"],
           shown.fields
             .filter(({ record }) => record === member["record"])
-            .map(({ entry, record, version, lead, ...field }) => field),
+            .map((fact) => without(fact, "entry", "record", "version", "lead")),
         );
         assert.deepEqual(
           member["from"],
@@ -118,10 +124,9 @@ describe("entries and entry include the lead, members, history and source of eac
     const shown = calls.entry(id, { include: ALL }) as unknown as Loose;
     for (const join of ["lead", "history", "members"])
       assert.deepEqual(shown[join], first?.[join]);
-    const without = ({ lead, history, members, ...rest }: Loose): Loose => rest;
     assert.deepEqual(
-      without(shown),
-      without(calls.entry(id) as unknown as Loose),
+      without(shown, "lead", "history", "members"),
+      without(calls.entry(id) ?? {}, "lead", "history", "members"),
     );
     assert.equal(
       (calls.entry(id) as unknown as Loose)["lead"],

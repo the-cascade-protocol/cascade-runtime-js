@@ -359,7 +359,7 @@ if (labs.next)
 
 ### The store's calls
 
-- `entries({ kind, status, q, sort, order, limit, cursor, fields })`: the entries, each a short row: its `ref`, its
+- `entries({ kind, status, q, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
   `name` and the one or two fields that make its kind useful (`status` and `criticality` for an allergy, `status` for a
   condition, `status` and `takingAnswer` for a medication, `status` and `date` for a dispense, `date` for a lab
   result, an observation, an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
@@ -375,13 +375,19 @@ if (labs.next)
   `variant-interpretation`, `report`, `note`, `dispense`. Left out, every kind. `status` keeps the entries with that
   status. `q` keeps those whose name holds it, in any case. `sort` is `name` or `date`, `order` `asc` or `desc`; any
   other word, an unknown kind, a limit that is no whole number above 0, or a `fields` that is no list of words
-  (`value`, `onsetDate`) is refused.
-- `entry(ref)`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
+  (`value`, `onsetDate`) is refused. `include` joins more to each row, a fixed list of names, each read in one query
+  for the whole page and never one per row: `lead` (`{ record, statements }`, the lead's record and each statement of its
+  current version, as `{ predicate, value, literal }`), `members` (each record of the entry, as `entry(ref)` gives them,
+  its lead's first, and its own `fields`, each `{ field, value }` with `valueLabel` and `part` where it has them),
+  `history` (what `medicationHistory` gives of a medication: `medication`, `code`, `status`, `lifecycle`, `started`,
+  `written`, `ended`, `lead`), and `from` (what `recordFrom` gives of the lead, or, with `members`, of each member: put
+  on each member's `from`). An `include` that names none of these is refused, naming them.
+- `entry(ref, { include })`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
   `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
   `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
   full name too. Where answers to "are you taking this?" stand it also has `takingAnswer` and `takingAnswers`, every
   answer that stands, the newest first. The newest is picked before anything else, so where its person or judgment has no
-  reference, neither key is there, and an older answer is never shown in its place. Undefined for an entry the pod does not hold.
+  reference, neither key is there, and an older answer is never shown in its place. Undefined for an entry the pod does not hold. `include` is as `entries` takes it, and gives each member its own `fields` and `from`.
 - `record(ref, { history })`: one record: its `ref`, `kind`, its `current` revision (`revisionRef`) and version (`versionRef`), the
   `entry` it is in (`entryRef`), and the `judgments` naming it or one of its revisions, each with its `ref`, `verdict`,
   who made it (`by`), when (`at`), whether it `stands` and its `members`, every record, revision or profile it names, each as a reference. With `history: true`, every revision in the order the pod wrote them, each with

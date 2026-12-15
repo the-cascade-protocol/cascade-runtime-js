@@ -180,7 +180,7 @@ test("an entry list gives a result's value, unit and flag as the lab results do,
     "other_subject",
     (spied) => new EntryCalls(spied),
   );
-  assert.equal(plans.length, 3);
+  assert.equal(plans.length, 2);
   for (const plan of plans) assert.doesNotMatch(plan, /other_value/);
   const calls = new EntryCalls(store.db);
   const every = (fields: string[]) => {

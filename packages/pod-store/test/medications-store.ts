@@ -59,6 +59,7 @@ export async function medicationsStore(
      :byMom a cascade:HandEntrySession , prov:Activity ; rdfs:label "entered by hand" ;
        prov:qualifiedAssociation [ prov:agent :mom ; prov:hadRole cascade:AuthorRole ] .
      <https://ns.cascadeprotocol.org/codes/rxnorm/1> rdfs:label "Lisinopril" .
+     <https://ns.cascadeprotocol.org/codes/rxnorm/1000> rdfs:label "Lisinopril" .
      ${records.join("\n")}`,
   );
   workOutAll(store);
