@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
+import { type Files, MemoryFiles } from "../src/files.js";
 import { Graph } from "../src/graph.js";
-import { matcherRules } from "../src/matcher.js";
+import { matcherRules, storeMatcherInputs } from "../src/matcher.js";
 import { queryFingerprint } from "../src/names.js";
+import { OxigraphStore } from "../src/oxigraph-store.js";
 import { blank, iri, literal, type Triple } from "../src/rdf.js";
+import { References, RULE_LIST } from "../src/references.js";
 import { CASCADE, Refusal } from "../src/step.js";
 import { vocabulary } from "./vocabulary.js";
 
@@ -149,5 +152,50 @@ describe("Refusing a rule list a run cannot trust · matcherRules()", () => {
         refusal(/reads 2 table kinds, not one/),
       );
     });
+  });
+});
+
+/**
+ * A store's matcher reads the current rule list version's rules, each checked against the bytes of the query it names. A
+ * version's rules cannot change, so a matcher run after the first reads the queries no more.
+ * @rule runtime/matcher.feature M11
+ */
+describe("The rule list a store's matcher reads · storeMatcherInputs()", () => {
+  it("reads and hashes the queries of the current rule list version once, however many runs ask for it", async () => {
+    const files = await vocabulary();
+    const folder = "runtime/scripted-input/hana/tables/app/";
+    const story = new MemoryFiles(files.iri);
+    await story.write(
+      `${folder}references.ttl`,
+      (await files.read(`${RULE_LIST}references.ttl`)) ?? new Uint8Array(),
+    );
+    const references = await References.of(
+      story,
+      folder,
+      () => new OxigraphStore(),
+      files,
+    );
+    const read: string[] = [];
+    const counting: Files = Object.assign(Object.create(files) as Files, {
+      read: (path: string) => {
+        if (path.startsWith("queries/matcher/")) read.push(path);
+        return files.read(path);
+      },
+    });
+    const first = await storeMatcherInputs(
+      references,
+      counting,
+      true,
+    ).ruleList();
+    assert.ok(first !== undefined && first.rules.length > 0);
+    assert.equal(read.length, first.rules.length);
+    // A run makes its inputs afresh: what it asks for is what the first run read.
+    const again = await storeMatcherInputs(
+      references,
+      counting,
+      true,
+    ).ruleList();
+    assert.equal(read.length, first.rules.length);
+    assert.equal(again, first);
   });
 });

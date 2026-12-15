@@ -191,6 +191,54 @@ function actOfRun(
   return name;
 }
 
+/** The rule list a set of tables names as current, with its rules, or the refusal M11 gives it. */
+interface RuleListRead {
+  readonly list?: StoreRuleList;
+  readonly refusal?: Refusal;
+}
+
+/**
+ * The rule lists read, by the vocabulary they were checked against and the tables that name them. A version's rows and the
+ * queries they name do not change, so what checking them found is the same at every run: the run reads and hashes the
+ * queries once, and every run after it takes the same list.
+ */
+const ruleListsRead = new WeakMap<
+  Files,
+  WeakMap<References, Promise<RuleListRead>>
+>();
+
+function ruleListRead(
+  references: References,
+  vocabulary: Files,
+): Promise<RuleListRead> {
+  const byTables = ruleListsRead.get(vocabulary) ?? new WeakMap();
+  ruleListsRead.set(vocabulary, byTables);
+  let read = byTables.get(references);
+  if (read === undefined) {
+    const reading = (async (): Promise<RuleListRead> => {
+      const version = references.current(await references.ruleList(), []);
+      if (version === undefined) return {};
+      const rows = new Graph(await references.rows(version));
+      return matcherRules(rows, vocabulary).then(
+        (found) => ({
+          list: { version, rules: found.map(({ rule }) => rule) },
+        }),
+        (error: unknown) => {
+          if (error instanceof Refusal) return { refusal: error };
+          throw error;
+        },
+      );
+    })();
+    read = reading;
+    byTables.set(references, reading);
+    // A read that failed for another reason than a refusal is made again.
+    reading.catch(() => {
+      if (byTables.get(references) === reading) byTables.delete(references);
+    });
+  }
+  return read;
+}
+
 /**
  * What a store's matcher reads of the tables: the current rule list version with its rules, none where the tables name
  * none, and the tables as the store takes them in, a version the tables hold no rows for giving none.
@@ -208,19 +256,10 @@ export function storeMatcherInputs(
 } {
   return {
     ruleList: async () => {
-      const version = references.current(await references.ruleList(), []);
-      if (version === undefined) return undefined;
+      const { list, refusal } = await ruleListRead(references, vocabulary);
       // A rule list M11 refuses runs nothing, so a read rechecks nothing under it.
-      const found = await matcherRules(
-        new Graph(await references.rows(version)),
-        vocabulary,
-      ).catch((error: unknown) => {
-        if (error instanceof Refusal && !refuse) return undefined;
-        throw error;
-      });
-      return found === undefined
-        ? undefined
-        : { version, rules: found.map(({ rule }) => rule) };
+      if (refusal !== undefined && refuse) throw refusal;
+      return list;
     },
     tables: {
       index: references.index.triples,
