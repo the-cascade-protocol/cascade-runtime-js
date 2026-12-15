@@ -9,7 +9,6 @@ import {
   newPodStore,
 } from "../src/node.js";
 import { Facts } from "../src/index.js";
-import { ShortReferences } from "../src/short-references.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { statementsOfCall } from "./statements-run.js";
 
@@ -38,7 +37,8 @@ const text = (name: string) =>
 
 const report = (name: string, links: string) =>
   `:${name} a cascade:DiagnosticReport .
-   :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:reportName "${name}" ${links} .
+   :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:reportName "${name}" ;
+     cascade:workflowStatus "final" ; cascade:reportEffectiveTime "2026-01-05T00:00:00Z"^^xsd:dateTime ${links} .
    :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
      cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
 
@@ -79,7 +79,6 @@ before(async () => {
   );
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
-  new ShortReferences(store.db).workOut(0);
   calls = new EntryCalls(store.db);
   facts = new Facts(store.db);
 });
@@ -90,15 +89,25 @@ const items = (asked: object): Loose[] =>
 describe("include: report gives a result its report, as the report pages' results lists do", () => {
   it("gives each result the first report that names it, with its id, reference and name, and none for a result in no report", () => {
     const reports = items({ kind: "report", fields: ["id", "results"] });
-    const labs = items({ kind: "lab-result", fields: ["id"], include: ["report"] });
+    const labs = items({
+      kind: "lab-result",
+      fields: ["id"],
+      include: ["report"],
+    });
     assert.equal(labs.length, 4, "sodium and sodiumAgain are one entry");
     let reported = 0;
     for (const lab of labs) {
       const [expected] = reports
-        .filter((one) => ((one["results"] ?? []) as string[]).includes(String(lab["id"])))
+        .filter((one) =>
+          ((one["results"] ?? []) as string[]).includes(String(lab["id"])),
+        )
         .sort((a, b) => String(a["id"]).localeCompare(String(b["id"])));
       if (expected === undefined) {
-        assert.equal(lab["report"], undefined, `${lab["name"]} is in no report`);
+        assert.equal(
+          lab["report"],
+          undefined,
+          `${lab["name"]} is in no report`,
+        );
         continue;
       }
       reported++;
@@ -112,11 +121,15 @@ describe("include: report gives a result its report, as the report pages' result
   });
 
   it("names a result in two reports by the first of them by id", () => {
-    const sodium = items({ kind: "lab-result", fields: ["id"], include: ["report"] }).find(
-      (row) => row["name"] === "sodium",
-    ) as Loose;
+    const sodium = items({
+      kind: "lab-result",
+      fields: ["id"],
+      include: ["report"],
+    }).find((row) => row["name"] === "sodium") as Loose;
     const both = items({ kind: "report", fields: ["id", "results"] })
-      .filter((one) => ((one["results"] ?? []) as string[]).includes(String(sodium["id"])))
+      .filter((one) =>
+        ((one["results"] ?? []) as string[]).includes(String(sodium["id"])),
+      )
       .map((one) => String(one["id"]))
       .sort();
     assert.equal(both.length, 2);
@@ -134,45 +147,73 @@ describe("include: report gives a result its report, as the report pages' result
       const whole = all[at]?.["report"] as Loose | undefined;
       assert.equal(shown === undefined, whole === undefined);
       if (shown === undefined || whole === undefined) continue;
-      assert.deepEqual(Object.keys(shown).sort(), ["date", "name", "ref", "status"].sort());
+      assert.deepEqual(
+        Object.keys(shown).sort(),
+        ["date", "name", "ref", "status"].sort(),
+      );
       assert.deepEqual(Object.keys(whole).sort(), ["id", "name", "ref"]);
     }
-    for (const row of items({ kind: "lab-result", fields: ["id"], include: ["report"] }))
+    for (const row of items({
+      kind: "lab-result",
+      fields: ["id"],
+      include: ["report"],
+    }))
       assert.deepEqual(
-        (calls.entry(String(row["id"]), { include: ["report"] as never }) as unknown as Loose)["report"],
+        (
+          calls.entry(String(row["id"]), {
+            include: ["report"],
+          }) as unknown as Loose
+        )["report"],
         row["report"],
       );
   });
 
-  it("runs two queries for a page, whatever its size: the reports and their references", () => {
-    const run = (limit: number) =>
+  it("runs two queries, the reports and their references, for a page of any size, and one when none of its results is in a report", () => {
+    const extra = (asked: object) =>
       statementsOfCall(store, (each) =>
-        each.entries({ kind: "lab-result", limit, include: ["report"] as never }),
+        each.entries({ kind: "lab-result", include: ["report"], ...asked }),
       ) -
       statementsOfCall(store, (each) =>
-        each.entries({ kind: "lab-result", limit }),
+        each.entries({ kind: "lab-result", ...asked }),
       );
-    assert.equal(run(500), 2);
-    assert.equal(run(1), 2);
+    assert.equal(extra({ limit: 500 }), 2);
+    assert.equal(extra({ q: "glucose", limit: 1 }), 2);
+    assert.equal(extra({ q: "alone", limit: 1 }), 1);
   });
 });
 
 describe("include: results gives a report its results, as the result pages' columns and labResults do", () => {
   it("gives each report the entries it names, in the order of the results list, each with the value, unit, flag, code and range its row and labResults give, and none for a report with none", () => {
-    const reports = items({ kind: "report", fields: ["id", "results"], include: ["results"] });
+    const reports = items({
+      kind: "report",
+      fields: ["id"],
+      include: ["results"],
+    });
     assert.ok(reports.length === 3);
     const lists = new Map(
-      items({ kind: "report", fields: ["id", "results"] }).map((row) => [row["id"], row["results"] as string[] | undefined]),
+      items({ kind: "report", fields: ["id", "results"] }).map((row) => [
+        row["id"],
+        row["results"] as string[] | undefined,
+      ]),
     );
     const rows = new Map(
-      items({ kind: "lab-result", fields: ["id", ...WORDS.filter((word) => word !== "code")] }).map((row) => [row["id"], row]),
+      items({
+        kind: "lab-result",
+        fields: ["id", ...WORDS.filter((word) => word !== "code")],
+      }).map((row) => [row["id"], row]),
     );
-    const labs = new Map(facts.labResults().map((row) => [row.entry, row as unknown as Loose]));
+    const labs = new Map(
+      facts.labResults().map((row) => [row.entry, row as unknown as Loose]),
+    );
     let shown = 0;
     for (const report of reports) {
       const listed = lists.get(report["id"]);
       const given = report["results"] as Loose[] | undefined;
-      assert.deepEqual(given?.map((one) => one["id"]), listed, String(report["name"]));
+      assert.deepEqual(
+        given?.map((one) => one["id"]),
+        listed,
+        String(report["name"]),
+      );
       for (const one of given ?? []) {
         shown++;
         const row = rows.get(one["id"]) as Loose;
@@ -180,76 +221,128 @@ describe("include: results gives a report its results, as the result pages' colu
         assert.equal(one["name"], row["name"]);
         assert.equal(one["ref"], row["ref"]);
         for (const word of WORDS.filter((each) => each !== "code")) {
-          assert.equal(one[word], row[word], word);
-          if (word !== "flag") assert.equal(one[word], lab[word], `${word} as labResults gives it`);
+          assert.deepEqual(one[word], row[word], word);
+          if (word !== "flag")
+            assert.equal(
+              one[word],
+              lab[word],
+              `${word} as labResults gives it`,
+            );
         }
         assert.equal(one["code"], lab["code"], "code");
       }
     }
-    assert.ok(shown >= 6);
+    assert.equal(shown, 4, "three in panel, one in repeat");
     const empty = reports.find((row) => row["name"] === "empty") as Loose;
     assert.equal(empty["results"], undefined);
   });
 
   it("gives the text result no code, flag or range, and a record the pod does not hold nothing", () => {
-    const repeat = items({ kind: "report", include: ["results"] }).find((row) => row["name"] === "repeat") as Loose;
+    const repeat = items({ kind: "report", include: ["results"] }).find(
+      (row) => row["name"] === "repeat",
+    ) as Loose;
     const given = repeat["results"] as Loose[];
     assert.equal(given.length, 1, "the record the pod does not hold is absent");
-    const panel = items({ kind: "report", include: ["results"] }).find((row) => row["name"] === "panel") as Loose;
-    const text = (panel["results"] as Loose[]).find((one) => one["name"] === "pregnancy") as Loose;
+    const panel = items({ kind: "report", include: ["results"] }).find(
+      (row) => row["name"] === "panel",
+    ) as Loose;
+    const text = (panel["results"] as Loose[]).find(
+      (one) => one["name"] === "pregnancy",
+    ) as Loose;
     assert.equal(text["value"], "negative");
     assert.equal(text["unit"], "qual");
-    for (const word of ["code", "flag", "rangeLow", "rangeHigh"]) assert.equal(text[word], undefined, word);
+    for (const word of ["code", "flag", "rangeLow", "rangeHigh"])
+      assert.equal(text[word], undefined, word);
   });
 
   it("gives only the fields asked, and a result is the same entry either way", () => {
-    const some = items({ kind: "report", include: [{ name: "results", fields: ["value", "code"] }] });
+    const some = items({
+      kind: "report",
+      include: [{ name: "results", fields: ["value", "code"] }],
+    });
     const all = items({ kind: "report", include: ["results"] });
     for (const [at, row] of some.entries())
       for (const [each, one] of ((row["results"] ?? []) as Loose[]).entries()) {
-        assert.deepEqual(Object.keys(one).sort(), ["code", "name", "ref", "value"].filter((key) => one[key] !== undefined).sort());
+        assert.deepEqual(
+          Object.keys(one).sort(),
+          ["code", "name", "ref", "value"]
+            .filter((key) => one[key] !== undefined)
+            .sort(),
+        );
         const whole = (all[at]?.["results"] as Loose[])[each] as Loose;
         assert.equal(one["value"], whole["value"]);
         assert.equal(one["code"], whole["code"]);
       }
-    const none = items({ kind: "report", include: [{ name: "results", fields: [] }] });
+    const none = items({
+      kind: "report",
+      include: [{ name: "results", fields: [] }],
+    });
     for (const row of none)
       for (const one of (row["results"] ?? []) as Loose[])
         assert.deepEqual(Object.keys(one).sort(), ["name", "ref"]);
   });
 
   it("is given by entry(id) as entries gives it, and to no entry of another kind", () => {
-    const rows = items({ kind: "report", fields: ["id"], include: ["results"] });
+    const rows = items({
+      kind: "report",
+      fields: ["id"],
+      include: ["results"],
+    });
     for (const row of rows)
       assert.deepEqual(
-        (calls.entry(String(row["id"]), { include: ["results"] as never }) as unknown as Loose)["results"],
+        (
+          calls.entry(String(row["id"]), {
+            include: ["results"],
+          }) as unknown as Loose
+        )["results"],
         row["results"],
       );
     for (const row of items({ kind: "lab-result", include: ["results"] }))
       assert.equal(row["results"], undefined);
   });
 
-  it("runs two queries for a page, whatever its size: the results and their references", () => {
-    const run = (limit: number) =>
+  it("runs two queries, the results and their references, for a page of any size, and one when none of its reports names a result", () => {
+    const extra = (asked: object) =>
       statementsOfCall(store, (each) =>
-        each.entries({ kind: "report", limit, include: ["results"] as never }),
+        each.entries({ kind: "report", include: ["results"], ...asked }),
       ) -
-      statementsOfCall(store, (each) => each.entries({ kind: "report", limit }));
-    assert.equal(run(500), 2);
-    assert.equal(run(1), 2);
+      statementsOfCall(store, (each) =>
+        each.entries({ kind: "report", ...asked }),
+      );
+    assert.equal(extra({ limit: 500 }), 2);
+    assert.equal(extra({ q: "panel", limit: 1 }), 2);
+    assert.equal(extra({ q: "empty", limit: 1 }), 1);
   });
 });
 
 describe("report and results are includes that take a fields list of the words each gives", () => {
   it("refuses a word an include does not give, a results field beside the results include, each for its own reason", () => {
     const refused = (include: unknown, fields?: string[]) => () =>
-      calls.entries({ include: include as IncludeAsked[], ...(fields === undefined ? {} : { fields }) });
+      calls.entries({
+        include: include as IncludeAsked[],
+        ...(fields === undefined ? {} : { fields }),
+      });
     const table: [() => unknown, RegExp][] = [
-      [refused([{ name: "report", fields: ["value"] }]), /^value is not a field include report gives: id, status, date/],
-      [refused([{ name: "results", fields: ["onsetDate"] }]), /^onsetDate is not a field include results gives: id, status, date, value, unit, flag, code, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit/],
-      [refused([{ name: "results", fields: "value" }]), /fields must be a list of field names/],
-      [refused([{ name: "report", fields: ["id"] }, "report"]), /include report is named twice, and one of them has fields/],
-      [refused(["results"], ["results"]), /include results gives each result's entry in results: leave results out of fields/],
+      [
+        refused([{ name: "report", fields: ["value"] }]),
+        /^value is not a field include report gives: id, status, date/,
+      ],
+      [
+        refused([{ name: "results", fields: ["onsetDate"] }]),
+        /^onsetDate is not a field include results gives: id, status, date, value, unit, flag, code, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit/,
+      ],
+      [
+        refused([{ name: "results", fields: "value" }]),
+        /fields must be a list of field names/,
+      ],
+      [
+        refused([{ name: "report", fields: ["id"] }, "report"]),
+        /include report is named twice, and one of them has fields/,
+      ],
+      [
+        refused(["results"], ["results"]),
+        /include results gives each result's entry in results: leave results out of fields/,
+      ],
     ];
     for (const [read, message] of table)
       assert.throws(read, (error: unknown) => {

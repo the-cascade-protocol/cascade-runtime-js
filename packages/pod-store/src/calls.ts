@@ -13,9 +13,13 @@ import {
   type Included,
   Includes,
   fieldNames,
+  HAS_RESULT,
   includesAsked,
   type LeadShown,
   type MemberIncluded,
+  type ReportShown,
+  type ResultIncluded,
+  resultOf,
 } from "./includes.js";
 import type { MedicationHistory, RecordFrom } from "./facts.js";
 import { isNode, long, objectOf, short } from "./terms.js";
@@ -24,12 +28,14 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 /**
  * What `include` names: a join each page of entries reads in one query, beside its fields. `lead` is the lead record's
  * statements, `members` the entry's records each with its own fields, `history` the composed status and dates a
- * medication has, and `from` what `recordFrom` gives for the lead, or for each member when `members` is included.
+ * medication has, and `from` what `recordFrom` gives for the lead, or for each member when `members` is included. On a
+ * result `report` is the report that names it, and on a report `results` is the entries of the results it names.
  */
-export type Include = "lead" | "members" | "history" | "from";
+export type Include =
+  "lead" | "members" | "history" | "from" | "report" | "results";
 
 /**
- * An include as a call names it: its name, or, for `lead` and `members`, its name with the `fields` it gives, each a short
+ * An include as a call names it: its name, or, for `lead`, `members`, `report` and `results`, its name with the `fields` it gives, each a short
  * word (`value`, `unit`, `flag`, `date`) or the name of a term, as `entries` takes them. Without `fields`, every one.
  */
 export type IncludeAsked =
@@ -92,8 +98,11 @@ export interface EntrySummary {
   readonly abatement?: string;
   readonly sources?: number;
   readonly codes?: readonly string[];
-  /** A report's result entries, as `id` names them (`HAS_RESULT`); left out when it links none. */
-  readonly results?: readonly string[];
+  /**
+   * A report's result entries, as `id` names them (`HAS_RESULT`); left out when it links none. With `include: results`,
+   * each of them with its own fields.
+   */
+  readonly results?: readonly string[] | readonly ResultIncluded[];
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
@@ -110,6 +119,8 @@ export interface EntrySummary {
   readonly history?: Omit<MedicationHistory, "entry">;
   /** With `include: from`: what `recordFrom` gives of the lead, or, with `members`, of each member. */
   readonly from?: RecordFrom;
+  /** With `include: report`: the first report that names the entry's records, by its id; left out when none does. */
+  readonly report?: ReportShown;
   readonly [field: string]:
     | string
     | number
@@ -119,6 +130,8 @@ export interface EntrySummary {
     | readonly MemberIncluded[]
     | Omit<MedicationHistory, "entry">
     | RecordFrom
+    | ReportShown
+    | readonly ResultIncluded[]
     | null
     | undefined;
 }
@@ -184,6 +197,10 @@ export interface EntryShown extends EntryListed {
   readonly history?: Omit<MedicationHistory, "entry">;
   /** With `include: from` and not `members`: what `recordFrom` gives of the lead. */
   readonly from?: RecordFrom;
+  /** With `include: report`: the first report that names the entry's records, by its id. */
+  readonly report?: ReportShown;
+  /** With `include: results`: the entries of the results a report names. */
+  readonly results?: readonly ResultIncluded[];
   /** Every value the entry shows, its lead's first (`EntryFact`). */
   readonly fields: readonly EntryFact[];
   /** The entry's own answer, the first of `takingAnswers`; left out when none stands. */
@@ -232,9 +249,6 @@ const RESULT = new Set([
   "rangeHigh",
   "rangeHighUnit",
 ]);
-
-/** The property a report's version states its result records by (`obo:RO_0002351`). */
-const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
 
 /** The words `fields` names, refused when it is no list of words that name a short field or a term. */
 function fieldsAsked(fields: unknown): readonly string[] {
@@ -411,6 +425,10 @@ export class EntryCalls {
   ): Page<EntrySummary> | Page<EntryListed> {
     const fields = fieldsAsked(asked.fields);
     const include = includesAsked(asked.include);
+    if (include.names.includes("results") && fields.includes("results"))
+      throw new Refusal(
+        "include results gives each result's entry in results: leave results out of fields",
+      );
     const { where, values } = this.#filters(asked);
     const sort = oneOf("sort", asked.sort, ["name", "date"]) ?? "name";
     const descending = oneOf("order", asked.order, ["asc", "desc"]) === "desc";
@@ -887,25 +905,3 @@ const refd = (
   reference: string | undefined,
 ): Record<string, string> =>
   reference === undefined ? {} : { [key]: reference };
-
-/** What an entry's row says of its lead's result: `value`, `unit` and `flag` (one code, or the list of them), and a lab result's reference range, as worked out. */
-function resultOf(
-  row: Record<string, unknown>,
-): Map<string, string | readonly string[]> {
-  const found = new Map<string, string | readonly string[]>();
-  if (row["result_value"] != null)
-    found.set("value", String(row["result_value"]));
-  if (row["result_unit"] != null) found.set("unit", String(row["result_unit"]));
-  for (const [field, column] of [
-    ["rangeLow", "range_low"],
-    ["rangeLowUnit", "range_low_unit"],
-    ["rangeHigh", "range_high"],
-    ["rangeHighUnit", "range_high_unit"],
-  ] as const)
-    if (row[column] != null) found.set(field, String(row[column]));
-  if (row["result_flag"] != null) {
-    const flags = JSON.parse(String(row["result_flag"])) as string[];
-    found.set("flag", flags.length === 1 ? (flags[0] ?? "") : flags);
-  }
-  return found;
-}

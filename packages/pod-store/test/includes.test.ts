@@ -995,7 +995,10 @@ describe("an include's fields list gives only the fields asked for, the same as 
         [{ name: "leads" }],
         /no include "leads": one of lead, members, history, from, report, results/,
       ],
-      [[{}], /no include undefined: one of lead, members, history, from, report, results/],
+      [
+        [{}],
+        /no include undefined: one of lead, members, history, from, report, results/,
+      ],
       [
         { name: "members" },
         /include must be a list of lead, members, history, from, report, results/,

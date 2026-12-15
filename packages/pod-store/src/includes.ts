@@ -8,10 +8,47 @@ import type { ShortReferences } from "./short-references.js";
 import { isNode, long, objectOf, short } from "./terms.js";
 
 /** The joins `include` names. */
-export const INCLUDES = ["lead", "members", "history", "from"] as const;
+export const INCLUDES = [
+  "lead",
+  "members",
+  "history",
+  "from",
+  "report",
+  "results",
+] as const;
 
 /** The joins that take a `fields` list. */
-const FIELDED: readonly Include[] = ["lead", "members"];
+const FIELDED: readonly Include[] = ["lead", "members", "report", "results"];
+
+/** The property a report's version states its result records by (`obo:RO_0002351`). */
+export const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
+
+/** What `report` may give of a report's entry, beside its reference and name, and what it gives when no list is asked. */
+const REPORT_WORDS = ["id", "status", "date"] as const;
+const REPORT_DEFAULT: readonly string[] = ["id"];
+
+/** What `results` may give of a result's entry, beside its reference and name. */
+const RESULT_WORDS = [
+  "id",
+  "status",
+  "date",
+  "value",
+  "unit",
+  "flag",
+  "code",
+  "rangeLow",
+  "rangeLowUnit",
+  "rangeHigh",
+  "rangeHighUnit",
+] as const;
+const RESULT_DEFAULT: readonly string[] = RESULT_WORDS.filter(
+  (word) => word !== "status" && word !== "date",
+);
+
+const WORDS_OF: Readonly<Partial<Record<Include, readonly string[]>>> = {
+  report: REPORT_WORDS,
+  results: RESULT_WORDS,
+};
 
 /**
  * What a short word of `entries`' `fields` reads in a member's version, each with the term of its own name: the terms of
@@ -46,7 +83,10 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
 /** The includes a call asks, and the fields it asks of those that take a list. */
 export interface IncludesAsked {
   readonly names: readonly Include[];
-  /** The statements' properties (`cascade:resultQuantity`) each include is asked for; none for one asked for whole. */
+  /**
+   * What each include is asked for; none for one asked for whole: the statements' properties (`cascade:resultQuantity`)
+   * of `lead` and `members`, the words of `report` and `results`.
+   */
   readonly fields: ReadonlyMap<Include, readonly string[]>;
 }
 
@@ -90,6 +130,18 @@ function propertiesOf(fields: unknown): readonly string[] {
   ].map((term) => `cascade:${term}`);
 }
 
+/** The words of a `report` or `results` fields list, refused when one is a word the include does not give. */
+function wordsOf(join: Include, fields: unknown): readonly string[] {
+  const allowed = WORDS_OF[join] ?? [];
+  const names = fieldNames(fields);
+  for (const field of names)
+    if (!allowed.includes(field))
+      throw new Refusal(
+        `${field} is not a field include ${join} gives: ${allowed.join(", ")}`,
+      );
+  return names;
+}
+
 /** The includes asked, each once, with the fields of each, refused when one is not known. */
 export function includesAsked(include: unknown): IncludesAsked {
   const names: Include[] = [];
@@ -115,7 +167,7 @@ export function includesAsked(include: unknown): IncludesAsked {
           );
     if (stated !== undefined && !FIELDED.includes(join))
       throw new Refusal(
-        `include ${join} takes no fields: only ${FIELDED.join(" and ")} do`,
+        `include ${join} takes no fields: only ${FIELDED.slice(0, -1).join(", ")} and ${FIELDED.at(-1)} do`,
       );
     if (names.includes(join)) {
       if (stated !== undefined || fields.has(join))
@@ -125,7 +177,13 @@ export function includesAsked(include: unknown): IncludesAsked {
       continue;
     }
     names.push(join);
-    if (stated !== undefined) fields.set(join, propertiesOf(stated));
+    if (stated !== undefined)
+      fields.set(
+        join,
+        WORDS_OF[join] === undefined
+          ? propertiesOf(stated)
+          : wordsOf(join, stated),
+      );
   }
   return { names, fields };
 }
@@ -155,12 +213,38 @@ export interface MemberIncluded extends MemberShown {
   readonly from?: RecordFrom;
 }
 
+/** `include: report`: the report an entry's record is in, with the fields asked. */
+export interface ReportShown {
+  readonly id?: string;
+  readonly ref?: string;
+  readonly name: string | null;
+  readonly status?: string;
+  readonly date?: string;
+}
+
+/** `include: results`: a result of a report, as its entry's row and `labResults` give it. */
+export interface ResultIncluded extends ReportShown {
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flag?: string | readonly string[];
+  /** The result's test code, as `labResults` gives it. */
+  readonly code?: string;
+  readonly rangeLow?: string;
+  readonly rangeLowUnit?: string;
+  readonly rangeHigh?: string;
+  readonly rangeHighUnit?: string;
+}
+
 /** What the includes add to an entry. */
 export interface Included {
   readonly lead?: LeadShown;
   readonly members?: readonly MemberIncluded[];
   readonly history?: Omit<MedicationHistory, "entry">;
   readonly from?: RecordFrom;
+  /** The first report, by its entry's id, that names one of the entry's records; none when no report does. */
+  readonly report?: ReportShown;
+  /** The entries of the records the report names, by id, each once; left out when it names none. */
+  readonly results?: readonly ResultIncluded[];
 }
 
 interface Asked {
@@ -221,6 +305,8 @@ export class Includes {
   readonly #statementsSome;
   readonly #labels;
   readonly #values;
+  readonly #reportsOf;
+  readonly #resultsOf;
 
   constructor(
     readonly db: Database,
@@ -252,6 +338,35 @@ export class Includes {
       );
     this.#statements = statements(false);
     this.#statementsSome = statements(true);
+    // `CROSS JOIN` keeps the page's entries first, as `EntryCalls#codesOf` does. A report's results are the entries of
+    // the records its lead's current version links; a result's reports are those whose lead's current version links one
+    // of its records, found by the link's value.
+    this.#reportsOf = db.prepare(
+      `SELECT wanted.value AS result, report.iri, report.name, report.status, report.date
+       FROM json_each(?) wanted
+       CROSS JOIN entry_member own ON own.entry = wanted.value
+       CROSS JOIN other link INDEXED BY other_value ON link.predicate = '${HAS_RESULT}' AND link.object = own.record
+       CROSS JOIN current ON current.version = link.subject
+       CROSS JOIN entry_member filed ON filed.record = current.record
+       CROSS JOIN entry report ON report.iri = filed.entry AND report.lead = current.record
+         AND report.kind = 'cascade:DiagnosticReport'
+       ORDER BY wanted.value, report.iri`,
+    );
+    this.#resultsOf = db.prepare(
+      `SELECT DISTINCT wanted.value AS report, result.iri, result.name, result.status, result.date, result.result_value,
+              result.result_unit, result.result_flag, result.range_low, result.range_low_unit, result.range_high,
+              result.range_high_unit,
+              (SELECT MIN(code.object) FROM current lead
+               CROSS JOIN other code INDEXED BY other_subject ON code.subject = lead.version AND code.predicate = 'cascade:testCode'
+               WHERE lead.record = result.lead) AS code
+       FROM json_each(?) wanted
+       CROSS JOIN entry report ON report.iri = wanted.value AND report.kind = 'cascade:DiagnosticReport'
+       CROSS JOIN current ON current.record = report.lead
+       CROSS JOIN other link INDEXED BY other_subject ON link.subject = current.version AND link.predicate = '${HAS_RESULT}'
+       CROSS JOIN entry_member member ON member.record = link.object
+       CROSS JOIN entry result ON result.iri = member.entry
+       ORDER BY wanted.value, result.iri`,
+    );
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     this.#labels = db.prepare(
       `SELECT wanted.value AS thing,
@@ -295,12 +410,65 @@ export class Includes {
           ) as Omit<MedicationHistory, "entry">,
         });
       }
+    if (include.names.includes("report"))
+      for (const [entry, report] of this.#reports(
+        asked,
+        include.fields.get("report") ?? REPORT_DEFAULT,
+      ))
+        add(entry, { report });
+    if (include.names.includes("results"))
+      for (const [entry, results] of this.#results(
+        asked,
+        include.fields.get("results") ?? RESULT_DEFAULT,
+      ))
+        add(entry, { results });
     if (include.names.includes("from") && members === undefined) {
       const from = this.#facts.recordsFrom(entries.map(({ lead }) => lead));
       for (const { iri, lead } of entries) {
         const shown = from.get(lead);
         if (shown !== undefined) add(iri, { from: shown });
       }
+    }
+    return found;
+  }
+
+  /** The first report of each entry that a report names, in one query and one for the references. */
+  #reports(
+    entries: readonly string[],
+    words: readonly string[],
+  ): Map<string, ReportShown> {
+    const first = new Map<string, Row>();
+    for (const row of this.#reportsOf.all(JSON.stringify(entries)))
+      if (!first.has(String(row["result"])))
+        first.set(String(row["result"]), row);
+    const references = this.references.ofMany(
+      [...first.values()].map((row) => String(row["iri"])),
+    );
+    return new Map(
+      [...first].map(([result, row]) => [
+        result,
+        shownOf(row, words, references, new Map()),
+      ]),
+    );
+  }
+
+  /** The entries each report names, by report, in one query and one for the references. */
+  #results(
+    entries: readonly string[],
+    words: readonly string[],
+  ): Map<string, ResultIncluded[]> {
+    const rows = this.#resultsOf.all(JSON.stringify(entries));
+    const references = this.references.ofMany(
+      rows.map((row) => String(row["iri"])),
+    );
+    const found = new Map<string, ResultIncluded[]>();
+    for (const row of rows) {
+      const report = String(row["report"]);
+      let each = found.get(report);
+      if (each === undefined) found.set(report, (each = []));
+      each.push(
+        shownOf(row, words, references, resultOf(row), text(row["code"])),
+      );
     }
     return found;
   }
@@ -482,4 +650,55 @@ export class Includes {
     for (const each of found.values()) inObjectOrder(each);
     return found;
   }
+}
+
+const text = (value: unknown): string | undefined =>
+  value === null || value === undefined ? undefined : String(value);
+
+/** An entry's row as `include: report` and `include: results` show it: its reference and name, then each of `words`. */
+function shownOf(
+  row: Row,
+  words: readonly string[],
+  references: ReadonlyMap<string, string>,
+  result: ReadonlyMap<string, string | readonly string[]>,
+  code?: string,
+): ResultIncluded {
+  const iri = String(row["iri"]);
+  const own = new Map<string, string | readonly string[] | undefined>([
+    ["id", iri],
+    ["status", text(row["status"])],
+    ["date", text(row["date"])],
+    ["code", code],
+  ]);
+  const shown: Record<string, string | readonly string[]> = {};
+  for (const word of words) {
+    const value = own.has(word) ? own.get(word) : result.get(word);
+    if (value !== undefined) shown[word] = value;
+  }
+  const ref = references.get(iri);
+  return {
+    ...(ref === undefined ? {} : { ref }),
+    name: text(row["name"]) ?? null,
+    ...shown,
+  };
+}
+
+/** What an entry's row says of its lead's result: `value`, `unit` and `flag` (one code, or the list of them), and a lab result's reference range, as worked out. */
+export function resultOf(row: Row): Map<string, string | readonly string[]> {
+  const found = new Map<string, string | readonly string[]>();
+  if (row["result_value"] != null)
+    found.set("value", String(row["result_value"]));
+  if (row["result_unit"] != null) found.set("unit", String(row["result_unit"]));
+  for (const [field, column] of [
+    ["rangeLow", "range_low"],
+    ["rangeLowUnit", "range_low_unit"],
+    ["rangeHigh", "range_high"],
+    ["rangeHighUnit", "range_high_unit"],
+  ] as const)
+    if (row[column] != null) found.set(field, String(row[column]));
+  if (row["result_flag"] != null) {
+    const flags = JSON.parse(String(row["result_flag"])) as string[];
+    found.set("flag", flags.length === 1 ? (flags[0] ?? "") : flags);
+  }
+  return found;
 }

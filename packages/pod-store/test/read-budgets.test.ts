@@ -208,10 +208,21 @@ test("a page of 50 lab results with their report, and of 50 reports with their r
   new ShortReferences(reported.db).workOut(0);
   const calls = new EntryCalls(reported.db);
   const page = (kind: string, include: "report" | "results") =>
-    calls.entries({ kind, limit: 50, include: [include] as never }).items;
-  assert.equal(page("lab-result", "report").filter((item) => item["report"] !== undefined).length, 50);
-  assert.equal(page("report", "results").filter((item) => item["results"] !== undefined).length, 50);
-  for (const [kind, include] of [["lab-result", "report"], ["report", "results"]] as const) {
+    calls.entries({ kind, limit: 50, include: [include] }).items;
+  assert.equal(
+    page("lab-result", "report").filter((item) => item["report"] !== undefined)
+      .length,
+    50,
+  );
+  assert.equal(
+    page("report", "results").filter((item) => item["results"] !== undefined)
+      .length,
+    50,
+  );
+  for (const [kind, include] of [
+    ["lab-result", "report"],
+    ["report", "results"],
+  ] as const) {
     const took = fastest(() => page(kind, include));
     assert.ok(took < 40, `${include}: ${took.toFixed(1)} ms`);
   }
