@@ -9,7 +9,24 @@ export function statementsRun(
   store: PodStore,
   read: (db: Database) => void,
 ): number {
+  return statementsRead(store, read).runs;
+}
+
+/**
+ * How many statements `read` runs on `store`, how many rows they return, and each one's SQL with the values it was run
+ * with, by `all` or `get`.
+ */
+export function statementsRead(
+  store: PodStore,
+  read: (db: Database) => void,
+): {
+  runs: number;
+  rows: number;
+  ran: { sql: string; values: unknown[]; rows: number }[];
+} {
   let runs = 0;
+  let rows = 0;
+  const ran: { sql: string; values: unknown[]; rows: number }[] = [];
   const spied = new Proxy(store.db, {
     get: (target, key) =>
       key === "prepare"
@@ -20,7 +37,14 @@ export function statementsRun(
                 const member = Reflect.get(each, name);
                 if (typeof member !== "function") return member;
                 return name === "all" || name === "get"
-                  ? (...bound: never[]) => (runs++, member.apply(each, bound))
+                  ? (...bound: never[]) => {
+                      runs++;
+                      const found = member.apply(each, bound);
+                      const count = Array.isArray(found) ? found.length : 1;
+                      ran.push({ sql, values: bound, rows: count });
+                      rows += count;
+                      return found;
+                    }
                   : member.bind(each);
               },
             });
@@ -28,5 +52,5 @@ export function statementsRun(
         : Reflect.get(target, key).bind?.(target),
   });
   read(spied);
-  return runs;
+  return { runs, rows, ran };
 }

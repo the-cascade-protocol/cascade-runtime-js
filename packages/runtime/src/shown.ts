@@ -8,6 +8,61 @@ interface StatedOf {
   statedOf(subjects: readonly string[]): Promise<readonly Triple[]>;
 }
 
+/**
+ * What the pod's files state of some subjects, each subject asked of the store once for a filing: the checks of a
+ * judgment ask about its name, its members, its authors and what it replaces, and `prefetch` reads them all in one query
+ * for the ones that follow. What a filing asks about is read before it writes anything, so it is as the pod holds it.
+ */
+export interface StatedOnce extends StatedOf {
+  prefetch(subjects: readonly string[]): Promise<void>;
+}
+
+/** `read`, with each subject's statements kept once they are asked. */
+export function statedOnce(read: StatedOf): StatedOnce {
+  if ("prefetch" in read) return read as StatedOnce;
+  const known = new Map<string, Triple[]>();
+  const prefetch = async (subjects: readonly string[]): Promise<void> => {
+    const missing = [...new Set(subjects)].filter(
+      (subject) => !known.has(subject),
+    );
+    if (missing.length === 0) return;
+    const found = await read.statedOf(missing);
+    for (const subject of missing) known.set(subject, []);
+    for (const triple of found) known.get(triple[0].value)?.push(triple);
+  };
+  return {
+    prefetch,
+    statedOf: async (subjects) => {
+      await prefetch(subjects);
+      return [...new Set(subjects)].flatMap((each) => known.get(each) ?? []);
+    },
+  };
+}
+
+/** What `judgmentFiled` asks the pod about the judgment, note or retraction `triples` state: its name, and what it names or replaces, and its authors. */
+export function judgmentAbout(triples: readonly Triple[]): string[] {
+  const named = new Set<string>();
+  const [judgment] = triples.flatMap(([s, p, o]) =>
+    [`${RDF}type`].includes(p.value) &&
+    [`${CASCADE}Judgment`, `${OA}Annotation`].includes(o.value)
+      ? [s.value]
+      : [],
+  );
+  for (const [s, p, o] of triples) {
+    if (
+      p.value === `${PROV}invalidated` ||
+      (s.value === judgment &&
+        [`${PROV}hadMember`, `${PROV}wasAttributedTo`, DCT_REPLACES].includes(
+          p.value,
+        ))
+    )
+      if (o.termType === "NamedNode") named.add(o.value);
+    if (p.value === `${PROV}invalidated` || s.value === judgment)
+      if (s.termType === "NamedNode") named.add(s.value);
+  }
+  return [...named];
+}
+
 /** The statements the pod's files make of the subjects, by subject. */
 async function statedBy(
   stated: StatedOf,
@@ -250,10 +305,12 @@ async function basisRefused(
 export async function judgmentFiled(
   held: Pick<CorePod, "shownFrom">,
   triples: readonly Triple[],
-  stated: StatedOf,
+  given: StatedOf,
   shapes: () => Promise<Pick<Shapes, "resultsOf">>,
   kinds: () => Promise<ReadonlySet<string>>,
 ): Promise<{ refused: string } | { triples: Triple[]; changed: boolean }> {
+  const stated = statedOnce(given);
+  await stated.prefetch(judgmentAbout(triples));
   const subjectsOf = (predicate: string, object?: string): string[] =>
     triples.flatMap(([s, p, o]) =>
       p.value === predicate && (object === undefined || o.value === object)

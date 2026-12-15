@@ -955,6 +955,9 @@ export class PodMatcher {
       origin: string,
     ) => boolean = () => true,
   ): Promise<Written[]> {
+    // What an earlier run of this matcher read is not what the store holds now.
+    this.#run = new RunMemo();
+    this.#rows.forget();
     this.#take(records);
     const taken = (
       this.#taken.all() as unknown as {
@@ -1257,6 +1260,7 @@ export class PodMatcher {
     /** Takes in the rows of the versions the pod names once the descriptions are in. */
     adopted: () => Promise<void> = () => Promise.resolve(),
   ): Promise<Written[]> {
+    this.#run = new RunMemo();
     const all = this.store.db
       .prepare("SELECT iri FROM record")
       .all()

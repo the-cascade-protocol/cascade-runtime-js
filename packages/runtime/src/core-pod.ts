@@ -517,6 +517,8 @@ export class CorePod {
   readonly #chain = new Map<string, ActFile>();
   /** How many calls that commit once are running: only the outermost one's commit can be refused. */
   #calls = 0;
+  /** When the call in progress last took a step that is no audit record, which its audit record's manifest says it was written at. */
+  #callAt: string | undefined;
   /** What the act files the step in progress writes hold of the chain, by path, learnt once they are written. */
   #writing = new Map<string, ActFile>();
   /** The store kept beside the pod that `keptStore` made. */
@@ -878,6 +880,7 @@ export class CorePod {
     const [head, headHeld] = [this.#head, this.#headHeld];
     let ran = false;
     this.#calls += 1;
+    this.#callAt = undefined;
     try {
       return await together(async () => {
         const result = await run();
@@ -1439,7 +1442,11 @@ export class CorePod {
     kind: string,
   ): Promise<Performed> {
     const options = this.#options;
-    const at = options.time.now();
+    const now = options.time.now();
+    // The audit record of a call is no act and moves the manifest on no further than the step it audits did, so the
+    // manifest says what it said after that step and is not written again.
+    const at = kind === "audit" ? (this.#callAt ?? now) : now;
+    if (kind !== "audit" && this.#calls > 0) this.#callAt = now;
     const kept = await this.#keptStore();
     const writes = new StepWrites();
     let performed: Performed;

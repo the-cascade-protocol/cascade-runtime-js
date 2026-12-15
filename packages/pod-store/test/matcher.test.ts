@@ -4,6 +4,7 @@ import { type MatcherRule, readText } from "@cascade-runtime/runtime";
 import type { PodStore } from "../src/index.js";
 import { newPodStore } from "../src/node.js";
 import { loadTableRows } from "../src/tables.js";
+import { StoreHeld } from "../src/held.js";
 import { PodMatcher } from "../src/matcher.js";
 import { loadTurtle, PREFIXES, workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
@@ -499,7 +500,7 @@ const allergies = [1, 2, 3]
     (
       n,
     ) => `:m${n} a cascade:AllergyOrIntolerance . :m${n}v prov:specializationOf :m${n} ; cascade:allergenCode <${RXNORM}10${n}> .
-:m${n}r a cascade:Revision ; cascade:revisionOf :m${n} ; cascade:version :m${n}v ; cascade:observedAsOf "2026-05-0${n}T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-05-0${n}T00:00:00Z"^^xsd:dateTime .`,
+:m${n}r a cascade:Revision ; cascade:revisionOf :m${n} ; cascade:version :m${n}v ; prov:wasGeneratedBy :done ; cascade:observedAsOf "2026-05-0${n}T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-05-0${n}T00:00:00Z"^^xsd:dateTime .`,
   )
   .join("\n");
 
@@ -658,6 +659,149 @@ test("worked out without filing, the lens check writes nothing and leaves out a 
   const { store, matcher } = await revisedStore([1, 2]);
   assert.deepEqual(await matcher.recheck(false), []);
   assert.deepEqual(countingSames(store), ["urn:x:m1 urn:x:m2"]);
+});
+
+/** What the everyday lens counts and finds stale, by the judgment's members. */
+const lensOf = (store: PodStore) => ({
+  counting: countingSames(store),
+  stale: store.db
+    .prepare(
+      `SELECT group_concat(member.member, ' ' ORDER BY member.member) AS members
+       FROM matcher_stale stale JOIN judgment_member member ON member.judgment = stale.judgment
+       GROUP BY stale.judgment ORDER BY members`,
+    )
+    .all()
+    .map((row) => String(row["members"])),
+});
+
+test("a Same a person's judgment replaced when the lens check was worked out, and the judgment's retraction brings back, is judged at the next session's first match, as in a store built whole (M7)", async () => {
+  const list = {
+    version: RULE_LIST,
+    rules: [await rule("same-active-ingredient-key-joined-first.rq")],
+  };
+  const tables = {
+    index: await parsed(
+      `${PREFIXES}<${SERIES}> a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${V1}> .
+<${V1}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "1" .
+<${V2}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "2" ; prov:wasRevisionOf <${V1}> .`,
+      "references.ttl",
+    ),
+    rows: (version: string) =>
+      ingredientRows(version === V1 ? [1, 2, 3] : [1, 2]),
+  };
+  const session = (store: PodStore) =>
+    new StoreHeld(store).match(
+      "urn:x:done",
+      () => Promise.resolve(list),
+      vocabulary.layout,
+      tables,
+    );
+  const file = async (store: PodStore, path: string, turtle: string) => {
+    await loadTurtle(store, path, turtle);
+    workOutAll(store);
+  };
+  // The import that brought the allergies, and a person's judgment that replaces the Same of m1 with m3, which the
+  // revised table no longer joins.
+  const arrived = async () => {
+    const { store } = await revisedStore([1, 2]);
+    await file(
+      store,
+      "acts.ttl",
+      `:done a cascade:DocumentImport ; prov:startedAtTime "2026-05-10T00:00:00Z"^^xsd:dateTime .
+       :person a prov:Person .`,
+    );
+    return store;
+  };
+  const replaced = async (store: PodStore) => {
+    const [same] = store.db
+      .prepare(
+        `SELECT judgment.iri FROM judgment JOIN judgment_member member ON member.judgment = judgment.iri
+         WHERE judgment.attributed_to = 'cascade:CascadeMatcher' AND member.member = 'urn:x:m3'`,
+      )
+      .all();
+    await file(
+      store,
+      "judgments/replacing.ttl",
+      `:replacing a cascade:Judgment ; cascade:verdict cascade:Same ; dct:replaces <${String(same?.["iri"])}> ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-05-11T00:00:00Z"^^xsd:dateTime ;
+         prov:hadMember :m1, :m3 .`,
+    );
+  };
+  const retracted = (store: PodStore) =>
+    file(
+      store,
+      "retractions/replacing.ttl",
+      `:retraction a prov:Activity ; prov:invalidated :replacing ; prov:wasAssociatedWith :person ;
+         prov:startedAtTime "2026-05-12T00:00:00Z"^^xsd:dateTime .`,
+    );
+  const kept = await arrived();
+  await replaced(kept);
+  await session(kept);
+  await retracted(kept);
+  await session(kept);
+  const whole = await arrived();
+  await replaced(whole);
+  await retracted(whole);
+  await session(whole);
+  assert.deepEqual(lensOf(whole).stale, ["urn:x:m1 urn:x:m3"]);
+  assert.deepEqual(lensOf(kept), lensOf(whole));
+});
+
+test("a Same the revised table joined when the lens check was worked out, whose member is revised to a code the table does not join, is judged at the next session's first match, as in a store built whole (M7)", async () => {
+  const list = {
+    version: RULE_LIST,
+    rules: [await rule("same-active-ingredient-key-joined-first.rq")],
+  };
+  const tables = {
+    index: await parsed(
+      `${PREFIXES}<${SERIES}> a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${V1}> .
+<${V1}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "1" .
+<${V2}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "2" ; prov:wasRevisionOf <${V1}> .`,
+      "references.ttl",
+    ),
+    rows: () => ingredientRows([1, 2, 3]),
+  };
+  const session = (store: PodStore) =>
+    new StoreHeld(store).match(
+      "urn:x:later",
+      () => Promise.resolve(list),
+      vocabulary.layout,
+      tables,
+    );
+  const file = async (store: PodStore, path: string, turtle: string) => {
+    await loadTurtle(store, path, turtle);
+    workOutAll(store);
+  };
+  // Version 2 joins all three allergies, so no Same is stale; a fourth allergy, which nothing joins, is what the first session
+  // takes in. Then m2 is revised to a product code version 2 does not join.
+  const arrived = async () => {
+    const { store } = await revisedStore([1, 2, 3]);
+    await file(
+      store,
+      "acts.ttl",
+      `:later a cascade:DocumentImport ; prov:startedAtTime "2026-05-10T00:00:00Z"^^xsd:dateTime .
+:m9 a cascade:AllergyOrIntolerance . :m9v prov:specializationOf :m9 ; cascade:allergenCode <${RXNORM}109> .
+:m9r a cascade:Revision ; cascade:revisionOf :m9 ; cascade:version :m9v ; prov:wasGeneratedBy :later ; cascade:observedAsOf "2026-05-09T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-05-09T00:00:00Z"^^xsd:dateTime .`,
+    );
+    return store;
+  };
+  const revised = (store: PodStore) =>
+    file(
+      store,
+      "revisions/m2.ttl",
+      `:m2v2 prov:specializationOf :m2 ; cascade:allergenCode <${RXNORM}104> .
+:m2r2 a cascade:Revision ; cascade:revisionOf :m2 ; cascade:version :m2v2 ; prov:wasGeneratedBy :later ; cascade:observedAsOf "2026-05-20T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-05-20T00:00:00Z"^^xsd:dateTime .`,
+    );
+  const kept = await arrived();
+  await session(kept);
+  assert.deepEqual(lensOf(kept).stale, []);
+  await revised(kept);
+  await session(kept);
+  const whole = await arrived();
+  await revised(whole);
+  await session(whole);
+  assert.deepEqual(lensOf(whole).stale, ["urn:x:m1 urn:x:m2"]);
+  assert.deepEqual(lensOf(kept), lensOf(whole));
 });
 
 test("a Same whose rule the current rule list lacks counts no longer (M7)", async () => {

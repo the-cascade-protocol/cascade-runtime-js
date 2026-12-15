@@ -3,12 +3,15 @@ import { test } from "node:test";
 import type { PodStore } from "../src/index.js";
 import { newPodStore } from "../src/node.js";
 import {
+  dumpTables,
   loadReferences,
+  restoreTables,
   TABLES_INDEX,
   TableRows,
   takeTables,
 } from "../src/tables.js";
 import { short } from "../src/terms.js";
+import { inserter } from "../src/batch.js";
 import { loadTurtle, PREFIXES } from "./derived.js";
 import { parsed } from "./fixtures.js";
 
@@ -326,4 +329,257 @@ test("taking the tables again, for a pod of 500 codes of which one is new, runs 
   statements = 0;
   await takeTables(spied, tables);
   assert.ok(statements < 60, `${statements} statements`);
+});
+
+/**
+ * A store whose `count` current versions each state twenty string values, each in a file of its own:
+ * values drawn from fifty, and from `arrive`, new ones.
+ */
+function versionsStating(store: PodStore, count: number) {
+  const { db } = store;
+  const put = {
+    file: db.prepare("INSERT INTO file (path) VALUES (?) RETURNING id"),
+    current: db.prepare(
+      "INSERT INTO current (record, revision, version) VALUES (?, ?, ?)",
+    ),
+    other: inserter(
+      db,
+      "INSERT INTO other (subject, predicate, object, datatype, lang, file) VALUES",
+      6,
+    ),
+  };
+  const state = (n: number, value: (at: number) => string) => {
+    const version = `urn:x:v${n}`;
+    db.transaction(() => {
+      const file = Number(put.file.get(`clinical/${n}.ttl`)?.["id"]);
+      put.current.run(`urn:x:r${n}`, `urn:x:rev${n}`, version);
+      put.other(
+        Array.from({ length: 20 }, (_, at) => [
+          version,
+          `cascade:p${at}`,
+          value(at),
+          "xsd:string",
+          "",
+          file,
+        ]),
+      );
+    });
+  };
+  for (let n = 0; n < count; n++)
+    state(n, (at) => `value ${(n * 7 + at) % 50}`);
+  return {
+    /** One more file, a version of its own stating values no other does. */
+    arrive: (n: number) => state(n, (at) => `new ${n} ${at}`),
+    /** One more file, stating more values of a version that is in the pod. */
+    state: (n: number, values: readonly string[]) =>
+      db.transaction(() => {
+        const file = Number(put.file.get(`clinical/more-${n}.ttl`)?.["id"]);
+        put.other(
+          values.map((value, at) => [
+            `urn:x:v${n}`,
+            `cascade:more${at}`,
+            value,
+            "xsd:string",
+            "",
+            file,
+          ]),
+        );
+      }),
+    /** Makes the version of record `record` that of `version`. */
+    point: (record: number, version: number) =>
+      db
+        .prepare("UPDATE current SET version = ? WHERE record = ?")
+        .run(`urn:x:v${version}`, `urn:x:r${record}`),
+  };
+}
+
+const owl = (value: string) =>
+  `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> .
+   <urn:row:${value.replaceAll(" ", "-")}> a owl:Axiom ; owl:annotatedSource <urn:code:${value.replaceAll(" ", "-")}> .`;
+
+test("taking the tables again after a record arrives scans the values of the files taken since, not those of every current version (M10)", async () => {
+  const store = newPodStore();
+  const index = await parsed(PREFIXES + series(true), "references.ttl");
+  const asked: string[][] = [];
+  const tables = {
+    index,
+    rows: () => Promise.reject(new Error("no version is read whole")),
+    rowsAbout: (
+      _version: string,
+      found: { readonly literals: ReadonlySet<string> },
+    ) => {
+      asked.push([...found.literals].sort());
+      return Promise.resolve([]);
+    },
+  };
+  const { arrive } = versionsStating(store, 3000);
+  await takeTables(store, tables);
+  // The fastest of several takes is kept, as a loaded machine only slows one; the first two warm the statements.
+  const times: number[] = [];
+  for (let n = 3000; n < 3008; n++) {
+    arrive(n);
+    const started = performance.now();
+    await takeTables(store, tables);
+    times.push(performance.now() - started);
+  }
+  const took = Math.min(...times.slice(2));
+  assert.ok(took < 8, `${took.toFixed(1)} ms`);
+  // What each arrival's values find is asked for once.
+  assert.equal(asked.length, 1 + 8);
+  assert.deepEqual(
+    asked.at(-1),
+    Array.from({ length: 20 }, (_, at) => `new 3007 ${at}`).sort(),
+  );
+});
+
+/** What a store took in of the tables: the values each version was asked for, and the rows found. */
+const found = (store: PodStore, origin = "%") => ({
+  taken: store.db
+    .prepare(
+      "SELECT origin, value, literal FROM reference_value_taken WHERE origin LIKE ? ORDER BY origin, value, literal",
+    )
+    .all(origin),
+  rows: store.db
+    .prepare(
+      "SELECT origin, subject, predicate, object FROM reference_row WHERE origin LIKE ? ORDER BY origin, subject, predicate, object",
+    )
+    .all(origin),
+});
+
+/** Tables that find, for each value a record states, the one row it names. */
+async function owlTables() {
+  const index = await parsed(PREFIXES + series(true), "references.ttl");
+  const asked: string[][] = [];
+  return {
+    asked,
+    tables: {
+      index,
+      rows: () => Promise.reject(new Error("no version is read whole")),
+      rowsAbout: async (
+        _version: string,
+        values: { readonly literals: ReadonlySet<string> },
+      ) => {
+        asked.push([...values.literals].sort());
+        return (
+          await Promise.all(
+            [...values.literals].map((value) => parsed(owl(value), "rows.ttl")),
+          )
+        ).flat();
+      },
+    },
+  };
+}
+
+type Pod = ReturnType<typeof versionsStating>;
+
+/**
+ * A store that took the tables in after each change to the pod and one that took them in once, after all of them: of
+ * five current versions, each changed by `changes`.
+ */
+async function stepwiseAndWhole(
+  changes: readonly ((pod: Pod, store: PodStore) => void | Promise<void>)[],
+) {
+  const { tables } = await owlTables();
+  const stepwise = newPodStore();
+  const pod = versionsStating(stepwise, 5);
+  await takeTables(stepwise, tables);
+  for (const change of changes) {
+    await change(pod, stepwise);
+    await takeTables(stepwise, tables);
+  }
+  const whole = newPodStore();
+  const all = versionsStating(whole, 5);
+  for (const change of changes) await change(all, whole);
+  await takeTables(whole, tables);
+  return { stepwise, whole };
+}
+
+test("a store that took the tables in as records arrived holds the rows and the values a store that took them once holds, whichever version is current (M10)", async () => {
+  // A record's current version goes back to an earlier one, whose values were taken in when it was current.
+  const { stepwise, whole } = await stepwiseAndWhole([
+    (pod) => pod.arrive(5),
+    (pod) => pod.arrive(6),
+    (pod) => pod.arrive(7),
+    (pod) => pod.point(2, 1),
+  ]);
+  assert.ok(found(whole).taken.length > 50);
+  assert.deepEqual(found(stepwise), found(whole));
+});
+
+test("a version that left current, was stated more of by a file, and came back is read whole again, as a store that took the tables once reads it (M10)", async () => {
+  // Record 2's version 2 is made that of version 1, so version 2 is no record's; a file states more of it; it comes back.
+  const { stepwise, whole } = await stepwiseAndWhole([
+    (pod) => pod.point(2, 1),
+    (pod) => pod.state(2, ["late value 1", "late value 2"]),
+    (pod) => pod.point(2, 2),
+  ]);
+  const late = found(stepwise).taken.filter(({ value }) =>
+    String(value).startsWith("late value"),
+  );
+  assert.ok(late.length > 0);
+  assert.deepEqual(found(stepwise), found(whole));
+});
+
+test("a store that took the tables in again after the versions current changed holds what a store that took them once holds (M10)", async () => {
+  // The pod names version 2 of the tables' series mid-session: the set of table versions current, and so the signature, changes.
+  const { stepwise, whole } = await stepwiseAndWhole([
+    (pod) => pod.arrive(5),
+    (_, store) => loadTurtle(store, "references/versions.ttl", v1 + v2),
+    (pod) => pod.arrive(6),
+  ]);
+  const second = found(whole, V2);
+  assert.ok(second.taken.length > 50);
+  assert.deepEqual(found(stepwise, V2), second);
+});
+
+test("a take rolled back with its step leaves a store that takes the tables again holding what a store that took them once holds (M10)", async () => {
+  const { tables } = await owlTables();
+  const stepwise = newPodStore();
+  const pod = versionsStating(stepwise, 5);
+  await takeTables(stepwise, tables);
+  pod.arrive(5);
+  await assert.rejects(
+    stepwise.step(async () => {
+      await takeTables(stepwise, tables);
+      throw new Error("the step is refused");
+    }),
+    /refused/,
+  );
+  pod.arrive(6);
+  await takeTables(stepwise, tables);
+  const whole = newPodStore();
+  const all = versionsStating(whole, 5);
+  all.arrive(5);
+  all.arrive(6);
+  await takeTables(whole, tables);
+  assert.deepEqual(found(stepwise), found(whole));
+  assert.ok(found(whole).taken.some(({ value }) => value === "new 5 0"));
+});
+
+test("a store made again from the pod's files, the tables taken in at open, takes in only the values the kept ones did not find, and holds what a store that took them once holds (M10)", async () => {
+  const { tables, asked } = await owlTables();
+  const before = newPodStore();
+  const pod = versionsStating(before, 5);
+  await takeTables(before, tables);
+  pod.arrive(5);
+  await takeTables(before, tables);
+  const kept = dumpTables(before.db, "build");
+  // The pod's files, one more than the kept tables found values of.
+  const again = newPodStore();
+  const files = versionsStating(again, 5);
+  files.arrive(5);
+  files.arrive(6);
+  assert.ok(restoreTables(again.db, kept, "build"));
+  asked.length = 0;
+  await takeTables(again, tables);
+  assert.deepEqual(
+    asked.flat().sort(),
+    Array.from({ length: 20 }, (_, at) => `new 6 ${at}`).sort(),
+  );
+  const whole = newPodStore();
+  const all = versionsStating(whole, 5);
+  all.arrive(5);
+  all.arrive(6);
+  await takeTables(whole, tables);
+  assert.deepEqual(found(again), found(whole));
 });

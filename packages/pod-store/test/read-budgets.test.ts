@@ -5,7 +5,7 @@ import { EntryCalls } from "../src/node.js";
 import { ShortReferences } from "../src/short-references.js";
 import { labsStore } from "./lab-results.js";
 import { medicationsStore } from "./medications-store.js";
-import { statementsRun } from "./statements-run.js";
+import { statementsRead, statementsRun } from "./statements-run.js";
 
 // The budgets of the reads a screen makes on a pod of 2,197 entries, held on stores of that size: the fastest of five
 // runs after two that warm the statements and the compiler. A loaded machine only slows a run, so the fastest is kept.
@@ -83,4 +83,73 @@ test("500 lab result entries with value, unit and flag run as many queries as on
       }),
     );
   assert.equal(queries(1), queries(500));
+});
+
+const LABS_WITH_MEMBERS = (limit: number) => ({
+  kind: "lab-result",
+  fields: ["value", "unit", "flag"],
+  include: [
+    { name: "members" as const, fields: ["value", "unit", "flag", "date"] },
+    "from" as const,
+  ],
+  limit,
+});
+
+// The two budgets below are wide on purpose: a quiet machine takes about 40 ms and 5 ms, and the statement counts under
+// them are what guard the read. These catch only a return to the 80 to 200 ms shape, and cannot fail on a loaded runner.
+test("500 lab result entries with members and from, their value, unit, flag and date, take under 150 ms", () => {
+  const calls = new EntryCalls(labs.db);
+  const took = fastest(() => calls.entries(LABS_WITH_MEMBERS(500)).items);
+  assert.ok(took < 150, `${took.toFixed(1)} ms`);
+});
+
+test("a page of 50 lab result entries with members and from, their value, unit, flag and date, takes under 40 ms", () => {
+  const calls = new EntryCalls(labs.db);
+  const took = fastest(() => calls.entries(LABS_WITH_MEMBERS(50)).items);
+  assert.ok(took < 40, `${took.toFixed(1)} ms`);
+});
+
+test("lab result entries with members and a fields list run as many queries for 500 as for one, and read under two thirds of the statements of the members' versions the full include reads", () => {
+  const read = (limit: number, fields?: string[]) =>
+    statementsRead(labs, (db) =>
+      new EntryCalls(db).entries({
+        kind: "lab-result",
+        include: [
+          fields === undefined ? "members" : { name: "members", fields },
+          "from",
+        ],
+        limit,
+      }),
+    );
+  const some = ["value", "unit", "flag", "date"];
+  assert.equal(read(500, some).runs, read(1, some).runs);
+  assert.equal(read(50, some).runs, read(1, some).runs);
+  const versionRows = ({ ran }: ReturnType<typeof read>) =>
+    ran
+      .filter(({ sql }) => sql.includes("SELECT said.subject"))
+      .map(({ rows }) => rows)[0] ?? 0;
+  assert.ok(versionRows(read(500, some)) * 3 < versionRows(read(500)) * 2);
+});
+
+test("a page of lab results sorted by date or by name is read from the index, with no sort of its own", () => {
+  for (const sort of ["date", "name"] as const)
+    for (const order of ["asc", "desc"] as const) {
+      const { ran } = statementsRead(labs, (db) =>
+        new EntryCalls(db).entries({
+          kind: "lab-result",
+          sort,
+          order,
+          limit: 50,
+        }),
+      );
+      const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+      assert.ok(page, "the page's query");
+      const plan = labs.db
+        .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
+        .all(...(page.values as never[]))
+        .map((row) => String(row["detail"]))
+        .join("\n");
+      assert.match(plan, /USING INDEX/, `${sort} ${order}`);
+      assert.doesNotMatch(plan, /TEMP B-TREE/, `${sort} ${order}: ${plan}`);
+    }
 });
