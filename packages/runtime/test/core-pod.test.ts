@@ -10,6 +10,7 @@ import type { Layout } from "../src/layout.js";
 import { storeKept } from "../src/node/store-kept.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { StepWrites } from "../src/pod.js";
+import { Refusal } from "../src/refusal.js";
 import type { Triple } from "../src/rdf.js";
 import { References } from "../src/references.js";
 import {
@@ -659,6 +660,89 @@ describe("Keeping the store after a step · CorePod.create()", () => {
     assert.deepEqual(
       [...snapshots].filter((snapshot) => !parents.has(snapshot)),
       [pod.head?.snapshot],
+    );
+  });
+});
+
+/** Files whose commit at the end of the outermost `together` is refused, as another opening's write refuses it: what the call wrote is gone. */
+class RefusingCommit extends MemoryFiles {
+  refuse = false;
+  #depth = 0;
+
+  async together<T>(run: () => Promise<T>): Promise<T> {
+    this.#depth += 1;
+    const held = new Map<string, Uint8Array>();
+    if (this.#depth === 1 && this.refuse)
+      for (const path of await this.list(""))
+        held.set(path, (await this.read(path)) ?? new Uint8Array());
+    try {
+      const result = await run();
+      if (this.#depth === 1 && this.refuse) {
+        await this.remove(await this.list(""));
+        for (const [path, bytes] of held) await this.write(path, bytes);
+        throw new Refusal("the pod was written by another opening");
+      }
+      return result;
+    } finally {
+      this.#depth -= 1;
+    }
+  }
+}
+
+describe("A write call whose commit is refused · CorePod", () => {
+  it("leaves the writer's head and the acts it chains from as they were, so that the next act chains from the last act the pod holds", async () => {
+    const files = new RefusingCommit(ADDRESS);
+    const pod = new CorePod(await options(files));
+    const entry = async (name: string) => {
+      const source = await vocabulary();
+      const path = `runtime/scripted-input/cleo/entries/${name}.ttl`;
+      return {
+        bytes: (await source.read(path)) ?? new Uint8Array(),
+        base: source.iri + path,
+        name: path,
+      };
+    };
+    assert.equal((await pod.create()).refused, undefined);
+    assert.equal((await pod.enter(await entry("entry"))).refused, undefined);
+    const held = pod.head?.snapshot;
+    files.refuse = true;
+    await assert.rejects(
+      pod.enter(await entry("second-entry")),
+      /written by another opening/,
+    );
+    files.refuse = false;
+    assert.equal(pod.head?.snapshot, held);
+    assert.equal(
+      (await pod.enter(await entry("third-entry"))).refused,
+      undefined,
+    );
+    const snapshots = new Set<string>();
+    const parents = new Set<string>();
+    for (const path of await files.list(""))
+      if (path.endsWith(".ttl")) {
+        const { triples } = await parseGraph(
+          (await files.read(path)) ?? new Uint8Array(),
+          ADDRESS + path,
+          newStore,
+        );
+        for (const [s, p, o] of triples) {
+          if (p.value === RDF_TYPE && o.value === `${CASCADE}Snapshot`)
+            snapshots.add(s.value);
+          if (
+            p.value === `${CASCADE}firstParentSnapshot` ||
+            p.value === `${CASCADE}mergedParentSnapshot`
+          )
+            parents.add(o.value);
+        }
+      }
+    assert.equal(snapshots.size, 2);
+    assert.deepEqual(
+      [...snapshots].filter((snapshot) => !parents.has(snapshot)),
+      [pod.head?.snapshot],
+    );
+    assert.deepEqual(
+      [...parents].filter((parent) => !snapshots.has(parent)),
+      [],
     );
   });
 });

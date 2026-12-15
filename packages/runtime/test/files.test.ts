@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { runInNewContext } from "node:vm";
 import { ExportedFiles, folderOf, MemoryFiles } from "../src/files.js";
 import { Refusal } from "../src/refusal.js";
@@ -183,6 +184,58 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
           /is not a path under/,
           `${kind} readRange`,
         );
+      }
+    });
+  });
+
+  describe("given a folder on disk, writing a file only where none is, flushing, and reading a file another process is removing", () => {
+    let folder: string;
+    before(async () => {
+      folder = await mkdtemp(join(tmpdir(), "files-"));
+    });
+    after(() => rm(folder, { recursive: true, force: true }));
+
+    it("writes a file only where none is, with its bytes flushed when asked, and flushes files already written, passing over one that is gone", async () => {
+      const files = new FolderFiles(folder, POD);
+      assert.equal(await files.writeNew("flushed/one", bytes("1"), true), true);
+      assert.equal(
+        await files.writeNew("flushed/one", bytes("2"), true),
+        false,
+      );
+      await files.write("flushed/two", bytes("2"));
+      await files.flush(["flushed/two", "flushed/gone", "flushed/one"]);
+      assert.equal(text(await files.read("flushed/one")), "1");
+      assert.equal(text(await files.read("flushed/two")), "2");
+    });
+
+    it("reads again a file that Windows refuses with EPERM or EBUSY while another process removes or holds it, and reads it absent once it is gone", async () => {
+      const files = new FolderFiles(folder, POD);
+      await files.write("held/file", bytes("held"));
+      const fs = createRequire(import.meta.url)("node:fs/promises") as {
+        readFile: (...args: unknown[]) => Promise<Uint8Array>;
+      };
+      const real = fs.readFile;
+      let refused = 0;
+      const reading = mock.method(
+        fs,
+        "readFile",
+        async (...args: unknown[]) => {
+          if (String(args[0]).includes("held") && refused < 3) {
+            refused += 1;
+            throw Object.assign(new Error("EPERM: operation not permitted"), {
+              code: refused === 2 ? "EBUSY" : "EPERM",
+            });
+          }
+          return real.apply(fs, args);
+        },
+      );
+      syncBuiltinESMExports();
+      try {
+        assert.equal(text(await files.read("held/file")), "held");
+        assert.equal(refused, 3);
+      } finally {
+        reading.mock.restore();
+        syncBuiltinESMExports();
       }
     });
   });

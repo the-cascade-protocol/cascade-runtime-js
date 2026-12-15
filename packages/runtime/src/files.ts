@@ -19,8 +19,22 @@ export interface Files {
     length: number,
   ): Promise<Uint8Array | undefined>;
   write(pathOrIri: string, bytes: Uint8Array): Promise<void>;
-  /** Writes the file, whole or not at all, only when none is at its path; false when one is. */
-  writeNew?(pathOrIri: string, bytes: Uint8Array): Promise<boolean>;
+  /**
+   * Writes the file, whole or not at all, only when none is at its path; false when one is. When `flushed`, its bytes
+   * reach storage before it is at its path, and its folder's entry before this returns, so that a file at its path after
+   * a power cut is whole.
+   */
+  writeNew?(
+    pathOrIri: string,
+    bytes: Uint8Array,
+    flushed?: boolean,
+  ): Promise<boolean>;
+  /**
+   * Flushes to storage the bytes of each file there is, written already, and the folders' entries: what a host that
+   * leaves its writes to the system does before what depends on them is made or something is removed. A path with no
+   * file is passed over.
+   */
+  flush?(pathsOrIris: readonly string[]): Promise<void>;
   /**
    * Writes every file, or, when one fails, none: where the host has transactions, one of them. Files without it are
    * written one by one, and a failure leaves those before it written.

@@ -346,7 +346,7 @@ export class FolderFiles implements Files {
       if (opening === undefined) return undefined;
       return new Uint8Array(
         await timedAside("files.read.file", () =>
-          readFile(opening.path, { flag: opening.flag }),
+          retried(() => readFile(opening.path, { flag: opening.flag })),
         ),
       );
     } catch (error) {
@@ -446,6 +446,34 @@ export class FolderFiles implements Files {
   }
 
   /**
+   * Flushes the bytes of each file there is to storage, several at once, then each folder they are in. A file another
+   * process removed since it was written is passed over. Under Node's permission model, which refuses `fsync` on a
+   * handle, it flushes nothing: there only a write that asks for it (`writeFlushed`, `writeNew`) reaches storage.
+   */
+  async flush(pathsOrIris: readonly string[]): Promise<void> {
+    if (process.permission !== undefined) return;
+    const folders = new Set<string>();
+    await Promise.all(
+      pathsOrIris.map(async (pathOrIri) => {
+        const at = await this.#removable(pathOrIri);
+        if (at === undefined) return;
+        try {
+          const handle = await retried(() => open(at, "r+"));
+          try {
+            await handle.sync();
+          } finally {
+            await handle.close();
+          }
+          folders.add(dirname(at));
+        } catch (error) {
+          if (!absent(error)) throw this.#stopped(error, pathOrIri);
+        }
+      }),
+    );
+    await Promise.all([...folders].map((folder) => flushedFolder(folder)));
+  }
+
+  /**
    * Writes the files with up to `WRITING_AT_ONCE` in hand, each as `write` does. After a failure it starts no more and,
    * once those begun have settled, throws the first failure.
    */
@@ -505,12 +533,25 @@ export class FolderFiles implements Files {
     }
   }
 
-  /** Writes the file only when none is at its path, whole or not at all; false when one is. */
-  writeNew(pathOrIri: string, bytes: Uint8Array): Promise<boolean> {
-    return this.#again(pathOrIri, () => this.#writeNew(pathOrIri, bytes));
+  /**
+   * Writes the file only when none is at its path, whole or not at all; false when one is. When `flushed`, its bytes are
+   * on storage before the link and its folder's entry after it, where the system lets one be flushed.
+   */
+  writeNew(
+    pathOrIri: string,
+    bytes: Uint8Array,
+    flushed = false,
+  ): Promise<boolean> {
+    return this.#again(pathOrIri, () =>
+      this.#writeNew(pathOrIri, bytes, flushed),
+    );
   }
 
-  async #writeNew(pathOrIri: string, bytes: Uint8Array): Promise<boolean> {
+  async #writeNew(
+    pathOrIri: string,
+    bytes: Uint8Array,
+    flushed: boolean,
+  ): Promise<boolean> {
     const at = await this.#writable(pathOrIri);
     const writing = join(
       dirname(at),
@@ -518,9 +559,12 @@ export class FolderFiles implements Files {
     );
     try {
       await timedAside("files.write.file", () =>
-        writeFile(writing, bytes, this.#refuse ? { flag: "wx" } : {}),
+        flushed
+          ? writtenAndFlushed(writing, bytes, this.#refuse)
+          : writeFile(writing, bytes, this.#refuse ? { flag: "wx" } : {}),
       );
       await link(writing, at);
+      if (flushed) await flushedFolder(dirname(at));
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;

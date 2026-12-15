@@ -513,6 +513,8 @@ export class CorePod {
   #hashed: HashedSet | undefined;
   /** What each act file of the pod read or written so far holds of the chain, by path. */
   readonly #chain = new Map<string, ActFile>();
+  /** How many calls that commit once are running: only the outermost one's commit can be refused. */
+  #calls = 0;
   /** What the act files the step in progress writes hold of the chain, by path, learnt once they are written. */
   #writing = new Map<string, ActFile>();
   /** The store kept beside the pod that `keptStore` made. */
@@ -853,7 +855,41 @@ export class CorePod {
    */
   #together<T>(run: () => Promise<T>): Promise<T> {
     const { pod } = this.#options;
-    return pod.together === undefined ? run() : pod.together(run);
+    if (pod.together === undefined) return run();
+    if (this.#calls > 0) return pod.together(run);
+    return this.#committed(pod.together.bind(pod), run);
+  }
+
+  /**
+   * The outermost call: the writer's head and the acts it holds are moved by its steps before the pod's commit, which
+   * can be refused. When the commit is, and `run` itself finished, they are put back as they were, the acts to be read
+   * again from the pod, so that none names an act the pod does not hold.
+   */
+  async #committed<T>(
+    together: NonNullable<Files["together"]>,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const [head, headHeld] = [this.#head, this.#headHeld];
+    let ran = false;
+    this.#calls += 1;
+    try {
+      return await together(async () => {
+        const result = await run();
+        ran = true;
+        return result;
+      });
+    } catch (error) {
+      if (ran) {
+        this.#head = head;
+        this.#headHeld = headHeld;
+        this.#hashed = undefined;
+        this.#chain.clear();
+        this.#revision = undefined;
+      }
+      throw error;
+    } finally {
+      this.#calls -= 1;
+    }
   }
 
   /** `performed`, and the audit record of the call it was, written after every file of its step (U1, W1). */

@@ -727,6 +727,7 @@ const EARLIER_INDEX_BOUND = joined(
   [0],
   encoded("3"),
 );
+const TIP_BOUND = joined(encoded("cascade-pod-index"), [0], encoded("tip"));
 
 /**
  * What a file is bound to: its path in a `1.2` pod (D-SEAL-1) and in a `1.3` or `1.4` pod, under resource format 2 and
@@ -910,15 +911,60 @@ function countersIn(paths: readonly string[]): number[] {
   return counters.sort((one, other) => other - one);
 }
 
-/** Writes the file only where none is: `writeNew`, or, where the files have none, a `replace` of no file. */
+/**
+ * Writes the file only where none is: `writeNew`, flushed when asked, or, where the files have none, a `replace` of no
+ * file.
+ */
 const created = (
   files: Files,
   path: string,
   bytes: Uint8Array,
+  flushed = false,
 ): Promise<boolean> =>
   files.writeNew
-    ? files.writeNew(path, bytes)
+    ? files.writeNew(path, bytes, flushed)
     : replaced(files, path, bytes, undefined);
+
+/**
+ * Whether an index file is written whole or not at all, as `writeNew` does it: a file there that does not open is then
+ * not a write that stopped but a file changed outside the runtime. Files with no `writeNew` write in place, and a stop can
+ * leave a file cut short.
+ */
+const writtenWhole = (files: Files): boolean => files.writeNew !== undefined;
+
+/**
+ * The file a pod on files that write whole keeps the counter of its last commit in, sealed, written after the index file
+ * the commit made (and so lagging it at most by a commit that stopped between the two). An index that ends before it has
+ * lost files deleted from outside, since a commit never removes the highest index file. A pod on other files has none.
+ */
+const TIP = `${SEALED}/tip`;
+
+/** Marks the counter as the last commit's, where the files write whole; a failure leaves the earlier mark, which only lags. */
+async function marked(
+  files: Files,
+  key: PodKey,
+  counter: number,
+): Promise<void> {
+  if (!writtenWhole(files)) return;
+  try {
+    const bytes = await seal(key.key, encoded(String(counter)), TIP_BOUND);
+    if (files.writeFlushed !== undefined) await files.writeFlushed(TIP, bytes);
+    else await files.write(TIP, bytes);
+  } catch {
+    // The commit stands; the mark of the one before it stays.
+  }
+}
+
+/** The counter the last mark says; none before the first mark. Throws `changed` when the file there does not open. */
+async function markOf(files: Files, key: PodKey): Promise<number | undefined> {
+  const bytes = await files.read(TIP);
+  if (bytes === undefined) return undefined;
+  const plain = await opened(key.key, bytes, TIP_BOUND);
+  const counter = plain === undefined ? "" : new TextDecoder().decode(plain);
+  if (!/^(?:0|[1-9]\d{0,14})$/.test(counter))
+    throw changed("the mark of its last commit does not open under its key");
+  return Number(counter);
+}
 
 /** What writing an index file came to, and the counters stored once it was written. */
 interface Put {
@@ -969,11 +1015,12 @@ async function storedAs(
 }
 
 /**
- * The index the stored files make: the latest whole index and each delta after it, applied in order. The file at the
- * highest counter, when it does not authenticate, is a write a stop cut short: it is left out, and the index is the
- * one before it, which a later commit writes whole. Any other file that does not open, a delta missing between the
- * whole index and the end, or no whole index, is a pod changed outside the runtime. None when a file listed is gone
- * by the time it is read, another opening having written a later whole index and removed it.
+ * The index the stored files make: the latest whole index and each delta after it, applied in order. On files with no
+ * `writeNew`, which write in place, the file at the highest counter, when it does not authenticate, is a write a stop cut
+ * short: it is left out, and the index is the one before it, which a later commit writes whole. Any other file that does
+ * not open, on files that write whole any at all, a delta missing between the whole index and the end, or no whole
+ * index, is a pod changed outside the runtime. None when a file listed is gone by the time it is read, another opening
+ * having written a later whole index and removed it.
  */
 async function chainOf(
   files: Files,
@@ -982,6 +1029,7 @@ async function chainOf(
 ): Promise<Chain | undefined> {
   const [top] = counters;
   if (top === undefined) throw changed("its sealed index is missing");
+  const atomic = writtenWhole(files);
   const deltas: Stored[] = [];
   let deltaBytes = 0;
   let whole: { read: Stored; bytes: number } | undefined;
@@ -1004,7 +1052,7 @@ async function chainOf(
       if (each === undefined) return undefined;
       if (each.counter === top) stored = each.bytes;
       if (each.read === undefined) {
-        if (each.counter !== top)
+        if (atomic || each.counter !== top)
           throw changed("its sealed index does not open under its key");
         torn = true;
       } else if (each.read.delta) {
@@ -1103,8 +1151,8 @@ export async function madeNewPod(
     indexBytes(counter, new Map()),
     INDEX_BOUND,
   );
-  if (!(await created(files, indexAt(counter), empty))) return false;
-  if (await created(files, HEADER, made.bytes)) return true;
+  if (!(await created(files, indexAt(counter), empty, true))) return false;
+  if (await created(files, HEADER, made.bytes, true)) return true;
   await files.remove?.([indexAt(counter)]);
   return false;
 }
@@ -1116,6 +1164,17 @@ export async function madeNewPod(
  * the files it wrote, and a whole index is written again after `MAX_DELTAS` deltas, when the deltas have grown to half
  * of it, after a write that stopped, and by `compact`. A file is read only when it is the copy the index names; a commit
  * is one index file, refused when the stored index is no longer the one held.
+ *
+ * Durability: a commit reports done only once its files are on storage, in this order: each file it wrote (`flush`, and a
+ * plaintext one by `writeFlushed`), then its index file (a `writeNew` that flushes before the file is at its path), then
+ * the mark; and only then are the earlier copies removed. A power cut leaves every commit that reported done, and the
+ * one it cut whole or not there.
+ *
+ * What is refused: on files that write an index whole or not at all (`writeNew`), an index file that does not open, a
+ * delta missing between the whole index and the end, and an index that ends before the mark of its last commit, all
+ * `changed outside the runtime`. What is not: deleting the mark with the last deltas and the files they name, which
+ * leaves an older whole commit chain that opens; and putting back a copy of the pod saved earlier. On files with no
+ * `writeNew`, which write in place, a last file cut short is a write that stopped, and is left out, with no mark kept.
  */
 export class SealedIndex {
   readonly #files: Files;
@@ -1138,6 +1197,8 @@ export class SealedIndex {
   #swept = false;
   /** The plaintext files the pod holds, but its header: found when it was opened, and each written since. */
   readonly #plaintext: Set<string>;
+  /** The plaintext files written since the last flush to storage: the commit that follows flushes them, with the sealed ones. */
+  readonly #loose = new Set<string>();
   /** How many `together` calls are running: while any is, a write is staged and its commit is made when the last ends. */
   #holds = 0;
   /** The commit being gathered: what its writes put in the index, what each replaced, and what each path was before. */
@@ -1258,6 +1319,12 @@ export class SealedIndex {
   ): Promise<SealedIndex | undefined> {
     const chain = await chainOf(files, key, counters);
     if (chain === undefined) return undefined;
+    const mark = writtenWhole(files) ? await markOf(files, key) : undefined;
+    if (mark !== undefined && mark > chain.counter) {
+      if (countersIn(await files.list(SEALED_INDEX))[0] !== chain.counter)
+        return undefined;
+      throw changed("its sealed index ends before its last commit");
+    }
     let held = new Set(listing);
     let listedAgain = false;
     for (const [path, { name }] of chain.entries) {
@@ -1442,6 +1509,7 @@ export class SealedIndex {
         }
       }
       index.#entries = entries;
+      await files.flush?.(written);
       const { outcome: committed } = await index.#commit(true);
       if (committed === "taken")
         await files.remove?.(written).catch(() => undefined);
@@ -1490,7 +1558,7 @@ export class SealedIndex {
   async #put(counter: number, bytes: Uint8Array): Promise<Put> {
     if (
       !(await timedAside("files.commit.index", () =>
-        created(this.#files, indexAt(counter), bytes),
+        created(this.#files, indexAt(counter), bytes, true),
       ))
     )
       return { outcome: "taken", counters: [] };
@@ -1594,7 +1662,10 @@ export class SealedIndex {
     const named = new Set([...this.#entries.values()].map(({ name }) => name));
     return listing.filter(
       (path) =>
-        under(SEALED, path) && !under(SEALED_INDEX, path) && !named.has(path),
+        under(SEALED, path) &&
+        !under(SEALED_INDEX, path) &&
+        path !== TIP &&
+        !named.has(path),
     );
   }
 
@@ -1721,10 +1792,12 @@ export class SealedIndex {
       try {
         await this.#storedUnchanged();
         const { outcome, counters } = await this.#commit(true);
-        if (outcome === "written")
+        if (outcome === "written") {
+          await marked(this.#files, this.#key, this.#counter);
           await this.#files.remove?.(
             counters.filter((counter) => counter < this.#base).map(indexAt),
           );
+        }
       } catch {
         // The deltas stand.
       }
@@ -1756,10 +1829,14 @@ export class SealedIndex {
       const sealed = await this.#sealed(
         files.filter(([path]) => !PLAINTEXT.has(path)),
       );
+      const flushed = this.#files.writeFlushed;
       await writeEach(this.#files, [
         ...sealed.map(([, name, bytes]) => [name, bytes] as const),
-        ...plain,
+        ...(flushed === undefined ? plain : []),
       ]);
+      if (flushed !== undefined)
+        for (const [path, bytes] of plain)
+          await flushed.call(this.#files, path, bytes);
       for (const [path, name, bytes] of sealed) {
         const was = this.#entries.get(path);
         if (!this.#before.has(path)) this.#before.set(path, was);
@@ -1769,7 +1846,10 @@ export class SealedIndex {
         this.#entries.set(path, named);
         this.#staged.set(path, named);
       }
-      for (const [path] of plain) this.#plaintext.add(path);
+      for (const [path] of plain) {
+        this.#plaintext.add(path);
+        if (flushed === undefined) this.#loose.add(path);
+      }
       this.#sorted = undefined;
     } catch (error) {
       if (this.#holds === 0) this.#unstaged();
@@ -1778,11 +1858,19 @@ export class SealedIndex {
     if (this.#holds === 0) await this.#flush();
   }
 
+  /** Flushes to storage the sealed files a commit names and the plaintext ones written since, before anything that depends on them is made. */
+  async #flushLoose(named: readonly string[]): Promise<void> {
+    const paths = [...named, ...this.#loose];
+    if (paths.length > 0) await this.#files.flush?.(paths);
+    this.#loose.clear();
+  }
+
   /** Makes the commit of what is staged, a delta or, where it is time, a whole index, and the removals it allows. */
   async #flush(): Promise<void> {
     const looked = this.#looked;
     if (looked === undefined) return;
     if (this.#staged.size === 0) {
+      await this.#flushLoose([]);
       this.#forgotten();
       return;
     }
@@ -1804,6 +1892,7 @@ export class SealedIndex {
     const replaced = this.#replaced;
     let committed: Put;
     try {
+      await this.#flushLoose(staged);
       committed = await this.#commit(whole);
     } catch (error) {
       this.#unstaged();
@@ -1821,6 +1910,7 @@ export class SealedIndex {
     }
     this.#forgotten();
     this.#swept = true;
+    await marked(this.#files, this.#key, this.#counter);
     await this.#files
       .remove?.([
         ...committed.counters

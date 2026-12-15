@@ -577,7 +577,7 @@ describe("Reading a pod's files from archives · ArchivedFiles, archivedFiles()"
       const bodies = FILES.map(([, body]) => body);
       assert.deepEqual(await opened(), bodies);
       const sealed = (await host.list("sealed")).filter(
-        (path) => !path.startsWith("sealed/index/"),
+        (path) => !path.startsWith("sealed/index/") && path !== "sealed/tip",
       );
       assert.equal(sealed.length, FILES.length);
       await packed(host, sealed);

@@ -484,7 +484,7 @@ describe("Matching a 1.3 pod's sealing against known answers · SealedIndex.open
       }
       assert.deepEqual(
         await memory.list("sealed"),
-        [...stored, `${SEALED_INDEX}/1`].sort(),
+        [...stored, `${SEALED_INDEX}/1`, "sealed/tip"].sort(),
       );
     });
   });
