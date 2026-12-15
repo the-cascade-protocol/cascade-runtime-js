@@ -4,7 +4,12 @@ import { canonical } from "./names.js";
 import { blank, iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
 import type { Shapes } from "./shapes.js";
-import { judgmentFiled } from "./shown.js";
+import {
+  judgmentAbout,
+  judgmentFiled,
+  type StatedOnce,
+  statedOnce,
+} from "./shown.js";
 import {
   parseStepFile,
   CASCADE,
@@ -12,7 +17,6 @@ import {
   Refusal,
   type StepContext,
   type StepFile,
-  typedInPod,
 } from "./step.js";
 
 const FOAF = "http://xmlns.com/foaf/0.1/";
@@ -84,17 +88,25 @@ export async function fileJudgment(
           notes.length === 1 ? `${OA}Annotation` : `${PROV}Activity`,
           graph.match(one).map(([, p]) => p.value),
         );
+  const read = statedOnce({
+    statedOf: async (subjects) => context.held.statedOf(subjects),
+  });
+  // What the checks and the recorder's type ask of the pod, asked once.
+  await read.prefetch([
+    ...judgmentAbout(graph.triples),
+    ...(recorder === null ? [] : [recorder]),
+  ]);
   const kept = await judgmentFiled(
     store,
     graph.triples,
-    { statedOf: async (subjects) => context.held.statedOf(subjects) },
+    read,
     shapes,
     async () =>
       (await tableTerms(context.vocabulary, context.newStore)).findingKinds,
   );
   if ("refused" in kept) throw new Refusal(kept.refused);
   const recorded = await recordedBy(
-    context,
+    read,
     kept.triples,
     one,
     retractions.length === 1,
@@ -197,7 +209,7 @@ export async function fileMessage(
  * neither the file nor the pod types it, so a model that runs the pod stays a software agent.
  */
 async function recordedBy(
-  context: StepContext,
+  stated: StatedOnce,
   triples: readonly Triple[],
   statement: Triple[0],
   retracting: boolean,
@@ -223,7 +235,9 @@ async function recordedBy(
   const association = blank("recorder");
   const typed =
     graph.match(iri(recorder), `${RDF}type`).length > 0 ||
-    (await typedInPod(context, recorder));
+    (await stated.statedOf([recorder])).some(
+      ([, p]) => p.value === `${RDF}type`,
+    );
   return [
     ...triples,
     [act, iri(`${PROV}qualifiedAssociation`), association],

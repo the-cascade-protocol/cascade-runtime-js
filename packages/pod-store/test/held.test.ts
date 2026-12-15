@@ -300,8 +300,11 @@ describe("the matcher a store's held state runs for a step", () => {
     index: [],
     rows: () => Promise.resolve(undefined),
   };
-  const listed = (version: string) => () =>
-    Promise.resolve<StoreRuleList>({ version, rules: [] });
+  /** The rule list as a run reads it: one list for a version, whoever asks. */
+  const listed = (version: string) => {
+    const list: StoreRuleList = { version, rules: [] };
+    return () => Promise.resolve(list);
+  };
   const stored = async () => {
     const store = newPodStore();
     await loadTurtle(store, "acts.ttl", ARRIVALS);
@@ -358,5 +361,21 @@ describe("the matcher a store's held state runs for a step", () => {
     prepared = 0;
     await match();
     assert.ok(prepared < first / 2, `${prepared} statements, after ${first}`);
+  });
+
+  it("runs again after a step that made its temporary tables was undone", async () => {
+    const store = await stored();
+    const held = new StoreHeld(store);
+    const rules = listed("urn:x:rules1");
+    const match = () =>
+      held.match("urn:x:done", rules, vocabulary.layout, tables);
+    await assert.rejects(
+      store.step(async () => {
+        await match();
+        throw new Error("the step is refused");
+      }),
+      /refused/,
+    );
+    await match();
   });
 });

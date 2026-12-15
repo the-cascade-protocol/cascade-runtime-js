@@ -23,6 +23,8 @@ import {
   takeTables,
   tablesGrown,
   tablesIndexPath,
+  keepLensBasis,
+  lensBasisOf,
 } from "./tables.js";
 
 /** The store's SQL, as the package ships it: read from its files on Node, bundled in a browser. */
@@ -345,10 +347,12 @@ export async function keptOn(
       await takeTables(store, matcher.tables);
       const rules = await matcher.ruleList();
       // The everyday lens counts no matcher Same the check finds stale, from the first read.
-      if (rules !== undefined)
+      if (rules !== undefined) {
         await new PodMatcher(store, inputs.layout, rules, {
           index: matcher.tables.index,
         }).recheck(false);
+        keepLensBasis(store.db, lensBasisOf(rules, matcher.tables));
+      }
     }
   }
   // The planner has no statistics for a store just made, which no read of it has yet had: it learns the tables' sizes now,

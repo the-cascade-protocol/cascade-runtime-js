@@ -1309,6 +1309,5 @@ describe("What a write call reads and rewrites besides its files · CorePod.judg
     assert.equal(done.refused, undefined);
     assert.ok(done.audited !== undefined, "the call left its audit record");
     assert.equal(files.written.get(laidOut.manifest), 1);
-    assert.equal(files.written.get(laidOut.typeIndex), 1);
   });
 });

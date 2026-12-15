@@ -11,7 +11,13 @@ import type {
 import type { PodStore } from "./index.js";
 import { CurrentRevisions } from "./current.js";
 import { PodMatcher, takeable } from "./matcher.js";
-import { SCHEMA as TABLES, takeTables } from "./tables.js";
+import {
+  keepLensBasis,
+  lensBasisHeld,
+  lensBasisOf,
+  SCHEMA as TABLES,
+  takeTables,
+} from "./tables.js";
 import { heldBackProfiles } from "./profiles.js";
 import { long, short } from "./terms.js";
 
@@ -61,8 +67,19 @@ export class StoreHeld implements HeldState {
   readonly #filedUnanswered: Statement;
   readonly #sources: Statement;
   readonly #store: PodStore;
-  /** The rule list version and tables the store's lens check was last worked out under. */
+  /** The rule list version and tables the store's lens check was last worked out under, in this session. */
   #lensBasis: string | undefined;
+  /** The matcher the last step ran, for the next step that runs the same rule list, layout and tables. */
+  #matcher:
+    | {
+        readonly rules: StoreRuleList;
+        readonly layout: Layout;
+        readonly index: StoreTables["index"] | undefined;
+        readonly matcher: PodMatcher;
+        /** How often the store had undone what it wrote when the matcher was made: its temporary tables may be gone with that. */
+        readonly undoings: number;
+      }
+    | undefined;
 
   constructor(store: PodStore) {
     this.#store = store;
@@ -329,12 +346,7 @@ export class StoreHeld implements HeldState {
       .map((row) => long(String(row["record"])));
     const rules = records.length === 0 ? undefined : await ruleList();
     if (rules === undefined) return { files: [], informed };
-    const matcher = new PodMatcher(
-      this.#store,
-      layout,
-      rules,
-      tables === undefined ? undefined : { index: tables.index },
-    );
+    const matcher = this.#matcherOf(layout, rules, tables);
     if (tables !== undefined) await this.#takeTables(tables, rules, matcher);
     const written = await matcher.run(records);
     return {
@@ -351,10 +363,8 @@ export class StoreHeld implements HeldState {
     const rules = await ruleList();
     if (rules === undefined) return { files: [] };
     await takeTables(this.#store, tables);
-    const written = await new PodMatcher(this.#store, layout, rules, {
-      index: tables.index,
-    }).recheck();
-    this.#lensBasis = basis(rules, tables);
+    const written = await this.#matcherOf(layout, rules, tables).recheck();
+    this.#keepBasis(lensBasisOf(rules, tables));
     return { files: written.map(({ path, triples }) => ({ path, triples })) };
   }
 
@@ -368,10 +378,52 @@ export class StoreHeld implements HeldState {
     matcher: PodMatcher,
   ): Promise<void> {
     await takeTables(this.#store, tables);
-    const now = basis(rules, tables);
+    const now = lensBasisOf(rules, tables);
     if (now === this.#lensBasis) return;
+    // A store kept from an earlier session holds what the check was worked out under, and its answer with it.
+    if (this.#lensBasis === undefined && lensBasisHeld(this.#store.db, now)) {
+      this.#lensBasis = now;
+      return;
+    }
     await matcher.recheck(false);
+    this.#keepBasis(now);
+  }
+
+  /** Notes that the lens check is worked out under `now`, in the store as well as in this session. */
+  #keepBasis(now: string): void {
     this.#lensBasis = now;
+    keepLensBasis(this.#store.db, now);
+  }
+
+  /** The matcher for the rule list, layout and tables, the one the last step ran where they are the same. */
+  #matcherOf(
+    layout: Layout,
+    rules: StoreRuleList,
+    tables: StoreTables | undefined,
+  ): PodMatcher {
+    const index = tables?.index;
+    const held = this.#matcher;
+    if (
+      held?.rules === rules &&
+      held.layout === layout &&
+      held.index === index &&
+      held.undoings === this.#store.undoings
+    )
+      return held.matcher;
+    const matcher = new PodMatcher(
+      this.#store,
+      layout,
+      rules,
+      index === undefined ? undefined : { index },
+    );
+    this.#matcher = {
+      rules,
+      layout,
+      index,
+      matcher,
+      undoings: this.#store.undoings,
+    };
+    return matcher;
   }
 
   async open(
@@ -387,14 +439,12 @@ export class StoreHeld implements HeldState {
     const rules = await ruleList();
     if (rules === undefined) return { files: [] };
     await takeTables(this.#store, tables);
-    const written = await new PodMatcher(this.#store, layout, rules, {
-      index: tables.index,
-    }).open(
+    const written = await this.#matcherOf(layout, rules, tables).open(
       described.map(({ path, triples }) => ({ path, triples: [...triples] })),
       named,
       () => takeTables(this.#store, tables),
     );
-    this.#lensBasis = basis(rules, tables);
+    this.#keepBasis(lensBasisOf(rules, tables));
     return { files: written.map(({ path, triples }) => ({ path, triples })) };
   }
 
@@ -484,12 +534,4 @@ export class StoreHeld implements HeldState {
         ]),
     );
   }
-}
-
-/** What the lens check depends on besides the pod: the rule list version and the tables' index. */
-function basis(rules: StoreRuleList, tables: StoreTables): string {
-  return `${rules.version} ${tables.index.length} ${tables.index
-    .map(([s, p, o]) => `${s.value} ${p.value} ${o.value}`)
-    .sort()
-    .join(" ; ")}`;
 }
