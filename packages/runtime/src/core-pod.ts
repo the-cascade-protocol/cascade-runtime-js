@@ -109,6 +109,8 @@ export interface Head {
   readonly snapshot: string;
   readonly setHash: string;
   readonly set?: KeptSet;
+  /** The path of the act file that holds the snapshot, which the writer reads to see the pod holds it; none in a head kept without it. */
+  readonly act?: string;
 }
 
 /** What a step did. */
@@ -1193,8 +1195,20 @@ export class CorePod {
         if (unmerged.size === 0) {
           const heads = headsOf(chain);
           const setHash = snapshots.get(heads[0] ?? "")?.setHash;
-          if (heads.length === 1 && heads[0] !== head && setHash !== undefined)
-            fastForward = { snapshot: heads[0] as string, setHash };
+          if (
+            heads.length === 1 &&
+            heads[0] !== head &&
+            setHash !== undefined
+          ) {
+            const act = [...this.#chain].find(
+              ([, file]) => file.snapshot === heads[0],
+            )?.[0];
+            fastForward = {
+              snapshot: heads[0] as string,
+              setHash,
+              ...(act === undefined ? {} : { act }),
+            };
+          }
           return undefined;
         }
         const name = time.newId();
@@ -1478,7 +1492,7 @@ export class CorePod {
         );
         if (set !== undefined) this.#head = head = { ...head, set };
         await options.keepHead?.(head).catch(() => undefined);
-      }
+      } else await this.#keptPlain(writes.written);
       if (writes.taken.length > 0) {
         const stated = writes.stated;
         await kept.written(
@@ -1550,7 +1564,11 @@ export class CorePod {
     );
     let first = this.#head;
     let merged: string[] = [];
-    if (first === undefined || !this.#headHeld || sync) {
+    if (
+      first === undefined ||
+      sync ||
+      (!this.#headHeld && !(await this.#holdsHead(first)))
+    ) {
       const chain = await this.#chainHeld();
       const snapshots = bySnapshot(chain);
       if (first !== undefined && !snapshots.has(first.snapshot))
@@ -1588,7 +1606,7 @@ export class CorePod {
       (path) => !arrived.has(path) && layout.inSnapshotSet(path),
     );
     return {
-      head: { snapshot, setHash: hash },
+      head: { snapshot, setHash: hash, act: act.path },
       hashed,
       triples: [
         ...description.slice(act.triples.length),
@@ -1616,6 +1634,16 @@ export class CorePod {
         ]),
       ],
     };
+  }
+
+  /** Whether the pod holds the head's snapshot, as the act file the head names says; false when it names none or the file is another's. */
+  async #holdsHead(head: Head): Promise<boolean> {
+    if (head.act === undefined) return false;
+    const { pod, newStore } = this.#options;
+    const bytes = await pod.read(head.act);
+    if (bytes === undefined) return false;
+    const file = await actFileOf(bytes, pod.iri + head.act, newStore);
+    return file.snapshot === head.snapshot;
   }
 
   /**
@@ -1670,6 +1698,49 @@ export class CorePod {
       return kept;
     } catch {
       return undefined;
+    }
+  }
+
+  /**
+   * What the writer keeps of its set once a step that made no snapshot (a judgment, a note, an audit record) wrote files
+   * of the set: the set it held, or the one kept beside its head when the pod listed exactly its files before the step,
+   * with those files multiplied in, held from then on and kept beside the head. Nothing is kept when the writer has
+   * no head or no set to start from, and the next act hashes the pod's files again.
+   */
+  async #keptPlain(
+    written: readonly (readonly [string, Uint8Array])[],
+  ): Promise<void> {
+    const head = this.#head;
+    const { pod, layout } = this.#options;
+    const added = written.filter(([path]) => layout.inSnapshotSet(path));
+    if (head === undefined || added.length === 0) return;
+    try {
+      let set = this.#hashed;
+      if (set === undefined) {
+        if (head.set === undefined) return;
+        const leaving = new Set(added.map(([path]) => path));
+        set = await HashedSet.ofKept(
+          head.set,
+          new Set(
+            (await pod.list("")).filter(
+              (path) => !leaving.has(path) && layout.inSnapshotSet(path),
+            ),
+          ),
+        );
+        if (set === undefined) return;
+      }
+      await set.add(
+        await Promise.all(
+          added.map(
+            async ([path, bytes]) => [path, await fileDigest(bytes)] as const,
+          ),
+        ),
+      );
+      this.#hashed = set;
+      this.#head = { ...head, set: await set.kept() };
+      await this.#options.keepHead?.(this.#head).catch(() => undefined);
+    } catch {
+      this.#hashed = undefined;
     }
   }
 

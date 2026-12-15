@@ -85,6 +85,7 @@ export class StepWrites {
   readonly #fixed = new Set<string>();
   #act: Act | undefined;
   #committed: readonly string[] = [];
+  #written: readonly (readonly [string, Uint8Array])[] = [];
   #taken: readonly string[] = [];
   #began = false;
 
@@ -101,6 +102,11 @@ export class StepWrites {
   /** Every file `commit` wrote, those that arrived from another writer and the act's among them. */
   get committed(): readonly string[] {
     return this.#committed;
+  }
+
+  /** Every file `commit` wrote with its bytes, in the order written. */
+  get written(): readonly (readonly [string, Uint8Array])[] {
+    return this.#written;
   }
 
   /**
@@ -209,6 +215,7 @@ export class StepWrites {
     }
     this.#began = true;
     await this.#write(pod, fresh);
+    this.#written = fresh;
     this.#committed = fresh.map(([path]) => path);
     this.#taken = [
       ...this.#files.keys(),

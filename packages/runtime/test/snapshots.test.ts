@@ -4,7 +4,7 @@ import { CorePod, type Head } from "../src/core-pod.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { Graph } from "../src/graph.js";
 import { randomId } from "../src/ids.js";
-import { HashedSet } from "../src/kept-set.js";
+import { HashedSet, type KeptSet } from "../src/kept-set.js";
 import { snapshotFaults } from "../src/kit.js";
 import type { Layout } from "../src/layout.js";
 import { fileDigest, setHash } from "../src/names.js";
@@ -65,8 +65,12 @@ async function setHashOf(
   return setHash(files);
 }
 
-/** Cleo's writer over the pod, handed the head, its time fixed. */
-async function cleosWriter(pod: Files, head: Head | undefined) {
+/** Cleo's writer over the pod, handed the head, its time fixed; its stores made by `stores`. */
+async function cleosWriter(
+  pod: Files,
+  head: Head | undefined,
+  stores: () => OxigraphStore = newStore,
+) {
   const { local, replayed: story } = await cleosReplay();
   return new CorePod({
     runtime: RUNTIME,
@@ -76,7 +80,7 @@ async function cleosWriter(pod: Files, head: Head | undefined) {
     title: "",
     vocabulary: await vocabulary(),
     layout: local.layout,
-    newStore,
+    newStore: stores,
     time: { newId: randomId, now: () => "2026-03-04T08:00:00Z" },
     importers: [],
     references: () => Promise.reject(new Error("no tables")),
@@ -806,6 +810,211 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
 
     it("writes on its next act the set hash of the whole set", () => {
       const { snapshot, setHash: whole } = got(outcome);
+      assert.deepEqual(snapshot.values("setHash"), [whole]);
+    });
+  });
+
+  /**
+   * A judgment is a file of the set that makes no snapshot. The writer keeps the set with the judgment's file in it, so a
+   * session that enters after it, its own or the next, multiplies in only the files an act adds.
+   */
+  describe("given a writer that filed a judgment before it entered", () => {
+    const FILED = (subject: string) => `@prefix cascade: <${CASCADE}> .
+@prefix prov: <${PROV}> .
+<urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15> a cascade:Judgment ; cascade:verdict cascade:Same ;
+  prov:hadMember <urn:uuid:0f6c2a9e-4d71-4b38-9e05-c8a3f2d61b7e>, <urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> ;
+  prov:wasAttributedTo <${subject}> ;
+  prov:generatedAtTime "2026-03-04T07:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+`;
+
+    /** A writer handed the head of one that entered `second-entry`; it files the judgment. */
+    async function judging(pod: Files) {
+      const { replayed: story } = await cleosReplay();
+      const first = await cleosWriter(pod, await replayHead());
+      await enterInto(first, "second-entry");
+      const writer = await cleosWriter(pod, first.head);
+      const { wrote, refused } = await writer.judge({
+        name: "judgment.ttl",
+        base: ADDRESS,
+        bytes: new TextEncoder().encode(FILED(story.story.subject)),
+      });
+      assert.equal(refused, undefined);
+      assert.ok(wrote.length > 0, "the judgment wrote no file");
+      return { writer, earlier: first.head };
+    }
+
+    type Reads = { untouched: string[]; reads: ReadonlySet<string> };
+    let outcome: Kept<{
+      kept: KeptSet | undefined;
+      whole: KeptSet;
+      sameSession: Reads;
+      nextSession: Reads;
+      snapshot: Awaited<ReturnType<typeof snapshotIn>>;
+      setHash: string;
+    }>;
+
+    before(async () => {
+      outcome = await kept(async () => {
+        const { local, replayed: story } = await cleosReplay();
+        const pod = new RecordsReads(await copied(story.pod));
+        const { writer, earlier } = await judging(pod);
+        const head = writer.head;
+        assert.ok(
+          head?.set !== undefined && earlier?.set !== undefined,
+          "no set kept",
+        );
+        const files = new Map<string, Uint8Array>();
+        for (const path of await pod.list(""))
+          if (local.layout.inSnapshotSet(path))
+            files.set(
+              path,
+              await fileDigest((await pod.read(path)) ?? new Uint8Array()),
+            );
+        const whole = await (await HashedSet.of(files)).kept();
+        const untouched = await pod.list("attachments/");
+        pod.reads.clear();
+        const next = await enterInto(
+          await cleosWriter(pod, head),
+          "third-entry",
+        );
+        const nextSession = { untouched, reads: new Set(pod.reads) };
+
+        const again = new RecordsReads(await copied(story.pod));
+        const { writer: same } = await judging(again);
+        again.reads.clear();
+        await enterInto(same, "third-entry");
+        return {
+          kept: head.set,
+          whole,
+          sameSession: { untouched, reads: new Set(again.reads) },
+          nextSession,
+          snapshot: await snapshotIn(pod, next.actFile),
+          setHash: await setHashOf(pod, local.layout, next.actFile),
+        };
+      });
+    });
+
+    it("keeps the set that hashing every file of the set the pod holds makes", () => {
+      const { kept: held, whole } = got(outcome);
+      assert.deepEqual(held, whole);
+    });
+
+    it("reads none of the documents the pod keeps when the next session enters", () => {
+      const { nextSession } = got(outcome);
+      assert.ok(nextSession.untouched.length > 0, "the pod keeps no document");
+      assert.deepEqual(
+        nextSession.untouched.filter((path) => nextSession.reads.has(path)),
+        [],
+      );
+    });
+
+    it("reads none of them when the same session enters after it", () => {
+      const { sameSession } = got(outcome);
+      assert.deepEqual(
+        sameSession.untouched.filter((path) => sameSession.reads.has(path)),
+        [],
+      );
+    });
+
+    it("writes on its next act the set hash of the whole set", () => {
+      const { snapshot, setHash: whole } = got(outcome);
+      assert.deepEqual(snapshot.values("setHash"), [whole]);
+    });
+  });
+
+  /**
+   * A writer handed the head it kept, at its first step, looks at the act file the head names to see that the pod holds
+   * its snapshot, and not at every act file of the pod, one for each act it ever wrote.
+   */
+  describe("given a writer opened again with the head, at its first step", () => {
+    let outcome: Kept<{
+      head: Head;
+      acts: string[];
+      named: string[];
+      unnamed: string[];
+      snapshot: Awaited<ReturnType<typeof snapshotIn>>;
+      firstParent: string;
+      setHash: string;
+    }>;
+
+    /** A writer's stores, and the files it parsed in them. */
+    const watched = (parsed: string[]) => (): OxigraphStore => {
+      const store = new OxigraphStore();
+      const parse = store.parse.bind(store);
+      store.parse = (bytes, base) => {
+        parsed.push(base);
+        return parse(bytes, base);
+      };
+      return store;
+    };
+
+    /** A pod after a writer entered `second-entry`, and the head it kept. */
+    async function afterSecondEntry() {
+      const { replayed: story } = await cleosReplay();
+      const pod = await copied(story.pod);
+      const first = await cleosWriter(pod, await replayHead());
+      await enterInto(first, "second-entry");
+      assert.ok(first.head !== undefined, "the first session kept no head");
+      return { pod, head: first.head };
+    }
+
+    before(async () => {
+      outcome = await kept(async () => {
+        const { local } = await cleosReplay();
+        const { pod, head } = await afterSecondEntry();
+        const acts = (await pod.list("")).filter((path) =>
+          local.layout.inActFolder(path),
+        );
+        const named: string[] = [];
+        const { actFile } = await enterInto(
+          await cleosWriter(pod, head, watched(named)),
+          "third-entry",
+        );
+        const other = await afterSecondEntry();
+        const unnamed: string[] = [];
+        await enterInto(
+          await cleosWriter(
+            other.pod,
+            {
+              snapshot: other.head.snapshot,
+              setHash: other.head.setHash,
+              ...(other.head.set === undefined ? {} : { set: other.head.set }),
+            },
+            watched(unnamed),
+          ),
+          "third-entry",
+        );
+        return {
+          head,
+          acts,
+          named,
+          unnamed,
+          snapshot: await snapshotIn(pod, actFile),
+          firstParent: head.snapshot,
+          setHash: await setHashOf(pod, local.layout, actFile),
+        };
+      });
+    });
+
+    it("keeps the path of the act file that holds its snapshot", () => {
+      const { head, acts } = got(outcome);
+      assert.ok(head.act !== undefined && acts.includes(head.act), head.act);
+    });
+
+    it("parses no act file of the pod but the head's", () => {
+      const { head, acts, named, unnamed } = got(outcome);
+      const others = acts.filter((path) => path !== head.act);
+      const parsed = (of: readonly string[]) =>
+        others.filter((path) => of.some((base) => base.endsWith(path)));
+      assert.ok(others.length > 1, "the pod holds one act file");
+      assert.deepEqual(parsed(unnamed), others, "a head naming none");
+      assert.deepEqual(parsed(named), []);
+    });
+
+    it("chains its snapshot to the head's and writes the set hash of the whole set", () => {
+      const { snapshot, firstParent, setHash: whole } = got(outcome);
+      assert.deepEqual(snapshot.values("firstParentSnapshot"), [firstParent]);
+      assert.deepEqual(snapshot.values("mergedParentSnapshot"), []);
       assert.deepEqual(snapshot.values("setHash"), [whole]);
     });
   });
