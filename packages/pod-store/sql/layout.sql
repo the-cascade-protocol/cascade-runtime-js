@@ -31,8 +31,9 @@
 -- noted in `restated`. Every other statement is kept whole in `other`, so what comes back out is always what went
 -- in; rules read it for what no column holds. Files are loaded in a fixed order, so which file a row came from is too.
 --
--- A vocabulary's term is kept short (`cascade:Same`), every other IRI whole. A blank node is `_:`, its file's number
--- and its label, so two files' blank nodes never meet.
+-- A vocabulary's term is kept short (`cascade:Same`), every other IRI whole. A blank node is `_:`, its file's path
+-- (encoded, with no space in it), `#` and its label, so two files' blank nodes never meet and its id is the same
+-- whatever order the files are loaded in.
 
 CREATE TABLE file (
   id   INTEGER PRIMARY KEY,

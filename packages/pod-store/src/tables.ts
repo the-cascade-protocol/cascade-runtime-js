@@ -106,9 +106,9 @@ function putTableRows(
     put(
       rows.map(([subject, predicate, object]) => [
         name,
-        kept(subject, 0),
+        kept(subject, name),
         short(predicate.value),
-        object.termType === "Literal" ? object.value : kept(object, 0),
+        object.termType === "Literal" ? object.value : kept(object, name),
         object.termType === "Literal"
           ? short(
               (object as { datatype?: { value: string } }).datatype?.value ??

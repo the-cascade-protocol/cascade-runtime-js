@@ -78,6 +78,9 @@ export function everyRead(kept: Kept): Record<string, unknown> {
     );
     for (const member of item.members ?? []) {
       answer(`from ${member.record}`, () => reads.recordFrom(member.record));
+      answer(`record ${member.record}`, () =>
+        reads.record(member.record, { history: true }),
+      );
       answer(`judgment ${member.record}`, () => reads.judgment(member.record));
       answer(`holds ${member.record}`, () => reads.holds(member.record));
     }

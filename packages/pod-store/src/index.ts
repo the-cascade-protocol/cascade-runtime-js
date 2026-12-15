@@ -359,7 +359,7 @@ export class PodStore {
     const bySubject = new Map<string, Said[]>();
     const seen = new Set<string>();
     for (const [subject, predicate, object] of triples) {
-      const named = kept(subject, file);
+      const named = kept(subject, path);
       const said: Said =
         object.termType === "Literal"
           ? {
@@ -370,7 +370,7 @@ export class PodStore {
             }
           : {
               property: short(predicate.value),
-              object: kept(object, file),
+              object: kept(object, path),
               datatype: "",
               lang: "",
             };

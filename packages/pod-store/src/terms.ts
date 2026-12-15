@@ -29,13 +29,17 @@ export function long(name: string): string {
   return name;
 }
 
-/** An IRI or a blank node as a cell keeps it: a blank node behind the number of the file it is in. */
+/**
+ * An IRI or a blank node as a cell keeps it: a blank node behind the path of the file it is in, written as a URI
+ * component so no space is in it. A path is loaded once, so two files' blank nodes never meet, and the id is the same
+ * in a store filled file by file and in one made whole, whatever order the files came in.
+ */
 export function kept(
   term: { readonly termType: string; readonly value: string },
-  file: number,
+  path: string,
 ): string {
   return term.termType === "BlankNode"
-    ? `_:${file}.${term.value}`
+    ? `_:${encodeURIComponent(path)}#${term.value}`
     : short(term.value);
 }
 
