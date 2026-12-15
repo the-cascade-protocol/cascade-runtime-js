@@ -437,7 +437,7 @@ describe("a result in several reports is shown in the newest, and a report gives
 });
 
 describe("a report that got a new version gives its current name and date to its results, as a store made whole does", () => {
-  const first = (links: string) =>
+  const first = () =>
     `:subject a cascade:Subject .
      ${lab("glucose", 1000)} ${lab("sodium", 2000)}
      :panel a cascade:DiagnosticReport .
@@ -470,11 +470,11 @@ describe("a report that got a new version gives its current name and date to its
 
   it("names the current version's name and date on a result, and the results of the current version on the report", async () => {
     const stepwise = newPodStore();
-    await loadTurtle(stepwise, "first.ttl", first(""));
+    await loadTurtle(stepwise, "first.ttl", first());
     read(stepwise);
     await loadTurtle(stepwise, "second.ttl", second);
     const whole = newPodStore();
-    await loadTurtle(whole, "first.ttl", first(""));
+    await loadTurtle(whole, "first.ttl", first());
     await loadTurtle(whole, "second.ttl", second);
     const now = read(stepwise);
     const expected = read(whole);
