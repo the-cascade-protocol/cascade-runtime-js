@@ -13,6 +13,7 @@ import { ShortReferences } from "../src/short-references.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
 import { priyasPod } from "./priyas-pod.js";
+import { statementsRead } from "./statements-run.js";
 
 // Kestrel Harbor's C-CDA of Priya's (the vocabulary's conformance/priya-natarajan, E3) imported into a pod with no
 // build. What the facts calls give is what the document says of each entry's lead: its potassium result of 4.1 mmol/l
@@ -364,11 +365,21 @@ test("an entry list gives a report's results as the entries of the records it li
         item["results"] as readonly string[] | undefined,
       ]),
     );
-  const plans = plansOf(store.db, "RO_0002351", (spied) =>
+  // The statements the call runs, not the ones prepared: `EntryCalls` also prepares what `include: report` and `include: results`
+  // run, which the call does not.
+  const plans = statementsRead(store, (spied) =>
     results(
       new EntryCalls(spied).entries({ kind: "report", fields: ["results"] }),
     ),
-  );
+  )
+    .ran.filter(({ sql }) => sql.includes("RO_0002351"))
+    .map(({ sql, values }) =>
+      store.db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...values.map(() => null))
+        .map((row) => String(row["detail"]))
+        .join("\n"),
+    );
   // One query for the page, which starts from its reports and reads each version's statements by the version.
   assert.equal(plans.length, 1);
   assert.match(plans[0] ?? "", /^SEARCH report USING PRIMARY KEY/);

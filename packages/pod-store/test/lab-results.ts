@@ -6,11 +6,15 @@ import type { PodStore } from "../src/index.js";
  * A store holding `count` lab results, cycling through the four shapes of a result's value (a quantity
  * with a comparator, a ratio, a range and plain text), everything worked out. Result `n` is the record `urn:x:r<n>`.
  * `ranges` gives two results of every three a reference range: a low bound with a unit as written and a high bound with
- * a UCUM unit alone.
+ * a UCUM unit alone. `reports` adds that many reports: report `k` is `urn:x:p<k>`, named "Panel k", and names the ten
+ * results `10k` to `10k + 9`, with `urn:x:nowhere` among them for report 0.
  */
 export async function labsStore(
   count: number,
-  { ranges = false }: { readonly ranges?: boolean } = {},
+  {
+    ranges = false,
+    reports = 0,
+  }: { readonly ranges?: boolean; readonly reports?: number } = {},
 ): Promise<PodStore> {
   const store = newPodStore();
   const result = (n: number): string => {
@@ -38,10 +42,16 @@ export async function labsStore(
       :r${n}Revision a cascade:Revision ; cascade:revisionOf :r${n} ; cascade:version :r${n}V ;
         cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
   };
+  const report = (k: number): string => `:p${k} a cascade:DiagnosticReport .
+      :p${k}V prov:specializationOf :p${k} ; cascade:patient :subject ; cascade:reportName "Panel ${k}" ;
+        <http://purl.obolibrary.org/obo/RO_0002351> ${[...Array(10).keys()].map((i) => `:r${k * 10 + i}`).join(" , ")}${k === 0 ? " , :nowhere" : ""} .
+      :p${k}Revision a cascade:Revision ; cascade:revisionOf :p${k} ; cascade:version :p${k}V ;
+        cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
   await loadTurtle(
     store,
     "results.ttl",
-    `:subject a cascade:Subject .\n${Array.from({ length: count }, (_, n) => result(n)).join("\n")}`,
+    `:subject a cascade:Subject .\n${Array.from({ length: count }, (_, n) => result(n)).join("\n")}
+${Array.from({ length: reports }, (_, k) => report(k)).join("\n")}`,
   );
   workOutAll(store);
   new EntryRows(store.db).workOutAll();

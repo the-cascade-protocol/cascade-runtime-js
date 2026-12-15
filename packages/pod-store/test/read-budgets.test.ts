@@ -200,3 +200,30 @@ test("a page of lab results sorted by date or by name is read from the index, wi
       assert.doesNotMatch(plan, /TEMP B-TREE/, `${sort} ${order}: ${plan}`);
     }
 });
+
+// 2,197 entries: 2,000 lab results and 197 reports of ten results each. The bounds are wide on purpose, as the two above
+// are: a quiet machine takes a few milliseconds, and the statement counts in report-includes.test.ts guard the reads.
+test("a page of 50 lab results with their report, and of 50 reports with their results, each take under 40 ms", async () => {
+  const reported = await labsStore(2000, { reports: 197 });
+  new ShortReferences(reported.db).workOut(0);
+  const calls = new EntryCalls(reported.db);
+  const page = (kind: string, include: "report" | "results") =>
+    calls.entries({ kind, limit: 50, include: [include] }).items;
+  assert.equal(
+    page("lab-result", "report").filter((item) => item["report"] !== undefined)
+      .length,
+    50,
+  );
+  assert.equal(
+    page("report", "results").filter((item) => item["results"] !== undefined)
+      .length,
+    50,
+  );
+  for (const [kind, include] of [
+    ["lab-result", "report"],
+    ["report", "results"],
+  ] as const) {
+    const took = fastest(() => page(kind, include));
+    assert.ok(took < 40, `${include}: ${took.toFixed(1)} ms`);
+  }
+});
