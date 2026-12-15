@@ -11,13 +11,7 @@ import type {
 import type { PodStore } from "./index.js";
 import { CurrentRevisions } from "./current.js";
 import { PodMatcher, takeable } from "./matcher.js";
-import {
-  keepLensBasis,
-  lensBasisHeld,
-  lensBasisOf,
-  SCHEMA as TABLES,
-  takeTables,
-} from "./tables.js";
+import { lensBasisOf, SCHEMA as TABLES, takeTables } from "./tables.js";
 import { heldBackProfiles } from "./profiles.js";
 import { long, short } from "./terms.js";
 
@@ -67,7 +61,7 @@ export class StoreHeld implements HeldState {
   readonly #filedUnanswered: Statement;
   readonly #sources: Statement;
   readonly #store: PodStore;
-  /** The rule list version and tables the store's lens check was last worked out under, in this session. */
+  /** The rule list version and tables the store's lens check was last worked out under. */
   #lensBasis: string | undefined;
   /** The matcher the last step ran, for the next step that runs the same rule list, layout and tables. */
   #matcher:
@@ -364,7 +358,7 @@ export class StoreHeld implements HeldState {
     if (rules === undefined) return { files: [] };
     await takeTables(this.#store, tables);
     const written = await this.#matcherOf(layout, rules, tables).recheck();
-    this.#keepBasis(lensBasisOf(rules, tables));
+    this.#lensBasis = lensBasisOf(rules, tables);
     return { files: written.map(({ path, triples }) => ({ path, triples })) };
   }
 
@@ -380,19 +374,8 @@ export class StoreHeld implements HeldState {
     await takeTables(this.#store, tables);
     const now = lensBasisOf(rules, tables);
     if (now === this.#lensBasis) return;
-    // A store kept from an earlier session holds what the check was worked out under, and its answer with it.
-    if (this.#lensBasis === undefined && lensBasisHeld(this.#store.db, now)) {
-      this.#lensBasis = now;
-      return;
-    }
     await matcher.recheck(false);
-    this.#keepBasis(now);
-  }
-
-  /** Notes that the lens check is worked out under `now`, in the store as well as in this session. */
-  #keepBasis(now: string): void {
     this.#lensBasis = now;
-    keepLensBasis(this.#store.db, now);
   }
 
   /** The matcher for the rule list, layout and tables, the one the last step ran where they are the same. */
@@ -444,7 +427,7 @@ export class StoreHeld implements HeldState {
       named,
       () => takeTables(this.#store, tables),
     );
-    this.#keepBasis(lensBasisOf(rules, tables));
+    this.#lensBasis = lensBasisOf(rules, tables);
     return { files: written.map(({ path, triples }) => ({ path, triples })) };
   }
 

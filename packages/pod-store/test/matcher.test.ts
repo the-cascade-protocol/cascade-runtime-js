@@ -747,6 +747,63 @@ test("a Same a person's judgment replaced when the lens check was worked out, an
   assert.deepEqual(lensOf(kept), lensOf(whole));
 });
 
+test("a Same the revised table joined when the lens check was worked out, whose member is revised to a code the table does not join, is judged at the next session's first match, as in a store built whole (M7)", async () => {
+  const list = {
+    version: RULE_LIST,
+    rules: [await rule("same-active-ingredient-key-joined-first.rq")],
+  };
+  const tables = {
+    index: await parsed(
+      `${PREFIXES}<${SERIES}> a cascade:ReferenceSeries ; cascade:tableKind cascade:ProductIngredients ; cascade:defaultTableVersion <${V1}> .
+<${V1}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "1" .
+<${V2}> a prov:Entity ; prov:specializationOf <${SERIES}> ; pav:version "2" ; prov:wasRevisionOf <${V1}> .`,
+      "references.ttl",
+    ),
+    rows: () => ingredientRows([1, 2, 3]),
+  };
+  const session = (store: PodStore) =>
+    new StoreHeld(store).match(
+      "urn:x:later",
+      () => Promise.resolve(list),
+      vocabulary.layout,
+      tables,
+    );
+  const file = async (store: PodStore, path: string, turtle: string) => {
+    await loadTurtle(store, path, turtle);
+    workOutAll(store);
+  };
+  // Version 2 joins all three allergies, so no Same is stale; a fourth allergy, which nothing joins, is what the first session
+  // takes in. Then m2 is revised to a product code version 2 does not join.
+  const arrived = async () => {
+    const { store } = await revisedStore([1, 2, 3]);
+    await file(
+      store,
+      "acts.ttl",
+      `:later a cascade:DocumentImport ; prov:startedAtTime "2026-05-10T00:00:00Z"^^xsd:dateTime .
+:m9 a cascade:AllergyOrIntolerance . :m9v prov:specializationOf :m9 ; cascade:allergenCode <${RXNORM}109> .
+:m9r a cascade:Revision ; cascade:revisionOf :m9 ; cascade:version :m9v ; prov:wasGeneratedBy :later ; cascade:observedAsOf "2026-05-09T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-05-09T00:00:00Z"^^xsd:dateTime .`,
+    );
+    return store;
+  };
+  const revised = (store: PodStore) =>
+    file(
+      store,
+      "revisions/m2.ttl",
+      `:m2v2 prov:specializationOf :m2 ; cascade:allergenCode <${RXNORM}104> .
+:m2r2 a cascade:Revision ; cascade:revisionOf :m2 ; cascade:version :m2v2 ; prov:wasGeneratedBy :later ; cascade:observedAsOf "2026-05-20T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-05-20T00:00:00Z"^^xsd:dateTime .`,
+    );
+  const kept = await arrived();
+  await session(kept);
+  assert.deepEqual(lensOf(kept).stale, []);
+  await revised(kept);
+  await session(kept);
+  const whole = await arrived();
+  await revised(whole);
+  await session(whole);
+  assert.deepEqual(lensOf(whole).stale, ["urn:x:m1 urn:x:m2"]);
+  assert.deepEqual(lensOf(kept), lensOf(whole));
+});
+
 test("a Same whose rule the current rule list lacks counts no longer (M7)", async () => {
   const { store } = await revisedStore([1, 2, 3]);
   await new PodMatcher(store, vocabulary.layout, {

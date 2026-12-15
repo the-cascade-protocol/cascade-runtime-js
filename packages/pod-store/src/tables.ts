@@ -64,12 +64,6 @@ CREATE TABLE IF NOT EXISTS reference_value_scanned (
 CREATE TABLE IF NOT EXISTS reference_version_scanned (
   version TEXT NOT NULL PRIMARY KEY
 ) STRICT, WITHOUT ROWID;
--- What the everyday lens's check (M7) was last worked out under: the digest of the rule list version and the tables'
--- index. A session that finds the store holding it, under the version and index it runs, does not work it out again.
-CREATE TABLE IF NOT EXISTS lens_basis (
-  id     INTEGER PRIMARY KEY CHECK (id = 1),
-  digest TEXT NOT NULL
-) STRICT;
 -- The version of each series the pod names (M10): of the versions the pod's own files describe, the one no version
 -- they describe revises. A tables folder's index, kept under tables/references.ttl, names none.
 CREATE VIEW IF NOT EXISTS pod_described_version AS
@@ -501,67 +495,6 @@ export function lensBasisOf(rules: StoreRuleList, tables: StoreTables): string {
     known.set(rules.version, basis);
   }
   return basis;
-}
-
-/**
- * Which Sames count under the everyday lens, and so which the check judges, depends on the judgments the pod holds as
- * well as on the rule list and tables: a judgment replaces one, an act takes one back, a person is judged to be one.
- * A digest of every row that decides it, so any change of them since the check was worked out is seen.
- */
-function judgmentsDigest(db: Database): string {
-  const hash = sha256.create();
-  const add = (sql: string, columns: readonly string[]) => {
-    hash.update(utf8ToBytes(`${columns.join(",")}\n`));
-    for (const row of db.prepare(sql).all())
-      hash.update(
-        utf8ToBytes(`${columns.map((name) => String(row[name])).join(" ")}\n`),
-      );
-  };
-  add(
-    "SELECT iri, verdict, attributed_to, matcher_rule FROM judgment ORDER BY iri",
-    ["iri", "verdict", "attributed_to", "matcher_rule"],
-  );
-  add(
-    "SELECT judgment, replaced FROM judgment_replaces ORDER BY judgment, replaced",
-    ["judgment", "replaced"],
-  );
-  add(
-    "SELECT activity, thing FROM activity_invalidated ORDER BY activity, thing",
-    ["activity", "thing"],
-  );
-  add(
-    "SELECT iri, judgment, rule_list_version FROM matcher_assertion ORDER BY iri",
-    ["iri", "judgment", "rule_list_version"],
-  );
-  add(
-    `SELECT is_a.subject FROM (SELECT DISTINCT attributed_to FROM judgment) judged
-     JOIN is_a ON is_a.subject = judged.attributed_to AND is_a.class = 'prov:Person' ORDER BY is_a.subject`,
-    ["subject"],
-  );
-  return bytesToHex(hash.digest());
-}
-
-const basisDigest = (db: Database, basis: string): string =>
-  bytesToHex(sha256(utf8ToBytes(`${basis}\n${judgmentsDigest(db)}`)));
-
-/**
- * Whether the store holds that its lens check was last worked out under `basis` and the judgments the pod holds now: a
- * judgment filed or taken back since forces the check again.
- */
-export function lensBasisHeld(db: Database, basis: string): boolean {
-  db.exec(SCHEMA);
-  return (
-    db.prepare("SELECT digest FROM lens_basis").get()?.["digest"] ===
-    basisDigest(db, basis)
-  );
-}
-
-/** Notes in the store that its lens check is worked out under `basis` and the judgments the pod holds now. */
-export function keepLensBasis(db: Database, basis: string): void {
-  db.exec(SCHEMA);
-  db.prepare(
-    "INSERT OR REPLACE INTO lens_basis (id, digest) VALUES (1, ?)",
-  ).run(basisDigest(db, basis));
 }
 
 /** A short name for a set of triples, the same whatever their order. */

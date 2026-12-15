@@ -312,23 +312,21 @@ describe("the matcher a store's held state runs for a step", () => {
     return store;
   };
 
-  it("works the everyday lens's check out at a store's first match, and not again at the first match of a later session under the rule list version and tables it was worked out under (M7)", async () => {
+  it("works the everyday lens's check out at the first match of each session, and not again in it under the rule list version and tables it was worked out under (M7)", async () => {
     const store = await stored();
     const worked = mock.method(PodMatcher.prototype, "recheck");
     try {
-      const match = (version: string) =>
-        new StoreHeld(store).match(
-          "urn:x:done",
-          listed(version),
-          vocabulary.layout,
-          tables,
-        );
-      await match("urn:x:rules1");
-      assert.equal(worked.mock.callCount(), 1, "a store with none kept");
-      await match("urn:x:rules1");
-      assert.equal(worked.mock.callCount(), 1, "a later session, as it was");
-      await match("urn:x:rules2");
+      const held = new StoreHeld(store);
+      const match = (session: StoreHeld, version: string) =>
+        session.match("urn:x:done", listed(version), vocabulary.layout, tables);
+      await match(held, "urn:x:rules1");
+      assert.equal(worked.mock.callCount(), 1, "a session's first match");
+      await match(held, "urn:x:rules1");
+      assert.equal(worked.mock.callCount(), 1, "the same session, as it was");
+      await match(held, "urn:x:rules2");
       assert.equal(worked.mock.callCount(), 2, "another rule list version");
+      await match(new StoreHeld(store), "urn:x:rules2");
+      assert.equal(worked.mock.callCount(), 3, "a later session's first match");
     } finally {
       worked.mock.restore();
     }
