@@ -10,7 +10,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { inserter } from "./batch.js";
 import type { PodStore } from "./index.js";
-import { kept, long, short } from "./terms.js";
+import { kept, long, short, tableScope } from "./terms.js";
 
 // The rows of reference tables, each version's rows kept apart by the version they are in (the vocabulary's
 // runtime/matcher.feature, M4b), and the comparisons of the rules that read them (R3, R4, R7, R10, R11, R13).
@@ -95,6 +95,7 @@ function putTableRows(
 ): void {
   db.exec(SCHEMA);
   const name = short(origin);
+  const scope = tableScope(name);
   const drop = db.prepare("DELETE FROM reference_row WHERE origin = ?");
   const put = inserter(
     db,
@@ -106,9 +107,9 @@ function putTableRows(
     put(
       rows.map(([subject, predicate, object]) => [
         name,
-        kept(subject, name),
+        kept(subject, scope),
         short(predicate.value),
-        object.termType === "Literal" ? object.value : kept(object, name),
+        object.termType === "Literal" ? object.value : kept(object, scope),
         object.termType === "Literal"
           ? short(
               (object as { datatype?: { value: string } }).datatype?.value ??

@@ -6,7 +6,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { type Column, layoutOf, type Repeating, type Table } from "./layout.js";
 import { instantKey } from "./instant.js";
-import { kept, long, short, thing } from "./terms.js";
+import { fileScope, kept, long, short, thing } from "./terms.js";
 
 export * from "./current.js";
 export * from "./export.js";
@@ -358,8 +358,9 @@ export class PodStore {
     const file = Number(this.#newFile.get(path)?.["id"]);
     const bySubject = new Map<string, Said[]>();
     const seen = new Set<string>();
+    const scope = fileScope(path);
     for (const [subject, predicate, object] of triples) {
-      const named = kept(subject, path);
+      const named = kept(subject, scope);
       const said: Said =
         object.termType === "Literal"
           ? {
@@ -370,7 +371,7 @@ export class PodStore {
             }
           : {
               property: short(predicate.value),
-              object: kept(object, path),
+              object: kept(object, scope),
               datatype: "",
               lang: "",
             };

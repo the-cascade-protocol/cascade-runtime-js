@@ -1,4 +1,6 @@
 import type { Term } from "@cascade-runtime/runtime";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 /** The starts of IRIs a cell keeps short, the longest first where one starts another. */
 export const PREFIXES: readonly (readonly [string, string])[] = [
@@ -29,17 +31,35 @@ export function long(name: string): string {
   return name;
 }
 
+/** The 16 hex digits a file's blank nodes are named behind: the start of the SHA-256 of what the file is called. */
+function digestOf(name: string): string {
+  return bytesToHex(sha256(utf8ToBytes(name))).slice(0, 16);
+}
+
 /**
- * An IRI or a blank node as a cell keeps it: a blank node behind the path of the file it is in, written as a URI
- * component so no space is in it. A path is loaded once, so two files' blank nodes never meet, and the id is the same
- * in a store filled file by file and in one made whole, whatever order the files came in.
+ * What a pod file's blank nodes are named behind: a short digest of its path, so that an id is the same in a store filled
+ * file by file and in one made whole, whatever order the files came in, and carries no path, which a sealed pod's
+ * answers must not. A path is loaded once, so two files' blank nodes never meet.
  */
+export function fileScope(path: string): string {
+  return digestOf(path);
+}
+
+/**
+ * What a reference table version's blank nodes are named behind: a digest of its name behind a prefix no path has (a path
+ * has no NUL), so a table's blank nodes never meet a pod file's.
+ */
+export function tableScope(origin: string): string {
+  return digestOf(`\0table\0${origin}`);
+}
+
+/** An IRI or a blank node as a cell keeps it: a blank node as `_:`, its file's scope, `.` and its label. */
 export function kept(
   term: { readonly termType: string; readonly value: string },
-  path: string,
+  scope: string,
 ): string {
   return term.termType === "BlankNode"
-    ? `_:${encodeURIComponent(path)}#${term.value}`
+    ? `_:${scope}.${term.value}`
     : short(term.value);
 }
 
