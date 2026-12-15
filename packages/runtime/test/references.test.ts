@@ -412,7 +412,10 @@ describe("Reading only the rows a pod's codes find · References.rows(), rowsByC
     ];
     const ROW = (at: number) => `urn:row:${String(at).padStart(4, "0")}`;
     /** The rows that map each code to a target: two rows find `urn:code:1`, and one finds each other code. */
-    const WIDE: [string, string][] = CODES_OF.map((code, at) => [ROW(at), code]);
+    const WIDE: [string, string][] = CODES_OF.map((code, at) => [
+      ROW(at),
+      code,
+    ]);
     WIDE.push([ROW(CODES_OF.length), "urn:code:1"]);
     let wide: MemoryFiles;
 
@@ -452,11 +455,7 @@ describe("Reading only the rows a pod's codes find · References.rows(), rowsByC
 
     it("returns the rows of every code asked together, as many as it takes to read the index whole", async () => {
       const references = await over(wide);
-      for (const asked of [
-        AWKWARD,
-        CODES_OF.slice(0, 30),
-        CODES_OF,
-      ])
+      for (const asked of [AWKWARD, CODES_OF.slice(0, 30), CODES_OF])
         assert.deepEqual(
           subjectsOf(await references.rows(VERSION.groups, find(...asked))),
           expected(...asked),
@@ -474,7 +473,10 @@ describe("Reading only the rows a pod's codes find · References.rows(), rowsByC
       try {
         assert.deepEqual(
           subjectsOf(
-            await references.rows(VERSION.groups, find("urn:code:n7", "urn:code:1")),
+            await references.rows(
+              VERSION.groups,
+              find("urn:code:n7", "urn:code:1"),
+            ),
           ),
           expected("urn:code:n7", "urn:code:1"),
         );

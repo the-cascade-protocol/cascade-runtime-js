@@ -1192,7 +1192,11 @@ export class CorePod {
         if (unmerged.size === 0) {
           const heads = headsOf(chain);
           const setHash = snapshots.get(heads[0] ?? "")?.setHash;
-          if (heads.length === 1 && heads[0] !== head && setHash !== undefined) {
+          if (
+            heads.length === 1 &&
+            heads[0] !== head &&
+            setHash !== undefined
+          ) {
             const act = [...this.#chain].find(
               ([, file]) => file.snapshot === heads[0],
             )?.[0];
