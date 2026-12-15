@@ -65,8 +65,12 @@ async function setHashOf(
   return setHash(files);
 }
 
-/** Cleo's writer over the pod, handed the head, its time fixed. */
-async function cleosWriter(pod: Files, head: Head | undefined) {
+/** Cleo's writer over the pod, handed the head, its time fixed; its stores made by `stores`. */
+async function cleosWriter(
+  pod: Files,
+  head: Head | undefined,
+  stores: () => OxigraphStore = newStore,
+) {
   const { local, replayed: story } = await cleosReplay();
   return new CorePod({
     runtime: RUNTIME,
@@ -76,7 +80,7 @@ async function cleosWriter(pod: Files, head: Head | undefined) {
     title: "",
     vocabulary: await vocabulary(),
     layout: local.layout,
-    newStore,
+    newStore: stores,
     time: { newId: randomId, now: () => "2026-03-04T08:00:00Z" },
     importers: [],
     references: () => Promise.reject(new Error("no tables")),
@@ -909,52 +913,72 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
   });
 
   /**
-   * A writer handed the head it kept at its first step looks at the act file the head names, not at every act file
-   * of the pod, to see that the pod holds the head's snapshot: a pod keeps one act file for each act it ever wrote.
+   * A writer handed the head it kept, at its first step, looks at the act file the head names to see that the pod holds
+   * its snapshot, and not at every act file of the pod, one for each act it ever wrote.
    */
   describe("given a writer opened again with the head, at its first step", () => {
     let outcome: Kept<{
       head: Head;
       acts: string[];
-      readByHead: ReadonlySet<string>;
-      readWithout: ReadonlySet<string>;
+      named: string[];
+      unnamed: string[];
       snapshot: Awaited<ReturnType<typeof snapshotIn>>;
       firstParent: string;
       setHash: string;
     }>;
 
+    /** A writer's stores, and the files it parsed in them. */
+    const watched = (parsed: string[]) => (): OxigraphStore => {
+      const store = new OxigraphStore();
+      const parse = store.parse.bind(store);
+      store.parse = (bytes, base) => {
+        parsed.push(base);
+        return parse(bytes, base);
+      };
+      return store;
+    };
+
+    /** A pod after a writer entered `second-entry`, and the head it kept. */
+    async function afterSecondEntry() {
+      const { replayed: story } = await cleosReplay();
+      const pod = await copied(story.pod);
+      const first = await cleosWriter(pod, await replayHead());
+      await enterInto(first, "second-entry");
+      assert.ok(first.head !== undefined, "the first session kept no head");
+      return { pod, head: first.head };
+    }
+
     before(async () => {
       outcome = await kept(async () => {
-        const { local, replayed: story } = await cleosReplay();
-        const pod = new RecordsReads(await copied(story.pod));
-        const first = await cleosWriter(pod, await replayHead());
-        await enterInto(first, "second-entry");
-        const head = first.head;
-        assert.ok(head !== undefined, "the first session kept no head");
+        const { local } = await cleosReplay();
+        const { pod, head } = await afterSecondEntry();
         const acts = (await pod.list("")).filter((path) =>
           local.layout.inActFolder(path),
         );
-        pod.reads.clear();
+        const named: string[] = [];
         const { actFile } = await enterInto(
-          await cleosWriter(pod, head),
+          await cleosWriter(pod, head, watched(named)),
           "third-entry",
         );
-        const readByHead = new Set(pod.reads);
-        const bare: Head = {
-          snapshot: head.snapshot,
-          setHash: head.setHash,
-          ...(head.set === undefined ? {} : { set: head.set }),
-        };
-        const without = new RecordsReads(await copied(story.pod));
-        const again = await cleosWriter(without, await replayHead());
-        await enterInto(again, "second-entry");
-        without.reads.clear();
-        await enterInto(await cleosWriter(without, bare), "third-entry");
+        const other = await afterSecondEntry();
+        const unnamed: string[] = [];
+        await enterInto(
+          await cleosWriter(
+            other.pod,
+            {
+              snapshot: other.head.snapshot,
+              setHash: other.head.setHash,
+              ...(other.head.set === undefined ? {} : { set: other.head.set }),
+            },
+            watched(unnamed),
+          ),
+          "third-entry",
+        );
         return {
           head,
           acts,
-          readByHead,
-          readWithout: new Set(without.reads),
+          named,
+          unnamed,
           snapshot: await snapshotIn(pod, actFile),
           firstParent: head.snapshot,
           setHash: await setHashOf(pod, local.layout, actFile),
@@ -967,13 +991,14 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
       assert.ok(head.act !== undefined && acts.includes(head.act), head.act);
     });
 
-    it("reads no act file but the head's", () => {
-      const { head, acts, readByHead } = got(outcome);
-      assert.ok(acts.length > 1, "the pod holds one act file");
-      assert.deepEqual(
-        acts.filter((path) => readByHead.has(path) && path !== head.act),
-        [],
-      );
+    it("parses no act file of the pod but the head's", () => {
+      const { head, acts, named, unnamed } = got(outcome);
+      const others = acts.filter((path) => path !== head.act);
+      const parsed = (of: readonly string[]) =>
+        others.filter((path) => of.some((base) => base.endsWith(path)));
+      assert.ok(others.length > 1, "the pod holds one act file");
+      assert.deepEqual(parsed(unnamed), others, "a head naming none");
+      assert.deepEqual(parsed(named), []);
     });
 
     it("chains its snapshot to the head's and writes the set hash of the whole set", () => {
@@ -981,14 +1006,6 @@ describe("Keeping a writer's set hash between sessions · Head.set", () => {
       assert.deepEqual(snapshot.values("firstParentSnapshot"), [firstParent]);
       assert.deepEqual(snapshot.values("mergedParentSnapshot"), []);
       assert.deepEqual(snapshot.values("setHash"), [whole]);
-    });
-
-    it("reads every act file when the head names none", () => {
-      const { acts, readWithout } = got(outcome);
-      assert.deepEqual(
-        acts.filter((path) => !readWithout.has(path)),
-        [],
-      );
     });
   });
 
