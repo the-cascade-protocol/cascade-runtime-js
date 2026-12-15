@@ -1192,8 +1192,16 @@ export class CorePod {
         if (unmerged.size === 0) {
           const heads = headsOf(chain);
           const setHash = snapshots.get(heads[0] ?? "")?.setHash;
-          if (heads.length === 1 && heads[0] !== head && setHash !== undefined)
-            fastForward = { snapshot: heads[0] as string, setHash };
+          if (heads.length === 1 && heads[0] !== head && setHash !== undefined) {
+            const act = [...this.#chain].find(
+              ([, file]) => file.snapshot === heads[0],
+            )?.[0];
+            fastForward = {
+              snapshot: heads[0] as string,
+              setHash,
+              ...(act === undefined ? {} : { act }),
+            };
+          }
           return undefined;
         }
         const name = time.newId();
@@ -1545,7 +1553,11 @@ export class CorePod {
     );
     let first = this.#head;
     let merged: string[] = [];
-    if (first === undefined || !this.#headHeld || sync) {
+    if (
+      first === undefined ||
+      sync ||
+      (!this.#headHeld && !(await this.#holdsHead(first)))
+    ) {
       const chain = await this.#chainHeld();
       const snapshots = bySnapshot(chain);
       if (first !== undefined && !snapshots.has(first.snapshot))
@@ -1583,7 +1595,7 @@ export class CorePod {
       (path) => !arrived.has(path) && layout.inSnapshotSet(path),
     );
     return {
-      head: { snapshot, setHash: hash },
+      head: { snapshot, setHash: hash, act: act.path },
       hashed,
       triples: [
         ...description.slice(act.triples.length),
@@ -1611,6 +1623,16 @@ export class CorePod {
         ]),
       ],
     };
+  }
+
+  /** Whether the pod holds the head's snapshot, as the act file the head names says; false when it names none or the file is another's. */
+  async #holdsHead(head: Head): Promise<boolean> {
+    if (head.act === undefined) return false;
+    const { pod, newStore } = this.#options;
+    const bytes = await pod.read(head.act);
+    if (bytes === undefined) return false;
+    const file = await actFileOf(bytes, pod.iri + head.act, newStore);
+    return file.snapshot === head.snapshot;
   }
 
   /**
