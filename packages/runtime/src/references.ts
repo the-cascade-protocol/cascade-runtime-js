@@ -218,11 +218,15 @@ const FEW_CODES = 24;
 class CodeIndex {
   readonly #text: string;
   readonly #foundBy: readonly string[];
+  /** Where the codes begin in the text when it is as `rowsByCode` wrote it, else -1: a code is looked for from there, never in the properties. */
+  readonly #codes: number;
   #whole: ReadonlyMap<string, readonly string[]> | undefined | null = null;
+  #sound: boolean | undefined;
 
-  private constructor(text: string, foundBy: readonly string[]) {
+  private constructor(text: string, foundBy: readonly string[], codes: number) {
     this.#text = text;
     this.#foundBy = foundBy;
+    this.#codes = codes;
   }
 
   /**
@@ -235,13 +239,13 @@ class CodeIndex {
   ): CodeIndex | undefined {
     if (bytes === undefined) return undefined;
     const text = new TextDecoder().decode(bytes);
-    const index = new CodeIndex(text, foundBy);
     const rows = text.indexOf(ROWS);
     if (text.startsWith(HEAD) && rows > 0 && text.endsWith("}}"))
       return JSON.stringify([...foundBy].sort()) ===
         text.slice(HEAD.length, rows)
-        ? index
+        ? new CodeIndex(text, foundBy, rows + ROWS.length)
         : undefined;
+    const index = new CodeIndex(text, foundBy, -1);
     return index.#parsed() === undefined ? undefined : index;
   }
 
@@ -253,7 +257,7 @@ class CodeIndex {
   /** The subjects the codes find, each once; none when the text is no index of these properties. */
   find(codes: ReadonlySet<string>): Set<string> | undefined {
     const found = new Set<string>();
-    if (this.#whole === null && codes.size <= FEW_CODES) {
+    if (this.#whole === null && codes.size <= FEW_CODES && this.#intact()) {
       let each = true;
       for (const code of codes) {
         const subjects = this.#keyed(code);
@@ -277,7 +281,7 @@ class CodeIndex {
   #keyed(code: string): readonly string[] | undefined {
     const text = this.#text;
     const key = `${JSON.stringify(code)}:[`;
-    let at = text.indexOf(key);
+    let at = text.indexOf(key, this.#codes);
     while (at > 0 && text[at - 1] !== "{" && text[at - 1] !== ",")
       at = text.indexOf(key, at + 1);
     if (at < 0) return [];
@@ -299,6 +303,28 @@ class CodeIndex {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Whether every code of the text, as `rowsByCode` wrote it, is a key holding a list of strings, checked once in a pass
+   * that builds nothing: an index damaged anywhere is not looked into by keys, but parsed whole, which says it is none.
+   */
+  #intact(): boolean {
+    if (this.#sound !== undefined) return this.#sound;
+    const text = this.#text;
+    let at = this.#codes;
+    if (at >= 0) {
+      if (text[at] !== "}")
+        while (true) {
+          ENTRY.lastIndex = at;
+          if (!ENTRY.test(text)) break;
+          at = ENTRY.lastIndex;
+          if (text[at] !== ",") break;
+          at += 1;
+        }
+    }
+    this.#sound = at >= 0 && at === text.length - 2;
+    return this.#sound;
   }
 
   #parsed(): ReadonlyMap<string, readonly string[]> | undefined {
@@ -325,6 +351,14 @@ class CodeIndex {
     return this.#whole;
   }
 }
+
+/** A JSON string. */
+const STRING = String.raw`"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"`;
+/** A code and the subjects it finds, as `rowsByCode` writes them. */
+const ENTRY = new RegExp(
+  String.raw`${STRING}:\[(?:${STRING}(?:,${STRING})*)?\]`,
+  "y",
+);
 
 /** How `rowsByCode` begins an index, and where its codes begin. */
 const HEAD = '{"foundBy":';
@@ -367,6 +401,8 @@ export class References {
   readonly #canonical: boolean;
   readonly #texts = new Map<string, Promise<string>>();
   readonly #indexes = new Map<string, Promise<CodeIndex | undefined>>();
+  /** The rows files `#holdsRows` has found, which a version's never leave. */
+  readonly #present = new Set<string>();
   readonly index: Graph;
 
   private constructor(
@@ -481,7 +517,10 @@ export class References {
     const subjects =
       find === undefined ? undefined : await this.#subjects(version, find);
     if (subjects !== undefined) {
-      if (subjects.size === 0) return [];
+      if (subjects.size === 0) {
+        await this.#holdsRows(version, path);
+        return [];
+      }
       const text = await this.text(version);
       const lines = [...subjects]
         .sort((a, b) => (`<${a}> ` < `<${b}> ` ? -1 : 1))
@@ -501,6 +540,18 @@ export class References {
     if (bytes === undefined)
       throw new Refusal(`${this.#folder} holds no rows for ${version}`);
     return this.#parse(bytes, this.#source.iri + path);
+  }
+
+  /** Refuses a version whose rows file is missing, without reading the rows: the file is found in its folder's listing. */
+  async #holdsRows(version: string, path: string): Promise<void> {
+    if (this.#texts.has(this.#stem(version))) {
+      await this.text(version);
+      return;
+    }
+    if (this.#present.has(path)) return;
+    if (!(await this.#source.list(this.#folder)).includes(path))
+      throw new Refusal(`${this.#folder} holds no rows for ${version}`);
+    this.#present.add(path);
   }
 
   #stem(version: string): string {

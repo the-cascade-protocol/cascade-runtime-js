@@ -526,7 +526,9 @@ describe("Reading only the rows a pod's codes find · References.rows(), rowsByC
     });
 
     it("refuses a version whose rows file is missing, whether or not the index finds the codes asked", async () => {
-      const files = await damaged((index) => index);
+      const files = new MemoryFiles(wide.iri);
+      for (const path of await wide.list(""))
+        await files.write(path, (await wide.read(path)) ?? new Uint8Array());
       await files.remove([`${stem(VERSION.groups)}.ttl`]);
       for (const code of ["urn:code:absent", "urn:code:n7"])
         await assert.rejects(
