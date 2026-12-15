@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -254,5 +255,42 @@ describe("Sealing a pod with an app's key · openPod(folder, { key })", () => {
       Refusal,
     );
     await assert.rejects(stat(at), { code: "ENOENT" });
+  });
+});
+
+describe("Writing a sealed pod · session.write.judge, pod.close()", () => {
+  it("commits the pod's sealed index once for a write call: its step, its manifest and its audit record; and once more, whole, when the pod closes", async () => {
+    const at = join(pods, "counted");
+    await cp(sealed, at, { recursive: true });
+    await cp(beside, join(pods, ".answers", "counted"), { recursive: true });
+    const stored = async () =>
+      (await readdir(join(at, "sealed", "index"))).map(Number).sort();
+    const { pod, session } = await openWithSession(at, { secret: WORDS });
+    let judged: number;
+    try {
+      await pod.opened;
+      const [medication] = pod.store.entries({ kind: "medication" }).items;
+      assert.ok(medication?.ref !== undefined, "the pod holds no medication");
+      const [member] = pod.store.entry(medication.ref)?.members ?? [];
+      assert.ok(member?.ref !== undefined);
+      judged = pod.store.audit().items.length;
+      const [before] = (await stored()).slice(-1);
+      assert.ok(before !== undefined);
+      await session.write.judge({
+        id: `urn:uuid:${crypto.randomUUID()}`,
+        verdict: "taking",
+        members: [member.ref],
+      });
+      assert.deepEqual((await stored()).slice(-1), [before + 1]);
+    } finally {
+      await pod.close();
+    }
+    assert.equal((await stored()).length, 1);
+    const again = await openPod(at, { secret: WORDS });
+    try {
+      assert.equal(again.store.audit().items.length, judged + 1);
+    } finally {
+      await again.close();
+    }
   });
 });

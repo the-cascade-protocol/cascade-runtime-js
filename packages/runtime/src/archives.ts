@@ -431,10 +431,10 @@ export class ArchivedFiles implements Files {
       this.writeMany = async (written) =>
         writeMany.call(files, await this.#kept(written));
     if (writeNew !== undefined)
-      this.writeNew = async (pathOrIri, bytes) => {
+      this.writeNew = async (pathOrIri, bytes, flushed) => {
         const path = this.#path(pathOrIri);
         if ((await this.#index()).has(path)) return false;
-        return writeNew.call(files, path, bytes);
+        return writeNew.call(files, path, bytes, flushed);
       };
     if (replace !== undefined)
       this.replace = async (pathOrIri, bytes, holds) => {
@@ -474,6 +474,7 @@ export class ArchivedFiles implements Files {
   readonly writeNew?: (
     pathOrIri: string,
     bytes: Uint8Array,
+    flushed?: boolean,
   ) => Promise<boolean>;
   readonly replace?: (
     pathOrIri: string,

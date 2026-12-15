@@ -436,6 +436,30 @@ export class References {
       : new Set([...find.codes].flatMap((code) => found.get(code) ?? []));
   }
 
+  /**
+   * Reads, for the current version of each series of a kind whose rows a matcher run finds by code, what the first run
+   * would read of it: its index of codes, unless its rows are found by their own subjects alone, and its text. Each is
+   * kept as the run keeps it, so that the run reads none of them. A version that cannot be read is left for the run to
+   * refuse, saying why.
+   */
+  async warm(terms: TableTerms): Promise<void> {
+    for (const [series, , kind] of this.index.match(
+      undefined,
+      `${CASCADE}tableKind`,
+    )) {
+      try {
+        const version = this.current(series.value, []);
+        if (version === undefined) continue;
+        const foundBy = terms.foundBy.get(kind.value) ?? [];
+        if (!this.#canonical || !bySubjectAlone(foundBy))
+          await this.codes(version, foundBy);
+        await this.text(version);
+      } catch {
+        // The first run reads it again.
+      }
+    }
+  }
+
   /** A version's N-Triples, read once: a version's rows never change. A missing file is refused, and not remembered. */
   text(version: string): Promise<string> {
     const stem = this.#stem(version);

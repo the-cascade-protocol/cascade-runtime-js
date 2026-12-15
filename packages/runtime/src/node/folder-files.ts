@@ -91,7 +91,10 @@ const renamedOver = (from: string, to: string): Promise<void> =>
 
 /**
  * Writes the file as `writeFile` does, new, and flushes its bytes to storage before closing it. Node's permission model
- * refuses `fsync` on a handle, so there each write goes to storage as it is made, by a handle opened to do that.
+ * refuses `fsync` on a handle, so there each write goes to storage as it is made, by a handle opened to do that; every
+ * write is made so there, flushed or not, because `flush` can do nothing for it afterwards. There the file is opened by
+ * flags, as `writeFile` opens it: created exclusively when `isNew`, so that a link or a file left at the temp name is
+ * refused and never written through or onto, and truncated otherwise, so that bytes left by a crashed write are gone.
  */
 async function writtenAndFlushed(
   path: string,
@@ -99,7 +102,10 @@ async function writtenAndFlushed(
   isNew: boolean,
 ): Promise<void> {
   const permitted = process.permission !== undefined;
-  const handle = await open(path, permitted ? "as" : isNew ? "wx" : "w");
+  const handle = await open(
+    path,
+    permitted ? writeThrough(isNew) : isNew ? "wx" : "w",
+  );
   try {
     await handle.writeFile(bytes);
     if (!permitted) await handle.sync();
@@ -108,9 +114,35 @@ async function writtenAndFlushed(
   }
 }
 
-/** Flushes a folder's entries, so a rename in it survives a power cut; Windows opens no folder, and a system that refuses is passed over. */
-async function flushedFolder(folder: string): Promise<void> {
-  if (platform === "win32") return;
+/** The flags of a write-through open for writing only, that creates the file, and fails on one there when `isNew`, else empties it. O_SYNC is no flag on Windows. */
+const writeThrough = (isNew: boolean): number =>
+  constants.O_WRONLY |
+  constants.O_CREAT |
+  (constants.O_SYNC ?? 0) |
+  (isNew ? constants.O_EXCL : constants.O_TRUNC);
+
+/**
+ * The codes of a system that cannot flush a folder: no such call on it (EINVAL, ENOTSUP, ENOSYS: some network and FUSE
+ * file systems), no folder to open for it (EISDIR), or a handle it will not flush (EBADF). Any other failure is a failed flush.
+ */
+const NO_FOLDER_FLUSH = new Set([
+  "EINVAL",
+  "ENOTSUP",
+  "ENOSYS",
+  "EISDIR",
+  "EBADF",
+]);
+
+/**
+ * Flushes a folder's entries, so a rename or a link in it survives a power cut. A system that cannot flush a folder
+ * (`NO_FOLDER_FLUSH`) is passed over; EIO and any other failure is thrown, so that the write is not reported done.
+ * Windows opens no folder for a flush (see `flushedEntry`), and Node's permission model refuses `fsync` on every handle.
+ */
+async function flushedFolder(
+  folder: string,
+  host: NodeJS.Platform,
+): Promise<void> {
+  if (host === "win32" || process.permission !== undefined) return;
   try {
     const handle = await open(folder, "r");
     try {
@@ -118,8 +150,27 @@ async function flushedFolder(folder: string): Promise<void> {
     } finally {
       await handle.close();
     }
-  } catch {
-    // A file system that cannot flush a folder keeps its names as it keeps them.
+  } catch (error) {
+    if (!NO_FOLDER_FLUSH.has((error as NodeJS.ErrnoException).code ?? ""))
+      throw error;
+  }
+}
+
+/**
+ * Makes the name a rename or a link gave the file at `at` survive a power cut. Elsewhere that is a flush of its folder.
+ * On Windows no folder can be opened for a flush, so the file itself is flushed after the rename: on NTFS flushing a
+ * file's handle writes the file's directory entry with its data, and the entry is then on storage whatever is written
+ * after it. Under Node's permission model, which refuses `fsync`, there is only the write-through the file was written
+ * with.
+ */
+async function flushedEntry(at: string, host: NodeJS.Platform): Promise<void> {
+  if (host !== "win32" || process.permission !== undefined)
+    return flushedFolder(dirname(at), host);
+  const handle = await retried(() => open(at, "r+"));
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
   }
 }
 
@@ -173,6 +224,8 @@ interface FolderFilesOptions {
    */
   readonly refuseLinks?: boolean;
   readonly fs?: Partial<LinkChecks>;
+  /** The system the folder is on, for how its names are flushed; the running one unless a test says another. */
+  readonly platform?: NodeJS.Platform;
 }
 
 const linked = (path: string): Refusal =>
@@ -185,6 +238,7 @@ export class FolderFiles implements Files {
   readonly iri: string;
   readonly #refuse: boolean;
   readonly #fs: LinkChecks;
+  readonly #host: NodeJS.Platform;
   #root: Promise<string> | undefined;
   /** The folders under the folder found to be folders, no link and none of their parents; one that is none is not kept. */
   readonly #checked = new Map<string, Promise<boolean>>();
@@ -199,6 +253,7 @@ export class FolderFiles implements Files {
     this.iri = iri ?? `${pathToFileURL(folder).href.replace(/\/?$/, "/")}`;
     this.#refuse = options.refuseLinks === true;
     this.#fs = { ...NODE_CHECKS, ...options.fs };
+    this.#host = options.platform ?? platform;
   }
 
   #local(pathOrIri: string): string {
@@ -346,7 +401,7 @@ export class FolderFiles implements Files {
       if (opening === undefined) return undefined;
       return new Uint8Array(
         await timedAside("files.read.file", () =>
-          readFile(opening.path, { flag: opening.flag }),
+          retried(() => readFile(opening.path, { flag: opening.flag })),
         ),
       );
     } catch (error) {
@@ -440,9 +495,41 @@ export class FolderFiles implements Files {
     return this.#again(pathOrIri, () => this.#write(pathOrIri, bytes, false));
   }
 
-  /** As `write`, the bytes flushed to storage before the rename, and the folder after it where the system lets one be. */
+  /** As `write`, the bytes flushed to storage before the rename, and the name after it (the folder, or on Windows the file). */
   writeFlushed(pathOrIri: string, bytes: Uint8Array): Promise<void> {
     return this.#again(pathOrIri, () => this.#write(pathOrIri, bytes, true));
+  }
+
+  /**
+   * Flushes the bytes of each file there is to storage, several at once, then each folder they are in, except on Windows,
+   * which opens no folder for a flush: there a file's own flush writes its directory entry with it, on NTFS, as
+   * `flushedEntry` relies on. A file another
+   * process removed since it was written is passed over. Under Node's permission model, which refuses `fsync` on a
+   * handle, it flushes nothing, and needs to flush nothing: every write there goes to storage as it is made.
+   */
+  async flush(pathsOrIris: readonly string[]): Promise<void> {
+    if (process.permission !== undefined) return;
+    const folders = new Set<string>();
+    await Promise.all(
+      pathsOrIris.map(async (pathOrIri) => {
+        const at = await this.#removable(pathOrIri);
+        if (at === undefined) return;
+        try {
+          const handle = await retried(() => open(at, "r+"));
+          try {
+            await handle.sync();
+          } finally {
+            await handle.close();
+          }
+          folders.add(dirname(at));
+        } catch (error) {
+          if (!absent(error)) throw this.#stopped(error, pathOrIri);
+        }
+      }),
+    );
+    await Promise.all(
+      [...folders].map((folder) => flushedFolder(folder, this.#host)),
+    );
   }
 
   /**
@@ -485,7 +572,7 @@ export class FolderFiles implements Files {
     );
     try {
       await timedAside("files.write.file", () =>
-        flush
+        flush || process.permission !== undefined
           ? writtenAndFlushed(writing, bytes, this.#refuse)
           : writeFile(writing, bytes, this.#refuse ? { flag: "wx" } : {}),
       );
@@ -498,19 +585,32 @@ export class FolderFiles implements Files {
         state.renames -= 1;
         settled(local, state);
       }
-      if (flush) await flushedFolder(dirname(at));
+      if (flush) await flushedEntry(at, this.#host);
     } catch (error) {
       await rm(writing, { force: true }).catch(() => undefined);
       throw error;
     }
   }
 
-  /** Writes the file only when none is at its path, whole or not at all; false when one is. */
-  writeNew(pathOrIri: string, bytes: Uint8Array): Promise<boolean> {
-    return this.#again(pathOrIri, () => this.#writeNew(pathOrIri, bytes));
+  /**
+   * Writes the file only when none is at its path, whole or not at all; false when one is. When `flushed`, its bytes are
+   * on storage before the link and its folder's entry after it, where the system lets one be flushed.
+   */
+  writeNew(
+    pathOrIri: string,
+    bytes: Uint8Array,
+    flushed = false,
+  ): Promise<boolean> {
+    return this.#again(pathOrIri, () =>
+      this.#writeNew(pathOrIri, bytes, flushed),
+    );
   }
 
-  async #writeNew(pathOrIri: string, bytes: Uint8Array): Promise<boolean> {
+  async #writeNew(
+    pathOrIri: string,
+    bytes: Uint8Array,
+    flushed: boolean,
+  ): Promise<boolean> {
     const at = await this.#writable(pathOrIri);
     const writing = join(
       dirname(at),
@@ -518,9 +618,12 @@ export class FolderFiles implements Files {
     );
     try {
       await timedAside("files.write.file", () =>
-        writeFile(writing, bytes, this.#refuse ? { flag: "wx" } : {}),
+        flushed || process.permission !== undefined
+          ? writtenAndFlushed(writing, bytes, this.#refuse)
+          : writeFile(writing, bytes, this.#refuse ? { flag: "wx" } : {}),
       );
       await link(writing, at);
+      if (flushed) await flushedEntry(at, this.#host);
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;

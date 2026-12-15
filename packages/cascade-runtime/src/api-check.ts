@@ -6,6 +6,7 @@ import {
   JUDGE_VERDICTS,
   SCHEMAS,
   VERDICTS,
+  WRITE_CALLS,
   CALL_KEYS,
   type JudgeVerdict,
   type WriteCallName,
@@ -203,6 +204,28 @@ function refusalOf(
   const what = described(problem.parentSchema, file);
   const at = pathOf(problem.instancePath);
   return `${at === "" ? subject : at} ${takes(problem)}${what === undefined ? "" : `: ${what}`}. It got ${shown(problem.data)}.`;
+}
+
+/**
+ * Loads ajv and compiles the check of each body a write call takes, one at a time with the event loop given back between,
+ * so that the first `bodyRefusal` of a session costs what a later one does. Never rejects: a check that cannot be made is
+ * made, and refused, by the call that needs it.
+ */
+export async function warmBodyChecks(): Promise<void> {
+  try {
+    const ajv = await ownAjv();
+    for (const call of WRITE_CALLS) {
+      const file = `${call}.schema.json`;
+      const defs =
+        call === "judge" ? ["judgment", ...Object.keys(VERDICTS)] : ["request"];
+      for (const def of defs) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        ajv.getSchema(`${idOf(file)}#/$defs/${def}`);
+      }
+    }
+  } catch {
+    // The call that needs a check makes it again.
+  }
 }
 
 /**

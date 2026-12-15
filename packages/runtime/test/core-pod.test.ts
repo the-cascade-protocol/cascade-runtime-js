@@ -3,6 +3,14 @@ import { before, describe, it } from "node:test";
 import { appleHealthExport } from "@cascade-runtime/apple-health";
 import { archivedFiles } from "../src/archives.js";
 import { CorePod, type CorePodOptions, podRevision } from "../src/core-pod.js";
+import {
+  type DeriveKey,
+  EncryptedFiles,
+  madeNewPod,
+  newHeader,
+  SEALED_INDEX,
+  SealedIndex,
+} from "../src/encryption.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { parseGraph } from "../src/graph.js";
 import { randomId } from "../src/ids.js";
@@ -10,6 +18,7 @@ import type { Layout } from "../src/layout.js";
 import { storeKept } from "../src/node/store-kept.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { StepWrites } from "../src/pod.js";
+import { Refusal } from "../src/refusal.js";
 import type { Triple } from "../src/rdf.js";
 import { References } from "../src/references.js";
 import {
@@ -663,6 +672,270 @@ describe("Keeping the store after a step · CorePod.create()", () => {
   });
 });
 
+/** Files whose commit at the end of the outermost `together` is refused, as another opening's write refuses it: what the call wrote is gone. */
+class RefusingCommit extends MemoryFiles {
+  refuse = false;
+  #depth = 0;
+
+  async together<T>(run: () => Promise<T>): Promise<T> {
+    this.#depth += 1;
+    const held = new Map<string, Uint8Array>();
+    if (this.#depth === 1 && this.refuse)
+      for (const path of await this.list(""))
+        held.set(path, (await this.read(path)) ?? new Uint8Array());
+    try {
+      const result = await run();
+      if (this.#depth === 1 && this.refuse) {
+        await this.remove(await this.list(""));
+        for (const [path, bytes] of held) await this.write(path, bytes);
+        throw new Refusal("the pod was written by another opening");
+      }
+      return result;
+    } finally {
+      this.#depth -= 1;
+    }
+  }
+}
+
+/**
+ * Files that count what a write call writes inside its `together`, and throw at the write after `failAfter` of them, as a
+ * disk that fills does. Its commit then stands, or, when `refuse` is set, is refused as another opening's write refuses
+ * it, and what the call wrote is gone.
+ */
+class FailingCall extends MemoryFiles {
+  refuse = false;
+  failAfter = Infinity;
+  writes = 0;
+  #depth = 0;
+
+  #counted(): void {
+    if (this.#depth === 0) return;
+    this.writes += 1;
+    if (this.writes > this.failAfter) throw new Error("the disk is full");
+  }
+
+  override async write(path: string, bytes: Uint8Array): Promise<void> {
+    this.#counted();
+    return super.write(path, bytes);
+  }
+
+  override async writeNew(path: string, bytes: Uint8Array): Promise<boolean> {
+    this.#counted();
+    return super.writeNew(path, bytes);
+  }
+
+  async together<T>(run: () => Promise<T>): Promise<T> {
+    this.#depth += 1;
+    if (this.#depth === 1) this.writes = 0;
+    const held = new Map<string, Uint8Array>();
+    if (this.#depth === 1 && this.refuse)
+      for (const path of await this.list(""))
+        held.set(path, (await this.read(path)) ?? new Uint8Array());
+    try {
+      return await run();
+    } catch (error) {
+      if (this.#depth === 1 && this.refuse) {
+        const limit = this.failAfter;
+        this.failAfter = Infinity;
+        await this.remove(await this.list(""));
+        for (const [path, bytes] of held) await this.write(path, bytes);
+        this.failAfter = limit;
+      }
+      throw error;
+    } finally {
+      this.#depth -= 1;
+    }
+  }
+}
+
+/**
+ * Files whose commit lands and then throws, as a flush of a name does that fails after the link: everything the call wrote
+ * stays, and the call still fails with an error that is no refusal.
+ */
+class LandingThenThrowing extends MemoryFiles {
+  throws = false;
+  #depth = 0;
+
+  async together<T>(run: () => Promise<T>): Promise<T> {
+    this.#depth += 1;
+    try {
+      const result = await run();
+      if (this.#depth === 1 && this.throws)
+        throw new Error("the name could not be flushed");
+      return result;
+    } finally {
+      this.#depth -= 1;
+    }
+  }
+}
+
+describe("A write call that throws, or whose commit is refused · CorePod", () => {
+  const entry = async (name: string) => {
+    const source = await vocabulary();
+    const path = `runtime/scripted-input/cleo/entries/${name}.ttl`;
+    return {
+      bytes: (await source.read(path)) ?? new Uint8Array(),
+      base: source.iri + path,
+      name: path,
+    };
+  };
+
+  /** The acts the pod holds make one chain: one head, and no act naming a parent the pod does not hold. */
+  async function assertChained(files: Files, pod: CorePod, count: number) {
+    const snapshots = new Set<string>();
+    const parents = new Set<string>();
+    for (const path of await files.list(""))
+      if (path.endsWith(".ttl")) {
+        const { triples } = await parseGraph(
+          (await files.read(path)) ?? new Uint8Array(),
+          ADDRESS + path,
+          newStore,
+        );
+        for (const [s, p, o] of triples) {
+          if (p.value === RDF_TYPE && o.value === `${CASCADE}Snapshot`)
+            snapshots.add(s.value);
+          if (
+            p.value === `${CASCADE}firstParentSnapshot` ||
+            p.value === `${CASCADE}mergedParentSnapshot`
+          )
+            parents.add(o.value);
+        }
+      }
+    assert.equal(snapshots.size, count);
+    assert.deepEqual(
+      [...snapshots].filter((snapshot) => !parents.has(snapshot)),
+      [pod.head?.snapshot],
+    );
+    assert.deepEqual(
+      [...parents].filter((parent) => !snapshots.has(parent)),
+      [],
+    );
+  }
+
+  it("leaves the writer's head and the acts it chains from as they were when the commit is refused, so that the next act chains from the last act the pod holds", async () => {
+    const files = new RefusingCommit(ADDRESS);
+    const pod = new CorePod(await options(files));
+    assert.equal((await pod.create()).refused, undefined);
+    assert.equal((await pod.enter(await entry("entry"))).refused, undefined);
+    const held = pod.head?.snapshot;
+    files.refuse = true;
+    await assert.rejects(
+      pod.enter(await entry("second-entry")),
+      /written by another opening/,
+    );
+    files.refuse = false;
+    assert.equal(pod.head?.snapshot, held);
+    assert.equal(
+      (await pod.enter(await entry("third-entry"))).refused,
+      undefined,
+    );
+    await assertChained(files, pod, 2);
+  });
+
+  it("chains the next act from what the pod holds when a commit lands and still throws, so that one chain holds every write", async () => {
+    const files = new LandingThenThrowing(ADDRESS);
+    const pod = new CorePod(await options(files));
+    await pod.create();
+    await pod.enter(await entry("entry"));
+    files.throws = true;
+    await assert.rejects(
+      pod.enter(await entry("second-entry")),
+      /could not be flushed/,
+    );
+    files.throws = false;
+    assert.equal(
+      (await pod.enter(await entry("third-entry"))).refused,
+      undefined,
+    );
+    await assertChained(files, pod, 3);
+  });
+
+  /** A sealed pod, whose commit of its index is made and then fails to flush the name of the file, as the fsync of a folder does after a link. */
+  it("chains the next act from the acts the pod holds when the pod's index lands and its name then fails to flush, and a pod opened again holds one chain with every write", async () => {
+    const derive: DeriveKey = async (secret, salt) =>
+      new Uint8Array(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new Uint8Array([...secret, ...salt]),
+        ),
+      );
+    const SECRET = "abacus abdomen abdominal abide abiding zoom";
+    class FlushFailing extends MemoryFiles {
+      failing = false;
+      override async writeNew(
+        path: string,
+        bytes: Uint8Array,
+        flushed?: boolean,
+      ): Promise<boolean> {
+        const made = await super.writeNew(path, bytes);
+        if (this.failing && made && path.startsWith(`${SEALED_INDEX}/`)) {
+          this.failing = false;
+          throw Object.assign(new Error("EIO: the folder did not flush"), {
+            code: "EIO",
+          });
+        }
+        void flushed;
+        return made;
+      }
+    }
+    const raw = new FlushFailing(ADDRESS);
+    const made = await newHeader(SECRET, derive);
+    assert.ok(await madeNewPod(raw, made));
+    const opened = async () => {
+      const index = await SealedIndex.open(raw, made.key);
+      return new EncryptedFiles(raw, index.key, { index });
+    };
+    const files = await opened();
+    const pod = new CorePod(await options(files));
+    await pod.create();
+    await pod.enter(await entry("entry"));
+    raw.failing = true;
+    await assert.rejects(
+      pod.enter(await entry("second-entry")),
+      /did not flush/,
+    );
+    const third = await pod.enter(await entry("third-entry"));
+    assert.equal(third.refused, undefined);
+    await assertChained(files, pod, 3);
+
+    await assertChained(await opened(), pod, 3);
+  });
+
+  /**
+   * The call's last write throws, after its act is written and the head has moved to it: the pod's commit, which the call
+   * does not see, makes the act or, when another opening's write refuses it, drops it. The next act chains from what the
+   * pod holds either way.
+   */
+  for (const refused of [true, false])
+    it(`chains the next act from the last act the pod holds when a call throws after writing its act and its commit is ${refused ? "refused" : "made"}`, async () => {
+      const counting = new FailingCall(ADDRESS);
+      const counted = new CorePod(await options(counting));
+      await counted.create();
+      await counted.enter(await entry("entry"));
+      await counted.enter(await entry("second-entry"));
+      const total = counting.writes;
+      assert.ok(total > 1, `${total} writes`);
+
+      const files = new FailingCall(ADDRESS);
+      const pod = new CorePod(await options(files));
+      await pod.create();
+      await pod.enter(await entry("entry"));
+      files.refuse = refused;
+      files.failAfter = total - 1;
+      await assert.rejects(
+        pod.enter(await entry("second-entry")),
+        /the disk is full/,
+      );
+      files.failAfter = Infinity;
+      files.refuse = false;
+      assert.equal(
+        (await pod.enter(await entry("third-entry"))).refused,
+        undefined,
+      );
+      await assertChained(files, pod, refused ? 2 : 3);
+    });
+});
+
 describe("Filing what a person states · CorePod.judge()", () => {
   const SALLY = "urn:uuid:143730b3-312d-8238-842b-750e73ed9da6";
   const ENTERER = `${CASCADE}EntererRole`;
@@ -896,5 +1169,47 @@ describe("The pod's revision · podRevision()", () => {
     assert.equal(await podRevision(pod, laidOut, ADDRESS), first);
     await pod.write("records/b.ttl", body("<urn:x:a> <urn:x:b> <urn:x:d> ."));
     assert.notEqual(await podRevision(pod, laidOut, ADDRESS), first);
+  });
+});
+
+describe("Reading what a pod's first write reads as it opens · CorePod.warm()", () => {
+  it("reads the vocabulary's shapes and the tables' versions, so that the first entry reads none of them again, and never rejects", async () => {
+    const files = await vocabulary();
+    const { story, folder } = await storyFrom(
+      "runtime/matcher.feature",
+      "three records of one code are two judgments, each record compared with those taken before it",
+    );
+    const reads: string[] = [];
+    const counting: Files = {
+      iri: files.iri,
+      read: (path) => {
+        reads.push(path);
+        return files.read(path);
+      },
+      write: (path, bytes) => files.write(path, bytes),
+      list: (path) => files.list(path),
+    };
+    const core = new CorePod({
+      ...(await options(new MemoryFiles(story.address))),
+      address: story.address,
+      subject: story.subject,
+      vocabulary: counting,
+      references: () =>
+        References.of(files, `${folder}/references/`, newStore, files),
+    });
+    await core.warm();
+    const warmed = reads.length;
+    assert.ok(warmed > 0, "nothing was read");
+    assert.equal((await core.create()).refused, undefined);
+    const path = "runtime/scripted-input/cleo/entries/entry.ttl";
+    const entered = await core.enter({
+      bytes: (await files.read(path)) ?? new Uint8Array(),
+      base: files.iri + path,
+      name: path,
+    });
+    assert.equal(entered.refused, undefined, entered.refused);
+    assert.deepEqual(reads.slice(warmed), []);
+    const broken = new CorePod(await options(new MemoryFiles(ADDRESS)));
+    await broken.warm();
   });
 });

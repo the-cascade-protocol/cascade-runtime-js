@@ -19,7 +19,7 @@ import {
   UPGRADE_CLAIM,
   Unopened,
 } from "../src/encryption.js";
-import { type Files, MemoryFiles, sameBytes } from "../src/files.js";
+import { type Files, MemoryFiles, sameBytes, under } from "../src/files.js";
 import { FolderFiles } from "../src/node/folder-files.js";
 import { Refusal } from "../src/step.js";
 
@@ -168,8 +168,46 @@ async function readAs(pod: Files): Promise<string[][]> {
 /** The files a pod stores under keyed names. */
 const keyed = async (files: Files) =>
   (await files.list("sealed")).filter(
-    (path) => !path.startsWith(`${SEALED_INDEX}/`),
+    (path) => !path.startsWith(`${SEALED_INDEX}/`) && path !== "sealed/tip",
   );
+
+/** The files with no `writeNew`, as a host is that writes a file in place, where a stop can leave one cut short. */
+function inPlace(memory: MemoryFiles): Files {
+  return {
+    iri: memory.iri,
+    read: (path) => memory.read(path),
+    write: (path, bytes) => memory.write(path, bytes),
+    replace: (path, bytes, holds) => memory.replace(path, bytes, holds),
+    remove: (paths) => memory.remove(paths),
+    list: (folder) => memory.list(folder),
+  };
+}
+
+/** The files, each write that must reach storage, each flush and each removal, in the order asked. */
+function recording(memory: MemoryFiles, events: string[]): Files {
+  return {
+    iri: memory.iri,
+    read: (path) => memory.read(path),
+    write: (path, bytes) => memory.write(path, bytes),
+    writeFlushed: (path, bytes) => {
+      events.push(`writeFlushed ${path}`);
+      return memory.write(path, bytes);
+    },
+    writeNew: (path, bytes, flushed) => {
+      events.push(`writeNew ${path}${flushed === true ? " flushed" : ""}`);
+      return memory.writeNew(path, bytes);
+    },
+    flush: async (paths) => {
+      events.push(`flush ${[...paths].sort().join(" ")}`);
+    },
+    replace: (path, bytes, holds) => memory.replace(path, bytes, holds),
+    remove: (paths) => {
+      events.push(`remove ${[...paths].sort().join(" ")}`);
+      return memory.remove(paths);
+    },
+    list: (folder) => memory.list(folder),
+  };
+}
 
 /** The stored index the pod reads: the last one written, its path and bytes. */
 async function storedIndex(files: Files): Promise<[string, Uint8Array]> {
@@ -206,17 +244,26 @@ class StoppingFiles implements Files {
     this.stopAt = undefined;
   }
 
-  read(path: string) {
-    return this.memory.read(path);
+  /** The bytes written to, and read from, the files of the sealed index. */
+  indexWritten = 0;
+  indexRead = 0;
+
+  async read(path: string) {
+    const bytes = await this.memory.read(path);
+    if (path.startsWith(`${SEALED_INDEX}/`))
+      this.indexRead += bytes?.length ?? 0;
+    return bytes;
   }
 
   async write(path: string, bytes: Uint8Array) {
     this.#change("write", path);
+    if (path.startsWith(`${SEALED_INDEX}/`)) this.indexWritten += bytes.length;
     return this.memory.write(path, bytes);
   }
 
   async writeNew(path: string, bytes: Uint8Array) {
     this.#change("writeNew", path);
+    if (path.startsWith(`${SEALED_INDEX}/`)) this.indexWritten += bytes.length;
     return this.memory.writeNew(path, bytes);
   }
 
@@ -226,6 +273,7 @@ class StoppingFiles implements Files {
     holds: Uint8Array | undefined,
   ) {
     this.#change("replace", path);
+    if (path.startsWith(`${SEALED_INDEX}/`)) this.indexWritten += bytes.length;
     return this.memory.replace(path, bytes, holds);
   }
 
@@ -296,6 +344,102 @@ class Interleaving implements Files {
 
   list(folder: string) {
     return this.memory.list(folder);
+  }
+}
+
+/**
+ * Files that keep what is written and what has reached storage apart, and lose power at the call numbered `cutAt` once
+ * `arm` is called: that call and every one after it throw, and `crashed` is what a disk holds then. A write reaches storage
+ * only through `writeFlushed`, a `writeNew` asked to flush, or `flush` of its path; a file written and not flushed is, after
+ * the cut, absent or its earlier bytes (`absent`), or there and empty (`empty`), as a journal that kept the name and not the
+ * bytes leaves it. A removal reaches storage at once, the order that does the most harm.
+ */
+class PowerCut implements Files {
+  readonly iri = "urn:test:pod/";
+  readonly #live = new Map<string, Uint8Array>();
+  readonly #stored = new Map<string, Uint8Array>();
+  readonly #loose = new Set<string>();
+  #calls = 0;
+  #armed = false;
+  cutAt = Infinity;
+  steps = 0;
+
+  /** Everything written so far has reached storage, and the calls are counted from here. */
+  arm(): void {
+    for (const [path, bytes] of this.#live) this.#stored.set(path, bytes);
+    this.#loose.clear();
+    this.#armed = true;
+    this.#calls = 0;
+  }
+
+  get cut(): boolean {
+    return this.#calls >= this.cutAt;
+  }
+
+  #change(kind: string, path: string): void {
+    if (!this.#armed) return;
+    this.#calls += 1;
+    this.steps = this.#calls;
+    if (this.cut) throw new Error(`power cut at ${kind} ${path}`);
+  }
+
+  /** What the disk holds after the cut. */
+  async crashed(loose: "absent" | "empty"): Promise<MemoryFiles> {
+    const disk = new MemoryFiles(this.iri);
+    const held = new Map(this.#stored);
+    if (loose === "empty")
+      for (const path of this.#loose)
+        if (this.#live.has(path)) held.set(path, new Uint8Array());
+    for (const [path, bytes] of held) await disk.write(path, bytes);
+    return disk;
+  }
+
+  async read(path: string) {
+    return this.#live.get(path);
+  }
+
+  async write(path: string, bytes: Uint8Array) {
+    this.#change("write", path);
+    this.#live.set(path, bytes);
+    this.#loose.add(path);
+  }
+
+  async writeFlushed(path: string, bytes: Uint8Array) {
+    this.#change("writeFlushed", path);
+    this.#live.set(path, bytes);
+    this.#stored.set(path, bytes);
+    this.#loose.delete(path);
+  }
+
+  async writeNew(path: string, bytes: Uint8Array, flushed = false) {
+    this.#change("writeNew", path);
+    if (this.#live.has(path)) return false;
+    this.#live.set(path, bytes);
+    if (flushed) this.#stored.set(path, bytes);
+    else this.#loose.add(path);
+    return true;
+  }
+
+  async flush(paths: readonly string[]) {
+    this.#change("flush", paths.join(" "));
+    for (const path of paths) {
+      const bytes = this.#live.get(path);
+      if (bytes !== undefined) this.#stored.set(path, bytes);
+      this.#loose.delete(path);
+    }
+  }
+
+  async remove(paths: readonly string[]) {
+    for (const path of paths) {
+      this.#change("remove", path);
+      this.#live.delete(path);
+      this.#stored.delete(path);
+      this.#loose.delete(path);
+    }
+  }
+
+  async list(folder: string) {
+    return [...this.#live.keys()].filter((path) => under(folder, path)).sort();
   }
 }
 
@@ -445,7 +589,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         stored.filter(
           (path) => !/^sealed\/[0-9a-f]{2}\/[0-9a-f]{62}$/.test(path),
         ),
-        ["README.md", `${SEALED_INDEX}/1`, HEADER],
+        ["README.md", `${SEALED_INDEX}/1`, "sealed/tip", HEADER],
       );
       assert.deepEqual(await readAs(pod), WRITTEN);
     });
@@ -631,8 +775,9 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         [
           "the index cut short",
           async ({ files }) => {
-            const [path, index] = await storedIndex(files);
-            await files.write(path, index.subarray(0, 40));
+            const [path] = (await files.list(SEALED_INDEX)).sort();
+            const index = (await files.read(path ?? "")) ?? new Uint8Array();
+            await files.write(path ?? "", index.subarray(0, 40));
             return reopened(files);
           },
         ],
@@ -1082,5 +1227,496 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       assert.equal(await versionIn(files), "1.2");
       assert.deepEqual(await files.list(""), held);
     });
+  });
+});
+
+/** A new 1.3 pod in the files, holding `count` records written in one `writeAll`: its index is as long as its files are many. */
+async function longPod(files: Files, count: number) {
+  const made = await newHeader(SECRET, derive);
+  assert.ok(await madeNewPod(files, made));
+  const index = await SealedIndex.open(files, made.key);
+  const pod = new EncryptedFiles(files, made.key, { index });
+  await pod.writeAll(
+    Array.from(
+      { length: count },
+      (_, n) => [`records/${n}.ttl`, encoded(`<#r${n}> a <#R> .`)] as const,
+    ),
+  );
+  return { files, key: made.key, index, pod };
+}
+
+const note = (n: number) =>
+  [`notes/${n}.ttl`, encoded(`<#n${n}> <#b> <#c> .`)] as const;
+
+const NOTES = (count: number) =>
+  Array.from({ length: count }, (_, n) => `notes/${n}.ttl`);
+
+/** `text` sealed as an index of a runtime before the append-only one sealed it: bound to `cascade-pod-index`, `3`. */
+async function earlierIndex(key: PodKey, plain: string): Promise<Uint8Array> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      tagLength: 128,
+      additionalData: new Uint8Array([
+        ...encoded("cascade-pod-index"),
+        0,
+        ...encoded("3"),
+      ]),
+    },
+    key.key,
+    encoded(plain),
+  );
+  return new Uint8Array([...iv, ...new Uint8Array(sealed)]);
+}
+
+/**
+ * A sealed index that is a whole index and the small deltas appended after it: a write names only the files it wrote,
+ * so it costs the same in a pod of 200 files and of 2,000; a whole index is written again after 64 deltas and when the
+ * session is settled; one commit holds all that a call writes; and a delta cut short, or a write that stopped, leaves
+ * every earlier commit.
+ */
+describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () => {
+  describe("when a pod's files are written", () => {
+    it("appends a delta of a few hundred bytes and reads back only the delta, in a pod of 200 files as in one of 2,000", async () => {
+      const costs: { written: number; read: number }[] = [];
+      for (const count of [200, 2000]) {
+        const files = new StoppingFiles();
+        const { pod } = await longPod(files, count);
+        await pod.write(...note(0));
+        const [written, read] = [files.indexWritten, files.indexRead];
+        await pod.write(...note(1));
+        costs.push({
+          written: files.indexWritten - written,
+          read: files.indexRead - read,
+        });
+      }
+      for (const { written, read } of costs) {
+        assert.ok(written > 0 && written < 1024, JSON.stringify(costs));
+        assert.ok(read < 1024, JSON.stringify(costs));
+      }
+      assert.ok(
+        Math.abs((costs[0]?.written ?? 0) - (costs[1]?.written ?? 0)) < 64,
+        JSON.stringify(costs),
+      );
+    });
+
+    it("writes the whole index again after 64 deltas, and at `settle`, which leaves one index file that opens with every file", async () => {
+      const files = new StoppingFiles();
+      const { pod } = await longPod(files, 200);
+      let most = 0;
+      for (let n = 0; n < 150; n++) {
+        await pod.write(...note(n));
+        most = Math.max(most, (await files.list(SEALED_INDEX)).length);
+      }
+      assert.ok(most > 10, `the index files at most: ${most}`);
+      assert.ok(most <= 66, `the index files at most: ${most}`);
+      await pod.settle();
+      assert.equal((await files.list(SEALED_INDEX)).length, 1);
+      const again = await reopened(files);
+      assert.deepEqual(await again.list("notes"), NOTES(150).sort());
+      assert.equal((await again.list("records")).length, 200);
+      assert.equal(text(await again.read("notes/149.ttl")), text(note(149)[1]));
+    });
+
+    it("opens a pod whose last writes were deltas, with every file written, and writes on from it", async () => {
+      const files = new MemoryFiles("urn:test:pod/");
+      const { pod } = await longPod(files, 200);
+      for (let n = 0; n < 5; n++) await pod.write(...note(n));
+      const again = await reopened(files);
+      assert.deepEqual(await again.list("notes"), NOTES(5));
+      await again.write(...note(5));
+      assert.deepEqual(await (await reopened(files)).list("notes"), NOTES(6));
+    });
+  });
+
+  describe("when a call writes several times at once · EncryptedFiles.together()", () => {
+    it("commits once for every write it makes, which it reads and lists as written, and another opening sees none of until it returns", async () => {
+      const files = new StoppingFiles();
+      const { pod } = await longPod(files, 200);
+      const before = files.indexWrites();
+      await pod.together(async () => {
+        await pod.write(...note(0));
+        await pod.writeAll([note(1), note(2)]);
+        await pod.write(...note(0));
+        assert.equal(text(await pod.read("notes/2.ttl")), text(note(2)[1]));
+        assert.deepEqual(await pod.list("notes"), NOTES(3));
+        assert.deepEqual(await (await reopened(files)).list("notes"), []);
+      });
+      assert.equal(files.indexWrites() - before, 1);
+      const fresh = await reopened(files);
+      assert.deepEqual(await fresh.list("notes"), NOTES(3));
+      assert.equal(text(await fresh.read("notes/0.ttl")), text(note(0)[1]));
+      assert.equal(
+        (await keyed(files)).length,
+        203,
+        "the file written twice is stored once",
+      );
+    });
+
+    it("commits what was written when the call throws, and throws what it threw", async () => {
+      const files = new MemoryFiles("urn:test:pod/");
+      const { pod } = await longPod(files, 200);
+      await assert.rejects(
+        pod.together(async () => {
+          await pod.write(...note(0));
+          throw new Error("the call failed");
+        }),
+        /the call failed/,
+      );
+      assert.deepEqual(await (await reopened(files)).list("notes"), NOTES(1));
+    });
+
+    it("refuses the call's commit, saying to open the pod again, when another opening wrote since, and leaves the pod as the other wrote it", async () => {
+      const files = new MemoryFiles("urn:test:pod/");
+      const { pod } = await longPod(files, 200);
+      const other = await reopened(files);
+      await other.write(...note(9));
+      await assert.rejects(
+        pod.together(async () => {
+          await pod.write(...note(0));
+        }),
+        AGAIN,
+      );
+      const fresh = await reopened(files);
+      assert.deepEqual(await fresh.list("notes"), NOTES(10).slice(9));
+      assert.equal(
+        (await keyed(files)).length,
+        201,
+        "nothing the refused call wrote is left",
+      );
+    });
+  });
+
+  describe("when a write stops part way, or a delta is cut short", () => {
+    it("leaves, wherever a call that writes three times stops, a pod holding all of the call or none of it, and every earlier commit", async () => {
+      const call = (pod: EncryptedFiles) =>
+        pod.together(async () => {
+          await pod.write(...note(0));
+          await pod.writeAll([note(1), note(2)]);
+          await pod.write("notes/0.ttl", encoded("<#n0> <#b> <#d> ."));
+        });
+      const probe = new StoppingFiles();
+      const { pod: whole } = await longPod(probe, 200);
+      const before = probe.changes.length;
+      await call(whole);
+      const steps = probe.changes.length - before;
+      assert.ok(steps >= 6, probe.changes.slice(before).join("\n"));
+      const held: string[] = [];
+      for (let stop = 1; stop <= steps; stop++) {
+        const files = new StoppingFiles();
+        const { pod } = await longPod(files, 200);
+        await pod.write(...note(7));
+        files.stopAt = files.changes.length + stop;
+        await call(pod).catch(() => undefined);
+        files.restart();
+        const again = await reopened(files);
+        const notes = (await again.list("notes")).filter(
+          (path) => path !== note(7)[0],
+        );
+        assert.ok(
+          notes.length === 0 || notes.length === 3,
+          `stopped at ${stop}: ${notes.join(" ")}`,
+        );
+        held.push(notes.length === 0 ? "none" : "all");
+        assert.equal((await again.list("records")).length, 200);
+        assert.equal(text(await again.read("notes/7.ttl")), text(note(7)[1]));
+        await again.write(...note(8));
+        const written = await reopened(files);
+        assert.ok((await written.list("notes")).includes("notes/8.ttl"));
+        assert.equal(
+          (await keyed(files)).length,
+          notes.length === 0 ? 202 : 205,
+          `stopped at ${stop}: what the stop left is removed`,
+        );
+      }
+      assert.ok(held.includes("none") && held.includes("all"), held.join(" "));
+    });
+
+    it("keeps every earlier commit, ignoring the last delta, when it is cut at any byte of it, on files with no `writeNew`, and writes on from there", async () => {
+      const fresh = async () => {
+        const files = inPlace(new MemoryFiles("urn:test:pod/"));
+        const { pod } = await longPod(files, 200);
+        for (let n = 0; n < 3; n++) await pod.write(...note(n));
+        const [path, delta] = await storedIndex(files);
+        return { files, path, delta };
+      };
+      const { delta } = await fresh();
+      const length = delta.length;
+      for (const keep of [
+        0,
+        1,
+        11,
+        12,
+        13,
+        Math.floor(length / 2),
+        length - 17,
+        length - 16,
+        length - 1,
+      ]) {
+        const { files, path } = await fresh();
+        await files.write(path, delta.subarray(0, keep));
+        const again = await reopened(files);
+        assert.deepEqual(await again.list("notes"), NOTES(2), `cut at ${keep}`);
+        assert.equal(text(await again.read("notes/1.ttl")), text(note(1)[1]));
+        assert.equal((await again.list("records")).length, 200);
+        await again.write(...note(5));
+        await again.settle();
+        const written = await reopened(files);
+        assert.deepEqual(
+          await written.list("notes"),
+          ["notes/0.ttl", "notes/1.ttl", "notes/5.ttl"],
+          `cut at ${keep}, written on`,
+        );
+        assert.equal(
+          (await keyed(files)).length,
+          203,
+          `cut at ${keep}: the file the cut delta named is removed`,
+        );
+      }
+    });
+
+    it("refuses with `changed outside the runtime`, on files that write an index whole or not at all, a pod whose last delta is cut short or junk, or is gone with the files it named", async () => {
+      const outcomes: string[] = [];
+      for (const damage of ["cut", "junk", "gone"] as const) {
+        const files = new MemoryFiles("urn:test:pod/");
+        const { pod } = await longPod(files, 200);
+        for (let n = 0; n < 2; n++) await pod.write(...note(n));
+        const before = new Set(await keyed(files));
+        await pod.write(...note(2));
+        const named = (await keyed(files)).filter((path) => !before.has(path));
+        assert.equal(named.length, 1, named.join(" "));
+        const [path, delta] = await storedIndex(files);
+        if (damage === "gone") await files.remove([path, ...named]);
+        else
+          await files.write(
+            path,
+            damage === "cut"
+              ? delta.subarray(0, delta.length - 1)
+              : crypto.getRandomValues(new Uint8Array(delta.length)),
+          );
+        outcomes.push(await outcomeOf(reopened(files)));
+      }
+      assert.deepEqual(outcomes, Array(3).fill("changed outside the runtime"));
+    });
+
+    it("flushes the files a commit wrote, then its delta, before it removes anything, and the new whole index before the compaction removes the deltas", async () => {
+      const events: string[] = [];
+      const memory = new MemoryFiles("urn:test:pod/");
+      const { pod } = await longPod(recording(memory, events), 200);
+      await pod.write(...note(0));
+      const before = new Set(await keyed(memory));
+      events.length = 0;
+      await pod.write(note(0)[0], encoded("<#n0> <#b> <#changed> ."));
+      const named = (await keyed(memory)).filter((path) => !before.has(path));
+      assert.equal(named.length, 1, named.join(" "));
+      const removed = events.findIndex((event) => event.startsWith("remove "));
+      assert.ok(removed > 0, events.join("\n"));
+      const first = (prefix: string) =>
+        events.findIndex((event) => event.startsWith(prefix));
+      assert.ok(
+        first(`flush ${named[0]}`) >= 0 &&
+          first(`flush ${named[0]}`) < first("writeNew sealed/index/"),
+        events.join("\n"),
+      );
+      assert.ok(
+        events.some((event) =>
+          /^writeNew sealed\/index\/\d+ flushed$/.test(event),
+        ) && first("writeNew sealed/index/") < removed,
+        events.join("\n"),
+      );
+      events.length = 0;
+      await pod.settle();
+      const compacted = events.findIndex((event) =>
+        event.startsWith("remove "),
+      );
+      assert.ok(compacted > 0, events.join("\n"));
+      assert.ok(
+        events
+          .slice(0, compacted)
+          .some((event) => /^writeNew sealed\/index\/\d+ flushed$/.test(event)),
+        events.join("\n"),
+      );
+    });
+
+    it("opens a pod that stopped between its last delta and the file that marks it, and writes on from it", async () => {
+      const files = new StoppingFiles();
+      const { pod } = await longPod(files, 200);
+      await pod.write(...note(0));
+      const before = files.changes.length;
+      await pod.write(...note(1));
+      const steps = files.changes.slice(before);
+      const marked = steps.findIndex((change) => change.endsWith("/tip"));
+      assert.ok(marked > 0, steps.join("\n"));
+      const again = new StoppingFiles();
+      const { pod: second } = await longPod(again, 200);
+      await second.write(...note(0));
+      again.stopAt = again.changes.length + marked + 1;
+      await second.write(...note(1)).catch(() => undefined);
+      again.restart();
+      const reopenedPod = await reopened(again);
+      assert.deepEqual(await reopenedPod.list("notes"), NOTES(2));
+      await reopenedPod.write(...note(2));
+      assert.deepEqual(await (await reopened(again)).list("notes"), NOTES(3));
+    });
+
+    /**
+     * A commit flushes its delta, name included, before it writes its mark, so a power cut leaves the mark behind the last
+     * delta, never past it: a mark past the last delta the pod holds is a delta taken away, and a pod never rolled back
+     * in silence.
+     */
+    it("opens a pod whose mark is equal to or behind its last delta, and refuses one whose mark names a commit past the last delta it holds", async () => {
+      const copied = async (from: Files): Promise<MemoryFiles> => {
+        const copy = new MemoryFiles(from.iri);
+        for (const path of await from.list(""))
+          await copy.write(path, (await from.read(path)) ?? new Uint8Array());
+        return copy;
+      };
+      const files = new MemoryFiles("urn:test:pod/");
+      const { pod } = await longPod(files, 200);
+      await pod.write(...note(0));
+      const one = await copied(files);
+      await pod.write(...note(1));
+      const two = await copied(files);
+      const tipOne = await one.read("sealed/tip");
+      const tipTwo = await two.read("sealed/tip");
+      assert.ok(tipOne !== undefined && tipTwo !== undefined);
+      assert.notDeepEqual(tipOne, tipTwo);
+
+      assert.deepEqual(await (await reopened(two)).list("notes"), NOTES(2));
+      const behind = await copied(two);
+      await behind.write("sealed/tip", tipOne);
+      assert.deepEqual(await (await reopened(behind)).list("notes"), NOTES(2));
+
+      const ahead = await copied(one);
+      await ahead.write("sealed/tip", tipTwo);
+      assert.equal(
+        await outcomeOf(reopened(ahead)),
+        "changed outside the runtime",
+      );
+    });
+
+    it("refuses with `changed outside the runtime` a pod whose first index file is cut short, or one between the first and the last is cut short or gone", async () => {
+      const outcomes: string[] = [];
+      for (const damage of ["first", "middle", "middle gone"] as const) {
+        const files = new MemoryFiles("urn:test:pod/");
+        const { pod } = await longPod(files, 200);
+        for (let n = 0; n < 3; n++) await pod.write(...note(n));
+        const paths = (await files.list(SEALED_INDEX)).sort();
+        assert.equal(paths.length, 4, paths.join(" "));
+        const path = paths[damage === "first" ? 0 : 2] ?? "";
+        if (damage === "middle gone") await files.remove([path]);
+        else
+          await files.write(
+            path,
+            ((await files.read(path)) ?? new Uint8Array()).subarray(0, 40),
+          );
+        outcomes.push(await outcomeOf(reopened(files)));
+      }
+      assert.deepEqual(outcomes, Array(3).fill("changed outside the runtime"));
+    });
+
+    it("refuses a pod whose index is of an earlier version, with a message that says to import its records again", async () => {
+      const files = new MemoryFiles("urn:test:pod/");
+      const made = await newHeader(SECRET, derive);
+      assert.ok(await madeNewPod(files, made));
+      await files.write(
+        `${SEALED_INDEX}/0`,
+        await earlierIndex(made.key, '{"counter":0,"files":[]}'),
+      );
+      await assert.rejects(
+        reopened(files),
+        (error) =>
+          error instanceof Unopened &&
+          error.outcome === "unsupported version" &&
+          /import/i.test(error.message),
+      );
+    });
+  });
+});
+
+describe("Losing power part way through a write · SealedIndex, EncryptedFiles", () => {
+  /** The calls a pod is written by: each writes two notes, a plaintext file and a manifest, once as a `writeAll` and once rewritten. */
+  const MANIFEST = "views/manifest.ttl";
+  const README = "README.md";
+  const call = (pod: EncryptedFiles, k: number) =>
+    pod.together(async () => {
+      await pod.write(...note(k));
+      await pod.writeAll([note(k + 10), [MANIFEST, encoded(`first ${k}\n`)]]);
+      await pod.write(README, encoded(`readme ${k}\n`));
+      await pod.write(MANIFEST, encoded(`manifest ${k}\n`));
+    });
+  const WORK = ["call 1", "call 2", "call 3", "settle"] as const;
+
+  /** The workload, up to the cut: which of its steps was running, or `WORK.length` when it ended. */
+  async function worked(cutAt: number) {
+    const files = new PowerCut();
+    const { pod } = await longPod(files, 50);
+    await call(pod, 0);
+    files.arm();
+    files.cutAt = cutAt;
+    let running = 0;
+    for (; running < WORK.length;) {
+      try {
+        if (running === 3) await pod.settle();
+        else await call(pod, running + 1);
+      } catch {
+        break;
+      }
+      running += 1;
+      if (files.cut) break;
+    }
+    return { files, running };
+  }
+
+  it("opens, whatever step of a write call or a compaction the power is lost at, with every call that finished, the call that did not whole or not there, and writes on", async () => {
+    const { files: whole, running } = await worked(Infinity);
+    assert.equal(running, WORK.length);
+    const steps = whole.steps;
+    assert.ok(steps >= 20, `${steps} steps`);
+    for (const loose of ["absent", "empty"] as const)
+      for (let cutAt = 1; cutAt <= steps; cutAt++) {
+        const { files, running: at } = await worked(cutAt);
+        const where = `${loose}, cut at step ${cutAt} of ${WORK[at] ?? "the end"}`;
+        const disk = await files.crashed(loose);
+        const again = await reopened(disk);
+        const done = Math.min(at, 3);
+        const notes = await again.list("notes");
+        const calls = [0, 1, 2, 3].filter((k) => notes.includes(note(k)[0]));
+        const held = [0, ...Array.from({ length: done }, (_, n) => n + 1)];
+        const maybe = at < 3 ? [at + 1] : [];
+        assert.ok(
+          held.every((k) => calls.includes(k)) &&
+            calls.every((k) => held.includes(k) || maybe.includes(k)),
+          `${where}: calls held ${calls.join(",")}`,
+        );
+        for (const k of calls) {
+          assert.ok(
+            notes.includes(note(k + 10)[0]),
+            `${where}: call ${k} whole`,
+          );
+          assert.equal(text(await again.read(note(k)[0])), text(note(k)[1]));
+        }
+        const last = Math.max(...calls);
+        assert.equal(
+          text(await again.read(MANIFEST)),
+          `manifest ${last}\n`,
+          where,
+        );
+        const readme = text(await again.read(README));
+        assert.ok(
+          readme === `readme ${last}\n` ||
+            (maybe.length > 0 && readme === `readme ${at + 1}\n`),
+          `${where}: ${readme}`,
+        );
+        assert.equal((await again.list("records")).length, 50, where);
+        await again.write(...note(99));
+        await again.settle();
+        assert.ok(
+          (await (await reopened(disk)).list("notes")).includes(note(99)[0]),
+          where,
+        );
+      }
   });
 });

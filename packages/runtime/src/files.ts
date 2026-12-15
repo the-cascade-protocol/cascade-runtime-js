@@ -19,8 +19,22 @@ export interface Files {
     length: number,
   ): Promise<Uint8Array | undefined>;
   write(pathOrIri: string, bytes: Uint8Array): Promise<void>;
-  /** Writes the file, whole or not at all, only when none is at its path; false when one is. */
-  writeNew?(pathOrIri: string, bytes: Uint8Array): Promise<boolean>;
+  /**
+   * Writes the file, whole or not at all, only when none is at its path; false when one is. When `flushed`, its bytes
+   * reach storage before it is at its path, and its folder's entry before this returns, so that a file at its path after
+   * a power cut is whole.
+   */
+  writeNew?(
+    pathOrIri: string,
+    bytes: Uint8Array,
+    flushed?: boolean,
+  ): Promise<boolean>;
+  /**
+   * Flushes to storage the bytes of each file there is, written already, and the folders' entries: what a host that
+   * leaves its writes to the system does before what depends on them is made or something is removed. A path with no
+   * file is passed over.
+   */
+  flush?(pathsOrIris: readonly string[]): Promise<void>;
   /**
    * Writes every file, or, when one fails, none: where the host has transactions, one of them. Files without it are
    * written one by one, and a failure leaves those before it written.
@@ -50,6 +64,17 @@ export interface Files {
     bytes: Uint8Array,
     holds: Uint8Array | undefined,
   ): Promise<boolean>;
+  /**
+   * Runs `run`, with what the files write while it runs kept back from the host's own record of what they hold, and
+   * recorded together once it returns, or throws: a host whose every write is such a record (an encrypted pod's sealed
+   * index) makes one for a call that writes many times. What was written is read and listed as written meanwhile.
+   */
+  together?<T>(run: () => Promise<T>): Promise<T>;
+  /**
+   * Ends the files' session: what the host keeps in small pieces it writes whole, so that the next opening reads it
+   * in one. Never throws: files that cannot are as they were, and as whole.
+   */
+  settle?(): Promise<void>;
   /** Removes each file there is, and each folder that removing one leaves empty; a path with no file is passed over. */
   remove?(pathsOrIris: readonly string[]): Promise<void>;
   /** The path of every file under the folder, the whole root when it is "", sorted. */
@@ -62,9 +87,23 @@ export function sameBytes(
   other: Uint8Array | undefined,
 ): boolean {
   if (one === undefined || other === undefined) return one === other;
-  return (
-    one.length === other.length && one.every((byte, i) => byte === other[i])
-  );
+  return equalBytes(one, other);
+}
+
+/** Whether the two hold the same bytes: four at a time where both are aligned to words, which is most of the time. */
+export function equalBytes(one: Uint8Array, other: Uint8Array): boolean {
+  const { length } = one;
+  if (length !== other.length) return false;
+  let at = 0;
+  if (length >= 16 && one.byteOffset % 4 === 0 && other.byteOffset % 4 === 0) {
+    const words = Math.floor(length / 4);
+    const ones = new Uint32Array(one.buffer, one.byteOffset, words);
+    const others = new Uint32Array(other.buffer, other.byteOffset, words);
+    for (; at < words; at++) if (ones[at] !== others[at]) return false;
+    at = words * 4;
+  }
+  for (; at < length; at++) if (one[at] !== other[at]) return false;
+  return true;
 }
 
 /** `files.replace`, or, where the files have none, a read and a write, which another writer may come between. */
