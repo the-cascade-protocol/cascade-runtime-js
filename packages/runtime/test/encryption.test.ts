@@ -11,9 +11,11 @@ import {
   type EncryptedFilesOptions,
   HEADER,
   madeNewPod,
+  markName,
   newHeader,
   newPodKey,
   openHeader,
+  type PodKey,
   SEALED_INDEX,
   SealedIndex,
   Unopened,
@@ -93,11 +95,13 @@ async function sealedPod(options?: EncryptedFilesOptions) {
   };
 }
 
-/** The sealed files a pod stores, by their keyed names: all but its header and its index. */
-const keyedFiles = async (memory: Files) =>
-  (await memory.list("sealed")).filter(
-    (path) => !path.startsWith(`${SEALED_INDEX}/`),
+/** The sealed files a pod stores, by their keyed names: all but its header, its index and the mark of its last commit. */
+const keyedFiles = async (memory: Files, key: PodKey) => {
+  const mark = await markName(key);
+  return (await memory.list("sealed")).filter(
+    (path) => !path.startsWith(`${SEALED_INDEX}/`) && path !== mark,
   );
+};
 
 /** A sealed pod holding `a.ttl` and `b/c.ttl`, read through files that record the path of each read made of them once opened. */
 async function countingPod() {
@@ -466,12 +470,12 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
     });
 
     it("throws Unopened, `changed outside the runtime`, naming the path, for two sealed files swapped", async () => {
-      const { memory, files } = await sealedPod();
+      const { memory, files, key } = await sealedPod();
       await files.writeAll([
         ["a.ttl", encoded("<#a> <#b> <#c> .")],
         ["b.ttl", encoded("<#d> <#e> <#f> .")],
       ]);
-      const [one = "", other = ""] = await keyedFiles(memory);
+      const [one = "", other = ""] = await keyedFiles(memory, key);
       const [first, second] = [
         await memory.read(one),
         await memory.read(other),
@@ -570,17 +574,17 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
     });
 
     it("rejects a read of a file whose bytes changed after it was sealed", async () => {
-      const { memory, files } = await sealedPod();
+      const { memory, files, key } = await sealedPod();
       await files.write("a.ttl", encoded("a"));
-      const [stored = ""] = await keyedFiles(memory);
+      const [stored = ""] = await keyedFiles(memory, key);
       await memory.write(stored, encoded("tampered"));
       await assert.rejects(files.read("a.ttl"), /changed outside the runtime/);
     });
 
     it("rejects a write, and a read of a file that no longer opens, once the header in the pod has changed, saying to open the pod again", async () => {
-      const { memory, files, header } = await sealedPod();
+      const { memory, files, header, key } = await sealedPod();
       await files.write("a.ttl", encoded("a"));
-      const [stored = ""] = await keyedFiles(memory);
+      const [stored = ""] = await keyedFiles(memory, key);
       await memory.write(stored, encoded("tampered"));
       await memory.write(HEADER, new Uint8Array([...header, 0x0a]));
       const held = await memory.list("");

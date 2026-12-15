@@ -482,9 +482,22 @@ describe("Matching a 1.3 pod's sealing against known answers · SealedIndex.open
           `${path} bound to another path`,
         );
       }
+      const mark = createHmac("sha256", names)
+        .update(
+          Buffer.concat([
+            encoded("cascade-pod-index"),
+            Buffer.from([0]),
+            encoded("tip"),
+          ]),
+        )
+        .digest("hex");
       assert.deepEqual(
         await memory.list("sealed"),
-        [...stored, `${SEALED_INDEX}/1`, "sealed/tip"].sort(),
+        [
+          ...stored,
+          `${SEALED_INDEX}/1`,
+          `sealed/${mark.slice(0, 2)}/${mark.slice(2)}`,
+        ].sort(),
       );
     });
   });
