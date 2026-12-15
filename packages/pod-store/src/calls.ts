@@ -119,7 +119,7 @@ export interface EntrySummary {
   readonly history?: Omit<MedicationHistory, "entry">;
   /** With `include: from`: what `recordFrom` gives of the lead, or, with `members`, of each member. */
   readonly from?: RecordFrom;
-  /** With `include: report`: the first report that names the entry's records, by its id; left out when none does. */
+  /** With `include: report`: the newest report that names the entry's records; left out when none does. */
   readonly report?: ReportShown;
   readonly [field: string]:
     | string
@@ -197,7 +197,7 @@ export interface EntryShown extends EntryListed {
   readonly history?: Omit<MedicationHistory, "entry">;
   /** With `include: from` and not `members`: what `recordFrom` gives of the lead. */
   readonly from?: RecordFrom;
-  /** With `include: report`: the first report that names the entry's records, by its id. */
+  /** With `include: report`: the newest report that names the entry's records. */
   readonly report?: ReportShown;
   /** With `include: results`: the entries of the results a report names. */
   readonly results?: readonly ResultIncluded[];

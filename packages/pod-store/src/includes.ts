@@ -3,7 +3,7 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
 import { valuesManyReader } from "./entry-rows.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
-import type { Reads } from "./reads.js";
+import { KINDS, type Reads } from "./reads.js";
 import type { ShortReferences } from "./short-references.js";
 import { isNode, long, objectOf, short } from "./terms.js";
 
@@ -25,11 +25,12 @@ export const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
 
 /** What `report` may give of a report's entry, beside its reference and name, and what it gives when no list is asked. */
 const REPORT_WORDS = ["id", "status", "date"] as const;
-const REPORT_DEFAULT: readonly string[] = ["id"];
+const REPORT_DEFAULT: readonly string[] = ["id", "date"];
 
 /** What `results` may give of a result's entry, beside its reference and name. */
 const RESULT_WORDS = [
   "id",
+  "kind",
   "status",
   "date",
   "value",
@@ -224,6 +225,8 @@ export interface ReportShown {
 
 /** `include: results`: a result of a report, as its entry's row and `labResults` give it. */
 export interface ResultIncluded extends ReportShown {
+  /** The result's kind word, as `kind` takes it (`lab-result`, `observation`). */
+  readonly kind?: string;
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
@@ -241,7 +244,7 @@ export interface Included {
   readonly members?: readonly MemberIncluded[];
   readonly history?: Omit<MedicationHistory, "entry">;
   readonly from?: RecordFrom;
-  /** The first report, by its entry's id, that names one of the entry's records; none when no report does. */
+  /** The newest report, by its date and then its entry's id, that names one of the entry's records; none when no report does. */
   readonly report?: ReportShown;
   /** The entries of the records the report names, by id, each once; left out when it names none. */
   readonly results?: readonly ResultIncluded[];
@@ -350,10 +353,10 @@ export class Includes {
        CROSS JOIN entry_member filed ON filed.record = current.record
        CROSS JOIN entry report ON report.iri = filed.entry AND report.lead = current.record
          AND report.kind = 'cascade:DiagnosticReport'
-       ORDER BY wanted.value, report.iri`,
+       ORDER BY wanted.value, COALESCE(report.date_key, '') DESC, report.iri DESC`,
     );
     this.#resultsOf = db.prepare(
-      `SELECT DISTINCT wanted.value AS report, result.iri, result.name, result.status, result.date, result.result_value,
+      `SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, result.result_value,
               result.result_unit, result.result_flag, result.range_low, result.range_low_unit, result.range_high,
               result.range_high_unit,
               (SELECT MIN(code.object) FROM current lead
@@ -432,7 +435,7 @@ export class Includes {
     return found;
   }
 
-  /** The first report of each entry that a report names, in one query and one for the references. */
+  /** The newest report, by its date and then its entry's id, of each entry that a report names, in one query and one for the references. */
   #reports(
     entries: readonly string[],
     words: readonly string[],
@@ -666,6 +669,12 @@ function shownOf(
   const iri = String(row["iri"]);
   const own = new Map<string, string | readonly string[] | undefined>([
     ["id", iri],
+    [
+      "kind",
+      row["kind"] == null
+        ? undefined
+        : (KINDS[String(row["kind"])] ?? long(String(row["kind"]))),
+    ],
     ["status", text(row["status"])],
     ["date", text(row["date"])],
     ["code", code],
