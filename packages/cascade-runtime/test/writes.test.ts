@@ -723,6 +723,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         const done = await (by?.() ?? session).write[call](asked as never);
         const [latest] = rows(pod.store.audit());
         const refusal = "refused" in answer ? answer.refused : undefined;
+        if (/\[object /.test(JSON.stringify(done)))
+          failures.push(
+            `${why}: names a thing as an object: ${JSON.stringify(done)}`,
+          );
         const as =
           refusal === undefined
             ? JSON.stringify(done) ===
@@ -933,7 +937,11 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "a version for a member",
           () => judgeBody({ members: [lab.version, lisinopril[0]!.ref] }),
-          { refused: /is a version/ },
+          {
+            refused: new RegExp(
+              `^${lab.version.replace(/\W/g, "\\$&")} is a version`,
+            ),
+          },
         ],
         [
           "an entry for a member",
