@@ -46,7 +46,12 @@ files should never say is found by a view that lists it: `revision_of_another_re
 ## Kept between sessions
 
 A folder pod keeps its store in a file beside it, with the pod's revision it was kept at. An open that finds the same
-revision reads the store as it is; any other open makes it again from the files. On Node an encrypted pod keeps its
+revision reads the store as it is. A store kept at another revision that holds no file the pod has lost is kept too,
+and the files that arrived from outside (a sync, another device) are taken in; one that holds a file the pod no longer
+has, or that another build made, is made again from the files. On Node a build is a stamp, `DERIVE_STAMP`, for the SQL
+and the code that work the rows out (`test/derive-stamp.test.ts` fails until a change to either raises it), so a release
+that changes only how the store is read keeps every pod's store. Beside the store, a file keeps what the reference
+tables found for the pod's codes, sealed like the store, so a store made again does not find it again. On Node an encrypted pod keeps its
 store sealed page by page with ChaCha20-Poly1305 under a key HKDF derives from the data key, beside a seal of its
 revision, its build and its file's SHA-256: a file that is not byte for byte the one kept is made again. Someone who can
 read the disk learns its size and when each session opened and closed it, nothing of what it holds. In a browser an
