@@ -95,16 +95,18 @@ const LABS_WITH_MEMBERS = (limit: number) => ({
   limit,
 });
 
-test("500 lab result entries with members and from, their value, unit, flag and date, take under 40 ms", () => {
+// The two budgets below are wide on purpose: a quiet machine takes about 40 ms and 5 ms, and the statement counts under
+// them are what guard the read. These catch only a return to the 80 to 200 ms shape, and cannot fail on a loaded runner.
+test("500 lab result entries with members and from, their value, unit, flag and date, take under 150 ms", () => {
   const calls = new EntryCalls(labs.db);
   const took = fastest(() => calls.entries(LABS_WITH_MEMBERS(500)).items);
-  assert.ok(took < 40, `${took.toFixed(1)} ms`);
+  assert.ok(took < 150, `${took.toFixed(1)} ms`);
 });
 
-test("a page of 50 lab result entries with members and from, their value, unit, flag and date, takes under 10 ms", () => {
+test("a page of 50 lab result entries with members and from, their value, unit, flag and date, takes under 40 ms", () => {
   const calls = new EntryCalls(labs.db);
   const took = fastest(() => calls.entries(LABS_WITH_MEMBERS(50)).items);
-  assert.ok(took < 10, `${took.toFixed(1)} ms`);
+  assert.ok(took < 40, `${took.toFixed(1)} ms`);
 });
 
 test("lab result entries with members and a fields list run as many queries for 500 as for one, and read under two thirds of the statements of the members' versions the full include reads", () => {
@@ -121,6 +123,7 @@ test("lab result entries with members and a fields list run as many queries for 
     );
   const some = ["value", "unit", "flag", "date"];
   assert.equal(read(500, some).runs, read(1, some).runs);
+  assert.equal(read(50, some).runs, read(1, some).runs);
   const versionRows = ({ ran }: ReturnType<typeof read>) =>
     ran
       .filter(({ sql }) => sql.includes("SELECT said.subject"))

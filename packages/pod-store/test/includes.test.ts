@@ -13,7 +13,7 @@ import { ShortReferences } from "../src/short-references.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
 import { medicationsStore } from "./medications-store.js";
-import { statementsRun } from "./statements-run.js";
+import { statementsRead, statementsRun } from "./statements-run.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const ALL: Include[] = ["lead", "members", "history", "from"];
@@ -36,9 +36,32 @@ describe("entries and entry include the lead, members, history and source of eac
     facts = new Facts(store.db);
   });
 
-  const listed = (include: Include[], fields: string[] = ["id"]): Loose[] =>
+  const listed = (
+    include: IncludeAsked[],
+    fields: string[] = ["id"],
+  ): Loose[] =>
     calls.entries({ kind: "medication", fields, include })
       .items as unknown as Loose[];
+
+  it("gives a medication's members the date terms of its kind for date, and no result terms for value", () => {
+    const full = listed(["members"]);
+    const dates = ["medicationUseStartDate", "prescriptionWrittenDate"];
+    const some = listed([{ name: "members", fields: ["date"] }]);
+    let kept = 0;
+    for (const [at, item] of some.entries())
+      (item["members"] as Loose[]).forEach((member, each) => {
+        const all = (full[at]?.["members"] as Loose[])[each] as Loose;
+        const expected = (all["fields"] as Loose[]).filter(({ field }) =>
+          dates.some((name) => field === `${CASCADE}${name}`),
+        );
+        assert.deepEqual(member["fields"], expected);
+        kept += expected.length;
+      });
+    assert.ok(kept > 0, "a medication states a date");
+    for (const item of listed([{ name: "members", fields: ["value"] }]))
+      for (const member of item["members"] as Loose[])
+        assert.deepEqual(member["fields"], []);
+  });
 
   it("gives the lead record and the statements of its current version, as leadStatements does", () => {
     const items = listed(["lead"]);
@@ -392,6 +415,54 @@ describe("an include's fields list gives only the fields asked for, the same as 
     );
   });
 
+  it("gives a field named twice, or by a word and by a term the word reads, as it gives it named once, and no facts for an empty list", () => {
+    const once = listed([{ name: "members", fields: ["value"] }]);
+    assert.ok(
+      once.some((item) => membersOf(item).some((m) => factsOf(m).length > 0)),
+    );
+    assert.deepEqual(
+      listed([{ name: "members", fields: ["value", "value"] }]),
+      once,
+    );
+    assert.deepEqual(
+      listed([{ name: "members", fields: ["value", "resultQuantity"] }]),
+      once,
+    );
+    const none = listed([{ name: "members", fields: [] }]);
+    assert.ok(none.some((item) => membersOf(item).length > 0));
+    for (const item of none)
+      for (const member of membersOf(item))
+        assert.deepEqual(factsOf(member), []);
+  });
+
+  it("gives the lead of one entry, and no entries at all, the fields asked, as the full include gives them", () => {
+    const include: IncludeAsked[] = [
+      { name: "lead", fields: ["flag"] },
+      { name: "members", fields: ["flag"] },
+    ];
+    const [item] = listed(include);
+    assert.ok(item);
+    const shown = calls.entry(String(item["id"]), {
+      include,
+    }) as unknown as Loose;
+    assert.deepEqual(shown["lead"], item["lead"]);
+    const statements = (shown["lead"] as { statements: Loose[] }).statements;
+    assert.ok(statements.length > 0);
+    assert.ok(
+      statements.every(({ predicate }) =>
+        String(predicate).includes("resultInterpretationCode"),
+      ),
+    );
+    assert.deepEqual(
+      calls.entries({
+        kind: "lab-result",
+        status: "no such status",
+        include,
+      }).items,
+      [],
+    );
+  });
+
   it("takes value, unit, flag and date as the terms the entry's fields read them from", () => {
     const words = ["value", "unit", "flag", "date"];
     const names = [...new Set(words.flatMap((word) => WORDS[word] ?? []))];
@@ -441,25 +512,78 @@ describe("an include's fields list gives only the fields asked for, the same as 
     assert.ok(kept > 0);
   });
 
-  it("refuses a fields list on an include that has none, a list that is no list of words, and an include named twice with lists", () => {
+  it("refuses a fields list on an include that has none, a list that is no list of words, a word an include does not give, and an include named twice with lists, each for its own reason", () => {
     const refused = (include: unknown) => () =>
       calls.entries({ include: include as IncludeAsked[] });
-    for (const include of [
-      [{ name: "history", fields: ["value"] }],
-      [{ name: "from", fields: ["value"] }],
-      [{ name: "members", fields: "value" }],
-      [{ name: "members", fields: ["a b"] }],
-      [{ name: "members", fields: [1] }],
-      [{ name: "members", fields: ["value"] }, "members"],
+    const OWN = [
+      "id",
+      "ref",
+      "name",
+      "kind",
+      "status",
+      "criticality",
+      "abatement",
+      "sources",
+      "codes",
+      "takingAnswer",
+      "results",
+    ];
+    const table: [unknown, RegExp][] = [
       [
-        { name: "lead", fields: ["value"] },
-        { name: "lead", fields: [] },
+        [{ name: "history", fields: ["value"] }],
+        /include history takes no fields: only lead and members do/,
       ],
-      [{ name: "leads" }],
-      [{}],
-    ])
+      [[{ name: "from", fields: ["value"] }], /include from takes no fields/],
+      [
+        [{ name: "members", fields: "value" }],
+        /fields must be a list of field names/,
+      ],
+      [
+        [{ name: "members", fields: [1] }],
+        /fields must be a list of field names/,
+      ],
+      [
+        [{ name: "members", fields: ["a b"] }],
+        /"a b" is not a field name: a short word such as value/,
+      ],
+      [[{ name: "members", fields: ["Value"] }], /"Value" is not a field name/],
+      [
+        [{ name: "members", fields: ["value"] }, "members"],
+        /include members is named twice, and one of them has fields/,
+      ],
+      [
+        [
+          { name: "lead", fields: ["value"] },
+          { name: "lead", fields: [] },
+        ],
+        /include lead is named twice, and one of them has fields/,
+      ],
+      [
+        [{ name: "members", extra: 1 }],
+        /an include has a name and fields, not "extra"/,
+      ],
+      [
+        [{ name: "leads" }],
+        /no include "leads": one of lead, members, history, from/,
+      ],
+      [[{}], /no include undefined: one of lead, members, history, from/],
+      [
+        { name: "members" },
+        /include must be a list of lead, members, history, from/,
+      ],
+      ...OWN.flatMap((word): [unknown, RegExp][] =>
+        ["lead", "members"].map((name) => [
+          [{ name, fields: ["value", word] }],
+          new RegExp(
+            `^${word} is not a field an include gives: value, unit, flag, date, or a term's name such as onsetDate`,
+          ),
+        ]),
+      ),
+    ];
+    for (const [include, message] of table)
       assert.throws(refused(include), (error: unknown) => {
         assert.ok(error instanceof Refusal, JSON.stringify(include));
+        assert.match((error as Error).message, message);
         return true;
       });
   });
@@ -472,5 +596,98 @@ describe("an include's fields list gives only the fields asked for, the same as 
       const shown = calls.entry(String(item["id"]), { include });
       assert.deepEqual((shown as unknown as Loose)["members"], item["members"]);
     }
+  });
+});
+
+describe("a page sorted by date or by name keeps the order of its sort key then its iri, with entries that have no date and entries that share one, across pages and in both orders", () => {
+  let store: PodStore;
+  before(async () => {
+    store = await labsStore(10);
+    store.db.exec(
+      `UPDATE entry SET date_key = NULL WHERE iri IN (SELECT iri FROM entry ORDER BY iri LIMIT 3);
+       UPDATE entry SET date_key = '2025-05-05' WHERE iri IN (SELECT iri FROM entry WHERE date_key IS NOT NULL ORDER BY iri LIMIT 4);
+       UPDATE entry SET date_key = '2024-04-04' WHERE iri IN (SELECT iri FROM entry WHERE date_key = '2025-01-01' ORDER BY iri LIMIT 2);`,
+    );
+  });
+
+  it("lists the same ids as a sort by (key, iri) in either order, pages of two joined", () => {
+    const rows = store.db
+      .prepare(
+        "SELECT iri, name, date_key FROM entry WHERE kind = 'cascade:LaboratoryTestResult'",
+      )
+      .all();
+    assert.equal(rows.length, 10);
+    const key = (row: Loose, sort: string) =>
+      String((sort === "date" ? row["date_key"] : row["name"]) ?? "");
+    const times = new Set(rows.map((row) => row["date_key"]));
+    assert.ok(
+      times.has(null) && times.size > 2,
+      "dateless rows and a few dates",
+    );
+    assert.ok(
+      rows.some((row) =>
+        rows.some(
+          (other) =>
+            other !== row &&
+            other["date_key"] === row["date_key"] &&
+            row["date_key"] !== null,
+        ),
+      ),
+      "a tie",
+    );
+    for (const sort of ["date", "name"] as const)
+      for (const order of ["asc", "desc"] as const) {
+        const expected = [...rows]
+          .sort((a, b) => {
+            const by =
+              key(a, sort) < key(b, sort)
+                ? -1
+                : key(a, sort) > key(b, sort)
+                  ? 1
+                  : 0;
+            const then = String(a["iri"]) < String(b["iri"]) ? -1 : 1;
+            return (by === 0 ? then : by) * (order === "asc" ? 1 : -1);
+          })
+          .map((row) => String(row["iri"]));
+        const calls = new EntryCalls(store.db);
+        const got: string[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = calls.entries({
+            kind: "lab-result",
+            fields: ["id"],
+            sort,
+            order,
+            limit: 2,
+            ...(cursor === undefined ? {} : { cursor }),
+          });
+          got.push(...page.items.map((item) => String(item.id)));
+          cursor = page.next;
+        } while (cursor !== undefined);
+        assert.deepEqual(got, expected, `${sort} ${order}`);
+      }
+  });
+
+  it("reads the second page from the index, with no sort of its own", () => {
+    const calls = new EntryCalls(store.db);
+    const first = calls.entries({ kind: "lab-result", sort: "date", limit: 2 });
+    assert.ok(first.next);
+    const { ran } = statementsRead(store, (db) =>
+      new EntryCalls(db).entries({
+        kind: "lab-result",
+        sort: "date",
+        limit: 2,
+        cursor: first.next,
+      }),
+    );
+    const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+    assert.ok(page, "the page's query");
+    const plan = store.db
+      .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
+      .all(...(page.values as never[]))
+      .map((row) => String(row["detail"]))
+      .join("\n");
+    assert.match(plan, /USING INDEX/);
+    assert.doesNotMatch(plan, /TEMP B-TREE/, plan);
   });
 });

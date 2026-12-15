@@ -50,8 +50,23 @@ export interface IncludesAsked {
   readonly fields: ReadonlyMap<Include, readonly string[]>;
 }
 
-/** The properties a list of field names reads, refused when it is no list of words. */
-function propertiesOf(fields: unknown): readonly string[] {
+/** The words of `entries`' `fields` that read the entry's own row, which a join's version has no value for. */
+const OWN = [
+  "id",
+  "ref",
+  "name",
+  "kind",
+  "status",
+  "criticality",
+  "abatement",
+  "sources",
+  "codes",
+  "takingAnswer",
+  "results",
+];
+
+/** The field names of a list, each once, refused when it is no list of words that name a short field or a term. */
+export function fieldNames(fields: unknown): string[] {
   if (!Array.isArray(fields) || fields.some((one) => typeof one !== "string"))
     throw new Refusal("fields must be a list of field names");
   for (const field of fields as string[])
@@ -59,10 +74,19 @@ function propertiesOf(fields: unknown): readonly string[] {
       throw new Refusal(
         `${JSON.stringify(field)} is not a field name: a short word such as value, or a term's name such as onsetDate`,
       );
+  return [...new Set(fields as string[])];
+}
+
+/** The properties a list of field names reads in a join's version, refused when a name is no field an include gives. */
+function propertiesOf(fields: unknown): readonly string[] {
+  const names = fieldNames(fields);
+  for (const field of names)
+    if (OWN.includes(field))
+      throw new Refusal(
+        `${field} is not a field an include gives: ${Object.keys(WORDS).join(", ")}, or a term's name such as onsetDate`,
+      );
   return [
-    ...new Set(
-      (fields as string[]).flatMap((field) => [field, ...(WORDS[field] ?? [])]),
-    ),
+    ...new Set(names.flatMap((field) => [field, ...(WORDS[field] ?? [])])),
   ].map((term) => `cascade:${term}`);
 }
 

@@ -12,6 +12,7 @@ import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
 import {
   type Included,
   Includes,
+  fieldNames,
   includesAsked,
   type LeadShown,
   type MemberIncluded,
@@ -220,14 +221,7 @@ const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
 /** The words `fields` names, refused when it is no list of words that name a short field or a term. */
 function fieldsAsked(fields: unknown): readonly string[] {
   if (fields === undefined) return [];
-  if (!Array.isArray(fields) || fields.some((one) => typeof one !== "string"))
-    throw new Refusal("fields must be a list of field names");
-  for (const field of fields as string[])
-    if (!/^[a-z][A-Za-z0-9]*$/.test(field))
-      throw new Refusal(
-        `${JSON.stringify(field)} is not a field name: a short word such as value, or a term's name such as onsetDate`,
-      );
-  return [...new Set(fields as string[])].filter((one) => !ALWAYS.has(one));
+  return fieldNames(fields).filter((one) => !ALWAYS.has(one));
 }
 
 /** The IRI a table finds a variant's literal code by (R13). */
