@@ -381,7 +381,7 @@ if (labs.next)
   its lead's first, and its own `fields`, each `{ field, value }` with `valueLabel` and `part` where it has them),
   `history` (what `medicationHistory` gives of a medication: `medication`, `code`, `status`, `lifecycle`, `started`,
   `written`, `ended`, `lead`), and `from` (what `recordFrom` gives of the lead, or, with `members`, of each member: put
-  on each member's `from`). An `include` that names none of these is refused, naming them.
+  on each member's `from`). An `include` that names none of these is refused, naming them. Only `pod.store` takes `include`: `/api`, `PodApi` and the model's tools do not, since the vocabulary's request and answer schemas do not name it yet.
 - `entry(ref, { include })`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
   `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
   `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's

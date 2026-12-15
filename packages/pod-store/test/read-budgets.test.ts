@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { Reads } from "../src/index.js";
+import { before, test } from "node:test";
+import { Reads, type PodStore } from "../src/index.js";
 import { EntryCalls } from "../src/node.js";
 import { ShortReferences } from "../src/short-references.js";
 import { labsStore } from "./lab-results.js";
@@ -21,6 +21,14 @@ const fastest = (read: () => unknown): number => {
   return Math.min(...times);
 };
 
+let labs: PodStore;
+let sharing: PodStore;
+before(async () => {
+  labs = await labsStore(2000);
+  new ShortReferences(labs.db).workOut(0);
+  sharing = await medicationsStore(75, { sharing: true });
+});
+
 test("a page of 50 medication entries with every include takes under 20 ms", async () => {
   const store = await medicationsStore(200);
   const calls = new EntryCalls(store.db);
@@ -36,9 +44,7 @@ test("a page of 50 medication entries with every include takes under 20 ms", asy
 });
 
 test("500 lab result entries with value, unit and flag take under 40 ms", async () => {
-  const store = await labsStore(2000);
-  new ShortReferences(store.db).workOut(0);
-  const calls = new EntryCalls(store.db);
+  const calls = new EntryCalls(labs.db);
   const took = fastest(
     () =>
       calls.entries({
@@ -51,18 +57,30 @@ test("500 lab result entries with value, unit and flag take under 40 ms", async 
 });
 
 test("review of 2,700 pairs of medications that share a code takes under 60 ms", async () => {
-  const store = await medicationsStore(75, { sharing: true });
-  const reads = new Reads(store.db);
+  const reads = new Reads(sharing.db);
   const items = reads.review();
   assert.ok(items.length >= 2700, `${items.length} items`);
   const took = fastest(() => reads.review());
   assert.ok(took < 60, `${took.toFixed(1)} ms for ${items.length} items`);
 });
 
-test("review runs as many queries for 300 pairs of medications as for 4,900", async () => {
-  const queries = async (count: number) =>
-    statementsRun(await medicationsStore(count, { sharing: true }), (db) =>
-      new Reads(db).review(),
+test("review runs as many queries for 300 pairs of medications as for 2,775", async () => {
+  const review = (store: PodStore) =>
+    statementsRun(store, (db) => new Reads(db).review());
+  assert.equal(
+    review(await medicationsStore(25, { sharing: true })),
+    review(sharing),
+  );
+});
+
+test("500 lab result entries with value, unit and flag run as many queries as one", () => {
+  const queries = (limit: number) =>
+    statementsRun(labs, (db) =>
+      new EntryCalls(db).entries({
+        kind: "lab-result",
+        fields: ["value", "unit", "flag"],
+        limit,
+      }),
     );
-  assert.equal(await queries(25), await queries(75));
+  assert.equal(queries(1), queries(500));
 });

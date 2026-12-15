@@ -166,6 +166,60 @@ describe("a pod that keeps a store", () => {
   });
 });
 
+// The vocabulary's answer schemas do not name `include` yet, so this pod is not held to them as the others are.
+describe("the opened pod's store takes include", () => {
+  let pod: Pod;
+  before(async () => {
+    pod = await openPod(undefined, { app: APP });
+    const session = await subjectSession(pod);
+    written(
+      await claimingImport(
+        pod,
+        session,
+        await kitDownload(KIT, "kestrel-harbor-health-summary.xml"),
+        { match: false },
+      ),
+    );
+  });
+  after(() => pod.close());
+
+  it("on entries and on entry, the same joins by either, and refuses one it does not know", () => {
+    const include = ["lead", "members", "history", "from"] as const;
+    const page = pod.store.entries({ kind: "allergy", include: [...include] });
+    assert.equal(page.items.length, 1);
+    for (const item of page.items) {
+      const listed = item as unknown as Record<string, unknown>;
+      const shown = pod.store.entry(item.ref!, {
+        include: [...include],
+      }) as unknown as Record<string, unknown>;
+      assert.ok(
+        listed["lead"] && listed["members"] && listed["from"] === undefined,
+      );
+      for (const join of ["lead", "members", "history"])
+        assert.deepEqual(shown[join], listed[join], join);
+      assert.equal((listed["members"] as unknown[]).length, 1);
+    }
+    assert.equal(
+      (
+        pod.store.entry(page.items[0]!.ref!) as unknown as Record<
+          string,
+          unknown
+        >
+      )["lead"],
+      undefined,
+      "no include, no join",
+    );
+    for (const read of [
+      () => pod.store.entries({ include: ["all"] as never }),
+      () => pod.store.entry(page.items[0]!.ref!, { include: ["all"] as never }),
+    ])
+      assert.throws(
+        read,
+        /no include "all": one of lead, members, history, from/,
+      );
+  });
+});
+
 describe("a pod that keeps a store and matches what it imports", () => {
   // Kestrel Harbor's aspirin is RxNorm 1191 in its FHIR and its C-CDA: the matcher joins them by the same code (M2),
   // here answered by the store.

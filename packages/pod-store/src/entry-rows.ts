@@ -136,7 +136,8 @@ export function valuesReader(
   db: Database,
 ): (kind: string, version: string) => Values | undefined {
   const statements = db.prepare(
-    "SELECT predicate, object FROM other WHERE subject = ?",
+    // The order `valuesManyReader` reads in, so that a predicate a version states twice gives the same first value.
+    "SELECT predicate, object FROM other WHERE subject = ? ORDER BY predicate, file, object, datatype, lang",
   );
   return (kind, version) => {
     if (!CONTENT.has(kind)) return undefined;
@@ -340,7 +341,8 @@ export class EntryRows {
       `SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang
        FROM json_each(?) wanted
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
-         AND said.predicate IN ('cascade:resultValueText', 'cascade:resultUnitText', 'cascade:resultInterpretationCode')
+         AND said.predicate IN ('cascade:resultValueText', 'cascade:resultUnitText', 'cascade:resultInterpretationCode',
+                                'cascade:value', 'cascade:unit', 'cascade:flag')
        ORDER BY said.subject, said.predicate, said.object, said.datatype, said.lang`,
     );
     this.#inNodes = db.prepare(
@@ -498,18 +500,24 @@ export class EntryRows {
         low: within("resultValueRangeLow", "writtenValue"),
         high: within("resultValueRangeHigh", "writtenValue"),
       });
-      const flags = said
-        .filter(
-          (each) =>
-            each["predicate"] === "cascade:resultInterpretationCode" &&
-            !String(each["object"]).startsWith("_:"),
-        )
-        .map((each) => objectOf(each));
+      // A result that states none of its own shows a plain `cascade:value`, `unit` or `flag` term the version states.
+      const terms = (term: string): string[] =>
+        said
+          .filter(
+            (each) =>
+              each["predicate"] === `cascade:${term}` &&
+              !String(each["object"]).startsWith("_:"),
+          )
+          .map((each) => objectOf(each));
+      const own = terms("resultInterpretationCode");
+      const flags = own.length === 0 ? terms("flag") : own;
+      const shown = (own: unknown, term: string): string | null =>
+        own != null ? String(own) : (terms(term)[0] ?? null);
       return {
         ...row,
         result: {
-          value: value == null ? null : String(value),
-          unit: unit == null ? null : String(unit),
+          value: shown(value, "value"),
+          unit: shown(unit, "unit"),
           flag: flags.length === 0 ? null : JSON.stringify(flags),
         },
       };
