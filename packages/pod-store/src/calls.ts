@@ -528,7 +528,7 @@ export class EntryCalls {
         .of([{ iri: id, lead }], include)
         .get(id) ?? {};
     const members = (
-      include.includes("members") ? [] : this.#reads.membersOf(id)
+      include.names.includes("members") ? [] : this.#reads.membersOf(id)
     )
       .map((member): MemberShown => {
         const kind = this.#kindOf.get(member.record)?.["kind"];

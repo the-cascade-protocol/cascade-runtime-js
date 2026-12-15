@@ -131,8 +131,10 @@ CREATE TABLE IF NOT EXISTS entry (
   result_flag  TEXT,
   sources     INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, name, iri);
-CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, date_key, iri);
+-- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '', so that the
+-- page comes from the index with no sort of its own.
+CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), iri);
+CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), iri);
 
 -- A clinical record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts
 -- in none, with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version,

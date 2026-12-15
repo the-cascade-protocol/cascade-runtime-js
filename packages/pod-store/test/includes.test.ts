@@ -406,6 +406,23 @@ describe("an include's fields list gives only the fields asked for, the same as 
       );
   });
 
+  it("gives the statements of a term stated twice in the order of their objects, in a member's fields and in the lead's statements", () => {
+    const [item] = listed([
+      { name: "members", fields: ["flag"] },
+      { name: "lead", fields: ["flag"] },
+    ]).filter((each) => factsOf(membersOf(each)[0] as Loose).length === 2);
+    assert.ok(item, "a result with two interpretation codes");
+    const codes = factsOf(membersOf(item)[0] as Loose).map(
+      (fact) => fact["value"],
+    );
+    assert.deepEqual(codes, ["A", "N"]);
+    const lead = item["lead"] as { statements: Loose[] };
+    assert.deepEqual(
+      lead.statements.map((statement) => statement["value"]),
+      ["A", "N"],
+    );
+  });
+
   it("gives the lead the statements of the terms named only, in the same order", () => {
     const names = ["resultInterpretationCode", "resultValueText"];
     const full = listed(["lead"]);

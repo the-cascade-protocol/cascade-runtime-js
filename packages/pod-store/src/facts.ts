@@ -601,21 +601,32 @@ export class Facts {
     );
   }
 
-  /** `recordFrom` of each of `records`, in four queries for all of them. */
-  recordsFrom(records: readonly string[]): Map<string, RecordFrom> {
+  /**
+   * `recordFrom` of each of `records`, in four queries for all of them. `known` holds the name of each version the caller
+   * has already read, which a query for the names leaves out.
+   */
+  recordsFrom(
+    records: readonly string[],
+    known: ReadonlyMap<string, string | null> = new Map(),
+  ): Map<string, RecordFrom> {
     const found = new Map<string, RecordFrom>();
     if (records.length === 0) return found;
     const asked = JSON.stringify(records.map(short));
     const labels = new Map(
       this.#labelMany.all(asked).map((row) => [String(row["record"]), row]),
     );
-    const names = this.#namesOf(
-      [...labels.values()].flatMap((row) =>
-        row["version"] === null || row["version"] === undefined
-          ? []
-          : [{ kind: String(row["kind"]), version: String(row["version"]) }],
+    const names = new Map([
+      ...known,
+      ...this.#namesOf(
+        [...labels.values()].flatMap((row) =>
+          row["version"] === null ||
+          row["version"] === undefined ||
+          known.has(String(row["version"]))
+            ? []
+            : [{ kind: String(row["kind"]), version: String(row["version"]) }],
+        ),
       ),
-    );
+    ]);
     const arrived = new Map(
       this.#arrivedMany
         .all(asked)
@@ -624,7 +635,9 @@ export class Facts {
     const said = new Map<string, Record<string, unknown>[]>();
     for (const row of this.#fromMany.all(asked)) {
       const record = String(row["record"]);
-      said.set(record, [...(said.get(record) ?? []), row]);
+      let each = said.get(record);
+      if (each === undefined) said.set(record, (each = []));
+      each.push(row);
     }
     for (const record of records) {
       const name = short(record);

@@ -22,11 +22,11 @@ export function statementsRead(
 ): {
   runs: number;
   rows: number;
-  ran: { sql: string; values: unknown[] }[];
+  ran: { sql: string; values: unknown[]; rows: number }[];
 } {
   let runs = 0;
   let rows = 0;
-  const ran: { sql: string; values: unknown[] }[] = [];
+  const ran: { sql: string; values: unknown[]; rows: number }[] = [];
   const spied = new Proxy(store.db, {
     get: (target, key) =>
       key === "prepare"
@@ -39,9 +39,10 @@ export function statementsRead(
                 return name === "all" || name === "get"
                   ? (...bound: never[]) => {
                       runs++;
-                      ran.push({ sql, values: bound });
                       const found = member.apply(each, bound);
-                      rows += Array.isArray(found) ? found.length : 1;
+                      const count = Array.isArray(found) ? found.length : 1;
+                      ran.push({ sql, values: bound, rows: count });
+                      rows += count;
                       return found;
                     }
                   : member.bind(each);

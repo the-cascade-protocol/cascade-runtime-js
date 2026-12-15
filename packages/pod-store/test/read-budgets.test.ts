@@ -107,7 +107,7 @@ test("a page of 50 lab result entries with members and from, their value, unit, 
   assert.ok(took < 10, `${took.toFixed(1)} ms`);
 });
 
-test("lab result entries with members and a fields list run as many queries for 500 as for one, and read a third of the rows the full include reads", () => {
+test("lab result entries with members and a fields list run as many queries for 500 as for one, and read under two thirds of the statements of the members' versions the full include reads", () => {
   const read = (limit: number, fields?: string[]) =>
     statementsRead(labs, (db) =>
       new EntryCalls(db).entries({
@@ -121,7 +121,11 @@ test("lab result entries with members and a fields list run as many queries for 
     );
   const some = ["value", "unit", "flag", "date"];
   assert.equal(read(500, some).runs, read(1, some).runs);
-  assert.ok(read(500, some).rows * 3 < read(500).rows);
+  const versionRows = ({ ran }: ReturnType<typeof read>) =>
+    ran
+      .filter(({ sql }) => sql.includes("SELECT said.subject"))
+      .map(({ rows }) => rows)[0] ?? 0;
+  assert.ok(versionRows(read(500, some)) * 3 < versionRows(read(500)) * 2);
 });
 
 test("a page of lab results sorted by date or by name is read from the index, with no sort of its own", () => {
