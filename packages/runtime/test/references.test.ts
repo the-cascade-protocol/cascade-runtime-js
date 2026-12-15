@@ -405,6 +405,8 @@ describe("Reading only the rows a pod's codes find · References.rows(), rowsByC
       "urn:code:1",
       "urn:code:10",
       "urn:row:0005",
+      "foundBy",
+      "rows",
     ];
     const CODES_OF = [
       ...AWKWARD,
@@ -471,6 +473,68 @@ describe("Reading only the rows a pod's codes find · References.rows(), rowsByC
       );
       assert.equal(reads.includes(`${stem(VERSION.groups)}.ttl`), false);
       assert.equal(reads.includes(`${stem(VERSION.groups)}${CODES}`), true);
+    });
+
+    /** A copy of the wide version's files whose code index is changed by `damage`. */
+    const damaged = async (
+      damage: (index: string) => string,
+    ): Promise<MemoryFiles> => {
+      const made = new MemoryFiles(wide.iri);
+      for (const path of await wide.list(""))
+        await made.write(path, (await wide.read(path)) ?? new Uint8Array());
+      const path = `${stem(VERSION.groups)}${CODES}`;
+      const text = new TextDecoder().decode(await made.read(path));
+      const changed = damage(text);
+      assert.notEqual(changed, text);
+      await made.write(path, enc(changed));
+      return made;
+    };
+
+    it("reads every row when the index is damaged in the middle, whichever codes are asked, as an index that cannot be trusted", async () => {
+      for (const [what, damage, asked] of [
+        [
+          "a key mangled, the code asked elsewhere",
+          (index: string) =>
+            index.replace('"urn:code:n200":[', '"urn:code:n200"[]'),
+          "urn:code:n7",
+        ],
+        [
+          "the key of the code asked mangled",
+          (index: string) =>
+            index.replace('"urn:code:n150":[', '"urn:code:n150:['),
+          "urn:code:n150",
+        ],
+        [
+          "a subject left unquoted",
+          (index: string) =>
+            index.replace(
+              '"urn:code:n90":["urn:row',
+              '"urn:code:n90":[urn:row',
+            ),
+          "urn:code:n7",
+        ],
+      ] as const) {
+        const reads: string[] = [];
+        const references = await over(await damaged(damage), reads);
+        const rows = await references.rows(VERSION.groups, find(asked));
+        assert.equal(reads.includes(`${stem(VERSION.groups)}.ttl`), true, what);
+        assert.ok(
+          expected(asked).every((row) => subjectsOf(rows).includes(row)),
+          what,
+        );
+      }
+    });
+
+    it("refuses a version whose rows file is missing, whether or not the index finds the codes asked", async () => {
+      const files = await damaged((index) => index);
+      await files.remove([`${stem(VERSION.groups)}.ttl`]);
+      for (const code of ["urn:code:absent", "urn:code:n7"])
+        await assert.rejects(
+          (await over(files)).rows(VERSION.groups, find(code)),
+          (error: unknown) =>
+            error instanceof Refusal && /holds no rows for/.test(error.message),
+          code,
+        );
     });
 
     it("parses none of the index to return the rows of a few codes", async () => {
