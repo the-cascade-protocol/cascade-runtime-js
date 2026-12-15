@@ -363,14 +363,33 @@ export async function keptOn(
   if ((made || caughtUp) && kept !== undefined && revision !== undefined)
     await shelf.save?.(store, kept.path, by, revision);
   /**
-   * The revision to keep the store at: the pod's as it stands, unless the store took in files no successful step gave
-   * it (a matcher run's files for a step that then failed), a take failed or a step could not be undone, when none: it
-   * is made again at the next open.
+   * Whether the store holds every file of the pod a build loads and no other: files that a sync or another device landed
+   * while the session had the store open, or took away, are not the store's, whatever revision the pod names.
    */
-  const keptAt = async (place: { revision(): Promise<string> }) =>
-    matches && store.loads === synced && !store.spoiled
-      ? await place.revision()
-      : "";
+  const holdsPod = async () => {
+    const listed = (await pod.list("")).filter(loads);
+    const held = new Set(
+      store.db
+        .prepare("SELECT path FROM file")
+        .all()
+        .map((row) => String(row["path"]))
+        .filter((path) => !path.startsWith(TABLES_INDEX)),
+    );
+    return (
+      listed.length === held.size && listed.every((path) => held.has(path))
+    );
+  };
+  /**
+   * The revision to keep the store at: the pod's as it stands, unless the store took in files no successful step gave
+   * it (a matcher run's files for a step that then failed), a take failed or a step could not be undone, or the pod
+   * holds files the store does not, or the store files the pod no longer holds, when none: it is made again at the next
+   * open. The revision is read before the files are listed, so a file that lands between is found missing, never kept.
+   */
+  const keptAt = async (place: { revision(): Promise<string> }) => {
+    if (!matches || store.loads !== synced || store.spoiled) return "";
+    const at = await place.revision();
+    return (await holdsPod()) ? at : "";
+  };
   const { calls, reads, facts } = index;
   let tables: TableRows | undefined;
   /** The store's one `TableRows`, made at its first read, its current versions found again at each: a step may name others. */

@@ -247,3 +247,59 @@ for (const [name, shape] of Object.entries(SHAPES))
       await whole.close?.();
     }
   });
+
+// A sync tool or a second device lands files while a session has the store open. The session closes after them, and the
+// pod's revision then lists them, so a store kept at it would be trusted as current by the next open: the store is kept
+// at no revision instead, and the next open takes the files in or makes it again, never trusting it.
+
+/** A store kept beside `pod` once, then opened again; `during` lands files from outside while that session has it open. */
+async function closedAfter(
+  before: (writer: Writer) => Promise<void>,
+  during: (writer: Writer, pod: MemoryFiles) => Promise<void>,
+) {
+  const writer = await priyasPod();
+  await writer.imported(APPLE, "2025-03-29T18:45:04Z");
+  await before(writer);
+  const pod = new MemoryFiles(ADDRESS);
+  await copied(writer.files, pod);
+  const path = join(folder, `${randomUUID()}.db`);
+  const inputs = await matching();
+  const beside = {
+    path,
+    revision: () => podRevision(pod, vocabulary.layout, ADDRESS),
+  };
+  const first = await keptStore(pod, ADDRESS, beside, inputs);
+  assert.equal(first.made, true);
+  await first.close?.();
+  const open = await keptStore(pod, ADDRESS, beside, inputs);
+  assert.equal(open.made, false);
+  await during(writer, pod);
+  await open.close?.();
+  const whole = await keptStore(pod, ADDRESS, undefined, inputs);
+  for (const session of ["next", "after it"]) {
+    const next = await keptStore(pod, ADDRESS, beside, inputs);
+    assert.deepEqual(everyRead(next), everyRead(whole), session);
+    await next.close?.();
+  }
+  await whole.close?.();
+}
+
+for (const name of ["a new record", "a Same that joins two entries"]) {
+  const shape = SHAPES[name] as Shape;
+  test(`${name} landed from outside while a session has the store open: the store kept at its close holds what a store made whole holds, on every read`, async () => {
+    let landed: string[] = [];
+    await closedAfter(shape.before, async (writer, pod) => {
+      await shape.work(writer);
+      landed = await copied(writer.files, pod);
+      assert.ok(landed.length > 0);
+    });
+  });
+}
+
+test("a file taken away from outside while a session has the store open: the store kept at its close holds what a store made whole holds, on every read", async () => {
+  await closedAfter(kestrelAndFernhill, async (_writer, pod) => {
+    const gone = (await pod.list("records/"))[0] as string;
+    assert.ok(gone !== undefined);
+    pod.remove([gone]);
+  });
+});
