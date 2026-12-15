@@ -11,10 +11,10 @@ import type {
 import { parseReference } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { PodMatcher } from "./matcher.js";
-import { PodIndex } from "./pod-index.js";
+import { loadedBy, PodIndex } from "./pod-index.js";
 import { Reads } from "./reads.js";
 import type { Referred } from "./short-references.js";
-import { TableRows, takeTables } from "./tables.js";
+import { TABLES_INDEX, TableRows, takeTables } from "./tables.js";
 
 /** The store's SQL, as the package ships it: read from its files on Node, bundled in a browser. */
 export interface StoreSql {
@@ -39,11 +39,14 @@ export interface StoreShelf {
   /**
    * The store kept at `place` when `madeBy` made it at the pod's revision `revision`; any other is removed so that it is
    * made again, and "held" when it cannot be, so this open keeps its store in memory and leaves the kept one alone.
+   * A store whole in every way but its revision, which `madeBy` made at another, is asked of `behind`, and kept to be
+   * taken up to date when that says so, removed when it does not.
    */
   open(
     place: string,
     madeBy: string,
     revision: string,
+    behind?: (store: PodStore) => Promise<boolean>,
   ): Promise<PodStore | "held" | undefined>;
   /** A new store with the tables of what it works out, kept at `place` when given, else in memory. */
   make(place: string | undefined): PodStore;
@@ -94,6 +97,18 @@ export function keptBy(
       .prepare("SELECT made_by, revision FROM kept")
       .get() as { made_by: string; revision: string } | undefined;
     return kept?.made_by === madeBy && kept.revision === revision;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `store` was kept by `madeBy`, at whatever revision; a store that cannot say is not. */
+export function keptMadeBy(store: PodStore, madeBy: string): boolean {
+  try {
+    const kept = store.db.prepare("SELECT made_by FROM kept").get() as
+      | { made_by: string }
+      | undefined;
+    return kept?.made_by === madeBy;
   } catch {
     return false;
   }
@@ -177,10 +192,31 @@ export async function keptOn(
 ): Promise<Kept> {
   const by = madeBy(sql);
   const revision = await beside?.revision();
+  const loads = loadedBy(inputs.layout);
+  /**
+   * The pod's files a store kept at another revision does not hold, when it holds no file the pod has not: files that
+   * arrived from outside (a sync, another device), which are taken in rather than the store made again. A store that
+   * holds a file the pod no longer lists, or all of them, is made again.
+   */
+  let arrived: string[] | undefined;
+  const behind = async (old: PodStore): Promise<boolean> => {
+    const listed = (await pod.list("")).filter(loads).sort();
+    const held = new Set(
+      old.db
+        .prepare("SELECT path FROM file")
+        .all()
+        .map((row) => String(row["path"])),
+    );
+    const there = new Set(listed);
+    for (const path of held)
+      if (!there.has(path) && !path.startsWith(TABLES_INDEX)) return false;
+    arrived = listed.filter((path) => !held.has(path));
+    return arrived.length > 0;
+  };
   const found =
     beside === undefined || revision === undefined
       ? undefined
-      : await shelf.open(beside.path, by, revision);
+      : await shelf.open(beside.path, by, revision, behind);
   // A store another open holds is left to it: this open's store is in memory and is not kept.
   const kept = found === "held" ? undefined : beside;
   const made = found === "held" || found === undefined;
@@ -193,10 +229,11 @@ export async function keptOn(
   let matches = true;
   /** How many files the store had taken in when it last matched the pod. */
   let synced = 0;
-  if (made) {
+  const caughtUp = !made && arrived !== undefined;
+  if (made || caughtUp) {
     // Making the store parses the pod's files, which needs the parser ready: a browser's loads with its engine.
     await inputs.parsing?.();
-    await index.take((await pod.list("")).sort());
+    await index.take(made ? (await pod.list("")).sort() : (arrived ?? []));
     const matcher = await inputs.matcher?.();
     if (matcher !== undefined) {
       await takeTables(store, matcher.tables);
@@ -217,7 +254,7 @@ export async function keptOn(
   if (kept !== undefined && found !== undefined && found !== "held")
     noteKept(store, by, "");
   // Kept at the revision read before the files were: a step that wrote meanwhile leaves it older, so made again.
-  if (made && kept !== undefined && revision !== undefined)
+  if ((made || caughtUp) && kept !== undefined && revision !== undefined)
     await shelf.save?.(store, kept.path, by, revision);
   /**
    * The revision to keep the store at: the pod's as it stands, unless the store took in files no successful step gave

@@ -33,6 +33,7 @@ import { type EntriesRead, entriesRead } from "./conformance.js";
 import {
   type Kept,
   keptBy,
+  keptMadeBy,
   keptOn,
   type StoreInputs,
   noteKept,
@@ -148,14 +149,17 @@ function refusingLinks(path: string): void {
 
 /** Where Node keeps a store: in a file. */
 const fileShelf: StoreShelf = {
-  async open(path, by, revision) {
+  async open(path, by, revision, behind) {
     refusingLinks(path);
     if (!existsSync(path)) return undefined;
     let db: ReturnType<typeof openDatabase> | undefined;
     try {
       db = openDatabase(path);
       const store = PodStore.reopened(db, layoutSql());
-      if (keptBy(store, by, revision)) {
+      if (
+        keptBy(store, by, revision) ||
+        (behind !== undefined && keptMadeBy(store, by) && (await behind(store)))
+      ) {
         db.exec("PRAGMA synchronous=OFF");
         return store;
       }
@@ -338,7 +342,7 @@ function sealedShelf(key: Uint8Array): StoreShelf {
   const sealKey = createSecretKey(sealing);
   sealing.fill(0);
   return {
-    async open(path, by, revision) {
+    async open(path, by, revision, behind) {
       const open = openName(path);
       const seal = sealName(path);
       refusingLinks(path);
@@ -356,8 +360,8 @@ function sealedShelf(key: Uint8Array): StoreShelf {
           throw new Error("a log beside a kept store");
         const kept = unsealed(readFileSync(seal), sealKey);
         if (
-          kept?.revision === revision &&
-          kept.build === by &&
+          (kept?.revision === revision || behind !== undefined) &&
+          kept?.build === by &&
           kept.sha256 === digestOf(open, false)
         ) {
           db = openDatabase(open, { key });
@@ -372,7 +376,14 @@ function sealedShelf(key: Uint8Array): StoreShelf {
           const whole =
             checked.length === 1 && Object.values(checked[0] ?? {})[0] === "ok";
           const store = whole ? PodStore.reopened(db, layoutSql()) : undefined;
-          if (store !== undefined && keptBy(store, by, revision)) return store;
+          if (
+            store !== undefined &&
+            (keptBy(store, by, revision) ||
+              (behind !== undefined &&
+                keptMadeBy(store, by) &&
+                (await behind(store))))
+          )
+            return store;
         }
       } catch {
         // Not sealed under the key, changed, or kept by no store this runtime makes: made again.

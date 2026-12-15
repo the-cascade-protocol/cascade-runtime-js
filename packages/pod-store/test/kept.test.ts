@@ -75,6 +75,66 @@ test("a store kept at the pod's revision opens as it was kept, and one kept at a
   }
 });
 
+test("a store kept before files arrived from outside takes them in and is kept as it opens, as sealed or not; one kept before a file went is made again", async () => {
+  for (const sealed of [false, true]) {
+    const { files, imported } = await priyasPod();
+    await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+    const path = join(folder, sealed ? "arrived-sealed.db" : "arrived.db");
+    let revision = "one";
+    const beside = {
+      path,
+      revision: () => Promise.resolve(revision),
+      ...(sealed ? sealing : {}),
+    };
+    await (await keptStore(files, ADDRESS, beside, inputs)).close?.();
+
+    const before = new Set(await files.list(""));
+    await imported("kestrel-harbor-health-summary.xml", "2025-04-03T09:20:04Z");
+    const added = (await files.list("")).filter((each) => !before.has(each));
+    assert.ok(added.length > 0);
+    revision = "two";
+    const whole = await keptStore(files, ADDRESS, undefined, inputs);
+    const everything = (kept: Kept) =>
+      names(kept.reads.entries({ limit: 500 })).sort();
+    const filed = (kept: Kept) =>
+      kept.index.store.db
+        .prepare("SELECT count(*) AS n FROM file WHERE path NOT LIKE 'tables/%'")
+        .get()?.["n"];
+
+    const taken = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(taken.made, false, `sealed: ${sealed}`);
+    assert.deepEqual(everything(taken), everything(whole));
+    assert.equal(filed(taken), filed(whole));
+    await taken.close?.();
+
+    const again = await keptStore(files, ADDRESS, beside, inputs);
+    assert.equal(again.made, false, `sealed: ${sealed}, kept again`);
+    assert.equal(filed(again), filed(whole));
+    await again.close?.();
+
+    // A file that went from the pod: the store holds what the pod does not, and is made again.
+    revision = "three";
+    const loaded = new Set(
+      whole.index.store.db
+        .prepare("SELECT path FROM file")
+        .all()
+        .map((row) => String(row["path"])),
+    );
+    const gone = added.find((each) => loaded.has(each)) as string;
+    assert.ok(gone !== undefined);
+    const without = {
+      read: (path: string) => files.read(path),
+      list: async (folder: string) =>
+        (await files.list(folder)).filter((each) => each !== gone),
+    };
+    const removed = await keptStore(without, ADDRESS, beside, inputs);
+    assert.equal(removed.made, true, `sealed: ${sealed}, a file removed`);
+    assert.equal(Number(filed(removed)), Number(filed(whole)) - 1);
+    await removed.close?.();
+    await whole.close?.();
+  }
+});
+
 /** Each file under `at` that holds one of `values`, or the key, in the clear, with what it holds. */
 function inTheClear(at: string, values: readonly string[]): string[] {
   const sought = [

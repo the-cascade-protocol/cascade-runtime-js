@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import {
   codeIri,
   type Database,
@@ -5,6 +7,7 @@ import {
   type StoreTables,
   type Triple,
 } from "@cascade-runtime/runtime";
+import { inserter } from "./batch.js";
 import type { PodStore } from "./index.js";
 import { kept, long, short } from "./terms.js";
 
@@ -41,6 +44,14 @@ CREATE TABLE IF NOT EXISTS reference_value_taken (
   literal INTEGER NOT NULL,
   PRIMARY KEY (origin, value, literal)
 ) STRICT, WITHOUT ROWID;
+-- The values of the pod every version current then was taken in the rows of, noted by the set of those versions
+-- (its signature): a value is not asked again under each version, only when the versions current change.
+CREATE TABLE IF NOT EXISTS reference_value_done (
+  value     TEXT NOT NULL,
+  literal   INTEGER NOT NULL,
+  signature TEXT NOT NULL,
+  PRIMARY KEY (value, literal)
+) STRICT, WITHOUT ROWID;
 -- The version of each series the pod names (M10): of the versions the pod's own files describe, the one no version
 -- they describe revises. A tables folder's index, kept under tables/references.ttl, names none.
 CREATE VIEW IF NOT EXISTS pod_described_version AS
@@ -73,13 +84,15 @@ function putTableRows(
   db.exec(SCHEMA);
   const name = short(origin);
   const drop = db.prepare("DELETE FROM reference_row WHERE origin = ?");
-  const put = db.prepare(
-    "INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES (?, ?, ?, ?, ?)",
+  const put = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES",
+    5,
   );
   db.transaction(() => {
     if (replace) drop.run(name);
-    for (const [subject, predicate, object] of rows)
-      put.run(
+    put(
+      rows.map(([subject, predicate, object]) => [
         name,
         kept(subject, 0),
         short(predicate.value),
@@ -90,7 +103,8 @@ function putTableRows(
                 "",
             )
           : "",
-      );
+      ]),
+    );
   });
 }
 
@@ -161,6 +175,9 @@ export async function takeTables(
 /**
  * Takes in, of the current version of each series (M10), the rows the values of the records' current versions find
  * and that no earlier take read for: the rules compare records by what their codes find, so no other row is read.
+ * A value is asked of the store once for all the current versions: `reference_value_done` notes the set of versions it
+ * was taken for, so a take asks only for the values no take found under the versions now current, not for each value
+ * under each version.
  */
 async function takeWhatCodesFind(
   db: Database,
@@ -168,28 +185,58 @@ async function takeWhatCodesFind(
   rowsAbout: NonNullable<StoreTables["rowsAbout"]>,
 ): Promise<void> {
   const tableRows = new TableRows(db);
+  const origins = [...versions]
+    .map((version) => ({ version, origin: short(version) }))
+    .filter(({ origin }) => tableRows.current(origin));
+  if (origins.length === 0) return;
+  const signature = bytesToHex(
+    sha256(utf8ToBytes(JSON.stringify(origins.map(({ origin }) => origin).sort()))),
+  ).slice(0, 32);
   const values = db
     .prepare(
       `SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal
        FROM current JOIN other ON other.subject = current.version
-       WHERE other.datatype = '' OR other.datatype = 'xsd:string' OR other.datatype LIKE '%#string'`,
+       WHERE (other.datatype = '' OR other.datatype = 'xsd:string' OR other.datatype LIKE '%#string')
+         AND NOT EXISTS (SELECT 1 FROM reference_value_done done WHERE done.value = other.object
+                         AND done.literal = (other.datatype <> '') AND done.signature = ?)`,
     )
-    .all()
+    .all(signature)
     .map((row) => ({
       value: String(row["value"]),
       literal: Number(row["literal"]),
     }));
+  if (values.length === 0) return;
   const taken = db.prepare(
     "SELECT 1 FROM reference_value_taken WHERE origin = ? AND value = ? AND literal = ?",
   );
-  const take = db.prepare(
-    "INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES (?, ?, ?)",
+  const takenOf = db.prepare(
+    "SELECT value, literal FROM reference_value_taken WHERE origin = ?",
   );
-  for (const version of versions) {
-    if (!tableRows.current(short(version))) continue;
-    const origin = short(version);
-    const fresh = values.filter(
-      ({ value, literal }) => taken.get(origin, value, literal) === undefined,
+  const take = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES",
+    3,
+  );
+  const done = inserter(
+    db,
+    "INSERT OR REPLACE INTO reference_value_done (value, literal, signature) VALUES",
+    3,
+  );
+  let complete = true;
+  for (const { version, origin } of origins) {
+    // Many values are looked up in what the version holds once; few, one by one.
+    const held =
+      values.length > FEW
+        ? new Set(
+            takenOf
+              .all(origin)
+              .map((row) => `${String(row["literal"])} ${String(row["value"])}`),
+          )
+        : undefined;
+    const fresh = values.filter(({ value, literal }) =>
+      held === undefined
+        ? taken.get(origin, value, literal) === undefined
+        : !held.has(`${literal} ${value}`),
     );
     if (fresh.length === 0) continue;
     const iris = new Set<string>();
@@ -198,13 +245,24 @@ async function takeWhatCodesFind(
       if (literal === 1) literals.add(value);
       else if (!value.startsWith("_:")) iris.add(long(value));
     const rows = await rowsAbout(version, { iris, literals });
-    if (rows === undefined) continue;
+    if (rows === undefined) {
+      complete = false;
+      continue;
+    }
     putTableRows(db, version, rows, false);
     db.transaction(() => {
-      for (const { value, literal } of fresh) take.run(origin, value, literal);
+      take(fresh.map(({ value, literal }) => [origin, value, literal]));
     });
   }
+  // A version the tables hold no rows of is asked again at the next take, so its values are not noted as done.
+  if (complete)
+    db.transaction(() => {
+      done(values.map(({ value, literal }) => [value, literal, signature]));
+    });
 }
+
+/** How many values are looked up one by one in what a version holds; more are read from it whole and compared. */
+const FEW = 64;
 
 /** A short name for a set of triples, the same whatever their order. */
 function digest(triples: readonly Triple[]): string {
