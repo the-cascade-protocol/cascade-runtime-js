@@ -10,6 +10,7 @@ import {
   PERFORMERS,
   type Replayed,
   replay,
+  type StepHooks,
   titleOf,
 } from "../replay.js";
 import { importersNamed } from "../importers.js";
@@ -51,7 +52,9 @@ export function adaptersOfCheckouts(): Promise<AdaptersOf> {
  * is: its background's, a kit's story, or those of the example named. Given `tables`, the pod is given those instead of the story's own, and the
  * story's `reference` and `open` steps, which name the story's own versions, are left out. An import step whose folder
  * under `bridge/` saves no converted output is converted by the `adapters` given, or else by those the checkouts name, loaded when a step
- * first needs them.
+ * first needs them. Given `beforeStep` or `afterStep`, they are awaited around each step the replay performs (not the
+ * `reference` and `open` steps left out for `tables`); a hook that throws stops the replay, naming the step, and the
+ * pod is left as it stands.
  */
 export async function featurePod(
   vocabulary: LocalVocabulary,
@@ -64,10 +67,11 @@ export async function featurePod(
     readonly adapters?: () => Promise<AdaptersOf>;
     /** The store kept beside the pod, which the matcher runs over; the pod store's own when none is given. */
     readonly keptStore?: KeptStore;
-  } = {},
+  } & StepHooks = {},
 ): Promise<Replayed> {
   const newStore = () => new OxigraphStore();
-  const { tables, adapters, keptStore, ...which } = options;
+  const { tables, adapters, keptStore, beforeStep, afterStep, ...which } =
+    options;
   const { feature, person, steps } = await featureStory(
     vocabulary.files,
     path,
@@ -102,6 +106,8 @@ export async function featurePod(
     },
     ...(tables === undefined ? {} : { references: tables }),
     keptStore: keptStore ?? (await storeKept()),
+    ...(beforeStep === undefined ? {} : { beforeStep }),
+    ...(afterStep === undefined ? {} : { afterStep }),
   });
   if (replayed.stopped !== undefined)
     throw new Error(

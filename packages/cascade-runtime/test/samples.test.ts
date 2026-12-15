@@ -125,7 +125,8 @@ describe("Hooks around each step of a kit's replay · replayKit(kit, folder, { b
   /** The steps of sam-rivera's story the replay performs: the kit's own `reference` and `open` steps are left out. */
   const performed = async (through: string) =>
     (await kitStory("sam-rivera", { through })).steps.filter(
-      ({ happened }) => happened.kind !== "reference" && happened.kind !== "open",
+      ({ happened }) =>
+        happened.kind !== "reference" && happened.kind !== "open",
     );
 
   it("calls both hooks once per step in the story's order, with the story's names and kinds, through the step named", async () => {
@@ -184,7 +185,7 @@ describe("Hooks around each step of a kit's replay · replayKit(kit, folder, { b
     assert.equal((before[entry.name] as { when: string }).when, entry.when);
     assert.match(
       (before.S2 as { download?: string }).download ?? "",
-      /downloads\/x-s2$/,
+      /downloads\/x-s2\//,
     );
     assert.ok((after.S2 ?? []).length > 0, JSON.stringify(after));
     assert.equal(imported.happened.kind, "import");

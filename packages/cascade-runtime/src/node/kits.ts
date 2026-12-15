@@ -5,6 +5,8 @@ import {
   kitsOf,
   OxigraphStore,
   Refusal,
+  type ReplayedStep,
+  type Step,
 } from "@cascade-runtime/runtime";
 import {
   featurePod,
@@ -27,6 +29,81 @@ export interface KitStep {
   readonly kind: string;
   readonly wrote: readonly string[];
   readonly refused?: string;
+}
+
+/**
+ * A step of a kit's story as a hook is given it, which is `kitStory`'s step with its kind lifted out: `name` and `when`
+ * as the story gives them, `kind` as `KitStep` does.
+ */
+export interface KitHookStep {
+  /** The story's name for it, as `E2`; the `step` of the `KitStep` it returns. */
+  readonly name: string;
+  /** creation, import, entry, judgment, reference or matcher, as `KitStep.kind`. */
+  readonly kind: string;
+  /** The time the story performs it at. */
+  readonly when: string;
+  /** Who did it, by the name their record has, where the story names one: the subject does it when absent. */
+  readonly by?: string;
+  /** For an import, the path of the download it brings in, in the vocabulary, as `downloadsImportedBy` gives it. */
+  readonly download?: string;
+}
+
+/** The pod a replay writes: its folder (absolute), and the address and subject its story gives it. */
+export interface KitPod {
+  readonly folder: string;
+  readonly address: string;
+  readonly subject: string;
+}
+
+/**
+ * Hooks around each step a kit's replay performs, so an app can do its own work at a step of the story: make its keyring,
+ * keep a copy of a download, save a snapshot after a named step. Each is awaited, in the story's order, once per step
+ * the replay performs: a `through` stops the hooks with the replay, and the kit's own `reference` and `open` steps,
+ * which are not performed, are not given. A hook that throws stops the replay, which throws an error naming the step and
+ * the hook, with the hook's error as its `cause`; the pod is left as it stands, not rolled back, and the tables are not
+ * recorded as opened. `afterStep` is called for a step the rules refuse (its `result` says why), but not for one that
+ * stopped the replay.
+ */
+export interface KitHooks {
+  readonly beforeStep?: (step: KitHookStep, pod: KitPod) => Promise<void>;
+  readonly afterStep?: (
+    step: KitHookStep,
+    result: KitStep,
+    pod: KitPod,
+  ) => Promise<void>;
+}
+
+/** The step of a story as a hook is given it. */
+function hookStep(
+  person: { readonly folder: string },
+  step: Step,
+): KitHookStep {
+  const { happened } = step;
+  const by =
+    "by" in happened
+      ? happened.by
+      : happened.kind === "runs"
+        ? happened.person
+        : undefined;
+  return {
+    name: step.name,
+    kind: happened.kind,
+    when: step.when,
+    ...(by === undefined ? {} : { by }),
+    ...(happened.kind === "import"
+      ? { download: `${person.folder}/${happened.export}` }
+      : {}),
+  };
+}
+
+/** What a step wrote, or why it was refused, as `replayKit` returns it. */
+function kitStep({ step, wrote, refused }: ReplayedStep): KitStep {
+  return {
+    step: step.name,
+    kind: step.happened.kind,
+    wrote,
+    ...(refused === undefined ? {} : { refused }),
+  };
 }
 
 async function holdsAnything(folder: string): Promise<boolean> {
@@ -184,13 +261,20 @@ export async function setUpTables(pods: string, phase: Phase): Promise<Tables> {
  * It is given the tables it is told, by default those of
  * the app beside the folder, which `openPod` gives it there, and is recorded as opened with them; the story's own
  * `reference` and `open` steps, which name the kit's own versions, are not performed.
+ * Given `beforeStep` or `afterStep`, they are awaited around each step performed (see `KitHooks`); a hook that throws
+ * stops the replay, naming the step, and the pod stays as it stands. Without them the replay is the same.
  */
 export async function replayKit(
   kit: string,
   folder: string,
-  options: { through?: string; tables?: Tables } = {},
+  options: { through?: string; tables?: Tables } & KitHooks = {},
 ): Promise<readonly KitStep[]> {
-  acceptOptions("replayKit", options, { through: true, tables: true });
+  acceptOptions("replayKit", options, {
+    through: true,
+    tables: true,
+    beforeStep: true,
+    afterStep: true,
+  });
   const parts = await resolved();
   await withKit(parts.local, kit);
   return replayKitFrom(parts, kit, folder, options);
@@ -201,7 +285,7 @@ export async function replayKitFrom(
   parts: Pick<ResolvedParts, "local" | "loadAdapters">,
   kit: string,
   folder: string,
-  options: { through?: string; tables?: Tables } = {},
+  options: { through?: string; tables?: Tables } & KitHooks = {},
 ): Promise<readonly KitStep[]> {
   const target = absolute(folder);
   if (await holdsAnything(target))
@@ -224,12 +308,30 @@ export async function replayKitFrom(
     }
     const tables = options.tables ?? (await tablesBeside(dirname(target)));
     const references = await tables.references();
+    const { beforeStep, afterStep } = options;
+    const pod: KitPod = {
+      folder: target,
+      address: person.address,
+      subject: person.subject,
+    };
     const { steps } = await featurePod(
       local,
       path,
       new FolderFiles(target, person.address),
       {
         ...through,
+        ...(beforeStep === undefined
+          ? {}
+          : {
+              beforeStep: (step: Step) =>
+                beforeStep(hookStep(person, step), pod),
+            }),
+        ...(afterStep === undefined
+          ? {}
+          : {
+              afterStep: (step: Step, result: ReplayedStep) =>
+                afterStep(hookStep(person, step), kitStep(result), pod),
+            }),
         tables: () => Promise.resolve(references),
         adapters: async () =>
           (await (loading ??= parts.loadAdapters())).adapters,
@@ -240,12 +342,7 @@ export async function replayKitFrom(
       shipped(references),
       basename(target),
     );
-    return steps.map(({ step, wrote, refused }) => ({
-      step: step.name,
-      kind: step.happened.kind,
-      wrote,
-      ...(refused === undefined ? {} : { refused }),
-    }));
+    return steps.map(kitStep);
   } finally {
     await (await loading?.catch(() => undefined))?.close();
   }
