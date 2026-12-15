@@ -13,6 +13,7 @@ import {
   type DeriveKey,
   EncryptedFiles,
   madeNewPod,
+  markName,
   newHeader,
   SealedIndex,
 } from "../src/encryption.js";
@@ -597,8 +598,9 @@ describe("Reading a pod's files from archives · ArchivedFiles, archivedFiles()"
       };
       const bodies = FILES.map(([, body]) => body);
       assert.deepEqual(await opened(), bodies);
+      const mark = await markName(made.key);
       const sealed = (await host.list("sealed")).filter(
-        (path) => !path.startsWith("sealed/index/") && path !== "sealed/tip",
+        (path) => !path.startsWith("sealed/index/") && path !== mark,
       );
       assert.equal(sealed.length, FILES.length);
       await packed(host, sealed);
