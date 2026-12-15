@@ -960,7 +960,7 @@ describe("an include's fields list gives only the fields asked for, the same as 
     const table: [unknown, RegExp][] = [
       [
         [{ name: "history", fields: ["value"] }],
-        /include history takes no fields: only lead and members do/,
+        /include history takes no fields: only lead, members, report and results do/,
       ],
       [[{ name: "from", fields: ["value"] }], /include from takes no fields/],
       [
@@ -993,12 +993,12 @@ describe("an include's fields list gives only the fields asked for, the same as 
       ],
       [
         [{ name: "leads" }],
-        /no include "leads": one of lead, members, history, from/,
+        /no include "leads": one of lead, members, history, from, report, results/,
       ],
-      [[{}], /no include undefined: one of lead, members, history, from/],
+      [[{}], /no include undefined: one of lead, members, history, from, report, results/],
       [
         { name: "members" },
-        /include must be a list of lead, members, history, from/,
+        /include must be a list of lead, members, history, from, report, results/,
       ],
       ...OWN.flatMap((word): [unknown, RegExp][] =>
         ["lead", "members"].map((name) => [
