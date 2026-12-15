@@ -400,6 +400,10 @@ export class Facts {
               CASE WHEN n >= 3 THEN ${writer("thing")} END AS writer,
               CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END AS wrote,
               CASE WHEN n = 2 THEN thing END AS document,
+              CASE WHEN n = 1 THEN thing END AS session,
+              CASE WHEN n = 1 THEN CASE
+                WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:DocumentImport') THEN 'import'
+                WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:HandEntrySession') THEN 'entry' END END AS session_kind,
               CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
                                     ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END AS retrieved,
               CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END AS retrieved_from
@@ -681,8 +685,24 @@ export class Facts {
       writers: this.#writersOf(said),
       documents: this.#documentsOf(said),
       activities: names("said", [1]),
-      sessions: [],
+      sessions: this.#sessionsOf(said),
     };
+  }
+
+  /** The imports and entry sessions among a record's source rows, each once, as `imports` gives their id, kind and label. */
+  #sessionsOf(said: readonly Record<string, unknown>[]): RecordSession[] {
+    const found = new Map<string, RecordSession>();
+    for (const row of said) {
+      if (Number(row["n"]) !== 1 || row["session_kind"] == null) continue;
+      const id = long(String(row["session"]));
+      if (found.has(id)) continue;
+      found.set(id, {
+        id,
+        kind: row["session_kind"] === "import" ? "import" : "entry",
+        label: row["said"] == null ? null : String(row["said"]),
+      });
+    }
+    return [...found.values()];
   }
 
   /** The writers among a record's source rows, each once by its id, in the rows' order. */

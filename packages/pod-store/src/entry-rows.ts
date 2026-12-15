@@ -244,6 +244,13 @@ export interface EntryRow {
     readonly unit: string | null;
     readonly flag: string | null;
   };
+  /** A lab result's reference range: each bound's written value and unit, as the lab results view gives them. */
+  readonly range: {
+    readonly low: string | null;
+    readonly lowUnit: string | null;
+    readonly high: string | null;
+    readonly highUnit: string | null;
+  };
 }
 
 interface Member {
@@ -270,6 +277,9 @@ const NODES = [
   "resultValueRangeHigh",
 ];
 
+/** The class of a lab result, whose entries have a reference range. */
+const LAB_RESULT = "cascade:LaboratoryTestResult";
+
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
@@ -288,6 +298,7 @@ export class EntryRows {
   readonly #references;
   readonly #results;
   readonly #inNodes;
+  readonly #bounds;
 
   constructor(readonly db: Database) {
     // The entries a pass works out, in a table of their own, so that each step reads all of them in one query. Each query
@@ -354,10 +365,23 @@ export class EntryRows {
          AND value.predicate IN ('cascade:writtenValue', 'cascade:quantityComparator', 'cascade:unitText', 'cascade:ucumUnit')
        GROUP BY node.subject, node.predicate, value.predicate`,
     );
+    // A reference range's bounds, as the lab results view reads them: the first node of each bound (by its name), and the
+    // first value of each of its properties.
+    this.#bounds = db.prepare(
+      `SELECT picked.version, picked.via, value.predicate AS property, MIN(value.object) AS object
+       FROM (SELECT node.subject AS version, node.predicate AS via, MIN(node.object) AS node
+             FROM json_each(?) wanted
+             CROSS JOIN other node INDEXED BY other_subject ON node.subject = wanted.value
+               AND node.predicate IN ('cascade:referenceRangeLow', 'cascade:referenceRangeHigh')
+             GROUP BY node.subject, node.predicate) picked
+       CROSS JOIN other value INDEXED BY other_subject ON value.subject = picked.node
+         AND value.predicate IN ('cascade:writtenValue', 'cascade:unitText', 'cascade:ucumUnit')
+       GROUP BY picked.version, picked.via, value.predicate`,
+    );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, sources)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -402,6 +426,10 @@ export class EntryRows {
             row.result.value,
             row.result.unit,
             row.result.flag,
+            row.range.low,
+            row.range.lowUnit,
+            row.range.high,
+            row.range.highUnit,
             row.sources,
           );
         }
@@ -478,10 +506,45 @@ export class EntryRows {
       of.set(`${String(row["via"])} ${String(row["property"])}`, row["object"]);
       nodes.set(version, of);
     }
+    // A reference range is a lab result's: no other kind's lead is read for one.
+    const labs = JSON.stringify([
+      ...new Set(
+        [...rows.values()]
+          .filter(({ kind }) => kind === LAB_RESULT)
+          .map(({ leadVersion }) => leadVersion),
+      ),
+    ]);
+    const bounds = new Map<string, Map<string, unknown>>();
+    for (const row of labs === "[]" ? [] : this.#bounds.all(labs)) {
+      const version = String(row["version"]);
+      const of = bounds.get(version) ?? new Map<string, unknown>();
+      of.set(`${String(row["via"])} ${String(row["property"])}`, row["object"]);
+      bounds.set(version, of);
+    }
+    const rangeOf = (row: EntryRow): EntryRow["range"] => {
+      const bound = bounds.get(row.leadVersion);
+      if (bound === undefined) return row.range;
+      const at = (via: string, property: string) => {
+        const found = bound.get(`cascade:${via} cascade:${property}`);
+        return found == null ? null : String(found);
+      };
+      return {
+        low: at("referenceRangeLow", "writtenValue"),
+        lowUnit:
+          at("referenceRangeLow", "unitText") ??
+          at("referenceRangeLow", "ucumUnit"),
+        high: at("referenceRangeHigh", "writtenValue"),
+        highUnit:
+          at("referenceRangeHigh", "unitText") ??
+          at("referenceRangeHigh", "ucumUnit"),
+      };
+    };
     const withResult = (row: EntryRow): EntryRow => {
       const said = direct.get(row.leadVersion) ?? [];
       const inside = nodes.get(row.leadVersion);
-      if (said.length === 0 && inside === undefined) return row;
+      const range = rangeOf(row);
+      if (said.length === 0 && inside === undefined)
+        return range === row.range ? row : { ...row, range };
       const first = (property: string) =>
         said.find((each) => each["predicate"] === `cascade:${property}`)?.[
           "object"
@@ -515,6 +578,7 @@ export class EntryRows {
         own != null ? String(own) : (terms(term)[0] ?? null);
       return {
         ...row,
+        range,
         result: {
           value: shown(value, "value"),
           unit: shown(unit, "unit"),
@@ -593,6 +657,7 @@ function rowOf(
     sources: members.length,
     leadVersion: lead.version,
     result: { value: null, unit: null, flag: null },
+    range: { low: null, lowUnit: null, high: null, highUnit: null },
   };
 }
 

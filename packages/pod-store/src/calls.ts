@@ -27,14 +27,18 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
  */
 export type Include = "lead" | "members" | "history" | "from";
 
-/** `GET /entries`: which entries, in what order, and which page. */
-interface EntriesAsked {
+/** Which entries `entries` lists and `counts` counts. */
+interface EntryFilters {
   /** A kind's word, as `kinds()` gives them: `allergy`, `lab-result`. Every clinical kind when not given. */
   readonly kind?: string;
   /** Only entries with this status; `all` or not given for every entry. */
   readonly status?: string;
   /** Only entries whose name contains this, any case. */
   readonly q?: string;
+}
+
+/** `GET /entries`: which entries, in what order, and which page. */
+interface EntriesAsked extends EntryFilters {
   readonly sort?: "name" | "date";
   readonly order?: "asc" | "desc";
   /** At most this many, 50 when not given, never more than 500. */
@@ -85,6 +89,11 @@ export interface EntrySummary {
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
+  /** A lab result's reference range, as `labResults` gives it: each bound as written, and its unit (as written, else UCUM). */
+  readonly rangeLow?: string;
+  readonly rangeLowUnit?: string;
+  readonly rangeHigh?: string;
+  readonly rangeHighUnit?: string;
   /** With `include: lead`: the lead record and each statement of its current version. */
   readonly lead?: LeadShown;
   /** With `include: members`: each record of the entry, its lead's first, with its own fields. */
@@ -198,14 +207,23 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
  * `kind` (the entry's full name and kind word), `status`, `criticality`, `date` and `abatement` (what the entry's list
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
  * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
- * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, and for a report `results` (the entries
+ * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result its reference range
+ * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, as `labResults` gives them), and for a report `results` (the entries
  * of the records it links by `RO_0002351`). A word that is none of these is read as a term.
  */
 /** The fields every entry has, which `fields` need not name. */
 const ALWAYS = new Set(["ref", "name"]);
 
 /** The fields an entry's row gives by what its lead states of a result's value, worked out as the row is. */
-const RESULT = new Set(["value", "unit", "flag"]);
+const RESULT = new Set([
+  "value",
+  "unit",
+  "flag",
+  "rangeLow",
+  "rangeLowUnit",
+  "rangeHigh",
+  "rangeHighUnit",
+]);
 
 /** The property a report's version states its result records by (`obo:RO_0002351`). */
 const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
@@ -256,6 +274,10 @@ export class EntryCalls {
     this.#reads = new Reads(db);
     this.#row = db.prepare("SELECT * FROM entry WHERE iri = ?");
     this.#kindOf = db.prepare("SELECT kind FROM record WHERE iri = ?");
+    this.#entryOf = db.prepare(
+      `SELECT member.record, member.entry FROM json_each(?) wanted
+       CROSS JOIN entry_member member ON member.record = wanted.value`,
+    );
     this.#values = valuesReader(db);
     this.#statements = db.prepare(
       "SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object",
@@ -272,6 +294,7 @@ export class EntryCalls {
     );
   }
 
+  readonly #entryOf;
   #includes: Includes | undefined;
   readonly #statements;
   readonly #ids;
@@ -387,25 +410,7 @@ export class EntryCalls {
   ): Page<EntrySummary> | Page<EntryListed> {
     const fields = fieldsAsked(asked.fields);
     const include = includesAsked(asked.include);
-    const where: string[] = [];
-    const values: (string | number)[] = [];
-    if (asked.kind !== undefined) {
-      const kind = this.#classOf.get(asked.kind);
-      if (kind === undefined)
-        throw new Refusal(
-          `no kind ${asked.kind}: one of ${this.kinds().join(", ")}`,
-        );
-      where.push("kind = ?");
-      values.push(kind);
-    }
-    if (asked.status !== undefined && asked.status !== "all") {
-      where.push("lower(status) = lower(?)");
-      values.push(asked.status);
-    }
-    if (asked.q !== undefined && asked.q !== "") {
-      where.push("instr(name_key, ?) > 0");
-      values.push(searchKey(asked.q));
-    }
+    const { where, values } = this.#filters(asked);
     const sort = oneOf("sort", asked.sort, ["name", "date"]) ?? "name";
     const descending = oneOf("order", asked.order, ["asc", "desc"]) === "desc";
     const query = {
@@ -507,22 +512,99 @@ export class EntryCalls {
         };
   }
 
-  /** `counts` of the kinds the pod holds, the entries of each narrowed by the filters `entries` takes. */
-  counts(
-    _asked: {
-      readonly kind?: string;
-      readonly status?: string;
-      readonly q?: string;
-    } = {},
-  ): KindCount[] {
-    return this.#reads.counts();
+  /** The conditions on the `entry` table that `kind`, `status` and `q` make, and their values: what `entries` and `counts` share. */
+  #filters(asked: EntryFilters): {
+    where: string[];
+    values: (string | number)[];
+  } {
+    const where: string[] = [];
+    const values: (string | number)[] = [];
+    if (asked.kind !== undefined) {
+      const kind = this.#classOf.get(asked.kind);
+      if (kind === undefined)
+        throw new Refusal(
+          `no kind ${asked.kind}: one of ${this.kinds().join(", ")}`,
+        );
+      where.push("entry.kind = ?");
+      values.push(kind);
+    }
+    if (asked.status !== undefined && asked.status !== "all") {
+      where.push("lower(entry.status) = lower(?)");
+      values.push(asked.status);
+    }
+    if (asked.q !== undefined && asked.q !== "") {
+      where.push("instr(entry.name_key, ?) > 0");
+      values.push(searchKey(asked.q));
+    }
+    return { where, values };
   }
 
-  /** The entry each of `records` is in, in one query; a record in no entry, or the pod does not hold, has none. */
+  /**
+   * `counts` of the kinds the pod holds (`Reads.counts`), as the entries `entries` lists with the same `kind`, `status`
+   * and `q` are: of each kind, `entries` is how many of them, and, when `status` or `q` leaves some out, `records` and
+   * `current` are those of the records in them; the kind's records, current or not, when nothing narrows its entries.
+   * One query for the filtered counts and one for the kinds.
+   */
+  counts(asked: EntryFilters = {}): KindCount[] {
+    const { where, values } = this.#filters(asked);
+    const all = this.#reads.counts();
+    const wanted =
+      asked.kind === undefined
+        ? all
+        : all.filter(({ kind }) => kind === asked.kind);
+    const narrowed =
+      (asked.status !== undefined && asked.status !== "all") ||
+      (asked.q !== undefined && asked.q !== "");
+    if (!narrowed) return wanted;
+    const found = new Map(
+      this.db
+        .prepare(
+          `SELECT entry.kind, count(*) AS records, count(current.record) AS current,
+             count(DISTINCT entry.iri) AS entries
+           FROM entry JOIN entry_member member ON member.entry = entry.iri
+           LEFT JOIN current ON current.record = member.record
+           WHERE ${where.join(" AND ")} GROUP BY entry.kind`,
+        )
+        .all(...values)
+        .map(
+          (row) =>
+            [
+              KINDS[String(row["kind"])] ?? long(String(row["kind"])),
+              row,
+            ] as const,
+        ),
+    );
+    return wanted.map(({ kind }) => ({
+      kind,
+      records: Number(found.get(kind)?.["records"] ?? 0),
+      current: Number(found.get(kind)?.["current"] ?? 0),
+      entries: Number(found.get(kind)?.["entries"] ?? 0),
+    }));
+  }
+
+  /**
+   * The entry each of `records` is in, as `record(id).entry` and `entryRef` give it, in the order asked and each record
+   * once, from one query for all of them and one for the references. A record in no entry, or the pod does not hold,
+   * has no row.
+   */
   entriesOf(
-    _records: readonly string[],
+    records: readonly string[],
   ): { record: string; entry: string; entryRef?: string }[] {
-    return [];
+    const asked = [...new Set(records)];
+    if (asked.length === 0) return [];
+    const entries = new Map(
+      this.#entryOf
+        .all(JSON.stringify(asked.map(short)))
+        .map((row) => [String(row["record"]), String(row["entry"])] as const),
+    );
+    const references = this.#references.ofMany([...entries.values()].map(long));
+    return asked.flatMap((record) => {
+      const entry = entries.get(short(record));
+      if (entry === undefined) return [];
+      return [
+        { record, entry, ...refd("entryRef", references.get(long(entry))) },
+      ];
+    });
   }
 
   /** `GET /entries/{id}`: undefined for an entry the pod does not hold. */
@@ -794,7 +876,7 @@ const refd = (
 ): Record<string, string> =>
   reference === undefined ? {} : { [key]: reference };
 
-/** What an entry's row says of its lead's result: `value`, `unit` and `flag` (one code, or the list of them), as worked out. */
+/** What an entry's row says of its lead's result: `value`, `unit` and `flag` (one code, or the list of them), and a lab result's reference range, as worked out. */
 function resultOf(
   row: Record<string, unknown>,
 ): Map<string, string | readonly string[]> {
@@ -802,6 +884,13 @@ function resultOf(
   if (row["result_value"] != null)
     found.set("value", String(row["result_value"]));
   if (row["result_unit"] != null) found.set("unit", String(row["result_unit"]));
+  for (const [field, column] of [
+    ["rangeLow", "range_low"],
+    ["rangeLowUnit", "range_low_unit"],
+    ["rangeHigh", "range_high"],
+    ["rangeHighUnit", "range_high_unit"],
+  ] as const)
+    if (row[column] != null) found.set(field, String(row[column]));
   if (row["result_flag"] != null) {
     const flags = JSON.parse(String(row["result_flag"])) as string[];
     found.set("flag", flags.length === 1 ? (flags[0] ?? "") : flags);
