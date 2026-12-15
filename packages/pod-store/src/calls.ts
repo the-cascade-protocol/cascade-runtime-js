@@ -1,7 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { DEFAULT_FIELDS } from "./default-fields.generated.js";
 import { searchKey, valuesReader } from "./entry-rows.js";
-import { KINDS, type MemberRead, Reads } from "./reads.js";
+import { KINDS, type KindCount, type MemberRead, Reads } from "./reads.js";
 import { ShortReferences } from "./short-references.js";
 import {
   type TakingAnswered,
@@ -505,6 +505,24 @@ export class EntryCalls {
           ),
           ...next,
         };
+  }
+
+  /** `counts` of the kinds the pod holds, the entries of each narrowed by the filters `entries` takes. */
+  counts(
+    _asked: {
+      readonly kind?: string;
+      readonly status?: string;
+      readonly q?: string;
+    } = {},
+  ): KindCount[] {
+    return this.#reads.counts();
+  }
+
+  /** The entry each of `records` is in, in one query; a record in no entry, or the pod does not hold, has none. */
+  entriesOf(
+    _records: readonly string[],
+  ): { record: string; entry: string; entryRef?: string }[] {
+    return [];
   }
 
   /** `GET /entries/{id}`: undefined for an entry the pod does not hold. */

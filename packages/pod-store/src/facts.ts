@@ -115,6 +115,15 @@ export interface RecordFrom {
   readonly documents: readonly RecordDocument[];
   /** The labels of the imports and entry sessions that generated the revision. */
   readonly activities: readonly string[];
+  /** The imports and entry sessions that generated the revision, each by its id and kind, as `imports` gives them. */
+  readonly sessions: readonly RecordSession[];
+}
+
+/** An import or an entry session (a family member's, by hand) that generated a revision. */
+export interface RecordSession {
+  readonly id: string;
+  readonly kind: "import" | "entry";
+  readonly label: string | null;
 }
 
 /** An entry and a reference table version a counting matcher Same cited while joining one of its records. */
@@ -672,6 +681,7 @@ export class Facts {
       writers: this.#writersOf(said),
       documents: this.#documentsOf(said),
       activities: names("said", [1]),
+      sessions: [],
     };
   }
 

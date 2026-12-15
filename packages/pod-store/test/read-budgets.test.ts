@@ -22,10 +22,13 @@ const fastest = (read: () => unknown): number => {
 };
 
 let labs: PodStore;
+let ranged: PodStore;
 let sharing: PodStore;
 before(async () => {
   labs = await labsStore(2000);
   new ShortReferences(labs.db).workOut(0);
+  ranged = await labsStore(2000, { ranges: true });
+  new ShortReferences(ranged.db).workOut(0);
   sharing = await medicationsStore(75, { sharing: true });
 });
 
@@ -83,4 +86,36 @@ test("500 lab result entries with value, unit and flag run as many queries as on
       }),
     );
   assert.equal(queries(1), queries(500));
+});
+
+const RANGE = ["rangeLow", "rangeLowUnit", "rangeHigh", "rangeHighUnit"];
+
+test("500 lab result entries with value, unit, flag and reference range take under 60 ms", () => {
+  const calls = new EntryCalls(ranged.db);
+  const took = fastest(
+    () =>
+      calls.entries({
+        kind: "lab-result",
+        fields: ["value", "unit", "flag", ...RANGE],
+        limit: 500,
+      }).items,
+  );
+  assert.ok(took < 60, `${took.toFixed(1)} ms`);
+});
+
+test("counts with filters on 2,000 lab results takes under 30 ms", () => {
+  const calls = new EntryCalls(labs.db);
+  const took = fastest(() => calls.counts({ status: "final", q: "test 1" }));
+  assert.ok(took < 30, `${took.toFixed(1)} ms`);
+});
+
+test("the entries of 500 records take under 30 ms, and run as many queries as one record's", () => {
+  const records = Array.from({ length: 500 }, (_, n) => `urn:x:r${n}`);
+  const calls = new EntryCalls(ranged.db);
+  assert.equal(calls.entriesOf(records).length, 500);
+  const took = fastest(() => calls.entriesOf(records));
+  assert.ok(took < 30, `${took.toFixed(1)} ms`);
+  const queries = (asked: string[]) =>
+    statementsRun(ranged, (db) => new EntryCalls(db).entriesOf(asked));
+  assert.equal(queries(records), queries(["urn:x:r1"]));
 });

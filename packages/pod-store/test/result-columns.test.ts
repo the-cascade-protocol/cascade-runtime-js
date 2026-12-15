@@ -5,7 +5,7 @@ import { newPodStore, PodIndex } from "../src/node.js";
 import { ADDRESS, parsed } from "./fixtures.js";
 import { PREFIXES } from "./derived.js";
 
-// A result's value, unit and flag are columns of its entry's row, worked out with the row. Whichever write moves the
+// A result's value, unit, flag and reference range are columns of its entry's row, worked out with the row. Whichever write moves the
 // lead or its current version, a store that took the files one at a time shows what a store built whole from them shows,
 // and what the lab results view gives for the value and unit.
 
@@ -27,13 +27,23 @@ const quantity = (id: string, written: string, unit: string) => ({
   node: `:${id} cascade:writtenValue "${written}" ; cascade:unitText "${unit}" .`,
 });
 
-/** The value, unit and flag of each lab result entry, by the names of its members. */
+const RANGE = ["rangeLow", "rangeLowUnit", "rangeHigh", "rangeHighUnit"];
+
+/** The value, unit, flag and range of each lab result entry, by the names of its members. */
 function shown(index: PodIndex): string[] {
   return index.calls
-    .entries({ kind: "lab-result", fields: ["value", "unit", "flag"] })
+    .entries({
+      kind: "lab-result",
+      fields: ["value", "unit", "flag", ...RANGE],
+    })
     .items.map((item) => {
-      const { value, unit, flag } = item as unknown as Record<string, unknown>;
-      return JSON.stringify({ value, unit, flag });
+      const row = item as unknown as Record<string, unknown>;
+      return JSON.stringify({
+        value: row["value"],
+        unit: row["unit"],
+        flag: row["flag"],
+        ...Object.fromEntries(RANGE.map((field) => [field, row[field]])),
+      });
     })
     .sort();
 }
@@ -51,18 +61,33 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
     assert.deepEqual(shown(index), shown(whole), `after ${path}`);
     const items = index.calls.entries({
       kind: "lab-result",
-      fields: ["id", "value", "unit"],
+      fields: ["id", "value", "unit", ...RANGE],
     }).items as unknown as Record<string, unknown>[];
     for (const lab of index.facts.labResults()) {
       const own = items.find((each) => each["id"] === lab.entry);
       assert.equal(own?.["value"], lab.value, `value after ${path}`);
       assert.equal(own?.["unit"], lab.unit, `unit after ${path}`);
+      for (const field of RANGE)
+        assert.equal(
+          own?.[field],
+          (lab as unknown as Record<string, unknown>)[field],
+          `${field} after ${path}`,
+        );
     }
     return shown(index);
   };
   const said = (value: string, unit: string, flag?: string) =>
     JSON.stringify({ value, unit, ...(flag === undefined ? {} : { flag }) });
 
+  const again = JSON.stringify({
+    value: "6.2",
+    unit: "mg/dl",
+    flag: ["A", "H"],
+    rangeLow: "3",
+    rangeLowUnit: "mg/dl",
+    rangeHigh: "8",
+    rangeHighUnit: "mg/dL",
+  });
   const aq = quantity("aq", "4.1", "mmol/l");
   assert.deepEqual(
     await take(
@@ -78,12 +103,15 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
     await take(
       "records/a-again.ttl",
       `:aV2 prov:specializationOf :a ; cascade:patient :subject ; cascade:testName "Potassium" ;
-         ${aq2.link} ; cascade:resultInterpretationCode "H" , "A" .
+         ${aq2.link} ; cascade:resultInterpretationCode "H" , "A" ;
+         cascade:referenceRangeLow :alo ; cascade:referenceRangeHigh :ahi .
        ${aq2.node}
+       :alo cascade:writtenValue "3" ; cascade:unitText "mg/dl" ; cascade:ucumUnit "mg/dL" .
+       :ahi cascade:writtenValue "8" ; cascade:ucumUnit "mg/dL" .
        :aR2 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV2 ;
          cascade:observedAsOf "2026-03-02T00:00:00Z"^^xsd:dateTime .`,
     ),
-    [JSON.stringify({ value: "6.2", unit: "mg/dl", flag: ["A", "H"] })],
+    [again],
   );
   // Another record, observed later, joined to it by a Same: it leads.
   const bq = quantity("bq", "9", "mmol/l");
@@ -109,9 +137,7 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
        prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
        prov:generatedAtTime "2026-04-02T00:00:00Z"^^xsd:dateTime .`,
   );
-  assert.deepEqual(placed, [
-    JSON.stringify({ value: "6.2", unit: "mg/dl", flag: ["A", "H"] }),
-  ]);
+  assert.deepEqual(placed, [again]);
   // Its retraction gives the lead back to b.
   assert.deepEqual(
     await take(
