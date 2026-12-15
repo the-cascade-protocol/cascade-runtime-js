@@ -12,6 +12,7 @@ import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
 import {
   type Included,
   Includes,
+  fieldNames,
   includesAsked,
   type LeadShown,
   type MemberIncluded,
@@ -26,6 +27,13 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
  * medication has, and `from` what `recordFrom` gives for the lead, or for each member when `members` is included.
  */
 export type Include = "lead" | "members" | "history" | "from";
+
+/**
+ * An include as a call names it: its name, or, for `lead` and `members`, its name with the `fields` it gives, each a short
+ * word (`value`, `unit`, `flag`, `date`) or the name of a term, as `entries` takes them. Without `fields`, every one.
+ */
+export type IncludeAsked =
+  Include | { readonly name: Include; readonly fields?: readonly string[] };
 
 /** Which entries `entries` lists and `counts` counts. */
 interface EntryFilters {
@@ -48,7 +56,7 @@ interface EntriesAsked extends EntryFilters {
   /** More fields on each row, each a short word (`fieldsAsked`) or the name of a term the entry's current version states. */
   readonly fields?: readonly string[];
   /** Joins to read for the page, each in one query: `INCLUDES`. */
-  readonly include?: readonly Include[];
+  readonly include?: readonly IncludeAsked[];
 }
 
 /**
@@ -231,14 +239,7 @@ const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
 /** The words `fields` names, refused when it is no list of words that name a short field or a term. */
 function fieldsAsked(fields: unknown): readonly string[] {
   if (fields === undefined) return [];
-  if (!Array.isArray(fields) || fields.some((one) => typeof one !== "string"))
-    throw new Refusal("fields must be a list of field names");
-  for (const field of fields as string[])
-    if (!/^[a-z][A-Za-z0-9]*$/.test(field))
-      throw new Refusal(
-        `${JSON.stringify(field)} is not a field name: a short word such as value, or a term's name such as onsetDate`,
-      );
-  return [...new Set(fields as string[])].filter((one) => !ALWAYS.has(one));
+  return fieldNames(fields).filter((one) => !ALWAYS.has(one));
 }
 
 /** The IRI a table finds a variant's literal code by (R13). */
@@ -440,9 +441,17 @@ export class EntryCalls {
       .all(...values, limit + 1);
     const page = found.slice(0, limit);
     const last = page.at(-1);
-    const wanted = (row: Record<string, unknown>) => [
-      ...new Set([...(DEFAULT_FIELDS[String(row["kind"])] ?? []), ...fields]),
-    ];
+    const wantedOf = new Map<string, string[]>();
+    const wanted = (row: Record<string, unknown>): string[] => {
+      const kind = String(row["kind"]);
+      let each = wantedOf.get(kind);
+      if (each === undefined)
+        wantedOf.set(
+          kind,
+          (each = [...new Set([...(DEFAULT_FIELDS[kind] ?? []), ...fields])]),
+        );
+      return each;
+    };
     const codes = this.#codesOf(
       rows === "whole"
         ? page
@@ -513,7 +522,10 @@ export class EntryCalls {
   }
 
   /** The conditions on the `entry` table that `kind`, `status` and `q` make, and their values: what `entries` and `counts` share. */
-  #filters(asked: EntryFilters): {
+  #filters(
+    asked: EntryFilters,
+    table = "",
+  ): {
     where: string[];
     values: (string | number)[];
   } {
@@ -525,15 +537,15 @@ export class EntryCalls {
         throw new Refusal(
           `no kind ${asked.kind}: one of ${this.kinds().join(", ")}`,
         );
-      where.push("entry.kind = ?");
+      where.push(`${table}kind = ?`);
       values.push(kind);
     }
     if (asked.status !== undefined && asked.status !== "all") {
-      where.push("lower(entry.status) = lower(?)");
+      where.push(`lower(${table}status) = lower(?)`);
       values.push(asked.status);
     }
     if (asked.q !== undefined && asked.q !== "") {
-      where.push("instr(entry.name_key, ?) > 0");
+      where.push(`instr(${table}name_key, ?) > 0`);
       values.push(searchKey(asked.q));
     }
     return { where, values };
@@ -546,7 +558,7 @@ export class EntryCalls {
    * One query for the filtered counts and one for the kinds.
    */
   counts(asked: EntryFilters = {}): KindCount[] {
-    const { where, values } = this.#filters(asked);
+    const { where, values } = this.#filters(asked, "entry.");
     const all = this.#reads.counts();
     const wanted =
       asked.kind === undefined
@@ -610,7 +622,7 @@ export class EntryCalls {
   /** `GET /entries/{id}`: undefined for an entry the pod does not hold. */
   entry(
     id: string,
-    options: { readonly include?: readonly Include[] } = {},
+    options: { readonly include?: readonly IncludeAsked[] } = {},
   ): EntryShown | undefined {
     const include = includesAsked(options.include);
     const row = this.#row.get(id);
@@ -621,7 +633,7 @@ export class EntryCalls {
         .of([{ iri: id, lead }], include)
         .get(id) ?? {};
     const members = (
-      include.includes("members") ? [] : this.#reads.membersOf(id)
+      include.names.includes("members") ? [] : this.#reads.membersOf(id)
     )
       .map((member): MemberShown => {
         const kind = this.#kindOf.get(member.record)?.["kind"];

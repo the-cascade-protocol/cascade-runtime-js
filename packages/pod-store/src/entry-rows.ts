@@ -118,6 +118,25 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   ],
 ]);
 
+/** The properties a list reads of a version, whatever its kind: the rest of its statements say nothing a list shows. */
+const LISTED = [
+  ...new Set(
+    [...CONTENT.values()].flatMap((content) =>
+      [
+        content.name,
+        content.status,
+        content.verification,
+        content.criticality,
+        content.date,
+        content.dateOtherwise,
+        content.abatement,
+      ].filter((property): property is string => property !== undefined),
+    ),
+  ),
+]
+  .map((property) => `'${property}'`)
+  .join(", ");
+
 /** What a version of a kind says a list shows. */
 export interface Values {
   readonly name: string | null;
@@ -137,7 +156,7 @@ export function valuesReader(
 ): (kind: string, version: string) => Values | undefined {
   const statements = db.prepare(
     // The order `valuesManyReader` reads in, so that a predicate a version states twice gives the same first value.
-    "SELECT predicate, object FROM other WHERE subject = ? ORDER BY predicate, file, object, datatype, lang",
+    `SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN (${LISTED}) ORDER BY predicate, file, object, datatype, lang`,
   );
   return (kind, version) => {
     if (!CONTENT.has(kind)) return undefined;
@@ -160,7 +179,7 @@ export function valuesManyReader(
 ) => Map<string, Values | undefined> {
   const statements = db.prepare(
     `SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted
-     CROSS JOIN other INDEXED BY other_subject ON other.subject = wanted.value
+     CROSS JOIN other INDEXED BY other_subject ON other.subject = wanted.value AND +predicate IN (${LISTED})
      ORDER BY other.subject, other.predicate, other.file, other.object, other.datatype, other.lang`,
   );
   return (versions) => {
