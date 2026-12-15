@@ -368,7 +368,7 @@ export class Facts {
               ON named.subject = record.version AND named.predicate = 'foaf:name'
             WHERE record.record = ${thing} ORDER BY named.object LIMIT 1)) END`;
     const fromSql = (batch: boolean) =>
-      `WITH asked (record) AS (${batch ? "SELECT value FROM json_each(?)" : "SELECT ?"}), said (record, thing, n, document) AS (
+      `WITH asked (record) AS (${batch ? "SELECT value FROM json_each(?)" : "SELECT ?"}), said (record, thing, n, document) AS MATERIALIZED (
          SELECT current.record, act.activity, 1, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
            WHERE current.record IN (SELECT record FROM asked)
          UNION ALL
@@ -386,15 +386,19 @@ export class Facts {
            JOIN activity_association made ON made.activity = act.activity
            JOIN association wrote ON wrote.iri = made.association
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
-           WHERE current.record IN (SELECT record FROM asked) AND wrote.agent IS NOT NULL)
-       SELECT record, n, CASE WHEN n < 4 THEN ${label("thing")} END AS said,
-              CASE WHEN n >= 3 THEN ${writer("thing")} END AS writer,
-              CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END AS wrote,
-              CASE WHEN n = 2 THEN thing END AS document,
-              CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
-                                    ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END AS retrieved,
-              CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END AS retrieved_from
-       FROM said ORDER BY record, n, said, writer, thing`;
+           WHERE current.record IN (SELECT record FROM asked) AND wrote.agent IS NOT NULL),
+       described (thing, n, document, said, writer, wrote, retrieved, retrieved_from) AS MATERIALIZED (
+         SELECT thing, n, document, CASE WHEN n < 4 THEN ${label("thing")} END,
+                CASE WHEN n >= 3 THEN ${writer("thing")} END,
+                CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END,
+                CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
+                                      ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END,
+                CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END
+         FROM (SELECT DISTINCT thing, n, document FROM said) said)
+       SELECT said.record, said.n, described.said, described.writer, described.wrote,
+              CASE WHEN said.n = 2 THEN said.thing END AS document, described.retrieved, described.retrieved_from
+       FROM said JOIN described ON described.thing IS said.thing AND described.n = said.n AND described.document IS said.document
+       ORDER BY said.record, said.n, described.said, described.writer, said.thing`;
     this.#from = db.prepare(fromSql(false));
     this.#fromMany = db.prepare(fromSql(true));
     this.#labelMany = db.prepare(
@@ -601,21 +605,32 @@ export class Facts {
     );
   }
 
-  /** `recordFrom` of each of `records`, in four queries for all of them. */
-  recordsFrom(records: readonly string[]): Map<string, RecordFrom> {
+  /**
+   * `recordFrom` of each of `records`, in four queries for all of them. `known` holds the name of each version the caller
+   * has already read, which a query for the names leaves out.
+   */
+  recordsFrom(
+    records: readonly string[],
+    known: ReadonlyMap<string, string | null> = new Map(),
+  ): Map<string, RecordFrom> {
     const found = new Map<string, RecordFrom>();
     if (records.length === 0) return found;
     const asked = JSON.stringify(records.map(short));
     const labels = new Map(
       this.#labelMany.all(asked).map((row) => [String(row["record"]), row]),
     );
-    const names = this.#namesOf(
-      [...labels.values()].flatMap((row) =>
-        row["version"] === null || row["version"] === undefined
-          ? []
-          : [{ kind: String(row["kind"]), version: String(row["version"]) }],
+    const names = new Map([
+      ...known,
+      ...this.#namesOf(
+        [...labels.values()].flatMap((row) =>
+          row["version"] === null ||
+          row["version"] === undefined ||
+          known.has(String(row["version"]))
+            ? []
+            : [{ kind: String(row["kind"]), version: String(row["version"]) }],
+        ),
       ),
-    );
+    ]);
     const arrived = new Map(
       this.#arrivedMany
         .all(asked)
@@ -624,7 +639,9 @@ export class Facts {
     const said = new Map<string, Record<string, unknown>[]>();
     for (const row of this.#fromMany.all(asked)) {
       const record = String(row["record"]);
-      said.set(record, [...(said.get(record) ?? []), row]);
+      let each = said.get(record);
+      if (each === undefined) said.set(record, (each = []));
+      each.push(row);
     }
     for (const record of records) {
       const name = short(record);
