@@ -706,4 +706,51 @@ describe("A session enters records as JSON · session.write.enter", () => {
       ],
     );
   });
+
+  it("enters a medication as a supplement, which its row says and notSupplement leaves out; one that says nothing, or says it is not, stays, and a supplement that is no boolean is refused", async () => {
+    const drug = (drugName: string, more: object) => ({
+      kind: "medication" as const,
+      fields: { drugName, prescribedOrReported: "reportedUse", ...more },
+    });
+    await session.write.enter({
+      id: id(),
+      records: [
+        drug("Supplement test melatonin", { supplement: true }),
+        drug("Supplement test lisinopril", {}),
+        drug("Supplement test vitamin", { supplement: false }),
+      ],
+    });
+    const listed = (more: object) =>
+      pod.store
+        .entries({ kind: "medication", q: "Supplement test", ...more })
+        .items.map((row) => [
+          row.name,
+          (row as { supplement?: true }).supplement,
+        ]);
+    assert.deepEqual(listed({ sort: "name" }), [
+      ["Supplement test lisinopril", undefined],
+      ["Supplement test melatonin", true],
+      ["Supplement test vitamin", undefined],
+    ]);
+    assert.deepEqual(
+      listed({ notSupplement: true }).map(([name]) => name),
+      ["Supplement test lisinopril", "Supplement test vitamin"],
+    );
+    assert.deepEqual(
+      listed({ notSupplement: false }).map(([name]) => name),
+      ["Supplement test melatonin"],
+    );
+    const before = held();
+    const refused = (await session.write.enter({
+      id: id(),
+      records: [drug("Supplement test bad", { supplement: "yes" })],
+    })) as { written?: false; refused?: string };
+    assert.equal(refused.written, false);
+    assert.match(refused.refused ?? "", /supplement/);
+    assert.equal(
+      pod.store.audit().items.length > 0 && held() !== before,
+      true,
+      "the refusal is audited",
+    );
+  });
 });
