@@ -57,7 +57,8 @@ describe("the app's API over a pod that keeps a store", () => {
   it("lists and counts the medications by whether a person has answered over them, and refuses an answered that is not true or false or is asked of a kind that carries no answer", async () => {
     const medications = async (answered?: boolean) => {
       const asked = { pod: "priya", kind: "medication" } as const;
-      const withAnswered = answered === undefined ? asked : { ...asked, answered };
+      const withAnswered =
+        answered === undefined ? asked : { ...asked, answered };
       const { kinds } = (await api.counts(withAnswered)) as {
         kinds: { kind: string; entries: number }[];
       };

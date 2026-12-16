@@ -35,6 +35,7 @@ const DERIVING = [
   "result-value.ts",
   "short-references.ts",
   "tables.ts",
+  "taking-answers.ts",
   "terms.ts",
   "wasm-database.ts",
   "wasm-shelf.ts",
@@ -56,7 +57,6 @@ const READING = [
   "profiles.ts",
   "reads.ts",
   "sql.d.ts",
-  "taking-answers.ts",
 ];
 
 /**
@@ -84,6 +84,7 @@ const STAMPED: Readonly<Record<number, string>> = {
   7: "252cdf4e33109addefc857979255e25f34dfd68b9ec9627f4238c8278f450b74",
   8: "05246e53af40a7634c01e778745b1aaa5b2e5913b1be8dca9e2629fec077dce1",
   9: "ac077b679b3bf66b5d3118e0cba7fb4afa4333d13c5d0037422ec1d0a43e33b8",
+  10: "ede6c8d1ef994eb33a26d3c20a88ca990f9120a6d599c544c5a4fd36aa9e246b",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

@@ -22,7 +22,12 @@ export const STORE_READS = {
     found(store.entry(String(id ?? "")), "entry", id),
   record: (store: StoreCalls, id: unknown, history = false) =>
     found(store.record(String(id ?? ""), { history }), "record", id),
-  counts: (store: StoreCalls) => ({ kinds: store.counts() }),
+  counts: (
+    store: StoreCalls,
+    asked: Readonly<Record<string, unknown>> = {},
+  ) => ({
+    kinds: store.counts(filtersAsked(asked)),
+  }),
   review: (store: StoreCalls) => ({ items: store.review() }),
   leftOut: (store: StoreCalls) => ({ items: store.leftOut() }),
   imports: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
@@ -54,10 +59,21 @@ export const STORE_READS = {
   subjects: (store: StoreCalls) => ({ subjects: store.subjects() }),
 };
 
+/** The filters a read of entries or of counts asks for: which entries, whatever the sort and the page. */
+function filtersAsked(asked: Readonly<Record<string, unknown>>) {
+  return {
+    ...pick(asked, "kind", "status", "q"),
+    ...(asked["answered"] === undefined
+      ? {}
+      : { answered: asked["answered"] as boolean }),
+  };
+}
+
 /** What a read of entries asks for but its fields: the filters, the sort and the page. */
 function entriesAsked(asked: Readonly<Record<string, unknown>>) {
   return {
-    ...pick(asked, "kind", "status", "q", "cursor"),
+    ...filtersAsked(asked),
+    ...pick(asked, "cursor"),
     ...(asked["sort"] === undefined ? {} : { sort: asked["sort"] as "name" }),
     ...(asked["order"] === undefined ? {} : { order: asked["order"] as "asc" }),
     ...(asked["limit"] === undefined

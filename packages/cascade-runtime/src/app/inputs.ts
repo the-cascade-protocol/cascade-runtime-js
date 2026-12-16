@@ -89,6 +89,7 @@ export const INPUT_SCHEMAS = {
     kind: string,
     status: string,
     q: string,
+    answered: boolean,
     sort: sortBy,
     order,
     limit: positiveInteger,
@@ -97,7 +98,13 @@ export const INPUT_SCHEMAS = {
   }),
   entry: input({ pod: string, entry: string }),
   record: input({ pod: string, record: string, history: boolean }),
-  counts: input({ pod: string }),
+  counts: input({
+    pod: string,
+    kind: string,
+    status: string,
+    q: string,
+    answered: boolean,
+  }),
   review: input({ pod: string }),
   leftOut: input({ pod: string }),
   imports: input({

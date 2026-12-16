@@ -9,6 +9,7 @@ import {
   type IncludeAsked,
   newPodStore,
 } from "../src/node.js";
+import { toCursor } from "../src/paging.js";
 import { ShortReferences } from "../src/short-references.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
@@ -1103,6 +1104,28 @@ describe("a page sorted by date or by name keeps the order of its sort key, then
         } while (cursor !== undefined);
         assert.deepEqual(got, expected, `${sort} ${order}`);
       }
+  });
+
+  it("refuses a cursor that holds two keys, as before the order was total, and one of another query", () => {
+    const calls = new EntryCalls(store.db);
+    const query = { kind: "lab-result", sort: "name", order: "asc" };
+    assert.throws(
+      () =>
+        calls.entries({
+          kind: "lab-result",
+          cursor: toCursor(query, ["N0", "urn:cascade:entry:a"]),
+        }),
+      /not a cursor/,
+    );
+    assert.throws(
+      () =>
+        calls.entries({
+          kind: "lab-result",
+          sort: "date",
+          cursor: toCursor(query, ["N0", "", "urn:cascade:entry:a"]),
+        }),
+      /another query/,
+    );
   });
 
   for (const sort of ["date", "name"] as const)

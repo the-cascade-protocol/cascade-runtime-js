@@ -49,9 +49,18 @@ interface EntryFilters {
   readonly status?: string;
   /** Only entries whose name contains this, any case. */
   readonly q?: string;
+  /**
+   * Only entries a person's answer to "are you taking this?" stands over (`true`), or none stands over (`false`); for a
+   * `kind` whose rows carry `takingAnswer` (`medication`), refused for any other and when no `kind` is given.
+   */
+  readonly answered?: boolean;
 }
 
-/** `GET /entries`: which entries, in what order, and which page. */
+/**
+ * `GET /entries`: which entries, in what order, and which page. Every order is total: `sort` is the key (`name`, or
+ * `date` with none reading as the first), then the other of the two, then the entry's id, each the same way round as
+ * `order`, so that the pages are the same in any store of one pod, however its files arrived.
+ */
 interface EntriesAsked extends EntryFilters {
   readonly sort?: "name" | "date";
   readonly order?: "asc" | "desc";
@@ -436,25 +445,30 @@ export class EntryCalls {
       kind: asked.kind,
       status: asked.status,
       q: asked.q,
+      answered: asked.answered,
       sort,
       order: descending ? "desc" : "asc",
     };
-    const key = `COALESCE(${sort === "date" ? "date_key" : "name"}, '')`;
+    const name = "COALESCE(name, '')";
+    const date = "COALESCE(date_key, '')";
+    const keys = sort === "date" ? [date, name] : [name, date];
+    const order = [...keys, "iri"];
     if (asked.cursor !== undefined) {
-      const [at, iri] = fromCursor(asked.cursor, query).map(String) as [
-        string,
-        string,
-      ];
-      where.push(`(${key}, iri) ${descending ? "<" : ">"} (?, ?)`);
-      values.push(at, iri);
+      const at = fromCursor(asked.cursor, query).map(String);
+      if (at.length !== order.length)
+        throw new Refusal(`not a cursor: ${asked.cursor}`);
+      where.push(
+        `(${order.join(", ")}) ${descending ? "<" : ">"} (${order.map(() => "?").join(", ")})`,
+      );
+      values.push(...at);
     }
     const limit = pageLimit(asked.limit);
     const direction = descending ? "DESC" : "ASC";
     const found = this.db
       .prepare(
-        `SELECT *, ${key} AS sort_key FROM entry
+        `SELECT *, ${keys[0]} AS sort_key, ${keys[1]} AS then_key FROM entry
          ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
-         ORDER BY ${key} ${direction}, iri ${direction} LIMIT ?`,
+         ORDER BY ${order.map((each) => `${each} ${direction}`).join(", ")} LIMIT ?`,
       )
       .all(...values, limit + 1);
     const page = found.slice(0, limit);
@@ -512,6 +526,7 @@ export class EntryCalls {
         ? {
             next: toCursor(query, [
               String(last["sort_key"]),
+              String(last["then_key"]),
               String(last["iri"]),
             ]),
           }
@@ -539,7 +554,7 @@ export class EntryCalls {
         };
   }
 
-  /** The conditions on the `entry` table that `kind`, `status` and `q` make, and their values: what `entries` and `counts` share. */
+  /** The conditions on the `entry` table that `kind`, `status`, `q` and `answered` make, and their values: what `entries` and `counts` share. */
   #filters(
     asked: EntryFilters,
     table = "",
@@ -566,20 +581,37 @@ export class EntryCalls {
       where.push(`instr(${table}name_key, ?) > 0`);
       values.push(searchKey(asked.q));
     }
+    if (asked.answered !== undefined) {
+      if (typeof asked.answered !== "boolean")
+        throw new Refusal(
+          `answered is true or false, not ${JSON.stringify(asked.answered)}`,
+        );
+      const carrying = [...this.#classOf]
+        .filter(([, kind]) => DEFAULT_FIELDS[kind]?.includes("takingAnswer"))
+        .map(([word]) => word)
+        .sort();
+      if (asked.kind === undefined || !carrying.includes(asked.kind))
+        throw new Refusal(
+          `answered is for the kinds whose rows carry an answer: ${carrying.join(", ")}`,
+        );
+      where.push(`${table}answered = ?`);
+      values.push(asked.answered ? 1 : 0);
+    }
     return { where, values };
   }
 
   /**
    * `counts` of the kinds the pod holds, in one query. Of each kind, `entries` is how many `entries` lists with the same
-   * `kind`, `status` and `q`, whether or not they narrow its entries (one that has no row in the `entry` table is in
-   * neither). When `status` or `q` narrows, `records` and `current` are those of the records in those entries; else the
+   * `kind`, `status`, `q` and `answered`, whether or not they narrow its entries (one that has no row in the `entry` table is in
+   * neither). When `status`, `q` or `answered` narrows, `records` and `current` are those of the records in those entries; else the
    * kind's records, current or not, including any that are in no entry.
    */
   counts(asked: EntryFilters = {}): KindCount[] {
     const { where, values } = this.#filters(asked, "entry.");
     const narrowed =
       (asked.status !== undefined && asked.status !== "all") ||
-      (asked.q !== undefined && asked.q !== "");
+      (asked.q !== undefined && asked.q !== "") ||
+      asked.answered !== undefined;
     const rows = narrowed
       ? this.db
           .prepare(

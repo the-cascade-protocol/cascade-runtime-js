@@ -236,6 +236,8 @@ const SHAPES: Readonly<Record<string, Shape>> = {
     work: async (writer) => {
       await kestrelAndFernhill(writer);
       await judged(writer, same(twoAllergies(writer), "01").turtle);
+      await judged(writer, takes(aMedication(writer), "03"));
+      assert.equal(answered(writer, true), 1);
     },
     batches: (arrived) => [
       arrived.filter((path) => path.startsWith("judgments/")),

@@ -2,6 +2,7 @@ import type { Database } from "@cascade-runtime/runtime";
 import { dispenseStatus, medicationStatus } from "./medication-status.js";
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
+import { TAKING_VERDICTS } from "./taking-answers.js";
 import { long, objectOf } from "./terms.js";
 import { dateKey } from "./instant.js";
 
@@ -263,6 +264,8 @@ export interface EntryRow {
     readonly unit: string | null;
     readonly flag: string | null;
   };
+  /** Whether a person's answer to "are you taking this?" stands over any member (`TakingAnswers`). */
+  readonly answered: boolean;
   /** A lab result's reference range: each bound's written value and unit, as the lab results view gives them. */
   readonly range: {
     readonly low: string | null;
@@ -311,6 +314,7 @@ export class EntryRows {
   readonly #members;
   readonly #befores;
   readonly #said;
+  readonly #answered;
   readonly #drop;
   readonly #keep;
   readonly #entriesOf;
@@ -364,6 +368,15 @@ export class EntryRows {
        CROSS JOIN current ON current.record = member.record
        CROSS JOIN other ON other.subject = current.version`,
     );
+    // The entries a person's answer stands over any member of: the lookup `TakingAnswers.of` makes for one page, for all of them.
+    this.#answered = db.prepare(
+      `SELECT DISTINCT member.entry
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN judgment_member answered ON answered.member = member.record
+       CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
+         AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL`,
+    );
     this.#references = new ShortReferences(db);
     // A result's own statements of the lead's current version, and the statements of the nodes it links its quantity,
     // ratio and range to, each by the version's and the nodes' names, as the lab results view reads them.
@@ -399,8 +412,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -450,6 +463,7 @@ export class EntryRows {
             row.range.high,
             row.range.highUnit,
             row.sources,
+            row.answered ? 1 : 0,
           );
         }
       }
@@ -495,15 +509,18 @@ export class EntryRows {
       const predicate = String(row["predicate"]);
       if (!of.has(predicate)) of.set(predicate, String(row["object"]));
     }
+    const answered = new Set(
+      this.#answered.all(...TAKING_VERDICTS).map((row) => String(row["entry"])),
+    );
     db.exec("DELETE FROM temp.entry_rows_at");
     const rows = new Map<string, EntryRow>();
     for (const [entry, of] of members)
-      rows.set(
-        entry,
-        rowOf(entry, of, befores.get(entry) ?? [], (member) =>
+      rows.set(entry, {
+        ...rowOf(entry, of, befores.get(entry) ?? [], (member) =>
           valuesOf(member.kind, said.get(member.version) ?? new Map()),
         ),
-      );
+        answered: answered.has(entry),
+      });
     return this.#withResults(rows);
   }
 
@@ -676,6 +693,7 @@ function rowOf(
     sources: members.length,
     leadVersion: lead.version,
     result: { value: null, unit: null, flag: null },
+    answered: false,
     range: { low: null, lowUnit: null, high: null, highUnit: null },
   };
 }

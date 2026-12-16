@@ -9,8 +9,8 @@ from the pod's files, and made again from them whenever it is missing or out of 
 - **`layout.md`** is the same layout as a diagram, made from that file and checked in. A test fails when it is out of
   date; `node packages/pod-store/dist/test/write-diagram.js` writes it again.
 - **`src/layout.ts`** reads that file. A table or a column that does not say what it holds is refused.
-- **`src/calls.ts`** is the entry calls: `entries` (a page of entries by kind, status and name, sorted by name or
-  date; a report's `results`, the entries of its result records, is a field a caller asks for) and `entry` (one entry,
+- **`src/calls.ts`** is the entry calls: `entries` (a page of entries by kind, status, name and, for medications, whether a person's answer stands over them, sorted by name or
+  date, every order total; a report's `results`, the entries of its result records, is a field a caller asks for) and `entry` (one entry,
   its members with the lead first, and each value it shows with the record and version it came from).
 - **`src/facts.ts`** is `Facts`, what a screen reads of an entry beyond its list: `labResults` (each result's value and
   unit, and the written value and unit of its reference range's `rangeLow` and `rangeHigh`, where the source states

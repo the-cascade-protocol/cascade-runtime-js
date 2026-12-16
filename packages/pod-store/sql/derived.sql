@@ -135,12 +135,16 @@ CREATE TABLE IF NOT EXISTS entry (
   range_low_unit  TEXT,
   range_high      TEXT,
   range_high_unit TEXT,
-  sources     INTEGER NOT NULL
+  sources     INTEGER NOT NULL,
+  -- 1 when a person's answer to "are you taking this?" stands over any member (src/taking-answers.ts), else 0: what the
+  -- `answered` filter of `entries` and `counts` reads, so that it is a column and not a lookup per entry.
+  answered    INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
--- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '', so that the
+-- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '': by the
+-- sort's own key, then the other of date and name, then the entry's name (its iri), so that every order is total and the
 -- page comes from the index with no sort of its own.
-CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), iri);
-CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), iri);
+CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), COALESCE(date_key, ''), iri);
+CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 
 -- A clinical record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts
 -- in none, with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version,
