@@ -371,8 +371,8 @@ if (labs.next)
   more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `date`, `abatement`,
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
-  none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (its
-  `resultInterpretationCode`); for a lab result its reference range, `rangeLow`, `rangeLowUnit`, `rangeHigh` and
+  none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (the
+  interpretation codes every member's current version states, joined: one code as a string, several as a list, sorted); for a lab result its reference range, `rangeLow`, `rangeLowUnit`, `rangeHigh` and
   `rangeHighUnit`, as `labResults` gives them (each bound as written, a unit as written else its UCUM one, a field a bound
   does not state left out); for a report `results`, the ids of the entries of the result records it links (left out
   when it links none), read in one query for the page; or the name of any term its lead's current version states, such as `onsetDate`, a
