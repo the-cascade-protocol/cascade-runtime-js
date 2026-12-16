@@ -148,7 +148,7 @@ interface EntryFilters {
   readonly hasText?: boolean;
   /** Only allergies whose name says none were known ("No known allergies", `true`), or the others (`false`); for `kind: "allergy"` alone. */
   readonly noneKnown?: boolean;
-  /** Only medications no version of whose lead says they are a supplement (`true`), or the supplements (`false`); for `kind: "medication"` alone. */
+  /** Only medications whose lead's current version does not say they are a supplement (`true`), or the supplements (`false`); for `kind: "medication"` alone. Only the lead's current version counts: a supplement a person entered, joined to a lead that does not say so, is not one here. */
   readonly notSupplement?: boolean;
   /**
    * Only entries of this class, or of any in a list, for `kind: "report"` (`ecg`, `imaging`, `other` for neither) or

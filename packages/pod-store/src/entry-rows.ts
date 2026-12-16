@@ -622,7 +622,9 @@ export class EntryRows {
             noneKnown: row.kind === ALLERGY && saysNoneKnown(row.name),
             supplement:
               row.kind === MEDICATION &&
-              some(row.leadVersion, "cascade:supplement").includes("true"),
+              some(row.leadVersion, "cascade:supplement").some(
+                (said) => said === "true" || said === "1",
+              ),
             class:
               row.kind === REPORT
                 ? reportClass(codes("cascade:reportCode"), row.name)

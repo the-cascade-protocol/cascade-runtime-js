@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import type { PodStore } from "../src/index.js";
-import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
+import { CurrentRevisions, type PodStore } from "../src/index.js";
+import { Entries, EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 
 const LINK = "<http://purl.obolibrary.org/obo/RO_0002351>";
@@ -457,5 +457,42 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         JSON.stringify(asked),
       );
     }
+  });
+});
+
+describe("the supplement flag follows the lead's current version", () => {
+  it("reads true as xsd:boolean writes it, true or 1, and a replacing version that drops it takes the flag away when only that entry is worked out again", async () => {
+    const own = newPodStore();
+    await loadTurtle(
+      own,
+      "records.ttl",
+      `:subject a cascade:Subject .
+       ${medication("Echinacea", 'cascade:supplement "1"^^xsd:boolean')}
+       ${medication("Elderberry", 'cascade:supplement "true"^^xsd:boolean')}`,
+    );
+    workOutAll(own);
+    const rows = new EntryRows(own.db);
+    rows.workOutAll();
+    const asked = new EntryCalls(own.db);
+    const flagged = () =>
+      (
+        asked.entries({ kind: "medication", notSupplement: false }).items as {
+          name: string;
+        }[]
+      )
+        .map(({ name }) => name)
+        .sort();
+    assert.deepEqual(flagged(), ["Echinacea", "Elderberry"]);
+    await loadTurtle(
+      own,
+      "replacing.ttl",
+      `:mEchinaceaV2 prov:specializationOf :mEchinacea ; cascade:patient :subject ; cascade:drugName "Echinacea" ; cascade:prescribedOrReported "reportedUse" .
+       :mEchinaceaR2 a cascade:Revision ; cascade:revisionOf :mEchinacea ; cascade:version :mEchinaceaV2 ;
+         prov:wasDerivedFrom :summary ; cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+    );
+    new CurrentRevisions(own.db).workOut(["urn:x:mEchinacea"]);
+    const moved = new Entries(own.db).workOut(["urn:x:mEchinacea"]);
+    rows.workOut([...moved.entries, ...rows.entriesOf(["urn:x:mEchinacea"])]);
+    assert.deepEqual(flagged(), ["Elderberry"]);
   });
 });
