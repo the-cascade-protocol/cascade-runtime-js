@@ -88,7 +88,7 @@ function following() {
 
 test("a result's value, unit and flag follow a new version, a Same and a Before that change the lead, and a retraction, as a store built whole shows them", async () => {
   const take = following();
-  const said = (value: string, unit: string, flag?: string) =>
+  const said = (value: string, unit: string, flag?: string | string[]) =>
     JSON.stringify({ value, unit, ...(flag === undefined ? {} : { flag }) });
 
   const again = JSON.stringify({
@@ -125,7 +125,12 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
     ),
     [again],
   );
-  // Another record, observed later, joined to it by a Same: it leads.
+  // Another record, observed later, joined to it by a Same: it leads, and the flag holds both records' codes (#1420).
+  const joined = said("9", "mmol/l", ["A", "H", "L"]);
+  const againJoined = JSON.stringify({
+    ...(JSON.parse(again) as object),
+    flag: ["A", "H", "L"],
+  });
   const bq = quantity("bq", "9", "mmol/l");
   await take(
     "records/b.ttl",
@@ -138,7 +143,7 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
        :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a , :b ;
          prov:wasAttributedTo :person ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .`,
     ),
-    [said("9", "mmol/l", "L")],
+    [joined],
   );
   // A Before that places b's revision behind a's: a leads.
   const placed = await take(
@@ -149,7 +154,7 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
        prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
        prov:generatedAtTime "2026-04-02T00:00:00Z"^^xsd:dateTime .`,
   );
-  assert.deepEqual(placed, [again]);
+  assert.deepEqual(placed, [againJoined]);
   // Its retraction gives the lead back to b.
   assert.deepEqual(
     await take(
@@ -157,7 +162,7 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
       `:retraction a prov:Activity ; prov:invalidated :before ; prov:wasAssociatedWith :person ;
          prov:startedAtTime "2026-04-03T00:00:00Z"^^xsd:dateTime .`,
     ),
-    [said("9", "mmol/l", "L")],
+    [joined],
   );
   // A record's own retraction withdraws it and leaves it shown.
   assert.deepEqual(
@@ -166,7 +171,7 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
       `:retractionOfB a prov:Activity ; prov:invalidated :b ; prov:wasAssociatedWith :person ;
          prov:startedAtTime "2026-04-04T00:00:00Z"^^xsd:dateTime .`,
     ),
-    [said("9", "mmol/l", "L")],
+    [joined],
   );
 });
 
