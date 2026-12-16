@@ -49,19 +49,28 @@ const NARROWING = [
   "entered",
   "hasText",
   "noneKnown",
+  "notSupplement",
   "class",
 ] as const;
 
 /** The true-or-false filters: the column each reads, the kinds it is for (all when none), and what they have that others do not. */
 const FLAGS: readonly (readonly [
-  "entered" | "hasText" | "noneKnown",
+  "entered" | "hasText" | "noneKnown" | "notSupplement",
   string,
   readonly string[] | undefined,
   string,
+  boolean?,
 ])[] = [
   ["entered", "entered", undefined, ""],
   ["hasText", "has_text", ["note", "report"], "that carry text"],
   ["noneKnown", "none_known", ["allergy"], "that state none were known"],
+  [
+    "notSupplement",
+    "supplement",
+    ["medication"],
+    "that can be supplements",
+    true,
+  ],
 ];
 
 /** The classes each kind has, in the words `class` takes. */
@@ -139,6 +148,8 @@ interface EntryFilters {
   readonly hasText?: boolean;
   /** Only allergies whose name says none were known ("No known allergies", `true`), or the others (`false`); for `kind: "allergy"` alone. */
   readonly noneKnown?: boolean;
+  /** Only medications whose lead's current version does not say they are a supplement (`true`), or the supplements (`false`); for `kind: "medication"` alone. Only the lead's current version counts: a supplement a person entered, joined to a lead that does not say so, is not one here. */
+  readonly notSupplement?: boolean;
   /**
    * Only entries of this class, or of any in a list, for `kind: "report"` (`ecg`, `imaging`, `other` for neither) or
    * `kind: "lab-result"` (`ecg` for a result an ECG report names, `questionnaire` for a screen's total, `other` for neither).
@@ -192,6 +203,8 @@ export interface EntrySummary {
   readonly status?: string;
   /** The entry's own answer, the newest that stands; left out when none does. */
   readonly takingAnswer?: TakingAnswer;
+  /** `true` when the lead's current version says the medication is a supplement; left out otherwise. */
+  readonly supplement?: true;
   readonly criticality?: string;
   readonly date?: string;
   readonly abatement?: string;
@@ -225,6 +238,7 @@ export interface EntrySummary {
   readonly [field: string]:
     | string
     | number
+    | boolean
     | readonly string[]
     | TakingAnswer
     | LeadShown
@@ -712,7 +726,7 @@ export class EntryCalls {
       where.push(`${table}answered = ?`);
       values.push(asked.answered ? 1 : 0);
     }
-    for (const [filter, column, kinds, what] of FLAGS) {
+    for (const [filter, column, kinds, what, opposite] of FLAGS) {
       const wanted = asked[filter];
       if (wanted === undefined) continue;
       if (typeof wanted !== "boolean")
@@ -727,7 +741,7 @@ export class EntryCalls {
           `${filter} is for the kinds ${what}: ${kinds.join(", ")}`,
         );
       where.push(`${table}${column} = ?`);
-      values.push(wanted ? 1 : 0);
+      values.push(wanted === (opposite !== true) ? 1 : 0);
     }
     if (asked.class !== undefined) {
       const kind = asked.kind;
@@ -1009,7 +1023,7 @@ export class EntryCalls {
       value === null || value === undefined ? undefined : String(value);
     const own = new Map<
       string,
-      string | number | readonly string[] | TakingAnswer | undefined
+      string | number | boolean | readonly string[] | TakingAnswer | undefined
     >([
       ["id", iri],
       ["kind", this.#wordOf.get(String(row["kind"])) ?? String(row["kind"])],
@@ -1018,6 +1032,7 @@ export class EntryCalls {
       ["date", text(row["date"])],
       ["abatement", text(row["abatement"])],
       ["sources", Number(row["sources"])],
+      ["supplement", Number(row["supplement"]) === 1 ? true : undefined],
       ["codes", codes.get(iri)],
       [
         "takingAnswer",
@@ -1036,7 +1051,7 @@ export class EntryCalls {
       : undefined;
     const items: Record<
       string,
-      string | number | readonly string[] | TakingAnswer
+      string | number | boolean | readonly string[] | TakingAnswer
     > = {};
     for (const field of wanted) {
       const value = own.has(field)

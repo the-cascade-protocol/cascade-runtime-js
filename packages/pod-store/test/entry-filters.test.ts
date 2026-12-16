@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import type { PodStore } from "../src/index.js";
-import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
+import { CurrentRevisions, type PodStore } from "../src/index.js";
+import { Entries, EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 
 const LINK = "<http://purl.obolibrary.org/obo/RO_0002351>";
@@ -72,6 +72,13 @@ const labCoded = (
    :l${id}Q cascade:writtenValue "${value}" .
    ${REVISION(`l${id}`, false)}`;
 
+const medication = (name: string, said = "") =>
+  record(
+    `m${name.replace(/\W/g, "")}`,
+    "PrescribedOrReportedMedication",
+    `cascade:drugName "${name}" ; cascade:prescribedOrReported "reportedUse"${said === "" ? "" : ` ; ${said}`}`,
+  );
+
 const note = (name: string, text?: string) =>
   record(
     `n${name.replace(/\W/g, "")}`,
@@ -127,7 +134,11 @@ before(async () => {
      ${report("Empty summary")}
      ${report("Blank summary", undefined, "   ")}
      ${note("Visit note", "Seen today.")}
-     ${note("Scanned form")}`,
+     ${note("Scanned form")}
+     ${medication("Melatonin", "cascade:supplement true")}
+     ${medication("Zinc", "cascade:supplement true")}
+     ${medication("Vitamin C", "cascade:supplement false")}
+     ${medication("Lisinopril")}`,
   );
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
@@ -209,6 +220,30 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     assert.deepEqual(
       names({ kind: "allergy", status: ["active", null], noneKnown: false }),
       ["Cat dander", "Peanut"],
+    );
+  });
+
+  it("notSupplement keeps the medications no version says is a supplement, and false keeps the ones that say so; a row says supplement: true only then", () => {
+    assert.deepEqual(names({ kind: "medication", notSupplement: true }), [
+      "Lisinopril",
+      "Vitamin C",
+    ]);
+    assert.deepEqual(names({ kind: "medication", notSupplement: false }), [
+      "Melatonin",
+      "Zinc",
+    ]);
+    const rows = calls.entries({ kind: "medication", sort: "name" }).items as {
+      name: string;
+      supplement?: true;
+    }[];
+    assert.deepEqual(
+      rows.map(({ name, supplement }) => [name, supplement]),
+      [
+        ["Lisinopril", undefined],
+        ["Melatonin", true],
+        ["Vitamin C", undefined],
+        ["Zinc", true],
+      ],
     );
   });
 
@@ -387,6 +422,14 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         { kind: "allergy", noneKnown: 1 as never },
         /noneKnown is true or false/,
       ],
+      [
+        { kind: "allergy", notSupplement: true },
+        /notSupplement is for the kinds that can be supplements: medication/,
+      ],
+      [
+        { kind: "medication", notSupplement: "no" as never },
+        /notSupplement is true or false/,
+      ],
       [{ kind: "report", hasText: null as never }, /hasText is true or false/],
       [
         { kind: "allergy", status: [1] as never },
@@ -414,5 +457,42 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         JSON.stringify(asked),
       );
     }
+  });
+});
+
+describe("the supplement flag follows the lead's current version", () => {
+  it("reads true as xsd:boolean writes it, true or 1, and a replacing version that drops it takes the flag away when only that entry is worked out again", async () => {
+    const own = newPodStore();
+    await loadTurtle(
+      own,
+      "records.ttl",
+      `:subject a cascade:Subject .
+       ${medication("Echinacea", 'cascade:supplement "1"^^xsd:boolean')}
+       ${medication("Elderberry", 'cascade:supplement "true"^^xsd:boolean')}`,
+    );
+    workOutAll(own);
+    const rows = new EntryRows(own.db);
+    rows.workOutAll();
+    const asked = new EntryCalls(own.db);
+    const flagged = () =>
+      (
+        asked.entries({ kind: "medication", notSupplement: false }).items as {
+          name: string;
+        }[]
+      )
+        .map(({ name }) => name)
+        .sort();
+    assert.deepEqual(flagged(), ["Echinacea", "Elderberry"]);
+    await loadTurtle(
+      own,
+      "replacing.ttl",
+      `:mEchinaceaV2 prov:specializationOf :mEchinacea ; cascade:patient :subject ; cascade:drugName "Echinacea" ; cascade:prescribedOrReported "reportedUse" .
+       :mEchinaceaR2 a cascade:Revision ; cascade:revisionOf :mEchinacea ; cascade:version :mEchinaceaV2 ;
+         prov:wasDerivedFrom :summary ; cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+    );
+    new CurrentRevisions(own.db).workOut(["urn:x:mEchinacea"]);
+    const moved = new Entries(own.db).workOut(["urn:x:mEchinacea"]);
+    rows.workOut([...moved.entries, ...rows.entriesOf(["urn:x:mEchinacea"])]);
+    assert.deepEqual(flagged(), ["Elderberry"]);
   });
 });

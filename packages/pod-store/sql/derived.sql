@@ -147,6 +147,9 @@ CREATE TABLE IF NOT EXISTS entry (
   has_text    INTEGER NOT NULL DEFAULT 0,
   -- 1 when an allergy's name says none were known (src/entry-classes.ts): the `noneKnown` filter.
   none_known  INTEGER NOT NULL DEFAULT 0,
+  -- 1 when the lead's current version states cascade:supplement true: the `supplement` of a medication's row and the
+  -- `notSupplement` filter.
+  supplement  INTEGER NOT NULL DEFAULT 0,
   -- A report's `ecg` or `imaging`, a lab result's `questionnaire`; none for any other (src/entry-classes.ts): the `class` filter.
   class       TEXT
 ) STRICT, WITHOUT ROWID;
