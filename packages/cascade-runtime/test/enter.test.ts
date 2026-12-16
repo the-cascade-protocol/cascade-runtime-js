@@ -80,6 +80,15 @@ describe("A session enters records as JSON · session.write.enter", () => {
       { ref: asthma.ref, version: asthma.version },
     );
     const allergy = answered.records[1]!;
+    for (const [kind, ref] of [
+      ["condition", asthma.entry],
+      ["allergy", allergy.entry],
+    ] as const) {
+      const only = (entered: boolean) =>
+        pod.store.entries({ kind, entered }).items.map((each) => each.ref);
+      assert.deepEqual(only(true), [ref], `the ${kind} is the family's own`);
+      assert.deepEqual(only(false), []);
+    }
     assert.deepEqual(entry(allergy.entry).codes, [
       "https://ns.cascadeprotocol.org/codes/rxnorm/2670",
     ]);

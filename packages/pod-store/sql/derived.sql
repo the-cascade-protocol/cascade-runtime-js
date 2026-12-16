@@ -138,7 +138,16 @@ CREATE TABLE IF NOT EXISTS entry (
   sources     INTEGER NOT NULL,
   -- 1 when a person's answer to "are you taking this?" stands over any member (src/taking-answers.ts), else 0: what the
   -- `answered` filter of `entries` and `counts` reads, so that it is a column and not a lookup per entry.
-  answered    INTEGER NOT NULL DEFAULT 0
+  answered    INTEGER NOT NULL DEFAULT 0,
+  -- 1 when every member's current revision was written by a person's entry session (cascade:HandEntrySession), else 0:
+  -- the `entered` filter of `entries` and `counts`.
+  entered     INTEGER NOT NULL DEFAULT 0,
+  -- 1 when the lead's current version states a text of more than spaces (cascade:narrativeText): the `hasText` filter.
+  has_text    INTEGER NOT NULL DEFAULT 0,
+  -- 1 when an allergy's name says none were known (src/entry-classes.ts): the `noneKnown` filter.
+  none_known  INTEGER NOT NULL DEFAULT 0,
+  -- A report's `ecg` or `imaging`, a lab result's `questionnaire`; none for any other (src/entry-classes.ts): the `class` filter.
+  class       TEXT
 ) STRICT, WITHOUT ROWID;
 -- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '': by the
 -- sort's own key, then the other of date and name, then the entry's name (its iri), so that every order is total and the

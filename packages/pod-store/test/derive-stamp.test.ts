@@ -21,6 +21,7 @@ const DERIVING = [
   "batch.ts",
   "current.ts",
   "entries.ts",
+  "entry-classes.ts",
   "entry-rows.ts",
   "export.ts",
   "index.ts",
@@ -86,6 +87,7 @@ const STAMPED: Readonly<Record<number, string>> = {
   9: "ac077b679b3bf66b5d3118e0cba7fb4afa4333d13c5d0037422ec1d0a43e33b8",
   10: "ede6c8d1ef994eb33a26d3c20a88ca990f9120a6d599c544c5a4fd36aa9e246b",
   11: "720e63bb11ffc074bfa07d95256fcf92bda7681264264512ef02d553b76f0279",
+  12: "a45e46c5384e6106e1c66b13efb9d47b7a4723c74ee5bc59141f0291da48d71e",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

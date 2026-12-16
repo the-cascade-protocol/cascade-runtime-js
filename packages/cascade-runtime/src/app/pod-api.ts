@@ -155,6 +155,17 @@ const oneOrStrings: Check = [
   "a reference or a list of them",
   (value) => typeof value === "string" || strings[1](value),
 ];
+const oneOrWords: Check = [
+  "a word or a list of them",
+  (value) => typeof value === "string" || strings[1](value),
+];
+const statuses: Check = [
+  "a status, or a list of them with null for none stated",
+  (value) =>
+    typeof value === "string" ||
+    (Array.isArray(value) &&
+      value.every((each) => each === null || typeof each === "string")),
+];
 const sortBy: Check = [
   "name or date",
   (value) => value === "name" || value === "date",
@@ -203,9 +214,14 @@ export const INPUTS: Readonly<
   entries: {
     pod: string,
     kind: string,
-    status: string,
+    status: statuses,
+    notStatus: statuses,
     q: string,
     answered: boolean,
+    entered: boolean,
+    hasText: boolean,
+    noneKnown: boolean,
+    class: oneOrWords,
     sort: sortBy,
     order,
     limit: positiveInteger,
@@ -217,9 +233,14 @@ export const INPUTS: Readonly<
   counts: {
     pod: string,
     kind: string,
-    status: string,
+    status: statuses,
+    notStatus: statuses,
     q: string,
     answered: boolean,
+    entered: boolean,
+    hasText: boolean,
+    noneKnown: boolean,
+    class: oneOrWords,
   },
   review: { pod: string },
   leftOut: { pod: string },

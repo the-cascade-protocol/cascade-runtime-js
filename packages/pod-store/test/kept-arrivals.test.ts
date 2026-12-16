@@ -336,7 +336,10 @@ const SHAPES: Readonly<Record<string, Shape>> = {
   "the retraction of that note": {
     before: async (writer) => {
       await kestrelAndFernhill(writer);
-      await judged(writer, noted(twoAllergies(writer)[0], "Sneezes near the cat."));
+      await judged(
+        writer,
+        noted(twoAllergies(writer)[0], "Sneezes near the cat."),
+      );
     },
     work: async (writer) => {
       const [record] = twoAllergies(writer);

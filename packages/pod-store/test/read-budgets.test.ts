@@ -255,6 +255,71 @@ test("a page of 50 medications, answered or not or either, in either sort and or
       }
 });
 
+// The filters `entered`, `hasText`, `noneKnown` and `class` are columns of the entry row, and a lab result's `ecg` class one
+// lookup by an index for each row the page walks: the page is the index's range of the kind with the filter applied to each
+// row and stopped at the page's end, so the work is the plan and the rows the page's statement hands back, not a time.
+test("a page of 50 lab results or reports, in any filter by class, text or who entered them, is read from the index with no sort of its own, on 2,197 entries", async () => {
+  const store = await labsStore(2000, { reports: 200 });
+  await loadTurtle(
+    store,
+    "classes.ttl",
+    `${[...Array(200).keys()]
+      .map(
+        (k) =>
+          `:p${k}V ${k < 20 ? "cascade:reportCode <http://loinc.org/rdf#11524-6> ;" : ""} cascade:narrativeText "${k % 2 === 0 ? `Text ${k}` : "   "}" .`,
+      )
+      .join("\n")}
+     ${[...Array(60).keys()]
+       .map(
+         (n) => `:s${n} a cascade:LaboratoryTestResult .
+       :s${n}V prov:specializationOf :s${n} ; cascade:patient :subject ; cascade:testName "PHQ-9 total score" ;
+         cascade:testCode <http://loinc.org/rdf#44261-6> ; cascade:resultQuantity :s${n}Q .
+       :s${n}Q cascade:writtenValue "${n % 28}" .
+       :s${n}R a cascade:Revision ; cascade:revisionOf :s${n} ; cascade:version :s${n}V ;
+         cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+       )
+       .join("\n")}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const filters = [
+    { kind: "report", class: "ecg" },
+    { kind: "report", class: "other", hasText: true },
+    { kind: "report", hasText: false },
+    { kind: "report", entered: false },
+    { kind: "lab-result", class: "ecg" },
+    { kind: "lab-result", class: "questionnaire" },
+    { kind: "lab-result", class: ["ecg", "other"] },
+    { kind: "lab-result", class: "other", entered: false },
+  ] as const;
+  const counted = (asked: object) =>
+    new EntryCalls(store.db)
+      .counts(asked)
+      .reduce((all, one) => all + one.entries, 0);
+  assert.equal(counted({ kind: "report", class: "ecg" }), 20);
+  assert.ok(counted({ kind: "lab-result", class: "ecg" }) >= 100);
+  assert.equal(counted({ kind: "lab-result", class: "questionnaire" }), 60);
+  assert.equal(counted({ kind: "report", hasText: true }), 100);
+  for (const asked of filters)
+    for (const sort of ["date", "name"] as const)
+      for (const order of ["asc", "desc"] as const) {
+        const label = `${JSON.stringify(asked)} ${sort} ${order}`;
+        const { ran } = statementsRead(store, (db) =>
+          new EntryCalls(db).entries({ ...asked, sort, order, limit: 50 }),
+        );
+        const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+        assert.ok(page, `${label}: the page's query`);
+        assert.ok(page.rows <= 51, `${label}: ${page.rows} rows read`);
+        const plan = store.db
+          .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
+          .all(...(page.values as never[]))
+          .map((row) => String(row["detail"]))
+          .join("\n");
+        assert.match(plan, /USING INDEX entry_kind_/, label);
+        assert.doesNotMatch(plan, /TEMP B-TREE/, `${label}: ${plan}`);
+      }
+});
+
 // 2,197 entries: 2,000 lab results and 197 reports of ten results each. The bounds are wide on purpose, as the two above
 // are: a quiet machine takes a few milliseconds, and the statement counts in report-includes.test.ts guard the reads.
 test("a page of 50 lab results with their report, and of 50 reports with their results, each take under 40 ms", async () => {

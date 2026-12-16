@@ -21,6 +21,10 @@ const object = z.custom<Record<string, unknown>>(
     value !== null && typeof value === "object" && !Array.isArray(value),
   { error: "an object" },
 );
+const statuses = z.union(
+  [string, z.array(z.union([string, z.null()]), { error: "a list" })],
+  { error: "a status, or a list of them with null for none stated" },
+);
 const sortBy = z.enum(["name", "date"], { error: "name or date" });
 const order = z.enum(["asc", "desc"], { error: "asc or desc" });
 const waitFor = z.union([z.literal(true), z.literal("change")], {
@@ -87,9 +91,16 @@ export const INPUT_SCHEMAS = {
   entries: input({
     pod: string,
     kind: string,
-    status: string,
+    status: statuses,
+    notStatus: statuses,
     q: string,
     answered: boolean,
+    entered: boolean,
+    hasText: boolean,
+    noneKnown: boolean,
+    class: z.union([string, z.array(string, { error: "a list of strings" })], {
+      error: "a word or a list of them",
+    }),
     sort: sortBy,
     order,
     limit: positiveInteger,
@@ -101,9 +112,16 @@ export const INPUT_SCHEMAS = {
   counts: input({
     pod: string,
     kind: string,
-    status: string,
+    status: statuses,
+    notStatus: statuses,
     q: string,
     answered: boolean,
+    entered: boolean,
+    hasText: boolean,
+    noneKnown: boolean,
+    class: z.union([string, z.array(string, { error: "a list of strings" })], {
+      error: "a word or a list of them",
+    }),
   }),
   review: input({ pod: string }),
   leftOut: input({ pod: string }),

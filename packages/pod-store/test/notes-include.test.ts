@@ -27,7 +27,12 @@ const note = (
   name: string,
   about: readonly string[],
   text: string,
-  { purpose = "commenting", by = "sally", at = "2026-03-15T09:00:00Z", model = "" } = {},
+  {
+    purpose = "commenting",
+    by = "sally",
+    at = "2026-03-15T09:00:00Z",
+    model = "",
+  } = {},
 ) =>
   `${named(name)} a oa:Annotation ; oa:motivatedBy oa:${purpose} ; oa:hasTarget ${about.map(named).join(" , ")} ;
      oa:hasBody [ a oa:TextualBody ; rdf:value "${text}" ] ;
@@ -71,7 +76,13 @@ before(async () => {
 });
 
 const entry = (name: string, include: unknown = ["notes"]): Loose => {
-  const [found] = calls.entries({ kind: "medication", q: name, limit: 5, fields: ["id"], include: include as never }).items;
+  const [found] = calls.entries({
+    kind: "medication",
+    q: name,
+    limit: 5,
+    fields: ["id"],
+    include: include as never,
+  }).items;
   return found as unknown as Loose;
 };
 
@@ -87,7 +98,11 @@ describe("include: notes gives an entry the notes that stand about its records",
     assert.match(String(first["ref"]), /^annotation:/);
     assert.equal(first["purpose"], "comment");
     assert.equal(first["at"], "2026-03-15T09:00:00Z");
-    assert.equal(first["saidBy"], "urn:x:sally", "a name with no reference is given whole");
+    assert.equal(
+      first["saidBy"],
+      "urn:x:sally",
+      "a name with no reference is given whole",
+    );
     assert.match(String(question["saidBy"]), /^person:/);
     assert.equal(question["purpose"], "question");
     assert.equal("draftedByModel" in first, false);
@@ -117,19 +132,30 @@ describe("include: notes gives an entry the notes that stand about its records",
   });
 
   it("gives the fields asked, beside the ref, and refuses a word it does not give", () => {
-    const some = entry("albuterol", [{ name: "notes", fields: ["text", "at"] }])["notes"] as Loose[];
-    for (const each of some) assert.deepEqual(Object.keys(each).sort(), ["at", "ref", "text"]);
-    const id = entry("albuterol", [{ name: "notes", fields: ["id"] }])["notes"] as Loose[];
+    const some = entry("albuterol", [
+      { name: "notes", fields: ["text", "at"] },
+    ])["notes"] as Loose[];
+    for (const each of some)
+      assert.deepEqual(Object.keys(each).sort(), ["at", "ref", "text"]);
+    const id = entry("albuterol", [{ name: "notes", fields: ["id"] }])[
+      "notes"
+    ] as Loose[];
     assert.match(String(id[0]?.["id"]), /^urn:uuid:/);
     assert.throws(
       () => entry("albuterol", [{ name: "notes", fields: ["status"] }]),
-      (error) => error instanceof Refusal && /status is not a field include notes gives: id, text, purpose, saidBy, at, draftedByModel/.test(error.message),
+      (error) =>
+        error instanceof Refusal &&
+        /status is not a field include notes gives: id, text, purpose, saidBy, at, draftedByModel/.test(
+          error.message,
+        ),
     );
   });
 
   it("is the same on entry(id) as on the list, and with the other includes beside it", () => {
     const listed = entry("warfarin", ["notes", "from"]);
-    const read = calls.entry(String(listed["id"]), { include: ["notes", "from"] }) as unknown as Loose;
+    const read = calls.entry(String(listed["id"]), {
+      include: ["notes", "from"],
+    }) as unknown as Loose;
     assert.deepEqual(read["notes"], listed["notes"]);
     assert.ok(read["from"] !== undefined);
   });
@@ -137,8 +163,18 @@ describe("include: notes gives an entry the notes that stand about its records",
   it("runs as many queries for a page of one as for a page of six", () => {
     const run = (limit: number) =>
       statementsOfCall(store, (each) =>
-        each.entries({ kind: "medication", sort: "name", order: "desc", limit, include: ["notes"] }),
+        each.entries({
+          kind: "medication",
+          sort: "name",
+          order: "desc",
+          limit,
+          include: ["notes"],
+        }),
       );
-    assert.equal(run(1), run(6), "both pages hold Warfarin, whose note a model drafted");
+    assert.equal(
+      run(1),
+      run(6),
+      "both pages hold Warfarin, whose note a model drafted",
+    );
   });
 });

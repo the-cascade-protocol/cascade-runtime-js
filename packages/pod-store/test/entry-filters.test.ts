@@ -7,7 +7,7 @@ import { loadTurtle, workOutAll } from "./derived.js";
 const LINK = "<http://purl.obolibrary.org/obo/RO_0002351>";
 const REVISION = (name: string, session: boolean) =>
   `:${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
-     ${session ? "prov:wasGeneratedBy :session ; " : ""}cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+     ${session ? "prov:wasGeneratedBy :session ; " : "prov:wasDerivedFrom :summary ; "}cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
 
 const record = (
   name: string,
@@ -76,6 +76,7 @@ before(async () => {
     `:subject a cascade:Subject .
      :person a prov:Person .
      :session a prov:Activity , cascade:HandEntrySession .
+     :summary a prov:Entity .
      ${allergy("Peanut", "active")} ${allergy("Latex", "inactive")} ${allergy("Cat dander")}
      ${allergy("No known allergies", "active")} ${allergy("NKDA")} ${allergy("Shellfish", "resolved")}
      ${allergy("No known drug allergies (situation)")}
@@ -114,13 +115,19 @@ type Asked = Parameters<EntryCalls["entries"]>[0];
 
 /** The names of the entries `asked` lists, in order, and whether `counts` counts as many. */
 const names = (asked: Asked): string[] => {
-  const listed = (calls.entries({ sort: "name", limit: 500, ...asked }).items as { name: string }[]).map(
-    ({ name }) => name,
-  );
+  const listed = (
+    calls.entries({ sort: "name", limit: 500, ...asked }).items as {
+      name: string;
+    }[]
+  ).map(({ name }) => name);
   const counted = calls
     .counts(asked)
     .reduce((all, one) => all + one.entries, 0);
-  assert.equal(counted, listed.length, `counts counts what entries lists: ${JSON.stringify(asked)}`);
+  assert.equal(
+    counted,
+    listed.length,
+    `counts counts what entries lists: ${JSON.stringify(asked)}`,
+  );
   return listed;
 };
 
@@ -133,7 +140,10 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       "No known drug allergies (situation)",
       "Peanut",
     ]);
-    assert.deepEqual(names({ kind: "allergy", status: "ACTIVE" }), ["No known allergies", "Peanut"]);
+    assert.deepEqual(names({ kind: "allergy", status: "ACTIVE" }), [
+      "No known allergies",
+      "Peanut",
+    ]);
     assert.deepEqual(names({ kind: "allergy", status: [null] }), [
       "Cat dander",
       "NKDA",
@@ -144,25 +154,59 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       names({ kind: "allergy", status: ["active", null] }),
       "a status none states is not one of those left out",
     );
-    assert.deepEqual(names({ kind: "allergy", notStatus: [null] }), ["Latex", "No known allergies", "Peanut", "Shellfish"]);
+    assert.deepEqual(names({ kind: "allergy", notStatus: [null] }), [
+      "Latex",
+      "No known allergies",
+      "Peanut",
+      "Shellfish",
+    ]);
     assert.deepEqual(
-      names({ kind: "allergy", status: ["active", "inactive"], notStatus: "inactive" }),
+      names({
+        kind: "allergy",
+        status: ["active", "inactive"],
+        notStatus: "inactive",
+      }),
       ["No known allergies", "Peanut"],
     );
   });
 
   it("noneKnown keeps the entries that say none were known, by their name, and the rest of the allergies are the others", () => {
-    const statements = ["NKDA", "No known allergies", "No known drug allergies (situation)"];
+    const statements = [
+      "NKDA",
+      "No known allergies",
+      "No known drug allergies (situation)",
+    ];
     assert.deepEqual(names({ kind: "allergy", noneKnown: true }), statements);
-    assert.deepEqual(names({ kind: "allergy", noneKnown: false }), ["Cat dander", "Latex", "Peanut", "Shellfish"]);
-    assert.deepEqual(names({ kind: "allergy", status: ["active", null], noneKnown: false }), ["Cat dander", "Peanut"]);
+    assert.deepEqual(names({ kind: "allergy", noneKnown: false }), [
+      "Cat dander",
+      "Latex",
+      "Peanut",
+      "Shellfish",
+    ]);
+    assert.deepEqual(
+      names({ kind: "allergy", status: ["active", null], noneKnown: false }),
+      ["Cat dander", "Peanut"],
+    );
   });
 
   it("entered keeps the entries every record of which a person's entry session wrote: one that holds a record from elsewhere is not", () => {
-    assert.deepEqual(names({ kind: "condition", entered: true }), ["Fever", "Sprain"]);
-    assert.deepEqual(names({ kind: "condition", entered: false }), ["Asthma", "Cough", "Measles", "Mono", "Pox"]);
+    assert.deepEqual(names({ kind: "condition", entered: true }), [
+      "Fever",
+      "Sprain",
+    ]);
+    assert.deepEqual(names({ kind: "condition", entered: false }), [
+      "Asthma",
+      "Cough",
+      "Measles",
+      "Mono",
+      "Pox",
+    ]);
     assert.deepEqual(
-      names({ kind: "condition", entered: false, notStatus: ["ruled out", "refuted", "entered-in-error"] }),
+      names({
+        kind: "condition",
+        entered: false,
+        notStatus: ["ruled out", "refuted", "entered-in-error"],
+      }),
       ["Asthma", "Cough", "Pox"],
       "refuted is the status a refuted verification gives",
     );
@@ -175,23 +219,45 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       "Discharge summary",
       "Electrocardiogram",
     ]);
-    assert.deepEqual(names({ kind: "report", hasText: false }), ["Blank summary", "Empty summary", "Spine film"]);
+    assert.deepEqual(names({ kind: "report", hasText: false }), [
+      "Blank summary",
+      "Empty summary",
+      "Spine film",
+    ]);
     assert.deepEqual(names({ kind: "note", hasText: true }), ["Visit note"]);
     assert.deepEqual(names({ kind: "note", hasText: false }), ["Scanned form"]);
   });
 
   it("class tells a report an ECG, imaging or neither by its codes and its name, and a result an ECG's, a questionnaire's total or neither", () => {
-    assert.deepEqual(names({ kind: "report", class: "ecg" }), ["12 lead ECG", "Electrocardiogram"]);
-    assert.deepEqual(names({ kind: "report", class: "imaging" }), ["Chest X-ray", "Spine film"]);
-    assert.deepEqual(names({ kind: "report", class: "other" }), ["Blank summary", "Discharge summary", "Empty summary"]);
-    assert.deepEqual(names({ kind: "report", class: ["ecg", "imaging"], hasText: true }), [
+    assert.deepEqual(names({ kind: "report", class: "ecg" }), [
       "12 lead ECG",
-      "Chest X-ray",
       "Electrocardiogram",
     ]);
-    assert.deepEqual(names({ kind: "report", class: "other", hasText: true }), ["Discharge summary"]);
-    assert.deepEqual(names({ kind: "lab-result", class: "ecg" }), ["QT interval"], "the result an ECG report names");
-    assert.deepEqual(names({ kind: "lab-result", class: "questionnaire" }), ["PHQ-9 total score", "Teen PHQ-A total"]);
+    assert.deepEqual(names({ kind: "report", class: "imaging" }), [
+      "Chest X-ray",
+      "Spine film",
+    ]);
+    assert.deepEqual(names({ kind: "report", class: "other" }), [
+      "Blank summary",
+      "Discharge summary",
+      "Empty summary",
+    ]);
+    assert.deepEqual(
+      names({ kind: "report", class: ["ecg", "imaging"], hasText: true }),
+      ["12 lead ECG", "Chest X-ray", "Electrocardiogram"],
+    );
+    assert.deepEqual(names({ kind: "report", class: "other", hasText: true }), [
+      "Discharge summary",
+    ]);
+    assert.deepEqual(
+      names({ kind: "lab-result", class: "ecg" }),
+      ["QT interval"],
+      "the result an ECG report names",
+    );
+    assert.deepEqual(names({ kind: "lab-result", class: "questionnaire" }), [
+      "PHQ-9 total score",
+      "Teen PHQ-A total",
+    ]);
     assert.deepEqual(names({ kind: "lab-result", class: "other" }), [
       "Glucose",
       "PHQ-9 total score",
@@ -202,15 +268,30 @@ describe("entries and counts filter by what the entry's rows say, from columns o
   it("pages through a filtered list as the whole list, and the counts of every kind keep the filters", () => {
     const seen: (string | null)[] = [];
     for (
-      let page = calls.entries({ kind: "report", hasText: true, class: "other", sort: "name", limit: 1 });
+      let page = calls.entries({
+        kind: "report",
+        hasText: true,
+        class: "other",
+        sort: "name",
+        limit: 1,
+      });
       ;
-      page = calls.entries({ kind: "report", hasText: true, class: "other", sort: "name", limit: 1, cursor: page.next! })
+      page = calls.entries({
+        kind: "report",
+        hasText: true,
+        class: "other",
+        sort: "name",
+        limit: 1,
+        cursor: page.next!,
+      })
     ) {
       seen.push(...page.items.map(({ name }) => name));
       if (page.next === undefined) break;
     }
     assert.deepEqual(seen, ["Discharge summary"]);
-    const kinds = calls.counts({ entered: true }).filter(({ entries }) => entries > 0);
+    const kinds = calls
+      .counts({ entered: true })
+      .filter(({ entries }) => entries > 0);
     assert.deepEqual(
       kinds.map(({ kind, entries }) => `${kind} ${entries}`),
       ["condition 2"],
@@ -227,25 +308,69 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       return "";
     };
     const table: [Asked, RegExp][] = [
-      [{ kind: "allergy", class: "ecg" }, /class is for the kinds that have one: lab-result, report/],
-      [{ class: "ecg" }, /class is for the kinds that have one: lab-result, report/],
-      [{ kind: "report", class: "bogus" }, /class of a report is one of ecg, imaging, other/],
-      [{ kind: "report", class: "questionnaire" }, /class of a report is one of ecg, imaging, other/],
-      [{ kind: "lab-result", class: "imaging" }, /class of a lab-result is one of ecg, questionnaire, other/],
+      [
+        { kind: "allergy", class: "ecg" },
+        /class is for the kinds that have one: lab-result, report/,
+      ],
+      [
+        { class: "ecg" },
+        /class is for the kinds that have one: lab-result, report/,
+      ],
+      [
+        { kind: "report", class: "bogus" },
+        /class of a report is one of ecg, imaging, other/,
+      ],
+      [
+        { kind: "report", class: "questionnaire" },
+        /class of a report is one of ecg, imaging, other/,
+      ],
+      [
+        { kind: "lab-result", class: "imaging" },
+        /class of a lab-result is one of ecg, questionnaire, other/,
+      ],
       [{ kind: "report", class: [] }, /class is a word or a list of them/],
-      [{ kind: "condition", noneKnown: true }, /noneKnown is for the kinds that state none were known: allergy/],
-      [{ kind: "allergy", hasText: true }, /hasText is for the kinds that carry text: note, report/],
-      [{ kind: "allergy", entered: "yes" as never }, /entered is true or false/],
-      [{ kind: "allergy", noneKnown: 1 as never }, /noneKnown is true or false/],
+      [
+        { kind: "condition", noneKnown: true },
+        /noneKnown is for the kinds that state none were known: allergy/,
+      ],
+      [
+        { kind: "allergy", hasText: true },
+        /hasText is for the kinds that carry text: note, report/,
+      ],
+      [
+        { kind: "allergy", entered: "yes" as never },
+        /entered is true or false/,
+      ],
+      [
+        { kind: "allergy", noneKnown: 1 as never },
+        /noneKnown is true or false/,
+      ],
       [{ kind: "report", hasText: null as never }, /hasText is true or false/],
-      [{ kind: "allergy", status: [1] as never }, /status is a word, null for none stated, or a list of them/],
-      [{ kind: "allergy", status: ["all"] }, /status "all" is no status in a list/],
+      [
+        { kind: "allergy", status: [1] as never },
+        /status is a word, null for none stated, or a list of them/,
+      ],
+      [
+        { kind: "allergy", status: ["all"] },
+        /status "all" is no status in a list/,
+      ],
       [{ kind: "allergy", notStatus: "all" }, /notStatus is no "all"/],
-      [{ kind: "allergy", notStatus: {} as never }, /notStatus is a word, null for none stated, or a list of them/],
+      [
+        { kind: "allergy", notStatus: {} as never },
+        /notStatus is a word, null for none stated, or a list of them/,
+      ],
     ];
     for (const [asked, expected] of table) {
-      assert.match(refusal(() => calls.entries(asked)), expected, JSON.stringify(asked));
-      assert.match(refusal(() => calls.counts(asked)), expected, JSON.stringify(asked));
+      assert.match(
+        refusal(() => calls.entries(asked)),
+        expected,
+        JSON.stringify(asked),
+      );
+      assert.match(
+        refusal(() => calls.counts(asked)),
+        expected,
+        JSON.stringify(asked),
+      );
     }
   });
 });

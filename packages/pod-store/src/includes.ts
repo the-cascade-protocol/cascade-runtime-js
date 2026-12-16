@@ -605,7 +605,9 @@ export class Includes {
         ["at", text(row["at"])],
         [
           "draftedByModel",
-          row["model"] === null ? undefined : drafters.get(String(row["model"])),
+          row["model"] === null
+            ? undefined
+            : drafters.get(String(row["model"])),
         ],
       ]);
       const shown: Record<string, unknown> = {};
