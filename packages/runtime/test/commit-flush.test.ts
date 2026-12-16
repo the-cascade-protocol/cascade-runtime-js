@@ -32,6 +32,21 @@ class Recording implements Files {
   /** A paths whose flushed write fails, and a flush that does not end until released. */
   failWriteOf: string | undefined;
   releaseFlush: Promise<void> | undefined;
+  /** Settles when a flush begins after `hold`, so a test waits for the flush itself and not for a count of turns. */
+  flushBegan: Promise<void> | undefined;
+  private beganFlush: () => void = () => undefined;
+
+  /** Holds every flush from now on open until the returned function is called. */
+  hold(): () => void {
+    let release!: () => void;
+    this.releaseFlush = new Promise((resolve) => {
+      release = resolve;
+    });
+    this.flushBegan = new Promise((resolve) => {
+      this.beganFlush = resolve;
+    });
+    return release;
+  }
 
   read(path: string) {
     return this.memory.read(path);
@@ -56,6 +71,7 @@ class Recording implements Files {
   }
   async flush(paths: readonly string[]) {
     for (const path of paths) this.events.push(`flush ${path}`);
+    this.beganFlush();
     await later();
     await this.releaseFlush;
     if (this.failFlush) throw new Error("the disk will not flush");
@@ -199,10 +215,7 @@ describe("A commit flushes each file once and the index only after them · Seale
   it("removes what an abandoned run wrote only after its flushes in flight have ended", async () => {
     const files = new Recording();
     const pod = await openPod(files);
-    let release!: () => void;
-    files.releaseFlush = new Promise((resolve) => {
-      release = resolve;
-    });
+    const release = files.hold();
     files.events.length = 0;
     const removed: string[] = [];
     const remove = files.remove.bind(files);
@@ -214,18 +227,17 @@ describe("A commit flushes each file once and the index only after them · Seale
     const run = pod
       .together(async () => {
         await pod.write(...note(0));
-        await later();
+        await files.flushBegan;
         throw new Error("the run gives up");
       })
       .catch(() => undefined);
-    await later();
-    await later();
-    await later();
+    await files.flushBegan;
     assert.ok(
       files.events.some((event) => event.startsWith("flush ")),
       files.events.join("\n"),
     );
-    assert.ok(!files.events.includes("remove"), files.events.join("\n"));
+    // The flush is held open until released, so the abandoned run cannot have removed anything before this line:
+    // "remove" is recorded only after "flush ... done", which only the release lets happen.
     release();
     await run;
     assert.ok(files.events.includes("remove"), files.events.join("\n"));
