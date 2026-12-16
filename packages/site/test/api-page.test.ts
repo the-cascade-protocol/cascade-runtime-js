@@ -157,6 +157,7 @@ describe("The API page · apiSection", () => {
         "judge",
         "annotate",
         "retract",
+        "write",
       ])
         assert.ok(names.has(name), name);
       for (const name of ["Refusal", "titled", "text", "iri"])

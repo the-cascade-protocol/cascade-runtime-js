@@ -559,6 +559,15 @@ and says why:
   `taking`, `stoppedTaking`, `notSureIfTaking`, `about`, `notAbout`, `before`, `givenForLink` or `isAboutLink`; of the first eight, `members` are records, never
   entries or versions, and a Same or a Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking`
   take medications only. Answers `{ judgment: "judgment:..." }`.
+- `judge({ id, verdict: "different", from, to, saidBy })`: one record the person says is none of the others, and the
+  records it is none of: `from` and each of the `to` are different, and the `to` records stay as they were, joined or
+  not. One call and one judgment, retracted as one, in place of a Different over each pair; use it for a record that was
+  joined to a group by mistake. A Different takes `members` or `from` and `to`, not both.
+- `write(acts)`: a list of `{ call, body }`, each an `enter`, `judge`, `annotate` or `retract` as above, up to 64, made
+  in order and committed together, so that a stop leaves the pod with all of them or none. An act may name what an
+  earlier one made by its full name. Answers `{ answers }`, each act's answer in order, or the first act's refusal with
+  its place as `act`, and nothing is written but that act's audit record. A pod needs its files sealed with a secret
+  (an encrypted pod) for this: otherwise `{ written: false, refused }` says to write one at a time.
 - `judge({ id, verdict, subject, members, saidBy })` with `verdict` `about` or `notAbout`: that a source's patient
   profile is, or is not, the pod's subject's. `subject` is the subject's `person:` reference (`store.subjects()` gives
   it), never a related person's; `members` is one profile, its `patient-profile:` reference as `store.review()`'s
@@ -674,7 +683,7 @@ if (question.annotation) await showPerson({ question: question.annotation });
 
 A Same or Different names the records the person means, typically two: "the new asthma record is not the same as
 the old one". Offer it per record or pair inside an entry. Never file one Different over a whole group: it overrides
-the person's own Sames. A Different wins over a Same, though a later record can rejoin them. A Same over the records
+the person's own Sames (a `from` and `to` Different parts one record from the others and leaves them joined). A Different wins over a Same, though a later record can rejoin them. A Same over the records
 the matcher joined rests the join on the person, who never replaces or retracts the matcher's judgment.
 
 An Erroneous record leaves every entry; one over a revision only stops it being current. The runtime gives a Same,

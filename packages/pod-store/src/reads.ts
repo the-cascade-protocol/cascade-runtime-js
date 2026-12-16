@@ -1810,6 +1810,7 @@ export class Reads {
                JOIN judgment_member va ON va.judgment = v.iri AND va.member = pair.a
                JOIN judgment_member vb ON vb.judgment = v.iri AND vb.member = pair.b
                WHERE v.verdict = '${verdict}' ${also}
+               ${verdict === "cascade:Different" ? "AND (v.from_member IS NULL OR v.from_member IN (pair.a, pair.b))" : ""}
                ${exactly ? "AND NOT EXISTS (SELECT 1 FROM judgment_member vo WHERE vo.judgment = v.iri AND vo.member NOT IN (pair.a, pair.b))" : ""})`;
     // A Same that counts, a member of which has changed since it was judged: a person's, once a member's current
     // revision came from a document it does not name; a machine's, once a member has a version it was not made from,
@@ -2016,6 +2017,7 @@ export class Reads {
          JOIN judgment_member ma ON ma.judgment = j.iri
          JOIN judgment_member mb ON mb.judgment = j.iri AND mb.member > ma.member
          WHERE j.verdict = 'cascade:Different'
+           AND (j.from_member IS NULL OR j.from_member IN (ma.member, mb.member))
            AND (${IS_PERSON("j.attributed_to")} OR NOT EXISTS (
              SELECT 1 FROM counting_judgment s
              JOIN judgment_member sa ON sa.judgment = s.iri AND sa.member = ma.member

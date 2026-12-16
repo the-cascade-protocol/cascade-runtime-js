@@ -62,10 +62,12 @@ import type {
   NotWritten,
 } from "./api.generated.js";
 import {
+  type Act,
   type JsonCall,
   judgmentTurtle,
   type WriteContext,
   writeCall,
+  writeCalls,
 } from "./writes.js";
 import { withTurtleWrites } from "./turtle-writes.js";
 import { ofKinds, shipped, type Tables } from "./tables.js";
@@ -870,6 +872,8 @@ class OpenPod implements Pod {
           judge: call("judge"),
           annotate: call("annotate"),
           retract: call("retract"),
+          write: (acts: readonly Act[]) =>
+            this.#next(() => writeCalls(this.#writing(), session, acts)),
         },
         import: (files: unknown, given?: unknown) =>
           this.#next(() => this.#sessionImport(session, files, given)),

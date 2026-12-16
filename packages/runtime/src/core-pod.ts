@@ -21,6 +21,7 @@ import { manifest, typeIndex } from "./pod-files.js";
 import { podStated } from "./dataset.js";
 import { Unopened } from "./encryption.js";
 import {
+  Abandoned,
   type Files,
   MemoryFiles,
   relative,
@@ -186,6 +187,15 @@ class HeldFiles implements ListedFiles {
     return this.#written;
   }
 
+  /** Drops what is held of the pod's files and its listing, to be read again: after writes the pod did not keep. */
+  forget(): void {
+    this.#paths = undefined;
+    this.#bytes.clear();
+    this.#absent.clear();
+    this.#sorted = undefined;
+    this.#written += 2;
+  }
+
   get iri(): string {
     return this.#pod.iri;
   }
@@ -324,6 +334,9 @@ class HeldFiles implements ListedFiles {
     return sorted.slice(low, end);
   }
 }
+
+const NOT_TOGETHER =
+  "this pod keeps no sealed index, so it cannot commit several acts together: write them one at a time";
 
 /** The manifest's line giving the pod's title, which a retitle changes and no answer depends on; a line ends at a newline alone, not at U+2028 or U+2029, which a title may hold. */
 const TITLE_LINE =
@@ -817,6 +830,31 @@ export class CorePod {
           call,
           filed ?? { action: call.action, entities: [] },
         );
+  }
+
+  /** Whether the pod keeps a sealed index, which `atomically` needs. */
+  get commitsTogether(): boolean {
+    return this.#options.pod.together !== undefined;
+  }
+
+  /**
+   * `run`, whose calls (`enter`, `judge`, `refuseCall` and the others) are committed together or not at all: a stop at
+   * any point leaves the pod holding all of what `run` wrote or none of it. A run that throws `Abandoned` leaves the pod,
+   * its store and this writer as they were. Refused where the pod keeps no sealed index, which is what makes the commit
+   * one.
+   */
+  async atomically<T>(run: () => Promise<T>): Promise<T> {
+    const held = this.#options.pod as unknown as HeldFiles;
+    if (held.together === undefined) throw new Refusal(NOT_TOGETHER);
+    const kept = await this.#keptStore();
+    try {
+      return await this.#together(() =>
+        kept.step === undefined ? run() : kept.step(run),
+      );
+    } catch (error) {
+      if (error instanceof Abandoned) held.forget();
+      throw error;
+    }
   }
 
   /**

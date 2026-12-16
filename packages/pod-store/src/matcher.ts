@@ -844,13 +844,14 @@ export class PodMatcher {
        JOIN judgment_member mine ON mine.member = pair.a
        JOIN counting_judgment different ON different.iri = mine.judgment AND different.verdict = 'cascade:Different'
        JOIN judgment_member theirs ON theirs.judgment = different.iri AND theirs.member = pair.b
-       WHERE EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = different.attributed_to AND is_a.class = 'prov:Person')
+       WHERE (different.from_member IS NULL OR different.from_member IN (pair.a, pair.b))
+         AND (EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = different.attributed_to AND is_a.class = 'prov:Person')
           OR NOT EXISTS (
             SELECT 1 FROM judgment_member one
             JOIN counting_judgment same ON same.iri = one.judgment AND same.verdict = 'cascade:Same'
             JOIN judgment_member two ON two.judgment = same.iri AND two.member = pair.b
             WHERE one.member = pair.a
-              AND EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = same.attributed_to AND is_a.class = 'prov:Person'))
+              AND EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = same.attributed_to AND is_a.class = 'prov:Person')))
        LIMIT 1`,
     );
     this.#prune = db.prepare(
@@ -900,7 +901,8 @@ export class PodMatcher {
        JOIN judgment_member mine ON mine.member = taken.record
        JOIN judgment ON judgment.iri = mine.judgment AND judgment.verdict = 'cascade:Different'
        JOIN counting_judgment counting ON counting.iri = judgment.iri
-       JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member <> mine.member`,
+       JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member <> mine.member
+       WHERE judgment.from_member IS NULL OR judgment.from_member IN (mine.member, theirs.member)`,
     );
     this.#baseUrls = db.prepare(
       "SELECT base_url FROM record_base_url WHERE record = ?",

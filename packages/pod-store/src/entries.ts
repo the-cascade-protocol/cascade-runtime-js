@@ -88,7 +88,8 @@ export class Entries {
        FROM temp.entries_at at
        CROSS JOIN judgment_member member ON member.member = at.record
        CROSS JOIN ${judgments} judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Different'
-       CROSS JOIN judgment_member other ON other.judgment = judgment.iri AND other.member <> member.member`,
+       CROSS JOIN judgment_member other ON other.judgment = judgment.iri AND other.member <> member.member
+       WHERE judgment.from_member IS NULL OR judgment.from_member IN (member.member, other.member)`,
     );
     // The clinical records reached, but those left out. For many records SQLite works the view out once; for a few,
     // the filter is uncorrelated so that it looks up only those records in the view.

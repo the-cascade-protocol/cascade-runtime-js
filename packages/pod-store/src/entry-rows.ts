@@ -2,7 +2,7 @@ import type { Database } from "@cascade-runtime/runtime";
 import { dispenseStatus, medicationStatus } from "./medication-status.js";
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
-import { TAKING_VERDICTS } from "./taking-answers.js";
+import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
 import { long, objectOf } from "./terms.js";
 import { dateKey } from "./instant.js";
 import { labClass, reportClass, saysNoneKnown } from "./entry-classes.js";
@@ -338,6 +338,7 @@ export class EntryRows {
   readonly #drop;
   readonly #keep;
   readonly #entriesOf;
+  readonly #answerMates;
   readonly #references;
   readonly #results;
   readonly #inNodes;
@@ -403,7 +404,8 @@ export class EntryRows {
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN judgment_member answered ON answered.member = member.record
        CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
-         AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL`,
+         AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
+       WHERE ${ANSWER_STANDS}`,
     );
     this.#references = new ShortReferences(db);
     // A result's own statements of the lead's current version, and the statements of the nodes it links its quantity,
@@ -446,6 +448,24 @@ export class EntryRows {
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
     );
+    this.#answerMates = db.prepare(
+      `SELECT DISTINCT mate.member AS record FROM json_each(?) named
+       CROSS JOIN judgment_member answered ON answered.member = named.value
+       CROSS JOIN judgment ON judgment.iri = answered.judgment
+         AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")})
+       CROSS JOIN judgment_member mate ON mate.judgment = judgment.iri AND mate.member <> named.value`,
+    );
+  }
+
+  /**
+   * The records that share an answer to "are you taking this?" with any of the records named: an answer stands on the
+   * entry of its first member, so a record that comes, goes or moves may change which entry it stands on.
+   */
+  answerMates(records: readonly string[]): string[] {
+    if (records.length === 0) return [];
+    return this.#answerMates
+      .all(JSON.stringify(records), ...TAKING_VERDICTS)
+      .map((row) => String(row["record"]));
   }
 
   /** The entries the records named are in now. */
