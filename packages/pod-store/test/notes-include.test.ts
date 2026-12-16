@@ -196,3 +196,121 @@ describe("include: notes gives an entry the notes that stand about its records",
     );
   });
 });
+
+const listed = (asked: Record<string, unknown> = {}) =>
+  calls.notes({ limit: 500, ...asked }) as unknown as {
+    items: Loose[];
+    next?: string;
+  };
+
+describe("notes lists the notes that stand, newest first, a page at a time, without reading every kind", () => {
+  it("gives each standing note about an entry's records, newest instant first, a note stating none last, and none that was taken back or is about a note", () => {
+    const all = listed().items;
+    assert.deepEqual(
+      all.map(({ text }) => text),
+      [
+        "Check the dose.",
+        "Is the blue one the same?",
+        "Written first, said second.",
+        "Takes it before gym.",
+        "Said with no zone.",
+        "Written second, said first.",
+        "Both of these.",
+        "No time stated.",
+      ],
+      "by the instant each states in UTC, equal instants by the note's name, last first; not the taken-back note, not the note on a note",
+    );
+    const [drafted, question, , first] = all as [Loose, Loose, Loose, Loose];
+    assert.match(String(first["ref"]), /^annotation:/);
+    assert.match(String(first["id"]), /^urn:uuid:/);
+    assert.equal(first["purpose"], "comment");
+    assert.equal(first["at"], "2026-03-15T09:00:00Z");
+    assert.equal(first["saidBy"], "urn:x:sally");
+    assert.equal(question["purpose"], "question");
+    assert.match(String(question["saidBy"]), /^person:/);
+    assert.equal((drafted["draftedByModel"] as Loose)["label"], "Helper");
+    assert.equal("at" in (all.at(-1) as Loose), false);
+  });
+
+  it("says which records and entries a note is about, each record once, and a note about two entries is about both", () => {
+    const byText = new Map(listed().items.map((row) => [row["text"], row]));
+    const both = byText.get("Both of these.")?.["about"] as Loose[];
+    assert.deepEqual(
+      both.map(({ record }) => record),
+      ["urn:x:albuterol", "urn:x:warfarin"],
+    );
+    assert.deepEqual(
+      both.map(({ entry }) => entry),
+      [entry("albuterol")["id"], entry("warfarin")["id"]],
+    );
+    for (const each of both)
+      assert.match(String(each["entryRef"]), /^medication@e:/);
+    const question = byText.get("Is the blue one the same?")?.[
+      "about"
+    ] as Loose[];
+    assert.deepEqual(
+      question.map(({ record, entry }) => [record, entry]),
+      [["urn:x:ventolin", entry("albuterol")["id"]]],
+      "a note about Ventolin is about the entry Albuterol is in",
+    );
+  });
+
+  it("is, for each entry, the notes include: notes gives it", () => {
+    const rows = listed().items;
+    for (const name of [
+      "albuterol",
+      "warfarin",
+      "lisinopril",
+      "atorvastatin",
+    ]) {
+      const found = entry(name);
+      const standing = (found["notes"] as Loose[]).map(({ ref }) => ref).sort();
+      const said = rows
+        .filter(({ about }) =>
+          (about as Loose[]).some(({ entry }) => entry === found["id"]),
+        )
+        .map(({ ref }) => ref)
+        .sort();
+      assert.deepEqual(said, standing, name);
+    }
+  });
+
+  it("pages: any limit continues from its next, the pages hold the whole list once, and the last has no next", () => {
+    const whole = listed().items.map(({ id }) => id);
+    assert.equal(listed().next, undefined);
+    for (const limit of [1, 3, 8]) {
+      const seen: unknown[] = [];
+      let cursor: string | undefined;
+      for (let pages = 0; pages < 20; pages++) {
+        const page = listed({
+          limit,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        assert.ok(page.items.length <= limit);
+        seen.push(...page.items.map(({ id }) => id));
+        cursor = page.next;
+        if (cursor === undefined) break;
+      }
+      assert.deepEqual(seen, whole, `pages of ${limit}`);
+    }
+    assert.equal(
+      listed({ limit: 8 }).next,
+      undefined,
+      "a page that holds the rest has none after it",
+    );
+  });
+
+  it("refuses a limit that is no whole number above 0 and a cursor that is none", () => {
+    for (const asked of [{ limit: 0 }, { limit: 1.5 }, { cursor: "no" }])
+      assert.throws(
+        () => listed(asked),
+        (error) => error instanceof Refusal,
+      );
+  });
+
+  it("runs as many queries for a page of one as for a page of six", () => {
+    const run = (limit: number) =>
+      statementsOfCall(store, (each) => void each.notes({ limit }));
+    assert.equal(run(1), run(6));
+  });
+});

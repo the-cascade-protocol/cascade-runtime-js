@@ -65,6 +65,71 @@ test("500 lab result entries with value, unit and flag take under 40 ms", async 
   assert.ok(took < 40, `${took.toFixed(1)} ms`);
 });
 
+/** A pod of 2,300 lab result entries, 1,100 of them noted once, the last 100 of those notes taken back: 1,000 notes stand. */
+async function notedStore(): Promise<PodStore> {
+  const store = await labsStore(2300);
+  const name = (n: number) =>
+    `urn:uuid:00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const at = (n: number) =>
+    new Date(Date.UTC(2026, 0, 1) + n * 7 * 3_600_000).toISOString();
+  const notes = Array.from(
+    { length: 1100 },
+    (
+      _,
+      n,
+    ) => `<${name(n)}> a oa:Annotation ; oa:motivatedBy oa:${n % 7 === 0 ? "questioning" : "commenting"} ;
+      oa:hasTarget :r${n} ; oa:hasBody [ a oa:TextualBody ; rdf:value "Note ${n}" ] ;
+      prov:wasAttributedTo :sally ; prov:generatedAtTime "${at(n).replace(".000Z", "Z")}"^^xsd:dateTime .`,
+  );
+  const taken = Array.from(
+    { length: 100 },
+    (
+      _,
+      n,
+    ) => `:taking${n} a prov:Activity ; prov:invalidated <${name(1000 + n)}> ; prov:wasAssociatedWith :sally ;
+      prov:startedAtTime "2026-12-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  await loadTurtle(
+    store,
+    "notes.ttl",
+    `@prefix oa: <http://www.w3.org/ns/oa#> . @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+     :sally a prov:Person .\n${notes.join("\n")}\n${taken.join("\n")}`,
+  );
+  new ShortReferences(store.db).workOut(0);
+  return store;
+}
+
+test("a page of notes on a pod of 2,300 entries with 1,000 noted takes under 50 ms, first page or deep, in as many queries as a page of one", async () => {
+  const store = await notedStore();
+  const calls = new EntryCalls(store.db);
+  const first = calls.notes({ limit: 50 });
+  assert.equal(first.items.length, 50);
+  assert.ok(first.next !== undefined);
+  let cursor = first.next;
+  for (let page = 0; page < 8; page++)
+    cursor = calls.notes({ limit: 50, cursor }).next ?? cursor;
+  const deep = calls.notes({ limit: 50, cursor });
+  assert.ok(deep.items.length > 0);
+  for (const [name, asked] of [
+    ["first", { limit: 50 }],
+    ["deep", { limit: 50, cursor }],
+  ] as const) {
+    const took = fastest(() => calls.notes(asked));
+    assert.ok(took < 50, `${name} page: ${took.toFixed(1)} ms`);
+  }
+  const queries = (limit: number) =>
+    statementsOfCall(store, (each) => void each.notes({ limit }));
+  assert.equal(queries(1), queries(50));
+  let all = 0;
+  let page = calls.notes({ limit: 500 });
+  all += page.items.length;
+  while (page.next !== undefined) {
+    page = calls.notes({ limit: 500, cursor: page.next });
+    all += page.items.length;
+  }
+  assert.equal(all, 1000, "the notes taken back are not listed");
+});
+
 test("review of 2,700 pairs of medications that share a code takes under 60 ms", async () => {
   const reads = new Reads(sharing.db);
   const items = reads.review();
