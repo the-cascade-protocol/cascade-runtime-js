@@ -79,6 +79,7 @@ const FILTERS = [
   "entered",
   "hasText",
   "noneKnown",
+  "notSupplement",
   "class",
 ] as const;
 
