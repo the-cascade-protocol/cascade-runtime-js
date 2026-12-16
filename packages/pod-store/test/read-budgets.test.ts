@@ -159,6 +159,30 @@ test("500 lab result entries with value, unit and flag run as many queries as on
   assert.equal(queries(1), queries(500));
 });
 
+test("2,000 lab result entries with a term take about as long as with an own field, and with value, unit and flag a few times it", () => {
+  const calls = new EntryCalls(labs.db);
+  const every = (fields: string[]) => () => {
+    let cursor: string | undefined;
+    do {
+      const page = calls.entries({
+        kind: "lab-result",
+        fields,
+        limit: 500,
+        cursor,
+      });
+      cursor = page.next;
+    } while (cursor !== undefined);
+  };
+  // Measured in the same run, so a loaded runner slows the own field as much as the rest. Scanning the pod for each
+  // field cost ninety times an own field.
+  const own = fastest(every(["date"]));
+  assert.ok(fastest(every(["testName"])) < own * 5, `${own} ms own`);
+  assert.ok(
+    fastest(every(["value", "unit", "flag"])) < own * 30,
+    `${own} ms own`,
+  );
+});
+
 const RANGE = ["rangeLow", "rangeLowUnit", "rangeHigh", "rangeHighUnit"];
 
 test("500 lab result entries with value, unit, flag and reference range take under 150 ms", () => {

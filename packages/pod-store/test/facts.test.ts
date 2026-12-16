@@ -173,7 +173,7 @@ test("lab results are read in time linear in their number, each with the value i
   );
 });
 
-test("an entry list gives a result's value, unit and flag as the lab results do, and a term of it at the cost of an own field", async () => {
+test("an entry list gives a result's value, unit and flag as the lab results do, and a term of it without scanning the pod", async () => {
   const store = await twoThousand();
   // By the property alone SQLite walks every statement of it the pod holds, for each field asked.
   const plans = plansOf(
@@ -199,16 +199,6 @@ test("an entry list gives a result's value, unit and flag as the lab results do,
     } while (cursor !== undefined);
     return items;
   };
-  const best = (fields: string[]) => {
-    const times: number[] = [];
-    for (let run = 0; run < 3; run++) {
-      const started = performance.now();
-      every(fields);
-      times.push(performance.now() - started);
-    }
-    return Math.min(...times);
-  };
-  const own = best(["date"]);
   const stated = every(["id", "value", "unit", "flag", "testName"]);
   const labs = new Map(
     new Facts(calls.db).labResults().map((lab) => [lab.entry, lab]),
@@ -225,9 +215,6 @@ test("an entry list gives a result's value, unit and flag as the lab results do,
     stated.find(({ testName }) => testName === "Test 5")?.["flag"],
     ["A", "N"],
   );
-  // A term costs about an own field and a result's value a few times it; scanning the pod for each cost ninety times.
-  assert.ok(best(["testName"]) < own * 5, `${own} ms own`);
-  assert.ok(best(["value", "unit", "flag"]) < own * 30, `${own} ms own`);
 });
 
 test("an entry list's codes are found from the page's entries, not from every statement of the code properties", async () => {
