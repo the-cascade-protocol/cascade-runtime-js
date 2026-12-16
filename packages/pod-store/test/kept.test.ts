@@ -218,10 +218,16 @@ test("a store made again takes in the tables' rows its last session found for th
   }
 });
 
-/** Each file under `at` that holds one of `values`, or the key, in the clear, with what it holds. */
+/**
+ * Each file under `at` that holds one of `values`, or the key, in the clear, with what it holds. A value shorter than
+ * {@link SHORTEST} bytes is not sought: a sealed file's bytes are random, and a few megabytes of them hold a
+ * three-byte value such as a code's `low` by chance often enough to fail a run (cascade-runtime-js#1425's did).
+ */
 function inTheClear(at: string, values: readonly string[]): string[] {
   const sought = [
-    ...values.map((value) => [value, Buffer.from(value)] as const),
+    ...values
+      .map((value) => [value, Buffer.from(value)] as const)
+      .filter(([, bytes]) => bytes.length >= SHORTEST),
     ["the key", Buffer.from(KEY)] as const,
   ];
   return readdirSync(at, { recursive: true, withFileTypes: true })
@@ -233,6 +239,9 @@ function inTheClear(at: string, values: readonly string[]): string[] {
         .map(([what]) => `${each.name}: ${what}`);
     });
 }
+
+/** The fewest bytes a value sought in the clear has: random bytes hold one of 6 by chance about once in 2^48 offsets. */
+const SHORTEST = 6;
 
 test("a sealed store is in the clear in no file, kept, while a step writes or after a session killed as it writes; the kill leaves none kept, so the next open makes it again", async () => {
   const { files, imported } = await priyasPod();
