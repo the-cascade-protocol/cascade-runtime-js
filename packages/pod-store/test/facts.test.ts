@@ -130,7 +130,7 @@ function plansOf(
     );
 }
 
-test("lab results are read in time linear in their number, each with the value its shape gives", async () => {
+test("lab results are read each with the value its shape gives", async () => {
   const store = await twoThousand();
   const [plan] = plansOf(
     store.db,
@@ -140,19 +140,7 @@ test("lab results are read in time linear in their number, each with the value i
   // By the property alone SQLite walks every statement of it the pod holds, for each result.
   assert.ok(plan);
   assert.doesNotMatch(plan, /other_value/);
-  const small = new Facts((await labsStore(500)).db);
-  const big = new Facts(store.db);
-  const best = { small: Infinity, large: Infinity };
-  let rows: ReturnType<Facts["labResults"]> = [];
-  // Interleaved, so both sizes see the same load.
-  for (let run = 0; run < 3; run++) {
-    let started = performance.now();
-    small.labResults();
-    best.small = Math.min(best.small, performance.now() - started);
-    started = performance.now();
-    rows = big.labResults();
-    best.large = Math.min(best.large, performance.now() - started);
-  }
+  const rows = new Facts(store.db).labResults();
   const shown = new Map(
     rows.map(({ lead, value, unit }) => [lead, { value, unit }]),
   );
@@ -166,11 +154,7 @@ test("lab results are read in time linear in their number, each with the value i
       { value: "negative", unit: "qual" },
     ],
   );
-  // Four times the results cost about four times as much; a quadratic read costs sixteen times.
-  assert.ok(
-    best.large < best.small * 12,
-    `${best.small} ms for 500, ${best.large} ms for 2000`,
-  );
+  // That four times the results cost about four times as much is timed by the store timing job (test/time-reads.ts).
 });
 
 test("an entry list gives a result's value, unit and flag as the lab results do, and a term of it without scanning the pod", async () => {
