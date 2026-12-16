@@ -141,10 +141,11 @@ const NO_FOLDER_FLUSH = new Set([
 async function flushedFolder(
   folder: string,
   host: NodeJS.Platform,
+  openFolder: LinkChecks["openFolder"],
 ): Promise<void> {
   if (host === "win32" || process.permission !== undefined) return;
   try {
-    const handle = await open(folder, "r");
+    const handle = await openFolder(folder);
     try {
       await handle.sync();
     } finally {
@@ -163,9 +164,13 @@ async function flushedFolder(
  * after it. Under Node's permission model, which refuses `fsync`, there is only the write-through the file was written
  * with.
  */
-async function flushedEntry(at: string, host: NodeJS.Platform): Promise<void> {
+async function flushedEntry(
+  at: string,
+  host: NodeJS.Platform,
+  openFolder: LinkChecks["openFolder"],
+): Promise<void> {
   if (host !== "win32" || process.permission !== undefined)
-    return flushedFolder(dirname(at), host);
+    return flushedFolder(dirname(at), host, openFolder);
   const handle = await retried(() => open(at, "r+"));
   try {
     await handle.sync();
@@ -206,6 +211,8 @@ interface LinkChecks {
   readonly lstat: (path: string) => Promise<Stats>;
   readonly realpath: (path: string) => Promise<string>;
   readonly mkdir: (path: string) => Promise<unknown>;
+  /** Opens a folder to flush its entries. */
+  readonly openFolder: (path: string) => Promise<FileHandle>;
   /** The flag that makes opening a file fail at a link, where the platform has one. */
   readonly noFollow: number | undefined;
 }
@@ -214,6 +221,7 @@ const NODE_CHECKS: LinkChecks = {
   lstat: (path) => lstat(path),
   realpath: (path) => realpath(path),
   mkdir: (path) => mkdir(path),
+  openFolder: (path) => open(path, "r"),
   noFollow: constants.O_NOFOLLOW,
 };
 
@@ -504,7 +512,8 @@ export class FolderFiles implements Files {
    * Flushes the bytes of each file there is to storage, several at once, then each folder they are in, except on Windows,
    * which opens no folder for a flush: there a file's own flush writes its directory entry with it, on NTFS, as
    * `flushedEntry` relies on. A file another
-   * process removed since it was written is passed over. Under Node's permission model, which refuses `fsync` on a
+   * process removed since it was written is passed over, and so is its folder when that process removed it too, as a
+   * folder it left empty: the commit that names the file is then refused for the other's index. Under Node's permission model, which refuses `fsync` on a
    * handle, it flushes nothing, and needs to flush nothing: every write there goes to storage as it is made.
    */
   async flush(pathsOrIris: readonly string[]): Promise<void> {
@@ -528,7 +537,13 @@ export class FolderFiles implements Files {
       }),
     );
     await Promise.all(
-      [...folders].map((folder) => flushedFolder(folder, this.#host)),
+      [...folders].map((folder) =>
+        flushedFolder(folder, this.#host, this.#fs.openFolder).catch(
+          (error: unknown) => {
+            if (!absent(error)) throw error;
+          },
+        ),
+      ),
     );
   }
 
@@ -585,7 +600,7 @@ export class FolderFiles implements Files {
         state.renames -= 1;
         settled(local, state);
       }
-      if (flush) await flushedEntry(at, this.#host);
+      if (flush) await flushedEntry(at, this.#host, this.#fs.openFolder);
     } catch (error) {
       await rm(writing, { force: true }).catch(() => undefined);
       throw error;
@@ -623,7 +638,7 @@ export class FolderFiles implements Files {
           : writeFile(writing, bytes, this.#refuse ? { flag: "wx" } : {}),
       );
       await link(writing, at);
-      if (flushed) await flushedEntry(at, this.#host);
+      if (flushed) await flushedEntry(at, this.#host, this.#fs.openFolder);
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;

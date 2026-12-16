@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
@@ -931,6 +931,55 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         other.write("views/a.ttl", encoded("<#a> <#b> <#c> .\n")),
       );
       assert.match(rewritten.outcome, AGAIN);
+    });
+
+    it("refuses a write, as written by another opening since, when that opening removed the write's file and its folder as unnamed between the file's flush and its folder's", async () => {
+      let shared = 0;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const at = join(folders, `swept-folder-${attempt}`);
+        await madePod(new FolderFiles(at));
+        let meanwhile: (() => Promise<void>) | undefined;
+        let removed: boolean | undefined;
+        const mine = new FolderFiles(at, undefined, {
+          platform: "linux",
+          fs: {
+            openFolder: async (folder) => {
+              const run = meanwhile;
+              meanwhile = undefined;
+              await run?.();
+              removed ??=
+                run === undefined
+                  ? undefined
+                  : await stat(folder).then(
+                      () => false,
+                      () => true,
+                    );
+              return open(folder, "r");
+            },
+          },
+        });
+        const writer = await reopened(mine);
+        meanwhile = async () => {
+          const other = await reopened(new FolderFiles(at));
+          await other.write("notes/b.ttl", encoded("<#b> <#n> 1 ."));
+        };
+        const outcome = await outcomeOf(
+          writer.write("notes/a.ttl", encoded("<#a> <#n> 1 .")),
+        );
+        if (removed !== true) {
+          // Another sealed file of the pod is in the written file's folder, which the removal then leaves: no window.
+          shared += 1;
+          continue;
+        }
+        assert.match(outcome, AGAIN);
+        const fresh = await reopened(new FolderFiles(at));
+        assert.equal(text(await fresh.read("notes/b.ttl")), "<#b> <#n> 1 .");
+        assert.ok(!(await fresh.list("notes")).includes("notes/a.ttl"));
+        return;
+      }
+      assert.fail(
+        `the written file's folder was shared in ${shared} of 20 pods`,
+      );
     });
 
     it("ends, when two processes write one pod again and again, with a pod that opens and holds every write either was told was written", async () => {
