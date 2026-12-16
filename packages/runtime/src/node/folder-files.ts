@@ -512,7 +512,8 @@ export class FolderFiles implements Files {
    * Flushes the bytes of each file there is to storage, several at once, then each folder they are in, except on Windows,
    * which opens no folder for a flush: there a file's own flush writes its directory entry with it, on NTFS, as
    * `flushedEntry` relies on. A file another
-   * process removed since it was written is passed over. Under Node's permission model, which refuses `fsync` on a
+   * process removed since it was written is passed over, and so is its folder when that process removed it too, as a
+   * folder it left empty: the commit that names the file is then refused for the other's index. Under Node's permission model, which refuses `fsync` on a
    * handle, it flushes nothing, and needs to flush nothing: every write there goes to storage as it is made.
    */
   async flush(pathsOrIris: readonly string[]): Promise<void> {
@@ -537,7 +538,11 @@ export class FolderFiles implements Files {
     );
     await Promise.all(
       [...folders].map((folder) =>
-        flushedFolder(folder, this.#host, this.#fs.openFolder),
+        flushedFolder(folder, this.#host, this.#fs.openFolder).catch(
+          (error: unknown) => {
+            if (!absent(error)) throw error;
+          },
+        ),
       ),
     );
   }

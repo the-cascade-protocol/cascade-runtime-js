@@ -977,7 +977,9 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         assert.ok(!(await fresh.list("notes")).includes("notes/a.ttl"));
         return;
       }
-      assert.fail(`the written file's folder was shared in ${shared} of 20 pods`);
+      assert.fail(
+        `the written file's folder was shared in ${shared} of 20 pods`,
+      );
     });
 
     it("ends, when two processes write one pod again and again, with a pod that opens and holds every write either was told was written", async () => {
