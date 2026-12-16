@@ -76,6 +76,10 @@ app and the call: `pod.store.audit()` lists them, newest first.
 Every pod keeps a store beside it: `pod.store` gives the calls that read it (see [Read](#read)), and the store is kept
 between sessions.
 
+A pod opened with an `app` reads, as it opens, what its first write needs, so that the first write costs what a later
+one does. `await pod.warm()` settles when that is done; an app that shows a screen first can call it and wait before it
+offers a button that writes.
+
 A missing or empty folder is a new pod, the only time `title` is read;
 `openPod()` is one in memory. A pod made with no `title` has `pod.titled` false and
 is named for its folder; `await pod.retitle(name)` titles it, in its manifest and

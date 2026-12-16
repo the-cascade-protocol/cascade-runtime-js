@@ -670,6 +670,15 @@ class BrowserPod implements Pod {
     await (await this.#pod()).retitle(title);
   }
 
+  /**
+   * Loads the engine and what needs it, as the page's `warm` does, and settles when that is done or cannot be: a load
+   * that fails is tried again by the call that needs it. The pod itself opens when a call first computes, and reads what
+   * its first write needs then.
+   */
+  warm(): Promise<void> {
+    return warm().catch(() => undefined);
+  }
+
   async look(exported: string | Exported): Promise<readonly ExportSource[]> {
     return (await this.#pod()).look(exported);
   }

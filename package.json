@@ -33,7 +33,7 @@
     "test:terms": "tsc -b && node --test packages/site/dist/test-browser/term-reference.test.js",
     "test:spec-pages": "tsc -b && node --test packages/site/dist/test-browser/spec-pages.test.js",
     "test:walkthrough": "tsc -b && node --test packages/site/dist/test-browser/walkthrough.test.js",
-    "test:pod-browser": "tsc -b && node --test packages/cascade-runtime/dist/test-browser/retitle.test.js packages/cascade-runtime/dist/test-browser/argon2.test.js packages/cascade-runtime/dist/test-browser/app.test.js packages/cascade-runtime/dist/test-browser/remote-page.test.js packages/cascade-runtime/dist/test-browser/one-runtime.test.js packages/cascade-runtime/dist/test-browser/bundled-server.test.js packages/cascade-runtime/dist/test-browser/session-write.test.js",
+    "test:pod-browser": "tsc -b && node --test packages/cascade-runtime/dist/test-browser/retitle.test.js packages/cascade-runtime/dist/test-browser/argon2.test.js packages/cascade-runtime/dist/test-browser/app.test.js packages/cascade-runtime/dist/test-browser/remote-page.test.js packages/cascade-runtime/dist/test-browser/one-runtime.test.js packages/cascade-runtime/dist/test-browser/bundled-server.test.js packages/cascade-runtime/dist/test-browser/session-write.test.js packages/cascade-runtime/dist/test-browser/warm.test.js",
     "test:launcher": "tsc -b && node --test --test-reporter=spec --test-reporter-destination=stdout packages/cascade-runtime/dist/test-launcher/launcher.test.js",
     "conformance": "tsc -b packages/runtime packages/cascade-runtime && node packages/runtime/dist/src/node/cli.js conformance",
     "adapters": "tsc -b packages/runtime && node packages/runtime/dist/src/node/cli.js adapters",

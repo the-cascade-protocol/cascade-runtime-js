@@ -155,6 +155,20 @@ describe("A press of one act or of several is written whole or not at all · ses
     );
   });
 
+  it("warms a pod: warm settles once what a first write reads is read, and settles again at once", async () => {
+    const fresh = await openWithSession(join(folder, "fresh"), {
+      secret: WORDS,
+    });
+    await fresh.pod.warm();
+    await fresh.pod.close();
+    await pod.warm();
+    const again = await Promise.race([
+      pod.warm().then(() => "settled"),
+      new Promise((resolve) => setTimeout(() => resolve("pending"), 200)),
+    ]);
+    assert.equal(again, "settled");
+  });
+
   it("writes none of a list when one act of it writes nothing, and leaves that act's audit record saying why", async () => {
     const note = id();
     const bad = id();
