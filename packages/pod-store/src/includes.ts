@@ -229,11 +229,44 @@ export type MemberFact = Omit<
   "entry" | "record" | "version" | "lead"
 >;
 
+/**
+ * A medication's structured dosage (`cascade:structuredDosage`), each value as its version states it: the dose's
+ * written value, its comparator ("<=" for at most), its UCUM unit and its unit text (the first
+ * `cascade:dosageDoseQuantity` a dosage states; a second one is not shown), and how often, `frequency` times in each
+ * `period` of `periodUnit` (UCUM). A value the dosage does not state is left out.
+ */
+export interface DosageShown {
+  readonly dose?: string;
+  readonly doseComparator?: string;
+  readonly doseUnit?: string;
+  readonly doseUnitText?: string;
+  readonly frequency?: string;
+  readonly period?: string;
+  readonly periodUnit?: string;
+}
+
 /** What `entry(id)` gives of a member, with its own fields and where it came from. */
 export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
+  /** A medication's structured dosages, in the order of their nodes' names; left out when it states none. */
+  readonly dosages?: readonly DosageShown[];
 }
+
+/** Each property of a structured dosage `DosageShown` gives, by its key. */
+const DOSAGE = {
+  frequency: "cascade:dosageRepeatFrequency",
+  period: "cascade:dosageRepeatPeriod",
+  periodUnit: "cascade:dosageRepeatPeriodUnit",
+} as const;
+
+/** Each property of a dose quantity `DosageShown` gives, by its key. */
+const DOSE = {
+  dose: "cascade:writtenValue",
+  doseComparator: "cascade:quantityComparator",
+  doseUnit: "cascade:ucumUnit",
+  doseUnitText: "cascade:unitText",
+} as const;
 
 /** `include: report`: the report an entry's record is in, with the fields asked. */
 export interface ReportShown {
@@ -614,6 +647,17 @@ export class Includes {
     );
     const references = this.references.ofMany([...records, ...versions]);
     const facts = this.#factsOf(versions, only);
+    // With `fields`, a member holds only the statements of the terms asked: its dosages with them or not at all.
+    const dosages = this.#dosagesOf(
+      only !== undefined && !only.includes("cascade:structuredDosage")
+        ? []
+        : all.flatMap(({ record, version }) =>
+            version === null ||
+            kindOf.get(record) !== "cascade:PrescribedOrReportedMedication"
+              ? []
+              : [version],
+          ),
+    );
     const from = withFrom
       ? this.#facts.recordsFrom(
           records,
@@ -647,6 +691,9 @@ export class Includes {
                   ? []
                   : (facts.get(member.version) ?? []),
               ...(shown === undefined ? {} : { from: shown }),
+              ...(member.version === null || !dosages.has(member.version)
+                ? {}
+                : { dosages: dosages.get(member.version) }),
             };
           })
           .sort((a, b) => Number(b.lead) - Number(a.lead)),
@@ -705,6 +752,70 @@ export class Includes {
           });
       }
       found.set(version, facts);
+    }
+    return found;
+  }
+
+  /** Each of `versions`' structured dosages (`DosageShown`), by version: three queries for all of them. */
+  #dosagesOf(versions: readonly string[]): Map<string, DosageShown[]> {
+    const found = new Map<string, DosageShown[]>();
+    const linked = (
+      said: Map<string, Row[]>,
+      subject: string,
+      property: string,
+    ) =>
+      (said.get(subject) ?? [])
+        .filter((each) => each["predicate"] === property && isNode(each))
+        .map((each) => String(each["object"]));
+    const first = (
+      said: Map<string, Row[]>,
+      subject: string,
+      property: string,
+    ) => {
+      const one = (said.get(subject) ?? []).find(
+        (each) => each["predicate"] === property,
+      );
+      return one === undefined ? undefined : objectOf(one);
+    };
+    const own = this.#statementsOf(versions, ["cascade:structuredDosage"]);
+    const nodes = versions.flatMap((version) =>
+      linked(own, version, "cascade:structuredDosage"),
+    );
+    const dosage = this.#statementsOf(nodes, [
+      "cascade:dosageDoseQuantity",
+      ...Object.values(DOSAGE),
+    ]);
+    const quantity = this.#statementsOf(
+      nodes.flatMap((node) =>
+        linked(dosage, node, "cascade:dosageDoseQuantity"),
+      ),
+      Object.values(DOSE),
+    );
+    const values = (
+      said: Map<string, Row[]>,
+      subject: string | undefined,
+      properties: Readonly<Record<string, string>>,
+    ): Record<string, string> => {
+      const shown: Record<string, string> = {};
+      if (subject === undefined) return shown;
+      for (const [key, property] of Object.entries(properties)) {
+        const value = first(said, subject, property);
+        if (value !== undefined) shown[key] = value;
+      }
+      return shown;
+    };
+    for (const version of versions) {
+      const shown = linked(own, version, "cascade:structuredDosage").map(
+        (node): DosageShown => ({
+          ...values(
+            quantity,
+            linked(dosage, node, "cascade:dosageDoseQuantity")[0],
+            DOSE,
+          ),
+          ...values(dosage, node, DOSAGE),
+        }),
+      );
+      if (shown.length > 0) found.set(version, shown);
     }
     return found;
   }
