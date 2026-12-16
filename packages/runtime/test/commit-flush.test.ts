@@ -29,6 +29,9 @@ class Recording implements Files {
   readonly events: string[] = [];
   readonly memory = new MemoryFiles(this.iri);
   failFlush = false;
+  /** A paths whose flushed write fails, and a flush that does not end until released. */
+  failWriteOf: string | undefined;
+  releaseFlush: Promise<void> | undefined;
 
   read(path: string) {
     return this.memory.read(path);
@@ -47,12 +50,14 @@ class Recording implements Files {
   async writeFlushed(path: string, bytes: Uint8Array) {
     this.events.push(`writeFlushed ${path}`);
     await later();
+    if (path === this.failWriteOf) throw new Error("the disk will not write");
     await this.memory.write(path, bytes);
     this.events.push(`writeFlushed ${path} done`);
   }
   async flush(paths: readonly string[]) {
     for (const path of paths) this.events.push(`flush ${path}`);
     await later();
+    await this.releaseFlush;
     if (this.failFlush) throw new Error("the disk will not flush");
     for (const path of paths) this.events.push(`flush ${path} done`);
   }
@@ -152,6 +157,82 @@ describe("A commit flushes each file once and the index only after them · Seale
     assert.equal(starts.length, 2, files.events.join("\n"));
     assert.ok(
       starts.every((at) => at < firstDone),
+      files.events.join("\n"),
+    );
+  });
+
+  it("keeps the last of a plaintext path named twice by one write", async () => {
+    const files = new Recording();
+    const pod = await openPod(files);
+    await pod.together(async () => {
+      await pod.writeAll([
+        ["README.md", encoded("first\n")],
+        ["README.md", encoded("second\n")],
+      ]);
+    });
+    assert.equal(
+      new TextDecoder().decode(await files.memory.read("README.md")),
+      "second\n",
+    );
+  });
+
+  it("lets every plaintext write settle before it reports that one failed", async () => {
+    const files = new Recording();
+    const pod = await openPod(files);
+    files.events.length = 0;
+    files.failWriteOf = "README.md";
+    await assert.rejects(
+      pod.together(async () => {
+        await pod.writeAll([
+          ["README.md", encoded("A pod.\n")],
+          ["provenance/egress-log.jsonl", encoded("{}\n")],
+        ]);
+      }),
+      /will not write/,
+    );
+    assert.ok(
+      files.events.includes("writeFlushed provenance/egress-log.jsonl done"),
+      files.events.join("\n"),
+    );
+  });
+
+  it("removes what an abandoned run wrote only after its flushes in flight have ended", async () => {
+    const files = new Recording();
+    const pod = await openPod(files);
+    let release!: () => void;
+    files.releaseFlush = new Promise((resolve) => {
+      release = resolve;
+    });
+    files.events.length = 0;
+    const removed: string[] = [];
+    const remove = files.remove.bind(files);
+    files.remove = async (paths) => {
+      files.events.push("remove");
+      removed.push(...paths);
+      await remove(paths);
+    };
+    const run = pod
+      .together(async () => {
+        await pod.write(...note(0));
+        await later();
+        throw new Error("the run gives up");
+      })
+      .catch(() => undefined);
+    await later();
+    await later();
+    await later();
+    assert.ok(
+      files.events.some((event) => event.startsWith("flush ")),
+      files.events.join("\n"),
+    );
+    assert.ok(!files.events.includes("remove"), files.events.join("\n"));
+    release();
+    await run;
+    assert.ok(files.events.includes("remove"), files.events.join("\n"));
+    assert.ok(
+      files.events.findIndex(
+        (event) => event.endsWith(" done") && event.startsWith("flush "),
+      ) < files.events.indexOf("remove"),
       files.events.join("\n"),
     );
   });

@@ -78,6 +78,8 @@ export class PowerCut implements Files {
     // A flush takes a turn of the event loop, and the power can be lost while it runs: then none of it has reached storage.
     await new Promise<void>((resolve) => setImmediate(resolve));
     if (this.cut) throw new Error(`power cut during flush ${paths.join(" ")}`);
+    // The model stores the bytes the path holds when the flush ends, so a rewrite of the path during the flush counts as
+    // flushed. Sealed names are unique, so no path of a commit is rewritten while it flushes.
     for (const path of paths) {
       const bytes = this.#live.get(path);
       if (bytes !== undefined) this.#stored.set(path, bytes);

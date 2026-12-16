@@ -1890,10 +1890,17 @@ export class SealedIndex {
         ...sealed.map(([, name, bytes]) => [name, bytes] as const),
         ...(flushed === undefined ? plain : []),
       ]);
-      if (flushed !== undefined)
-        await Promise.all(
-          plain.map(([path, bytes]) => flushed.call(this.#files, path, bytes)),
+      if (flushed !== undefined) {
+        // One call per path, the last bytes named for it, as written one after another it would end; and every call
+        // settles before a failure is reported, so that none runs on after the write is said to have failed.
+        const settled = await Promise.allSettled(
+          [...new Map(plain)].map(([path, bytes]) =>
+            flushed.call(this.#files, path, bytes),
+          ),
         );
+        const failed = settled.find((one) => one.status === "rejected");
+        if (failed !== undefined) throw failed.reason;
+      }
       this.#flushedAsWritten(sealed.map(([, name]) => name));
       for (const [path, name, bytes] of sealed) {
         const was = this.#entries.get(path);

@@ -156,6 +156,11 @@ describe("A press of one act or of several is written whole or not at all · ses
   });
 
   it("warms a pod: warm settles once what a first write reads is read, and settles again at once", async () => {
+    const fresh = await openWithSession(join(folder, "fresh"), {
+      secret: WORDS,
+    });
+    await fresh.pod.warm();
+    await fresh.pod.close();
     await pod.warm();
     const again = await Promise.race([
       pod.warm().then(() => "settled"),
