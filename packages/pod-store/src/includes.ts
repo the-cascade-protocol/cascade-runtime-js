@@ -231,11 +231,13 @@ export type MemberFact = Omit<
 
 /**
  * A medication's structured dosage (`cascade:structuredDosage`), each value as its version states it: the dose's
- * written value, its UCUM unit and its unit text (`cascade:dosageDoseQuantity`), and how often, `frequency` times in each
+ * written value, its comparator ("<=" for at most), its UCUM unit and its unit text (the first
+ * `cascade:dosageDoseQuantity` a dosage states; a second one is not shown), and how often, `frequency` times in each
  * `period` of `periodUnit` (UCUM). A value the dosage does not state is left out.
  */
 export interface DosageShown {
   readonly dose?: string;
+  readonly doseComparator?: string;
   readonly doseUnit?: string;
   readonly doseUnitText?: string;
   readonly frequency?: string;
@@ -261,6 +263,7 @@ const DOSAGE = {
 /** Each property of a dose quantity `DosageShown` gives, by its key. */
 const DOSE = {
   dose: "cascade:writtenValue",
+  doseComparator: "cascade:quantityComparator",
   doseUnit: "cascade:ucumUnit",
   doseUnitText: "cascade:unitText",
 } as const;
@@ -644,13 +647,16 @@ export class Includes {
     );
     const references = this.references.ofMany([...records, ...versions]);
     const facts = this.#factsOf(versions, only);
+    // With `fields`, a member holds only the statements of the terms asked: its dosages with them or not at all.
     const dosages = this.#dosagesOf(
-      all.flatMap(({ record, version }) =>
-        version === null ||
-        kindOf.get(record) !== "cascade:PrescribedOrReportedMedication"
-          ? []
-          : [version],
-      ),
+      only !== undefined && !only.includes("cascade:structuredDosage")
+        ? []
+        : all.flatMap(({ record, version }) =>
+            version === null ||
+            kindOf.get(record) !== "cascade:PrescribedOrReportedMedication"
+              ? []
+              : [version],
+          ),
     );
     const from = withFrom
       ? this.#facts.recordsFrom(
