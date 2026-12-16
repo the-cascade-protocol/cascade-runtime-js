@@ -839,20 +839,34 @@ export class CorePod {
 
   /**
    * `run`, whose calls (`enter`, `judge`, `refuseCall` and the others) are committed together or not at all: a stop at
-   * any point leaves the pod holding all of what `run` wrote or none of it. A run that throws `Abandoned` leaves the pod,
-   * its store and this writer as they were. Refused where the pod keeps no sealed index, which is what makes the commit
-   * one.
+   * any point leaves the pod holding all of what `run` wrote or none of it. A run that throws, whatever it throws, leaves
+   * the pod, its store and this writer as they were, and the error is thrown again as it was. Refused where the pod keeps
+   * no sealed index, which is what makes the commit one.
    */
   async atomically<T>(run: () => Promise<T>): Promise<T> {
     const held = this.#options.pod as unknown as HeldFiles;
     if (held.together === undefined) throw new Refusal(NOT_TOGETHER);
     const kept = await this.#keptStore();
+    let thrown: { readonly error: unknown } | undefined;
+    const abandoning = async (): Promise<T> => {
+      try {
+        return await run();
+      } catch (error) {
+        thrown = { error };
+        throw error instanceof Abandoned
+          ? error
+          : new Abandoned("the run threw", error);
+      }
+    };
     try {
       return await this.#together(() =>
-        kept.step === undefined ? run() : kept.step(run),
+        kept.step === undefined ? abandoning() : kept.step(abandoning),
       );
     } catch (error) {
-      if (error instanceof Abandoned) held.forget();
+      if (thrown !== undefined) {
+        held.forget();
+        throw thrown.error;
+      }
       throw error;
     }
   }

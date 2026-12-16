@@ -89,7 +89,9 @@ const ENTRY = "urn:cascade:entry:";
 const DCT_REPLACES = "http://purl.org/dc/terms/replaces";
 /** The verdicts that say something of their members' versions, which name the document each member was shown from. */
 const SEEN = new Set(
-  ["Same", "Different", "Erroneous", "Acknowledged"].map((v) => CASCADE + v),
+  ["Same", "Different", "Separate", "Erroneous", "Acknowledged"].map(
+    (v) => CASCADE + v,
+  ),
 );
 
 /** Whether the verdict says something of its members' versions. */

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -65,12 +65,12 @@ describe("A press of one act or of several is written whole or not at all · ses
     await rm(folder, { recursive: true, force: true });
   });
 
-  it("keeps one record apart from several in one judgment: it parts the one from each and the others stay one entry; one retraction joins them again", async () => {
+  it("separates one record from several in one judgment: it parts the one from each and the others stay one entry; one retraction joins them again", async () => {
     const [from, ...to] = refs.slice().reverse() as [string, ...string[]];
     const judgment = id();
     const done = (await session.write.judge({
       id: judgment,
-      verdict: "different",
+      verdict: "separate",
       from,
       to,
     })) as { judgment: string };
@@ -81,17 +81,17 @@ describe("A press of one act or of several is written whole or not at all · ses
       ?.judgments.filter(({ ref }) => ref === done.judgment);
     assert.deepEqual(
       held?.map(({ verdict, stands, fromRef }) => [verdict, stands, fromRef]),
-      [[`${CASCADE}Different`, true, from]],
+      [[`${CASCADE}Separate`, true, from]],
     );
     await session.write.retract({ id: id(), what: done.judgment });
     assert.deepEqual(entries(), [refs.slice().sort().join(" ")]);
   });
 
-  it("refuses a Different that names members and a from, a from with no to, a to of none and a from among the to", async () => {
+  it("refuses a Separate that names members, a from with no to, a to of none and a from among the to, and a Different that names a from and a to", async () => {
     const [from, one, two] = refs as [string, string, string];
     const body = (more: object) => ({
       id: id(),
-      verdict: "different" as const,
+      verdict: "separate" as const,
       ...more,
     });
     const refused = async (more: object) =>
@@ -101,9 +101,13 @@ describe("A press of one act or of several is written whole or not at all · ses
       (await refused({ from, to: [one], members: [one, two] }))!,
       /./,
     );
-    assert.match((await refused({ from }))!, /takes/);
-    assert.match((await refused({ to: [one] }))!, /takes/);
+    assert.match((await refused({ from }))!, /./);
+    assert.match((await refused({ to: [one] }))!, /./);
     assert.match((await refused({ from, to: [] }))!, /at least 1/);
+    assert.match(
+      (await refused({ verdict: "different", from, to: [one] }))!,
+      /./,
+    );
     assert.match(
       (await refused({ from, to: [one, from] }))!,
       /two records: .* is both$/,
@@ -197,6 +201,53 @@ describe("A press of one act or of several is written whole or not at all · ses
       "annotation" in noted,
       "the note's id was not taken by the refused list",
     );
+  });
+
+  it("writes none of a list when an act of it throws, whatever it throws, and throws it as it was", async () => {
+    const note = id();
+    const boom = new Error("the second act throws");
+    const listing = async () =>
+      (await readdir(join(folder, "pod"), { recursive: true })).sort();
+    const files = await listing();
+    const before = JSON.stringify([
+      pod.store.activity().items.length,
+      pod.store.counts(),
+    ]);
+    await assert.rejects(
+      session.write.write([
+        {
+          call: "annotate",
+          body: {
+            id: note,
+            text: "Why two?",
+            about: [refs[0]!],
+            purpose: "question",
+          },
+        },
+        {
+          call: "annotate",
+          body: {
+            get id(): string {
+              throw boom;
+            },
+          },
+        },
+      ]),
+      (error) => error === boom,
+    );
+    assert.deepEqual(await listing(), files);
+    assert.deepEqual(audited(note), []);
+    assert.equal(
+      JSON.stringify([pod.store.activity().items.length, pod.store.counts()]),
+      before,
+    );
+    const noted = await session.write.annotate({
+      id: note,
+      text: "Why two?",
+      about: [refs[0]!],
+      purpose: "question",
+    });
+    assert.ok("annotation" in noted, "the note's id was free");
   });
 
   it("refuses a list that is no list of acts, writing nothing", async () => {

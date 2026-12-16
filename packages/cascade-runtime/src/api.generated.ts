@@ -190,7 +190,7 @@ export interface SameJudgeBody {
   members: string[];
 }
 
-/** Records are kept apart: either the members, each from each of the others, or one from member from each of the to members, the to members not kept apart from one another. A body names members, or from and to, never both. */
+/** The members are kept apart. */
 export interface DifferentJudgeBody {
   /** The judgment's name. */
   id: string;
@@ -199,11 +199,22 @@ export interface DifferentJudgeBody {
   saidBy?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
-  members?: string[];
-  /** The record kept apart from each of the to records, which are not kept apart from one another. */
-  from?: string;
-  /** The records the from record is kept apart from, at least one, none of them the from. */
-  to?: string[];
+  members: string[];
+}
+
+/** The from record is kept apart from each of the to records, which are not kept apart from one another: a Different of the pairs the from record makes, and no more. The from record is one of the judgment's members, and none of the to records. A reader that knows no separate verdict ignores it, where it would misread a Different that named the to records as kept apart from one another. */
+export interface SeparateJudgeBody {
+  /** The judgment's name. */
+  id: string;
+  /** The verdict's local name, its first letter in lower case. */
+  verdict: "separate";
+  saidBy?: string;
+  /** The model that drafted this, which the person said yes to (D7). */
+  draftedByModel?: DraftedByModel;
+  /** The record kept apart from each of the to records. */
+  from: string;
+  /** The records the from record is kept apart from, at least one, none of them the from. They are not kept apart from one another. */
+  to: string[];
 }
 
 /** The members are left out of every entry. */
@@ -353,6 +364,7 @@ export interface IsAboutLinkJudgeBody {
 export type JudgeBody =
   | SameJudgeBody
   | DifferentJudgeBody
+  | SeparateJudgeBody
   | ErroneousJudgeBody
   | AgreedJudgeBody
   | DeclinedJudgeBody
@@ -390,6 +402,7 @@ export type RetractAnswer = RetractWritten | NotWritten;
 export const JUDGE_VERDICTS = [
   "same",
   "different",
+  "separate",
   "erroneous",
   "agreed",
   "declined",
@@ -450,16 +463,8 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   different: {
     term: "cascade:Different",
-    keys: [
-      "id",
-      "verdict",
-      "saidBy",
-      "draftedByModel",
-      "members",
-      "from",
-      "to",
-    ],
-    needed: ["id", "verdict"],
+    keys: ["id", "verdict", "saidBy", "draftedByModel", "members"],
+    needed: ["id", "verdict", "members"],
     names: [
       {
         key: "members",
@@ -468,6 +473,15 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         list: true,
         min: 2,
       },
+    ],
+    filled: [],
+    replaces: [],
+  },
+  separate: {
+    term: "cascade:Separate",
+    keys: ["id", "verdict", "saidBy", "draftedByModel", "from", "to"],
+    needed: ["id", "verdict", "from", "to"],
+    names: [
       {
         key: "from",
         fills: ["cascade:fromMember", "prov:hadMember"],
@@ -1391,6 +1405,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
         oneOf: [
           { $ref: "#/$defs/same" },
           { $ref: "#/$defs/different" },
+          { $ref: "#/$defs/separate" },
           { $ref: "#/$defs/erroneous" },
           { $ref: "#/$defs/agreed" },
           { $ref: "#/$defs/declined" },
@@ -1462,8 +1477,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
         unevaluatedProperties: false,
       },
       different: {
-        description:
-          "Records are kept apart: either the members, each from each of the others, or one from member from each of the to members, the to members not kept apart from one another. A body names members, or from and to, never both.",
+        description: "The members are kept apart.",
         type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {
@@ -1477,25 +1491,32 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
             items: { $ref: "#/$defs/record" },
             "x-cascade-property": "prov:hadMember",
           },
+        },
+        required: ["members"],
+        unevaluatedProperties: false,
+      },
+      separate: {
+        description:
+          "The from record is kept apart from each of the to records, which are not kept apart from one another: a Different of the pairs the from record makes, and no more. The from record is one of the judgment's members, and none of the to records. A reader that knows no separate verdict ignores it, where it would misread a Different that named the to records as kept apart from one another.",
+        type: "object",
+        allOf: [{ $ref: "#/$defs/judgment" }],
+        properties: {
+          verdict: { const: "separate", "x-cascade-value": "cascade:Separate" },
           from: {
             $ref: "#/$defs/record",
-            description:
-              "The record kept apart from each of the to records, which are not kept apart from one another.",
+            description: "The record kept apart from each of the to records.",
             "x-cascade-property": ["cascade:fromMember", "prov:hadMember"],
           },
           to: {
             description:
-              "The records the from record is kept apart from, at least one, none of them the from.",
+              "The records the from record is kept apart from, at least one, none of them the from. They are not kept apart from one another.",
             type: "array",
             minItems: 1,
             items: { $ref: "#/$defs/record" },
             "x-cascade-property": "prov:hadMember",
           },
         },
-        oneOf: [
-          { required: ["members"], properties: { members: true } },
-          { required: ["from", "to"], properties: { from: true, to: true } },
-        ],
+        required: ["from", "to"],
         unevaluatedProperties: false,
       },
       erroneous: {

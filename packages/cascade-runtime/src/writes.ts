@@ -637,11 +637,7 @@ export async function writeCall(
           named.filter((one) => one.key === key).map(({ iri }) => iri),
         ),
       ];
-      const few = arm.names.find(
-        (key) =>
-          (arm.needed.includes(key.key) || key.key in sent) &&
-          iris(key).length < key.min,
-      );
+      const few = arm.names.find((key) => iris(key).length < key.min);
       if (few !== undefined)
         return refuse(`${verdict} takes at least ${few.min} ${nounOf(few)}`);
       // An earlier member is a state before the others, and a from member is about or for them: one thing cannot be both.

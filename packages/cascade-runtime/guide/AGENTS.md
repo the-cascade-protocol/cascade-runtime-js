@@ -555,18 +555,21 @@ A person's judgment, a note or a question, and a retraction are three JSON calls
 `session.write.annotate` and `session.write.retract`. Each takes one body, and answers what it wrote, or writes nothing
 and says why:
 
-- `judge({ id, verdict, members, saidBy })`: `verdict` is `same`, `different`, `erroneous`, `agreed`, `declined`,
+- `judge({ id, verdict, members, saidBy })`: `verdict` is `same`, `different`, `separate`, `erroneous`, `agreed`, `declined`,
   `taking`, `stoppedTaking`, `notSureIfTaking`, `about`, `notAbout`, `before`, `givenForLink` or `isAboutLink`; of the first eight, `members` are records, never
   entries or versions, and a Same or a Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking`
   take medications only. Answers `{ judgment: "judgment:..." }`.
-- `judge({ id, verdict: "different", from, to, saidBy })`: one record the person says is none of the others, and the
-  records it is none of: `from` and each of the `to` are different, and the `to` records stay as they were, joined or
+- `judge({ id, verdict: "separate", from, to, saidBy })`: one record the person says is none of the others, and the
+  records it is none of: `from` and each of the `to` are kept apart, and the `to` records stay as they were, joined or
   not. One call and one judgment, retracted as one, in place of a Different over each pair; use it for a record that was
-  joined to a group by mistake. A Different takes `members` or `from` and `to`, not both.
+  joined to a group by mistake. It takes `from` and `to`, never `members`, and a Different takes `members`, never `from`
+  or `to`. A person's answer to "are you taking this?" over the group stays with the group the `from` was parted from,
+  and the `from` asks again; write `from` and `to` even for a medicine of two records, since a Different over the two
+  names no side and the answer then stays with the record of the least IRI.
 - `write(acts)`: a list of `{ call, body }`, each an `enter`, `judge`, `annotate` or `retract` as above, up to 64, made
   in order and committed together, so that a stop leaves the pod with all of them or none. An act may name what an
   earlier one made by its full name. Answers `{ answers }`, each act's answer in order, or the first act's refusal with
-  its place as `act`, and nothing is written but that act's audit record. A pod needs its files sealed with a secret
+  its place as `act`, and nothing is written but that act's audit record. A list that is no list of 1 to 64 acts of those calls, or that this pod cannot commit together, is refused before any act is tried and leaves no audit record at all; an act that throws leaves the pod as it was and the error is thrown as it was. A pod needs its files sealed with a secret
   (an encrypted pod) for this: otherwise `{ written: false, refused }` says to write one at a time.
 - `judge({ id, verdict, subject, members, saidBy })` with `verdict` `about` or `notAbout`: that a source's patient
   profile is, or is not, the pod's subject's. `subject` is the subject's `person:` reference (`store.subjects()` gives
@@ -683,7 +686,7 @@ if (question.annotation) await showPerson({ question: question.annotation });
 
 A Same or Different names the records the person means, typically two: "the new asthma record is not the same as
 the old one". Offer it per record or pair inside an entry. Never file one Different over a whole group: it overrides
-the person's own Sames (a `from` and `to` Different parts one record from the others and leaves them joined). A Different wins over a Same, though a later record can rejoin them. A Same over the records
+the person's own Sames (a `separate` with a `from` and `to` parts one record from the others and leaves them joined). A Different wins over a Same, though a later record can rejoin them. A Same over the records
 the matcher joined rests the join on the person, who never replaces or retracts the matcher's judgment.
 
 An Erroneous record leaves every entry; one over a revision only stops it being current. The runtime gives a Same,
