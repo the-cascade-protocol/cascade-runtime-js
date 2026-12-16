@@ -67,7 +67,8 @@ export interface Files {
   /**
    * Runs `run`, with what the files write while it runs kept back from the host's own record of what they hold, and
    * recorded together once it returns, or throws: a host whose every write is such a record (an encrypted pod's sealed
-   * index) makes one for a call that writes many times. What was written is read and listed as written meanwhile.
+   * index) makes one for a call that writes many times. What was written is read and listed as written meanwhile. A run
+   * that throws `Abandoned` has none of it recorded: the pod is as it was.
    */
   together?<T>(run: () => Promise<T>): Promise<T>;
   /**
@@ -143,6 +144,20 @@ export async function writeEach(
 ): Promise<void> {
   if (files.writeMany !== undefined) return files.writeMany(written);
   return writeAll(files, written);
+}
+
+/**
+ * What a `together` run throws to say that nothing it wrote is to stand: the host commits none of it, and the error is
+ * thrown again to whoever called. Any other error leaves what was written before it committed.
+ */
+export class Abandoned extends Error {
+  constructor(
+    message: string,
+    readonly detail?: unknown,
+  ) {
+    super(message);
+    this.name = "Abandoned";
+  }
 }
 
 /**

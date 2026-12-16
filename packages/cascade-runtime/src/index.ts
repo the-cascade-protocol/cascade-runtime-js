@@ -27,6 +27,8 @@ export type { Session, SessionImportOptions } from "./session.js";
 export type {
   AnnotateBody,
   ConnectAnswer,
+  Act,
+  ActsAnswer,
   ConnectWritten,
   EnterBody,
   ImportAnswer,

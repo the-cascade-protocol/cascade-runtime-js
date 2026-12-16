@@ -11,7 +11,7 @@ import {
   SEALED_INDEX,
   SealedIndex,
 } from "../src/encryption.js";
-import { type Files, MemoryFiles } from "../src/files.js";
+import { Abandoned, type Files, MemoryFiles } from "../src/files.js";
 import { parseGraph } from "../src/graph.js";
 import { randomId } from "../src/ids.js";
 import type { Layout } from "../src/layout.js";
@@ -1351,7 +1351,7 @@ describe("Losing power part way through a write call, its audit record and manif
   const CALLS = 2;
 
   /** A pod made and opened over files that lose power at step `cutAt` of the calls, and the pod after the cut. */
-  async function worked(cutAt: number) {
+  async function worked(cutAt: number, together = false) {
     const raw = new PowerCut();
     const made = await newHeader(SECRET, derive);
     assert.ok(await madeNewPod(raw, made));
@@ -1375,6 +1375,20 @@ describe("Losing power part way through a write call, its audit record and manif
     raw.arm();
     raw.cutAt = cutAt;
     let finished = 0;
+    if (together) {
+      try {
+        await first.atomically(async () => {
+          for (let k = 1; k <= CALLS; k++) {
+            const done = await first.judge(judgment(k), undefined, call(k));
+            assert.equal(done.refused, undefined);
+          }
+        });
+        finished = raw.cut ? 0 : CALLS;
+      } catch {
+        // Cut: what the disk holds says how far it got.
+      }
+      return { raw, finished, pod };
+    }
     for (; finished < CALLS; finished++) {
       try {
         const done = await first.judge(
@@ -1440,4 +1454,85 @@ describe("Losing power part way through a write call, its audit record and manif
         assert.ok((await held(reopened.files, CALLS + 1)).judged, where);
       }
   });
+
+  it("opens, whatever step the power is lost at, holding all of the calls of one atomically or none of them, and writes on", async () => {
+    const { raw: whole, finished } = await worked(Infinity, true);
+    assert.equal(finished, CALLS);
+    const steps = whole.steps;
+    assert.ok(steps >= 10, `${steps} steps`);
+    let some = 0;
+    let all = 0;
+    for (const loose of ["absent", "empty"] as const)
+      for (let cutAt = 1; cutAt <= steps; cutAt++) {
+        const { raw, pod } = await worked(cutAt, true);
+        const where = `${loose}, cut at step ${cutAt}`;
+        const disk = await raw.crashed(loose);
+        const again = await pod(disk);
+        const found = await Promise.all(
+          Array.from({ length: CALLS }, (_, k) => held(again.files, k + 1)),
+        );
+        const states = new Set(
+          found.flatMap(({ judged, audited }) => [judged, audited]),
+        );
+        assert.equal(states.size, 1, `${where}: ${JSON.stringify(found)}`);
+        if (states.has(true)) all += 1;
+        else some += 1;
+        const next = await again.judge(
+          judgment(CALLS + 1),
+          undefined,
+          call(CALLS + 1),
+        );
+        assert.equal(next.refused, undefined, where);
+        assert.ok(
+          (await held((await pod(disk)).files, CALLS + 1)).judged,
+          where,
+        );
+      }
+    assert.ok(all > 0 && some > 0, `${all} whole, ${some} none`);
+  });
+
+  for (const thrown of [new Abandoned("no"), new Error("the disk is full")])
+    it(`leaves the pod as it was when the run throws ${thrown.name}, its files, its store and its next write included, and throws it as it was`, async () => {
+      const { raw, pod } = await worked(Infinity, true);
+      const disk = await raw.crashed("absent");
+      const again = await pod(disk);
+      const before = (await again.files.list("")).join("\n");
+      await assert.rejects(
+        again.atomically(async () => {
+          for (let k = CALLS + 1; k <= CALLS + 2; k++)
+            assert.equal(
+              (await again.judge(judgment(k), undefined, call(k))).refused,
+              undefined,
+            );
+          throw thrown;
+        }),
+        (error) => error === thrown,
+      );
+      assert.equal((await again.files.list("")).join("\n"), before);
+      for (let k = CALLS + 1; k <= CALLS + 2; k++)
+        assert.deepEqual(await held(again.files, k), {
+          judged: false,
+          audited: false,
+        });
+      const next = await again.judge(
+        judgment(CALLS + 1),
+        undefined,
+        call(CALLS + 1),
+      );
+      assert.equal(next.refused, undefined);
+      assert.deepEqual(await held(again.files, CALLS + 1), {
+        judged: true,
+        audited: true,
+      });
+      const reopened = await pod(disk);
+      assert.deepEqual(await held(reopened.files, CALLS + 1), {
+        judged: true,
+        audited: true,
+      });
+      for (const k of [CALLS + 2])
+        assert.deepEqual(await held(reopened.files, k), {
+          judged: false,
+          audited: false,
+        });
+    });
 });

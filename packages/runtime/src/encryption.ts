@@ -1,4 +1,5 @@
 import {
+  Abandoned,
   type Files,
   relative,
   replaced,
@@ -1773,12 +1774,36 @@ export class SealedIndex {
       result = await run();
     } catch (error) {
       this.#holds -= 1;
-      if (this.#holds === 0) await this.#ended().catch(() => undefined);
+      if (this.#holds === 0) {
+        if (error instanceof Abandoned) await this.#abandoned();
+        else await this.#ended().catch(() => undefined);
+      }
       throw error;
     }
     this.#holds -= 1;
     if (this.#holds === 0) await this.#ended();
     return result;
+  }
+
+  /**
+   * Drops what a run staged, with no commit: the index is as it was and the sealed files the run wrote, which it names
+   * no more, are removed unless the index named them already.
+   */
+  #abandoned(): Promise<void> {
+    const dropping = this.#writing.then(async () => {
+      const kept = new Set(
+        [...this.#before.values()].flatMap((was) =>
+          was === undefined ? [] : [was.name],
+        ),
+      );
+      const written = [...this.#staged.values()]
+        .map(({ name }) => name)
+        .filter((name) => !kept.has(name));
+      this.#unstaged();
+      await this.#files.remove?.(written).catch(() => undefined);
+    });
+    this.#writing = dropping.catch(() => undefined);
+    return dropping.catch(() => undefined);
   }
 
   #ended(): Promise<void> {

@@ -5,6 +5,7 @@
 // body and filed on the core's own path for judgments, notes and retractions (`judged`).
 import type { Referred, StoreCalls } from "@cascade-runtime/pod-store";
 import {
+  Abandoned,
   type CorePod,
   enteredRecordName,
   type Performed,
@@ -74,10 +75,30 @@ export interface SessionWrites {
   judge(body: JudgeBody): Promise<JudgeAnswer>;
   annotate(body: AnnotateBody): Promise<AnnotateAnswer>;
   retract(body: RetractBody): Promise<RetractAnswer>;
+  /**
+   * The acts, `enter`, `judge`, `annotate` and `retract` calls each with its own id, body and audit record, committed together
+   * or not at all: a stop between them leaves the pod with all of them or none, and an act that writes nothing leaves
+   * the pod as it was, but for the audit record of that act. An act may name what an earlier act of the list made, by its
+   * full name. Only where the pod keeps a sealed index; at most `MOST_ACTS` acts.
+   */
+  write(acts: readonly Act[]): Promise<ActsAnswer>;
 }
 
+/** The most acts one `write` commits. */
+export const MOST_ACTS = 64;
+
 /** The calls of `SessionWrites`, by name. */
-export type JsonCall = keyof SessionWrites & WriteCallName;
+export type JsonCall = Exclude<keyof SessionWrites, "write"> & WriteCallName;
+
+/** One of the acts `SessionWrites.write` commits together: a JSON write call and its body. */
+export type Act = {
+  [Call in JsonCall]: { readonly call: Call; readonly body: unknown };
+}[JsonCall];
+
+/** What `SessionWrites.write` answers: what each act answered, in order, or the first act that wrote nothing and why, with none written. */
+export type ActsAnswer =
+  | { readonly answers: readonly Record<string, unknown>[] }
+  | (NotWritten & { readonly act?: number });
 
 /** What a call is made over: the core that files it, the pod's store and references, and the pod's subject. */
 export interface WriteContext {
@@ -340,6 +361,88 @@ function succeeded(store: WriteContext["store"], id: string) {
   return found;
 }
 
+/** The call `call` of `session` with the body `given`, as its audit record names it. */
+function callOf(
+  session: Pick<Session, "requestingPerson" | "app">,
+  call: JsonCall,
+  given: unknown,
+): WriteCall {
+  const named = object(given) ? given : {};
+  return {
+    requestingPerson: session.requestingPerson,
+    app: session.app,
+    action: call as WriteAction,
+    callId:
+      typeof named["id"] === "string" && /^urn:uuid:/i.test(named["id"])
+        ? named["id"]
+        : undefined,
+    body: canonicalJson(given),
+  };
+}
+
+const ACT_CALLS: readonly string[] = ["enter", "judge", "annotate", "retract"];
+
+/**
+ * The acts of `acts` made in order, each as `writeCall` makes it, committed together or not at all. An act that writes
+ * nothing, refused or naming a reference that is not valid, stops the rest and leaves the pod as it was, but for the
+ * audit record of that act, which says why; the answer is that act's, with its place in the list. A later act sees what
+ * an earlier one made, so it may name it by its full name.
+ */
+export async function writeCalls(
+  context: WriteContext,
+  session: Pick<Session, "requestingPerson" | "app">,
+  acts: unknown,
+): Promise<ActsAnswer> {
+  const refused = (why: string): ActsAnswer => ({
+    written: false,
+    refused: why,
+  });
+  if (!Array.isArray(acts) || acts.length === 0 || acts.length > MOST_ACTS)
+    return refused(`write takes a list of 1 to ${MOST_ACTS} acts`);
+  for (const [at, each] of acts.entries())
+    if (
+      !object(each) ||
+      typeof each["call"] !== "string" ||
+      !ACT_CALLS.includes(each["call"])
+    )
+      return {
+        ...refused(
+          `act ${at} is no { call, body } with a call of ${ACT_CALLS.join(", ")}`,
+        ),
+        act: at,
+      };
+  if (!context.core.commitsTogether)
+    return refused(
+      "this pod keeps no sealed index, so it cannot commit several acts together: write them one at a time",
+    );
+  const answers: Record<string, unknown>[] = [];
+  let failed: { at: number; answer: NotWritten } | undefined;
+  try {
+    await context.core.atomically(async () => {
+      for (const [at, each] of (acts as Act[]).entries()) {
+        const answer = await writeCall(context, session, each.call, each.body);
+        if ("written" in answer) {
+          failed = { at, answer: answer as unknown as NotWritten };
+          throw new Abandoned(`act ${at} wrote nothing`);
+        }
+        answers.push(answer);
+      }
+    });
+  } catch (error) {
+    if (!(error instanceof Abandoned) || failed === undefined) throw error;
+  }
+  if (failed === undefined) return { answers };
+  const { at, answer } = failed as { at: number; answer: NotWritten };
+  const { call, body } = (acts as Act[])[at]!;
+  const why =
+    "refused" in answer
+      ? answer.refused
+      : `${answer.invalid.map(({ key, ref }) => `${key} ${ref}`).join(", ")} ${answer.invalid.length === 1 ? "is" : "are"} no valid reference`;
+  const done = await context.core.refuseCall(why, callOf(session, call, body));
+  context.seen?.(done);
+  return { ...answer, act: at };
+}
+
 /**
  * The call `call` of `session` with the body `given`: what it wrote and its references, or why it wrote nothing. The
  * order of what is refused is the feature's (D1): a body of no shape is refused, a retry answers the first write, a body
@@ -352,19 +455,9 @@ export async function writeCall(
   given: unknown,
 ): Promise<Record<string, unknown>> {
   const { core, judging, refs, store } = context;
-  const body = canonicalJson(given);
+  const made = callOf(session, call, given);
+  const { body } = made;
   const named = object(given) ? given : {};
-  const id =
-    typeof named["id"] === "string" && /^urn:uuid:/i.test(named["id"])
-      ? named["id"]
-      : undefined;
-  const made: WriteCall = {
-    requestingPerson: session.requestingPerson,
-    app: session.app,
-    action: call as WriteAction,
-    callId: id,
-    body,
-  };
   const refuse = async (refused: string): Promise<NotWritten> => {
     const done = await core.refuseCall(refused, made);
     context.seen?.(done);

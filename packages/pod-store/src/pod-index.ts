@@ -148,7 +148,13 @@ export class PodIndex {
       const moved = this.#entries.workOut(records);
       // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).
       this.#medications.workOut([...records, ...moved.records]);
-      this.#rows.workOut([...moved.entries, ...this.#rows.entriesOf(records)]);
+      this.#rows.workOut([
+        ...moved.entries,
+        ...this.#rows.entriesOf([
+          ...records,
+          ...this.#rows.answerMates([...records, ...moved.records]),
+        ]),
+      ]);
     });
     this.store.workedOut();
     return {
