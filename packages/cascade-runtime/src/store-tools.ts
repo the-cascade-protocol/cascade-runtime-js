@@ -62,12 +62,25 @@ export const STORE_READS = {
 /** The filters a read of entries or of counts asks for: which entries, whatever the sort and the page. */
 function filtersAsked(asked: Readonly<Record<string, unknown>>) {
   return {
-    ...pick(asked, "kind", "status", "q"),
-    ...(asked["answered"] === undefined
-      ? {}
-      : { answered: asked["answered"] as boolean }),
+    ...pick(asked, "kind", "q"),
+    ...Object.fromEntries(
+      FILTERS.flatMap((name) =>
+        asked[name] === undefined ? [] : [[name, asked[name]]],
+      ),
+    ),
   };
 }
+
+/** The filters that take their value as it is: a true or false, a status or a list of them, a class or a list of them. */
+const FILTERS = [
+  "status",
+  "notStatus",
+  "answered",
+  "entered",
+  "hasText",
+  "noneKnown",
+  "class",
+] as const;
 
 /** What a read of entries asks for but its fields: the filters, the sort and the page. */
 function entriesAsked(asked: Readonly<Record<string, unknown>>) {

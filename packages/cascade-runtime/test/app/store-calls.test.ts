@@ -84,6 +84,42 @@ describe("the app's API over a pod that keeps a store", () => {
     );
   });
 
+  it("lists and counts by the status words, a list of them with null for none stated, what the family entered and what a name says, and refuses a filter it does not take", async () => {
+    const both = async (asked: Record<string, unknown>) => {
+      const found = { pod: "priya", kind: "allergy", ...asked } as {
+        pod: string;
+      };
+      const { kinds } = (await api.counts(found)) as {
+        kinds: { entries: number }[];
+      };
+      const listed = (await api.entries({ ...found, limit: 500 })).items.length;
+      assert.equal(kinds[0]?.entries ?? 0, listed, JSON.stringify(asked));
+      return listed;
+    };
+    assert.equal(await both({ status: ["active", null] }), 1);
+    assert.equal(await both({ status: ["inactive"] }), 0);
+    assert.equal(await both({ notStatus: ["inactive"] }), 1);
+    assert.equal(await both({ noneKnown: false }), 1);
+    assert.equal(await both({ noneKnown: true }), 0);
+    assert.equal(await both({ entered: true }), 0, "Priya imported it");
+    for (const asked of [
+      { status: [1] },
+      { notStatus: 1 },
+      { hasText: "yes" },
+      { class: 1 },
+    ])
+      for (const read of [api.entries, api.counts])
+        await assert.rejects(
+          read({ pod: "priya", kind: "allergy", ...asked } as never),
+          /must be/,
+          JSON.stringify(asked),
+        );
+    await assert.rejects(
+      api.entries({ pod: "priya", kind: "allergy", class: "ecg" }),
+      /class is for the kinds that have one: lab-result, report/,
+    );
+  });
+
   it("draws the trend from the store: Kestrel Harbor's potassium of 4.1 mmol/l (E3), beside its medications", async () => {
     const trend = (await api.trend({ pod: "priya", named: false })) as {
       series: {

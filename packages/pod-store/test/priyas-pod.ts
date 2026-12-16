@@ -77,5 +77,5 @@ export async function priyasPod() {
   };
   /** Takes into the store what a step the pod ran beside `imported` wrote. */
   const took = () => index.take(taken.splice(0));
-  return { files, index, imported, pod, took };
+  return { files, index, imported, pod, took, time };
 }

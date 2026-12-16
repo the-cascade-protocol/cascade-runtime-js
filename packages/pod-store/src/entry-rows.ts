@@ -5,6 +5,7 @@ import { resultValue } from "./result-value.js";
 import { TAKING_VERDICTS } from "./taking-answers.js";
 import { long, objectOf } from "./terms.js";
 import { dateKey } from "./instant.js";
+import { labClass, reportClass, saysNoneKnown } from "./entry-classes.js";
 
 /**
  * What a kind's version says that a list shows, by the property that says it. A kind not listed here has entries with
@@ -266,6 +267,14 @@ export interface EntryRow {
   };
   /** Whether a person's answer to "are you taking this?" stands over any member (`TakingAnswers`). */
   readonly answered: boolean;
+  /** Whether every member's current revision was written by an entry session a person took part in. */
+  readonly entered: boolean;
+  /** Whether the lead's current version states a text of more than spaces. */
+  readonly hasText: boolean;
+  /** Whether an allergy's name says none were known. */
+  readonly noneKnown: boolean;
+  /** A report's `ecg` or `imaging`, a lab result's `questionnaire`; none for any other. */
+  readonly class: "ecg" | "imaging" | "questionnaire" | null;
   /** A lab result's reference range: each bound's written value and unit, as the lab results view gives them. */
   readonly range: {
     readonly low: string | null;
@@ -287,6 +296,8 @@ interface Member {
   readonly observed: string | null;
   /** Whether its current revision was read from a document: one that was not, the person entered. */
   readonly documented: number;
+  /** Whether its current revision was written by an entry session that a person author or enterer took part in. */
+  readonly handEntered: number;
   readonly statusOnlyFromDocuments: number;
 }
 
@@ -301,6 +312,15 @@ const NODES = [
 
 /** The class of a lab result, whose entries have a reference range. */
 const LAB_RESULT = "cascade:LaboratoryTestResult";
+const REPORT = "cascade:DiagnosticReport";
+const ALLERGY = "cascade:AllergyOrIntolerance";
+
+/** The properties whose every statement an entry's class reads. */
+const CLASSED = [
+  "cascade:reportCode",
+  "cascade:testCode",
+  "cascade:narrativeText",
+];
 
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
@@ -341,6 +361,14 @@ export class EntryRows {
                       WHERE made.revision = current.revision) AS discounted,
               revision.source_changed_instant AS changed, revision.observed_as_of_instant AS observed,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
+              EXISTS (SELECT 1 FROM revision_activity wrote
+                        JOIN is_a session ON session.subject = wrote.activity AND session.class = 'cascade:HandEntrySession'
+                        JOIN activity_association made ON made.activity = wrote.activity
+                        JOIN association_role role ON role.association = made.association
+                          AND role.role IN ('cascade:AuthorRole', 'cascade:EntererRole')
+                        JOIN association who ON who.iri = made.association
+                        JOIN is_a person ON person.subject = who.agent AND person.class = 'prov:Person'
+                      WHERE wrote.revision = current.revision) AS handEntered,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
@@ -412,8 +440,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, class)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -464,6 +492,10 @@ export class EntryRows {
             row.range.highUnit,
             row.sources,
             row.answered ? 1 : 0,
+            row.entered ? 1 : 0,
+            row.hasText ? 1 : 0,
+            row.noneKnown ? 1 : 0,
+            row.class,
           );
         }
       }
@@ -502,26 +534,81 @@ export class EntryRows {
       this.#befores.all() as unknown as (Before & { entry: string })[],
     );
     const said = new Map<string, Map<string, string>>();
+    // Every code and text a version states, which the classes read all of: the first of a property is no rule for them.
+    const stated = new Map<string, Map<string, string[]>>();
     for (const row of this.#said.all()) {
       const version = String(row["version"]);
       let of = said.get(version);
       if (of === undefined) said.set(version, (of = new Map()));
       const predicate = String(row["predicate"]);
       if (!of.has(predicate)) of.set(predicate, String(row["object"]));
+      if (CLASSED.includes(predicate)) {
+        let all = stated.get(version);
+        if (all === undefined) stated.set(version, (all = new Map()));
+        all.set(predicate, [
+          ...(all.get(predicate) ?? []),
+          String(row["object"]),
+        ]);
+      }
     }
     const answered = new Set(
       this.#answered.all(...TAKING_VERDICTS).map((row) => String(row["entry"])),
     );
     db.exec("DELETE FROM temp.entry_rows_at");
     const rows = new Map<string, EntryRow>();
-    for (const [entry, of] of members)
+    const written = new Map<string, readonly Member[]>();
+    for (const [entry, of] of members) {
+      written.set(entry, of);
       rows.set(entry, {
         ...rowOf(entry, of, befores.get(entry) ?? [], (member) =>
           valuesOf(member.kind, said.get(member.version) ?? new Map()),
         ),
         answered: answered.has(entry),
+        entered: of.every((member) => member.handEntered === 1),
       });
-    return this.#withResults(rows);
+    }
+    return this.#withClasses(this.#withResults(rows), written, stated);
+  }
+
+  /**
+   * The rows with what they are: whether the lead states a text, an allergy's name says none were known, and a report's or
+   * a result's class, from every code the entry's records state, in no order, and the value the row has by then.
+   */
+  #withClasses(
+    rows: Map<string, EntryRow>,
+    members: ReadonlyMap<string, readonly Member[]>,
+    stated: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>,
+  ): Map<string, EntryRow> {
+    const some = (version: string, predicate: string): readonly string[] =>
+      stated.get(version)?.get(predicate) ?? [];
+    return new Map(
+      [...rows].map(([entry, row]) => {
+        const codes = (predicate: string): string[] =>
+          (members.get(entry) ?? []).flatMap((member) => [
+            ...some(member.version, predicate),
+          ]);
+        return [
+          entry,
+          {
+            ...row,
+            hasText: some(row.leadVersion, "cascade:narrativeText").some(
+              (text) => text.trim() !== "",
+            ),
+            noneKnown: row.kind === ALLERGY && saysNoneKnown(row.name),
+            class:
+              row.kind === REPORT
+                ? reportClass(codes("cascade:reportCode"), row.name)
+                : row.kind === LAB_RESULT
+                  ? labClass(
+                      codes("cascade:testCode"),
+                      row.name,
+                      row.result.value,
+                    )
+                  : null,
+          },
+        ] as const;
+      }),
+    );
   }
 
   /** The rows with what each lead's current version states of a result, from two queries for all the rows. */
@@ -694,6 +781,10 @@ function rowOf(
     leadVersion: lead.version,
     result: { value: null, unit: null, flag: null },
     answered: false,
+    entered: false,
+    hasText: false,
+    noneKnown: false,
+    class: null,
     range: { low: null, lowUnit: null, high: null, highUnit: null },
   };
 }

@@ -7,6 +7,7 @@ import { after, test } from "node:test";
 import { MemoryFiles, podRevision } from "@cascade-runtime/runtime";
 import { keptStore } from "../src/node.js";
 import { arrivedFrom, copied, everyRead, matching } from "./kept-arrivals.js";
+import { ownerAbout } from "./claims.js";
 import { vocabulary } from "./fixtures.js";
 import { priyasPod } from "./priyas-pod.js";
 
@@ -134,6 +135,136 @@ const retraction = (name: string) =>
   `<urn:uuid:${randomUUID()}> a prov:Activity ; prov:invalidated <urn:uuid:${name}> ;
   prov:wasAssociatedWith <${SUBJECT}> ; prov:startedAtTime "2025-05-09T00:00:00Z"^^xsd:dateTime .`;
 
+const NOTE = "c1c1c1c1-1111-4222-8333-444455556666";
+
+/** A note a person made about `record`. */
+const noted = (record: string, text: string) =>
+  `@prefix oa: <http://www.w3.org/ns/oa#> . @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+<urn:uuid:${NOTE}> a oa:Annotation ; oa:motivatedBy oa:commenting ; oa:hasTarget <${record}> ;
+  oa:hasBody [ a oa:TextualBody ; rdf:value "${text}" ] ; ${stamped("04")} .`;
+
+/** The texts of the notes that stand about the allergy `record` is in. */
+const notesAbout = (writer: Writer, record: string): string[] =>
+  (
+    writer.index.calls
+      .entries({ kind: "allergy", limit: 500, include: ["members", "notes"] })
+      .items.find((entry) =>
+        (entry.members ?? []).some((member) => member.record === record),
+      )?.notes ?? []
+  ).map((each) => String(each.text));
+
+const LINK = "http://purl.obolibrary.org/obo/RO_0002351";
+const ENTRY_SESSION = "urn:uuid:5d0c7f3a-1b2e-4c68-9a47-3e8f2b6d1c90";
+const REVISING_SESSION = "urn:uuid:8e1f4a6b-2c3d-4e57-8b90-1a2c3d4e5f60";
+
+/**
+ * What a person enters by hand: their session, and the drafts, each `[class, what its version states, other statements]`,
+ * named output-0, output-1 and so on.
+ */
+const handEntry = (
+  drafts: readonly (readonly [string, string, string?])[],
+  session = ENTRY_SESSION,
+) => `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<${session}> a prov:Activity ; rdfs:label "entered in the Cascade app" ;
+  prov:qualifiedAssociation [ prov:agent <${SUBJECT}> ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
+${drafts
+  .map(
+    (
+      [kind, said, other = ""],
+      at,
+    ) => `<urn:cascade:output-${at}> a cascade:${kind} .
+<urn:cascade:output-${at}-version> prov:specializationOf <urn:cascade:output-${at}> ; cascade:patient <${SUBJECT}> ; ${said} .
+${other}`,
+  )
+  .join("\n")}`;
+
+/** A revision by hand of records the pod holds: the person's session, and each record's new version, `[record, class, what it states]`. */
+const handRevision = (
+  records: readonly (readonly [string, string, string])[],
+) => `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<${REVISING_SESSION}> a prov:Activity ; rdfs:label "changed in the Cascade app" ;
+  prov:qualifiedAssociation [ prov:agent <${SUBJECT}> ; prov:hadRole cascade:AuthorRole , cascade:PatientRole ] .
+${records
+  .map(
+    ([record, kind, said], at) => `<${record}> a cascade:${kind} .
+<urn:cascade:revision-${at}-version> prov:specializationOf <${record}> ; cascade:patient <${SUBJECT}> ; ${said} .`,
+  )
+  .join("\n")}`;
+
+/** A step of the person's the pod files: the entry in `turtle`, taken into the writer's own store. */
+async function entered(
+  writer: Writer,
+  turtle: string,
+  when = "2025-05-05T09:00:00Z",
+): Promise<string[]> {
+  writer.time.begin(when);
+  const done = await writer.pod.enter({
+    name: "entry.ttl",
+    base: ADDRESS,
+    bytes: new TextEncoder().encode(turtle),
+  });
+  assert.equal(done.refused, undefined, done.refused);
+  await writer.took();
+  return [...done.wrote];
+}
+
+/** The subject says the records that name them are theirs, as every pod's person does: the entries they enter are in entries. */
+async function claimed(writer: Writer): Promise<void> {
+  writer.time.begin("2025-05-01T00:00:00Z");
+  const done = await writer.pod.judge(
+    ownerAbout(SUBJECT, SUBJECT, "2025-05-01T00:00:00Z", ADDRESS),
+  );
+  assert.equal(done.refused, undefined, done.refused);
+  await writer.took();
+}
+
+/** How many entries of `kind` the writer's store lists under `filters`. */
+const listed = (writer: Writer, kind: string, filters: object): number =>
+  writer.index.calls.entries({ kind, limit: 500, ...filters }).items.length;
+
+/** The first record of the entry of `kind` named `name`. */
+function recordNamed(writer: Writer, kind: string, name: string): string {
+  const [found] = writer.index.calls
+    .entries({ kind, q: name, limit: 500, include: ["members"] })
+    .items.filter((entry) => entry.name === name);
+  const record = found?.members?.[0]?.record;
+  assert.ok(record !== undefined, `the pod holds a ${kind} named ${name}`);
+  return record;
+}
+
+/** What a person's entry states: none known, an ECG report that names its result, a screen's total, a report and a note with text. */
+const ENTRY_DRAFTS: readonly (readonly [string, string, string?])[] = [
+  [
+    "AllergyOrIntolerance",
+    'cascade:allergenName "No known allergies" ; cascade:clinicalStatus "active"',
+  ],
+  [
+    "DiagnosticReport",
+    `cascade:reportName "12 lead ECG" ; cascade:reportCode <http://loinc.org/rdf/11524-6> ; cascade:narrativeText "Sinus rhythm." ; <${LINK}> <urn:cascade:output-2>`,
+  ],
+  [
+    "LaboratoryTestResult",
+    'cascade:testName "QT interval" ; cascade:testCode <http://loinc.org/rdf/8625-6> ; cascade:resultValueKind cascade:TextResultValue ; cascade:resultValueText "400"',
+  ],
+  [
+    "LaboratoryTestResult",
+    'cascade:testName "PHQ-9 total score" ; cascade:testCode <http://loinc.org/rdf/44261-6> ; cascade:resultValueKind cascade:QuantityResultValue ; cascade:resultQuantity <urn:cascade:output-3-version#q>',
+    '<urn:cascade:output-3-version#q> cascade:decimalValue "9"^^<http://www.w3.org/2001/XMLSchema#decimal> ; cascade:writtenValue "9" .',
+  ],
+  [
+    "DiagnosticReport",
+    'cascade:reportName "Discharge summary" ; cascade:narrativeText "Went home."',
+  ],
+  [
+    "ClinicalNoteOrDocument",
+    'cascade:noteOrDocumentTypeName "Visit note" ; cascade:narrativeText "Seen today."',
+  ],
+];
+
 const same = (
   members: readonly string[],
   day: string,
@@ -157,6 +288,23 @@ const kestrelAndFernhill = async (writer: Writer) => {
   await writer.imported(KESTREL, "2025-04-03T09:20:04Z");
   await writer.imported(FERNHILL, "2025-04-04T09:20:04Z");
 };
+
+/** That each filter `entries` and `counts` take lists what `ENTRY_DRAFTS` is, so that the reads of them are not empty in both stores. */
+function assertEntered(writer: Writer): void {
+  const by = { entered: true };
+  assert.equal(listed(writer, "allergy", { ...by, noneKnown: true }), 1);
+  assert.equal(listed(writer, "report", { ...by, class: "ecg" }), 1);
+  assert.equal(
+    listed(writer, "report", { ...by, class: "other", hasText: true }),
+    1,
+  );
+  assert.equal(listed(writer, "lab-result", { ...by, class: "ecg" }), 1);
+  assert.equal(
+    listed(writer, "lab-result", { ...by, class: "questionnaire" }),
+    1,
+  );
+  assert.equal(listed(writer, "note", { ...by, hasText: true }), 1);
+}
 
 /** A Same of two allergies, the Before that moves its lead, and the retraction of that Before, one after the other. */
 const SHAPES: Readonly<Record<string, Shape>> = {
@@ -301,6 +449,115 @@ const SHAPES: Readonly<Record<string, Shape>> = {
           answered(writer, false),
           was,
           "its former mate is as unanswered as the rest",
+        );
+      },
+    },
+  "a note about an allergy": {
+    before: kestrelAndFernhill,
+    work: async (writer) => {
+      const [record] = twoAllergies(writer);
+      assert.deepEqual(notesAbout(writer, record as string), []);
+      await judged(writer, noted(record as string, "Sneezes near the cat."));
+      assert.deepEqual(notesAbout(writer, record as string), [
+        "Sneezes near the cat.",
+      ]);
+    },
+  },
+  "the retraction of that note": {
+    before: async (writer) => {
+      await kestrelAndFernhill(writer);
+      await judged(
+        writer,
+        noted(twoAllergies(writer)[0], "Sneezes near the cat."),
+      );
+    },
+    work: async (writer) => {
+      const [record] = twoAllergies(writer);
+      assert.equal(notesAbout(writer, record).length, 1);
+      await judged(writer, retraction(NOTE));
+      assert.deepEqual(notesAbout(writer, record), []);
+    },
+  },
+  "a hand entry of a none-known allergy, an ECG report that names a result, a screen's total, a report and a note with text":
+    {
+      before: async (writer) => {
+        await kestrelAndFernhill(writer);
+        await claimed(writer);
+      },
+      work: async (writer) => {
+        await entered(writer, handEntry(ENTRY_DRAFTS));
+        assertEntered(writer);
+      },
+    },
+  "a hand entry whose session's files arrive after its records'": {
+    before: async (writer) => {
+      await kestrelAndFernhill(writer);
+      await claimed(writer);
+    },
+    work: async (writer) => {
+      await entered(writer, handEntry(ENTRY_DRAFTS));
+      assertEntered(writer);
+    },
+    batches: (arrived) => {
+      const session = (path: string) =>
+        path.startsWith("provenance/activities/");
+      assert.ok(arrived.some(session), "the entry's session is a file");
+      return [
+        arrived.filter((path) => !session(path)),
+        arrived.filter(session),
+      ];
+    },
+  },
+  "later revisions by hand of a report's name, text and code, and of a lab result's code":
+    {
+      before: async (writer) => {
+        await kestrelAndFernhill(writer);
+        await claimed(writer);
+        await entered(
+          writer,
+          handEntry([
+            [
+              "DiagnosticReport",
+              'cascade:reportName "Discharge summary" ; cascade:narrativeText "Went home."',
+            ],
+            [
+              "LaboratoryTestResult",
+              'cascade:testName "Weekly total" ; cascade:testCode <http://a.example/code> ; cascade:resultValueKind cascade:QuantityResultValue ; cascade:resultQuantity <urn:cascade:output-1-version#q>',
+              '<urn:cascade:output-1-version#q> cascade:decimalValue "9"^^<http://www.w3.org/2001/XMLSchema#decimal> ; cascade:writtenValue "9" .',
+            ],
+          ]),
+        );
+        const by = { entered: true };
+        assert.equal(listed(writer, "report", { ...by, class: "ecg" }), 0);
+        assert.equal(
+          listed(writer, "lab-result", { ...by, class: "questionnaire" }),
+          0,
+        );
+      },
+      work: async (writer) => {
+        const report = recordNamed(writer, "report", "Discharge summary");
+        const result = recordNamed(writer, "lab-result", "Weekly total");
+        await entered(
+          writer,
+          handRevision([
+            [
+              report,
+              "DiagnosticReport",
+              'cascade:reportName "Electrocardiogram" ; cascade:reportCode <http://loinc.org/rdf/11524-6> ; cascade:narrativeText "Normal."',
+            ],
+            [
+              result,
+              "LaboratoryTestResult",
+              'cascade:testName "Weekly total" ; cascade:testCode <http://a.example/code> , <http://loinc.org/rdf/44261-6> ; cascade:resultValueKind cascade:QuantityResultValue ; cascade:resultQuantity <urn:cascade:revision-1-version#q> .\n<urn:cascade:revision-1-version#q> cascade:decimalValue "9"^^<http://www.w3.org/2001/XMLSchema#decimal> ; cascade:writtenValue "9"',
+            ],
+          ]),
+          "2025-05-06T09:00:00Z",
+        );
+        const by = { entered: true };
+        assert.equal(listed(writer, "report", { ...by, class: "ecg" }), 1);
+        assert.equal(
+          listed(writer, "lab-result", { ...by, class: "questionnaire" }),
+          1,
         );
       },
     },

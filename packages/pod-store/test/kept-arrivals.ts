@@ -34,7 +34,7 @@ export async function matching(): Promise<StoreInputs> {
 /** Every read the store gives, each as a plain value, or the words it refused in. */
 export function everyRead(kept: Kept): Record<string, unknown> {
   const { reads } = kept;
-  const include = ["lead", "members", "history", "from"] as const;
+  const include = ["lead", "members", "history", "from", "notes"] as const;
   const asked: Record<string, () => unknown> = {
     entries: () => reads.entries({ limit: 500, include }),
     rows: () => reads.entries({ limit: 500 }, "whole"),
@@ -51,6 +51,35 @@ export function everyRead(kept: Kept): Record<string, unknown> {
     unanswered: () =>
       reads.entries({ kind: "medication", answered: false, limit: 500 }),
     countsAnswered: () => reads.counts({ kind: "medication", answered: true }),
+    // The filters read columns of the entry, so they too are the same in every store.
+    byEntered: () => reads.entries({ entered: true, limit: 500 }),
+    byNotEntered: () => reads.entries({ entered: false, limit: 500 }),
+    countsEntered: () => reads.counts({ entered: true }),
+    listedAllergies: () =>
+      reads.entries({
+        kind: "allergy",
+        status: ["active", null],
+        noneKnown: false,
+        limit: 500,
+      }),
+    leftOutConditions: () =>
+      reads.entries({
+        kind: "condition",
+        notStatus: ["ruled out", "refuted", "entered-in-error"],
+        limit: 500,
+      }),
+    reportsWithText: () =>
+      reads.entries({
+        kind: "report",
+        hasText: true,
+        class: "other",
+        limit: 500,
+      }),
+    ecgsAndImaging: () =>
+      reads.counts({ kind: "report", class: ["ecg", "imaging"] }),
+    labClasses: () =>
+      reads.counts({ kind: "lab-result", class: ["ecg", "questionnaire"] }),
+    notesWithText: () => reads.counts({ kind: "note", hasText: true }),
     review: () => reads.review(),
     leftOut: () => reads.leftOut(),
     imports: () => reads.imports({}),
