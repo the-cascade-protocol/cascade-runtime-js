@@ -333,3 +333,52 @@ test("a result that states no value, unit or flag of its own shows the plain ter
     ],
   );
 });
+
+test("a result's flag joins the interpretation codes every member's current version states, not the lead's alone (#1420)", async () => {
+  const take = following();
+  const flagged = (flag?: string | string[]) =>
+    JSON.stringify({ ...(flag === undefined ? {} : { flag }) });
+  /** Two records joined by a Same: `a`, and `b`, observed later, which leads. */
+  const joined = (a: string, b: string) =>
+    `:subject a cascade:Subject .
+     ${lab("a", a, 1)}
+     ${lab("b", b, 5)}
+     :person a prov:Person .
+     :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a , :b ;
+       prov:wasAttributedTo :person ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .`;
+  // Only the record that does not lead states H: the row says H.
+  const items = (
+    await take(
+      "records/joined.ttl",
+      joined(
+        `cascade:resultInterpretationCode "H"`,
+        `cascade:resultValueText "5.9"`,
+      ),
+    )
+  ).map((each) => JSON.parse(each) as Record<string, unknown>);
+  assert.deepEqual(
+    items.map(({ value, flag }) => ({ value, flag })),
+    [{ value: "5.9", flag: "H" }],
+  );
+  // Each states its own: both are returned, once each.
+  const both = following();
+  assert.deepEqual(
+    await both(
+      "records/joined.ttl",
+      joined(
+        `cascade:resultInterpretationCode "H"`,
+        `cascade:resultInterpretationCode "N" , "H"`,
+      ),
+    ),
+    [flagged(["H", "N"])],
+  );
+  // A member that states no code but a plain flag gives its flag.
+  const plain = following();
+  assert.deepEqual(
+    await plain(
+      "records/joined.ttl",
+      joined(`cascade:flag "L"`, `cascade:resultInterpretationCode "N"`),
+    ),
+    [flagged(["L", "N"])],
+  );
+});
