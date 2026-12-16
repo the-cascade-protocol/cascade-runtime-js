@@ -3,6 +3,7 @@ import { before, describe, it } from "node:test";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { PodStore } from "../src/index.js";
 import { EntryCalls, EntryRows } from "../src/node.js";
+import { toCursor } from "../src/paging.js";
 import { ShortReferences } from "../src/short-references.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { statementsOfCall } from "./statements-run.js";
@@ -71,6 +72,13 @@ before(async () => {
      ${note("zone-later", ["atorvastatin"], "Written second, said first.", { at: "2026-03-15T10:00:00+02:00" })}
      ${note("zone-earlier", ["atorvastatin"], "Written first, said second.", { at: "2026-03-15T09:00:00Z" })}
      ${note("zone-none", ["atorvastatin"], "Said with no zone.", { at: "2026-03-15T08:30:00" })}`,
+  );
+  // A file that says a note again, as a sync from another device does.
+  await loadTurtle(
+    store,
+    "again.ttl",
+    `${PREFIXES}
+     ${note("both", ["albuterol", "warfarin"], "Both of these.", { at: "2026-03-10T09:00:00Z" })}`,
   );
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
@@ -298,6 +306,10 @@ describe("notes lists the notes that stand, newest first, a page at a time, with
       undefined,
       "a page that holds the rest has none after it",
     );
+  });
+
+  it("gives an empty last page for a cursor past the oldest note, as when the note it was given at has since been taken back", () => {
+    assert.deepEqual(listed({ cursor: toCursor({}, ["", ""]) }), { items: [] });
   });
 
   it("refuses a limit that is no whole number above 0 and a cursor that is none", () => {

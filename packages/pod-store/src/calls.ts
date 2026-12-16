@@ -23,6 +23,7 @@ import {
   resultOf,
 } from "./includes.js";
 import type { MedicationHistory, RecordFrom } from "./facts.js";
+import { type NoteListed, Notes } from "./notes.js";
 import { isNode, long, objectOf, short } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 
@@ -429,6 +430,7 @@ export class EntryCalls {
 
   readonly #entryOf;
   #includes: Includes | undefined;
+  #noteList: Notes | undefined;
   readonly #statements;
   readonly #ids;
   readonly #label;
@@ -844,6 +846,18 @@ export class EntryCalls {
         { record, entry, ...refd("entryRef", references.get(long(entry))) },
       ];
     });
+  }
+
+  /**
+   * The notes that stand, newest first, a page at a time: each as `include: notes` gives it, with the records and entries
+   * it is about. Read from the index on what a note targets, not from the entries of each kind.
+   */
+  notes(
+    asked: { readonly limit?: number; readonly cursor?: string } = {},
+  ): Page<NoteListed> {
+    return (this.#noteList ??= new Notes(this.db, this.#references)).list(
+      asked,
+    );
   }
 
   /** `GET /entries/{id}`: undefined for an entry the pod does not hold. */
