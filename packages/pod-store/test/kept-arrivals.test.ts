@@ -232,10 +232,7 @@ const SHAPES: Readonly<Record<string, Shape>> = {
     work: async (writer) => {
       const [first, second] = medications(writer);
       assert.ok(second !== undefined, "two medication entries");
-      await judged(
-        writer,
-        answer(REPLACING, [second], "02", TAKING),
-      );
+      await judged(writer, answer(REPLACING, [second], "02", TAKING));
       assert.deepEqual(
         answeredRecords(writer),
         [second],
@@ -244,61 +241,69 @@ const SHAPES: Readonly<Record<string, Shape>> = {
       assert.notEqual(first, second);
     },
   },
-  "the retraction of a replacement, which named fewer medications than the answer it replaced": {
-    before: async (writer) => {
-      await kestrelAndFernhill(writer);
-      const [first, second] = medications(writer);
-      assert.ok(first !== undefined && second !== undefined);
-      await judged(writer, answer(TAKING, [first, second], "01"));
-      assert.equal(answered(writer, true), 2);
-      await judged(writer, answer(REPLACING, [first], "02", TAKING));
-      assert.deepEqual(answeredRecords(writer), [first]);
+  "the retraction of a replacement, which named fewer medications than the answer it replaced":
+    {
+      before: async (writer) => {
+        await kestrelAndFernhill(writer);
+        const [first, second] = medications(writer);
+        assert.ok(first !== undefined && second !== undefined);
+        await judged(writer, answer(TAKING, [first, second], "01"));
+        assert.equal(answered(writer, true), 2);
+        await judged(writer, answer(REPLACING, [first], "02", TAKING));
+        assert.deepEqual(answeredRecords(writer), [first]);
+      },
+      work: async (writer) => {
+        await judged(writer, retraction(REPLACING));
+        assert.equal(
+          answered(writer, true),
+          2,
+          "the retraction brought the first answer back, over both medications",
+        );
+      },
     },
-    work: async (writer) => {
-      await judged(writer, retraction(REPLACING));
-      assert.equal(
-        answered(writer, true),
-        2,
-        "the retraction brought the first answer back, over both medications",
-      );
-    },
-  },
-  "an answer, and then a Different that separates the answered record from its entry mate": {
-    before: async (writer) => {
-      await kestrelAndFernhill(writer);
-      const [first, second] = medications(writer);
-      assert.ok(first !== undefined && second !== undefined);
-      const was = medications(writer).length;
-      await judged(writer, same([first, second], "01").turtle);
-      assert.equal(medications(writer).length, was - 1, "the Same joined them");
-      await judged(writer, takes(first, "02"));
-      assert.equal(answered(writer, true), 1);
-    },
-    work: async (writer) => {
-      const entries = () =>
-        writer.index.calls.entries({
-          kind: "medication",
-          limit: 500,
-          include: ["members"],
-        }).items;
-      const was = entries().length;
-      const joined = entries().find((entry) => (entry.members ?? []).length === 2);
-      assert.ok(joined !== undefined, "the answered entry holds two records");
-      const members = (joined.members ?? []).map(({ record }) => record);
-      await judged(
-        writer,
-        `<urn:uuid:${randomUUID()}> a cascade:Judgment ; cascade:verdict cascade:Different ;
+  "an answer, and then a Different that separates the answered record from its entry mate":
+    {
+      before: async (writer) => {
+        await kestrelAndFernhill(writer);
+        const [first, second] = medications(writer);
+        assert.ok(first !== undefined && second !== undefined);
+        const was = medications(writer).length;
+        await judged(writer, same([first, second], "01").turtle);
+        assert.equal(
+          medications(writer).length,
+          was - 1,
+          "the Same joined them",
+        );
+        await judged(writer, takes(first, "02"));
+        assert.equal(answered(writer, true), 1);
+      },
+      work: async (writer) => {
+        const entries = () =>
+          writer.index.calls.entries({
+            kind: "medication",
+            limit: 500,
+            include: ["members"],
+          }).items;
+        const was = entries().length;
+        const joined = entries().find(
+          (entry) => (entry.members ?? []).length === 2,
+        );
+        assert.ok(joined !== undefined, "the answered entry holds two records");
+        const members = (joined.members ?? []).map(({ record }) => record);
+        await judged(
+          writer,
+          `<urn:uuid:${randomUUID()}> a cascade:Judgment ; cascade:verdict cascade:Different ;
   prov:hadMember ${members.map((each) => `<${each}>`).join(", ")} ; ${stamped("03")} .`,
-      );
-      assert.equal(entries().length, was + 1, "the Different separated them");
-      assert.equal(answered(writer, true), 1, "the answer stays with one");
-      assert.equal(
-        answered(writer, false),
-        was,
-        "its former mate is as unanswered as the rest",
-      );
+        );
+        assert.equal(entries().length, was + 1, "the Different separated them");
+        assert.equal(answered(writer, true), 1, "the answer stays with one");
+        assert.equal(
+          answered(writer, false),
+          was,
+          "its former mate is as unanswered as the rest",
+        );
+      },
     },
-  },
   "a Before that changes a lead": {
     before: async (writer) => {
       await kestrelAndFernhill(writer);

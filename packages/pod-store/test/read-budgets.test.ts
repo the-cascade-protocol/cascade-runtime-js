@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { Reads, type PodStore } from "../src/index.js";
-import { EntryCalls } from "../src/node.js";
+import { EntryCalls, EntryRows } from "../src/node.js";
+import { loadTurtle, workOutAll } from "./derived.js";
 import { ShortReferences } from "../src/short-references.js";
 import { labsStore } from "./lab-results.js";
 import { medicationsStore } from "./medications-store.js";
@@ -199,6 +200,59 @@ test("a page of lab results sorted by date or by name is read from the index, wi
       assert.match(plan, /USING INDEX/, `${sort} ${order}`);
       assert.doesNotMatch(plan, /TEMP B-TREE/, `${sort} ${order}: ${plan}`);
     }
+});
+
+// A filter on `answered` is a column of the entry row beside the sort's index: the page is the index's range of the kind,
+// walked in order with the filter applied to each row and stopped at the page's end. The work is the plan (the index, no
+// sort of its own) and the rows the page's statement hands back (the page and one more), not a time.
+test("a page of 50 medications, answered or not or either, in either sort and order, is read from the index with no sort of its own, on 2,000 entries", async () => {
+  const store = await medicationsStore(2000);
+  const medications = new EntryCalls(store.db)
+    .entries({ kind: "medication", limit: 40, include: ["members"] })
+    .items.map((entry) => String(entry.members?.[0]?.record));
+  assert.equal(medications.length, 40);
+  await loadTurtle(
+    store,
+    "judgments/answers.ttl",
+    `${medications
+      .map(
+        (record, at) =>
+          `:answer${at} a cascade:Judgment ; cascade:verdict cascade:Taking ; prov:hadMember <${record}> ;
+            prov:wasAttributedTo :person ; prov:generatedAtTime "2026-03-01T00:00:00Z"^^xsd:dateTime .`,
+      )
+      .join("\n")}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const count = (answered: boolean) =>
+    new EntryCalls(store.db)
+      .counts({ kind: "medication", answered })
+      .reduce((all, one) => all + one.entries, 0);
+  assert.ok(count(true) > 0 && count(false) > 50, "some are answered");
+  for (const sort of ["date", "name"] as const)
+    for (const order of ["asc", "desc"] as const)
+      for (const answered of [true, false, undefined]) {
+        const label = `${sort} ${order} answered ${String(answered)}`;
+        const { ran } = statementsRead(store, (db) =>
+          new EntryCalls(db).entries({
+            kind: "medication",
+            sort,
+            order,
+            limit: 50,
+            ...(answered === undefined ? {} : { answered }),
+          }),
+        );
+        const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+        assert.ok(page, `${label}: the page's query`);
+        assert.ok(page.rows <= 51, `${label}: ${page.rows} rows read`);
+        const plan = store.db
+          .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
+          .all(...(page.values as never[]))
+          .map((row) => String(row["detail"]))
+          .join("\n");
+        assert.match(plan, /USING INDEX/, label);
+        assert.doesNotMatch(plan, /TEMP B-TREE/, `${label}: ${plan}`);
+      }
 });
 
 // 2,197 entries: 2,000 lab results and 197 reports of ten results each. The bounds are wide on purpose, as the two above
