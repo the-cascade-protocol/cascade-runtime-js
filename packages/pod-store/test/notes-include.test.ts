@@ -3,10 +3,25 @@ import { before, describe, it } from "node:test";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { PodStore } from "../src/index.js";
 import { EntryCalls, EntryRows } from "../src/node.js";
+import { ShortReferences } from "../src/short-references.js";
 import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { statementsOfCall } from "./statements-run.js";
 
 type Loose = Record<string, unknown>;
+
+/** A name that has a reference: the pod gives a short one only to a UUID, by its first twelve digits. */
+const ID: Readonly<Record<string, string>> = {
+  first: "a1000000-0000-4000-8000-000000000001",
+  question: "a2000000-0000-4000-8000-000000000001",
+  both: "a3000000-0000-4000-8000-000000000001",
+  drafted: "a4000000-0000-4000-8000-000000000001",
+  taken: "a5000000-0000-4000-8000-000000000001",
+  untimed: "a6000000-0000-4000-8000-000000000001",
+  "about-a-note": "a7000000-0000-4000-8000-000000000001",
+  ben: "b0000000-0000-4000-8000-000000000001",
+};
+const named = (name: string): string =>
+  ID[name] === undefined ? `:${name}` : `<urn:uuid:${ID[name]}>`;
 
 const note = (
   name: string,
@@ -14,14 +29,14 @@ const note = (
   text: string,
   { purpose = "commenting", by = "sally", at = "2026-03-15T09:00:00Z", model = "" } = {},
 ) =>
-  `:${name} a oa:Annotation ; oa:motivatedBy oa:${purpose} ; oa:hasTarget ${about.map((one) => `:${one}`).join(" , ")} ;
+  `${named(name)} a oa:Annotation ; oa:motivatedBy oa:${purpose} ; oa:hasTarget ${about.map(named).join(" , ")} ;
      oa:hasBody [ a oa:TextualBody ; rdf:value "${text}" ] ;
-     prov:wasAttributedTo :${by} ;
-     prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :${by} ; prov:hadRole cascade:RelatedPersonRole ]${model} ] ;
+     prov:wasAttributedTo ${named(by)} ;
+     prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent ${named(by)} ; prov:hadRole cascade:RelatedPersonRole ]${model} ] ;
      ${at === "" ? "" : `prov:generatedAtTime "${at}"^^xsd:dateTime`} .`;
 
 const retraction = (name: string, of: string) =>
-  `:${name} a prov:Activity ; prov:invalidated :${of} ; prov:wasAssociatedWith :sally ;
+  `:${name} a prov:Activity ; prov:invalidated ${named(of)} ; prov:wasAssociatedWith :sally ;
      prov:startedAtTime "2026-03-20T00:00:00Z"^^xsd:dateTime .`;
 
 const PREFIXES = `@prefix oa: <http://www.w3.org/ns/oa#> . @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
@@ -38,7 +53,7 @@ before(async () => {
     "notes.ttl",
     `${PREFIXES}
      :sally a prov:Person .
-     :ben a prov:Person .
+     ${named("ben")} a cascade:RelatedPerson , prov:Person .
      :assistant a prov:SoftwareAgent ; rdfs:label "Helper" ; pav:version "2" .
      ${note("first", ["albuterol"], "Takes it before gym.", { at: "2026-03-15T09:00:00Z" })}
      ${note("question", ["ventolin"], "Is the blue one the same?", { purpose: "questioning", by: "ben", at: "2026-03-16T09:00:00Z" })}
@@ -51,6 +66,7 @@ before(async () => {
   );
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
   calls = new EntryCalls(store.db);
 });
 
@@ -71,7 +87,8 @@ describe("include: notes gives an entry the notes that stand about its records",
     assert.match(String(first["ref"]), /^annotation:/);
     assert.equal(first["purpose"], "comment");
     assert.equal(first["at"], "2026-03-15T09:00:00Z");
-    assert.match(String(first["saidBy"]), /^urn:x:sally$|^person:/);
+    assert.equal(first["saidBy"], "urn:x:sally", "a name with no reference is given whole");
+    assert.match(String(question["saidBy"]), /^person:/);
     assert.equal(question["purpose"], "question");
     assert.equal("draftedByModel" in first, false);
     assert.equal(both["text"], "Both of these.");
@@ -103,7 +120,7 @@ describe("include: notes gives an entry the notes that stand about its records",
     const some = entry("albuterol", [{ name: "notes", fields: ["text", "at"] }])["notes"] as Loose[];
     for (const each of some) assert.deepEqual(Object.keys(each).sort(), ["at", "ref", "text"]);
     const id = entry("albuterol", [{ name: "notes", fields: ["id"] }])["notes"] as Loose[];
-    assert.match(String(id[0]?.["id"]), /^urn:x:/);
+    assert.match(String(id[0]?.["id"]), /^urn:uuid:/);
     assert.throws(
       () => entry("albuterol", [{ name: "notes", fields: ["status"] }]),
       (error) => error instanceof Refusal && /status is not a field include notes gives: id, text, purpose, saidBy, at, draftedByModel/.test(error.message),
@@ -117,9 +134,11 @@ describe("include: notes gives an entry the notes that stand about its records",
     assert.ok(read["from"] !== undefined);
   });
 
-  it("runs as many queries for a page of one as for a page of seven", () => {
+  it("runs as many queries for a page of one as for a page of six", () => {
     const run = (limit: number) =>
-      statementsOfCall(store, (each) => each.entries({ kind: "medication", limit, include: ["notes"] }));
-    assert.equal(run(1), run(7));
+      statementsOfCall(store, (each) =>
+        each.entries({ kind: "medication", sort: "name", order: "desc", limit, include: ["notes"] }),
+      );
+    assert.equal(run(1), run(6), "both pages hold Warfarin, whose note a model drafted");
   });
 });

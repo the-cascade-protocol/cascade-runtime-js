@@ -17,6 +17,7 @@ import {
   includesAsked,
   type LeadShown,
   type MemberIncluded,
+  type NoteShown,
   type ReportShown,
   type ResultIncluded,
   resultOf,
@@ -29,13 +30,14 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
  * What `include` names: a join each page of entries reads in one query, beside its fields. `lead` is the lead record's
  * statements, `members` the entry's records each with its own fields, `history` the composed status and dates a
  * medication has, and `from` what `recordFrom` gives for the lead, or for each member when `members` is included. On a
- * result `report` is the report that names it, and on a report `results` is the entries of the results it names.
+ * result `report` is the report that names it, and on a report `results` is the entries of the results it names. `notes`
+ * is the notes that stand about the entry's records.
  */
 export type Include =
-  "lead" | "members" | "history" | "from" | "report" | "results";
+  "lead" | "members" | "history" | "from" | "report" | "results" | "notes";
 
 /**
- * An include as a call names it: its name, or, for `lead`, `members`, `report` and `results`, its name with the `fields` it gives, each a short
+ * An include as a call names it: its name, or, for `lead`, `members`, `report`, `results` and `notes`, its name with the `fields` it gives, each a short
  * word (`value`, `unit`, `flag`, `date`) or the name of a term, as `entries` takes them. Without `fields`, every one.
  */
 export type IncludeAsked =
@@ -130,6 +132,8 @@ export interface EntrySummary {
   readonly from?: RecordFrom;
   /** With `include: report`: the newest report that names the entry's records; left out when none does. */
   readonly report?: ReportShown;
+  /** With `include: notes`: the notes that stand about the entry's records, in the order they were said; left out when there are none. */
+  readonly notes?: readonly NoteShown[];
   readonly [field: string]:
     | string
     | number
@@ -141,6 +145,7 @@ export interface EntrySummary {
     | RecordFrom
     | ReportShown
     | readonly ResultIncluded[]
+    | readonly NoteShown[]
     | null
     | undefined;
 }
@@ -210,6 +215,8 @@ export interface EntryShown extends EntryListed {
   readonly report?: ReportShown;
   /** With `include: results`: the entries of the results a report names. */
   readonly results?: readonly ResultIncluded[];
+  /** With `include: notes`: the notes that stand about the entry's records. */
+  readonly notes?: readonly NoteShown[];
   /** Every value the entry shows, its lead's first (`EntryFact`). */
   readonly fields: readonly EntryFact[];
   /** The entry's own answer, the first of `takingAnswers`; left out when none stands. */

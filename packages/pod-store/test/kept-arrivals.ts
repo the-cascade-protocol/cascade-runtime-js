@@ -34,7 +34,7 @@ export async function matching(): Promise<StoreInputs> {
 /** Every read the store gives, each as a plain value, or the words it refused in. */
 export function everyRead(kept: Kept): Record<string, unknown> {
   const { reads } = kept;
-  const include = ["lead", "members", "history", "from"] as const;
+  const include = ["lead", "members", "history", "from", "notes"] as const;
   const asked: Record<string, () => unknown> = {
     entries: () => reads.entries({ limit: 500, include }),
     rows: () => reads.entries({ limit: 500 }, "whole"),

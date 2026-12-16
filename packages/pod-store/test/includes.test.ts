@@ -961,7 +961,7 @@ describe("an include's fields list gives only the fields asked for, the same as 
     const table: [unknown, RegExp][] = [
       [
         [{ name: "history", fields: ["value"] }],
-        /include history takes no fields: only lead, members, report and results do/,
+        /include history takes no fields: only lead, members, report, results and notes do/,
       ],
       [[{ name: "from", fields: ["value"] }], /include from takes no fields/],
       [
@@ -994,11 +994,11 @@ describe("an include's fields list gives only the fields asked for, the same as 
       ],
       [
         [{ name: "leads" }],
-        /no include "leads": one of lead, members, history, from, report, results/,
+        /no include "leads": one of lead, members, history, from, report, results, notes/,
       ],
       [
         [{}],
-        /no include undefined: one of lead, members, history, from, report, results/,
+        /no include undefined: one of lead, members, history, from, report, results, notes/,
       ],
       [
         { name: "members" },

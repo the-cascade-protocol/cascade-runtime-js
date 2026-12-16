@@ -134,6 +134,24 @@ const retraction = (name: string) =>
   `<urn:uuid:${randomUUID()}> a prov:Activity ; prov:invalidated <urn:uuid:${name}> ;
   prov:wasAssociatedWith <${SUBJECT}> ; prov:startedAtTime "2025-05-09T00:00:00Z"^^xsd:dateTime .`;
 
+const NOTE = "c1c1c1c1-1111-4222-8333-444455556666";
+
+/** A note a person made about `record`. */
+const noted = (record: string, text: string) =>
+  `@prefix oa: <http://www.w3.org/ns/oa#> . @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+<urn:uuid:${NOTE}> a oa:Annotation ; oa:motivatedBy oa:commenting ; oa:hasTarget <${record}> ;
+  oa:hasBody [ a oa:TextualBody ; rdf:value "${text}" ] ; ${stamped("04")} .`;
+
+/** The texts of the notes that stand about the allergy `record` is in. */
+const notesAbout = (writer: Writer, record: string): string[] =>
+  (
+    writer.index.calls
+      .entries({ kind: "allergy", limit: 500, include: ["members", "notes"] })
+      .items.find((entry) =>
+        (entry.members ?? []).some((member) => member.record === record),
+      )?.notes ?? []
+  ).map((each) => String(each.text));
+
 const same = (
   members: readonly string[],
   day: string,
@@ -304,6 +322,29 @@ const SHAPES: Readonly<Record<string, Shape>> = {
         );
       },
     },
+  "a note about an allergy": {
+    before: kestrelAndFernhill,
+    work: async (writer) => {
+      const [record] = twoAllergies(writer);
+      assert.deepEqual(notesAbout(writer, record as string), []);
+      await judged(writer, noted(record as string, "Sneezes near the cat."));
+      assert.deepEqual(notesAbout(writer, record as string), [
+        "Sneezes near the cat.",
+      ]);
+    },
+  },
+  "the retraction of that note": {
+    before: async (writer) => {
+      await kestrelAndFernhill(writer);
+      await judged(writer, noted(twoAllergies(writer)[0], "Sneezes near the cat."));
+    },
+    work: async (writer) => {
+      const [record] = twoAllergies(writer);
+      assert.equal(notesAbout(writer, record).length, 1);
+      await judged(writer, retraction(NOTE));
+      assert.deepEqual(notesAbout(writer, record), []);
+    },
+  },
   "a Before that changes a lead": {
     before: async (writer) => {
       await kestrelAndFernhill(writer);
