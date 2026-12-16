@@ -1184,7 +1184,8 @@ export async function madeNewPod(
  * is one index file, refused when the stored index is no longer the one held.
  *
  * Durability: a commit reports done only once its files are on storage, in this order: each file it wrote (`flush`, and a
- * plaintext one by `writeFlushed`), then its index file (a `writeNew` that flushes before the file is at its path), then
+ * plaintext one by `writeFlushed`; inside `together` a file's flush begins as the file is written and the commit waits for
+ * them all, each file flushed once), then its index file (a `writeNew` that flushes before the file is at its path), then
  * the mark; and only then are the earlier copies removed. A power cut leaves every commit that reported done, and the
  * one it cut whole or not there.
  *
@@ -1220,6 +1221,15 @@ export class SealedIndex {
   readonly #loose = new Set<string>();
   /** How many `together` calls are running: while any is, a write is staged and its commit is made when the last ends. */
   #holds = 0;
+  /**
+   * The flushes begun for the commit being gathered, as each batch of its sealed files was written, so that they run
+   * while the run goes on with its other work: the names flushed, the flushes, and the first that failed.
+   */
+  #flight: {
+    readonly names: Set<string>;
+    readonly flushes: Promise<void>[];
+    failure?: { readonly error: unknown };
+  } = { names: new Set(), flushes: [] };
   /** The commit being gathered: what its writes put in the index, what each replaced, and what each path was before. */
   readonly #staged = new Map<string, Named>();
   readonly #before = new Map<string, Named | undefined>();
@@ -1640,6 +1650,7 @@ export class SealedIndex {
     this.#before.clear();
     this.#replaced = [];
     this.#looked = undefined;
+    this.#flight = { names: new Set(), flushes: [] };
   }
 
   /** Holds each file as it was before what was staged, and drops what was staged. */
@@ -1791,6 +1802,7 @@ export class SealedIndex {
    */
   #abandoned(): Promise<void> {
     const dropping = this.#writing.then(async () => {
+      await Promise.all(this.#flight.flushes);
       const kept = new Set(
         [...this.#before.values()].flatMap((was) =>
           was === undefined ? [] : [was.name],
@@ -1878,9 +1890,18 @@ export class SealedIndex {
         ...sealed.map(([, name, bytes]) => [name, bytes] as const),
         ...(flushed === undefined ? plain : []),
       ]);
-      if (flushed !== undefined)
-        for (const [path, bytes] of plain)
-          await flushed.call(this.#files, path, bytes);
+      if (flushed !== undefined) {
+        // One call per path, the last bytes named for it, as written one after another it would end; and every call
+        // settles before a failure is reported, so that none runs on after the write is said to have failed.
+        const settled = await Promise.allSettled(
+          [...new Map(plain)].map(([path, bytes]) =>
+            flushed.call(this.#files, path, bytes),
+          ),
+        );
+        const failed = settled.find((one) => one.status === "rejected");
+        if (failed !== undefined) throw failed.reason;
+      }
+      this.#flushedAsWritten(sealed.map(([, name]) => name));
       for (const [path, name, bytes] of sealed) {
         const was = this.#entries.get(path);
         if (!this.#before.has(path)) this.#before.set(path, was);
@@ -1902,11 +1923,38 @@ export class SealedIndex {
     if (this.#holds === 0) await this.#flush();
   }
 
+  /**
+   * Begins the flush of sealed files just written inside a run, which runs on while the run does its other work; the
+   * commit that follows waits for it. Outside a run the commit is made at once, and flushes them itself.
+   */
+  #flushedAsWritten(names: readonly string[]): void {
+    const flush = this.#files.flush;
+    if (flush === undefined || this.#holds === 0 || names.length === 0) return;
+    const flight = this.#flight;
+    for (const name of names) flight.names.add(name);
+    flight.flushes.push(
+      flush.call(this.#files, names).catch((error: unknown) => {
+        flight.failure ??= { error };
+      }),
+    );
+  }
+
   /** Flushes to storage the sealed files a commit names and the plaintext ones written since, before anything that depends on them is made. */
   async #flushLoose(named: readonly string[]): Promise<void> {
-    const paths = [...named, ...this.#loose];
-    if (paths.length > 0) await this.#files.flush?.(paths);
+    const flight = this.#flight;
+    const paths = [
+      ...named.filter((name) => !flight.names.has(name)),
+      ...this.#loose,
+    ];
     this.#loose.clear();
+    if (paths.length > 0 && this.#files.flush !== undefined)
+      flight.flushes.push(
+        this.#files.flush(paths).catch((error: unknown) => {
+          flight.failure ??= { error };
+        }),
+      );
+    await Promise.all(flight.flushes);
+    if (flight.failure !== undefined) throw flight.failure.error;
   }
 
   /** Makes the commit of what is staged, a delta or, where it is time, a whole index, and the removals it allows. */

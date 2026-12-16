@@ -315,6 +315,15 @@ export interface Pod {
    * empty or all-whitespace title.
    */
   retitle(title: string): Promise<void>;
+  /**
+   * Reads and keeps what the first write of a session reads: the vocabulary's shapes and their first check, the tables'
+   * rows a matcher run finds by code, the store beside the pod's first read of what is owed, and the check of each write
+   * call's body. A pod opened with an app begins it as it opens; this settles once it is done, at once when it already
+   * is, so that an app that has the time can have the first press cost what a later one does, and know when. Never
+   * rejects: what cannot be read now is read again, and refused if it must be, by the write that needs it. A pod opened
+   * with no app settles at once.
+   */
+  warm(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -556,6 +565,8 @@ class OpenPod implements Pod {
   #closed = false;
   /** Whether `close` was called, from the moment it is: a question asked after it is refused, as every call is. */
   #closing = false;
+  /** What the pod reads for its first write, begun as it opened; none to wait for when it was opened with no app. */
+  readonly #warming: Promise<void> = Promise.resolve();
   #titled: boolean;
   /** While the open's step has not settled, the unheld versions read over the pod as it was before it. */
   #unheldBefore: Promise<readonly string[]> | undefined;
@@ -585,10 +596,10 @@ class OpenPod implements Pod {
     this.#parts = parts;
     this.#core = core;
     this.#description = description;
-    if (app !== undefined) {
-      void core.warm();
-      void warmBodyChecks();
-    }
+    if (app !== undefined)
+      this.#warming = Promise.all([core.warm(), warmBodyChecks()]).then(
+        () => undefined,
+      );
     if (adopting === undefined) {
       this.opened = Promise.resolve(undefined);
       return;
@@ -989,6 +1000,10 @@ class OpenPod implements Pod {
   unheldTableVersions(): Promise<readonly string[]> {
     const queued = () => this.#next(() => this.#core.unheldTableVersions());
     return this.#unheldBefore?.catch(queued) ?? queued();
+  }
+
+  warm(): Promise<void> {
+    return this.#warming;
   }
 
   close(): Promise<void> {

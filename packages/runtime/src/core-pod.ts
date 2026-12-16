@@ -1457,7 +1457,9 @@ export class CorePod {
     const { vocabulary, newStore } = this.#options;
     try {
       const terms = await tableTerms(vocabulary, newStore);
-      await this.#shapes();
+      const shapes = await this.#shapes();
+      await shapes.results([]);
+      await this.arrivalsNotTaken();
       await (await this.#tables()).warm(terms);
     } catch {
       // The write that needs it reads it again.

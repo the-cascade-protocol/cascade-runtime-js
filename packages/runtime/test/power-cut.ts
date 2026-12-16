@@ -3,7 +3,7 @@ import { type Files, MemoryFiles, under } from "../src/files.js";
 /**
  * Files that keep what is written and what has reached storage apart, and lose power at the call numbered `cutAt` once
  * `arm` is called: that call and every one after it throw, and `crashed` is what a disk holds then. A write reaches storage
- * only through `writeFlushed`, a `writeNew` asked to flush, or `flush` of its path; a file written and not flushed is, after
+ * only through `writeFlushed`, a `writeNew` asked to flush, or a `flush` of its path that ends before the cut; a file written and not flushed is, after
  * the cut, absent or its earlier bytes (`absent`), or there and empty (`empty`), as a journal that kept the name and not the
  * bytes leaves it. A removal reaches storage at once, the order that does the most harm.
  */
@@ -75,6 +75,11 @@ export class PowerCut implements Files {
 
   async flush(paths: readonly string[]) {
     this.#change("flush", paths.join(" "));
+    // A flush takes a turn of the event loop, and the power can be lost while it runs: then none of it has reached storage.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (this.cut) throw new Error(`power cut during flush ${paths.join(" ")}`);
+    // The model stores the bytes the path holds when the flush ends, so a rewrite of the path during the flush counts as
+    // flushed. Sealed names are unique, so no path of a commit is rewritten while it flushes.
     for (const path of paths) {
       const bytes = this.#live.get(path);
       if (bytes !== undefined) this.#stored.set(path, bytes);
