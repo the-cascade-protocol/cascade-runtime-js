@@ -7,26 +7,16 @@ import { loadTurtle, workOutAll } from "./derived.js";
 import { ShortReferences } from "../src/short-references.js";
 import { labsStore } from "./lab-results.js";
 import { medicationsStore } from "./medications-store.js";
+import { notedStore } from "./noted-store.js";
 import {
   statementsOfCall,
   statementsRead,
   statementsRun,
 } from "./statements-run.js";
 
-// The budgets of the reads a screen makes on a pod of 2,197 entries, held on stores of that size: the fastest of five
-// runs after two that warm the statements and the compiler. A loaded machine only slows a run, so the fastest is kept.
-const fastest = (read: () => unknown): number => {
-  read();
-  read();
-  const times: number[] = [];
-  for (let run = 0; run < 5; run++) {
-    const started = performance.now();
-    read();
-    times.push(performance.now() - started);
-  }
-  return Math.min(...times);
-};
-
+// The statement counts of the reads a screen makes on a pod of 2,197 entries, held on stores of that size. Their timing is
+// not asserted here: a runner's load moves it too much for a unit test, and the store timing job in
+// .github/workflows/perf.yml reports it (test/time-reads.ts).
 let labs: PodStore;
 let ranged: PodStore;
 let sharing: PodStore;
@@ -38,68 +28,7 @@ before(async () => {
   sharing = await medicationsStore(75, { sharing: true });
 });
 
-test("a page of 50 medication entries with every include takes under 20 ms", async () => {
-  const store = await medicationsStore(200);
-  const calls = new EntryCalls(store.db);
-  const took = fastest(
-    () =>
-      calls.entries({
-        kind: "medication",
-        limit: 50,
-        include: ["lead", "members", "history", "from"],
-      }).items,
-  );
-  assert.ok(took < 20, `${took.toFixed(1)} ms`);
-});
-
-test("500 lab result entries with value, unit and flag take under 40 ms", async () => {
-  const calls = new EntryCalls(labs.db);
-  const took = fastest(
-    () =>
-      calls.entries({
-        kind: "lab-result",
-        fields: ["value", "unit", "flag"],
-        limit: 500,
-      }).items,
-  );
-  assert.ok(took < 40, `${took.toFixed(1)} ms`);
-});
-
-/** A pod of 2,300 lab result entries, 1,100 of them noted once, the last 100 of those notes taken back: 1,000 notes stand. */
-async function notedStore(): Promise<PodStore> {
-  const store = await labsStore(2300);
-  const name = (n: number) =>
-    `urn:uuid:00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-  const at = (n: number) =>
-    new Date(Date.UTC(2026, 0, 1) + n * 7 * 3_600_000).toISOString();
-  const notes = Array.from(
-    { length: 1100 },
-    (
-      _,
-      n,
-    ) => `<${name(n)}> a oa:Annotation ; oa:motivatedBy oa:${n % 7 === 0 ? "questioning" : "commenting"} ;
-      oa:hasTarget :r${n} ; oa:hasBody [ a oa:TextualBody ; rdf:value "Note ${n}" ] ;
-      prov:wasAttributedTo :sally ; prov:generatedAtTime "${at(n).replace(".000Z", "Z")}"^^xsd:dateTime .`,
-  );
-  const taken = Array.from(
-    { length: 100 },
-    (
-      _,
-      n,
-    ) => `:taking${n} a prov:Activity ; prov:invalidated <${name(1000 + n)}> ; prov:wasAssociatedWith :sally ;
-      prov:startedAtTime "2026-12-01T00:00:00Z"^^xsd:dateTime .`,
-  );
-  await loadTurtle(
-    store,
-    "notes.ttl",
-    `@prefix oa: <http://www.w3.org/ns/oa#> . @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
-     :sally a prov:Person .\n${notes.join("\n")}\n${taken.join("\n")}`,
-  );
-  new ShortReferences(store.db).workOut(0);
-  return store;
-}
-
-test("a page of notes on a pod of 2,300 entries with 1,000 noted takes under 50 ms, first page or deep, in as many queries as a page of one", async () => {
+test("a page of notes on a pod of 2,300 entries with 1,000 noted runs, first page or deep, in as many queries as a page of one", async () => {
   const store = await notedStore();
   const calls = new EntryCalls(store.db);
   const first = calls.notes({ limit: 50 });
@@ -110,13 +39,6 @@ test("a page of notes on a pod of 2,300 entries with 1,000 noted takes under 50 
     cursor = calls.notes({ limit: 50, cursor }).next ?? cursor;
   const deep = calls.notes({ limit: 50, cursor });
   assert.ok(deep.items.length > 0);
-  for (const [name, asked] of [
-    ["first", { limit: 50 }],
-    ["deep", { limit: 50, cursor }],
-  ] as const) {
-    const took = fastest(() => calls.notes(asked));
-    assert.ok(took < 50, `${name} page: ${took.toFixed(1)} ms`);
-  }
   const queries = (limit: number) =>
     statementsOfCall(store, (each) => void each.notes({ limit }));
   assert.equal(queries(1), queries(50));
@@ -130,12 +52,10 @@ test("a page of notes on a pod of 2,300 entries with 1,000 noted takes under 50 
   assert.equal(all, 1000, "the notes taken back are not listed");
 });
 
-test("review of 2,700 pairs of medications that share a code takes under 60 ms", async () => {
+test("review of 2,700 pairs of medications that share a code lists them all", async () => {
   const reads = new Reads(sharing.db);
   const items = reads.review();
   assert.ok(items.length >= 2700, `${items.length} items`);
-  const took = fastest(() => reads.review());
-  assert.ok(took < 60, `${took.toFixed(1)} ms for ${items.length} items`);
 });
 
 test("review runs as many queries for 300 pairs of medications as for 2,775", async () => {
@@ -159,92 +79,25 @@ test("500 lab result entries with value, unit and flag run as many queries as on
   assert.equal(queries(1), queries(500));
 });
 
-test("2,000 lab result entries with a term take about as long as with an own field, and with value, unit and flag a few times it", () => {
-  const calls = new EntryCalls(labs.db);
-  const every = (fields: string[]) => () => {
-    let cursor: string | undefined;
-    do {
-      const page = calls.entries({
-        kind: "lab-result",
-        fields,
-        limit: 500,
-        cursor,
-      });
-      cursor = page.next;
-    } while (cursor !== undefined);
-  };
-  // Measured in the same run, so a loaded runner slows the own field as much as the rest. Scanning the pod for each
-  // field cost ninety times an own field.
-  const own = fastest(every(["date"]));
-  assert.ok(fastest(every(["testName"])) < own * 5, `${own} ms own`);
-  assert.ok(
-    fastest(every(["value", "unit", "flag"])) < own * 30,
-    `${own} ms own`,
-  );
-});
-
-const RANGE = ["rangeLow", "rangeLowUnit", "rangeHigh", "rangeHighUnit"];
-
-test("500 lab result entries with value, unit, flag and reference range take under 150 ms", () => {
-  const calls = new EntryCalls(ranged.db);
-  const took = fastest(
-    () =>
-      calls.entries({
-        kind: "lab-result",
-        fields: ["value", "unit", "flag", ...RANGE],
-        limit: 500,
-      }).items,
-  );
-  assert.ok(took < 150, `${took.toFixed(1)} ms`);
-});
-
-test("counts with filters on 2,000 lab results takes under 100 ms, in one query", () => {
+test("counts with filters on 2,000 lab results run in one query", () => {
   const calls = new EntryCalls(labs.db);
   const asked = { status: "final", q: "test 1" };
   const [lab] = calls.counts(asked).filter(({ kind }) => kind === "lab-result");
   assert.ok((lab?.entries ?? 0) > 100, "a filter that leaves many entries");
-  const took = fastest(() => calls.counts(asked));
-  assert.ok(took < 100, `${took.toFixed(1)} ms`);
   assert.equal(
     statementsOfCall(labs, (calls) => calls.counts(asked)),
     1,
   );
 });
 
-test("the entries of 500 records take under 100 ms, and run two queries, as one record's do", () => {
+test("the entries of 500 records run two queries, as one record's do", () => {
   const records = Array.from({ length: 500 }, (_, n) => `urn:x:r${n}`);
   const calls = new EntryCalls(ranged.db);
   assert.equal(calls.entriesOf(records).length, 500);
-  const took = fastest(() => calls.entriesOf(records));
-  assert.ok(took < 100, `${took.toFixed(1)} ms`);
   const queries = (asked: string[]) =>
     statementsOfCall(ranged, (calls) => calls.entriesOf(asked));
   assert.equal(queries(records), 2);
   assert.equal(queries(["urn:x:r1"]), 2);
-});
-
-const LABS_WITH_MEMBERS = (limit: number) => ({
-  kind: "lab-result",
-  fields: ["value", "unit", "flag"],
-  include: [
-    { name: "members" as const, fields: ["value", "unit", "flag", "date"] },
-    "from" as const,
-  ],
-  limit,
-});
-
-// The two budgets below are wide on purpose: a quiet machine takes about 40 ms and 5 ms, and the statement counts under
-// them are what guard the read. These catch only a return to the 80 to 200 ms shape, and cannot fail on a loaded runner.
-test("500 lab result entries with members and from, their value, unit, flag and date, take under 150 ms", () => {
-  const calls = new EntryCalls(labs.db);
-  const took = fastest(() => calls.entries(LABS_WITH_MEMBERS(500)).items);
-  assert.ok(took < 150, `${took.toFixed(1)} ms`);
-});
-
-test("a page of 50 lab result entries with members and from, their value, unit, flag and date, takes under 40 ms", () => {
-  const calls = new EntryCalls(labs.db);
-  const took = fastest(() => calls.entries(LABS_WITH_MEMBERS(50)).items);
-  assert.ok(took < 40, `${took.toFixed(1)} ms`);
 });
 
 test("lab result entries with members and a fields list run as many queries for 500 as for one, and read under two thirds of the statements of the members' versions the full include reads", () => {
@@ -538,9 +391,9 @@ test("a page of 50 steps over no more entries than the kind has, those it must t
     }
 });
 
-// 2,197 entries: 2,000 lab results and 197 reports of ten results each. The bounds are wide on purpose, as the two above
-// are: a quiet machine takes a few milliseconds, and the statement counts in report-includes.test.ts guard the reads.
-test("a page of 50 lab results with their report, and of 50 reports with their results, each take under 40 ms", async () => {
+// 2,197 entries: 2,000 lab results and 197 reports of ten results each. The statement counts in report-includes.test.ts
+// guard the reads.
+test("a page of 50 lab results with their report, and of 50 reports with their results, each carry them", async () => {
   const reported = await labsStore(2000, { reports: 197 });
   new ShortReferences(reported.db).workOut(0);
   const calls = new EntryCalls(reported.db);
@@ -556,11 +409,4 @@ test("a page of 50 lab results with their report, and of 50 reports with their r
       .length,
     50,
   );
-  for (const [kind, include] of [
-    ["lab-result", "report"],
-    ["report", "results"],
-  ] as const) {
-    const took = fastest(() => page(kind, include));
-    assert.ok(took < 40, `${include}: ${took.toFixed(1)} ms`);
-  }
 });
