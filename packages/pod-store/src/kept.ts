@@ -184,6 +184,7 @@ export interface StoreCalls {
   record: Reads["record"];
   counts: PodIndex["calls"]["counts"];
   entriesOf: PodIndex["calls"]["entriesOf"];
+  notes: PodIndex["calls"]["notes"];
   review: Reads["review"];
   leftOut: Reads["leftOut"];
   imports: Reads["imports"];
@@ -456,6 +457,7 @@ export async function keptOn(
       counts: (asked) => calls.counts(asked),
       entriesOf: (records) =>
         calls.entriesOf(records.map((record) => named(record, "record"))),
+      notes: (options) => calls.notes(options),
       review: () => reads.review(),
       leftOut: () => reads.leftOut(),
       imports: (options) => reads.imports(options),

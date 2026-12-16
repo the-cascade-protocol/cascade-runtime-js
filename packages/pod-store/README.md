@@ -12,6 +12,8 @@ from the pod's files, and made again from them whenever it is missing or out of 
 - **`src/calls.ts`** is the entry calls: `entries` (a page of entries by kind, status, name and, for medications, whether a person's answer stands over them, sorted by name or
   date, every order total; a report's `results`, the entries of its result records, is a field a caller asks for) and `entry` (one entry,
   its members with the lead first, and each value it shows with the record and version it came from).
+- **`src/notes.ts`** is `Notes`, `notes`: the notes that stand, newest first, a page at a time, found by the index on what a
+  note targets and read further only for the page; and `NoteReader`, which shapes a note as `include: notes` and `notes` both give it.
 - **`src/facts.ts`** is `Facts`, what a screen reads of an entry beyond its list: `labResults` (each result's value and
   unit, and the written value and unit of its reference range's `rangeLow` and `rangeHigh`, where the source states
   them), `medicationHistory`, and `recordFrom`, a record's label and where its current revision came from: `from`, the

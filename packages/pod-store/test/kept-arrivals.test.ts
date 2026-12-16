@@ -136,11 +136,12 @@ const retraction = (name: string) =>
   prov:wasAssociatedWith <${SUBJECT}> ; prov:startedAtTime "2025-05-09T00:00:00Z"^^xsd:dateTime .`;
 
 const NOTE = "c1c1c1c1-1111-4222-8333-444455556666";
+const EDITED_NOTE = "c2c2c2c2-1111-4222-8333-444455556666";
 
 /** A note a person made about `record`. */
-const noted = (record: string, text: string) =>
+const noted = (record: string, text: string, name = NOTE) =>
   `@prefix oa: <http://www.w3.org/ns/oa#> . @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
-<urn:uuid:${NOTE}> a oa:Annotation ; oa:motivatedBy oa:commenting ; oa:hasTarget <${record}> ;
+<urn:uuid:${name}> a oa:Annotation ; oa:motivatedBy oa:commenting ; oa:hasTarget <${record}> ;
   oa:hasBody [ a oa:TextualBody ; rdf:value "${text}" ] ; ${stamped("04")} .`;
 
 /** The texts of the notes that stand about the allergy `record` is in. */
@@ -152,6 +153,12 @@ const notesAbout = (writer: Writer, record: string): string[] =>
         (entry.members ?? []).some((member) => member.record === record),
       )?.notes ?? []
   ).map((each) => String(each.text));
+
+/** The texts of the notes the list of notes gives, newest first. */
+const listedNotes = (writer: Writer): string[] =>
+  writer.index.calls
+    .notes({ limit: 500 })
+    .items.map((each) => String(each.text));
 
 const LINK = "http://purl.obolibrary.org/obo/RO_0002351";
 const ENTRY_SESSION = "urn:uuid:5d0c7f3a-1b2e-4c68-9a47-3e8f2b6d1c90";
@@ -457,10 +464,12 @@ const SHAPES: Readonly<Record<string, Shape>> = {
     work: async (writer) => {
       const [record] = twoAllergies(writer);
       assert.deepEqual(notesAbout(writer, record as string), []);
+      assert.deepEqual(listedNotes(writer), []);
       await judged(writer, noted(record as string, "Sneezes near the cat."));
       assert.deepEqual(notesAbout(writer, record as string), [
         "Sneezes near the cat.",
       ]);
+      assert.deepEqual(listedNotes(writer), ["Sneezes near the cat."]);
     },
   },
   "the retraction of that note": {
@@ -474,8 +483,30 @@ const SHAPES: Readonly<Record<string, Shape>> = {
     work: async (writer) => {
       const [record] = twoAllergies(writer);
       assert.equal(notesAbout(writer, record).length, 1);
+      assert.equal(listedNotes(writer).length, 1);
       await judged(writer, retraction(NOTE));
       assert.deepEqual(notesAbout(writer, record), []);
+      assert.deepEqual(listedNotes(writer), []);
+    },
+  },
+  "a note edited: the first taken back and the new text annotated": {
+    before: async (writer) => {
+      await kestrelAndFernhill(writer);
+      await judged(
+        writer,
+        noted(twoAllergies(writer)[0], "Sneezes near the cat."),
+      );
+    },
+    work: async (writer) => {
+      const [record] = twoAllergies(writer);
+      await judged(writer, retraction(NOTE));
+      await judged(
+        writer,
+        noted(record, "Sneezes near the cat and the dog.", EDITED_NOTE),
+      );
+      assert.deepEqual(listedNotes(writer), [
+        "Sneezes near the cat and the dog.",
+      ]);
     },
   },
   "a hand entry of a none-known allergy, an ECG report that names a result, a screen's total, a report and a note with text":
