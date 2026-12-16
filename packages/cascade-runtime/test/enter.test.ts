@@ -740,17 +740,13 @@ describe("A session enters records as JSON · session.write.enter", () => {
       listed({ notSupplement: false }).map(([name]) => name),
       ["Supplement test melatonin"],
     );
-    const before = held();
+    const before = audits().length;
     const refused = (await session.write.enter({
       id: id(),
       records: [drug("Supplement test bad", { supplement: "yes" })],
     })) as { written?: false; refused?: string };
     assert.equal(refused.written, false);
     assert.match(refused.refused ?? "", /supplement/);
-    assert.equal(
-      pod.store.audit().items.length > 0 && held() !== before,
-      true,
-      "the refusal is audited",
-    );
+    assert.equal(audits().length, before + 1, "the refusal is audited");
   });
 });

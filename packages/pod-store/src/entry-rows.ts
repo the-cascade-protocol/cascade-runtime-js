@@ -273,6 +273,8 @@ export interface EntryRow {
   readonly hasText: boolean;
   /** Whether an allergy's name says none were known. */
   readonly noneKnown: boolean;
+  /** Whether the lead's current version says the medication is a supplement. */
+  readonly supplement: boolean;
   /** A report's `ecg` or `imaging`, a lab result's `questionnaire`; none for any other. */
   readonly class: "ecg" | "imaging" | "questionnaire" | null;
   /** A lab result's reference range: each bound's written value and unit, as the lab results view gives them. */
@@ -314,12 +316,14 @@ const NODES = [
 const LAB_RESULT = "cascade:LaboratoryTestResult";
 const REPORT = "cascade:DiagnosticReport";
 const ALLERGY = "cascade:AllergyOrIntolerance";
+const MEDICATION = "cascade:PrescribedOrReportedMedication";
 
 /** The properties whose every statement an entry's class reads. */
 const CLASSED = [
   "cascade:reportCode",
   "cascade:testCode",
   "cascade:narrativeText",
+  "cascade:supplement",
 ];
 
 /** Criticalities from the highest: an entry shows the highest any member states. */
@@ -442,8 +446,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, class)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, supplement, class)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -515,6 +519,7 @@ export class EntryRows {
             row.entered ? 1 : 0,
             row.hasText ? 1 : 0,
             row.noneKnown ? 1 : 0,
+            row.supplement ? 1 : 0,
             row.class,
           );
         }
@@ -615,6 +620,9 @@ export class EntryRows {
               (text) => text.trim() !== "",
             ),
             noneKnown: row.kind === ALLERGY && saysNoneKnown(row.name),
+            supplement:
+              row.kind === MEDICATION &&
+              some(row.leadVersion, "cascade:supplement").includes("true"),
             class:
               row.kind === REPORT
                 ? reportClass(codes("cascade:reportCode"), row.name)
@@ -804,6 +812,7 @@ function rowOf(
     entered: false,
     hasText: false,
     noneKnown: false,
+    supplement: false,
     class: null,
     range: { low: null, lowUnit: null, high: null, highUnit: null },
   };

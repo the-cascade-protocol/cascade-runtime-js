@@ -98,6 +98,7 @@ export const INPUT_SCHEMAS = {
     entered: boolean,
     hasText: boolean,
     noneKnown: boolean,
+    notSupplement: boolean,
     class: z.union([string, z.array(string, { error: "a list of strings" })], {
       error: "a word or a list of them",
     }),
@@ -119,6 +120,7 @@ export const INPUT_SCHEMAS = {
     entered: boolean,
     hasText: boolean,
     noneKnown: boolean,
+    notSupplement: boolean,
     class: z.union([string, z.array(string, { error: "a list of strings" })], {
       error: "a word or a list of them",
     }),
