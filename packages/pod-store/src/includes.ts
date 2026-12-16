@@ -3,9 +3,16 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
 import { valuesManyReader } from "./entry-rows.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
-import { KINDS, type Proposer, type Reads } from "./reads.js";
+import { KINDS, type Reads } from "./reads.js";
 import type { ShortReferences } from "./short-references.js";
-import { dateKey } from "./instant.js";
+import {
+  keyOf,
+  NOTE_COLUMNS,
+  NoteReader,
+  NOTE_WORDS,
+  type NoteShown,
+} from "./notes.js";
+export type { NoteShown } from "./notes.js";
 import { isNode, long, objectOf, short } from "./terms.js";
 
 /** The joins `include` names. */
@@ -54,15 +61,7 @@ const RESULT_DEFAULT: readonly string[] = RESULT_WORDS.filter(
   (word) => word !== "status" && word !== "date",
 );
 
-/** What `notes` may give of a note, beside its reference, and what it gives when no list is asked. */
-const NOTE_WORDS = [
-  "id",
-  "text",
-  "purpose",
-  "saidBy",
-  "at",
-  "draftedByModel",
-] as const;
+/** What `notes` gives of a note when no list is asked. */
 const NOTE_DEFAULT: readonly string[] = NOTE_WORDS.filter(
   (word) => word !== "id",
 );
@@ -260,21 +259,6 @@ export interface ResultIncluded extends ReportShown {
   readonly rangeHighUnit?: string;
 }
 
-/** `include: notes`: a note that stands about one of an entry's records. */
-export interface NoteShown {
-  readonly ref?: string;
-  /** The note's full name. */
-  readonly id?: string;
-  readonly text?: string;
-  readonly purpose?: "comment" | "question";
-  /** Who said it: the person's reference, or their full name when the pod's name for them has no reference. */
-  readonly saidBy?: string;
-  /** When it was generated, as the note states it; left out when it states none. */
-  readonly at?: string;
-  /** The model that drafted it, as an act's proposer is given; left out when none did. */
-  readonly draftedByModel?: Proposer;
-}
-
 /** What the includes add to an entry. */
 export interface Included {
   readonly lead?: LeadShown;
@@ -350,7 +334,7 @@ export class Includes {
   readonly #reportsOf;
   readonly #resultsOf;
   readonly #notesOf;
-  readonly #models;
+  readonly #noteReader;
 
   constructor(
     readonly db: Database,
@@ -413,8 +397,6 @@ export class Includes {
     );
     // The notes about an entry's records that nothing has taken back, each with what it says, from the page's entries
     // and the index on what a note targets. A note is a Web Annotation, so no table holds it: `other` does.
-    const said = (predicate: string, value = "MIN(said.object)") =>
-      `(SELECT ${value} FROM other said INDEXED BY other_subject WHERE said.subject = found.note AND said.predicate = '${predicate}')`;
     this.#notesOf = db.prepare(
       `WITH found (entry, note) AS (
          SELECT DISTINCT wanted.value, target.subject
@@ -423,30 +405,11 @@ export class Includes {
          CROSS JOIN other target INDEXED BY other_value ON target.predicate = 'oa:hasTarget' AND target.object = member.record
          WHERE EXISTS (SELECT 1 FROM is_a WHERE subject = target.subject AND class = 'oa:Annotation')
            AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = target.subject))
-       SELECT found.entry, found.note,
-              (SELECT MIN(text.object) FROM other body INDEXED BY other_subject
-               CROSS JOIN other text INDEXED BY other_subject ON text.subject = body.object AND text.predicate = 'rdf:value'
-               WHERE body.subject = found.note AND body.predicate = 'oa:hasBody') AS text,
-              ${said("oa:motivatedBy", "MAX(said.object = 'oa:questioning')")} AS questioning,
-              ${said("prov:wasAttributedTo")} AS said_by,
-              ${said("prov:generatedAtTime")} AS at,
-              (SELECT MIN(drafter.agent) FROM other made INDEXED BY other_subject
-               CROSS JOIN activity_association act ON act.activity = made.object
-               CROSS JOIN association_role role ON role.association = act.association AND role.role = 'cascade:ModelProposerRole'
-               CROSS JOIN association drafter ON drafter.iri = act.association
-               WHERE made.subject = found.note AND made.predicate = 'prov:wasGeneratedBy' AND drafter.agent IS NOT NULL) AS model
+       SELECT found.entry, found.note, ${NOTE_COLUMNS}
        FROM found
        ORDER BY found.entry, found.note`,
     );
-    // A model that states more than one label or version is named by the one whose text sorts first, as `activity` names it.
-    this.#models = db.prepare(
-      `SELECT wanted.value AS model,
-              (SELECT MIN(v) FROM (SELECT label AS v FROM agent WHERE iri = wanted.value
-                 UNION ALL SELECT object FROM other WHERE subject = wanted.value AND predicate = 'rdfs:label')) AS label,
-              (SELECT MIN(v) FROM (SELECT version AS v FROM agent WHERE iri = wanted.value
-                 UNION ALL SELECT object FROM other WHERE subject = wanted.value AND predicate = 'pav:version')) AS version
-       FROM json_each(?) wanted`,
-    );
+    this.#noteReader = new NoteReader(db, references);
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     this.#labels = db.prepare(
       `SELECT wanted.value AS thing,
@@ -568,7 +531,7 @@ export class Includes {
     // by its name: the text of a time would put 09:00Z before 10:00+02:00.
     const rows = this.#notesOf
       .all(JSON.stringify(entries))
-      .map((row) => ({ row, key: dateKey(text(row["at"]) ?? "") ?? "" }))
+      .map((row) => ({ row, key: keyOf(row["at"]) }))
       .sort(
         (a, b) =>
           compared(String(a.row["entry"]), String(b.row["entry"])) ||
@@ -577,62 +540,13 @@ export class Includes {
       )
       .map(({ row }) => row);
     const found = new Map<string, NoteShown[]>();
-    if (rows.length === 0) return found;
-    const references = this.references.ofMany([
-      ...rows.map((row) => String(row["note"])),
-      ...(words.includes("saidBy")
-        ? rows.flatMap((row) =>
-            row["said_by"] === null ? [] : [String(row["said_by"])],
-          )
-        : []),
-    ]);
-    const drafters = new Map<string, Proposer>();
-    const models = [
-      ...new Set(
-        rows.flatMap((row) =>
-          row["model"] === null || !words.includes("draftedByModel")
-            ? []
-            : [String(row["model"])],
-        ),
-      ),
-    ];
-    if (models.length > 0)
-      for (const row of this.#models.all(JSON.stringify(models)))
-        drafters.set(String(row["model"]), {
-          id: long(String(row["model"])),
-          label: text(row["label"]) ?? null,
-          version: text(row["version"]) ?? null,
-        });
-    for (const row of rows) {
-      const iri = String(row["note"]);
-      const says = text(row["said_by"]);
-      const own = new Map<string, NoteShown[keyof NoteShown] | undefined>([
-        ["id", long(iri)],
-        ["text", text(row["text"])],
-        ["purpose", Number(row["questioning"]) === 1 ? "question" : "comment"],
-        [
-          "saidBy",
-          says === undefined ? undefined : (references.get(says) ?? long(says)),
-        ],
-        ["at", text(row["at"])],
-        [
-          "draftedByModel",
-          row["model"] === null
-            ? undefined
-            : drafters.get(String(row["model"])),
-        ],
-      ]);
-      const shown: Record<string, unknown> = {};
-      for (const word of words) {
-        const value = own.get(word);
-        if (value !== undefined) shown[word] = value;
-      }
-      const ref = references.get(iri);
+    const shown = this.#noteReader.shown(rows, words);
+    rows.forEach((row, at) => {
       const entry = String(row["entry"]);
       let each = found.get(entry);
       if (each === undefined) found.set(entry, (each = []));
-      each.push({ ...(ref === undefined ? {} : { ref }), ...shown });
-    }
+      each.push((shown[at] as (typeof shown)[number]).shown);
+    });
     return found;
   }
 

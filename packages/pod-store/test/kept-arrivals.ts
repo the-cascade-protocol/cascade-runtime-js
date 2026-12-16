@@ -50,6 +50,9 @@ export function everyRead(kept: Kept): Record<string, unknown> {
       reads.entries({ kind: "medication", answered: true, limit: 500 }),
     unanswered: () =>
       reads.entries({ kind: "medication", answered: false, limit: 500 }),
+    // The notes that stand, newest first: read from the annotations' own rows, so the same in every store.
+    notes: () => reads.notes({ limit: 500 }),
+    notesFirstTwo: () => reads.notes({ limit: 2 }),
     countsAnswered: () => reads.counts({ kind: "medication", answered: true }),
     // The filters read columns of the entry, so they too are the same in every store.
     byEntered: () => reads.entries({ entered: true, limit: 500 }),
