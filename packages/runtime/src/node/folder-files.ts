@@ -753,22 +753,25 @@ export class FolderFiles implements Files {
     paths: readonly string[],
   ): Promise<ReadonlyMap<string, string>> {
     const found = new Map<string, string>();
-    for (let from = 0; from < paths.length; from += IDENTIFIED_AT_ONCE)
-      await Promise.all(
+    for (let from = 0; from < paths.length; from += IDENTIFIED_AT_ONCE) {
+      const named = await Promise.all(
         paths.slice(from, from + IDENTIFIED_AT_ONCE).map(async (given) => {
           const path = relative(this, given);
           try {
             const stat = await lstat(this.#local(path), { bigint: true });
             if (stat.isFile())
-              found.set(
+              return [
                 path,
                 `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}`,
-              );
+              ] as const;
           } catch (error) {
             if (!absent(error)) throw error;
           }
+          return undefined;
         }),
       );
+      for (const one of named) if (one !== undefined) found.set(...one);
+    }
     return found;
   }
 }

@@ -775,6 +775,33 @@ describe("Naming what a file holds without reading it � Files.identities()", (
       await rm(folder, { recursive: true, force: true });
     }
   });
+
+  it("names the files in the order they were asked for, whichever of them is looked at first", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "identities-order-"));
+    try {
+      for (const [kind, files] of [
+        ["memory", new MemoryFiles(POD)],
+        ["folder", new FolderFiles(folder, POD)],
+      ] as const) {
+        const asked: string[] = [];
+        for (let at = 0; at < 60; at++) {
+          const path = `records/${at % 2 === 0 ? "z" : "a"}${at}.ttl`;
+          asked.push(path);
+          await files.write(path, bytes(`file ${at}`.repeat(at + 1)));
+        }
+        asked.splice(7, 0, "records/none.ttl");
+        const expected = asked.filter((path) => path !== "records/none.ttl");
+        for (let again = 0; again < 20; again++)
+          assert.deepEqual(
+            [...(await files.identities(asked)).keys()],
+            expected,
+            kind,
+          );
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
 });
 
 /**
