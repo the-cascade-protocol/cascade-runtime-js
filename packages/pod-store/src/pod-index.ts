@@ -227,6 +227,15 @@ class Touched {
       "SELECT iri AS record FROM record WHERE file >= ?",
       "SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL",
       "SELECT record FROM version WHERE file >= ? AND record IS NOT NULL",
+      // What says a revision was a person's entry (`entered`, src/entry-rows.ts) may come in a file after the revision's:
+      // the session's class, or the class of a person who took part in it.
+      `SELECT revision.record FROM is_a JOIN revision_activity wrote ON wrote.activity = is_a.subject
+       JOIN revision ON revision.iri = wrote.revision
+       WHERE is_a.file >= ? AND is_a.class = 'cascade:HandEntrySession' AND revision.record IS NOT NULL`,
+      `SELECT revision.record FROM is_a JOIN association who ON who.agent = is_a.subject
+       JOIN activity_association made ON made.association = who.iri
+       JOIN revision_activity wrote ON wrote.activity = made.activity JOIN revision ON revision.iri = wrote.revision
+       WHERE is_a.file >= ? AND is_a.class = 'prov:Person' AND revision.record IS NOT NULL`,
     );
     this.#judged = each(
       "SELECT iri FROM judgment WHERE file >= ?",

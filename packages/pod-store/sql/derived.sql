@@ -139,8 +139,9 @@ CREATE TABLE IF NOT EXISTS entry (
   -- 1 when a person's answer to "are you taking this?" stands over any member (src/taking-answers.ts), else 0: what the
   -- `answered` filter of `entries` and `counts` reads, so that it is a column and not a lookup per entry.
   answered    INTEGER NOT NULL DEFAULT 0,
-  -- 1 when every member's current revision was written by a person's entry session (cascade:HandEntrySession), else 0:
-  -- the `entered` filter of `entries` and `counts`.
+  -- 1 when every member's current revision was written by a person's entry session, else 0: a cascade:HandEntrySession with
+  -- a prov:Person among its associations, in cascade:AuthorRole or cascade:EntererRole, so not one a model filed in its own
+  -- name. The `entered` filter of `entries` and `counts`.
   entered     INTEGER NOT NULL DEFAULT 0,
   -- 1 when the lead's current version states a text of more than spaces (cascade:narrativeText): the `hasText` filter.
   has_text    INTEGER NOT NULL DEFAULT 0,

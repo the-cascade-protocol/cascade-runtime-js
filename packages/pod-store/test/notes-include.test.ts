@@ -67,7 +67,10 @@ before(async () => {
      ${note("taken", ["lisinopril"], "Written by mistake.")}
      ${retraction("taking-it-back", "taken")}
      ${note("untimed", ["lisinopril"], "No time stated.", { at: "" })}
-     ${note("about-a-note", ["first"], "A note on a note.")}`,
+     ${note("about-a-note", ["first"], "A note on a note.")}
+     ${note("zone-later", ["atorvastatin"], "Written second, said first.", { at: "2026-03-15T10:00:00+02:00" })}
+     ${note("zone-earlier", ["atorvastatin"], "Written first, said second.", { at: "2026-03-15T09:00:00Z" })}
+     ${note("zone-none", ["atorvastatin"], "Said with no zone.", { at: "2026-03-15T08:30:00" })}`,
   );
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
@@ -118,6 +121,21 @@ describe("include: notes gives an entry the notes that stand about its records",
       label: "Helper",
       version: "2",
     });
+  });
+
+  it("orders notes by the instant each states, whatever zone it is written in", () => {
+    assert.deepEqual(
+      (entry("atorvastatin")["notes"] as Loose[]).map(({ at, text }) => [
+        text,
+        at,
+      ]),
+      [
+        ["Written second, said first.", "2026-03-15T10:00:00+02:00"],
+        ["Said with no zone.", "2026-03-15T08:30:00"],
+        ["Written first, said second.", "2026-03-15T09:00:00Z"],
+      ],
+      "08:00Z, 08:30 read as UTC, then 09:00Z: not the order of their text",
+    );
   });
 
   it("leaves out a note that was taken back, a note about a note, and the key of an entry that has none, and gives a note with no time none", () => {

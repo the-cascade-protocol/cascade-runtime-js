@@ -5,6 +5,7 @@ import { valuesManyReader } from "./entry-rows.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
 import { KINDS, type Proposer, type Reads } from "./reads.js";
 import type { ShortReferences } from "./short-references.js";
+import { dateKey } from "./instant.js";
 import { isNode, long, objectOf, short } from "./terms.js";
 
 /** The joins `include` names. */
@@ -435,7 +436,7 @@ export class Includes {
                CROSS JOIN association drafter ON drafter.iri = act.association
                WHERE made.subject = found.note AND made.predicate = 'prov:wasGeneratedBy' AND drafter.agent IS NOT NULL) AS model
        FROM found
-       ORDER BY found.entry, COALESCE(at, ''), found.note`,
+       ORDER BY found.entry, found.note`,
     );
     // A model that states more than one label or version is named by the one whose text sorts first, as `activity` names it.
     this.#models = db.prepare(
@@ -563,7 +564,18 @@ export class Includes {
     entries: readonly string[],
     words: readonly string[],
   ): Map<string, NoteShown[]> {
-    const rows = this.#notesOf.all(JSON.stringify(entries));
+    // By the instant each note states, in UTC as the store orders every date (`dateKey`), a note that states none first, then
+    // by its name: the text of a time would put 09:00Z before 10:00+02:00.
+    const rows = this.#notesOf
+      .all(JSON.stringify(entries))
+      .map((row) => ({ row, key: dateKey(text(row["at"]) ?? "") ?? "" }))
+      .sort(
+        (a, b) =>
+          compared(String(a.row["entry"]), String(b.row["entry"])) ||
+          compared(a.key, b.key) ||
+          compared(String(a.row["note"]), String(b.row["note"])),
+      )
+      .map(({ row }) => row);
     const found = new Map<string, NoteShown[]>();
     if (rows.length === 0) return found;
     const references = this.references.ofMany([
@@ -805,6 +817,9 @@ export class Includes {
 
 const text = (value: unknown): string | undefined =>
   value === null || value === undefined ? undefined : String(value);
+
+/** Text order, as SQLite's own for what is written in ASCII: below zero, zero or above it as `a` comes before, is or follows `b`. */
+const compared = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** An entry's row as `include: report` and `include: results` show it: its reference and name, then each of `words`. */
 function shownOf(

@@ -62,18 +62,21 @@ const SCREEN_NAMED: readonly RegExp[] = [
 ];
 
 /**
- * A lab result's class: `questionnaire` for a screen's total, a whole number the result's first code says is one, or that
- * its name says is when its first code is no LOINC code at all; none for any other.
+ * A lab result's class: `questionnaire` for a screen's total, a whole number that any LOINC code among the codes the
+ * result states says is one, or that its name says is when it states no LOINC code at all; none for any other. The order
+ * of the codes is no rule: a result with a local code beside its LOINC code is classed by the LOINC code.
  */
 export function labClass(
-  firstCode: string | undefined,
+  codes: readonly string[],
   name: string | null,
   value: string | null,
 ): "questionnaire" | null {
   if (value === null || !/^\d+$/.test(value.trim())) return null;
-  const loinc = firstCode === undefined ? undefined : loincOf(firstCode);
-  if (loinc !== undefined)
-    return SCREEN_TOTALS.has(loinc) ? "questionnaire" : null;
+  const loinc = codes.flatMap((code) => loincOf(code) ?? []);
+  if (loinc.length > 0)
+    return loinc.some((code) => SCREEN_TOTALS.has(code))
+      ? "questionnaire"
+      : null;
   return name !== null &&
     /\b(total|score)\b/i.test(name) &&
     SCREEN_NAMED.some((words) => words.test(name))

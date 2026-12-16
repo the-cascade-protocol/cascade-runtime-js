@@ -5,19 +5,20 @@ import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 
 const LINK = "<http://purl.obolibrary.org/obo/RO_0002351>";
-const REVISION = (name: string, session: boolean) =>
+/** A revision written by the session named, or read from a document when none is. */
+const REVISION = (name: string, session: string | false) =>
   `:${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
-     ${session ? "prov:wasGeneratedBy :session ; " : "prov:wasDerivedFrom :summary ; "}cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+     ${session === false ? "prov:wasDerivedFrom :summary ; " : `prov:wasGeneratedBy :${session} ; `}cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
 
 const record = (
   name: string,
   cls: string,
   said: string,
-  { session = false } = {},
+  { session = false }: { session?: boolean | "modelSession" } = {},
 ) =>
   `:${name} a cascade:${cls} .
    :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; ${said} .
-   ${REVISION(name, session)}`;
+   ${REVISION(name, session === true ? "session" : session)}`;
 
 const allergy = (name: string, status?: string) =>
   record(
@@ -29,7 +30,7 @@ const allergy = (name: string, status?: string) =>
 const condition = (
   name: string,
   said: string,
-  options: { session?: boolean } = {},
+  options: { session?: boolean | "modelSession" } = {},
 ) =>
   record(
     `c${name}`,
@@ -58,6 +59,19 @@ const lab = (
    :l${id}Q cascade:writtenValue "${value}" .
    ${REVISION(`l${id}`, false)}`;
 
+/** A result that states each of `codes`, IRIs, as its test's code. */
+const labCoded = (
+  name: string,
+  codes: readonly string[],
+  value: string,
+  id = name.replace(/\W/g, ""),
+) =>
+  `:l${id} a cascade:LaboratoryTestResult .
+   :l${id}V prov:specializationOf :l${id} ; cascade:patient :subject ; cascade:testName "${name}" ;
+     cascade:testCode ${codes.map((code) => `<${code}>`).join(" , ")} ; cascade:resultQuantity :l${id}Q .
+   :l${id}Q cascade:writtenValue "${value}" .
+   ${REVISION(`l${id}`, false)}`;
+
 const note = (name: string, text?: string) =>
   record(
     `n${name.replace(/\W/g, "")}`,
@@ -75,7 +89,13 @@ before(async () => {
     "filters.ttl",
     `:subject a cascade:Subject .
      :person a prov:Person .
-     :session a prov:Activity , cascade:HandEntrySession .
+     :bot a prov:SoftwareAgent .
+     :session a prov:Activity , cascade:HandEntrySession ;
+       prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:AuthorRole ] ,
+         [ prov:agent :person ; prov:hadRole cascade:EntererRole ] .
+     :modelSession a prov:Activity , cascade:HandEntrySession ;
+       prov:qualifiedAssociation [ prov:agent :bot ; prov:hadRole cascade:AuthorRole ] ,
+         [ prov:agent :bot ; prov:hadRole cascade:EntererRole ] .
      :summary a prov:Entity .
      ${allergy("Peanut", "active")} ${allergy("Latex", "inactive")} ${allergy("Cat dander")}
      ${allergy("No known allergies", "active")} ${allergy("NKDA")} ${allergy("Shellfish", "resolved")}
@@ -86,6 +106,7 @@ before(async () => {
      ${condition("Mono", 'cascade:clinicalStatus "ruled out"')}
      ${condition("Sprain", 'cascade:clinicalStatus "active"', { session: true })}
      ${condition("Fever", 'cascade:clinicalStatus "entered-in-error"', { session: true })}
+     ${condition("Rash", 'cascade:clinicalStatus "active"', { session: "modelSession" })}
      ${record("coughByHand", "ProblemOrDiagnosis", 'cascade:conditionName "Cough"', { session: true })}
      ${record("coughImported", "ProblemOrDiagnosis", 'cascade:conditionName "Cough"')}
      :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :coughByHand , :coughImported ;
@@ -96,6 +117,8 @@ before(async () => {
      ${lab("PHQ-9 total score", undefined, "mild", "Mild")}
      ${lab("PHQ-9 total score", "99999-9", "4", "Other")}
      ${lab("QT interval", "8625-6", "400")}
+     ${labCoded("Weekly total", ["http://a.example/code", "http://loinc.org/rdf#44261-6"], "9")}
+     ${labCoded("Weekly glucose", ["http://a.example/code", "http://loinc.org/rdf#2345-7"], "5")}
      ${report("12 lead ECG", "11524-6", "Sinus rhythm.", `; ${LINK} :lQTinterval`)}
      ${report("Electrocardiogram", undefined, "Normal.")}
      ${report("Chest X-ray", undefined, "Clear.")}
@@ -189,7 +212,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     );
   });
 
-  it("entered keeps the entries every record of which a person's entry session wrote: one that holds a record from elsewhere is not", () => {
+  it("entered keeps the entries every record of which a person's entry session wrote: one that holds a record from elsewhere is not, and neither is one a model entered in its own name", () => {
     assert.deepEqual(names({ kind: "condition", entered: true }), [
       "Fever",
       "Sprain",
@@ -200,6 +223,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       "Measles",
       "Mono",
       "Pox",
+      "Rash",
     ]);
     assert.deepEqual(
       names({
@@ -207,8 +231,24 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         entered: false,
         notStatus: ["ruled out", "refuted", "entered-in-error"],
       }),
-      ["Asthma", "Cough", "Pox"],
+      ["Asthma", "Cough", "Pox", "Rash"],
       "refuted is the status a refuted verification gives",
+    );
+  });
+
+  it("class tells a lab result a questionnaire's total by any LOINC code it states, whichever of its codes sorts first", () => {
+    assert.deepEqual(
+      names({ kind: "lab-result", class: "questionnaire" }).filter((name) =>
+        name.startsWith("Weekly"),
+      ),
+      ["Weekly total"],
+      "a local code beside the screen's LOINC code does not hide it",
+    );
+    assert.deepEqual(
+      names({ kind: "lab-result", class: "other" }).filter((name) =>
+        name.startsWith("Weekly"),
+      ),
+      ["Weekly glucose"],
     );
   });
 
@@ -257,11 +297,13 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     assert.deepEqual(names({ kind: "lab-result", class: "questionnaire" }), [
       "PHQ-9 total score",
       "Teen PHQ-A total",
+      "Weekly total",
     ]);
     assert.deepEqual(names({ kind: "lab-result", class: "other" }), [
       "Glucose",
       "PHQ-9 total score",
       "PHQ-9 total score",
+      "Weekly glucose",
     ]);
   });
 

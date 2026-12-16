@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { Reads, type PodStore } from "../src/index.js";
-import { EntryCalls, EntryRows } from "../src/node.js";
+import { openDatabase } from "@cascade-runtime/runtime/node";
+import { PodStore, Reads } from "../src/index.js";
+import { EntryCalls, EntryRows, storeSql } from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { ShortReferences } from "../src/short-references.js";
 import { labsStore } from "./lab-results.js";
@@ -256,42 +257,83 @@ test("a page of 50 medications, answered or not or either, in either sort and or
 });
 
 // The filters `entered`, `hasText`, `noneKnown` and `class` are columns of the entry row, and a lab result's `ecg` class one
-// lookup by an index for each row the page walks: the page is the index's range of the kind with the filter applied to each
-// row and stopped at the page's end, so the work is the plan and the rows the page's statement hands back, not a time.
-test("a page of 50 lab results or reports, in any filter by class, text or who entered them, is read from the index with no sort of its own, on 2,197 entries", async () => {
-  const store = await labsStore(2000, { reports: 200 });
-  await loadTurtle(
-    store,
-    "classes.ttl",
-    `${[...Array(200).keys()]
-      .map(
-        (k) =>
-          `:p${k}V ${k < 20 ? "cascade:reportCode <http://loinc.org/rdf#11524-6> ;" : ""} cascade:narrativeText "${k % 2 === 0 ? `Text ${k}` : "   "}" .`,
-      )
-      .join("\n")}
-     ${[...Array(60).keys()]
-       .map(
-         (n) => `:s${n} a cascade:LaboratoryTestResult .
-       :s${n}V prov:specializationOf :s${n} ; cascade:patient :subject ; cascade:testName "PHQ-9 total score" ;
-         cascade:testCode <http://loinc.org/rdf#44261-6> ; cascade:resultQuantity :s${n}Q .
-       :s${n}Q cascade:writtenValue "${n % 28}" .
-       :s${n}R a cascade:Revision ; cascade:revisionOf :s${n} ; cascade:version :s${n}V ;
+// lookup by an index for each row the page walks: the page is the index's range of the kind, in the sort's order, with the
+// filter applied to each row and stopped at the page's end. Its work is the plan, the rows it hands back and the rows it
+// steps over (the test after this one), not a time.
+
+/** A hundred allergies, a tenth saying none were known and a third stating a status, and a hundred conditions of three statuses. */
+const listsTurtle = () =>
+  [...Array(100).keys()]
+    .map(
+      (k) => `:al${k} a cascade:AllergyOrIntolerance .
+       :al${k}V prov:specializationOf :al${k} ; cascade:patient :subject ;
+         cascade:allergenName "${k % 10 === 0 ? "No known allergies" : `Allergen ${k}`}"${k % 3 === 0 ? ' ; cascade:clinicalStatus "active"' : ""} .
+       :al${k}R a cascade:Revision ; cascade:revisionOf :al${k} ; cascade:version :al${k}V ;
+         cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+       :co${k} a cascade:ProblemOrDiagnosis .
+       :co${k}V prov:specializationOf :co${k} ; cascade:patient :subject ; cascade:conditionName "Condition ${k}" ;
+         cascade:clinicalStatus "${["active", "resolved", "ruled out"][k % 3]}" .
+       :co${k}R a cascade:Revision ; cascade:revisionOf :co${k} ; cascade:version :co${k}V ;
          cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
-       )
-       .join("\n")}`,
-  );
+    )
+    .join("\n");
+
+/**
+ * What the classes' stores add to `labsStore(2000, { reports: 200 })`: of the 200 reports twenty are ECGs and a hundred
+ * state a text, and sixty more lab results are the total of a screen.
+ */
+const classesTurtle = () => `${[...Array(200).keys()]
+  .map(
+    (k) =>
+      `:p${k}V ${k < 20 ? "cascade:reportCode <http://loinc.org/rdf#11524-6> ;" : ""} cascade:narrativeText "${k % 2 === 0 ? `Text ${k}` : "   "}" .`,
+  )
+  .join("\n")}
+${[...Array(60).keys()]
+  .map(
+    (n) => `:s${n} a cascade:LaboratoryTestResult .
+     :s${n}V prov:specializationOf :s${n} ; cascade:patient :subject ; cascade:testName "PHQ-9 total score" ;
+       cascade:testCode <http://loinc.org/rdf#44261-6> ; cascade:resultQuantity :s${n}Q .
+     :s${n}Q cascade:writtenValue "${n % 28}" .
+     :s${n}R a cascade:Revision ; cascade:revisionOf :s${n} ; cascade:version :s${n}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  )
+  .join("\n")}
+${listsTurtle()}`;
+
+/** The filters whose plans and work are held: every one `entries` and `counts` take beside `kind`, `q` and `answered`. */
+const FILTERS = [
+  { kind: "report", class: "ecg" },
+  { kind: "report", class: "other", hasText: true },
+  { kind: "report", hasText: false },
+  { kind: "report", entered: false },
+  { kind: "lab-result", class: "ecg" },
+  { kind: "lab-result", class: "questionnaire" },
+  { kind: "lab-result", class: ["ecg", "other"] },
+  { kind: "lab-result", class: "other", entered: false },
+  { kind: "allergy", status: ["active", null] },
+  { kind: "allergy", status: "active", noneKnown: false },
+  { kind: "allergy", noneKnown: true },
+  { kind: "allergy", notStatus: ["resolved", "inactive"], noneKnown: false },
+  {
+    kind: "condition",
+    notStatus: ["ruled out", "refuted", "entered-in-error"],
+  },
+  { kind: "condition", status: ["active", "resolved"], entered: false },
+] as const;
+
+/** The plan of `sql` as SQLite explains it, one line for each step. */
+const planOf = (store: PodStore, sql: string, values: unknown[]): string =>
+  store.db
+    .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+    .all(...(values as never[]))
+    .map((row) => String(row["detail"]))
+    .join("\n");
+
+test("a page of 50 lab results, reports, allergies or conditions, in any filter by class, text, status or who entered them, is read from the index with no sort of its own, and so is the count, on 2,197 entries", async () => {
+  const store = await labsStore(2000, { reports: 200 });
+  await loadTurtle(store, "classes.ttl", classesTurtle());
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
-  const filters = [
-    { kind: "report", class: "ecg" },
-    { kind: "report", class: "other", hasText: true },
-    { kind: "report", hasText: false },
-    { kind: "report", entered: false },
-    { kind: "lab-result", class: "ecg" },
-    { kind: "lab-result", class: "questionnaire" },
-    { kind: "lab-result", class: ["ecg", "other"] },
-    { kind: "lab-result", class: "other", entered: false },
-  ] as const;
   const counted = (asked: object) =>
     new EntryCalls(store.db)
       .counts(asked)
@@ -300,7 +342,24 @@ test("a page of 50 lab results or reports, in any filter by class, text or who e
   assert.ok(counted({ kind: "lab-result", class: "ecg" }) >= 100);
   assert.equal(counted({ kind: "lab-result", class: "questionnaire" }), 60);
   assert.equal(counted({ kind: "report", hasText: true }), 100);
-  for (const asked of filters)
+  assert.equal(counted({ kind: "allergy", noneKnown: true }), 10);
+  for (const asked of FILTERS) {
+    const counts = statementsRead(store, (db) =>
+      new EntryCalls(db).counts(asked),
+    ).ran.find(({ sql }) => /LEFT JOIN entry ON/.test(sql));
+    assert.ok(counts, `${JSON.stringify(asked)}: the count's query`);
+    const counting = planOf(store, counts.sql, counts.values);
+    assert.match(
+      counting,
+      /SEARCH entry USING (COVERING )?INDEX entry_kind_/,
+      `count ${JSON.stringify(asked)}: ${counting}`,
+    );
+    // The kinds are listed from the records (`SCAN record`), as they are without a filter; each kind's entries are searched.
+    assert.doesNotMatch(
+      counting,
+      /SCAN (entry|other|entry_member|current)\b|AUTOMATIC/,
+      `count ${JSON.stringify(asked)}: ${counting}`,
+    );
     for (const sort of ["date", "name"] as const)
       for (const order of ["asc", "desc"] as const) {
         const label = `${JSON.stringify(asked)} ${sort} ${order}`;
@@ -310,14 +369,84 @@ test("a page of 50 lab results or reports, in any filter by class, text or who e
         const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
         assert.ok(page, `${label}: the page's query`);
         assert.ok(page.rows <= 51, `${label}: ${page.rows} rows read`);
-        const plan = store.db
-          .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
-          .all(...(page.values as never[]))
-          .map((row) => String(row["detail"]))
-          .join("\n");
+        const plan = planOf(store, page.sql, page.values);
         assert.match(plan, /USING INDEX entry_kind_/, label);
         assert.doesNotMatch(plan, /TEMP B-TREE/, `${label}: ${plan}`);
+        assert.doesNotMatch(
+          plan,
+          /SCAN (entry|other|entry_member|current|record)\b|AUTOMATIC/,
+          `${label}: ${plan}`,
+        );
       }
+  }
+});
+
+// What a page of 50 costs is the rows its statement hands back (at most 51) and the rows it steps over to find them. The
+// second is not the page's: the index orders by the sort's key, not by a filter, so a filter that few entries meet is
+// looked for in the whole range of the kind, and for a lab result's `ecg` class each row stepped over costs a lookup of
+// the reports that name it. The rows stepped over are counted by a function the page's statement calls once for each
+// row of the kind's range, `probe`, so that the bound is the work and not a time.
+test("a page of 50 steps over no more entries than the kind has, those it must to find 50, and all of them when fewer than 50 meet the filter", async () => {
+  let stepped = 0;
+  const { layout, derived } = storeSql();
+  const store = PodStore.made(
+    openDatabase(":memory:", {
+      functions: [
+        {
+          name: "probe",
+          apply: () => {
+            stepped++;
+            return 1;
+          },
+        },
+      ],
+    }),
+    layout,
+  );
+  store.db.exec(derived);
+  await labsStore(2000, { reports: 200, store });
+  await loadTurtle(store, "classes.ttl", classesTurtle());
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const kinds = new Map(
+    new EntryCalls(store.db).counts().map((each) => [each.kind, each.entries]),
+  );
+  const calls = new EntryCalls(store.db);
+  const matching = (asked: object) =>
+    calls.counts(asked).reduce((all, one) => all + one.entries, 0);
+  for (const asked of FILTERS)
+    for (const order of ["asc", "desc"] as const) {
+      const label = `${JSON.stringify(asked)} ${order}`;
+      const { ran } = statementsRead(store, (db) =>
+        new EntryCalls(db).entries({
+          ...asked,
+          sort: "name",
+          order,
+          limit: 50,
+        }),
+      );
+      const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+      assert.ok(page, `${label}: the page's query`);
+      const probed = store.db.prepare(
+        page.sql.replace(/(FROM entry\s+WHERE )kind/, "$1probe(kind) AND kind"),
+      );
+      stepped = 0;
+      const found = probed.all(...(page.values as never[]));
+      assert.equal(found.length, page.rows, `${label}: the same rows`);
+      const range = kinds.get(asked.kind) as number;
+      assert.ok(stepped <= range, `${label}: ${stepped} of ${range} stepped`);
+      if (matching(asked) <= 50)
+        assert.equal(
+          stepped,
+          range,
+          `${label}: fewer than a page meet it, so the whole kind is read`,
+        );
+      else
+        assert.ok(
+          stepped >= found.length,
+          `${label}: ${stepped} stepped for ${found.length} found`,
+        );
+    }
 });
 
 // 2,197 entries: 2,000 lab results and 197 reports of ten results each. The bounds are wide on purpose, as the two above

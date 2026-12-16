@@ -6,7 +6,7 @@ import type { PodStore } from "../src/index.js";
  * A store holding `count` lab results, cycling through the four shapes of a result's value (a quantity
  * with a comparator, a ratio, a range and plain text), everything worked out. Result `n` is the record `urn:x:r<n>`.
  * `ranges` gives two results of every three a reference range: a low bound with a unit as written and a high bound with
- * a UCUM unit alone. `reports` adds that many reports: report `k` is `urn:x:p<k>`, named "Panel k", and names the ten
+ * a UCUM unit alone. `store` is the store they are loaded into, a new one when not given. `reports` adds that many reports: report `k` is `urn:x:p<k>`, named "Panel k", and names the ten
  * results `10k` to `10k + 9`, with `urn:x:nowhere` among them for report 0.
  */
 export async function labsStore(
@@ -14,9 +14,14 @@ export async function labsStore(
   {
     ranges = false,
     reports = 0,
-  }: { readonly ranges?: boolean; readonly reports?: number } = {},
+    store = newPodStore(),
+  }: {
+    readonly ranges?: boolean;
+    readonly reports?: number;
+    /** The store to fill, when it is not an ordinary one. */
+    readonly store?: PodStore;
+  } = {},
 ): Promise<PodStore> {
-  const store = newPodStore();
   const result = (n: number): string => {
     const stated = [
       `cascade:resultQuantity :q${n}`,

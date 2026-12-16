@@ -267,7 +267,7 @@ export interface EntryRow {
   };
   /** Whether a person's answer to "are you taking this?" stands over any member (`TakingAnswers`). */
   readonly answered: boolean;
-  /** Whether every member's current revision was written by a person's entry session. */
+  /** Whether every member's current revision was written by an entry session a person took part in. */
   readonly entered: boolean;
   /** Whether the lead's current version states a text of more than spaces. */
   readonly hasText: boolean;
@@ -296,7 +296,7 @@ interface Member {
   readonly observed: string | null;
   /** Whether its current revision was read from a document: one that was not, the person entered. */
   readonly documented: number;
-  /** Whether its current revision was written by a person's entry session. */
+  /** Whether its current revision was written by an entry session that a person author or enterer took part in. */
   readonly handEntered: number;
   readonly statusOnlyFromDocuments: number;
 }
@@ -361,8 +361,13 @@ export class EntryRows {
                       WHERE made.revision = current.revision) AS discounted,
               revision.source_changed_instant AS changed, revision.observed_as_of_instant AS observed,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
-              EXISTS (SELECT 1 FROM revision_activity wrote JOIN is_a session ON session.subject = wrote.activity
-                        AND session.class = 'cascade:HandEntrySession'
+              EXISTS (SELECT 1 FROM revision_activity wrote
+                        JOIN is_a session ON session.subject = wrote.activity AND session.class = 'cascade:HandEntrySession'
+                        JOIN activity_association made ON made.activity = wrote.activity
+                        JOIN association_role role ON role.association = made.association
+                          AND role.role IN ('cascade:AuthorRole', 'cascade:EntererRole')
+                        JOIN association who ON who.iri = made.association
+                        JOIN is_a person ON person.subject = who.agent AND person.class = 'prov:Person'
                       WHERE wrote.revision = current.revision) AS handEntered,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments
        FROM temp.entry_rows_at at
@@ -567,7 +572,7 @@ export class EntryRows {
 
   /**
    * The rows with what they are: whether the lead states a text, an allergy's name says none were known, and a report's or
-   * a result's class, from the codes of the entry's records, the lead's first, and the value the row has by then.
+   * a result's class, from every code the entry's records state, in no order, and the value the row has by then.
    */
   #withClasses(
     rows: Map<string, EntryRow>,
@@ -579,12 +584,9 @@ export class EntryRows {
     return new Map(
       [...rows].map(([entry, row]) => {
         const codes = (predicate: string): string[] =>
-          [...(members.get(entry) ?? [])]
-            .sort(
-              (a, b) =>
-                Number(b.record === row.lead) - Number(a.record === row.lead),
-            )
-            .flatMap((member) => [...some(member.version, predicate)].sort());
+          (members.get(entry) ?? []).flatMap((member) => [
+            ...some(member.version, predicate),
+          ]);
         return [
           entry,
           {
@@ -598,7 +600,7 @@ export class EntryRows {
                 ? reportClass(codes("cascade:reportCode"), row.name)
                 : row.kind === LAB_RESULT
                   ? labClass(
-                      codes("cascade:testCode")[0],
+                      codes("cascade:testCode"),
                       row.name,
                       row.result.value,
                     )
