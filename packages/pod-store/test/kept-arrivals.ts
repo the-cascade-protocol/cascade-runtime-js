@@ -39,6 +39,18 @@ export function everyRead(kept: Kept): Record<string, unknown> {
     entries: () => reads.entries({ limit: 500, include }),
     rows: () => reads.entries({ limit: 500 }, "whole"),
     counts: () => reads.counts(),
+    // The order of a page is the same in every store, whatever order its files arrived in, and so is who is answered.
+    byName: () => reads.entries({ limit: 500, sort: "name" }),
+    byNameDescending: () =>
+      reads.entries({ limit: 500, sort: "name", order: "desc" }),
+    byDate: () => reads.entries({ limit: 500, sort: "date" }),
+    byDateDescending: () =>
+      reads.entries({ limit: 500, sort: "date", order: "desc" }),
+    answered: () =>
+      reads.entries({ kind: "medication", answered: true, limit: 500 }),
+    unanswered: () =>
+      reads.entries({ kind: "medication", answered: false, limit: 500 }),
+    countsAnswered: () => reads.counts({ kind: "medication", answered: true }),
     review: () => reads.review(),
     leftOut: () => reads.leftOut(),
     imports: () => reads.imports({}),

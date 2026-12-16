@@ -54,6 +54,35 @@ describe("the app's API over a pod that keeps a store", () => {
     );
   });
 
+  it("lists and counts the medications by whether a person has answered over them, and refuses an answered that is not true or false or is asked of a kind that carries no answer", async () => {
+    const medications = async (answered?: boolean) => {
+      const asked = { pod: "priya", kind: "medication" } as const;
+      const withAnswered = answered === undefined ? asked : { ...asked, answered };
+      const { kinds } = (await api.counts(withAnswered)) as {
+        kinds: { kind: string; entries: number }[];
+      };
+      return [
+        (await api.entries({ ...withAnswered, limit: 500 })).items.length,
+        kinds.find(({ kind }) => kind === "medication")?.entries,
+      ];
+    };
+    const [all] = await medications();
+    assert.ok(all! > 0, "Priya has medications");
+    // Nobody has answered over her medications.
+    assert.deepEqual(await medications(true), [0, 0]);
+    assert.deepEqual(await medications(false), [all, all]);
+    for (const answered of ["yes", 1, null])
+      for (const read of [api.entries, api.counts])
+        await assert.rejects(
+          read({ pod: "priya", kind: "medication", answered } as never),
+          /answered must be true or false/,
+        );
+    await assert.rejects(
+      api.entries({ pod: "priya", answered: true }),
+      /answered is for the kinds whose rows carry an answer: medication/,
+    );
+  });
+
   it("draws the trend from the store: Kestrel Harbor's potassium of 4.1 mmol/l (E3), beside its medications", async () => {
     const trend = (await api.trend({ pod: "priya", named: false })) as {
       series: {

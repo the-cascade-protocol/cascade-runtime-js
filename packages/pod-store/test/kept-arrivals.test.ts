@@ -79,6 +79,27 @@ function twoAllergies(writer: Writer): [string, string] {
   ];
 }
 
+/** The first record of the first medication entry of the writer's pod. */
+function aMedication(writer: Writer): string {
+  const [entry] = writer.index.calls.entries({
+    kind: "medication",
+    limit: 20,
+    include: ["members"],
+  }).items;
+  const record = entry?.members?.[0]?.record;
+  assert.ok(record !== undefined, "the pod holds a medication");
+  return record;
+}
+
+const answered = (writer: Writer, to: boolean) =>
+  writer.index.calls.entries({ kind: "medication", answered: to, limit: 500 })
+    .items.length;
+
+const TAKING = "7e7e7e7e-2222-4333-8444-555566667777";
+
+const takes = (medication: string, day: string) =>
+  `<urn:uuid:${TAKING}> a cascade:Judgment ; cascade:verdict cascade:Taking ; prov:hadMember <${medication}> ; ${stamped(day)} .`;
+
 const same = (
   members: readonly string[],
   day: string,
@@ -143,6 +164,29 @@ const SHAPES: Readonly<Record<string, Shape>> = {
       const was = entries();
       await judged(writer, same(twoAllergies(writer), "01").turtle);
       assert.equal(entries(), was - 1, "the Same joined two entries");
+    },
+  },
+  "a person's answer to whether they take a medication": {
+    before: kestrelAndFernhill,
+    work: async (writer) => {
+      assert.equal(answered(writer, true), 0);
+      await judged(writer, takes(aMedication(writer), "01"));
+      assert.equal(answered(writer, true), 1, "the answer stands");
+    },
+  },
+  "the retraction of that answer": {
+    before: async (writer) => {
+      await kestrelAndFernhill(writer);
+      await judged(writer, takes(aMedication(writer), "01"));
+      assert.equal(answered(writer, true), 1);
+    },
+    work: async (writer) => {
+      await judged(
+        writer,
+        `<urn:uuid:${randomUUID()}> a prov:Activity ; prov:invalidated <urn:uuid:${TAKING}> ;
+  prov:wasAssociatedWith <${SUBJECT}> ; prov:startedAtTime "2025-05-03T00:00:00Z"^^xsd:dateTime .`,
+      );
+      assert.equal(answered(writer, true), 0, "the retraction took it back");
     },
   },
   "a Before that changes a lead": {

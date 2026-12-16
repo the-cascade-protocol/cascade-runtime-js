@@ -32,3 +32,90 @@ test("an entry's newest standing answer is the entry's, even where it has no ref
     .items[0]!;
   assert.equal("takingAnswer" in listed, false);
 });
+
+// Who is answered, from the same fixture: Albuterol and Ventolin's entry, Lisinopril, Warfarin and Amlodipine have an
+// answer that stands; Metformin's only answer was taken back, and Atorvastatin has none.
+
+const ANSWERED = ["albuterol", "amlodipine", "lisinopril", "warfarin"];
+const UNANSWERED = ["atorvastatin", "metformin"];
+
+test("answered keeps the entries a person's answer stands over and counts the same ones, one whose answers were all taken back or replaced away being as unanswered as one with none", async () => {
+  const store = await fixtureStore("a-persons-answer-beside-the-status");
+  new EntryRows(store.db).workOutAll();
+  const calls = new EntryCalls(store.db);
+  const names = (answered?: boolean) =>
+    calls
+      .entries({
+        kind: "medication",
+        sort: "name",
+        limit: 500,
+        ...(answered === undefined ? {} : { answered }),
+      })
+      .items.map(({ name }) => name);
+  assert.deepEqual(names(true), ANSWERED);
+  assert.deepEqual(names(false), UNANSWERED);
+  assert.deepEqual(names(), [...ANSWERED, ...UNANSWERED].sort());
+  const entries = (answered?: boolean) =>
+    calls
+      .counts({
+        kind: "medication",
+        ...(answered === undefined ? {} : { answered }),
+      })
+      .map(({ kind, entries: each }) => `${kind} ${each}`);
+  assert.deepEqual(entries(true), [`medication ${ANSWERED.length}`]);
+  assert.deepEqual(entries(false), [`medication ${UNANSWERED.length}`]);
+  assert.deepEqual(entries(), [
+    `medication ${ANSWERED.length + UNANSWERED.length}`,
+  ]);
+  // A page of the answered ones is the answered ones, and no more, from the first page to the last.
+  const seen: (string | null)[] = [];
+  for (
+    let page = calls.entries({ kind: "medication", answered: true, limit: 3 });
+    ;
+    page = calls.entries({
+      kind: "medication",
+      answered: true,
+      limit: 3,
+      cursor: page.next!,
+    })
+  ) {
+    seen.push(...page.items.map(({ name }) => name));
+    if (page.next === undefined) break;
+  }
+  assert.deepEqual(seen, ANSWERED);
+});
+
+test("answered is true or false, and only for a kind whose rows carry an answer: any other is refused with the kinds that do", async () => {
+  const store = await fixtureStore("a-persons-answer-beside-the-status");
+  new EntryRows(store.db).workOutAll();
+  const calls = new EntryCalls(store.db);
+  const refused = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return String((error as Error).message);
+    }
+    return "";
+  };
+  for (const answered of ["yes", 1, null, "true"])
+    assert.match(
+      refused(() =>
+        calls.entries({ kind: "medication", answered: answered as never }),
+      ),
+      /answered is true or false/,
+      String(answered),
+    );
+  for (const kind of [undefined, "allergy"]) {
+    const asked = { answered: true, ...(kind === undefined ? {} : { kind }) };
+    assert.match(
+      refused(() => calls.entries(asked)),
+      /answered is for the kinds whose rows carry an answer: medication/,
+      String(kind),
+    );
+    assert.match(
+      refused(() => calls.counts(asked)),
+      /answered is for the kinds whose rows carry an answer: medication/,
+      String(kind),
+    );
+  }
+});
