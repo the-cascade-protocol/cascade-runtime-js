@@ -205,7 +205,7 @@ async function inOrder<T, R>(
 
 /**
  * The records the files from number `first` on touch: those their records, revisions and versions are of; those named by
- * a judgment they file, take back (an act that invalidates it) or replace, or by a judgment of an agent they say is a
+ * a judgment they file, take back (an act that invalidates it, which brings back the judgments it replaced) or replace, or by a judgment of an agent they say is a
  * person, directly or by a revision of theirs; those with a revision an act such a judgment names brought, since a
  * ClockDiscounted may make that revision current (C7); and those whose current version names a patient profile such a
  * judgment names, or one they say is the subject, since whether those are left out of every entry turns on it.
@@ -236,6 +236,9 @@ class Touched {
        ON invalidated.activity = activity.iri WHERE activity.file >= ?`,
       `SELECT replaces.replaced AS iri FROM judgment JOIN judgment_replaces replaces
        ON replaces.judgment = judgment.iri WHERE judgment.file >= ?`,
+      `SELECT replaces.replaced AS iri FROM activity JOIN activity_invalidated invalidated
+       ON invalidated.activity = activity.iri JOIN judgment_replaces replaces ON replaces.judgment = invalidated.thing
+       WHERE activity.file >= ?`,
     );
     [this.#named] = each(
       "SELECT DISTINCT member FROM judgment_member WHERE judgment IN (SELECT value FROM json_each(?))",

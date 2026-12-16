@@ -9,6 +9,7 @@ import {
   type IncludeAsked,
   newPodStore,
 } from "../src/node.js";
+import { toCursor } from "../src/paging.js";
 import { ShortReferences } from "../src/short-references.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
@@ -1031,7 +1032,7 @@ describe("an include's fields list gives only the fields asked for, the same as 
   });
 });
 
-describe("a page sorted by date or by name keeps the order of its sort key then its iri, with entries that have no date and entries that share one, across pages and in both orders", () => {
+describe("a page sorted by date or by name keeps the order of its sort key, then the other of date and name, then its iri, with entries that have no date and entries that share a date or a name, across pages and in both orders", () => {
   let store: PodStore;
   before(async () => {
     store = await labsStore(10);
@@ -1040,17 +1041,28 @@ describe("a page sorted by date or by name keeps the order of its sort key then 
        UPDATE entry SET date_key = '2025-05-05' WHERE iri IN (SELECT iri FROM entry WHERE date_key IS NOT NULL ORDER BY iri LIMIT 4);
        UPDATE entry SET date_key = '2024-04-04' WHERE iri IN (SELECT iri FROM entry WHERE date_key = '2025-01-01' ORDER BY iri LIMIT 2);`,
     );
+    // Names that run against the iris, so that a tie is not already in the order of its iri.
+    const iris = store.db
+      .prepare("SELECT iri FROM entry ORDER BY iri")
+      .all()
+      .map((row) => String(row["iri"]));
+    const rename = store.db.prepare("UPDATE entry SET name = ? WHERE iri = ?");
+    for (const [at, iri] of iris.entries()) rename.run(`N${(9 - at) % 3}`, iri);
   });
 
-  it("lists the same ids as a sort by (key, iri) in either order, pages of two joined", () => {
+  it("lists the same ids as a sort by (key, the other of date and name, iri) in either order, pages of two joined", () => {
     const rows = store.db
       .prepare(
         "SELECT iri, name, date_key FROM entry WHERE kind = 'cascade:LaboratoryTestResult'",
       )
       .all();
     assert.equal(rows.length, 10);
+    const text = (row: Loose, column: string) => String(row[column] ?? "");
     const key = (row: Loose, sort: string) =>
-      String((sort === "date" ? row["date_key"] : row["name"]) ?? "");
+      (sort === "date"
+        ? [text(row, "date_key"), text(row, "name"), text(row, "iri")]
+        : [text(row, "name"), text(row, "date_key"), text(row, "iri")]
+      ).join("\u0000");
     const times = new Set(rows.map((row) => row["date_key"]));
     assert.ok(
       times.has(null) && times.size > 2,
@@ -1071,14 +1083,8 @@ describe("a page sorted by date or by name keeps the order of its sort key then 
       for (const order of ["asc", "desc"] as const) {
         const expected = [...rows]
           .sort((a, b) => {
-            const by =
-              key(a, sort) < key(b, sort)
-                ? -1
-                : key(a, sort) > key(b, sort)
-                  ? 1
-                  : 0;
-            const then = String(a["iri"]) < String(b["iri"]) ? -1 : 1;
-            return (by === 0 ? then : by) * (order === "asc" ? 1 : -1);
+            const by = key(a, sort) < key(b, sort) ? -1 : 1;
+            return by * (order === "asc" ? 1 : -1);
           })
           .map((row) => String(row["iri"]));
         const calls = new EntryCalls(store.db);
@@ -1100,26 +1106,49 @@ describe("a page sorted by date or by name keeps the order of its sort key then 
       }
   });
 
-  it("reads the second page from the index, with no sort of its own", () => {
+  it("refuses a cursor that holds two keys, as before the order was total, and one of another query", () => {
     const calls = new EntryCalls(store.db);
-    const first = calls.entries({ kind: "lab-result", sort: "date", limit: 2 });
-    assert.ok(first.next);
-    const { ran } = statementsRead(store, (db) =>
-      new EntryCalls(db).entries({
-        kind: "lab-result",
-        sort: "date",
-        limit: 2,
-        cursor: first.next,
-      }),
+    const query = { kind: "lab-result", sort: "name", order: "asc" };
+    assert.throws(
+      () =>
+        calls.entries({
+          kind: "lab-result",
+          cursor: toCursor(query, ["N0", "urn:cascade:entry:a"]),
+        }),
+      /not a cursor/,
     );
-    const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
-    assert.ok(page, "the page's query");
-    const plan = store.db
-      .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
-      .all(...(page.values as never[]))
-      .map((row) => String(row["detail"]))
-      .join("\n");
-    assert.match(plan, /USING INDEX/);
-    assert.doesNotMatch(plan, /TEMP B-TREE/, plan);
+    assert.throws(
+      () =>
+        calls.entries({
+          kind: "lab-result",
+          sort: "date",
+          cursor: toCursor(query, ["N0", "", "urn:cascade:entry:a"]),
+        }),
+      /another query/,
+    );
   });
+
+  for (const sort of ["date", "name"] as const)
+    it(`reads the second page of a sort by ${sort} from the index, with no sort of its own`, () => {
+      const calls = new EntryCalls(store.db);
+      const first = calls.entries({ kind: "lab-result", sort, limit: 2 });
+      assert.ok(first.next);
+      const { ran } = statementsRead(store, (db) =>
+        new EntryCalls(db).entries({
+          kind: "lab-result",
+          sort,
+          limit: 2,
+          cursor: first.next,
+        }),
+      );
+      const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+      assert.ok(page, "the page's query");
+      const plan = store.db
+        .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
+        .all(...(page.values as never[]))
+        .map((row) => String(row["detail"]))
+        .join("\n");
+      assert.match(plan, /USING INDEX/);
+      assert.doesNotMatch(plan, /TEMP B-TREE/, plan);
+    });
 });

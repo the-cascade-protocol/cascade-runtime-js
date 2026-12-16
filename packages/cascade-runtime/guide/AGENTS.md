@@ -359,7 +359,7 @@ if (labs.next)
 
 ### The store's calls
 
-- `entries({ kind, status, q, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
+- `entries({ kind, status, q, answered, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
   `name` and the one or two fields that make its kind useful (`status` and `criticality` for an allergy, `status` for a
   condition, `status` and `takingAnswer` for a medication, `status` and `date` for a dispense, `date` for a lab
   result, an observation, an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
@@ -375,7 +375,7 @@ if (labs.next)
   single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
   `variant-interpretation`, `report`, `note`, `dispense`. Left out, every kind. `status` keeps the entries with that
-  status. `q` keeps those whose name holds it, in any case. `sort` is `name` or `date`, `order` `asc` or `desc`; any
+  status. `q` keeps those whose name holds it, in any case. `answered` (`true` or `false`, for `kind: "medication"`, the kind whose rows carry `takingAnswer`) keeps the entries a person's answer to "are you taking this?" stands over, or those none stands over: read from a column of the entry, not worked out per row, so a page of 50 costs the same as without it; any other kind, none, or a word that is not `true` or `false` is refused. `sort` is `name` or `date`, `order` `asc` or `desc`, and every order is total: ties in the sort's key are broken by the other of date and name (a missing date or name first), then by the entry's id, each the same way round as `order`, so the same pod pages the same in every store; any
   other word, an unknown kind, a limit that is no whole number above 0, or a `fields` that is no list of words
   (`value`, `onsetDate`) is refused. `include` joins more to each row, a fixed list of names, each read in one query
   for the whole page and never one per row: `lead` (`{ record, statements }`, the lead's record and each statement of its
@@ -394,10 +394,10 @@ if (labs.next)
   `entry` it is in (`entryRef`), and the `judgments` naming it or one of its revisions, each with its `ref`, `verdict`,
   who made it (`by`), when (`at`), whether it `stands` and its `members`, every record, revision or profile it names, each as a reference. With `history: true`, every revision in the order the pod wrote them, each with
   its `ref` and its version's `versionRef`. It takes the record's full name too.
-- `counts({ kind, status, q })`: for each kind, how many records, how many with a current version, and how many entries, one query. The entries
-  are those `entries` lists. Given `status` or `q`, as `entries` takes them, they are those it lists with the same filters, and the records
-  and those with a current version are the records in them; `kind` keeps that kind's row alone. Only `pod.store` takes
-  the filters: `/api` and the model's tools do not.
+- `counts({ kind, status, q, answered })`: for each kind, how many records, how many with a current version, and how many entries, one query. The entries
+  are those `entries` lists. Given `status`, `q` or `answered`, as `entries` takes them, they are those it lists with the same filters, and the records
+  and those with a current version are the records in them; `kind` keeps that kind's row alone. `pod.store` and
+  `/api` take the filters; the model's tools do not.
 - `entriesOf(records)`: the entry of each record named, one query for all, as `record(ref).entry` and `entryRef` give it:
   `[{ record, entry, entryRef }]` in the order asked, with no row for a record in no entry or one the pod does not hold. Only
   `pod.store` has it.

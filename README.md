@@ -42,16 +42,16 @@ missing or out of date. Nothing derived is written into the pod.
 Apps and models read it through calls shaped like a plain REST API, in
 `packages/pod-store`:
 
-| Call                | What it gives                                                                 |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `entries`           | a page of entries, filtered by kind, status and name, sorted by name or date  |
-| `entry(id)`         | one entry, its records with the lead first, and each value with its source    |
-| `record(id)`        | one record, its current version, its entry, and with `history` every revision |
-| `counts`            | each kind's records and entries                                               |
-| `review`            | what waits on the person, one list with a kind on each item                   |
-| `imports`, `import` | the imports a page at a time, and one with what it wrote and did not carry    |
-| `subjects`          | whom the pod is about, and which profiles count as each one's                 |
-| `exportLens`        | the judgments that count when records are sent elsewhere                      |
+| Call                | What it gives                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| `entries`           | a page of entries, filtered by kind, status, name and answered, sorted by name or date |
+| `entry(id)`         | one entry, its records with the lead first, and each value with its source             |
+| `record(id)`        | one record, its current version, its entry, and with `history` every revision          |
+| `counts`            | each kind's records and entries                                                        |
+| `review`            | what waits on the person, one list with a kind on each item                            |
+| `imports`, `import` | the imports a page at a time, and one with what it wrote and did not carry             |
+| `subjects`          | whom the pod is about, and which profiles count as each one's                          |
+| `exportLens`        | the judgments that count when records are sent elsewhere                               |
 
 Writes (a judgment, its withdrawal, a note, an entry the person types) are
 calls too. The model's tools are the same calls. When you want the derived

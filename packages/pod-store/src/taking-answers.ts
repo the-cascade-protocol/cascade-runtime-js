@@ -8,6 +8,9 @@ const WORDS = {
   "cascade:NotSureIfTaking": "notSureIfTaking",
 } as const;
 
+/** The verdicts that answer it, as the store names them. */
+export const TAKING_VERDICTS: readonly string[] = Object.keys(WORDS);
+
 export type TakingWord = (typeof WORDS)[keyof typeof WORDS];
 
 /** One answer that stands over a member of an entry: the judgment and its person by full name, `at` as the pod states it. */
@@ -31,7 +34,7 @@ export class TakingAnswers {
   of(entries: readonly string[]): Map<string, readonly TakingAnswered[]> {
     const found = new Map<string, (TakingAnswered & { instant: string })[]>();
     if (entries.length === 0) return found;
-    const verdicts = Object.keys(WORDS);
+    const verdicts = TAKING_VERDICTS;
     const rows = this.db
       .prepare(
         `SELECT DISTINCT member.entry, judgment.iri AS judgment, judgment.verdict, judgment.attributed_to AS said_by,
