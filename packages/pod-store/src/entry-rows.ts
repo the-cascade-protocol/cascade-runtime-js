@@ -259,7 +259,7 @@ export interface EntryRow {
   readonly sources: number;
   /** The lead's current version. */
   readonly leadVersion: string;
-  /** What the lead's current version states of a result: its value and unit, and its interpretation codes as a JSON list. */
+  /** What the lead's current version states of a result: its value and unit; and the interpretation codes every member's current version states, as a JSON list. */
   readonly result: {
     readonly value: string | null;
     readonly unit: string | null;
@@ -592,7 +592,7 @@ export class EntryRows {
         entered: of.every((member) => member.handEntered === 1),
       });
     }
-    return this.#withClasses(this.#withResults(rows), written, stated);
+    return this.#withClasses(this.#withResults(rows, written), written, stated);
   }
 
   /**
@@ -641,14 +641,29 @@ export class EntryRows {
     );
   }
 
-  /** The rows with what each lead's current version states of a result, from two queries for all the rows. */
-  #withResults(rows: Map<string, EntryRow>): Map<string, EntryRow> {
+  /**
+   * The rows with what each lead's current version states of a result, and the interpretation codes every member's current
+   * version states, from a few queries for all the rows.
+   */
+  #withResults(
+    rows: Map<string, EntryRow>,
+    members: ReadonlyMap<string, readonly Member[]>,
+  ): Map<string, EntryRow> {
     if (rows.size === 0) return rows;
     const asked = JSON.stringify([
       ...new Set([...rows.values()].map(({ leadVersion }) => leadVersion)),
     ]);
+    // A flag is each record's own (#1420): every member's current version is read for one, not the lead's alone.
+    const versions = JSON.stringify([
+      ...new Set([
+        ...[...rows.values()].map(({ leadVersion }) => leadVersion),
+        ...[...members.values()].flatMap((of) =>
+          of.map(({ version }) => version),
+        ),
+      ]),
+    ]);
     const direct = new Map<string, Record<string, unknown>[]>();
-    for (const row of this.#results.all(asked)) {
+    for (const row of this.#results.all(versions)) {
       const version = String(row["version"]);
       direct.set(version, [...(direct.get(version) ?? []), row]);
     }
@@ -692,11 +707,33 @@ export class EntryRows {
           at("referenceRangeHigh", "ucumUnit"),
       };
     };
-    const withResult = (row: EntryRow): EntryRow => {
+    /** The interpretation codes a version states (`cascade:resultInterpretationCode`, else `cascade:flag`). */
+    const codesOf = (version: string): string[] => {
+      const terms = (term: string): string[] =>
+        (direct.get(version) ?? [])
+          .filter(
+            (each) =>
+              each["predicate"] === `cascade:${term}` &&
+              !String(each["object"]).startsWith("_:"),
+          )
+          .map((each) => objectOf(each));
+      const own = terms("resultInterpretationCode");
+      return own.length === 0 ? terms("flag") : own;
+    };
+    const withResult = (entry: string, row: EntryRow): EntryRow => {
       const said = direct.get(row.leadVersion) ?? [];
       const inside = nodes.get(row.leadVersion);
       const range = rangeOf(row);
-      if (said.length === 0 && inside === undefined)
+      // Every member's codes, each once, sorted as one version's are.
+      const flags = [
+        ...new Set(
+          [
+            row.leadVersion,
+            ...(members.get(entry) ?? []).map(({ version }) => version),
+          ].flatMap(codesOf),
+        ),
+      ].sort();
+      if (said.length === 0 && inside === undefined && flags.length === 0)
         return range === row.range ? row : { ...row, range };
       const first = (property: string) =>
         said.find((each) => each["predicate"] === `cascade:${property}`)?.[
@@ -716,7 +753,7 @@ export class EntryRows {
         low: within("resultValueRangeLow", "writtenValue"),
         high: within("resultValueRangeHigh", "writtenValue"),
       });
-      // A result that states none of its own shows a plain `cascade:value`, `unit` or `flag` term the version states.
+      // A result that states none of its own shows a plain `cascade:value` or `unit` term the version states.
       const terms = (term: string): string[] =>
         said
           .filter(
@@ -725,8 +762,6 @@ export class EntryRows {
               !String(each["object"]).startsWith("_:"),
           )
           .map((each) => objectOf(each));
-      const own = terms("resultInterpretationCode");
-      const flags = own.length === 0 ? terms("flag") : own;
       const shown = (own: unknown, term: string): string | null =>
         own != null ? String(own) : (terms(term)[0] ?? null);
       return {
@@ -740,7 +775,7 @@ export class EntryRows {
       };
     };
     return new Map(
-      [...rows].map(([entry, row]) => [entry, withResult(row)] as const),
+      [...rows].map(([entry, row]) => [entry, withResult(entry, row)] as const),
     );
   }
 }
