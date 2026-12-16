@@ -1152,3 +1152,71 @@ describe("a page sorted by date or by name keeps the order of its sort key, then
       assert.doesNotMatch(plan, /TEMP B-TREE/, plan);
     });
 });
+
+test("include members gives each medication member's structured dosages, and none for a member that states its dosage as text alone (#1421)", async () => {
+  const store = newPodStore();
+  const medication = (name: string, says: string, nodes = "") =>
+    `:${name} a cascade:PrescribedOrReportedMedication .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:drugName "lisinopril" ; ${says} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     ${nodes}`;
+  /** A structured dosage of `name`'s version: `dose` of `unit` (UCUM) `frequency` times in `period` `periodUnit`. */
+  const dosage = (
+    name: string,
+    dose: string,
+    unit: string,
+    frequency: string,
+    period: string,
+    periodUnit: string,
+  ) => ({
+    link: `cascade:structuredDosage :${name}D`,
+    nodes: `:${name}D cascade:dosageDoseQuantity :${name}Q ; cascade:dosageRepeatFrequency ${frequency} ;
+              cascade:dosageRepeatPeriod ${period} ; cascade:dosageRepeatPeriodUnit "${periodUnit}" .
+            :${name}Q cascade:writtenValue "${dose}" ; cascade:decimalValue ${dose} ; cascade:ucumUnit "${unit}" ;
+              cascade:unitText "${unit}" .`,
+  });
+  const a = dosage("a", "10", "mg", "1", "1", "d");
+  const b = dosage("b", "20", "mg", "2", "1", "d");
+  await loadTurtle(
+    store,
+    "dosages.ttl",
+    `:subject a cascade:Subject . :person a prov:Person .
+     ${medication("a", a.link, a.nodes)}
+     ${medication("b", b.link, b.nodes)}
+     ${medication("c", `cascade:dosage "Take one a day"`)}
+     :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a , :b ;
+       prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  const members = (
+    new EntryCalls(store.db).entries({
+      kind: "medication",
+      fields: ["id"],
+      include: ["members"],
+    }).items as unknown as { members: Loose[] }[]
+  )
+    .flatMap((item) => item.members)
+    .map((member) => [
+      String(member["record"]).replace("urn:x:", ""),
+      member["dosages"],
+    ])
+    .sort(([x], [y]) => String(x).localeCompare(String(y)));
+  const shown = (dose: string, frequency: string): Loose[] => [
+    {
+      dose,
+      doseUnit: "mg",
+      doseUnitText: "mg",
+      frequency,
+      period: "1",
+      periodUnit: "d",
+    },
+  ];
+  assert.deepEqual(members, [
+    ["a", shown("10", "1")],
+    ["b", shown("20", "2")],
+    ["c", undefined],
+  ]);
+});
