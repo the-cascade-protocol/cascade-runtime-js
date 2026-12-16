@@ -1220,3 +1220,80 @@ test("include members gives each medication member's structured dosages, and non
     ["c", undefined],
   ]);
 });
+
+test("include members gives a dose's comparator, leaves out a key not stated, keeps several dosages in order, and gives none to a non-medication member (#1421)", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "dosages-more.ttl",
+    `:subject a cascade:Subject .
+     :m a cascade:PrescribedOrReportedMedication .
+     :mV prov:specializationOf :m ; cascade:patient :subject ; cascade:drugName "ibuprofen" ;
+       cascade:structuredDosage :mD1 , :mD2 .
+     :mR a cascade:Revision ; cascade:revisionOf :m ; cascade:version :mV ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :mD1 cascade:dosageDoseQuantity :mQ1 ; cascade:dosageRepeatFrequency 3 .
+     :mQ1 cascade:writtenValue "2" ; cascade:quantityComparator "<=" ; cascade:unitText "tablet" .
+     :mD2 cascade:dosageDoseQuantity :mQ2 .
+     :mQ2 cascade:writtenValue "1" ; cascade:ucumUnit "mg" .
+     :c a cascade:Condition .
+     :cV prov:specializationOf :c ; cascade:patient :subject ; cascade:conditionName "asthma" ;
+       cascade:structuredDosage :cD .
+     :cR a cascade:Revision ; cascade:revisionOf :c ; cascade:version :cV ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :cD cascade:dosageRepeatFrequency 9 .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  const dosagesOf = (kind: string): unknown =>
+    (
+      new EntryCalls(store.db).entries({
+        kind,
+        fields: ["id"],
+        include: ["members"],
+      }).items as unknown as { members: Loose[] }[]
+    )[0]?.members[0]?.["dosages"];
+  const shown = dosagesOf("medication") as Loose[];
+  assert.equal(shown.length, 2);
+  const [one, two] = shown;
+  assert.deepEqual(one, {
+    dose: "2",
+    doseComparator: "<=",
+    doseUnitText: "tablet",
+    frequency: "3",
+  });
+  assert.deepEqual(two, { dose: "1", doseUnit: "mg" });
+  assert.equal(dosagesOf("condition"), undefined);
+});
+
+test("include members with fields gives dosages only when a dosage term is asked (#1421)", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "dosages-fields.ttl",
+    `:subject a cascade:Subject .
+     :m a cascade:PrescribedOrReportedMedication .
+     :mV prov:specializationOf :m ; cascade:patient :subject ; cascade:drugName "lisinopril" ;
+       cascade:structuredDosage :mD .
+     :mR a cascade:Revision ; cascade:revisionOf :m ; cascade:version :mV ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     :mD cascade:dosageRepeatFrequency 1 .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  const member = (fields?: string[]): Loose | undefined =>
+    (
+      new EntryCalls(store.db).entries({
+        kind: "medication",
+        fields: ["id"],
+        include: [
+          fields === undefined ? "members" : { name: "members", fields },
+        ],
+      }).items as unknown as { members: Loose[] }[]
+    )[0]?.members[0];
+  assert.ok(member()?.["dosages"]);
+  assert.equal(member(["drugName"])?.["dosages"], undefined);
+  assert.ok(member(["structuredDosage"])?.["dosages"]);
+});
