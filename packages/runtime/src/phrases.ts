@@ -501,6 +501,15 @@ const FIELDS: Readonly<Record<string, Field>> = {
     of: "version",
     thing: true,
   },
+  interpretation: {
+    predicates: [`${CASCADE}resultInterpretationCode`],
+    of: "version",
+    shows: ({ value }) => localName(value),
+  },
+  "dose text": {
+    predicates: [`${CASCADE}dosageInstructionText`],
+    of: "version",
+  },
 };
 
 const recordField = (words: string): Field | undefined =>
