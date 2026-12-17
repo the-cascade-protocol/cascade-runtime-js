@@ -13,6 +13,7 @@ import {
 } from "@cascade-runtime/runtime";
 import {
   IN_THIS_THREAD,
+  nameOfRows,
   PROV,
   REVISION_OF,
   SPECIALIZATION_OF,
@@ -109,15 +110,22 @@ function stemOf(version: string): string | undefined {
 }
 
 /**
- * Whether the files hold a version's rows already: written whole after the version verified, by this app, another on the
- * same shared folder, or a run, so a version held is neither downloaded nor verified again.
+ * Whether the files hold a version's rows whole: a file of that name whose text gives the version's name (N12), so that a
+ * file cut short, empty or changed, by this app, another on the same shared folder, a run, or a copy from elsewhere, is
+ * not taken for the version. What is held is then neither downloaded nor verified again.
  */
-async function holdsRows(files: Files, stem: string): Promise<boolean> {
-  const path = `${stem}.ttl`;
+async function holdsRows(
+  files: Files,
+  stem: string,
+  version: string,
+  series: string,
+  previous: string | undefined,
+): Promise<boolean> {
+  const bytes = await files.read(`${stem}.ttl`);
   return (
-    (files.readRange === undefined
-      ? await files.read(path)
-      : await files.readRange(path, 0, 1)) !== undefined
+    bytes !== undefined &&
+    (await nameOfRows(new TextDecoder().decode(bytes), series, previous)) ===
+      version
   );
 }
 
@@ -238,7 +246,17 @@ export async function checkFeed(
       continue;
     }
     const named = stemOf(version.value);
-    if (named === undefined || !(await holdsRows(context.files, named))) {
+    const previous = catalog.objects(version, REVISION_OF)[0]?.value;
+    if (
+      named === undefined ||
+      !(await holdsRows(
+        context.files,
+        named,
+        version.value,
+        series.value,
+        previous,
+      ))
+    ) {
       const [distribution] = catalog.objects(version, `${DCAT}distribution`);
       const [url] =
         distribution === undefined
@@ -268,7 +286,7 @@ export async function checkFeed(
         checksum: checksum.value,
         version: version.value,
         series: series.value,
-        previous: catalog.objects(version, REVISION_OF)[0]?.value,
+        previous,
         foundBy: terms.foundBy.get(kind) ?? [],
         uriSpaces: terms.uriSpaces,
       });

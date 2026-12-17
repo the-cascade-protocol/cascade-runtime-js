@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -8,15 +9,19 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
+import { promisify } from "node:util";
 import {
   canonical,
   fileStem,
+  type Files,
   MemoryFiles,
   ntriples,
   OxigraphStore,
+  References,
+  tableTerms,
   type Triple,
 } from "@cascade-runtime/runtime";
 import {
@@ -25,6 +30,10 @@ import {
   FolderFiles,
 } from "@cascade-runtime/runtime/node";
 import { partsOf, type ResolvedParts } from "../src/node/resolved.js";
+import { derivationsOf } from "../src/tables/derived-names.js";
+import { TablesFiles } from "../src/tables/references-index.js";
+import { SplitFiles } from "../src/tables/split-files.js";
+import { VersionIndexes } from "../src/tables/version-indexes.js";
 import { Tables, versionName, writeStarterCopies } from "../src/tables.js";
 
 // The version files of the reference tables are kept once per machine, in one folder shared by every pods folder; a
@@ -34,6 +43,9 @@ import { Tables, versionName, writeStarterCopies } from "../src/tables.js";
 const FEED = "https://tables.example/feed.ttl";
 const SERIES = "urn:uuid:4a1e2c3d-4b5a-4c6d-8e7f-a1b2c3d4e5f6";
 const LOINC = "http://loinc.org/rdf/";
+const SKOS = "http://www.w3.org/2004/02/skos/core#";
+const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+const CODE_NAMES = "https://ns.cascadeprotocol.org/cascade#CodeNames";
 const STATE = ["references.ttl", "tables.json"];
 const TURTLE = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> .
 @prefix loinc: <${LOINC}> .
@@ -160,6 +172,22 @@ after(() => rm(scratch, { recursive: true, force: true }));
 const everything = (folder: string): Promise<string[]> =>
   readdir(folder).then((names) => names.sort());
 
+/** Of one version filled by two at once: its files are all in the store, one of each, and none is half written. */
+async function assertFilledOnce(store: string, version: string): Promise<void> {
+  const stem = fileStem(version);
+  const names = await everything(store);
+  assert.deepEqual(
+    names.filter((name) => name.startsWith(stem)),
+    names,
+    "something else is in the store",
+  );
+  assert.equal(names.filter((name) => name === `${stem}.ttl`).length, 1);
+  assert.deepEqual(
+    names.filter((name) => /\.writing$/.test(name)),
+    [],
+  );
+}
+
 describe("Keeping the reference tables once for the machine · the shared store", () => {
   describe("given two pods folders on one store", () => {
     it("writes each version's files once, and leaves only the state files beside the pods", async () => {
@@ -226,20 +254,195 @@ describe("Keeping the reference tables once for the machine · the shared store"
         ),
       ];
       await Promise.all([one.start(), two.start()]);
-      const stem = fileStem(first.versions[0]!);
-      const names = await everything(store);
-      assert.deepEqual(
-        names.filter((name) => name.startsWith(stem)),
-        names,
-        "something else is in the store",
-      );
-      assert.equal(names.filter((name) => name === `${stem}.ttl`).length, 1);
-      assert.deepEqual(
-        names.filter((name) => /\.writing$/.test(name)),
-        [],
-      );
+      await assertFilledOnce(store, first.versions[0]!);
       assert.equal((await one.search(SERIES, "potassium")).found.length, 1);
       assert.equal((await two.search(SERIES, "potassium")).found.length, 1);
+    });
+
+    it("does the same when the other fill is in another process", async () => {
+      const store = join(scratch, "processes", "store");
+      const folder = join(scratch, "processes", "starter");
+      const copies = new FolderFiles(folder);
+      for (const path of await starter.list(""))
+        await copies.write(path, (await starter.read(path))!);
+      const child = promisify(execFile)(
+        process.execPath,
+        [
+          fileURLToPath(new URL("./shared-tables-child.js", import.meta.url)),
+          folder,
+          store,
+          join(scratch, "processes", "child", ".tables"),
+        ],
+        { env: { ...process.env, CASCADE_TABLES_STORE: store } },
+      );
+      const mine = (await partsOver(store, first)).tablesIn(
+        join(scratch, "processes", "mine", ".tables"),
+      );
+      await Promise.all([child, mine.start()]);
+      await assertFilledOnce(store, first.versions[0]!);
+      assert.equal((await mine.search(SERIES, "potassium")).found.length, 1);
+    });
+  });
+
+  describe("given a rows file in the store that is not the version's rows", () => {
+    for (const [what, planted] of [
+      ["empty", () => ""],
+      ["cut short", (rows: string) => rows.slice(0, 50)],
+    ] as const)
+      it(`is not taken for them when it is ${what}: the rows are downloaded, verified and written over it`, async () => {
+        const feed = await feedOf([POTASSIUM, `${POTASSIUM}\n${SODIUM}`]);
+        const [older, newer] = feed.versions;
+        const store = join(scratch, "planted", what, "store");
+        const tables = (await partsOver(store, feed)).tablesIn(
+          join(scratch, "planted", what, "pods", ".tables"),
+        );
+        await tables.start();
+        const shared = new FolderFiles(store);
+        const rows = new TextDecoder().decode(
+          (await shared.read(`${fileStem(older!)}.ttl`))!,
+        );
+        await shared.write(
+          `${fileStem(newer!)}.ttl`,
+          new TextEncoder().encode(planted(rows)),
+        );
+        assert.deepEqual((await tables.check())[0]?.kept, [newer]);
+        assert.equal(feed.downloads.length, 1, "the rows held were trusted");
+        assert.equal((await tables.search(SERIES, "sodium")).found.length, 1);
+        assert.equal(
+          (await tables.search(SERIES, "potassium")).found.length,
+          1,
+        );
+      });
+  });
+
+  describe("given two vocabularies that find a kind's rows by different properties, on one store", () => {
+    it("each keeps and reads the index built for its own", async () => {
+      const store = join(scratch, "vocabularies", "store");
+      const pods = join(scratch, "vocabularies", "pods", ".tables");
+      await (await partsOver(store, first)).tablesIn(pods).start();
+      const base = await partsOf(components);
+      const found = await tableTerms(base.vocabulary, base.newStore);
+      const [version] = first.versions;
+      const open = async (foundBy: string[]): Promise<VersionIndexes> => {
+        const terms = {
+          ...found,
+          foundBy: new Map([[CODE_NAMES, foundBy]]),
+          uriSpaces: [LOINC],
+        };
+        const derived = await derivationsOf(terms);
+        const files = new SplitFiles(
+          new FolderFiles(pods),
+          new FolderFiles(store),
+          async () => derived,
+        );
+        const references = await References.of(
+          new TablesFiles(files, base.vocabulary),
+          "",
+          base.newStore,
+          undefined,
+          { canonical: true },
+        );
+        return new VersionIndexes({
+          options: {
+            files,
+            feeds: [],
+            vocabulary: base.vocabulary,
+            newStore: base.newStore,
+          },
+          files,
+          references: async () => references,
+          terms: async () => terms,
+        });
+      };
+      const code = `${LOINC}2823-3`;
+      const byLabel = [`${CASCADE}RowSubject`, `${SKOS}prefLabel`];
+      const byOther = [`${SKOS}altLabel`];
+      assert.ok((await (await open(byLabel)).codesIn(version!)).has(code));
+      assert.equal((await (await open(byOther)).codesIn(version!)).size, 0);
+      assert.ok((await (await open(byLabel)).codesIn(version!)).has(code));
+      assert.equal(
+        (await everything(store)).filter((name) => name.endsWith(".codes.json"))
+          .length,
+        2,
+        "two vocabularies wrote one file",
+      );
+    });
+  });
+
+  describe("given a listing that cannot be written", () => {
+    it("is read all the same, from the rows, and the failure is said without a path", async () => {
+      const folder = join(scratch, "unwritable", ".tables");
+      const inner = new FolderFiles(folder);
+      let refusing = false;
+      const files: Files = {
+        iri: inner.iri,
+        read: (path) => inner.read(path),
+        list: (path) => inner.list(path),
+        write: async (path, bytes) => {
+          if (refusing && path.endsWith(".listed.json"))
+            throw Object.assign(new Error("held by another program"), {
+              code: "EPERM",
+            });
+          return inner.write(path, bytes);
+        },
+      };
+      const base = await partsOf(components);
+      const options = {
+        files,
+        feeds: [FEED],
+        vocabulary: base.vocabulary,
+        newStore: base.newStore,
+      };
+      await new Tables({ ...options, starter }).start();
+      await inner.remove([`${fileStem(first.versions[0]!)}.listed.json`]);
+      const tables = new Tables(options);
+      refusing = true;
+      const warned = mock.method(globalThis.console, "warn", () => undefined);
+      try {
+        const { found } = await tables.search(SERIES, "potassium");
+        assert.deepEqual(
+          found.map(({ code }) => code),
+          [`${LOINC}2823-3`],
+        );
+        assert.ok(warned.mock.callCount() > 0, "the failure was not said");
+        for (const { arguments: said } of warned.mock.calls)
+          assert.ok(!String(said[0]).includes(scratch), "a path was said");
+      } finally {
+        warned.mock.restore();
+      }
+    });
+  });
+
+  describe("given a shared folder that refuses a write of rows", () => {
+    it("writes them as any other file only where it holds no hard links, and stops for any other error", async () => {
+      const outcome = async (code: string): Promise<string> => {
+        const written: string[] = [];
+        const shared = {
+          iri: "urn:test:shared/",
+          read: async () => undefined,
+          list: async () => [],
+          write: async (path: string) => {
+            written.push(path);
+          },
+          writeNew: async () => {
+            throw Object.assign(new Error(code), { code });
+          },
+        } as Files;
+        const files = new SplitFiles(
+          new MemoryFiles("urn:test:state/"),
+          shared,
+        );
+        try {
+          await files.write("x.ttl", new Uint8Array([1]));
+        } catch (error) {
+          return `stopped ${(error as NodeJS.ErrnoException).code}`;
+        }
+        return `wrote ${written.join()}`;
+      };
+      for (const code of ["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])
+        assert.equal(await outcome(code), "wrote x.ttl", code);
+      for (const code of ["ENOSPC", "EACCES", "EIO"])
+        assert.equal(await outcome(code), `stopped ${code}`, code);
     });
   });
 
@@ -325,6 +528,10 @@ describe("Keeping the reference tables once for the machine · the shared store"
           "cascade-runtime",
           "tables",
         ),
+      );
+      assert.equal(
+        at("linux", { CASCADE_TABLES_STORE: "relative/store" }),
+        resolve("relative/store"),
       );
       assert.equal(
         at("linux", { XDG_DATA_HOME: join(scratch, "data") }),

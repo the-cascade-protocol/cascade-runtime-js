@@ -86,6 +86,22 @@ function nameOver(
   return documentName(new TextEncoder().encode(`${named.join("\n")}\n`));
 }
 
+/**
+ * The name (N12) the N-Triples text of a version's rows gives it, over its series and the version it revises: what a
+ * version's name is when the text is its rows whole, and another name when it is anything else.
+ */
+export function nameOfRows(
+  text: string,
+  series: string,
+  previous: string | undefined,
+): Promise<string> {
+  return nameOver(
+    text.split("\n").filter((line) => line !== ""),
+    series,
+    previous,
+  );
+}
+
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)]

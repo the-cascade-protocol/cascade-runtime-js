@@ -1,6 +1,6 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { Files } from "@cascade-runtime/runtime";
 import { FolderFiles } from "@cascade-runtime/runtime/node";
 
@@ -23,8 +23,9 @@ interface Where {
 
 /**
  * The folder the reference tables' version files are kept in, one for every pods folder of the user: the one named,
- * else the one `CASCADE_TABLES_STORE` names, else the system's folder for an app's local data. Local, not roaming, and
- * not a cache the system may empty: the files are large and can be rebuilt, but not by every login. A sandboxed macOS
+ * else the one `CASCADE_TABLES_STORE` names, else the system's folder for an app's local data. A relative folder is made
+ * absolute against the process's own folder, as `configureTables`' is.
+ * Local, not roaming, and not a cache the system may empty: the files are large and can be rebuilt, but not by every login. A sandboxed macOS
  * app's home is its container, so the folder is the app's own.
  */
 export function tablesStoreFolder({
@@ -33,9 +34,9 @@ export function tablesStoreFolder({
   platform = process.platform,
   home = homedir(),
 }: Where = {}): string {
-  if (configured !== undefined && configured !== "") return configured;
+  if (configured !== undefined && configured !== "") return resolve(configured);
   const named = env[TABLES_STORE];
-  if (named !== undefined && named !== "") return named;
+  if (named !== undefined && named !== "") return resolve(named);
   const own = join("cascade-runtime", "tables");
   if (platform === "win32")
     return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), own);

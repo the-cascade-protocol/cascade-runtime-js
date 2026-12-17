@@ -17,6 +17,26 @@ import { TablesFiles } from "./references-index.js";
 import { LISTED } from "./starter.js";
 import type { TablesContext } from "./types.js";
 
+/**
+ * Writes a file derived from a version's rows, which a read made already: a listing or an index is a cache, so one that
+ * cannot be written (a rename another program's hold on the file refuses, a full disk) leaves the next read to make it
+ * again, and fails nothing. Said once on the console, with the error's code and no path.
+ */
+async function keepQuietly(
+  files: Files,
+  path: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  try {
+    await files.write(path, bytes);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    globalThis.console.warn(
+      `A reference table's derived file was not kept (${code ?? "an error"}); it is made again at the next read.`,
+    );
+  }
+}
+
 /** What `make` gives for the key, made at the first call and kept; one that fails is made again at the next. */
 function once<T>(
   made: Map<string, Promise<T>>,
@@ -164,8 +184,11 @@ export class VersionIndexes {
     if (kept !== undefined) return kept;
     const made = rowsByCode(termsOfRows(await references.text(version)), by);
     if (made === undefined) return new Map();
-    await this.#context.files.write(`${stemOf(version)}${CODES}`, made);
-    return (await references.codes(version, by)) ?? new Map();
+    await keepQuietly(this.#context.files, `${stemOf(version)}${CODES}`, made);
+    const { rows } = JSON.parse(new TextDecoder().decode(made)) as {
+      rows: Record<string, string[]>;
+    };
+    return new Map(Object.entries(rows));
   }
 
   /** The codes the versions list, as one list in the order of their notations; made once for the versions. */
@@ -279,7 +302,11 @@ export class VersionIndexes {
         const listed = await (
           this.#context.options.work ?? IN_THIS_THREAD
         ).listed(await this.#rows(version), uriSpaces);
-        await this.#context.files.write(`${stemOf(version)}${LISTED}`, listed);
+        await keepQuietly(
+          this.#context.files,
+          `${stemOf(version)}${LISTED}`,
+          listed,
+        );
         return listed;
       })();
       const made = listing;

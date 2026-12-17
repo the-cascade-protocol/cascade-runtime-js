@@ -9,6 +9,7 @@ import {
   importersNamed,
   MemoryFiles,
   OxigraphStore,
+  type StoreFactory,
   type TablesSettings,
   tablesSettings,
   withTables,
@@ -28,6 +29,7 @@ import {
 } from "@cascade-runtime/runtime/node";
 import { adaptersLoaded, type Parts } from "../pod.js";
 import { Tables } from "../tables.js";
+import { derivationsIn } from "../tables/derived-names.js";
 import { SplitFiles } from "../tables/split-files.js";
 import { acceptOptions } from "../options.js";
 import { builderAt, localBuilds, withFiles } from "./builders.js";
@@ -118,12 +120,18 @@ export const configuredTablesStore = (): string | undefined => configuredStore;
  * The tables' files for a pods folder's `.tables/`: its state there, and the version files in the shared folder, which
  * is `store` when given, else the one `CASCADE_TABLES_STORE` names, else the system's folder for an app's local data.
  */
-export function tablesFilesIn(folder: string, store?: string): Files {
+export function tablesFilesIn(
+  folder: string,
+  vocabulary: Files,
+  newStore: StoreFactory,
+  store?: string,
+): Files {
   return new SplitFiles(
     new FolderFiles(absolute(folder)),
     sharedTables(
       tablesStoreFolder(store === undefined ? {} : { configured: store }),
     ),
+    () => derivationsIn(vocabulary, newStore),
   );
 }
 
@@ -232,7 +240,7 @@ export async function partsOf(
     tables: tablesOver(new MemoryFiles("urn:cascade:tables/")),
     tablesIn: (folder) =>
       tablesOver(
-        tablesFilesIn(folder, options.store),
+        tablesFilesIn(folder, files, newStore, options.store),
         dirname(absolute(folder)),
       ),
     newStore,

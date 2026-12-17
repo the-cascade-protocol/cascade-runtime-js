@@ -207,7 +207,12 @@ export async function kitStory(
 export async function heldTables(folder: string): Promise<Tables> {
   const { local, newStore } = await installedParts();
   return new Tables({
-    files: tablesFilesIn(folder, configuredTablesStore()),
+    files: tablesFilesIn(
+      folder,
+      local.files,
+      newStore,
+      configuredTablesStore(),
+    ),
     feeds: [],
     vocabulary: local.files,
     newStore,
