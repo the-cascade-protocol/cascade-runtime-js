@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import {
+  openPod,
+  type Pod,
+  readStore,
+  type ReadAsk as Asked,
+} from "cascade-runtime";
+import type {
+  EntrySummary,
+  Page,
+  ReadAnswer,
+  ReadAsk,
+} from "cascade-runtime/reads";
+import type * as Store from "@cascade-runtime/pod-store";
+import { kitDownload } from "cascade-runtime/fixtures";
+import { claimingImport } from "./claiming.js";
+import { removed } from "./settled.js";
+import { APP, subjectSession, written } from "./writing.js";
+
+// The store's reads by name, as an app that is a separate process asks for them: `cascade-runtime/reads` names each read's
+// ask and answer in one file that imports nothing, `readStore` answers an ask with the store's own value or `{ refused }`,
+// and `pod.revision()` says whether an answer read before is still the pod's. The pod is Priya Natarajan's Kestrel Harbor
+// C-CDA, claimed, in a sealed pod in a folder, opened as an app opens one.
+
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+    ? true
+    : false;
+
+/** Each read's ask and answer in `cascade-runtime/reads` are the store's own, so the file cannot drift from the store. */
+const SAME: [
+  Equal<ReadAnswer<{ read: "entries" }>, Page<EntrySummary>>,
+  Equal<Page<EntrySummary>, Store.Page<Store.EntrySummary>>,
+  Equal<
+    ReadAnswer<{ read: "entry" }>,
+    NonNullable<ReturnType<Store.StoreCalls["entry"]>> | null
+  >,
+  Equal<
+    ReadAnswer<{ read: "record" }>,
+    NonNullable<ReturnType<Store.StoreCalls["record"]>> | null
+  >,
+  Equal<ReadAnswer<{ read: "counts" }>, ReturnType<Store.StoreCalls["counts"]>>,
+  Equal<
+    ReadAnswer<{ read: "imports" }>,
+    ReturnType<Store.StoreCalls["imports"]>
+  >,
+  Equal<
+    ReadAnswer<{ read: "import" }>,
+    NonNullable<ReturnType<Store.StoreCalls["import"]>> | null
+  >,
+  Equal<
+    ReadAnswer<{ read: "entriesOf" }>,
+    ReturnType<Store.StoreCalls["entriesOf"]>
+  >,
+  Equal<ReadAnswer<{ read: "notes" }>, ReturnType<Store.StoreCalls["notes"]>>,
+  Equal<
+    Omit<Extract<ReadAsk, { read: "entries" }>, "read">,
+    Store.EntriesAsked
+  >,
+  Equal<
+    Omit<Extract<ReadAsk, { read: "counts" }>, "read">,
+    NonNullable<Parameters<Store.StoreCalls["counts"]>[0]>
+  >,
+  Equal<
+    Omit<Extract<ReadAsk, { read: "entry" }>, "read" | "id">,
+    NonNullable<Parameters<Store.StoreCalls["entry"]>[1]>
+  >,
+  Equal<
+    Omit<Extract<ReadAsk, { read: "record" }>, "read" | "id">,
+    NonNullable<Parameters<Store.StoreCalls["record"]>[1]>
+  >,
+  Equal<
+    Omit<Extract<ReadAsk, { read: "imports" }>, "read">,
+    NonNullable<Parameters<Store.StoreCalls["imports"]>[0]>
+  >,
+  Equal<
+    Omit<Extract<ReadAsk, { read: "notes" }>, "read">,
+    NonNullable<Parameters<Store.StoreCalls["notes"]>[0]>
+  >,
+  Equal<Asked, ReadAsk>,
+] = [
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+];
+
+const READS = fileURLToPath(new URL("../../src/reads.ts", import.meta.url));
+const MANIFEST = fileURLToPath(new URL("../../package.json", import.meta.url));
+
+describe("The read contract, `cascade-runtime/reads`", () => {
+  it("is the store's own asks and answers, read by read", () => {
+    assert.ok(SAME.every((same) => same));
+  });
+
+  it("is a subpath that holds types and no code", async () => {
+    const { exports } = JSON.parse(await readFile(MANIFEST, "utf8")) as {
+      exports: Record<string, unknown>;
+    };
+    assert.deepEqual(exports["./reads"], { types: "./dist/src/reads.d.ts" });
+  });
+
+  it("is one declaration file that imports nothing and type-checks alone, so an app can keep a copy of it", async () => {
+    const { outputText, diagnostics } = ts.transpileDeclaration(
+      await readFile(READS, "utf8"),
+      {
+        fileName: READS,
+        compilerOptions: { isolatedDeclarations: true, strict: true },
+      },
+    );
+    assert.deepEqual(diagnostics ?? [], []);
+    assert.doesNotMatch(outputText, /^\s*import\b|\bimport\(|\brequire\(/m);
+    assert.match(outputText, /export type ReadAsk\b/);
+
+    const copy = join("copy", "reads.d.ts");
+    const options: ts.CompilerOptions = {
+      strict: true,
+      noEmit: true,
+      types: [],
+      target: ts.ScriptTarget.ES2023,
+      lib: ["lib.es2023.d.ts"],
+    };
+    const host = ts.createCompilerHost(options);
+    const read = host.getSourceFile.bind(host);
+    host.getSourceFile = (name, ...rest) =>
+      name === copy
+        ? ts.createSourceFile(name, outputText, ts.ScriptTarget.ES2023)
+        : read(name, ...rest);
+    const exists = host.fileExists.bind(host);
+    host.fileExists = (name) => name === copy || exists(name);
+    const program = ts.createProgram([copy], options, host);
+    assert.deepEqual(
+      ts
+        .getPreEmitDiagnostics(program)
+        .map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")),
+      [],
+    );
+  });
+});
+
+describe("Reading a pod by name, `readStore(store, ask)`, and its revision, `pod.revision()`", () => {
+  let pods: string;
+  let pod: Pod;
+  let opened: string;
+  let imported: string;
+  before(async () => {
+    pods = await mkdtemp(join(tmpdir(), "read-contract-"));
+    pod = await openPod(join(pods, "priya"), {
+      secret: "t-shirt abacus yo-yo zoom drop-down felt-tip",
+      app: APP,
+    });
+    await pod.opened;
+    opened = await pod.revision();
+    written(
+      await claimingImport(
+        pod,
+        await subjectSession(pod),
+        await kitDownload(
+          "priya-natarajan",
+          "kestrel-harbor-health-summary.xml",
+        ),
+      ),
+    );
+    imported = await pod.revision();
+  });
+  after(async () => {
+    await pod.close();
+    await removed(pods);
+  });
+
+  it("answers each of the eight reads with the store's own value", () => {
+    const { store } = pod;
+    const [entry] = store.entries({ kind: "allergy" }).items;
+    const shown = store.entry(entry!.ref!, { include: ["members"] });
+    const record = shown!.members[0]!.record;
+    const [act] = store.imports({}).items;
+    const asks: [ReadAsk, unknown][] = [
+      [
+        { read: "entries", kind: "allergy", fields: ["sources"] },
+        store.entries({ kind: "allergy", fields: ["sources"] }),
+      ],
+      [{ read: "entry", id: entry!.ref!, include: ["members"] }, shown],
+      [
+        { read: "record", id: record, history: true },
+        store.record(record, { history: true }),
+      ],
+      [{ read: "counts", kind: "allergy" }, store.counts({ kind: "allergy" })],
+      [{ read: "imports", order: "desc" }, store.imports({ order: "desc" })],
+      [{ read: "import", id: act!.id }, store.import(act!.id)],
+      [
+        { read: "entriesOf", records: [record, "urn:x:none"] },
+        store.entriesOf([record, "urn:x:none"]),
+      ],
+      [{ read: "notes", limit: 5 }, store.notes({ limit: 5 })],
+    ];
+    for (const [ask, direct] of asks)
+      assert.deepEqual(readStore(store, ask), direct, ask.read);
+  });
+
+  it("answers null for an entry, a record or an import the pod does not hold", () => {
+    for (const read of ["entry", "record", "import"] as const)
+      assert.equal(readStore(pod.store, { read, id: "urn:x:none" }), null);
+  });
+
+  it("answers an ask the store refuses, or a read it does not have, as `{ refused }` with the refusal's words", () => {
+    const why = (call: () => unknown): string => {
+      try {
+        call();
+      } catch (error) {
+        return (error as Error).message;
+      }
+      assert.fail("the store did not refuse it");
+    };
+    assert.deepEqual(readStore(pod.store, { read: "entries", limit: 0 }), {
+      refused: why(() => pod.store.entries({ limit: 0 })),
+    });
+    const unknown = readStore(pod.store, {
+      read: "activity",
+    } as unknown as ReadAsk);
+    assert.ok("refused" in unknown);
+    assert.match(unknown.refused, /activity/);
+  });
+
+  it("gives the pod's revision as a string that a write changes and a read does not", async () => {
+    assert.equal(typeof opened, "string");
+    assert.notEqual(imported, opened);
+    readStore(pod.store, { read: "entries" });
+    pod.store.counts();
+    assert.equal(await pod.revision(), imported);
+  });
+});
