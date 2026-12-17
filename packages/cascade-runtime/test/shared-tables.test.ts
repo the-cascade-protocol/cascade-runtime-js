@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import {
   canonical,
   fileStem,
+  rowsByCode,
   type Files,
   MemoryFiles,
   ntriples,
@@ -30,7 +31,7 @@ import {
   FolderFiles,
 } from "@cascade-runtime/runtime/node";
 import { partsOf, type ResolvedParts } from "../src/node/resolved.js";
-import { derivationsOf } from "../src/tables/derived-names.js";
+import { CODES_FORMAT, derivationsOf } from "../src/tables/derived-names.js";
 import { TablesFiles } from "../src/tables/references-index.js";
 import { SplitFiles } from "../src/tables/split-files.js";
 import { VersionIndexes } from "../src/tables/version-indexes.js";
@@ -439,10 +440,33 @@ describe("Keeping the reference tables once for the machine · the shared store"
         }
         return `wrote ${written.join()}`;
       };
-      for (const code of ["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])
+      for (const code of [
+        "EXDEV",
+        "EPERM",
+        "ENOTSUP",
+        "EISDIR",
+        "EINVAL",
+        "EACCES",
+      ])
         assert.equal(await outcome(code), "wrote x.ttl", code);
-      for (const code of ["ENOSPC", "EACCES", "EIO"])
+      for (const code of ["ENOSPC", "EDQUOT"])
         assert.equal(await outcome(code), `stopped ${code}`, code);
+    });
+  });
+
+  describe("given the index of rows by code", () => {
+    it("pins the index shape to CODES_FORMAT: change the shape, bump the number, then update both here", () => {
+      const row = (s: string, p: string, o: string) =>
+        [{ value: s }, { value: p }, { value: o }] as const;
+      const bytes = rowsByCode(
+        [row("urn:a", "urn:code", "c1"), row("urn:b", "urn:code", "c1")],
+        ["urn:code"],
+      );
+      assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), {
+        foundBy: ["urn:code"],
+        rows: { c1: ["urn:a", "urn:b"] },
+      });
+      assert.equal(CODES_FORMAT, 1);
     });
   });
 

@@ -5,8 +5,11 @@ import {
 } from "@cascade-runtime/runtime";
 import { LISTING_FORMAT } from "../rows.js";
 
-/** The shape of an index by code, which a change of how `rowsByCode` writes one changes. */
-const CODES_FORMAT = 1;
+/**
+ * The shape of an index by code. Bump it whenever the output of `rowsByCode` changes shape: an old file is found by its
+ * name alone. The test "pins the index shape" in shared-tables.test.ts fails when the shape moves.
+ */
+export const CODES_FORMAT = 1;
 
 /** What a version's derived files are named by, each a short hash of what the file is derived from. */
 export interface Derivations {

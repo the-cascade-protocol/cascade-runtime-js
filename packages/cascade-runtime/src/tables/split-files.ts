@@ -87,8 +87,8 @@ export class SplitFiles implements Files {
    * A version's rows are written only when there are none, whole and flushed to storage before they are at their path,
    * or not at all: of two processes filling the same version at once one wins and the other's file is deleted. Rows
    * already there that are not these (a file cut short, or changed) are replaced whole, as the name of a version is the
-   * hash of its rows and the caller has verified these. Where the shared folder cannot link (it has no hard links), the
-   * rows are written as the other files are, which two processes write the same bytes to.
+   * hash of its rows and the caller has verified these. Where the link fails for any reason but a full disk (the folder has no hard links),
+   * the rows are written as the other files are, which two processes write the same bytes to.
    */
   async write(pathOrIri: string, bytes: Uint8Array): Promise<void> {
     const path = relative(this, pathOrIri);
@@ -119,12 +119,16 @@ export class SplitFiles implements Files {
   }
 }
 
-/** The codes of an error that says the folder holds no hard links, which is no reason to stop writing rows. */
-const NO_LINKS = new Set(["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
+/**
+ * The codes of an error that says the write cannot go on: a full disk or a quota is the same for a second attempt, so
+ * it is thrown at once. Any other error from the hard link (the volume has none, and says so by a code that varies by
+ * system) leaves one attempt of the rows written like the other files, whose own error is thrown if it fails.
+ */
+const STOPS = new Set(["ENOSPC", "EDQUOT"]);
 
 function withoutLinks(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code !== undefined && NO_LINKS.has(code);
+  return code === undefined || !STOPS.has(code);
 }
 
 function sameBytes(held: Uint8Array | undefined, bytes: Uint8Array): boolean {

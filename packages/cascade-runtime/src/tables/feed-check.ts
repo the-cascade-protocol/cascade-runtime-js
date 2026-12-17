@@ -22,6 +22,7 @@ import { DCT, INDEX, PAV, RDFS, CASCADE } from "./constants.js";
 import type { HeldRecord } from "./held-record.js";
 import { currentIn } from "./references-index.js";
 import { LISTED } from "./starter.js";
+import { keepQuietly } from "./version-indexes.js";
 import type {
   Checked,
   TablesContext,
@@ -297,8 +298,8 @@ export async function checkFeed(
       const stem = fileStem(version.value);
       await context.files.write(`${stem}.ttl`, rows.text);
       if (rows.codes !== undefined)
-        await context.files.write(stem + CODES, rows.codes);
-      await context.files.write(stem + LISTED, rows.listed);
+        await keepQuietly(context.files, stem + CODES, rows.codes);
+      await keepQuietly(context.files, stem + LISTED, rows.listed);
     }
     index = new Graph([
       ...index.triples.filter(

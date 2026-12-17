@@ -17,12 +17,15 @@ import { TablesFiles } from "./references-index.js";
 import { LISTED } from "./starter.js";
 import type { TablesContext } from "./types.js";
 
+/** Whether the failure of a derived file's write was said on the console already. */
+let said = false;
+
 /**
  * Writes a file derived from a version's rows, which a read made already: a listing or an index is a cache, so one that
  * cannot be written (a rename another program's hold on the file refuses, a full disk) leaves the next read to make it
- * again, and fails nothing. Said once on the console, with the error's code and no path.
+ * again, and fails nothing. Said once per process on the console, with the error's code and no path.
  */
-async function keepQuietly(
+export async function keepQuietly(
   files: Files,
   path: string,
   bytes: Uint8Array,
@@ -30,6 +33,8 @@ async function keepQuietly(
   try {
     await files.write(path, bytes);
   } catch (error) {
+    if (said) return;
+    said = true;
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     globalThis.console.warn(
       `A reference table's derived file was not kept (${code ?? "an error"}); it is made again at the next read.`,
