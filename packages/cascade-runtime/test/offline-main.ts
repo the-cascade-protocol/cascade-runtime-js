@@ -1,7 +1,22 @@
 import "./offline-git.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { configureTables } from "cascade-runtime";
 
 configureTables({ checkOnOpen: false });
+
+/**
+ * The tables' version files are shared by every pods folder of the user, so a test process keeps them in a folder of its
+ * own, removed when it ends, and never in the user's: `CASCADE_TABLES_STORE`, which a process the test starts inherits.
+ */
+if (process.env.CASCADE_TABLES_STORE === undefined) {
+  const store = mkdtempSync(join(tmpdir(), "cascade-tables-store-"));
+  process.env.CASCADE_TABLES_STORE = store;
+  process.once("exit", () => {
+    rmSync(store, { recursive: true, force: true });
+  });
+}
 
 /**
  * With `CASCADE_TEST_OFFLINE=1`, which `scripts/test.mjs` sets, no test reaches the network: a git call

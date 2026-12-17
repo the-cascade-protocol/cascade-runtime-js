@@ -1,5 +1,6 @@
 import {
   CODES,
+  type Files,
   fileStem,
   Graph,
   iri,
@@ -96,6 +97,28 @@ function only(graph: Graph, subject: Term, kept: readonly string[]): Triple[] {
       ([, predicate, object]) =>
         kept.includes(predicate.value) && object.termType !== "BlankNode",
     );
+}
+
+/** The file stem of a version named by its content, or none for a name no file is made from. */
+function stemOf(version: string): string | undefined {
+  try {
+    return fileStem(version);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the files hold a version's rows already: written whole after the version verified, by this app, another on the
+ * same shared folder, or a run, so a version held is neither downloaded nor verified again.
+ */
+async function holdsRows(files: Files, stem: string): Promise<boolean> {
+  const path = `${stem}.ttl`;
+  return (
+    (files.readRange === undefined
+      ? await files.read(path)
+      : await files.readRange(path, 0, 1)) !== undefined
+  );
 }
 
 /** The watcher's checks in a feed's `checked.json`, by source; none when it is not one. */
@@ -214,48 +237,51 @@ export async function checkFeed(
       });
       continue;
     }
-    const [distribution] = catalog.objects(version, `${DCAT}distribution`);
-    const [url] =
-      distribution === undefined
-        ? []
-        : catalog.objects(distribution, `${DCAT}downloadURL`);
-    const [checksum] =
-      distribution === undefined
-        ? []
-        : catalog
-            .objects(distribution, `${SPDX}checksum`)
-            .flatMap((sum) => catalog.objects(sum, `${SPDX}checksumValue`));
-    if (url === undefined || checksum === undefined) {
-      refused.push({
+    const named = stemOf(version.value);
+    if (named === undefined || !(await holdsRows(context.files, named))) {
+      const [distribution] = catalog.objects(version, `${DCAT}distribution`);
+      const [url] =
+        distribution === undefined
+          ? []
+          : catalog.objects(distribution, `${DCAT}downloadURL`);
+      const [checksum] =
+        distribution === undefined
+          ? []
+          : catalog
+              .objects(distribution, `${SPDX}checksum`)
+              .flatMap((sum) => catalog.objects(sum, `${SPDX}checksumValue`));
+      if (url === undefined || checksum === undefined) {
+        refused.push({
+          version: version.value,
+          reason: "the feed gives no download URL and checksum for it",
+        });
+        continue;
+      }
+      const bytes = await answer(url.value);
+      if (typeof bytes === "string") {
+        later = bytes;
+        continue;
+      }
+      const terms = await context.terms();
+      const rows = await (context.options.work ?? IN_THIS_THREAD).verified({
+        bytes,
+        checksum: checksum.value,
         version: version.value,
-        reason: "the feed gives no download URL and checksum for it",
+        series: series.value,
+        previous: catalog.objects(version, REVISION_OF)[0]?.value,
+        foundBy: terms.foundBy.get(kind) ?? [],
+        uriSpaces: terms.uriSpaces,
       });
-      continue;
+      if ("refused" in rows) {
+        refused.push({ version: version.value, reason: rows.refused });
+        continue;
+      }
+      const stem = fileStem(version.value);
+      await context.files.write(`${stem}.ttl`, rows.text);
+      if (rows.codes !== undefined)
+        await context.files.write(stem + CODES, rows.codes);
+      await context.files.write(stem + LISTED, rows.listed);
     }
-    const bytes = await answer(url.value);
-    if (typeof bytes === "string") {
-      later = bytes;
-      continue;
-    }
-    const terms = await context.terms();
-    const rows = await (context.options.work ?? IN_THIS_THREAD).verified({
-      bytes,
-      checksum: checksum.value,
-      version: version.value,
-      series: series.value,
-      previous: catalog.objects(version, REVISION_OF)[0]?.value,
-      foundBy: terms.foundBy.get(kind) ?? [],
-      uriSpaces: terms.uriSpaces,
-    });
-    if ("refused" in rows) {
-      refused.push({ version: version.value, reason: rows.refused });
-      continue;
-    }
-    const stem = fileStem(version.value);
-    await context.files.write(`${stem}.ttl`, rows.text);
-    if (rows.codes !== undefined)
-      await context.files.write(stem + CODES, rows.codes);
-    await context.files.write(stem + LISTED, rows.listed);
     index = new Graph([
       ...index.triples.filter(
         ([subject, predicate]) =>

@@ -28,14 +28,19 @@ import {
 } from "@cascade-runtime/runtime/node";
 import { adaptersLoaded, type Parts } from "../pod.js";
 import { Tables } from "../tables.js";
+import { SplitFiles } from "../tables/split-files.js";
 import { acceptOptions } from "../options.js";
 import { builderAt, localBuilds, withFiles } from "./builders.js";
 import { withKeptRows } from "./rowCache.js";
+import { sharedTables, tablesStoreFolder } from "./shared-tables.js";
 
 export interface ResolvedParts extends Parts {
   /** The vocabulary as a folder, which a kit is replayed from. */
   readonly local: LocalVocabulary;
-  /** The tables kept in the folder, started from the starter copies; `tables` is kept in memory. */
+  /**
+   * The tables of the folder, `.tables/` beside an app's pods: its state is kept there, and each version's files in the
+   * folder shared by every pods folder on the machine, started from the starter copies; `tables` is kept in memory.
+   */
   tablesIn(folder: string): Tables;
 }
 
@@ -46,6 +51,8 @@ interface PartsOptions {
   readonly fetch?: typeof fetch;
   /** The app's settings of its tables, each replacing the package's; a builder's path in them is absolute. */
   readonly tables?: TablesSettings;
+  /** The folder the version files of the tables are shared in, in place of the system's folder for local data. */
+  readonly store?: string;
 }
 
 /** The app's tables settings: its own `cascade-runtime.json` in the folder it runs in, unless that is the package's. */
@@ -69,17 +76,27 @@ async function appSettings(
 
 let configured: TablesSettings = {};
 let configuredFetch: typeof fetch | undefined;
+let configuredStore: string | undefined;
 let tablesMade = false;
 
-/** Sets the app's tables in code, each setting replacing the package's and the app's file's, before the first pod opens. */
+/**
+ * Sets the app's tables in code, each setting replacing the package's and the app's file's, before the first pod opens.
+ * `store` names the folder the tables' version files are shared in, which every pods folder of the user keeps its
+ * tables in: by default the system's folder for an app's local data, or `CASCADE_TABLES_STORE`.
+ */
 export function configureTables(
-  settings: TablesSettings & { readonly fetch?: typeof fetch },
+  settings: TablesSettings & {
+    readonly fetch?: typeof fetch;
+    readonly store?: string;
+  },
 ): void {
   if (tablesMade)
     throw new Error(
       "configureTables comes before the first pod opens: the tables are already made",
     );
-  const { fetch: fetching, ...rest } = settings;
+  const { fetch: fetching, store, ...rest } = settings;
+  if (store !== undefined && (typeof store !== "string" || store === ""))
+    throw new Error("configureTables.store is not a folder");
   const given = tablesSettings(rest, "configureTables");
   configured =
     given.builders === undefined
@@ -91,6 +108,23 @@ export function configureTables(
           ),
         };
   configuredFetch = fetching;
+  configuredStore = store === undefined ? undefined : absolute(store);
+}
+
+/** The folder `configureTables` named for the tables' shared version files, if it did. */
+export const configuredTablesStore = (): string | undefined => configuredStore;
+
+/**
+ * The tables' files for a pods folder's `.tables/`: its state there, and the version files in the shared folder, which
+ * is `store` when given, else the one `CASCADE_TABLES_STORE` names, else the system's folder for an app's local data.
+ */
+export function tablesFilesIn(folder: string, store?: string): Files {
+  return new SplitFiles(
+    new FolderFiles(absolute(folder)),
+    sharedTables(
+      tablesStoreFolder(store === undefined ? {} : { configured: store }),
+    ),
+  );
 }
 
 /** The folder of what is kept beside the pod in the folder, `.answers/<name>`. */
@@ -137,6 +171,7 @@ async function resolve(): Promise<ResolvedParts> {
   const parts = await partsOf(await componentsOf(PACKAGE), {
     ...carriedStarter(),
     ...(configuredFetch === undefined ? {} : { fetch: configuredFetch }),
+    ...(configuredStore === undefined ? {} : { store: configuredStore }),
     tables: {
       ...(await appSettings(
         process.cwd(),
@@ -157,6 +192,7 @@ export async function partsOf(
     starter: true,
     fetch: true,
     tables: true,
+    store: true,
   });
   const found = await vocabularyOf(components);
   const config = withTables(found.config, options.tables ?? {});
@@ -195,7 +231,10 @@ export async function partsOf(
     importers: importersNamed(config.importers),
     tables: tablesOver(new MemoryFiles("urn:cascade:tables/")),
     tablesIn: (folder) =>
-      tablesOver(new FolderFiles(absolute(folder)), dirname(absolute(folder))),
+      tablesOver(
+        tablesFilesIn(folder, options.store),
+        dirname(absolute(folder)),
+      ),
     newStore,
     derive: argon2id,
     folder: (path, iri) => {

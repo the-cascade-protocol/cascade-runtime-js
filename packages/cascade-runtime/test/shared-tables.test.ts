@@ -180,8 +180,12 @@ describe("Keeping the reference tables once for the machine · the shared store"
       assert.deepEqual(await shared.identities(written), before);
       assert.deepEqual(await new FolderFiles(one).list(""), STATE);
       assert.deepEqual(await new FolderFiles(two).list(""), STATE);
-      const [{ code }] = (await second.search(SERIES, "potassium")).found;
-      assert.equal(code, `${LOINC}2823-3`);
+      assert.deepEqual(
+        (await second.search(SERIES, "potassium")).found.map(
+          ({ code }) => code,
+        ),
+        [`${LOINC}2823-3`],
+      );
     });
   });
 

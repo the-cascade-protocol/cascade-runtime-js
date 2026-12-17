@@ -893,7 +893,16 @@ given Node's.
 ## The reference tables
 
 The matcher's reference tables come from the feeds `cascade-runtime.json`
-names. The pods in a folder share `.tables/` in it: the first `openPod` in a
+names. The pods in a folder share `.tables/` in it, which holds only the app's
+state (the versions it holds and which is current, which each pod opened with).
+Each version's files are kept once for the user, in a folder every app and
+pods folder on the machine shares: `%LOCALAPPDATA%\cascade-runtime\tables` on
+Windows, `~/Library/Application Support/cascade-runtime/tables` on macOS (inside
+the container for a sandboxed app) and `$XDG_DATA_HOME/cascade-runtime/tables`,
+else `~/.local/share/cascade-runtime/tables`, on Linux; `configureTables({ store })`
+or `CASCADE_TABLES_STORE` names another, a test's own. It holds only published
+reference data in files named by their content, never a person's data, so
+sharing it carries nothing from one app or run to another. The first `openPod` in a
 process reads the feeds, unless `tables.checkOnOpen` is `false`, and keeps each
 newer version that verifies, however long the downloads take in all; a feed or
 download that has not answered in 10 s is left for a later check. `(await tablesBeside("pods")).check({ cache: "no-cache" })`

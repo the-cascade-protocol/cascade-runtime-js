@@ -17,7 +17,13 @@ import { tablesBeside } from "../index.js";
 import type { Phase } from "../phase.js";
 import type { LoadedAdapters } from "../pod.js";
 import { shipped, Tables } from "../tables.js";
-import { installedParts, resolved, type ResolvedParts } from "./resolved.js";
+import {
+  configuredTablesStore,
+  installedParts,
+  resolved,
+  type ResolvedParts,
+  tablesFilesIn,
+} from "./resolved.js";
 import { acceptOptions } from "../options.js";
 
 const KITS = "conformance/";
@@ -194,11 +200,14 @@ export async function kitStory(
   );
 }
 
-/** The tables held in a folder, as an app's `pods/.tables`, read as they stand: nothing is copied in and no feed is asked. */
+/**
+ * The tables held in a folder, as an app's `pods/.tables`, with the version files in the shared folder, read as they
+ * stand: nothing is copied in and no feed is asked.
+ */
 export async function heldTables(folder: string): Promise<Tables> {
   const { local, newStore } = await installedParts();
   return new Tables({
-    files: new FolderFiles(absolute(folder)),
+    files: tablesFilesIn(folder, configuredTablesStore()),
     feeds: [],
     vocabulary: local.files,
     newStore,
