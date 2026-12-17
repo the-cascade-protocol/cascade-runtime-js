@@ -163,7 +163,7 @@ interface EntryFilters {
  * `date` with none reading as the first), then the other of the two, then the entry's id, each the same way round as
  * `order`, so that the pages are the same in any store of one pod, however its files arrived.
  */
-interface EntriesAsked extends EntryFilters {
+export interface EntriesAsked extends EntryFilters {
   readonly sort?: "name" | "date";
   readonly order?: "asc" | "desc";
   /** At most this many, 50 when not given, never more than 500. */

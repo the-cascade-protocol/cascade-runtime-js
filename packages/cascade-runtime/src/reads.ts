@@ -1,0 +1,416 @@
+// The store's reads by name, as `readStore` answers them: each read's ask and answer, and nothing else. This file imports
+// nothing, so its declaration file stands alone and an app in another process may keep a copy of it. Each type is the
+// store's own (`test/read-contract.test.ts` holds them equal), named as `@cascade-runtime/pod-store` names it.
+
+/** A page of a list read: its items, and `next` to pass back as `cursor` for the page after, absent on the last. */
+export interface Page<T> {
+  readonly items: readonly T[];
+  readonly next?: string;
+}
+
+/** A join `include` reads for each entry, beside its fields. */
+export type Include =
+  "lead" | "members" | "history" | "from" | "report" | "results" | "notes";
+
+/** An include by its name, or with the `fields` it gives; without `fields`, every one. */
+export type IncludeAsked =
+  Include | { readonly name: Include; readonly fields?: readonly string[] };
+
+/** Which entries `entries` lists and `counts` counts. */
+export interface EntryFilters {
+  readonly kind?: string;
+  readonly status?: string | readonly (string | null)[];
+  readonly notStatus?: string | readonly (string | null)[];
+  readonly q?: string;
+  readonly answered?: boolean;
+  readonly entered?: boolean;
+  readonly hasText?: boolean;
+  readonly noneKnown?: boolean;
+  readonly notSupplement?: boolean;
+  readonly class?: string | readonly string[];
+}
+
+/** Which entries, in what order, which page, and what of each. */
+export interface EntriesAsked extends EntryFilters {
+  readonly sort?: "name" | "date";
+  readonly order?: "asc" | "desc";
+  readonly limit?: number;
+  readonly cursor?: string;
+  readonly fields?: readonly string[];
+  readonly include?: readonly IncludeAsked[];
+}
+
+/** The answer a person gave to "are you taking this?". */
+export type TakingWord = "taking" | "stoppedTaking" | "notSureIfTaking";
+
+export interface TakingAnswer {
+  readonly answer: TakingWord;
+  readonly saidBy: string;
+  readonly at: string;
+  readonly judgment: string;
+}
+
+export interface LeadStatementShown {
+  readonly predicate: string;
+  readonly value: string;
+  readonly literal: boolean;
+}
+
+export interface LeadShown {
+  readonly record: string;
+  readonly statements: readonly LeadStatementShown[];
+}
+
+/** One value an entry shows: a statement of one member's current version. */
+export interface EntryFact {
+  readonly entry: string;
+  readonly field: string;
+  readonly value: string;
+  readonly record: string;
+  readonly version: string;
+  readonly lead: boolean;
+  readonly part?: string;
+  readonly valueLabel?: string;
+}
+
+export type MemberFact = Omit<
+  EntryFact,
+  "entry" | "record" | "version" | "lead"
+>;
+
+export interface DosageShown {
+  readonly dose?: string;
+  readonly doseComparator?: string;
+  readonly doseUnit?: string;
+  readonly doseUnitText?: string;
+  readonly frequency?: string;
+  readonly period?: string;
+  readonly periodUnit?: string;
+}
+
+export interface MemberRead {
+  readonly record: string;
+  readonly revision: string | null;
+  readonly version: string | null;
+  readonly documents: readonly string[];
+  readonly documentRefs?: readonly string[];
+}
+
+export interface MemberShown extends MemberRead {
+  readonly ref?: string;
+  readonly versionRef?: string;
+  readonly lead: boolean;
+  readonly name: string | null;
+  readonly status: string | null;
+}
+
+export interface MemberIncluded extends MemberShown {
+  readonly fields: readonly MemberFact[];
+  readonly from?: RecordFrom;
+  readonly dosages?: readonly DosageShown[];
+}
+
+export type MedicationHistory = {
+  readonly entry: string;
+  readonly lead: string;
+  readonly medication?: string;
+  readonly code?: string;
+  readonly status?: string;
+  readonly lifecycle?: string;
+  readonly started?: string;
+  readonly written?: string;
+  readonly ended?: string;
+};
+
+/** Who did or said something; `name` is null where the pod names it nowhere. */
+export interface Agent {
+  readonly id: string;
+  readonly name: string | null;
+}
+
+export interface RecordDocument {
+  readonly id: string;
+  readonly label?: string;
+  readonly retrieved?: string;
+  readonly retrievedFrom?: string;
+}
+
+export interface RecordSession {
+  readonly id: string;
+  readonly kind: "import" | "entry";
+  readonly label: string | null;
+}
+
+/** Where a record's current revision came from. */
+export interface RecordFrom {
+  readonly label?: string;
+  readonly from: readonly string[];
+  readonly arrived?: string;
+  readonly writers: readonly Agent[];
+  readonly documents: readonly RecordDocument[];
+  readonly activities: readonly string[];
+  readonly sessions: readonly RecordSession[];
+}
+
+export interface ReportShown {
+  readonly id?: string;
+  readonly ref?: string;
+  readonly name: string | null;
+  readonly status?: string;
+  readonly date?: string;
+}
+
+export interface ResultIncluded extends ReportShown {
+  readonly kind?: string;
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flag?: string | readonly string[];
+  readonly code?: string;
+  readonly rangeLow?: string;
+  readonly rangeLowUnit?: string;
+  readonly rangeHigh?: string;
+  readonly rangeHighUnit?: string;
+}
+
+/** A model that proposed an act. */
+export interface Proposer {
+  readonly id: string;
+  readonly label: string | null;
+  readonly version: string | null;
+}
+
+export interface NoteShown {
+  readonly ref?: string;
+  readonly id?: string;
+  readonly text?: string;
+  readonly purpose?: "comment" | "question";
+  readonly saidBy?: string;
+  readonly at?: string;
+  readonly draftedByModel?: Proposer;
+}
+
+export interface NoteAbout {
+  readonly record: string;
+  readonly recordRef?: string;
+  readonly entry: string;
+  readonly entryRef?: string;
+}
+
+export interface NoteListed extends NoteShown {
+  readonly id: string;
+  readonly purpose: "comment" | "question";
+  readonly about: readonly NoteAbout[];
+}
+
+/** One entry as `entries` lists it: its reference, name and its kind's default fields, then each field asked for. */
+export interface EntrySummary {
+  readonly ref?: string;
+  readonly name: string | null;
+  readonly id?: string;
+  readonly kind?: string;
+  readonly status?: string;
+  readonly takingAnswer?: TakingAnswer;
+  readonly supplement?: true;
+  readonly criticality?: string;
+  readonly date?: string;
+  readonly abatement?: string;
+  readonly sources?: number;
+  readonly codes?: readonly string[];
+  readonly results?: readonly string[] | readonly ResultIncluded[];
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flag?: string | readonly string[];
+  readonly rangeLow?: string;
+  readonly rangeLowUnit?: string;
+  readonly rangeHigh?: string;
+  readonly rangeHighUnit?: string;
+  readonly lead?: LeadShown;
+  readonly members?: readonly MemberIncluded[];
+  readonly history?: Omit<MedicationHistory, "entry">;
+  readonly from?: RecordFrom;
+  readonly report?: ReportShown;
+  readonly notes?: readonly NoteShown[];
+  readonly [field: string]:
+    | string
+    | number
+    | boolean
+    | readonly string[]
+    | TakingAnswer
+    | LeadShown
+    | readonly MemberIncluded[]
+    | Omit<MedicationHistory, "entry">
+    | RecordFrom
+    | ReportShown
+    | readonly ResultIncluded[]
+    | readonly NoteShown[]
+    | null
+    | undefined;
+}
+
+export interface EntryListed {
+  readonly id: string;
+  readonly ref?: string;
+  readonly kind: string;
+  readonly name: string | null;
+  readonly status: string | null;
+  readonly criticality: string | null;
+  readonly date: string | null;
+  readonly sources: number;
+  readonly codes: readonly string[];
+}
+
+/** One entry as `entry` gives it: as a list shows it, each member, its lead's first, and every value it shows. */
+export interface EntryShown extends EntryListed {
+  readonly statusFrom: string | null;
+  readonly abatement: string | null;
+  readonly members: readonly (MemberShown | MemberIncluded)[];
+  readonly lead?: LeadShown;
+  readonly history?: Omit<MedicationHistory, "entry">;
+  readonly from?: RecordFrom;
+  readonly report?: ReportShown;
+  readonly results?: readonly ResultIncluded[];
+  readonly notes?: readonly NoteShown[];
+  readonly fields: readonly EntryFact[];
+  readonly takingAnswer?: TakingAnswer;
+  readonly takingAnswers?: readonly [TakingAnswer, ...TakingAnswer[]];
+}
+
+export interface Revision {
+  readonly id: string;
+  readonly ref?: string;
+  readonly version: string | null;
+  readonly versionRef?: string;
+  readonly written: string | null;
+  readonly sourceChanged: string | null;
+  readonly observedAsOf: string | null;
+  readonly documents: readonly string[];
+  readonly documentRefs?: readonly string[];
+  readonly acts: readonly string[];
+  readonly follows: readonly string[];
+}
+
+/** A judgment naming a record, and whether it stands. */
+export interface JudgmentRef {
+  readonly id: string;
+  readonly ref?: string;
+  readonly verdict: string | null;
+  readonly by: string | null;
+  readonly at: string | null;
+  readonly stands: boolean;
+  readonly from?: string;
+  readonly fromRef?: string;
+  readonly earlier?: string;
+  readonly earlierRef?: string;
+  readonly members?: readonly string[];
+}
+
+export interface RecordRead {
+  readonly id: string;
+  readonly ref?: string;
+  readonly kind: string;
+  readonly sourceRecordId: string | null;
+  readonly heads: readonly string[];
+  readonly current: {
+    readonly revision: string;
+    readonly revisionRef?: string;
+    readonly version: string;
+    readonly versionRef?: string;
+  } | null;
+  readonly entry: string | null;
+  readonly entryRef?: string;
+  readonly revisions?: readonly Revision[];
+  readonly judgments: readonly JudgmentRef[];
+}
+
+/** How much the pod holds of one kind. */
+export interface KindCount {
+  readonly kind: string;
+  readonly records: number;
+  readonly current: number;
+  readonly entries: number;
+}
+
+/** An import or an entry session, as `imports` lists it. */
+export interface ImportRow {
+  readonly id: string;
+  readonly kind: "import" | "entry";
+  readonly started: string | null;
+  readonly label: string | null;
+  readonly adapter: string | null;
+  readonly documents: readonly string[];
+  readonly documentRefs?: readonly string[];
+  readonly added: number;
+  readonly changed: number;
+}
+
+/** What a document held that the adapter did not carry. */
+export interface NotCarried {
+  readonly document: string;
+  readonly place: string;
+  readonly count: number;
+  readonly first: string | null;
+}
+
+export interface ImportRead extends ImportRow {
+  readonly records: readonly {
+    readonly record: string;
+    readonly ref?: string;
+    readonly kind: string;
+    readonly revision: string;
+    readonly revisionRef?: string;
+    readonly arrived: "added" | "changed";
+  }[];
+  readonly notCarried: readonly NotCarried[];
+  readonly findings: readonly string[];
+}
+
+/** The entry a record is in, as `entriesOf` gives it. */
+export type EntryOf = { record: string; entry: string; entryRef?: string };
+
+/** The ask of each read: the read's name, and the arguments the store's call of that name takes. */
+export type ReadAsk =
+  | ({ readonly read: "entries" } & EntriesAsked)
+  | {
+      readonly read: "entry";
+      readonly id: string;
+      readonly include?: readonly IncludeAsked[];
+    }
+  | { readonly read: "record"; readonly id: string; history?: boolean }
+  | ({ readonly read: "counts" } & EntryFilters)
+  | {
+      readonly read: "imports";
+      since?: string;
+      order?: "asc" | "desc";
+      limit?: number;
+      cursor?: string;
+    }
+  | { readonly read: "import"; readonly id: string }
+  | { readonly read: "entriesOf"; readonly records: readonly string[] }
+  | {
+      readonly read: "notes";
+      readonly limit?: number;
+      readonly cursor?: string;
+    };
+
+/** Each read's answer, by its name: the store's own value, `null` for one thing the pod does not hold. */
+export interface ReadAnswers {
+  readonly entries: Page<EntrySummary>;
+  readonly entry: EntryShown | null;
+  readonly record: RecordRead | null;
+  readonly counts: KindCount[];
+  readonly imports: Page<ImportRow>;
+  readonly import: ImportRead | null;
+  readonly entriesOf: EntryOf[];
+  readonly notes: Page<NoteListed>;
+}
+
+export type ReadName = keyof ReadAnswers;
+
+/** The answer to an ask of the read it names. */
+export type ReadAnswer<A extends { readonly read: ReadName }> =
+  ReadAnswers[A["read"]];
+
+/** An ask the store refused, with the refusal's words. */
+export interface Refused {
+  readonly refused: string;
+}

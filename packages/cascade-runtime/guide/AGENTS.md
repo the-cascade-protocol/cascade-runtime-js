@@ -435,6 +435,36 @@ A read that takes the full name of a record, an entry or an import takes its sho
 To write, an app calls the pod's `match`, and brings in, connects and makes a person's entries and judgments on a
 session. Each settles once the store holds what it wrote, so a read after it sees it.
 
+### Reads by name, and whether an answer is current
+
+An app that reads the store from another process, or keeps answers between screens, asks for a read by its name.
+`readStore(pod.store, ask)` answers `{ read: "entries", kind: "allergy" }` as `pod.store.entries({ kind: "allergy" })`
+does, with the store's own value: `ask` names one of eight reads, `entries`, `entry` and `record` (with their `id`),
+`counts`, `imports`, `import` (with its `id`), `entriesOf` (with its `records`) and `notes`, and carries the arguments of
+the store's call of that name, which go to it as they came. An entry, a record or an import the pod does not hold is
+`null`. An ask the store refuses, and a read that is none of the eight, is `{ refused }` with the refusal's words; any
+other error is thrown.
+
+`cascade-runtime/reads` holds only types: each read's ask (`ReadAsk`, keyed by `read`) and answer (`ReadAnswer<A>`),
+`Refused`, and the store's types they are made of (`Page`, `EntrySummary`, `EntriesAsked` and the rest). Its declaration
+file imports nothing, so an app on the far side of a process boundary may keep a copy of it, and see a change to a read
+as a change to that file when it moves to a newer runtime.
+
+`pod.revision()` names the pod's files: a step that writes changes it, and a read or a `retitle` does not. Keep the
+revision an answer was read at beside it, and read again once `pod.revision()` differs. It waits for the calls made
+before it (a long import holds it back). It is kept until the next step this process makes that writes: the first call
+after one lists the pod's files, and the next ones are answered from memory, so a file written by anything else, a
+second opener or a sync tool, is not seen until then.
+
+```js
+import { readStore } from "cascade-runtime";
+
+const labsAsked = { read: "entries", kind: "lab-result", sort: "date", order: "desc" };
+const labsKept = { revision: await pod.revision(), answer: readStore(pod.store, labsAsked) };
+await showPerson(labsKept.answer.items);
+if ((await pod.revision()) !== labsKept.revision) await showPerson(readStore(pod.store, labsAsked).items);
+```
+
 ### Short references
 
 A thing in a pod is named in full (`urn:uuid:...`, `ni:///sha-256;...`), which costs a model tokens. Its short reference is

@@ -38,6 +38,9 @@
       "default": "./dist/src/copied-reply.js"
     },
     "./package.json": "./package.json",
+    "./reads": {
+      "types": "./dist/src/reads.d.ts"
+    },
     "./terms": {
       "types": "./dist/src/terms.d.ts",
       "default": "./dist/src/terms.js"
