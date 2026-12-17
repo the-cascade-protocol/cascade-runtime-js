@@ -450,9 +450,11 @@ other error is thrown.
 file imports nothing, so an app on the far side of a process boundary may keep a copy of it, and see a change to a read
 as a change to that file when it moves to a newer runtime.
 
-`pod.revision()` names the pod's files as they stand: a step that writes changes it, and a read or a `retitle` does not.
-Keep the revision an answer was read at beside it, and read again once `pod.revision()` differs. It waits for the calls
-made before it; the first after a write lists the pod's files, and the next ones are answered from memory.
+`pod.revision()` names the pod's files: a step that writes changes it, and a read or a `retitle` does not. Keep the
+revision an answer was read at beside it, and read again once `pod.revision()` differs. It waits for the calls made
+before it (a long import holds it back). It is kept until the next step this process makes that writes: the first call
+after one lists the pod's files, and the next ones are answered from memory, so a file written by anything else, a
+second opener or a sync tool, is not seen until then.
 
 ```js
 import { readStore } from "cascade-runtime";

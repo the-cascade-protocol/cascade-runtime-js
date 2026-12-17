@@ -80,11 +80,21 @@ const SAME: [
     NonNullable<Parameters<Store.StoreCalls["imports"]>[0]>
   >,
   Equal<
+    Omit<Extract<ReadAsk, { read: "import" }>, "read">,
+    { readonly id: Parameters<Store.StoreCalls["import"]>[0] }
+  >,
+  Equal<
+    Omit<Extract<ReadAsk, { read: "entriesOf" }>, "read">,
+    { readonly records: Parameters<Store.StoreCalls["entriesOf"]>[0] }
+  >,
+  Equal<
     Omit<Extract<ReadAsk, { read: "notes" }>, "read">,
     NonNullable<Parameters<Store.StoreCalls["notes"]>[0]>
   >,
   Equal<Asked, ReadAsk>,
 ] = [
+  true,
+  true,
   true,
   true,
   true,
@@ -242,11 +252,39 @@ describe("Reading a pod by name, `readStore(store, ask)`, and its revision, `pod
     assert.match(offList.refused, /activity/);
   });
 
+  it("answers an id that is not a string, and records that are not an array, as `{ refused }`, and never throws", () => {
+    const probes = [
+      { read: "entriesOf" },
+      { read: "entriesOf", records: "urn:x" },
+      { read: "entriesOf", records: [5] },
+      { read: "import" },
+      { read: "import", id: 5 },
+      { read: "entry" },
+      { read: "entry", id: 5 },
+      { read: "record" },
+      { read: "record", id: 5 },
+    ] as unknown as ReadAsk[];
+    for (const ask of probes) {
+      const answer = readStore(pod.store, ask);
+      assert.ok(
+        answer !== null &&
+          "refused" in answer &&
+          typeof answer.refused === "string",
+        JSON.stringify(ask),
+      );
+    }
+  });
+
   it("gives the pod's revision as a string that a write changes and a read does not", async () => {
     assert.equal(typeof opened, "string");
     assert.notEqual(imported, opened);
     readStore(pod.store, { read: "entries" });
     pod.store.counts();
+    assert.equal(await pod.revision(), imported);
+  });
+
+  it("keeps the revision through a retitle", async () => {
+    await pod.retitle("Priya's pod, renamed");
     assert.equal(await pod.revision(), imported);
   });
 });

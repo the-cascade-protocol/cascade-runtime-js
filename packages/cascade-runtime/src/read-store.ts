@@ -40,6 +40,23 @@ function argumentsOf<T extends { readonly read: string }>(
   ) as Omit<T, "read">;
 }
 
+/** An id as the store takes it: a string, whatever an app that sends untyped JSON put there. */
+function idOf(id: unknown, read: ReadName): string {
+  if (typeof id !== "string")
+    throw new Refusal(`the ${read} read needs an id, a string`);
+  return id;
+}
+
+/** The records of an `entriesOf` ask: an array of strings. */
+function recordsOf(records: unknown): string[] {
+  if (
+    !Array.isArray(records) ||
+    records.some((record) => typeof record !== "string")
+  )
+    throw new Refusal("the entriesOf read needs records, an array of strings");
+  return records as string[];
+}
+
 function answer(store: Pick<StoreCalls, ReadName>, ask: ReadAsk): unknown {
   if (typeof ask !== "object" || ask === null)
     throw new Refusal("a read's ask is an object that names its read");
@@ -48,20 +65,20 @@ function answer(store: Pick<StoreCalls, ReadName>, ask: ReadAsk): unknown {
       return store.entries(argumentsOf(ask));
     case "entry": {
       const { id, ...options } = argumentsOf(ask);
-      return store.entry(id, options) ?? null;
+      return store.entry(idOf(id, ask.read), options) ?? null;
     }
     case "record": {
       const { id, ...options } = argumentsOf(ask);
-      return store.record(id, options) ?? null;
+      return store.record(idOf(id, ask.read), options) ?? null;
     }
     case "counts":
       return store.counts(argumentsOf(ask));
     case "imports":
       return store.imports(argumentsOf(ask));
     case "import":
-      return store.import(ask.id) ?? null;
+      return store.import(idOf(ask.id, ask.read)) ?? null;
     case "entriesOf":
-      return store.entriesOf(ask.records);
+      return store.entriesOf(recordsOf(ask.records));
     case "notes":
       return store.notes(argumentsOf(ask));
   }

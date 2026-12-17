@@ -325,10 +325,11 @@ export interface Pod {
    */
   warm(): Promise<void>;
   /**
-   * The pod's revision: a name for its files as they stand, which a step that writes changes (an import, a write on a
+   * The pod's revision: a name for the pod's files, which a step that writes changes (an import, a write on a
    * session, a matcher run, the open's step) and a read or a retitle does not. An app that keeps an answer keeps the
-   * revision it was read at, and reads again once this differs. It is answered after every call made before it, and kept
-   * until the next step that writes: the first call after one lists the pod's files.
+   * revision it was read at, and reads again once this differs. It is answered after every call made before it (a long
+   * import holds it back), and kept until the next step this process makes that writes: the first call after one lists
+   * the pod's files. A file written by anything else, a second opener or a sync tool, is not seen until then.
    */
   revision(): Promise<string>;
   close(): Promise<void>;
