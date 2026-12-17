@@ -57,12 +57,14 @@ export interface Files {
   writeStep?(files: Iterable<readonly [string, Uint8Array]>): Promise<void>;
   /**
    * Writes the file only when it holds `holds`, or, when that is undefined, only when there is none; false, writing
-   * nothing, when it holds anything else. Where the host has transactions, the look and the write are one.
+   * nothing, when it holds anything else. Where the host has transactions, the look and the write are one. When
+   * `flushed`, the write is `writeFlushed`'s, for a host that has one.
    */
   replace?(
     pathOrIri: string,
     bytes: Uint8Array,
     holds: Uint8Array | undefined,
+    flushed?: boolean,
   ): Promise<boolean>;
   /**
    * Runs `run`, with what the files write while it runs kept back from the host's own record of what they hold, and
@@ -120,10 +122,14 @@ export async function replaced(
   path: string,
   bytes: Uint8Array,
   holds: Uint8Array | undefined,
+  flushed = false,
 ): Promise<boolean> {
-  if (files.replace !== undefined) return files.replace(path, bytes, holds);
+  if (files.replace !== undefined)
+    return files.replace(path, bytes, holds, flushed);
   if (!sameBytes(await files.read(path), holds)) return false;
-  await files.write(path, bytes);
+  if (flushed && files.writeFlushed !== undefined)
+    await files.writeFlushed(path, bytes);
+  else await files.write(path, bytes);
   return true;
 }
 
