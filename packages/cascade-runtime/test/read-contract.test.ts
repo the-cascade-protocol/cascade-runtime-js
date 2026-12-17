@@ -130,7 +130,10 @@ describe("The read contract, `cascade-runtime/reads`", () => {
     assert.doesNotMatch(outputText, /^\s*import\b|\bimport\(|\brequire\(/m);
     assert.match(outputText, /export type ReadAsk\b/);
 
-    const copy = join("copy", "reads.d.ts");
+    const copy = READS.replaceAll("\\", "/").replace(
+      /reads\.ts$/,
+      "reads-copy.d.ts",
+    );
     const options: ts.CompilerOptions = {
       strict: true,
       noEmit: true,
@@ -232,11 +235,11 @@ describe("Reading a pod by name, `readStore(store, ask)`, and its revision, `pod
     assert.deepEqual(readStore(pod.store, { read: "entries", limit: 0 }), {
       refused: why(() => pod.store.entries({ limit: 0 })),
     });
-    const unknown = readStore(pod.store, {
+    const offList = readStore(pod.store, {
       read: "activity",
     } as unknown as ReadAsk);
-    assert.ok("refused" in unknown);
-    assert.match(unknown.refused, /activity/);
+    assert.ok(offList !== null && "refused" in offList);
+    assert.match(offList.refused, /activity/);
   });
 
   it("gives the pod's revision as a string that a write changes and a read does not", async () => {

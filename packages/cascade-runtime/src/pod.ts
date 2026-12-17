@@ -324,6 +324,13 @@ export interface Pod {
    * with no app settles at once.
    */
   warm(): Promise<void>;
+  /**
+   * The pod's revision: a name for its files as they stand, which a step that writes changes (an import, a write on a
+   * session, a matcher run, the open's step) and a read or a retitle does not. An app that keeps an answer keeps the
+   * revision it was read at, and reads again once this differs. It is answered after every call made before it, and kept
+   * until the next step that writes: the first call after one lists the pod's files.
+   */
+  revision(): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -685,6 +692,10 @@ class OpenPod implements Pod {
 
   look(exported: string | Exported): Promise<readonly ExportSource[]> {
     return this.#next(() => this.#look(exported));
+  }
+
+  revision(): Promise<string> {
+    return this.#next(() => this.#core.revision());
   }
 
   /** The connect, made as the session's `call` (U1). */

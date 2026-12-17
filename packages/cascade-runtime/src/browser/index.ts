@@ -86,6 +86,14 @@ export type {
 } from "../writes.js";
 export type { AppPackage } from "@cascade-runtime/runtime";
 export type { AuditRow } from "@cascade-runtime/pod-store";
+export { readStore } from "../read-store.js";
+export type {
+  ReadAnswer,
+  ReadAnswers,
+  ReadAsk,
+  ReadName,
+  Refused,
+} from "../reads.js";
 export { type PodRefs } from "../refs.js";
 export * from "../changes.js";
 export * from "../connect/index.js";
@@ -681,6 +689,10 @@ class BrowserPod implements Pod {
 
   async look(exported: string | Exported): Promise<readonly ExportSource[]> {
     return (await this.#pod()).look(exported);
+  }
+
+  async revision(): Promise<string> {
+    return (await this.#pod()).revision();
   }
 
   /** A session of the pod, whose import waits, after each `onProgress`, for a frame the page paints what it was told in. */
