@@ -109,7 +109,7 @@ describe("entries and entry include the lead, members, history and source of eac
       const members = item["members"] as Loose[];
       assert.equal(item["from"], undefined);
       assert.deepEqual(
-        members.map((member) => without(member, "fields", "from")),
+        members.map((member) => without(member, "fields", "from", "exposure")),
         shown.members,
       );
       for (const member of members) {
@@ -287,7 +287,7 @@ describe("entries and entry include the same on a mix of kinds, clashing referen
     for (const item of items) {
       const members = item["members"] as Loose[];
       assert.deepEqual(
-        members.map((member) => without(member, "fields", "from")),
+        members.map((member) => without(member, "fields", "from", "exposure")),
         calls.entry(String(item["id"]))?.members,
       );
       for (const member of members)
