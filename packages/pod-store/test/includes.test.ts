@@ -1297,3 +1297,87 @@ test("include members with fields gives dosages only when a dosage term is asked
   assert.equal(member(["drugName"])?.["dosages"], undefined);
   assert.ok(member(["structuredDosage"])?.["dosages"]);
 });
+
+test("include members gives each medication member its exposure: the end its supply and repeats cover, a start alone, an active one ongoing, and none with no start", async () => {
+  const store = newPodStore();
+  const medication = (name: string, says: string, nodes = "") =>
+    `:${name} a cascade:PrescribedOrReportedMedication .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:drugName "${name}" ; ${says} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-05-01T00:00:00Z"^^xsd:dateTime .
+     ${nodes}`;
+  await loadTurtle(
+    store,
+    "exposure.ttl",
+    `:subject a cascade:Subject .
+     ${medication(
+       "supplied",
+       `cascade:workflowStatus "completed" ; cascade:prescriptionWrittenDate "2026-01-10"^^xsd:date ;
+        cascade:expectedSupplyDuration :suppliedS ; cascade:numberOfRepeatsAllowed 2`,
+       `:suppliedS cascade:decimalValue 30 ; cascade:writtenValue "30" ; cascade:ucumUnit "d" .`,
+     )}
+     ${medication(
+       "unsupplied",
+       `cascade:workflowStatus "completed" ; cascade:prescriptionWrittenDate "2026-02-01"^^xsd:date`,
+     )}
+     ${medication(
+       "taken",
+       `cascade:workflowStatus "active" ; cascade:medicationUseStartDate "2025-06"^^xsd:gYearMonth`,
+     )}
+     ${medication("undated", `cascade:workflowStatus "active"`)}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  const exposures = (
+    new EntryCalls(store.db).entries({
+      kind: "medication",
+      fields: ["id"],
+      include: ["members"],
+    }).items as unknown as { members: Loose[] }[]
+  )
+    .flatMap((item) => item.members)
+    .map((member) => [
+      String(member["record"]).replace("urn:x:", ""),
+      member["exposure"],
+    ])
+    .sort(([x], [y]) => String(x).localeCompare(String(y)));
+  // 30 days times one fill and two repeats from 10 January, the first day counted: 90 days, to 9 April.
+  assert.deepEqual(exposures, [
+    ["supplied", { start: "2026-01-10", end: "2026-04-09" }],
+    ["taken", { start: "2025-06-30", ongoing: true }],
+    ["undated", undefined],
+    ["unsupplied", { start: "2026-02-01" }],
+  ]);
+});
+
+test("include members with fields gives exposure only when an exposure term is asked", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "exposure-fields.ttl",
+    `:subject a cascade:Subject .
+     :m a cascade:PrescribedOrReportedMedication .
+     :mV prov:specializationOf :m ; cascade:patient :subject ; cascade:drugName "lisinopril" ;
+       cascade:workflowStatus "active" ; cascade:medicationUseStartDate "2026-01-01"^^xsd:date .
+     :mR a cascade:Revision ; cascade:revisionOf :m ; cascade:version :mV ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  const member = (fields?: string[]): Loose | undefined =>
+    (
+      new EntryCalls(store.db).entries({
+        kind: "medication",
+        fields: ["id"],
+        include: [
+          fields === undefined ? "members" : { name: "members", fields },
+        ],
+      }).items as unknown as { members: Loose[] }[]
+    )[0]?.members[0];
+  const exposure = { start: "2026-01-01", ongoing: true };
+  assert.deepEqual(member()?.["exposure"], exposure);
+  assert.equal(member(["drugName"])?.["exposure"], undefined);
+  assert.deepEqual(member(["medicationExposureEnd"])?.["exposure"], exposure);
+});
