@@ -35,6 +35,7 @@ import { acceptOptions } from "../options.js";
 import { builderAt, localBuilds, withFiles } from "./builders.js";
 import { withKeptRows } from "./rowCache.js";
 import { sharedTables, tablesStoreFolder } from "./shared-tables.js";
+import { versionDatabases } from "./version-databases.js";
 
 export interface ResolvedParts extends Parts {
   /** The vocabulary as a folder, which a kit is replayed from. */
@@ -217,6 +218,11 @@ export async function partsOf(
       newStore,
       preference,
       fetch: fetching,
+      databases: versionDatabases(
+        tablesStoreFolder(
+          options.store === undefined ? {} : { configured: options.store },
+        ),
+      ),
       ...(options.starter === undefined ? {} : { starter: options.starter }),
       ...(pods === undefined || builders.length === 0
         ? {}

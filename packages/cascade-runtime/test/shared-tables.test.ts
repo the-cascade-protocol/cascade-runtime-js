@@ -31,6 +31,7 @@ import {
   FolderFiles,
 } from "@cascade-runtime/runtime/node";
 import { partsOf, type ResolvedParts } from "../src/node/resolved.js";
+import { closeVersionDatabases } from "../src/node/version-databases.js";
 import { CODES_FORMAT, derivationsOf } from "../src/tables/derived-names.js";
 import { TablesFiles } from "../src/tables/references-index.js";
 import { SplitFiles } from "../src/tables/split-files.js";
@@ -167,7 +168,11 @@ before(async () => {
   );
 });
 
-after(() => rm(scratch, { recursive: true, force: true }));
+after(() => {
+  // Windows refuses to remove a database a connection holds open.
+  closeVersionDatabases();
+  return rm(scratch, { recursive: true, force: true });
+});
 
 /** The files in the folder, however they are named, a file being written among them. */
 const everything = (folder: string): Promise<string[]> =>
@@ -203,6 +208,14 @@ describe("Keeping the reference tables once for the machine · the shared store"
         written.some((path) => path.endsWith(".ttl")),
         "the store holds no version's rows",
       );
+      // Each version's rows and its database, named by the version: no listing, no index, nothing that changes.
+      assert.deepEqual(
+        written.filter(
+          (path) => !/^[\da-f]{64}\.(ttl|[\da-f]{16}\.sqlite)$/.test(path),
+        ),
+        [],
+      );
+      assert.ok(written.some((path) => path.endsWith(".sqlite")));
       const before = await shared.identities(written);
       const second = parts.tablesIn(two);
       await second.start();
@@ -471,7 +484,7 @@ describe("Keeping the reference tables once for the machine · the shared store"
   });
 
   describe("given a pods folder in the old layout, its version files in its own `.tables/`", () => {
-    it("opens, answers lookups from them, and copies nothing into the store", async () => {
+    it("opens, answers lookups from them, and copies none of them into the store, where only their databases are built", async () => {
       const old = join(scratch, "old", "pods", ".tables");
       const base = await partsOf(components);
       await new Tables({
@@ -490,7 +503,12 @@ describe("Keeping the reference tables once for the machine · the shared store"
         [`${LOINC}2823-3`],
       );
       assert.equal((await tables.held()).length, 1, "the series is not held");
-      assert.deepEqual(await new FolderFiles(store).list(""), []);
+      assert.deepEqual(
+        (await new FolderFiles(store).list("")).filter(
+          (name) => !name.endsWith(".sqlite"),
+        ),
+        [],
+      );
     });
   });
 

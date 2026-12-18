@@ -25,6 +25,8 @@ import {
   tablesFilesIn,
 } from "./resolved.js";
 import { acceptOptions } from "../options.js";
+import { tablesStoreFolder } from "./shared-tables.js";
+import { versionDatabases } from "./version-databases.js";
 
 const KITS = "conformance/";
 
@@ -217,6 +219,9 @@ export async function heldTables(folder: string): Promise<Tables> {
     vocabulary: local.files,
     newStore,
     preference: local.config.tables.preference,
+    databases: versionDatabases(
+      tablesStoreFolder({ configured: configuredTablesStore() }),
+    ),
   });
 }
 

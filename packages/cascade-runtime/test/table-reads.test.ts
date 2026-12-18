@@ -414,35 +414,35 @@ async function answerAlike(
     assert.deepEqual(actual, expected, what);
     return expected;
   };
-  let compared = 0;
-  const sample: string[] = [];
+  const every: string[] = [];
   for (const each of series) {
     const kind = references.kindOf(each);
     for (let page = 1; ; page += 1) {
       const found = await same(`${each}, page ${page}`, (tables) =>
         tables.search(each, "", page),
       );
+      // The matcher asks for the rows of many codes at once, as here a page's.
+      await same(
+        `the rows page ${page} finds in ${found.version}`,
+        async (tables) =>
+          linesOf(
+            await (
+              await tables.references()
+            ).rows(found.version!, {
+              codes: new Set(found.found.map(({ code }) => code)),
+              terms,
+            }),
+          ),
+      );
       for (const { code, notation } of found.found) {
         await same(`${each} writes ${notation}`, (tables) =>
           tables.codeNamed(each, notation),
-        );
-        await same(
-          `the rows ${code} finds in ${found.version}`,
-          async (tables) =>
-            linesOf(
-              await (
-                await tables.references()
-              ).rows(found.version!, {
-                codes: new Set([code]),
-                terms,
-              }),
-            ),
         );
         if (kind === CLASSIFICATIONS)
           await same(`what ClinVar says of ${notation}`, (tables) =>
             tables.variantClassification({ hgvs: [], variations: [notation] }),
           );
-        if ((compared += 1) % 97 === 1) sample.push(code);
+        every.push(code);
       }
       if (found.offset + found.size >= found.total) break;
     }
@@ -453,7 +453,9 @@ async function answerAlike(
         await same(`${wanted} in ${among.join(" ")}, page ${page}`, (tables) =>
           tables.search(among, wanted, page),
         );
-  for (const code of sample) {
+  // About 300 codes, every code of a small table.
+  const step = Math.max(1, Math.floor(every.length / 300));
+  for (const code of every.filter((_, at) => at % step === 0)) {
     await same(`the facts of ${code}`, (tables) => tables.facts(code));
     await same(`the panels of ${code}`, (tables) => tables.inPanels(code));
     await same(`the rows of panel ${code}`, async (tables) =>
@@ -472,7 +474,7 @@ async function answerAlike(
       tables.classedElsewhere([code]),
     );
   }
-  return compared;
+  return every.length;
 }
 
 describe("Both back ends of the lookups · Tables over text and over SQLite", () => {

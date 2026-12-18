@@ -26,14 +26,16 @@ interface RowsToVerify {
   readonly foundBy: readonly string[];
   /** Each code system's URI space, for its listing. */
   readonly uriSpaces: readonly string[];
+  /** Whether its index by code and its listing are made beside its N-Triples (true when not given): where a database of the version answers the lookups, they are not. */
+  readonly derive?: boolean;
 }
 
-/** Verified rows: the version's N-Triples, its index by code and its listing; or why they do not verify. */
+/** Verified rows: the version's N-Triples and, asked for, its index by code and its listing; or why they do not verify. */
 type Verified =
   | {
       readonly text: Uint8Array<ArrayBuffer>;
       readonly codes?: Uint8Array<ArrayBuffer>;
-      readonly listed: Uint8Array<ArrayBuffer>;
+      readonly listed?: Uint8Array<ArrayBuffer>;
     }
   | { readonly refused: string };
 
@@ -194,6 +196,7 @@ export async function verified(rows: RowsToVerify): Promise<Verified> {
       rows.series,
       rows.previous,
     );
+    if (rows.derive === false) return { text: new TextEncoder().encode(text) };
     const codes = rowsByCode(terms, rows.foundBy);
     return {
       text: new TextEncoder().encode(text),
