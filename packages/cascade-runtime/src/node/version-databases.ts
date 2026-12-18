@@ -83,6 +83,12 @@ function built(request: BuildRequest): Promise<number> {
 }
 
 /**
+ * How much of each file's pages a connection keeps, in KiB: a lookup reads a few pages, and the binding's default
+ * (16 MB a connection) held about 160 MB more for the 18 versions a package ships.
+ */
+const PAGE_CACHE_KIB = 2048;
+
+/**
  * The database at `path` opened to read, if it is one of this format that holds every row its build read and passes
  * `PRAGMA quick_check`; `"damaged"` when it is anything else, and none when nothing is there.
  */
@@ -91,6 +97,7 @@ function checked(path: string): Database | "damaged" | undefined {
   let db: Database | undefined;
   try {
     db = openReadOnly(path);
+    db.exec(`PRAGMA cache_size=-${PAGE_CACHE_KIB}`);
     const format = db
       .prepare("SELECT value FROM meta WHERE key = 'format'")
       .get()?.value;
@@ -170,23 +177,25 @@ const inFolders = new Map<string, VersionDatabases>();
 
 function databasesIn(folder: string): VersionDatabases {
   const opened = new Map<string, Promise<Database | undefined>>();
+  const named = async (stem: string, inputs: BuildInputs): Promise<string> =>
+    join(folder, `${stem}.${await databaseDerivation(inputs)}.sqlite`);
+  const opening = (
+    path: string,
+    inputs: BuildInputs,
+    rows: () => Promise<Uint8Array | undefined>,
+  ): Promise<Database | undefined> => {
+    const made = openOrBuild(folder, path, inputs, rows);
+    made.then(
+      (db) => db === undefined && opened.delete(path),
+      () => opened.delete(path),
+    );
+    opened.set(path, made);
+    return made;
+  };
   return {
     open: async (stem, inputs, rows) => {
-      const path = join(
-        folder,
-        `${stem}.${await databaseDerivation(inputs)}.sqlite`,
-      );
-      let found = opened.get(path);
-      if (found === undefined) {
-        found = openOrBuild(folder, path, inputs, rows);
-        const made = found;
-        made.then(
-          (db) => db === undefined && opened.delete(path),
-          () => opened.delete(path),
-        );
-        opened.set(path, made);
-      }
-      return found;
+      const path = await named(stem, inputs);
+      return opened.get(path) ?? opening(path, inputs, rows);
     },
   };
 }
