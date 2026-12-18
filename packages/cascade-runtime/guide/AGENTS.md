@@ -907,7 +907,13 @@ version's lookups are answered from a SQLite file built from its rows the first
 time any process on the machine asks (`<version>.<derivation>.sqlite`), in a
 worker thread, then opened to read only and held for the life of the process;
 the derivation is a hash of what the file is built from, so apps pinned to
-different vocabularies each keep their own beside the same rows. A browser
+different vocabularies each keep their own beside the same rows. The package
+carries the files of the versions it ships, built when it was packed, and reads
+them where it is installed, to read only, so a first use on a machine builds
+and copies nothing: only a version the package does not carry (a feed's update,
+or a vocabulary that builds another derivation) is built into the shared folder,
+and so is one whose file in the package is found damaged. Nothing is ever written
+where the package is installed, so it may be signed or read-only. A browser
 reads each version's rows with a listing and an index beside them. The first `openPod` in a
 process reads the feeds, unless `tables.checkOnOpen` is `false`, and keeps each
 newer version that verifies, however long the downloads take in all; a feed or

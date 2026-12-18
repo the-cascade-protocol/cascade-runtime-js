@@ -27,7 +27,12 @@ import { heldOf, HeldRecord, heldSeries } from "./tables/held-record.js";
 import { inPanels, panelRows } from "./tables/panels.js";
 import { currentOf, TablesFiles } from "./tables/references-index.js";
 import { codeNamed, search } from "./tables/search.js";
-import { PUBLISHED_ROWS, StarterFiles, versionsIn } from "./tables/starter.js";
+import {
+  DATABASE,
+  PUBLISHED_ROWS,
+  StarterFiles,
+  versionsIn,
+} from "./tables/starter.js";
 import type {
   About,
   Checked,
@@ -49,7 +54,7 @@ import { TextReads, type VersionReads } from "./tables/version-reads.js";
 
 export { HELD, PAGE_SIZE } from "./tables/constants.js";
 export { currentOf, ofKinds, shipped } from "./tables/references-index.js";
-export { LISTED, PUBLISHED_ROWS } from "./tables/starter.js";
+export { DATABASE, LISTED, PUBLISHED_ROWS } from "./tables/starter.js";
 export type {
   About,
   Checked,
@@ -232,7 +237,9 @@ export class Tables {
    * Copies into the store every version of the package's tables it lacks, which a first use of each reads through to
    * anyway, then lists each current version the copies carry no listing of, or, given `databases`, opens each current
    * version's database, built first where no process has yet, so a first search or lookup lists or builds none; a start
-   * cut short goes on from where it stopped. The bytes written, or 0 when the store held them already.
+   * cut short goes on from where it stopped. A version whose database the package carries is not copied: it is read in
+   * place, and its rows are read through to only if something reads them whole. The bytes written, or 0 when the store
+   * held them already.
    */
   start(): Promise<number> {
     const running = this.#startAndCopy();
@@ -248,7 +255,7 @@ export class Tables {
     const before = this.#written;
     await this.#start();
     const copied =
-      (await this.#starterFiles?.copyAll(await this.#shippedStems())) ?? 0;
+      (await this.#starterFiles?.copyAll(await this.#stemsToCopy())) ?? 0;
     const listed = await this.#reads.keep(currentOf(await this.references()));
     return this.#written - before + copied + listed;
   }
@@ -471,7 +478,10 @@ export class Tables {
       const paths = await starter.list("");
       const ofVersions = new Set([...versionsIn(paths).values()].flat());
       for (const path of [
-        ...paths.filter((path) => !ofVersions.has(path) && path !== HELD),
+        ...paths.filter(
+          (path) =>
+            !ofVersions.has(path) && path !== HELD && !path.endsWith(DATABASE),
+        ),
         ...paths.filter((path) => path === HELD),
       ]) {
         const bytes = await starter.read(path);
@@ -486,18 +496,24 @@ export class Tables {
     return this.#started;
   }
 
-  /** The file stems of the versions the store's index names, so a start copies no version nothing reads. */
-  async #shippedStems(): Promise<Set<string>> {
+  /**
+   * The file stems of the versions the store's index names, so a start copies no version nothing reads, less those whose
+   * database the package carries.
+   */
+  async #stemsToCopy(): Promise<Set<string>> {
     const stems = new Set<string>();
+    const inPlace = this.#options.databases?.inPlace;
     for (const [, , version] of (await this.#index()).match(
       undefined,
       DEFAULT_TABLE_VERSION,
     )) {
+      let stem: string;
       try {
-        stems.add(fileStem(version.value));
+        stem = fileStem(version.value);
       } catch {
         continue;
       }
+      if (inPlace?.(stem) !== true) stems.add(stem);
     }
     return stems;
   }

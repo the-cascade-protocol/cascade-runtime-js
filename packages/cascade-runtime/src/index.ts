@@ -160,8 +160,9 @@ function tablesFolder(pods: string): string {
  * The tables an app keeps for the pods in the folder: `.tables/` in it, beside `.answers/`, which holds the app's state
  * only (what it holds, which is current, which each pod opened with). Each version's files are in one folder for the
  * user, shared by every pods folder and app on the machine (`configureTables({ store })`, `CASCADE_TABLES_STORE`, else
- * the system's folder for an app's local data), where the starter copies are written once, when no pods folder has yet,
- * and each version's database is built once, the first time any process asks for it; the tables are checked against the
+ * the system's folder for an app's local data). The versions the package ships are read where it is installed, from the
+ * databases it carries; any other version's rows are written there once, and its database built once, the first time
+ * any process asks for it; the tables are checked against the
  * feeds in the background when first asked for, unless `cascade-runtime.json` turns `checkOnOpen` off; the first use
  * answers with the tables held, and a later one with what the check kept. With a `phase`, the copy, the builds and the
  * check are waited for and reported. The same tables are returned for the folder for as long as the process lives, and
