@@ -5,7 +5,12 @@ import { open, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { byCodePoint, type Files, Refusal } from "@cascade-runtime/runtime";
+import {
+  byCodePoint,
+  type Database,
+  type Files,
+  Refusal,
+} from "@cascade-runtime/runtime";
 import { openReadOnly } from "@cascade-runtime/runtime/node";
 import {
   closeVersionDatabases,
@@ -236,6 +241,7 @@ describe("A version's database · reads over it", () => {
     const built = { count: 0 };
     const version = `urn:uuid:${UUID}`;
     const real = versionDatabases(folder);
+    const opened: Database[] = [];
     const reads = new SqlReads(
       {
         options: {},
@@ -257,7 +263,9 @@ describe("A version's database · reads over it", () => {
           if (damaged !== true) return db;
           // The file is damaged as it is built again: the meta read of the handle on it finds it.
           await damageIn(folder);
-          return openReadOnly(join(folder, (await names(folder))[0]!));
+          const raw = openReadOnly(join(folder, (await names(folder))[0]!));
+          opened.push(raw);
+          return raw;
         },
       },
     );
@@ -269,6 +277,8 @@ describe("A version's database · reads over it", () => {
     );
     assert.ok(built.count <= 3, `built ${built.count} times`);
     closeVersionDatabases();
+    // Windows refuses to remove the test's store while a handle is open on a file in it.
+    for (const raw of opened) raw.close();
   });
 
   it("finalises the native iterator of a listing a consumer leaves early", () => {

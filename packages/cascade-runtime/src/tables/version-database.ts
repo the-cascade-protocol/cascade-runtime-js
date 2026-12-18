@@ -39,6 +39,11 @@ export interface VersionDatabases {
     rows: () => Promise<Uint8Array | undefined>,
     damaged?: boolean,
   ): Promise<Database | undefined>;
+  /**
+   * Whether the package carries a database of the version whose files are named by `stem`, read where it is installed,
+   * so its rows need not be copied out of the package to build one.
+   */
+  inPlace?(stem: string): boolean;
 }
 
 /**

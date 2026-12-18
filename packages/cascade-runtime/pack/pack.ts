@@ -38,7 +38,13 @@ import {
   sourceOf,
 } from "@cascade-runtime/runtime/node";
 import { withKeptRows, pruneRows, ROWS_CACHE } from "../src/node/rowCache.js";
-import { LISTED, PUBLISHED_ROWS, writeStarterCopies } from "../src/tables.js";
+import { writeStarterDatabases } from "../src/node/starter-databases.js";
+import {
+  DATABASE,
+  LISTED,
+  PUBLISHED_ROWS,
+  writeStarterCopies,
+} from "../src/tables.js";
 import { packageVersion, tarballAddress } from "./address.js";
 import {
   type Carried,
@@ -284,11 +290,23 @@ async function packStarterTables(
       );
     log(`${feed}: ${kept.length} starter copies`);
   }
+  const databases = await writeStarterDatabases(
+    {
+      vocabulary: new FolderFiles(vocabulary),
+      newStore: () => new OxigraphStore(),
+    },
+    folder,
+  );
+  log(`${databases.length} databases of the starter copies, read in place`);
+  // The databases are Node's alone: a page reads the starter copies as they were, so it is never served them.
   await writeListed(
     folder,
-    (path) => !path.endsWith(LISTED),
+    (path) => !path.endsWith(LISTED) && !path.endsWith(DATABASE),
     (path) =>
-      read(path) && !path.endsWith(PUBLISHED_ROWS) && !path.endsWith(CODES),
+      read(path) &&
+      !path.endsWith(PUBLISHED_ROWS) &&
+      !path.endsWith(CODES) &&
+      !path.endsWith(DATABASE),
   );
 }
 

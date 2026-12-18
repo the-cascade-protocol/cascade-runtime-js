@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { link, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { Database } from "@cascade-runtime/runtime";
 import { openReadOnly } from "@cascade-runtime/runtime/node";
 import { databaseDerivation } from "../tables/derived-names.js";
+import { DATABASE } from "../tables/starter.js";
 import {
   type BuildInputs,
   DATABASE_FORMAT,
@@ -172,61 +173,103 @@ async function placed(
  * built in a worker thread from the version's rows the first time a process on the machine asks for it, into a file
  * of its own (`<name>.tmp-<pid>-<random>`) that is checked, flushed and then linked to its name, and never changed after.
  * A file that does not pass its check, or that a read finds damaged, is built again, never read after. Each is opened once in the process, to read only,
- * and held open until it exits: one object for each folder in the process.
+ * and held open until it exits: one object for each pair of folders in the process.
+ *
+ * Given `installed`, the folder the package carries its versions' databases in, named the same way: a version the
+ * shared folder has no good file of is read there, in place, when the file there passes its check. The installed folder
+ * is only ever read: a version it lacks, or holds a damaged file of, is built into the shared folder.
  */
-export function versionDatabases(folder: string): VersionDatabases {
-  let found = inFolders.get(folder);
+export function versionDatabases(
+  folder: string,
+  installed?: string,
+): VersionDatabases {
+  const key = `${folder}\0${installed ?? ""}`;
+  let found = inFolders.get(key);
   if (found === undefined) {
-    found = databasesIn(folder);
-    inFolders.set(folder, found);
+    found = databasesIn(folder, installed);
+    inFolders.set(key, found);
   }
   return found;
 }
 
 const inFolders = new Map<string, VersionDatabases>();
 
-function databasesIn(folder: string): VersionDatabases {
+/** The stems of the versions the installed folder carries a database of, whatever it was built with. */
+function stemsIn(installed: string | undefined): ReadonlySet<string> {
+  if (installed === undefined) return new Set();
+  try {
+    return new Set(
+      readdirSync(installed)
+        .filter((name) => name.endsWith(DATABASE))
+        .map((name) => name.slice(0, name.indexOf("."))),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function databasesIn(
+  folder: string,
+  installed: string | undefined,
+): VersionDatabases {
   const opened = new Map<string, Promise<Database | undefined>>();
+  let carried: ReadonlySet<string> | undefined;
   const named = async (stem: string, inputs: BuildInputs): Promise<string> =>
-    join(folder, `${stem}.${await databaseDerivation(inputs)}.sqlite`);
+    `${stem}.${await databaseDerivation(inputs)}${DATABASE}`;
   const opening = (
-    path: string,
+    name: string,
     inputs: BuildInputs,
     rows: () => Promise<Uint8Array | undefined>,
     damaged = false,
   ): Promise<Database | undefined> => {
-    const made = openOrBuild(folder, path, inputs, rows, damaged);
+    const path = join(folder, name);
+    const made = openOrBuild(
+      folder,
+      path,
+      damaged || installed === undefined ? undefined : join(installed, name),
+      inputs,
+      rows,
+      damaged,
+    );
     made.then(
       (db) =>
-        db === undefined && opened.get(path) === made && opened.delete(path),
-      () => opened.get(path) === made && opened.delete(path),
+        db === undefined && opened.get(name) === made && opened.delete(name),
+      () => opened.get(name) === made && opened.delete(name),
     );
-    opened.set(path, made);
+    opened.set(name, made);
     return made;
   };
   return {
     open: async (stem, inputs, rows, damaged = false) => {
-      const path = await named(stem, inputs);
+      const name = await named(stem, inputs);
       if (damaged) {
-        const old = opened.get(path);
-        opened.delete(path);
+        const old = opened.get(name);
+        opened.delete(name);
         release(await old?.catch(() => undefined));
-        return opening(path, inputs, rows, true);
+        return opening(name, inputs, rows, true);
       }
-      return opened.get(path) ?? opening(path, inputs, rows);
+      return opened.get(name) ?? opening(name, inputs, rows);
     },
+    inPlace: (stem) => (carried ??= stemsIn(installed)).has(stem),
   };
 }
 
+/**
+ * The version's database: the shared folder's file at `path` when it passes its check, else the installed one at
+ * `inPlace` when that does, else one built from the rows into the shared folder.
+ */
 async function openOrBuild(
   folder: string,
   path: string,
+  inPlace: string | undefined,
   inputs: BuildInputs,
   rows: () => Promise<Uint8Array | undefined>,
   damaged: boolean,
 ): Promise<Database | undefined> {
   const there = damaged ? "damaged" : checked(path);
   if (there !== undefined && there !== "damaged") return there;
+  const carried = inPlace === undefined ? undefined : checked(inPlace);
+  if (carried !== undefined && carried !== "damaged") return carried;
   const text = await rows();
   if (text === undefined) return undefined;
   await mkdir(folder, { recursive: true });

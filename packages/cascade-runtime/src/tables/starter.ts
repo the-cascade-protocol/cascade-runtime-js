@@ -9,6 +9,12 @@ import type { RowsWork } from "../rows.js";
 /** In the starter copies, what follows a version's file stem in place of `.ttl`: its rows as the feed published them. */
 export const PUBLISHED_ROWS = ".nq.gz";
 
+/**
+ * What ends the name of a version's database the package carries beside its starter copies, read where it is
+ * installed: never copied into a store.
+ */
+export const DATABASE = ".sqlite";
+
 /** What follows a version's file stem in the name of its listing, which a search reads. */
 export const LISTED = ".listed.json";
 

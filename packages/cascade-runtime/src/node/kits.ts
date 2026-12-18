@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, dirname, join, resolve as absolute } from "node:path";
 import {
@@ -22,6 +23,7 @@ import {
   installedParts,
   resolved,
   type ResolvedParts,
+  STARTER,
   tablesFilesIn,
 } from "./resolved.js";
 import { acceptOptions } from "../options.js";
@@ -221,6 +223,7 @@ export async function heldTables(folder: string): Promise<Tables> {
     preference: local.config.tables.preference,
     databases: versionDatabases(
       tablesStoreFolder({ configured: configuredTablesStore() }),
+      existsSync(STARTER) ? STARTER : undefined,
     ),
   });
 }

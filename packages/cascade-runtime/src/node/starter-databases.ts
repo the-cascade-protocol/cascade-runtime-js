@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { fileStem, MemoryFiles } from "@cascade-runtime/runtime";
 import { FolderFiles } from "@cascade-runtime/runtime/node";
-import { currentOf, Tables, type TablesOptions } from "../tables.js";
+import { currentOf, DATABASE, Tables, type TablesOptions } from "../tables.js";
 import {
   closeVersionDatabases,
   versionDatabases,
@@ -30,7 +30,7 @@ export async function writeStarterDatabases(
     closeVersionDatabases();
   }
   const built = (await readdir(folder))
-    .filter((name) => name.endsWith(".sqlite"))
+    .filter((name) => name.endsWith(DATABASE))
     .sort();
   const missing = currentOf(await tables.references()).filter(
     (version) =>
