@@ -5,7 +5,8 @@ import { open, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { byCodePoint, type Files } from "@cascade-runtime/runtime";
+import { byCodePoint, type Files, Refusal } from "@cascade-runtime/runtime";
+import { openReadOnly } from "@cascade-runtime/runtime/node";
 import {
   closeVersionDatabases,
   versionDatabases,
@@ -172,6 +173,18 @@ function readsOver(
   return new SqlReads(context, versionDatabases(folder));
 }
 
+/** Overwrites the pages after the first of the folder's one database, as a disk that went bad would. */
+async function damageIn(folder: string): Promise<void> {
+  const [file] = await names(folder);
+  const handle = await open(join(folder, file!), "r+");
+  try {
+    const { size } = await handle.stat();
+    await handle.write(Buffer.alloc(size - 4096, 0xff), 0, size - 4096, 4096);
+  } finally {
+    await handle.close();
+  }
+}
+
 describe("A version's database · reads over it", () => {
   it("is built again by the read that finds a page damaged, and the lookup answered once", async () => {
     const text = textOf(5_000);
@@ -195,6 +208,90 @@ describe("A version's database · reads over it", () => {
     assert.equal(built.count, 2);
     assert.deepEqual(await names(folder), [file], "one file, built again");
     closeVersionDatabases();
+  });
+
+  it("answers lookups in flight together when a damaged file is built again under them, from one build", async () => {
+    const text = textOf(5_000);
+    const { folder } = folderFor("damaged-together", text);
+    const built = { count: 0 };
+    const version = `urn:uuid:${UUID}`;
+    const reads = readsOver(folder, text, built);
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}7`)).length, 2);
+    await damageIn(folder);
+    const [about, maps, searched] = await Promise.all([
+      reads.rowsAbout(version, `${RXNORM}4900`),
+      reads.mapsTo(version, `${RXNORM}4900`),
+      reads.search([version], [version], "code 49", 0, 10),
+    ]);
+    assert.equal(about.length, 2);
+    assert.deepEqual(maps, []);
+    assert.ok(searched.total > 0);
+    assert.equal(built.count, 2, "one build for the three lookups");
+    closeVersionDatabases();
+  });
+
+  it("refuses, with the build bounded, a file that is damaged again once built again", async () => {
+    const text = textOf(5_000);
+    const { folder } = folderFor("damaged-still", text);
+    const built = { count: 0 };
+    const version = `urn:uuid:${UUID}`;
+    const real = versionDatabases(folder);
+    const reads = new SqlReads(
+      {
+        options: {},
+        files: {
+          read: async () => {
+            built.count += 1;
+            return new TextEncoder().encode(text);
+          },
+        } as unknown as Files,
+        references: async () => ({
+          seriesOf: () => undefined,
+          kindOf: () => undefined,
+        }),
+        terms: async () => ({ uriSpaces: [RXNORM], foundBy: new Map() }),
+      } as unknown as TablesContext,
+      {
+        open: async (stem, inputs, rows, damaged) => {
+          const db = await real.open(stem, inputs, rows, damaged);
+          if (damaged !== true) return db;
+          // The file is damaged as it is built again: the meta read of the handle on it finds it.
+          await damageIn(folder);
+          return openReadOnly(join(folder, (await names(folder))[0]!));
+        },
+      },
+    );
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}7`)).length, 2);
+    await damageIn(folder);
+    await assert.rejects(
+      reads.rowsAbout(version, `${RXNORM}4900`),
+      (error: unknown) => error instanceof Refusal,
+    );
+    assert.ok(built.count <= 3, `built ${built.count} times`);
+    closeVersionDatabases();
+  });
+
+  it("finalises the native iterator of a listing a consumer leaves early", () => {
+    let returned = 0;
+    const statement = {
+      all: () => [{ key: "reads", value: "all" }],
+      get: () => undefined,
+      iterate: () => ({
+        next: () => ({ done: false, value: { iri: "a", notation: "1" } }),
+        return: () => {
+          returned += 1;
+          return { done: true, value: undefined };
+        },
+        [Symbol.iterator]() {
+          return this;
+        },
+      }),
+    };
+    const db = new VersionDatabase({
+      prepare: () => statement,
+    } as unknown as ConstructorParameters<typeof VersionDatabase>[0]);
+    for (const _ of db.listed()) break;
+    assert.equal(returned, 1);
   });
 
   it("finds a notation whatever its case, accented letters too", async () => {
