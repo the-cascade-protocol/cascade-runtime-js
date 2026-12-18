@@ -900,7 +900,7 @@ pods folder on the machine shares: `%LOCALAPPDATA%\cascade-runtime\tables` on
 Windows, `~/Library/Application Support/cascade-runtime/tables` on macOS (inside
 the container for a sandboxed app) and `$XDG_DATA_HOME/cascade-runtime/tables`,
 else `~/.local/share/cascade-runtime/tables`, on Linux; `configureTables({ store })`
-or `CASCADE_TABLES_STORE` names another, a test's own. It holds only published
+or `CASCADE_TABLES_STORE` names another, a test's own. An app run under Node's `--permission` must name a store, inside a folder it allows `--allow-fs-write` and `--allow-fs-read` for: the default folder is outside them, and a write there is refused. It holds only published
 reference data in files named by their content, never a person's data, so
 sharing it carries nothing from one app or run to another. On Node each
 version's lookups are answered from a SQLite file built from its rows the first

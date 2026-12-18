@@ -537,6 +537,43 @@ describe("Keeping the reference tables once for the machine · the shared store"
     });
   });
 
+  describe("given Node's permission model, with the store not writable", () => {
+    it("refuses a write by naming the store to set, not by a bare ERR_ACCESS_DENIED", async () => {
+      const store = join(scratch, "unwritable", "store");
+      const allowed = join(scratch, "unwritable", "own");
+      await mkdir(allowed, { recursive: true });
+      const repository = fileURLToPath(
+        new URL("../../../../", import.meta.url),
+      );
+      const script = `
+        import { sharedTables } from ${JSON.stringify(new URL("../src/node/shared-tables.js", import.meta.url).href)};
+        try {
+          await sharedTables(process.argv[1]).write("a.ttl", new TextEncoder().encode("x"));
+          console.log("written");
+        } catch (error) {
+          console.log(JSON.stringify({ code: error.code, message: error.message }));
+        }
+      `;
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        "--permission",
+        `--allow-fs-read=${repository}`,
+        `--allow-fs-read=${scratch}`,
+        `--allow-fs-write=${allowed}`,
+        "--input-type=module",
+        "--eval",
+        script,
+        store,
+      ]);
+      const refused = JSON.parse(stdout) as { code?: string; message: string };
+      assert.match(refused.message, /CASCADE_TABLES_STORE/);
+      assert.match(refused.message, /--allow-fs-write/);
+      assert.ok(
+        refused.message.includes(store),
+        "the refusal names the folder it could not write",
+      );
+    });
+  });
+
   describe("given an app that names no store", () => {
     it("is kept where the system keeps an app's local data, and an override wins", async () => {
       const { tablesStoreFolder } =
