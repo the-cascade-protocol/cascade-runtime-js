@@ -43,7 +43,9 @@ import type {
   WhatClinVarSays,
 } from "./tables/types.js";
 import { conceptLabels, variantClassification } from "./tables/variants.js";
+import { SqlReads } from "./tables/version-database.js";
 import { VersionIndexes } from "./tables/version-indexes.js";
+import { TextReads, type VersionReads } from "./tables/version-reads.js";
 
 export { HELD, PAGE_SIZE } from "./tables/constants.js";
 export { currentOf, ofKinds, shipped } from "./tables/references-index.js";
@@ -113,10 +115,6 @@ class Lazy<T> {
     return this.#made;
   }
 
-  get isMade(): boolean {
-    return this.#made !== undefined;
-  }
-
   forget(): void {
     this.#made = undefined;
   }
@@ -132,22 +130,32 @@ export class Tables {
   readonly #files: Files;
   readonly #starterFiles: StarterFiles | undefined;
   readonly #held: HeldRecord;
-  readonly #indexes: VersionIndexes;
+  readonly #reads: VersionReads;
   readonly #context: TablesContext;
   #queue: Promise<unknown> = Promise.resolve();
   /** The `start`s that have not ended: what `idle` waits for. */
   readonly #running = new Set<Promise<unknown>>();
   #started: Promise<void> | undefined;
   #written = 0;
-  readonly #references = new Lazy(() =>
-    References.of(
+  readonly #references = new Lazy(() => {
+    const reads = this.#reads;
+    return References.of(
       new TablesFiles(this.#files, this.#options.vocabulary),
       "",
       this.#options.newStore,
       undefined,
-      { canonical: true },
-    ),
-  );
+      {
+        canonical: true,
+        ...(reads instanceof SqlReads
+          ? {
+              lookup: {
+                lines: (version, codes) => reads.lines(version, codes),
+              },
+            }
+          : {}),
+      },
+    );
+  });
   readonly #concepts = new Lazy(() => conceptLabels(this.#options));
   readonly #kinds = new Lazy(() => kindsRead(this.#options));
 
@@ -160,6 +168,7 @@ export class Tables {
             options.files,
             options.starter,
             options.work ?? IN_THIS_THREAD,
+            { rowsOnly: options.databases !== undefined },
           );
     this.#files = this.#starterFiles ?? options.files;
     this.#held = new HeldRecord(this.#files, () => this.#start());
@@ -169,10 +178,13 @@ export class Tables {
       references: () => this.references(),
       terms: () => this.#terms(),
     };
-    this.#indexes = new VersionIndexes(read);
+    this.#reads =
+      options.databases === undefined
+        ? new TextReads(read, new VersionIndexes(read))
+        : new SqlReads(read, options.databases);
     this.#context = {
       ...read,
-      indexes: this.#indexes,
+      reads: this.#reads,
       about: (codes) => this.about(codes),
       labels: (concepts) => this.labels(concepts),
     };
@@ -218,8 +230,9 @@ export class Tables {
 
   /**
    * Copies into the store every version of the package's tables it lacks, which a first use of each reads through to
-   * anyway, then lists each current version the copies carry no listing of, so a first search or lookup lists none; a
-   * start cut short goes on from where it stopped. The bytes written, or 0 when the store held them already.
+   * anyway, then lists each current version the copies carry no listing of, or, given `databases`, opens each current
+   * version's database, built first where no process has yet, so a first search or lookup lists or builds none; a start
+   * cut short goes on from where it stopped. The bytes written, or 0 when the store held them already.
    */
   start(): Promise<number> {
     const running = this.#startAndCopy();
@@ -236,34 +249,13 @@ export class Tables {
     await this.#start();
     const copied =
       (await this.#starterFiles?.copyAll(await this.#shippedStems())) ?? 0;
-    const listed = await this.#indexes.keep(currentOf(await this.references()));
+    const listed = await this.#reads.keep(currentOf(await this.references()));
     return this.#written - before + copied + listed;
   }
 
   /** Settles once every `start` and check begun so far has ended, whether it kept anything or failed; it starts none. */
   async idle(): Promise<void> {
     await Promise.allSettled([...this.#running, this.#queue]);
-  }
-
-  /** How many things read or worked out of the stored tables it keeps in memory; 0 after `release`. */
-  keptInMemory(): number {
-    return (
-      this.#indexes.kept +
-      [this.#references, this.#concepts, this.#kinds].filter(
-        (lazy) => lazy.isMade,
-      ).length
-    );
-  }
-
-  /**
-   * Lets go of what it has read and worked out of the stored tables, which the next use reads again from the store;
-   * what the store holds, and what it records of the pods, stays, and a use already begun finishes.
-   */
-  release(): void {
-    this.#references.forget();
-    this.#concepts.forget();
-    this.#kinds.forget();
-    this.#indexes.forgetAll();
   }
 
   /**

@@ -390,6 +390,15 @@ export function linesAbout(text: string, subject: string): string[] {
 }
 
 /**
+ * What finds the rows some codes find in a version of a series of a kind, in place of its N-Triples and the index
+ * beside them: the rows' N-Triples lines, every row when the kind is found by nothing. A version it holds no rows for
+ * is refused.
+ */
+export interface RowLookup {
+  lines(version: string, codes: ReadonlySet<string>): Promise<string[]>;
+}
+
+/**
  * Reference tables: `references.ttl`, the index of each series and its versions, and one file per version
  * holding its rows, named from the version's name.
  */
@@ -399,6 +408,7 @@ export class References {
   readonly #vocabulary: Files | undefined;
   readonly #parse: (bytes: Uint8Array, base: string) => Promise<Triple[]>;
   readonly #canonical: boolean;
+  readonly #lookup: RowLookup | undefined;
   readonly #texts = new Map<string, Promise<string>>();
   readonly #indexes = new Map<string, Promise<CodeIndex | undefined>>();
   /** The rows files `#holdsRows` has found, which a version's never leave. */
@@ -411,6 +421,7 @@ export class References {
     vocabulary: Files | undefined,
     parse: (bytes: Uint8Array, base: string) => Promise<Triple[]>,
     canonical: boolean,
+    lookup: RowLookup | undefined,
     index: Graph,
   ) {
     this.#source = source;
@@ -418,6 +429,7 @@ export class References {
     this.#vocabulary = vocabulary;
     this.#parse = parse;
     this.#canonical = canonical;
+    this.#lookup = lookup;
     this.index = index;
   }
 
@@ -425,14 +437,16 @@ export class References {
    * The tables in `folder` of the files, which ends in a slash or is empty. Given the vocabulary, a version the
    * folder holds no file for is read from the vocabulary's rule list, if that holds one. `canonical` states that every
    * version's rows in the folder are N-Triples, a line each, in canonical order, as a check keeps them; a version from elsewhere, such as the
-   * vocabulary's rule list, is told by its first character and parsed whole if it is Turtle.
+   * vocabulary's rule list, is told by its first character and parsed whole if it is Turtle. Given a `lookup`, the rows
+   * some codes find in a version of a series of a kind are its answer, and neither the version's text nor its index is
+   * read.
    */
   static async of(
     files: Files,
     folder: string,
     newStore: StoreFactory,
     vocabulary?: Files,
-    options?: { readonly canonical?: boolean },
+    options?: { readonly canonical?: boolean; readonly lookup?: RowLookup },
   ): Promise<References> {
     const path = `${folder}references.ttl`;
     const parse = (bytes: Uint8Array, base: string): Promise<Triple[]> =>
@@ -444,6 +458,7 @@ export class References {
       vocabulary,
       parse,
       options?.canonical ?? false,
+      options?.lookup,
       new Graph(await parse(turtle, files.iri + path)),
     );
   }
@@ -514,6 +529,15 @@ export class References {
   ): Promise<Triple[]> {
     const stem = this.#stem(version);
     const path = `${this.#folder}${stem}.ttl`;
+    if (find !== undefined && this.#lookedUp(version)) {
+      const lines = await this.#lookup!.lines(version, find.codes);
+      return lines.length === 0
+        ? []
+        : this.#parse(
+            new TextEncoder().encode(lines.join("\n")),
+            this.#source.iri + path,
+          );
+    }
     const subjects =
       find === undefined ? undefined : await this.#subjects(version, find);
     if (subjects !== undefined) {
@@ -540,6 +564,14 @@ export class References {
     if (bytes === undefined)
       throw new Refusal(`${this.#folder} holds no rows for ${version}`);
     return this.#parse(bytes, this.#source.iri + path);
+  }
+
+  /** Whether the lookup finds the version's rows: those of a version of a series of a kind. */
+  #lookedUp(version: string): boolean {
+    return (
+      this.#lookup !== undefined &&
+      this.kindOf(this.seriesOf(version) ?? "") !== undefined
+    );
   }
 
   /** Refuses a version whose rows file is missing, without reading the rows: the file is found in its folder's listing. */
@@ -593,6 +625,10 @@ export class References {
       try {
         const version = this.current(series.value, []);
         if (version === undefined) continue;
+        if (this.#lookedUp(version)) {
+          await this.#lookup!.lines(version, new Set());
+          continue;
+        }
         const foundBy = terms.foundBy.get(kind.value) ?? [];
         if (!this.#canonical || !bySubjectAlone(foundBy))
           await this.#codeIndex(version, foundBy);

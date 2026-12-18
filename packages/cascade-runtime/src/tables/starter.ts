@@ -163,11 +163,23 @@ export class StarterFiles implements Files {
   /** Each version a read has copied since `copyAll` last found the store without it, so `copyAll` copies it no more. */
   readonly #readThrough = new Set<string>();
 
-  constructor(store: Files, starter: Files, work: RowsWork) {
+  readonly #rowsOnly: boolean;
+
+  /**
+   * With `rowsOnly`, a version's rows are all that is copied of it: its listing and index are left in the starter, as
+   * where a database of the version answers its lookups.
+   */
+  constructor(
+    store: Files,
+    starter: Files,
+    work: RowsWork,
+    { rowsOnly = false }: { readonly rowsOnly?: boolean } = {},
+  ) {
     this.iri = store.iri;
     this.#store = store;
     this.#starter = starter;
     this.#work = work;
+    this.#rowsOnly = rowsOnly;
   }
 
   async read(pathOrIri: string): Promise<Uint8Array | undefined> {
@@ -279,7 +291,13 @@ export class StarterFiles implements Files {
   #versions(): Promise<Map<string, string[]>> {
     const versions = (this.#carried ??= this.#starter
       .list("")
-      .then(versionsIn));
+      .then((paths) =>
+        versionsIn(
+          this.#rowsOnly
+            ? paths.filter((path) => path.endsWith(PUBLISHED_ROWS))
+            : paths,
+        ),
+      ));
     versions.catch(() => {
       if (this.#carried === versions) this.#carried = undefined;
     });

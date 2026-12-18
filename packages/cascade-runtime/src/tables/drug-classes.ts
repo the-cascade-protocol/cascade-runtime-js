@@ -1,4 +1,4 @@
-import { OWL, rowsAbout, values } from "../rows.js";
+import { OWL, values } from "../rows.js";
 import { CASCADE } from "./constants.js";
 import { currentOfKind, described } from "./references-index.js";
 import type { Described, Fact, TablesContext } from "./types.js";
@@ -70,30 +70,21 @@ export async function classes(
 ): Promise<(Fact & { in: ClassOf[]; withheld: WithheldOf[] })[]> {
   if (held.length === 0) return [];
   const maps = await Promise.all(
-    ingredients.map(async ({ version }) => {
-      const [{ mapsTo, precise }, from] = await Promise.all([
-        context.indexes.listed(version),
-        context.indexes.mappedFrom(version),
-      ]);
-      return {
-        mapsTo,
-        precise,
-        from,
-        stating: Object.keys(precise).length > 0,
-      };
-    }),
+    ingredients.map(async ({ version }) => ({
+      version,
+      stating: (await context.reads.stating(version)) !== undefined,
+    })),
   );
   return (
     await Promise.all(
       held.map(async (fact) => {
-        const [index, text] = await Promise.all([
-          context.indexes.codesIn(fact.version),
-          context.indexes.text(fact.version),
-        ]);
-        const classesOf = (on: string): Map<string, Set<string>> => {
+        const classesOf = async (
+          on: string,
+        ): Promise<Map<string, Set<string>>> => {
           const byRelation = new Map<string, Set<string>>();
-          for (const subject of index.get(on) ?? []) {
-            const rows = rowsAbout(text, subject);
+          const found = await context.reads.found(fact.version, [on]);
+          for (const subject of found.get(on) ?? []) {
+            const rows = await context.reads.rowsAbout(fact.version, subject);
             const [relation] = values(rows, `${OWL}annotatedProperty`);
             const [target] = values(rows, `${OWL}annotatedTarget`);
             if (relation !== undefined && target !== undefined)
@@ -128,27 +119,31 @@ export async function classes(
               },
             });
         };
-        const mine = classesOf(code);
+        const mine = await classesOf(code);
         for (const [relation, targets] of mine)
           for (const target of targets) keep(relation, target, 0, code);
         // A different form of an ingredient that bears a relation's rows, by the relation.
         const elsewhere = new Map<string, Set<string>>();
-        for (const { mapsTo, precise, from, stating } of maps)
-          for (const ingredient of Object.hasOwn(mapsTo, code)
-            ? mapsTo[code]!
-            : []) {
-            const forms = (
-              Object.hasOwn(precise, code) ? precise[code]! : []
-            ).filter((form) => mapsTo[form]?.includes(ingredient));
-            const own = classesOf(ingredient);
-            const bearing = forms.map(
-              (form) => [form, classesOf(form)] as const,
+        for (const { version, stating } of maps)
+          for (const ingredient of await context.reads.mapsTo(version, code)) {
+            const forms: string[] = [];
+            for (const form of await context.reads.precise(version, code))
+              if (
+                (await context.reads.mapsTo(version, form)).includes(ingredient)
+              )
+                forms.push(form);
+            const own = await classesOf(ingredient);
+            const bearing = await Promise.all(
+              forms.map(async (form) => [form, await classesOf(form)] as const),
             );
-            const othersBear = new Set(
-              (from.get(ingredient) ?? [])
-                .filter((other) => other !== code && other !== ingredient)
-                .flatMap((other) => [...classesOf(other).keys()]),
-            );
+            const othersBear = new Set<string>();
+            for (const other of await context.reads.mappedFrom(
+              version,
+              ingredient,
+            ))
+              if (other !== code && other !== ingredient)
+                for (const relation of (await classesOf(other)).keys())
+                  othersBear.add(relation);
             for (const relation of RELATIONS) {
               if (mine.has(relation)) continue;
               const by = bearing.filter(([, classes]) => classes.has(relation));
@@ -206,15 +201,13 @@ async function classedOn(
   versions: readonly string[],
 ): Promise<Set<string>> {
   const on = new Set(codes);
-  for (const version of versions) {
-    const { mapsTo, precise } = await context.indexes.listed(version);
+  for (const version of versions)
     for (const code of codes)
       for (const each of [
-        ...(Object.hasOwn(mapsTo, code) ? mapsTo[code]! : []),
-        ...(Object.hasOwn(precise, code) ? precise[code]! : []),
+        ...(await context.reads.mapsTo(version, code)),
+        ...(await context.reads.precise(version, code)),
       ])
         on.add(each);
-  }
   return on;
 }
 
@@ -223,27 +216,17 @@ export async function reached(
   codes: readonly string[],
 ): Promise<Described[]> {
   const references = await context.references();
-  const terms = await context.terms();
   const current = (kind: string): string[] =>
     currentOfKind(references, context.options.preference, kind).map(
       ({ version }) => version,
     );
   const ingredients = current(`${CASCADE}ProductIngredients`);
   const on = await classedOn(context, codes, ingredients);
-  const read = async (version: string, among: ReadonlySet<string>) => {
-    // The rows are found by an index beside them, which is made now if the version came without one.
-    await context.indexes.codesIn(version);
-    return described(
-      references,
-      version,
-      await references.rows(version, { codes: among, terms }),
-    );
-  };
+  const read = async (version: string, among: ReadonlySet<string>) =>
+    described(references, version, await context.reads.triples(version, among));
   return Promise.all([
     ...ingredients.map(async (version) => {
-      const [stating] = Object.keys(
-        (await context.indexes.listed(version)).precise,
-      );
+      const stating = await context.reads.stating(version);
       return read(
         version,
         stating === undefined ? on : new Set(on).add(stating),

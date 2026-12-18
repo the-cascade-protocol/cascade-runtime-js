@@ -6,7 +6,8 @@ import type {
   Triple,
 } from "@cascade-runtime/runtime";
 import type { RowsWork } from "../rows.js";
-import type { VersionIndexes } from "./version-indexes.js";
+import type { VersionDatabases } from "./version-database.js";
+import type { VersionReads } from "./version-reads.js";
 
 /** A watcher's last check of a source, as the feed's `checked.json` gives it. */
 export interface Watched {
@@ -263,6 +264,11 @@ export interface TablesOptions {
   readonly builds?: LocalBuilds;
   /** What reads a version's rows whole; in this thread, otherwise. */
   readonly work?: RowsWork;
+  /**
+   * Where each version's database is kept, which then answers every lookup, in place of the version's text and the
+   * listing and index kept beside it (Node); without it, those answer (a browser).
+   */
+  readonly databases?: VersionDatabases;
 }
 
 /** Builders run on this machine, each writing a feed of its own. */
@@ -288,7 +294,7 @@ export interface TablesContext {
   readonly files: Files;
   references(): Promise<References>;
   terms(): Promise<TableTerms>;
-  readonly indexes: VersionIndexes;
+  readonly reads: VersionReads;
   about(codes: readonly string[]): Promise<Map<string, About>>;
   labels(concepts: readonly string[]): Promise<Map<string, string>>;
 }

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { Files } from "@cascade-runtime/runtime";
 import { FolderFiles } from "@cascade-runtime/runtime/node";
+import { BUILDING } from "./version-databases.js";
 
 /** The environment variable that names the folder of the shared tables, for an app or a test that keeps its own. */
 export const TABLES_STORE = "CASCADE_TABLES_STORE";
@@ -80,7 +81,7 @@ export async function removeStaleTemporaries(
   }
   await Promise.all(
     names
-      .filter((name) => WRITING.test(name))
+      .filter((name) => WRITING.test(name) || BUILDING.test(name))
       .map(async (name) => {
         const path = join(folder, name);
         try {
