@@ -5,9 +5,15 @@ import { open, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { byCodePoint } from "@cascade-runtime/runtime";
-import { versionDatabases } from "../src/node/version-databases.js";
-import { VersionDatabase } from "../src/tables/version-database.js";
+import { byCodePoint, type Files } from "@cascade-runtime/runtime";
+import {
+  closeVersionDatabases,
+  versionDatabases,
+} from "../src/node/version-databases.js";
+import { databaseDerivation } from "../src/tables/derived-names.js";
+import { LISTING_FORMAT } from "../src/rows.js";
+import { SqlReads, VersionDatabase } from "../src/tables/version-database.js";
+import type { TablesContext } from "../src/tables/types.js";
 
 // A version's database in the shared folder (step 2 of #1429): built once on the machine whichever process asks first,
 // never read when it does not pass its check. Every folder here is under the test process's own shared folder
@@ -105,16 +111,8 @@ describe("A version's database · versionDatabases(folder).open()", () => {
     assert.match(left[0]!, new RegExp(`^${STEM}\\.[0-9a-f]{16}\\.sqlite$`));
   });
 
-  it("is built again, and never read, when the file there does not pass its check", async () => {
+  it("is built again, and never read, when the file there does not pass its cheap checks", async () => {
     const damages: Record<string, (path: string) => Promise<void>> = {
-      "a page overwritten": async (path) => {
-        const file = await open(path, "r+");
-        try {
-          await file.write(Buffer.alloc(4096, 0xff), 0, 4096, 2 * 4096);
-        } finally {
-          await file.close();
-        }
-      },
       "cut short": async (path) => {
         const file = await open(path, "r+");
         try {
@@ -146,5 +144,84 @@ describe("A version's database · versionDatabases(folder).open()", () => {
       again.go();
       assert.equal(await again.rows, 2, `${damage}: the rebuilt file reads`);
     }
+  });
+});
+
+const UUID = "00000000-0000-4000-8000-000000000001";
+
+/** The reads over a folder's databases, whose one version's rows come from `text`; `built` counts the times they are read. */
+function readsOver(
+  folder: string,
+  text: string,
+  built: { count: number },
+): SqlReads {
+  const context = {
+    options: {},
+    files: {
+      read: async () => {
+        built.count += 1;
+        return new TextEncoder().encode(text);
+      },
+    } as unknown as Files,
+    references: async () => ({
+      seriesOf: () => undefined,
+      kindOf: () => undefined,
+    }),
+    terms: async () => ({ uriSpaces: [RXNORM], foundBy: new Map() }),
+  } as unknown as TablesContext;
+  return new SqlReads(context, versionDatabases(folder));
+}
+
+describe("A version's database · reads over it", () => {
+  it("is built again by the read that finds a page damaged, and the lookup answered once", async () => {
+    const text = textOf(5_000);
+    const { folder } = folderFor("damaged-on-read", text);
+    const built = { count: 0 };
+    const version = `urn:uuid:${UUID}`;
+    const reads = readsOver(folder, text, built);
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}7`)).length, 2);
+    assert.equal(built.count, 1);
+    const [file] = await names(folder);
+    const handle = await open(join(folder, file!), "r+");
+    try {
+      const { size } = await handle.stat();
+      await handle.write(Buffer.alloc(size - 4096, 0xff), 0, size - 4096, 4096);
+    } finally {
+      await handle.close();
+    }
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}4900`)).length, 2);
+    assert.equal(built.count, 2, "the rows were read again to build it again");
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}7`)).length, 2);
+    assert.equal(built.count, 2);
+    assert.deepEqual(await names(folder), [file], "one file, built again");
+    closeVersionDatabases();
+  });
+
+  it("finds a notation whatever its case, accented letters too", async () => {
+    const accented = `${RXNORM}\u00c91`;
+    const text = `${[
+      `<${accented}> <${SKOS}notation> "\u00c91" .`,
+      `<${accented}> <${SKOS}prefLabel> "Accent" .`,
+    ].join("\n")}\n`;
+    const { folder } = folderFor("accented", text);
+    const db = await versionDatabases(folder).open(STEM, INPUTS, async () =>
+      new TextEncoder().encode(text),
+    );
+    const version = new VersionDatabase(db!);
+    assert.deepEqual(version.notedAs("\u00e91"), [accented]);
+    assert.deepEqual(version.notedAs("\u00c91"), [accented]);
+    assert.deepEqual(version.notedAs("e1"), []);
+    closeVersionDatabases();
+  });
+
+  it("is named by the listing's format too, so another listing's file is never read", async () => {
+    assert.notEqual(
+      await databaseDerivation(INPUTS),
+      await databaseDerivation(INPUTS, LISTING_FORMAT + 1),
+    );
+    assert.equal(
+      await databaseDerivation(INPUTS),
+      await databaseDerivation(INPUTS, LISTING_FORMAT),
+    );
   });
 });

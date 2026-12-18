@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { link, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -28,6 +28,12 @@ function hold(db: Database): Database {
     process.prependOnceListener("exit", closeVersionDatabases);
   }
   return db;
+}
+
+/** Closes a database this process holds and forgets it. */
+function release(db: Database | undefined): void {
+  if (db === undefined || !held.delete(db)) return;
+  db.close();
 }
 
 /**
@@ -89,8 +95,11 @@ function built(request: BuildRequest): Promise<number> {
 const PAGE_CACHE_KIB = 2048;
 
 /**
- * The database at `path` opened to read, if it is one of this format that holds every row its build read and passes
- * `PRAGMA quick_check`; `"damaged"` when it is anything else, and none when nothing is there.
+ * The database at `path` opened to read, if it is one of this format, as long as its pages say and holding every row
+ * its build read; `"damaged"` when it is anything else, and none when nothing is there. These are cheap, a few
+ * milliseconds: `PRAGMA quick_check` took 2.7 s over the 18 versions a package ships. The worker's check before the
+ * rename is the once-per-machine one, the rename the marker of it; a page that goes bad after is found by the read that
+ * reads it (`SqlReads`), which builds the file again.
  */
 function checked(path: string): Database | "damaged" | undefined {
   if (!existsSync(path)) return undefined;
@@ -101,12 +110,13 @@ function checked(path: string): Database | "damaged" | undefined {
     const format = db
       .prepare("SELECT value FROM meta WHERE key = 'format'")
       .get()?.value;
-    const quick = db.prepare("PRAGMA quick_check").all();
+    const pages =
+      Number(db.prepare("PRAGMA page_count").get()?.page_count) *
+      Number(db.prepare("PRAGMA page_size").get()?.page_size);
     const { held, read } = rowsHeld(db);
     if (
       format === String(DATABASE_FORMAT) &&
-      quick.length === 1 &&
-      Object.values(quick[0]!)[0] === "ok" &&
+      pages === statSync(path).size &&
       held === read
     )
       return hold(db);
@@ -161,7 +171,7 @@ async function placed(
  * The databases of the versions in `folder`, the folder the tables' version files are shared in: `<stem>.<derivation>.sqlite`,
  * built in a worker thread from the version's rows the first time a process on the machine asks for it, into a file
  * of its own (`<name>.tmp-<pid>-<random>`) that is checked, flushed and then linked to its name, and never changed after.
- * A file that does not pass its check is built again, never read. Each is opened once in the process, to read only,
+ * A file that does not pass its check, or that a read finds damaged, is built again, never read after. Each is opened once in the process, to read only,
  * and held open until it exits: one object for each folder in the process.
  */
 export function versionDatabases(folder: string): VersionDatabases {
@@ -183,18 +193,26 @@ function databasesIn(folder: string): VersionDatabases {
     path: string,
     inputs: BuildInputs,
     rows: () => Promise<Uint8Array | undefined>,
+    damaged = false,
   ): Promise<Database | undefined> => {
-    const made = openOrBuild(folder, path, inputs, rows);
+    const made = openOrBuild(folder, path, inputs, rows, damaged);
     made.then(
-      (db) => db === undefined && opened.delete(path),
-      () => opened.delete(path),
+      (db) =>
+        db === undefined && opened.get(path) === made && opened.delete(path),
+      () => opened.get(path) === made && opened.delete(path),
     );
     opened.set(path, made);
     return made;
   };
   return {
-    open: async (stem, inputs, rows) => {
+    open: async (stem, inputs, rows, damaged = false) => {
       const path = await named(stem, inputs);
+      if (damaged) {
+        const old = opened.get(path);
+        opened.delete(path);
+        release(await old?.catch(() => undefined));
+        return opening(path, inputs, rows, true);
+      }
       return opened.get(path) ?? opening(path, inputs, rows);
     },
   };
@@ -205,8 +223,9 @@ async function openOrBuild(
   path: string,
   inputs: BuildInputs,
   rows: () => Promise<Uint8Array | undefined>,
+  damaged: boolean,
 ): Promise<Database | undefined> {
-  const there = checked(path);
+  const there = damaged ? "damaged" : checked(path);
   if (there !== undefined && there !== "damaged") return there;
   const text = await rows();
   if (text === undefined) return undefined;

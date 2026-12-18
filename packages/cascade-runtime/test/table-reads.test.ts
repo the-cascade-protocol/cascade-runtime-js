@@ -392,8 +392,10 @@ function linesOf(triples: Triple[]): string[] {
 }
 
 /**
- * Asks both back ends every lookup over every code each series lists, page by page, and a sample of codes for the
- * lookups that read across series; each answer must be the same. The codes compared.
+ * Asks both back ends, for every code each series lists, page by page: the search, the rows a page finds and the code a
+ * notation names (and ClinVar's classification). For a sample of about 300 codes, for the lookups that read across
+ * series: about(codes), facts and its classes, inPanels, panelRows, reached and classedElsewhere; and the searches of
+ * `SEARCHED` in each series and in all. Each answer must be the same. The codes compared.
  */
 async function answerAlike(
   over: Record<(typeof BACKS)[number], Tables>,
@@ -455,8 +457,16 @@ async function answerAlike(
         );
   // About 300 codes, every code of a small table.
   const step = Math.max(1, Math.floor(every.length / 300));
-  for (const code of every.filter((_, at) => at % step === 0)) {
+  const sampled = every.filter((_, at) => at % step === 0);
+  await same(`what the tables say of the sampled codes`, async (tables) => [
+    ...(await tables.about(sampled)),
+  ]);
+  for (const code of sampled) {
     await same(`the facts of ${code}`, (tables) => tables.facts(code));
+    await same(
+      `the classes of ${code}`,
+      async (tables) => (await tables.facts(code)).classes,
+    );
     await same(`the panels of ${code}`, (tables) => tables.inPanels(code));
     await same(`the rows of panel ${code}`, async (tables) =>
       (await tables.panelRows(code)).map(({ version, rows }) => ({

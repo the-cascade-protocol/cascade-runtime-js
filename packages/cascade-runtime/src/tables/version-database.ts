@@ -11,7 +11,7 @@ import type { TablesContext } from "./types.js";
 import type { Matched, VersionReads } from "./version-reads.js";
 
 /** The shape of a version's database. Bump it whenever `SCHEMA` or what `buildVersion` writes changes: a file is found by its name alone. */
-export const DATABASE_FORMAT = 1;
+export const DATABASE_FORMAT = 2;
 
 const ROW_SUBJECT = "https://ns.cascadeprotocol.org/cascade#RowSubject";
 
@@ -29,12 +29,14 @@ export interface BuildInputs {
 export interface VersionDatabases {
   /**
    * The database of the version whose files are named by `stem`, built from `rows`, its N-Triples, when there is none
-   * for these inputs or the one there is damaged; none when there are no rows.
+   * for these inputs or the one there is damaged; none when there are no rows. With `damaged`, a read found the file
+   * damaged: the handle is closed and forgotten, and the file built again whatever its cheap checks say.
    */
   open(
     stem: string,
     inputs: BuildInputs,
     rows: () => Promise<Uint8Array | undefined>,
+    damaged?: boolean,
   ): Promise<Database | undefined>;
 }
 
@@ -50,7 +52,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
 CREATE TABLE term (id INTEGER PRIMARY KEY, iri INTEGER NOT NULL, nt TEXT NOT NULL);
 CREATE TABLE row (s INTEGER NOT NULL, p INTEGER NOT NULL, o INTEGER NOT NULL, PRIMARY KEY (s, p, o)) WITHOUT ROWID;
 CREATE TABLE found (code INTEGER NOT NULL, s INTEGER NOT NULL, PRIMARY KEY (code, s)) WITHOUT ROWID;
-CREATE TABLE code (ord INTEGER PRIMARY KEY, term INTEGER NOT NULL UNIQUE, iri TEXT NOT NULL, kind INTEGER NOT NULL, notation TEXT NOT NULL, names TEXT);
+CREATE TABLE code (ord INTEGER PRIMARY KEY, term INTEGER NOT NULL UNIQUE, iri TEXT NOT NULL, kind INTEGER NOT NULL, notation TEXT NOT NULL, folded TEXT NOT NULL, names TEXT);
 CREATE TABLE maps (source INTEGER NOT NULL, precise INTEGER NOT NULL, target INTEGER NOT NULL, PRIMARY KEY (source, precise, target)) WITHOUT ROWID;
 CREATE VIRTUAL TABLE name USING fts5 (names, content = 'code', content_rowid = 'ord', tokenize = 'trigram case_sensitive 1');
 `;
@@ -59,7 +61,7 @@ CREATE VIRTUAL TABLE name USING fts5 (names, content = 'code', content_rowid = '
 const INDEXES = `
 CREATE UNIQUE INDEX term_iri ON term (nt) WHERE iri = 1;
 CREATE INDEX code_notation ON code (notation);
-CREATE INDEX code_folded ON code (notation COLLATE NOCASE) WHERE kind = 0;
+CREATE INDEX code_folded ON code (folded) WHERE kind = 0;
 CREATE INDEX maps_target ON maps (target, source) WHERE precise = 0;
 `;
 
@@ -120,18 +122,21 @@ export function buildVersion(
     }
     const listed = listing(text, uriSpaces);
     const addCode = db.prepare(
-      "INSERT INTO code (ord, term, iri, kind, notation, names) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO code (ord, term, iri, kind, notation, folded, names) VALUES (?, ?, ?, ?, ?, ?, ?)",
     );
     const coded = new Set<string>();
     const code = (each: string, kind: number): void => {
       if (coded.has(each)) return;
       coded.add(each);
+      const written = notation(uriSpaces, each);
       addCode.run(
         coded.size,
         id(`<${each}>`),
         each,
         kind,
-        notation(uriSpaces, each),
+        written,
+        // Folded as the text back end does, with JavaScript's `toLowerCase`: SQLite's NOCASE folds ASCII only.
+        written.toLowerCase(),
         Object.hasOwn(listed.names, each) ? listed.names[each]! : null,
       );
     };
@@ -192,10 +197,33 @@ function globbed(text: string): string {
 
 const TERM = "(SELECT id FROM term WHERE iri = 1 AND nt = ?)";
 
+/** What SQLite says of a file whose pages are damaged, or that is no database. */
+export function isDamage(error: unknown): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return (
+    typeof code === "string" &&
+    (code.startsWith("SQLITE_CORRUPT") || code === "SQLITE_NOTADB")
+  );
+}
+
+/** A read of a version's database that SQLite found damaged: the file is to be dropped and built again. */
+export class DamagedDatabase extends Error {
+  override readonly name = "DamagedDatabase";
+
+  constructor(
+    readonly database: VersionDatabase,
+    cause: unknown,
+  ) {
+    super("a reference table's database is damaged", { cause });
+  }
+}
+
+type Reading = Pick<Statement, "all" | "get" | "iterate">;
+
 /** A version's database, its statements prepared once. */
 export class VersionDatabase {
   readonly #db: Database;
-  readonly #statements = new Map<string, Statement>();
+  readonly #statements = new Map<string, Reading>();
   readonly #meta: ReadonlyMap<string, string>;
 
   constructor(db: Database) {
@@ -208,10 +236,32 @@ export class VersionDatabase {
     );
   }
 
-  #run(sql: string): Statement {
+  /** Runs `work`, which reads the file; damage SQLite finds in it is the file's, not the lookup's. */
+  #guard<T>(work: () => T): T {
+    try {
+      return work();
+    } catch (error) {
+      throw isDamage(error) ? new DamagedDatabase(this, error) : error;
+    }
+  }
+
+  #run(sql: string): Reading {
     let found = this.#statements.get(sql);
     if (found === undefined) {
-      found = this.#db.prepare(sql);
+      const statement = this.#guard(() => this.#db.prepare(sql));
+      const guard = <T>(work: () => T): T => this.#guard(work);
+      found = {
+        all: (...parameters) => guard(() => statement.all(...parameters)),
+        get: (...parameters) => guard(() => statement.get(...parameters)),
+        *iterate(...parameters) {
+          const rows = guard(() => statement.iterate(...parameters));
+          for (;;) {
+            const next = guard(() => rows.next());
+            if (next.done === true) return;
+            yield next.value;
+          }
+        },
+      };
       this.#statements.set(sql, found);
     }
     return found;
@@ -291,7 +341,7 @@ export class VersionDatabase {
 
   mappedFrom(target: string): string[] {
     return this.#run(
-      `SELECT c.iri AS iri FROM maps JOIN code c ON c.term = maps.source WHERE maps.target = ${TERM} AND maps.precise = 0 ORDER BY c.ord`,
+      `SELECT c.iri AS iri FROM maps JOIN code c ON c.term = maps.source WHERE c.kind = 0 AND maps.target = ${TERM} AND maps.precise = 0 ORDER BY c.ord`,
     )
       .all(`<${target}>`)
       .map(({ iri }) => String(iri));
@@ -346,12 +396,10 @@ export class VersionDatabase {
     );
   }
 
-  /** The codes the version lists whose notation is the text, ignoring case. */
+  /** The codes the version lists whose notation is the text, ignoring case as JavaScript does. */
   notedAs(wanted: string): string[] {
-    return this.#run(
-      "SELECT iri FROM code WHERE kind = 0 AND notation = ? COLLATE NOCASE",
-    )
-      .all(wanted)
+    return this.#run("SELECT iri FROM code WHERE kind = 0 AND folded = ?")
+      .all(wanted.toLowerCase())
       .map(({ iri }) => String(iri));
   }
 
@@ -380,6 +428,7 @@ export class SqlReads implements VersionReads {
   >;
   readonly #databases: VersionDatabases;
   readonly #opened = new Map<string, Promise<VersionDatabase>>();
+  readonly #versions = new WeakMap<VersionDatabase, string>();
 
   constructor(
     context: Pick<TablesContext, "references" | "terms" | "files" | "options">,
@@ -389,8 +438,40 @@ export class SqlReads implements VersionReads {
     this.#databases = databases;
   }
 
+  /**
+   * Reads from a version's database, and when SQLite finds the file damaged, closes it, forgets it, builds it again
+   * and reads once more; a second finding is a refusal, as missing rows are.
+   */
+  async #reading<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (error) {
+      if (!(error instanceof DamagedDatabase)) throw error;
+      await this.#rebuilt(error.database);
+    }
+    try {
+      return await read();
+    } catch (error) {
+      if (!(error instanceof DamagedDatabase)) throw error;
+      throw new Refusal(
+        `the tables' database of ${this.#versions.get(error.database) ?? "a version"} is damaged, and still is once built again`,
+      );
+    }
+  }
+
+  /** Builds again the database a read found damaged, unless another read has already. */
+  async #rebuilt(damaged: VersionDatabase): Promise<void> {
+    const version = this.#versions.get(damaged);
+    if (version === undefined) return;
+    const stem = fileStem(version);
+    const before = this.#opened.get(stem);
+    if ((await before) !== damaged || this.#opened.get(stem) !== before) return;
+    this.#opened.delete(stem);
+    await this.database(version, true);
+  }
+
   /** The version's database, built from its rows the first time any process asks for it. */
-  database(version: string): Promise<VersionDatabase> {
+  database(version: string, damaged = false): Promise<VersionDatabase> {
     let stem: string;
     try {
       stem = fileStem(version);
@@ -409,14 +490,25 @@ export class SqlReads implements VersionReads {
           this.#context.terms(),
         ]);
         const kind = references.kindOf(references.seriesOf(version) ?? "");
-        const db = await this.#databases.open(
-          stem,
-          { uriSpaces, foundBy: foundBy.get(kind ?? "") ?? [] },
-          () => this.#context.files.read(`${stem}.ttl`),
-        );
+        const open = (again: boolean) =>
+          this.#databases.open(
+            stem,
+            { uriSpaces, foundBy: foundBy.get(kind ?? "") ?? [] },
+            () => this.#context.files.read(`${stem}.ttl`),
+            again,
+          );
+        const db = await open(damaged);
         if (db === undefined)
           throw new Refusal(`the tables hold no rows for ${version}`);
-        return new VersionDatabase(db);
+        let opened: VersionDatabase;
+        try {
+          opened = new VersionDatabase(db);
+        } catch (error) {
+          if (!isDamage(error)) throw error;
+          opened = new VersionDatabase((await open(true))!);
+        }
+        this.#versions.set(opened, version);
+        return opened;
       })();
       const made = found;
       made.catch(() => {
@@ -428,43 +520,67 @@ export class SqlReads implements VersionReads {
   }
 
   async rowsAbout(version: string, subject: string): Promise<Row[]> {
-    return (await this.database(version)).rowsAbout(subject);
+    return this.#reading(async () =>
+      (await this.database(version)).rowsAbout(subject),
+    );
   }
 
   async found(
     version: string,
     codes: readonly string[],
   ): Promise<ReadonlyMap<string, readonly string[]>> {
-    return (await this.database(version)).found(codes);
+    return this.#reading(async () =>
+      (await this.database(version)).found(codes),
+    );
   }
 
   async mapsTo(version: string, code: string): Promise<readonly string[]> {
-    return (await this.database(version)).mapsTo(code);
+    return this.#reading(async () =>
+      (await this.database(version)).mapsTo(code),
+    );
   }
 
   async precise(version: string, code: string): Promise<readonly string[]> {
-    return (await this.database(version)).precise(code);
+    return this.#reading(async () =>
+      (await this.database(version)).precise(code),
+    );
   }
 
   async stating(version: string): Promise<string | undefined> {
-    return (await this.database(version)).stating();
+    return this.#reading(async () => (await this.database(version)).stating());
   }
 
   async mappedFrom(
     version: string,
     target: string,
   ): Promise<readonly string[]> {
-    return (await this.database(version)).mappedFrom(target);
+    return this.#reading(async () =>
+      (await this.database(version)).mappedFrom(target),
+    );
   }
 
   async codeNamed(
     version: string,
     written: string,
   ): Promise<string | undefined> {
-    return (await this.database(version)).codeNamed(written);
+    return this.#reading(async () =>
+      (await this.database(version)).codeNamed(written),
+    );
   }
 
-  async search(
+  search(
+    versions: readonly string[],
+    names: readonly string[],
+    wanted: string,
+    offset: number,
+    size: number,
+  ): Promise<Matched> {
+    return this.#reading(() =>
+      this.#search(versions, names, wanted, offset, size),
+    );
+  }
+
+  async #search(
     versions: readonly string[],
     names: readonly string[],
     wanted: string,
@@ -539,7 +655,9 @@ export class SqlReads implements VersionReads {
 
   /** The N-Triples lines of the rows the codes find in a version, which `References.rows` parses. */
   async lines(version: string, codes: ReadonlySet<string>): Promise<string[]> {
-    return (await this.database(version)).lines(codes);
+    return this.#reading(async () =>
+      (await this.database(version)).lines(codes),
+    );
   }
 
   async keep(versions: readonly string[]): Promise<number> {
