@@ -35,6 +35,7 @@ import {
   FolderFiles,
 } from "@cascade-runtime/runtime/node";
 import { partsOf, type ResolvedParts } from "../src/node/resolved.js";
+import { heldTablesIn } from "../src/node/kits.js";
 import { writeStarterDatabases } from "../src/node/starter-databases.js";
 import { closeVersionDatabases } from "../src/node/version-databases.js";
 import { CODES_FORMAT, derivationsOf } from "../src/tables/derived-names.js";
@@ -598,6 +599,107 @@ describe("Keeping the reference tables once for the machine · the shared store"
           await Promise.all(held.map((path) => chmod(join(at, path), 0o644)));
         }
       }
+    });
+  });
+
+  describe("given the package's starter copies, built into databases", () => {
+    /** The starter copies and the database of their version, in a folder of their own. */
+    async function built(name: string): Promise<string> {
+      const base = await partsOf(components);
+      const folder = join(scratch, name);
+      const copies = new FolderFiles(folder);
+      for (const path of await starter.list(""))
+        await copies.write(path, (await starter.read(path))!);
+      await writeStarterDatabases(
+        { vocabulary: base.vocabulary, newStore: base.newStore },
+        folder,
+      );
+      closeVersionDatabases();
+      return folder;
+    }
+
+    it("builds them from the rows alone, so the package need not carry the listings", async () => {
+      const folder = await built("no-listings-source");
+      const bare = join(scratch, "no-listings");
+      await cp(folder, bare, { recursive: true });
+      for (const name of await everything(bare))
+        if (name.endsWith(".listed.json")) await rm(join(bare, name));
+      assert.ok(
+        !(await everything(bare)).some((name) => name.endsWith(".listed.json")),
+      );
+      const tables = (
+        await partsOf(components, {
+          starter: new FolderFiles(bare),
+          store: join(scratch, "no-listings-store"),
+          fetch: first.fetch,
+          tables: { feeds: [FEED] },
+        })
+      ).tablesIn(join(scratch, "no-listings-pods", ".tables"));
+      await tables.start();
+      const { found } = await tables.search(SERIES, "potassium");
+      assert.deepEqual(
+        found.map(({ code }) => code),
+        [`${LOINC}2823-3`],
+      );
+      closeVersionDatabases();
+    });
+
+    it("refuses to be built when a current version of the copies has no database", async () => {
+      const base = await partsOf(components);
+      const folder = join(scratch, "no-database");
+      await mkdir(folder, { recursive: true });
+      const copies = new FolderFiles(folder);
+      for (const path of await starter.list(""))
+        await copies.write(path, (await starter.read(path))!);
+      // Its rows are gone, so there is nothing to build its database from.
+      for (const name of await everything(folder))
+        if (name.endsWith(".nq.gz")) await rm(join(folder, name));
+      await assert.rejects(
+        writeStarterDatabases(
+          { vocabulary: base.vocabulary, newStore: base.newStore },
+          folder,
+        ),
+        /the starter copies give no database of/,
+      );
+      closeVersionDatabases();
+    });
+
+    it("builds a held pods folder's version from the copies' rows when the installed database is damaged", async () => {
+      const base = await partsOf(components);
+      const folder = await built("held-source");
+      const pods = join(scratch, "held", "pods", ".tables");
+      await (
+        await partsOf(components, {
+          starter: new FolderFiles(folder),
+          store: join(scratch, "held", "store-first"),
+          fetch: first.fetch,
+          tables: { feeds: [FEED] },
+        })
+      )
+        .tablesIn(pods)
+        .start();
+      closeVersionDatabases();
+      const [database] = (await everything(folder)).filter((name) =>
+        name.endsWith(".sqlite"),
+      );
+      const file = await open(join(folder, database!), "r+");
+      try {
+        await file.truncate(Math.floor((await file.stat()).size / 2));
+      } finally {
+        await file.close();
+      }
+      const held = heldTablesIn(pods, {
+        vocabulary: base.vocabulary,
+        newStore: base.newStore,
+        store: join(scratch, "held", "store-second"),
+        installed: folder,
+      });
+      const { found } = await held.search(SERIES, "potassium");
+      assert.deepEqual(
+        found.map(({ code }) => code),
+        [`${LOINC}2823-3`],
+      );
+      closeVersionDatabases();
     });
   });
 

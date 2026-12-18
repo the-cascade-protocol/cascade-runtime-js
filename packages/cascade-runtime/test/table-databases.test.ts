@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { open, readdir, stat, writeFile } from "node:fs/promises";
+import { cp, open, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -160,6 +160,7 @@ function readsOver(
   folder: string,
   text: string,
   built: { count: number },
+  installed?: string,
 ): SqlReads {
   const context = {
     options: {},
@@ -175,7 +176,7 @@ function readsOver(
     }),
     terms: async () => ({ uriSpaces: [RXNORM], foundBy: new Map() }),
   } as unknown as TablesContext;
-  return new SqlReads(context, versionDatabases(folder));
+  return new SqlReads(context, versionDatabases(folder, installed));
 }
 
 /** Overwrites the pages after the first of the folder's one database, as a disk that went bad would. */
@@ -212,6 +213,58 @@ describe("A version's database · reads over it", () => {
     assert.equal((await reads.rowsAbout(version, `${RXNORM}7`)).length, 2);
     assert.equal(built.count, 2);
     assert.deepEqual(await names(folder), [file], "one file, built again");
+    closeVersionDatabases();
+  });
+
+  it("reads a good installed file in place when a read finds the shared folder's file damaged, and builds none", async () => {
+    const text = textOf(5_000);
+    const { folder } = folderFor("damaged-with-installed", text);
+    const built = { count: 0 };
+    const version = `urn:uuid:${UUID}`;
+    assert.equal(
+      (await readsOver(folder, text, built).rowsAbout(version, `${RXNORM}7`))
+        .length,
+      2,
+    );
+    closeVersionDatabases();
+    const installed = join(folder, "..", "damaged-with-installed-package");
+    await cp(folder, installed, { recursive: true });
+    const reads = readsOver(folder, text, built, installed);
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}7`)).length, 2);
+    await damageIn(folder);
+    // A page goes bad after the shared folder's file was opened: the read that reads it finds it.
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}4900`)).length, 2);
+    assert.equal(built.count, 1, "the rows were read to build it again");
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}7`)).length, 2);
+    closeVersionDatabases();
+  });
+
+  it("builds again when the installed file a read used is damaged in its turn", async () => {
+    const text = textOf(5_000);
+    const { folder } = folderFor("installed-damaged-on-read", text);
+    const built = { count: 0 };
+    const version = `urn:uuid:${UUID}`;
+    assert.equal(
+      (await readsOver(folder, text, built).rowsAbout(version, `${RXNORM}7`))
+        .length,
+      2,
+    );
+    closeVersionDatabases();
+    const installed = join(folder, "..", "installed-damaged-package");
+    await cp(folder, installed, { recursive: true });
+    const [file] = await names(folder);
+    await rm(join(folder, file!));
+    const reads = readsOver(folder, text, built, installed);
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}7`)).length, 2);
+    assert.equal(built.count, 1, "the installed file was read in place");
+    await damageIn(installed);
+    assert.equal((await reads.rowsAbout(version, `${RXNORM}4900`)).length, 2);
+    assert.equal(
+      built.count,
+      2,
+      "built into the shared folder, not read again",
+    );
+    assert.deepEqual(await names(folder), [file]);
     closeVersionDatabases();
   });
 

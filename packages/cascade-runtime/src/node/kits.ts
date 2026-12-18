@@ -2,12 +2,14 @@ import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, dirname, join, resolve as absolute } from "node:path";
 import {
+  type Files,
   featureStory,
   kitsOf,
   OxigraphStore,
   Refusal,
   type ReplayedStep,
   type Step,
+  type StoreFactory,
 } from "@cascade-runtime/runtime";
 import {
   featurePod,
@@ -17,7 +19,7 @@ import {
 import { tablesBeside } from "../index.js";
 import type { Phase } from "../phase.js";
 import type { LoadedAdapters } from "../pod.js";
-import { shipped, Tables } from "../tables.js";
+import { shipped, Tables, type TablesOptions } from "../tables.js";
 import {
   configuredTablesStore,
   installedParts,
@@ -210,21 +212,47 @@ export async function kitStory(
  */
 export async function heldTables(folder: string): Promise<Tables> {
   const { local, newStore } = await installedParts();
-  return new Tables({
-    files: tablesFilesIn(
-      folder,
-      local.files,
-      newStore,
-      configuredTablesStore(),
-    ),
-    feeds: [],
+  return heldTablesIn(folder, {
     vocabulary: local.files,
     newStore,
     preference: local.config.tables.preference,
+    store: configuredTablesStore(),
+    installed: existsSync(STARTER) ? STARTER : undefined,
+  });
+}
+
+/**
+ * The tables held in `folder`, over the shared `store`, as `heldTables` makes them. Given the package's starter copies in
+ * `installed`, a version's database is read there in place, and its rows are read from there to build one when that file
+ * is damaged or does not match.
+ */
+export function heldTablesIn(
+  folder: string,
+  {
+    vocabulary,
+    newStore,
+    preference,
+    store,
+    installed,
+  }: {
+    readonly vocabulary: Files;
+    readonly newStore: StoreFactory;
+    readonly preference?: TablesOptions["preference"];
+    readonly store?: string | undefined;
+    readonly installed?: string | undefined;
+  },
+): Tables {
+  return new Tables({
+    files: tablesFilesIn(folder, vocabulary, newStore, store),
+    feeds: [],
+    vocabulary,
+    newStore,
+    ...(preference === undefined ? {} : { preference }),
     databases: versionDatabases(
-      tablesStoreFolder({ configured: configuredTablesStore() }),
-      existsSync(STARTER) ? STARTER : undefined,
+      tablesStoreFolder(store === undefined ? {} : { configured: store }),
+      installed,
     ),
+    ...(installed === undefined ? {} : { starter: new FolderFiles(installed) }),
   });
 }
 

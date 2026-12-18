@@ -12,7 +12,7 @@ import type { TablesContext } from "./types.js";
 import type { Matched, VersionReads } from "./version-reads.js";
 
 /** The shape of a version's database. Bump it whenever `SCHEMA` or what `buildVersion` writes changes: a file is found by its name alone. */
-export const DATABASE_FORMAT = 2;
+export const DATABASE_FORMAT = 3;
 
 const ROW_SUBJECT = "https://ns.cascadeprotocol.org/cascade#RowSubject";
 
@@ -60,7 +60,7 @@ CREATE TABLE row (s INTEGER NOT NULL, p INTEGER NOT NULL, o INTEGER NOT NULL, PR
 CREATE TABLE found (code INTEGER NOT NULL, s INTEGER NOT NULL, PRIMARY KEY (code, s)) WITHOUT ROWID;
 CREATE TABLE code (ord INTEGER PRIMARY KEY, term INTEGER NOT NULL UNIQUE, iri TEXT NOT NULL, kind INTEGER NOT NULL, notation TEXT NOT NULL, folded TEXT NOT NULL, names TEXT);
 CREATE TABLE maps (source INTEGER NOT NULL, precise INTEGER NOT NULL, target INTEGER NOT NULL, PRIMARY KEY (source, precise, target)) WITHOUT ROWID;
-CREATE VIRTUAL TABLE name USING fts5 (names, content = 'code', content_rowid = 'ord', tokenize = 'trigram case_sensitive 1');
+CREATE VIRTUAL TABLE name USING fts5 (names, content = 'code', content_rowid = 'ord', tokenize = 'trigram case_sensitive 1', detail = none, columnsize = 0);
 `;
 
 /** Made once the rows are in: the lookups' indexes. */

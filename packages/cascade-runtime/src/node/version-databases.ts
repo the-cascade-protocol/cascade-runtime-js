@@ -213,6 +213,8 @@ function databasesIn(
   installed: string | undefined,
 ): VersionDatabases {
   const opened = new Map<string, Promise<Database | undefined>>();
+  /** The names whose open handle is the installed file: one a read finds damaged is not read there again. */
+  const readInPlace = new Set<string>();
   let carried: ReadonlySet<string> | undefined;
   const named = async (stem: string, inputs: BuildInputs): Promise<string> =>
     `${stem}.${await databaseDerivation(inputs)}${DATABASE}`;
@@ -223,13 +225,18 @@ function databasesIn(
     damaged = false,
   ): Promise<Database | undefined> => {
     const path = join(folder, name);
+    const skipInstalled = damaged && readInPlace.has(name);
+    readInPlace.delete(name);
     const made = openOrBuild(
       folder,
       path,
-      damaged || installed === undefined ? undefined : join(installed, name),
+      installed === undefined || skipInstalled
+        ? undefined
+        : join(installed, name),
       inputs,
       rows,
       damaged,
+      () => readInPlace.add(name),
     );
     made.then(
       (db) =>
@@ -265,11 +272,15 @@ async function openOrBuild(
   inputs: BuildInputs,
   rows: () => Promise<Uint8Array | undefined>,
   damaged: boolean,
+  readInstalled: () => void,
 ): Promise<Database | undefined> {
   const there = damaged ? "damaged" : checked(path);
   if (there !== undefined && there !== "damaged") return there;
   const carried = inPlace === undefined ? undefined : checked(inPlace);
-  if (carried !== undefined && carried !== "damaged") return carried;
+  if (carried !== undefined && carried !== "damaged") {
+    readInstalled();
+    return carried;
+  }
   const text = await rows();
   if (text === undefined) return undefined;
   await mkdir(folder, { recursive: true });
