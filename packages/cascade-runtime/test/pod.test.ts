@@ -10,9 +10,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { openPod, ownerAbout, tablesBeside } from "cascade-runtime";
+import { openPod, ownerAbout } from "cascade-runtime";
 import { judgeAsSubject, openWithSession, written } from "./writing.js";
-import type { Pod, Tables } from "cascade-runtime";
+import type { Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 
 // A pod as an app opens it, looks into an export with, and imports into. The exports are the conformance kits':
@@ -63,73 +63,6 @@ describe("Opening a pod · openPod()", () => {
     await assert.rejects(openPod(folder));
     assert.deepEqual(await readdir(folder), ["notes.txt"]);
     assert.equal(await readFile(join(folder, "notes.txt"), "utf8"), "mine");
-  });
-});
-
-/**
- * The reference tables beside a folder of pods are kept in memory while a pod opened from that folder is open, and let
- * go once the last one closes, so a process that opens many folders does not grow with them.
- */
-describe("Letting go of a folder's reference tables · tablesBeside()", () => {
-  /** What was seen of one folder's tables as two pods from it open, close one by one, and one opens again. */
-  const seen = {
-    keptAtStart: 0,
-    keptWhileOneOpen: 0,
-    keptAfterLastClose: -1,
-    sameAfterReopen: false,
-    recorded: {} as Record<string, string[]>,
-  };
-
-  /** The folder's tables once the release the last close starts has ended. */
-  async function released(parent: string): Promise<Tables> {
-    const tables = await tablesBeside(parent);
-    await tables.idle();
-    await new Promise((resolve) => setImmediate(resolve));
-    return tables;
-  }
-
-  before(async () => {
-    const parent = join(pods, "tables");
-    const first = await openPod(join(parent, "first"));
-    const second = await openPod(join(parent, "second"));
-    const held = await tablesBeside(parent);
-    await held.held();
-    seen.keptAtStart = held.keptInMemory();
-    await first.close();
-    seen.keptWhileOneOpen = (await released(parent)).keptInMemory();
-    await second.close();
-    seen.keptAfterLastClose = (await released(parent)).keptInMemory();
-    const reopened = await openPod(join(parent, "first"));
-    const reopenedTables = await tablesBeside(parent);
-    seen.sameAfterReopen = reopenedTables === held;
-    await Promise.all([
-      held.recordOpen("urn:test:app-pod", ["a"], "app"),
-      reopenedTables.recordOpen("urn:test:reopened-pod", ["b"], "reopened"),
-    ]);
-    await reopened.close();
-    seen.recorded = (
-      JSON.parse(
-        await readFile(join(parent, ".tables", "tables.json"), "utf8"),
-      ) as { pods: Record<string, string[]> }
-    ).pods;
-  });
-
-  it("keeps the tables in memory while a pod opened from the folder is open", () => {
-    assert.ok(seen.keptAtStart > 0, "kept nothing to start with");
-    assert.ok(seen.keptWhileOneOpen > 0);
-  });
-
-  it("keeps nothing of the tables in memory once the last pod opened from the folder has closed", () => {
-    assert.equal(seen.keptAfterLastClose, 0);
-  });
-
-  it("gives a pod reopened after the release the same tables, which an app may still hold", () => {
-    assert.equal(seen.sameAfterReopen, true);
-  });
-
-  it("lands both of two writes made together, through tables an app held over the release and by a reopened pod", () => {
-    assert.deepEqual(seen.recorded["urn:test:app-pod"], ["a"]);
-    assert.deepEqual(seen.recorded["urn:test:reopened-pod"], ["b"]);
   });
 });
 

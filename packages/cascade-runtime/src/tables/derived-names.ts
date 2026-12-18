@@ -4,6 +4,7 @@ import {
   tableTerms,
 } from "@cascade-runtime/runtime";
 import { LISTING_FORMAT } from "../rows.js";
+import { DATABASE_FORMAT } from "./version-database.js";
 
 /**
  * The shape of an index by code. Bump it whenever the output of `rowsByCode` changes shape: an old file is found by its
@@ -48,6 +49,29 @@ export async function derivationsOf({
     shortHash(["listed", LISTING_FORMAT, uriSpaces]),
   ]);
   return { codes, listed };
+}
+
+/**
+ * What a version's database is named by beside its stem: a short hash of the database's format, the listing's format (the database holds what `listing` and `notation` return) and of what the
+ * vocabulary contributes to it, the URI spaces of its code systems and the properties the version's kind is found by.
+ */
+export function databaseDerivation(
+  {
+    uriSpaces,
+    foundBy,
+  }: {
+    readonly uriSpaces: readonly string[];
+    readonly foundBy: readonly string[];
+  },
+  listingFormat: number = LISTING_FORMAT,
+): Promise<string> {
+  return shortHash([
+    "sqlite",
+    DATABASE_FORMAT,
+    listingFormat,
+    uriSpaces,
+    [...foundBy].sort(),
+  ]);
 }
 
 /** `derivationsOf` the terms the vocabulary gives, made once per vocabulary. */

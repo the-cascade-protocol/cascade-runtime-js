@@ -56,7 +56,7 @@ const VERSION_KEPT = [
 /** What a check of a feed reads and writes, beside what the other modules do. */
 interface FeedContext extends Pick<
   TablesContext,
-  "options" | "files" | "terms" | "indexes"
+  "options" | "files" | "terms" | "reads"
 > {
   readonly held: HeldRecord;
   kindsRead(): Promise<ReadonlySet<string>>;
@@ -290,6 +290,7 @@ export async function checkFeed(
         previous,
         foundBy: terms.foundBy.get(kind) ?? [],
         uriSpaces: terms.uriSpaces,
+        derive: context.reads.derives,
       });
       if ("refused" in rows) {
         refused.push({ version: version.value, reason: rows.refused });
@@ -299,7 +300,8 @@ export async function checkFeed(
       await context.files.write(`${stem}.ttl`, rows.text);
       if (rows.codes !== undefined)
         await keepQuietly(context.files, stem + CODES, rows.codes);
-      await keepQuietly(context.files, stem + LISTED, rows.listed);
+      if (rows.listed !== undefined)
+        await keepQuietly(context.files, stem + LISTED, rows.listed);
     }
     index = new Graph([
       ...index.triples.filter(
@@ -326,7 +328,10 @@ export async function checkFeed(
     context.forgetIndex();
     const current = currentIn(index);
     await context.held.change((held) => ({ ...held, current }));
-    if (held !== undefined) context.indexes.forget(held.value);
+    if (held !== undefined) context.reads.forget(held.value);
+    // A version's database is built as it arrives, once the index says its kind, and not waited for: a lookup waits.
+    if (!context.reads.derives)
+      void context.reads.keep([version.value]).catch(() => undefined);
     kept.push(version.value);
   }
   const watched = await answer(new URL(WATCHED, feed).href);

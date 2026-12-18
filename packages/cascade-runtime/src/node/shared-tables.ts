@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { Files } from "@cascade-runtime/runtime";
 import { FolderFiles } from "@cascade-runtime/runtime/node";
+import { BUILDING } from "./version-databases.js";
 
 /** The environment variable that names the folder of the shared tables, for an app or a test that keeps its own. */
 export const TABLES_STORE = "CASCADE_TABLES_STORE";
@@ -60,11 +61,43 @@ const opened = new Map<string, Files>();
 export function sharedTables(folder: string): Files {
   let found = opened.get(folder);
   if (found === undefined) {
-    found = new FolderFiles(folder);
+    found = namingTheStore(new FolderFiles(folder), folder);
     opened.set(folder, found);
     void removeStaleTemporaries(folder).catch(() => undefined);
   }
   return found;
+}
+
+/**
+ * The files, but a write that Node's permission model refuses in the folder fails saying what to do, not with the
+ * bare `ERR_ACCESS_DENIED` from deep in the tables: an app run with `--permission` names a store it may write.
+ */
+function namingTheStore(files: Files, folder: string): Files {
+  return new Proxy(files, {
+    get(target, property) {
+      const member = Reflect.get(target, property, target) as unknown;
+      if (typeof member !== "function") return member;
+      return async (...args: unknown[]): Promise<unknown> => {
+        try {
+          return await (member as (...each: unknown[]) => unknown).apply(
+            target,
+            args,
+          );
+        } catch (error) {
+          const { code, permission } = error as {
+            code?: unknown;
+            permission?: unknown;
+          };
+          if (code === "ERR_ACCESS_DENIED" && permission === "FileSystemWrite")
+            throw new Error(
+              `The reference tables' store ${folder} is not writable under Node's permission model. Name a store the app may write: set ${TABLES_STORE} or configureTables({ store }) to a folder inside one \`--allow-fs-write\` allows, and allow reads there too.`,
+              { cause: error },
+            );
+          throw error;
+        }
+      };
+    },
+  });
 }
 
 /** Removes from the folder each file left being written more than a day before `now`; nothing else. */
@@ -80,7 +113,7 @@ export async function removeStaleTemporaries(
   }
   await Promise.all(
     names
-      .filter((name) => WRITING.test(name))
+      .filter((name) => WRITING.test(name) || BUILDING.test(name))
       .map(async (name) => {
         const path = join(folder, name);
         try {

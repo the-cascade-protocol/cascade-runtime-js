@@ -35,6 +35,7 @@ import { acceptOptions } from "../options.js";
 import { builderAt, localBuilds, withFiles } from "./builders.js";
 import { withKeptRows } from "./rowCache.js";
 import { sharedTables, tablesStoreFolder } from "./shared-tables.js";
+import { versionDatabases } from "./version-databases.js";
 
 export interface ResolvedParts extends Parts {
   /** The vocabulary as a folder, which a kit is replayed from. */
@@ -152,7 +153,8 @@ export function storeBeside(path: string): string {
 }
 
 const PACKAGE = fileURLToPath(new URL("../../../", import.meta.url));
-const STARTER = join(PACKAGE, "components", "tables");
+/** The package's starter copies, and the databases of their versions, read in place. */
+export const STARTER = join(PACKAGE, "components", "tables");
 
 const carriedStarter = (): PartsOptions =>
   existsSync(STARTER) ? { starter: new FolderFiles(STARTER) } : {};
@@ -217,6 +219,14 @@ export async function partsOf(
       newStore,
       preference,
       fetch: fetching,
+      databases: versionDatabases(
+        tablesStoreFolder(
+          options.store === undefined ? {} : { configured: options.store },
+        ),
+        options.starter instanceof FolderFiles
+          ? options.starter.folder
+          : undefined,
+      ),
       ...(options.starter === undefined ? {} : { starter: options.starter }),
       ...(pods === undefined || builders.length === 0
         ? {}

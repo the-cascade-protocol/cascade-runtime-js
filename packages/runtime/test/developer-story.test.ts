@@ -35,8 +35,8 @@ const DRUG_PRODUCTS = join(
 type StoryRow = Record<string, string | readonly string[]>;
 
 /**
- * What the script printed, run from a fresh folder, or the app's, on the arguments; its pod is removed after. A
- * fresh folder starts with `tables` as its `.tables/`; the app brings its own.
+ * What the script printed, run from a fresh folder, or the app's, on the arguments; its pod is removed after. The
+ * folder starts with `tables` as its `.tables/`, the app's too, removed after.
  */
 async function printedBy(
   script: string,
@@ -45,7 +45,7 @@ async function printedBy(
   tables?: string,
 ): Promise<string> {
   const folder = APP ?? (await mkdtemp(join(tmpdir(), "developer-story-")));
-  if (APP === undefined && tables !== undefined)
+  if (tables !== undefined)
     await cp(tables, join(folder, ".tables"), { recursive: true });
   if (APP === undefined)
     await writeFile(
@@ -63,11 +63,23 @@ async function printedBy(
           // The store is SQLite, a native addon.
           "--allow-addons",
         ];
+  // An app under the permission model names a tables store inside the folder it may write, as the guide says; a fresh
+  // one for each run, so no run reads what another built.
+  const store =
+    APP === undefined ? undefined : await mkdtemp(join(APP, ".tables-store-"));
   try {
     const { stdout } = await promisify(execFile)(
       process.execPath,
       [...permissions, join(STORY, script), ...downloads],
-      { cwd: folder, timeout: 120_000, maxBuffer: 64 * 1024 * 1024 },
+      {
+        cwd: folder,
+        timeout: 120_000,
+        maxBuffer: 64 * 1024 * 1024,
+        env:
+          store === undefined
+            ? process.env
+            : { ...process.env, CASCADE_TABLES_STORE: store },
+      },
     ).catch((error: { stderr?: string; code?: unknown; signal?: unknown }) => {
       throw new Error(
         `the script stopped (code ${String(error.code)}, signal ${String(error.signal)}): ${error.stderr || String(error)}`,
@@ -75,6 +87,11 @@ async function printedBy(
     });
     return stdout;
   } finally {
+    if (store !== undefined) {
+      await rm(store, { recursive: true, force: true });
+      // What this run held is in the store just removed: the next run's fresh store holds nothing of it.
+      await rm(join(folder, ".tables"), { recursive: true, force: true });
+    }
     await rm(APP === undefined ? folder : join(APP, pod), {
       recursive: true,
       force: true,

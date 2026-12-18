@@ -900,11 +900,21 @@ pods folder on the machine shares: `%LOCALAPPDATA%\cascade-runtime\tables` on
 Windows, `~/Library/Application Support/cascade-runtime/tables` on macOS (inside
 the container for a sandboxed app) and `$XDG_DATA_HOME/cascade-runtime/tables`,
 else `~/.local/share/cascade-runtime/tables`, on Linux; `configureTables({ store })`
-or `CASCADE_TABLES_STORE` names another, a test's own. It holds only published
+or `CASCADE_TABLES_STORE` names another, a test's own. An app run under Node's `--permission` must name a store, inside a folder it allows `--allow-fs-write` and `--allow-fs-read` for: the default folder is outside them, and a write there is refused. It holds only published
 reference data in files named by their content, never a person's data, so
-sharing it carries nothing from one app or run to another. A listing or index derived from a version's rows has the
-hash of what it is derived from in its name, so apps pinned to different
-vocabularies each keep their own beside the same rows. The first `openPod` in a
+sharing it carries nothing from one app or run to another. On Node each
+version's lookups are answered from a SQLite file built from its rows the first
+time any process on the machine asks (`<version>.<derivation>.sqlite`), in a
+worker thread, then opened to read only and held for the life of the process;
+the derivation is a hash of what the file is built from, so apps pinned to
+different vocabularies each keep their own beside the same rows. The package
+carries the files of the versions it ships, built when it was packed, and reads
+them where it is installed, to read only, so a first use on a machine builds
+and copies nothing: only a version the package does not carry (a feed's update,
+or a vocabulary that builds another derivation) is built into the shared folder,
+and so is one whose file in the package is found damaged. Nothing is ever written
+where the package is installed, so it may be signed or read-only. A browser
+reads each version's rows with a listing and an index beside them. The first `openPod` in a
 process reads the feeds, unless `tables.checkOnOpen` is `false`, and keeps each
 newer version that verifies, however long the downloads take in all; a feed or
 download that has not answered in 10 s is left for a later check. `(await tablesBeside("pods")).check({ cache: "no-cache" })`

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import {
+  chmod,
+  cp,
   mkdir,
   mkdtemp,
+  open,
   readdir,
   rm,
+  stat,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -31,6 +35,9 @@ import {
   FolderFiles,
 } from "@cascade-runtime/runtime/node";
 import { partsOf, type ResolvedParts } from "../src/node/resolved.js";
+import { heldTablesIn } from "../src/node/kits.js";
+import { writeStarterDatabases } from "../src/node/starter-databases.js";
+import { closeVersionDatabases } from "../src/node/version-databases.js";
 import { CODES_FORMAT, derivationsOf } from "../src/tables/derived-names.js";
 import { TablesFiles } from "../src/tables/references-index.js";
 import { SplitFiles } from "../src/tables/split-files.js";
@@ -167,7 +174,11 @@ before(async () => {
   );
 });
 
-after(() => rm(scratch, { recursive: true, force: true }));
+after(() => {
+  // Windows refuses to remove a database a connection holds open.
+  closeVersionDatabases();
+  return rm(scratch, { recursive: true, force: true });
+});
 
 /** The files in the folder, however they are named, a file being written among them. */
 const everything = (folder: string): Promise<string[]> =>
@@ -203,6 +214,14 @@ describe("Keeping the reference tables once for the machine · the shared store"
         written.some((path) => path.endsWith(".ttl")),
         "the store holds no version's rows",
       );
+      // Each version's rows and its database, named by the version: no listing, no index, nothing that changes.
+      assert.deepEqual(
+        written.filter(
+          (path) => !/^[\da-f]{64}\.(ttl|[\da-f]{16}\.sqlite)$/.test(path),
+        ),
+        [],
+      );
+      assert.ok(written.some((path) => path.endsWith(".sqlite")));
       const before = await shared.identities(written);
       const second = parts.tablesIn(two);
       await second.start();
@@ -471,7 +490,7 @@ describe("Keeping the reference tables once for the machine · the shared store"
   });
 
   describe("given a pods folder in the old layout, its version files in its own `.tables/`", () => {
-    it("opens, answers lookups from them, and copies nothing into the store", async () => {
+    it("opens, answers lookups from them, and copies none of them into the store, where only their databases are built", async () => {
       const old = join(scratch, "old", "pods", ".tables");
       const base = await partsOf(components);
       await new Tables({
@@ -490,7 +509,197 @@ describe("Keeping the reference tables once for the machine · the shared store"
         [`${LOINC}2823-3`],
       );
       assert.equal((await tables.held()).length, 1, "the series is not held");
-      assert.deepEqual(await new FolderFiles(store).list(""), []);
+      assert.deepEqual(
+        (await new FolderFiles(store).list("")).filter(
+          (name) => !name.endsWith(".sqlite"),
+        ),
+        [],
+      );
+    });
+  });
+
+  describe("given the package's databases of its versions, in an install folder that cannot be written", () => {
+    it("reads each in place and builds none, and builds into the store only what the install lacks or holds damaged, never writing the install", async () => {
+      const base = await partsOf(components);
+      const built = join(scratch, "install", "built");
+      const copies = new FolderFiles(built);
+      for (const path of await starter.list(""))
+        await copies.write(path, (await starter.read(path))!);
+      const databases = await writeStarterDatabases(
+        { vocabulary: base.vocabulary, newStore: base.newStore },
+        built,
+      );
+      assert.equal(databases.length, 1, "the install holds no database");
+      const [database] = databases as [string];
+      const damages: Record<string, (path: string) => Promise<void>> = {
+        intact: async () => undefined,
+        absent: (path) => rm(path),
+        "cut short": async (path) => {
+          const file = await open(path, "r+");
+          try {
+            await file.truncate(Math.floor((await stat(path)).size / 2));
+          } finally {
+            await file.close();
+          }
+        },
+        "damaged in its pages": async (path) => {
+          const file = await open(path, "r+");
+          try {
+            const { size } = await file.stat();
+            await file.write(
+              Buffer.alloc(size - 4096, 0xff),
+              0,
+              size - 4096,
+              4096,
+            );
+          } finally {
+            await file.close();
+          }
+        },
+      };
+      for (const [damage, harm] of Object.entries(damages)) {
+        const at = join(scratch, "install", damage.replaceAll(" ", "-"));
+        await cp(built, at, { recursive: true });
+        await harm(join(at, database));
+        const install = new FolderFiles(at);
+        const held = await install.list("");
+        await Promise.all(held.map((path) => chmod(join(at, path), 0o444)));
+        await chmod(at, 0o555);
+        try {
+          const before = await install.identities(held);
+          const store = join(scratch, "install", `${damage}-store`);
+          const tables = (
+            await partsOf(components, {
+              starter: install,
+              store,
+              fetch: first.fetch,
+              tables: { feeds: [FEED] },
+            })
+          ).tablesIn(join(scratch, "install", `${damage}-pods`, ".tables"));
+          await tables.start();
+          const { found } = await tables.search(SERIES, "potassium");
+          assert.deepEqual(
+            found.map(({ code }) => code),
+            [`${LOINC}2823-3`],
+            damage,
+          );
+          const inStore = await everything(store).catch(() => []);
+          assert.deepEqual(
+            inStore.filter((name) => name.endsWith(".sqlite")),
+            damage === "intact" ? [] : [database],
+            `${damage}: the databases built into the store`,
+          );
+          if (damage === "intact")
+            assert.deepEqual(inStore, [], "the versions were copied");
+          assert.deepEqual(await install.list(""), held, damage);
+          assert.deepEqual(await install.identities(held), before, damage);
+        } finally {
+          closeVersionDatabases();
+          await chmod(at, 0o755);
+          await Promise.all(held.map((path) => chmod(join(at, path), 0o644)));
+        }
+      }
+    });
+  });
+
+  describe("given the package's starter copies, built into databases", () => {
+    /** The starter copies and the database of their version, in a folder of their own. */
+    async function built(name: string): Promise<string> {
+      const base = await partsOf(components);
+      const folder = join(scratch, name);
+      const copies = new FolderFiles(folder);
+      for (const path of await starter.list(""))
+        await copies.write(path, (await starter.read(path))!);
+      await writeStarterDatabases(
+        { vocabulary: base.vocabulary, newStore: base.newStore },
+        folder,
+      );
+      closeVersionDatabases();
+      return folder;
+    }
+
+    it("builds them from the rows alone, so the package need not carry the listings", async () => {
+      const folder = await built("no-listings-source");
+      const bare = join(scratch, "no-listings");
+      await cp(folder, bare, { recursive: true });
+      for (const name of await everything(bare))
+        if (name.endsWith(".listed.json")) await rm(join(bare, name));
+      assert.ok(
+        !(await everything(bare)).some((name) => name.endsWith(".listed.json")),
+      );
+      const tables = (
+        await partsOf(components, {
+          starter: new FolderFiles(bare),
+          store: join(scratch, "no-listings-store"),
+          fetch: first.fetch,
+          tables: { feeds: [FEED] },
+        })
+      ).tablesIn(join(scratch, "no-listings-pods", ".tables"));
+      await tables.start();
+      const { found } = await tables.search(SERIES, "potassium");
+      assert.deepEqual(
+        found.map(({ code }) => code),
+        [`${LOINC}2823-3`],
+      );
+      closeVersionDatabases();
+    });
+
+    it("refuses to be built when a current version of the copies has no database", async () => {
+      const base = await partsOf(components);
+      const folder = join(scratch, "no-database");
+      await mkdir(folder, { recursive: true });
+      const copies = new FolderFiles(folder);
+      for (const path of await starter.list(""))
+        await copies.write(path, (await starter.read(path))!);
+      // Its rows are gone, so there is nothing to build its database from.
+      for (const name of await everything(folder))
+        if (name.endsWith(".nq.gz")) await rm(join(folder, name));
+      await assert.rejects(
+        writeStarterDatabases(
+          { vocabulary: base.vocabulary, newStore: base.newStore },
+          folder,
+        ),
+        /the starter copies give no database of/,
+      );
+      closeVersionDatabases();
+    });
+
+    it("builds a held pods folder's version from the copies' rows when the installed database is damaged", async () => {
+      const base = await partsOf(components);
+      const folder = await built("held-source");
+      const pods = join(scratch, "held", "pods", ".tables");
+      await (
+        await partsOf(components, {
+          starter: new FolderFiles(folder),
+          store: join(scratch, "held", "store-first"),
+          fetch: first.fetch,
+          tables: { feeds: [FEED] },
+        })
+      )
+        .tablesIn(pods)
+        .start();
+      closeVersionDatabases();
+      const [database] = (await everything(folder)).filter((name) =>
+        name.endsWith(".sqlite"),
+      );
+      const file = await open(join(folder, database!), "r+");
+      try {
+        await file.truncate(Math.floor((await file.stat()).size / 2));
+      } finally {
+        await file.close();
+      }
+      const held = heldTablesIn(pods, {
+        vocabulary: base.vocabulary,
+        newStore: base.newStore,
+        store: join(scratch, "held", "store-second"),
+        installed: folder,
+      });
+      const { found } = await held.search(SERIES, "potassium");
+      assert.deepEqual(
+        found.map(({ code }) => code),
+        [`${LOINC}2823-3`],
+      );
+      closeVersionDatabases();
     });
   });
 
@@ -516,6 +725,43 @@ describe("Keeping the reference tables once for the machine · the shared store"
         "b.ttl.10.2.writing",
         "c.ttl",
       ]);
+    });
+  });
+
+  describe("given Node's permission model, with the store not writable", () => {
+    it("refuses a write by naming the store to set, not by a bare ERR_ACCESS_DENIED", async () => {
+      const store = join(scratch, "unwritable", "store");
+      const allowed = join(scratch, "unwritable", "own");
+      await mkdir(allowed, { recursive: true });
+      const repository = fileURLToPath(
+        new URL("../../../../", import.meta.url),
+      );
+      const script = `
+        import { sharedTables } from ${JSON.stringify(new URL("../src/node/shared-tables.js", import.meta.url).href)};
+        try {
+          await sharedTables(process.argv[1]).write("a.ttl", new TextEncoder().encode("x"));
+          console.log("written");
+        } catch (error) {
+          console.log(JSON.stringify({ code: error.code, message: error.message }));
+        }
+      `;
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        "--permission",
+        `--allow-fs-read=${repository}`,
+        `--allow-fs-read=${scratch}`,
+        `--allow-fs-write=${allowed}`,
+        "--input-type=module",
+        "--eval",
+        script,
+        store,
+      ]);
+      const refused = JSON.parse(stdout) as { code?: string; message: string };
+      assert.match(refused.message, /CASCADE_TABLES_STORE/);
+      assert.match(refused.message, /--allow-fs-write/);
+      assert.ok(
+        refused.message.includes(store),
+        "the refusal names the folder it could not write",
+      );
     });
   });
 
