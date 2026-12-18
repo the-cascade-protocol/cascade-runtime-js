@@ -153,7 +153,8 @@ export function storeBeside(path: string): string {
 }
 
 const PACKAGE = fileURLToPath(new URL("../../../", import.meta.url));
-const STARTER = join(PACKAGE, "components", "tables");
+/** The package's starter copies, and the databases of their versions, read in place. */
+export const STARTER = join(PACKAGE, "components", "tables");
 
 const carriedStarter = (): PartsOptions =>
   existsSync(STARTER) ? { starter: new FolderFiles(STARTER) } : {};
@@ -222,6 +223,9 @@ export async function partsOf(
         tablesStoreFolder(
           options.store === undefined ? {} : { configured: options.store },
         ),
+        options.starter instanceof FolderFiles
+          ? options.starter.folder
+          : undefined,
       ),
       ...(options.starter === undefined ? {} : { starter: options.starter }),
       ...(pods === undefined || builders.length === 0
