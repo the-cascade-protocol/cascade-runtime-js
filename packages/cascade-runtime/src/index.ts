@@ -188,8 +188,11 @@ function holdTablesBeside(pods: string): () => void {
 }
 
 /**
- * The tables an app keeps for the pods in the folder: `.tables/` in it, beside `.answers/`, copied whole from the
- * starter copies and checked against the feeds in the background when first asked for, unless `cascade-runtime.json`
+ * The tables an app keeps for the pods in the folder: `.tables/` in it, beside `.answers/`, which holds the app's state
+ * only (what it holds, which is current, which each pod opened with). Each version's files are in one folder for the
+ * user, shared by every pods folder and app on the machine (`configureTables({ store })`, `CASCADE_TABLES_STORE`, else
+ * the system's folder for an app's local data), where the starter copies are written once, when no pods folder has yet;
+ * the tables are checked against the feeds in the background when first asked for, unless `cascade-runtime.json`
  * turns `checkOnOpen` off; the first use answers with the tables held, and a later one with what the check kept. With a
  * `phase`, the copy and the check are waited for and reported. The same tables are returned for the folder for as long
  * as the process lives, and are never copied or checked again; once the last pod `openPod` opened from the folder has
@@ -209,7 +212,7 @@ export function tablesBeside(pods = "pods", phase?: Phase): Promise<Tables> {
         return tables;
       }
       await phase(
-        "Reading the reference tables the package carries into pods/.tables…",
+        "Reading the reference tables the package carries into the shared tables folder…",
         () => tables.start(),
         async (bytes) =>
           startedOutcome(bytes, bytes === 0 ? [] : await tables.held()),
