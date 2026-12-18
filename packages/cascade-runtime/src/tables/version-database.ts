@@ -1,6 +1,7 @@
 import {
   byCodePoint,
   type Database,
+  type DatabaseRow,
   fileStem,
   Refusal,
   type Statement,
@@ -218,6 +219,15 @@ export class DamagedDatabase extends Error {
   }
 }
 
+/** A read of a handle another lookup's rebuild has closed: the version's current handle is to be read instead. */
+export class ClosedDatabase extends Error {
+  override readonly name = "ClosedDatabase";
+
+  constructor(cause: unknown) {
+    super("a reference table's database was closed under a read", { cause });
+  }
+}
+
 type Reading = Pick<Statement, "all" | "get" | "iterate">;
 
 /** A version's database, its statements prepared once. */
@@ -241,7 +251,10 @@ export class VersionDatabase {
     try {
       return work();
     } catch (error) {
-      throw isDamage(error) ? new DamagedDatabase(this, error) : error;
+      if (isDamage(error)) throw new DamagedDatabase(this, error);
+      if (error instanceof TypeError && /not open/.test(error.message))
+        throw new ClosedDatabase(error);
+      throw error;
     }
   }
 
@@ -253,13 +266,18 @@ export class VersionDatabase {
       found = {
         all: (...parameters) => guard(() => statement.all(...parameters)),
         get: (...parameters) => guard(() => statement.get(...parameters)),
-        *iterate(...parameters) {
+        iterate(...parameters) {
           const rows = guard(() => statement.iterate(...parameters));
-          for (;;) {
-            const next = guard(() => rows.next());
-            if (next.done === true) return;
-            yield next.value;
-          }
+          const guarded: IterableIterator<DatabaseRow> = {
+            next: () => guard(() => rows.next()),
+            return: (value) => rows.return?.(value) ?? { done: true, value },
+            throw: (error) => {
+              if (rows.throw === undefined) throw error;
+              return rows.throw(error);
+            },
+            [Symbol.iterator]: () => guarded,
+          };
+          return guarded;
         },
       };
       this.#statements.set(sql, found);
@@ -440,23 +458,26 @@ export class SqlReads implements VersionReads {
 
   /**
    * Reads from a version's database, and when SQLite finds the file damaged, closes it, forgets it, builds it again
-   * and reads once more; a second finding is a refusal, as missing rows are.
+   * and reads once more; a second finding is a refusal, as missing rows are. A read of a handle that a rebuild by another
+   * lookup closed is read again on the version's current one, never more than twice.
    */
   async #reading<T>(read: () => Promise<T>): Promise<T> {
-    try {
-      return await read();
-    } catch (error) {
-      if (!(error instanceof DamagedDatabase)) throw error;
-      await this.#rebuilt(error.database);
+    let rebuilt = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await read();
+      } catch (error) {
+        if (error instanceof ClosedDatabase) continue;
+        if (!(error instanceof DamagedDatabase)) throw error;
+        if (rebuilt)
+          throw new Refusal(
+            `the tables' database of ${this.#versions.get(error.database) ?? "a version"} is damaged, and still is once built again`,
+          );
+        rebuilt = true;
+        await this.#rebuilt(error.database);
+      }
     }
-    try {
-      return await read();
-    } catch (error) {
-      if (!(error instanceof DamagedDatabase)) throw error;
-      throw new Refusal(
-        `the tables' database of ${this.#versions.get(error.database) ?? "a version"} is damaged, and still is once built again`,
-      );
-    }
+    throw new Refusal("the tables' database was closed under every read of it");
   }
 
   /** Builds again the database a read found damaged, unless another read has already. */
@@ -505,7 +526,14 @@ export class SqlReads implements VersionReads {
           opened = new VersionDatabase(db);
         } catch (error) {
           if (!isDamage(error)) throw error;
-          opened = new VersionDatabase((await open(true))!);
+          try {
+            opened = new VersionDatabase((await open(true))!);
+          } catch (again) {
+            if (!isDamage(again)) throw again;
+            throw new Refusal(
+              `the tables' database of ${version} is damaged, and still is once built again`,
+            );
+          }
         }
         this.#versions.set(opened, version);
         return opened;

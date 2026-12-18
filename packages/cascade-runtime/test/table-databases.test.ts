@@ -290,7 +290,9 @@ describe("A version's database · reads over it", () => {
     const db = new VersionDatabase({
       prepare: () => statement,
     } as unknown as ConstructorParameters<typeof VersionDatabase>[0]);
-    for (const _ of db.listed()) break;
+    const listing = db.listed();
+    listing.next();
+    listing.return(undefined);
     assert.equal(returned, 1);
   });
 
