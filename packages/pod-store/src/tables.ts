@@ -819,6 +819,29 @@ function lookupsOf(said: Said): { variations: string[]; hgvs: string[] } {
       };
 }
 
+/** The one code of a version that the current drug products versions list, which R11 and R22 join by (M16, M25). */
+const PRODUCT_CODE: TableCriterion = {
+  table: "cascade:DrugProducts",
+  properties: ["cascade:rxNormCode"],
+  differentCodes: false,
+  // A version finds the one code of its own that the current versions list; one listing two finds none.
+  keys: (rows, origin, said) => {
+    const listed = listedInCurrent(
+      rows,
+      "cascade:DrugProducts",
+      codesOf(said, ["cascade:rxNormCode"]),
+      (at, code) => rows.objects(at, code, "cascade:termType").length > 0,
+    );
+    const [code] = [...listed];
+    return listed.size === 1 &&
+      code !== undefined &&
+      rows.objects(origin, code, "cascade:termType").length > 0
+      ? [{ key: code, code }]
+      : [];
+  },
+  codes: (_rows, _origin, key) => [key],
+};
+
 /** The comparisons of the rules that read a table, by the query a rule's row names. */
 export const TABLE_CRITERIA: Readonly<Record<string, TableCriterion>> = {
   "matcher/same-active-ingredient-key-joined-first.rq": {
@@ -875,27 +898,9 @@ export const TABLE_CRITERIA: Readonly<Record<string, TableCriterion>> = {
     ],
   },
   "matcher/same-product-code-in-current-tables-and-overlapping-exposure-periods.rq":
-    {
-      table: "cascade:DrugProducts",
-      properties: ["cascade:rxNormCode"],
-      differentCodes: false,
-      // A version finds the one code of its own that the current versions list; one listing two finds none.
-      keys: (rows, origin, said) => {
-        const listed = listedInCurrent(
-          rows,
-          "cascade:DrugProducts",
-          codesOf(said, ["cascade:rxNormCode"]),
-          (at, code) => rows.objects(at, code, "cascade:termType").length > 0,
-        );
-        const [code] = [...listed];
-        return listed.size === 1 &&
-          code !== undefined &&
-          rows.objects(origin, code, "cascade:termType").length > 0
-          ? [{ key: code, code }]
-          : [];
-      },
-      codes: (_rows, _origin, key) => [key],
-    },
+    PRODUCT_CODE,
+  "matcher/same-product-code-in-current-tables-and-prior-prescription.rq":
+    PRODUCT_CODE,
   "matcher/same-variation-through-current-tables-key-joined-first.rq": {
     table: "cascade:VariantClassifications",
     properties: [
