@@ -78,6 +78,7 @@ export async function assertAnswer(
 /** The call of the schema that each of the sixteen methods of the store and of the references answers. */
 const STORE: Readonly<Record<string, string>> = {
   entries: "entries",
+  candidates: "candidates",
   entry: "entry",
   record: "record",
   subjects: "subjects",

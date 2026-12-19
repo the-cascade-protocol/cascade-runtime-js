@@ -55,6 +55,7 @@ const READING = [
   "facts.ts",
   "held.ts",
   "includes.ts",
+  "ingredient-names.ts",
   "notes.ts",
   "paging.ts",
   "profiles.ts",
@@ -97,6 +98,7 @@ const STAMPED: Readonly<Record<number, string>> = {
   17: "63dec3cd71bbb8d744036330330231791167f41fbf0e474557bba0e86636cc1e",
   18: "273b2dc38df06eb7eaea04b8adfb5add4f94dffd3ec1fa3bf723fd3961268d04",
   19: "6691bd2091cd9baf5890a923902cf59d3e8cdef87b6eb56ed8e253fa1d4c0a5c",
+  20: "3348f00cf889a9acd15071a8639cc99d4766dad3096cb1e076608436e4ce0758",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

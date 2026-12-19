@@ -208,6 +208,85 @@ test("a store that can ask for what codes find takes in only the current version
     );
 });
 
+test("a store that asks for what codes find takes in the names of the ingredients its products' codes find, each once (#1366)", async () => {
+  const store = newPodStore();
+  const owl = "http://www.w3.org/2002/07/owl#";
+  const [ingredients, names] = ["ProductIngredients", "CodeNames"].map(
+    (kind, n) => ({
+      series: `urn:uuid:5c0f1a2b-4d5e-4f60-8a71-92b3c4d5e6${n}0`,
+      version: `urn:uuid:5c0f1a2b-4d5e-4f60-8a71-92b3c4d5e6${n}1`,
+      kind,
+    }),
+  ) as [
+    { series: string; version: string; kind: string },
+    { series: string; version: string; kind: string },
+  ];
+  const index = await parsed(
+    PREFIXES +
+      [ingredients, names]
+        .map(
+          ({ series, version, kind }) =>
+            `<${series}> a cascade:ReferenceSeries ; cascade:tableKind cascade:${kind} ; cascade:defaultTableVersion <${version}> .
+             <${version}> a prov:Entity ; prov:specializationOf <${series}> .`,
+        )
+        .join("\n"),
+    "references.ttl",
+  );
+  await loadTurtle(
+    store,
+    "clinical/m.ttl",
+    `<urn:uuid:00000000-0000-4000-8000-000000000001> cascade:rxNormCode <urn:code:product> .`,
+  );
+  store.db
+    .prepare("INSERT INTO current (record, revision, version) VALUES (?, ?, ?)")
+    .run(
+      "urn:uuid:00000000-0000-4000-8000-0000000000a1",
+      "urn:uuid:00000000-0000-4000-8000-0000000000b1",
+      "urn:uuid:00000000-0000-4000-8000-000000000001",
+    );
+  const asked: string[] = [];
+  const tables = {
+    index,
+    rows: () => Promise.reject(new Error("no version is read whole")),
+    rowsAbout: async (
+      version: string,
+      values: { readonly iris: ReadonlySet<string> },
+    ) => {
+      const codes = [...values.iris].filter((iri) =>
+        iri.startsWith("urn:code:"),
+      );
+      asked.push(
+        `${version === names.version ? "names" : "ingredients"}: ${codes.join(" ")}`,
+      );
+      const rows = codes.flatMap((code) =>
+        version === ingredients.version
+          ? code === "urn:code:product"
+            ? [
+                `:axiom <${owl}annotatedSource> <${code}> ; <${owl}annotatedProperty> <http://purl.obolibrary.org/obo/RO_0002248> ; <${owl}annotatedTarget> <urn:code:ingredient> .`,
+              ]
+            : []
+          : [
+              `<${code}> <http://www.w3.org/2004/02/skos/core#prefLabel> "${code.slice(9)}" .`,
+            ],
+      );
+      return parsed(PREFIXES + rows.join("\n"), "rows.ttl");
+    },
+  };
+  await takeTables(store, tables);
+  await takeTables(store, tables);
+  assert.deepEqual(
+    new TableRows(store.db)
+      .codeNames(["urn:code:product", "urn:code:ingredient"])
+      .map(({ code, label }) => `${code} ${label}`),
+    ["urn:code:product product", "urn:code:ingredient ingredient"],
+  );
+  assert.deepEqual(asked.sort(), [
+    "ingredients: urn:code:product",
+    "names: urn:code:ingredient",
+    "names: urn:code:product",
+  ]);
+});
+
 test("a code's name is its skos:prefLabel in the current version of a names table, with that version (M10)", async () => {
   const store = newPodStore();
   const names = `
