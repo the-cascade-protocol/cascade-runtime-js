@@ -717,8 +717,9 @@ export class EntryCalls {
     const classed = rows !== "whole" && fields.includes("class");
     const found = this.db
       .prepare(
+        // A test's results are few: read from its own range in either sort, never the kind's whole name index.
         `SELECT *, ${keys.map((key, index) => `${key} AS key_${index}`).join(", ")}${classed ? `, ${CLASS_WORD} AS class_word` : ""}
-         FROM entry ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
+         FROM entry${asked.test === undefined ? "" : " INDEXED BY entry_kind_test"} ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
          ORDER BY ${order.map((each) => `${each} ${direction}`).join(", ")} LIMIT ?`,
       )
       .all(...values, limit + 1);
