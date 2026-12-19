@@ -39,6 +39,7 @@ import { LOOKUPS, type Lookups, lookupsOf, withLookups } from "../lookups.js";
 import { givenSecret, podKey, secretChecked } from "../encrypted.js";
 import { acceptOptions } from "../options.js";
 import { type Agreement, storeAgreement } from "../pod-tools.js";
+import { tellListeners } from "../revision-listeners.js";
 import {
   adaptersLoaded,
   type Done,
@@ -699,6 +700,12 @@ class BrowserPod implements Pod {
     return (await this.#pod()).revision();
   }
 
+  async readAtRevision<T>(
+    read: (store: Pod["store"]) => T,
+  ): Promise<{ readonly revision: string; readonly value: T }> {
+    return (await this.#pod()).readAtRevision(read);
+  }
+
   onRevision(listener: (revision: string) => void): () => void {
     const own = (revision: string) => listener(revision);
     this.#listeners.add(own);
@@ -712,12 +719,7 @@ class BrowserPod implements Pod {
     if (this.#listeners.size === 0) return;
     this.#listening = true;
     this.#opened.onRevision((revision) => {
-      for (const listener of [...this.#listeners])
-        try {
-          listener(revision);
-        } catch {
-          // A listener's own failure is its own.
-        }
+      tellListeners(this.#listeners, revision);
     });
   }
 

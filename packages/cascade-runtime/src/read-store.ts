@@ -34,20 +34,22 @@ export function readStore<A extends ReadAsk>(
 }
 
 /**
- * The answers to `asks`, each as `readStore` gives it, with the pod's revision for all of them. The revision is asked of
- * the pod's queue first, behind every call made before it, and the asks are read at once when it answers, so no answer is
- * older than the revision it comes with: an app that keeps them keeps that revision, and reads again once `pod.revision()`
+ * The answers to `asks`, each as `readStore` gives it, with the pod's revision for all of them. Both are taken inside one
+ * call in the pod's queue (`pod.readAtRevision`), behind every call made before it, so no answer is older or newer than
+ * the revision it comes with: an app that keeps them keeps that revision, and reads again once `pod.revision()`
  * or `pod.onRevision` says it differs.
  */
 export async function readPod(
-  pod: Pick<Pod, "store" | "revision">,
+  pod: Pick<Pod, "readAtRevision">,
   asks: readonly ReadAsk[],
 ): Promise<{
   readonly revision: string;
   readonly answers: readonly (ReadAnswer<ReadAsk> | Refused)[];
 }> {
-  const revision = await pod.revision();
-  return { revision, answers: asks.map((ask) => readStore(pod.store, ask)) };
+  const { revision, value } = await pod.readAtRevision((store) =>
+    asks.map((ask) => readStore(store, ask)),
+  );
+  return { revision, answers: value };
 }
 
 /** An ask's arguments: all but `read`. */

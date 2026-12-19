@@ -46,6 +46,7 @@ import {
 } from "@cascade-runtime/runtime";
 import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
 import { type Agreement, storeAgreement } from "./pod-tools.js";
+import { tellListeners } from "./revision-listeners.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import { type Described, Description } from "./described.js";
@@ -333,9 +334,19 @@ export interface Pod {
    */
   revision(): Promise<string>;
   /**
+   * `read` given the pod's store, and the pod's revision, both taken inside one call in the pod's queue (behind every
+   * call made before it, ahead of every call made after), so the revision is the one the store `read` was given was at.
+   * `readPod` is this.
+   */
+  readAtRevision<T>(
+    read: (store: StoreCalls) => T,
+  ): Promise<{ readonly revision: string; readonly value: T }>;
+  /**
    * Calls `listener` with the pod's new revision after each call on the pod that changed it (an import, a write on a
    * session, a matcher run, the open's step), once the call has finished and before the next queued call starts, and
-   * after no call that wrote nothing: a read, a retitle. (A write a session refuses leaves its audit record, so it is heard.) A
+   * after no call that wrote nothing: a read, a retitle. The revision is what moves, not the content: an import that
+   * adds nothing (the same file again) and a write a session refuses both leave an audit record, so both are heard,
+   * and a listener that must tell a changed pod from an unchanged one reads again and compares. A
    * listener's throw, or the promise it returns rejecting, is ignored: it neither fails the call nor keeps another
    * listener from being called. The listener is not waited for, so it may ask the pod. Returns the call that removes it.
    * Listening costs each call a read of the revision, which the pod keeps until a step changes it; with no listener a
@@ -710,6 +721,16 @@ class OpenPod implements Pod {
     return this.#next(() => this.#core.revision());
   }
 
+  /** `read` of the store and the revision, both taken inside the one queued call, so no write falls between them. */
+  readAtRevision<T>(
+    read: (store: StoreCalls) => T,
+  ): Promise<{ readonly revision: string; readonly value: T }> {
+    return this.#next(async () => {
+      const revision = await this.#core.revision();
+      return { revision, value: read(this.store) };
+    });
+  }
+
   onRevision(listener: (revision: string) => void): () => void {
     const own = (revision: string) => listener(revision);
     this.#listeners.add(own);
@@ -730,12 +751,7 @@ class OpenPod implements Pod {
   async #told(before: string | undefined): Promise<void> {
     const after = await this.#core.revision().catch(() => undefined);
     if (after === undefined || after === before) return;
-    for (const listener of [...this.#listeners])
-      try {
-        Promise.resolve(listener(after)).catch(() => undefined);
-      } catch {
-        // A listener's own failure is its own.
-      }
+    tellListeners(this.#listeners, after);
   }
 
   /** The connect, made as the session's `call` (U1). */

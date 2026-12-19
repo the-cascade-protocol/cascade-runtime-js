@@ -415,4 +415,27 @@ describe("Reading a pod's asks with its revision, `readPod(pod, asks)`, and `pod
     written(await claimingImport(pod, session, await kitDownload(...SUMMARY)));
     assert.equal(heard.length, 1);
   });
+
+  it("tells listeners of a call that throws after it wrote", async () => {
+    const { pod, session } = await openWithSession();
+    try {
+      const heard: string[] = [];
+      pod.onRevision((revision) => void heard.push(revision));
+      const before = await pod.revision();
+      await assert.rejects(
+        session.import(await kitDownload(...SUMMARY), {
+          onProgress: ({ part }) => {
+            if (part === "judging")
+              throw new Error("a progress callback's own");
+          },
+        }),
+        /progress callback/,
+      );
+      const after = await pod.revision();
+      assert.notEqual(after, before);
+      assert.deepEqual(heard, [after]);
+    } finally {
+      await pod.close();
+    }
+  });
 });
