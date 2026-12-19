@@ -60,7 +60,7 @@ export interface Revision {
   readonly follows: readonly string[];
 }
 
-interface JudgmentRef {
+export interface JudgmentRef {
   readonly id: string;
   readonly ref?: string;
   readonly verdict: string | null;

@@ -20,6 +20,7 @@ import type {
 } from "cascade-runtime/reads";
 import type * as Store from "@cascade-runtime/pod-store";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { answerProblems } from "./answers.js";
 import { claimingImport } from "./claiming.js";
 import { removed } from "./settled.js";
 import { APP, openWithSession, subjectSession, written } from "./writing.js";
@@ -61,6 +62,14 @@ const SAME: [
   >,
   Equal<ReadAnswer<{ read: "notes" }>, ReturnType<Store.StoreCalls["notes"]>>,
   Equal<
+    ReadAnswer<{ read: "candidates" }>,
+    ReturnType<Store.StoreCalls["candidates"]>
+  >,
+  Equal<
+    Omit<Extract<ReadAsk, { read: "candidates" }>, "read">,
+    Parameters<Store.StoreCalls["candidates"]>[0]
+  >,
+  Equal<
     Omit<Extract<ReadAsk, { read: "entries" }>, "read">,
     Store.EntriesAsked
   >,
@@ -94,6 +103,8 @@ const SAME: [
   >,
   Equal<Asked, ReadAsk>,
 ] = [
+  true,
+  true,
   true,
   true,
   true,
@@ -200,8 +211,12 @@ describe("Reading a pod by name, `readStore(store, ask)`, and its revision, `pod
     await removed(pods);
   });
 
-  it("answers each of the eight reads with the store's own value", () => {
+  it("answers each of the nine reads with the store's own value", async () => {
     const { store } = pod;
+    const medicines = store.entries({ kind: "medication" }).items;
+    assert.ok(medicines.length >= 2);
+    const [medicine, other] = medicines.map(({ ref }) => ref!);
+    const opened = store.entry(medicine!, { include: ["judgments"] });
     const [entry] = store.entries({ kind: "allergy" }).items;
     const shown = store.entry(entry!.ref!, { include: ["members"] });
     const record = shown!.members[0]!.record;
@@ -224,9 +239,31 @@ describe("Reading a pod by name, `readStore(store, ask)`, and its revision, `pod
         store.entriesOf([record, "urn:x:none"]),
       ],
       [{ read: "notes", limit: 5 }, store.notes({ limit: 5 })],
+      [{ read: "entry", id: medicine!, include: ["judgments"] }, opened],
+      [
+        { read: "candidates", entry: [medicine!, other!] },
+        store.candidates({ entry: [medicine!, other!] }),
+      ],
     ];
     for (const [ask, direct] of asks)
       assert.deepEqual(readStore(store, ask), direct, ask.read);
+    // The medicines screen's reads hold to the vocabulary's answers: an entry's judgments, its ingredient name and the
+    // candidates, asked by a reference or a full name.
+    assert.equal(
+      (opened?.judgments ?? []).length,
+      opened?.members.length,
+      "one item a member",
+    );
+    for (const [call, answer] of [
+      ["entry", opened],
+      [
+        "entries",
+        store.entries({ kind: "medication", fields: ["ingredientName"] }),
+      ],
+      ["candidates", store.candidates({ entry: medicine! })],
+      ["candidates", store.candidates({ entry: [opened!.id, other!] })],
+    ] as const)
+      assert.equal(await answerProblems(call, answer), undefined, call);
   });
 
   it("answers null for an entry, a record or an import the pod does not hold", () => {

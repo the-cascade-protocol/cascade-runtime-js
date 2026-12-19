@@ -22,6 +22,7 @@ import {
   fieldNames,
   HAS_RESULT,
   includesAsked,
+  type JudgedMember,
   type LeadShown,
   type MemberIncluded,
   type NoteShown,
@@ -33,16 +34,26 @@ import type { MedicationHistory, RecordFrom } from "./facts.js";
 import { type NoteListed, Notes } from "./notes.js";
 import { isNode, long, objectOf, short } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
+import { IngredientNames } from "./ingredient-names.js";
+
+const MEDICATION = "cascade:PrescribedOrReportedMedication";
 
 /**
  * What `include` names: a join each page of entries reads in one query, beside its fields. `lead` is the lead record's
  * statements, `members` the entry's records each with its own fields, `history` the composed status and dates a
  * medication has, and `from` what `recordFrom` gives for the lead, or for each member when `members` is included. On a
  * result `report` is the report that names it, and on a report `results` is the entries of the results it names. `notes`
- * is the notes that stand about the entry's records.
+ * is the notes that stand about the entry's records, and `judgments` each member with the judgments that stand naming it.
  */
 export type Include =
-  "lead" | "members" | "history" | "from" | "report" | "results" | "notes";
+  | "lead"
+  | "members"
+  | "history"
+  | "from"
+  | "judgments"
+  | "report"
+  | "results"
+  | "notes";
 
 /**
  * An include as a call names it: its name, or, for `lead`, `members`, `report`, `results` and `notes`, its name with the `fields` it gives, each a short
@@ -294,6 +305,10 @@ export interface EntrySummary {
   readonly history?: Omit<MedicationHistory, "entry">;
   /** With `include: from`: what `recordFrom` gives of the lead, or, with `members`, of each member. */
   readonly from?: RecordFrom;
+  /** With `include: judgments`: each member, the lead first, with the judgments that stand naming it or a revision of it. */
+  readonly judgments?: readonly JudgedMember[];
+  /** Asked for in `fields`, a medication's ingredient, or its ingredients, by name (`IngredientNames`); left out when not known. */
+  readonly ingredientName?: string | readonly string[];
   /** With `include: report`: the newest report that names the entry's records; left out when none does. */
   readonly report?: ReportShown;
   /** With `include: notes`: the notes that stand about the entry's records, in the order they were said; left out when there are none. */
@@ -308,6 +323,7 @@ export interface EntrySummary {
     | readonly MemberIncluded[]
     | Omit<MedicationHistory, "entry">
     | RecordFrom
+    | readonly JudgedMember[]
     | ReportShown
     | readonly ResultIncluded[]
     | readonly NoteShown[]
@@ -376,6 +392,10 @@ export interface EntryShown extends EntryListed {
   readonly history?: Omit<MedicationHistory, "entry">;
   /** With `include: from` and not `members`: what `recordFrom` gives of the lead. */
   readonly from?: RecordFrom;
+  /** With `include: judgments`: each member, the lead first, with the judgments that stand naming it or a revision of it. */
+  readonly judgments?: readonly JudgedMember[];
+  /** A medication's ingredient, or its ingredients, by name (`IngredientNames`); left out when not known. */
+  readonly ingredientName?: string | readonly string[];
   /** With `include: report`: the newest report that names the entry's records. */
   readonly report?: ReportShown;
   /** With `include: results`: the entries of the results a report names. */
@@ -444,6 +464,68 @@ const LITERAL_CODES: Readonly<Record<string, string>> = {
     "https://ns.cascadeprotocol.org/codes/hgvs/",
 };
 
+/** Why an entry is offered as the same medicine as another, in the order a list gives them. */
+const REASONS = [
+  "same-code",
+  "prior-prescription",
+  "same-product-code",
+] as const;
+export type CandidateReason = (typeof REASONS)[number];
+
+/** A medication entry offered as the same medicine as an entry asked: its row, the entry it is for and why. */
+export interface Candidate extends EntrySummary {
+  /** The asked entry it is offered for, by its full name. */
+  readonly for: string;
+  readonly reason: CandidateReason;
+}
+
+/**
+ * The pairs `candidates` offers, each with the least of its reasons by its place in `REASONS`: from the members of the
+ * entries asked (the first parameter) by their current versions, to each medication entry another member is in, under the
+ * current drug products versions (the second), less the entry itself and those a counting Different or Separate
+ * keeps apart from it.
+ */
+const CANDIDATES = `
+WITH asked (entry, record, version) AS (
+  SELECT wanted.value, member.record, current.version FROM json_each(?) wanted
+  CROSS JOIN entry_member member ON member.entry = wanted.value
+  CROSS JOIN current ON current.record = member.record),
+offered (asked, entry, reason) AS (
+  SELECT asked.entry, member.entry,
+         CASE WHEN theirs.predicate = 'cascade:rxNormCode' AND EXISTS (
+                SELECT 1 FROM json_each(?) products
+                CROSS JOIN reference_row product ON product.origin = products.value AND product.subject = theirs.object
+                  AND product.predicate = 'cascade:termType')
+              THEN 2 ELSE 0 END
+  FROM asked
+  CROSS JOIN other mine INDEXED BY other_subject ON mine.subject = asked.version
+    AND mine.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
+  CROSS JOIN other theirs INDEXED BY other_value ON theirs.predicate = mine.predicate AND theirs.object = mine.object
+  CROSS JOIN current them ON them.version = theirs.subject
+  CROSS JOIN entry_member member ON member.record = them.record
+  UNION ALL
+  SELECT asked.entry, member.entry, 1 FROM asked
+  CROSS JOIN other said INDEXED BY other_subject ON said.subject = asked.version AND said.predicate = 'cascade:priorPrescription'
+  CROSS JOIN entry_member member ON member.record = said.object
+  UNION ALL
+  SELECT asked.entry, member.entry, 1 FROM asked
+  CROSS JOIN other said INDEXED BY other_value ON said.predicate = 'cascade:priorPrescription' AND said.object = asked.record
+  CROSS JOIN current them ON them.version = said.subject
+  CROSS JOIN entry_member member ON member.record = them.record)
+SELECT offered.asked, offered.entry, MIN(offered.reason) AS reason
+FROM offered
+CROSS JOIN entry ON entry.iri = offered.entry AND entry.kind = '${MEDICATION}'
+WHERE offered.entry <> offered.asked
+  AND NOT EXISTS (
+    SELECT 1 FROM entry_member mine
+    CROSS JOIN judgment_member va ON va.member = mine.record
+    CROSS JOIN counting_judgment v ON v.iri = va.judgment AND v.verdict IN ('cascade:Different', 'cascade:Separate')
+    CROSS JOIN judgment_member vb ON vb.judgment = v.iri
+    CROSS JOIN entry_member theirs ON theirs.record = vb.member AND theirs.entry = offered.entry
+    WHERE mine.entry = offered.asked
+      AND (v.from_member IS NULL OR v.from_member IN (mine.record, theirs.record)))
+GROUP BY offered.asked, offered.entry`;
+
 /** The calls that read entries, over a store whose entries are worked out. */
 export class EntryCalls {
   readonly #classOf: ReadonlyMap<string, string>;
@@ -454,6 +536,11 @@ export class EntryCalls {
   readonly #kindOf;
   readonly #references;
   readonly #answers;
+  #ingredients: IngredientNames | undefined;
+
+  #ingredientNames(): IngredientNames {
+    return (this.#ingredients ??= new IngredientNames(this.db));
+  }
 
   constructor(readonly db: Database) {
     this.#references = new ShortReferences(db);
@@ -475,6 +562,13 @@ export class EntryCalls {
        CROSS JOIN entry_member member ON member.record = wanted.value`,
     );
     this.#values = valuesReader(db);
+    this.#kindsOf = db.prepare(
+      `SELECT wanted.value AS entry, entry.kind FROM json_each(?) wanted
+       LEFT JOIN entry ON entry.iri = wanted.value`,
+    );
+    this.#rowsOf = db.prepare(
+      "SELECT entry.* FROM json_each(?) wanted CROSS JOIN entry ON entry.iri = wanted.value",
+    );
     this.#statements = db.prepare(
       "SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object",
     );
@@ -491,6 +585,9 @@ export class EntryCalls {
   }
 
   readonly #entryOf;
+  readonly #kindsOf;
+  readonly #rowsOf;
+  #offered: ReturnType<Database["prepare"]> | undefined;
   #includes: Includes | undefined;
   #noteList: Notes | undefined;
   readonly #statements;
@@ -757,6 +854,17 @@ export class EntryCalls {
             .filter((row) => wanted(row).includes("takingAnswer"))
             .map((row) => String(row["iri"])),
     );
+    const ingredients = this.#ingredientNames().of(
+      rows === "whole"
+        ? []
+        : page
+            .filter(
+              (row) =>
+                row["kind"] === MEDICATION &&
+                wanted(row).includes("ingredientName"),
+            )
+            .map((row) => String(row["iri"])),
+    );
     const references = this.#references.ofMany([
       ...page.map((row) => String(row["iri"])),
       ...[...answers.values()].flatMap((each) =>
@@ -807,6 +915,7 @@ export class EntryCalls {
               results,
               references,
               joined.get(String(row["iri"])) ?? {},
+              ingredients,
             ),
           ),
           ...next,
@@ -997,6 +1106,110 @@ export class EntryCalls {
   }
 
   /**
+   * For each medication entry asked, the other medication entries offered as the same medicine (#1441), with the reason:
+   * `same-code`, a member's current version states a code one of the asked entry's states that is no product code (an ingredient's RxNorm code, or an
+   * NDC: one no current drug products table lists); `prior-prescription`, a member's says it follows one of the other's
+   * (`cascade:priorPrescription`), either way; `same-product-code`, the code they share is a product code, one a current drug
+   * products table lists with a term type. Of two reasons, the first of these. Never the entry itself, and never one a member of which a
+   * counting Different or Separate keeps apart from one of the asked entry's (no member of it apart from the two the
+   * judgment's `from`, when it names one, as the vocabulary's review reads it). One list for every entry asked, by reason,
+   * then name, then reference, then the entry it is for; each candidate a medication row with its default fields alone,
+   * `for` the entry it is offered for and `reason`. Two queries for any number of entries asked, and one for the rows.
+   */
+  candidates(asked: {
+    readonly entry: string | readonly string[];
+  }): Candidate[] {
+    if (typeof asked !== "object" || asked === null)
+      throw new Refusal("candidates takes { entry }");
+    for (const key of Object.keys(asked))
+      if (key !== "entry")
+        throw new Refusal(
+          `candidates takes entry alone, not ${JSON.stringify(key)}: a candidate gives a medication's default fields`,
+        );
+    const given = asked.entry as unknown;
+    const entries = typeof given === "string" ? [given] : given;
+    if (
+      !Array.isArray(entries) ||
+      entries.length === 0 ||
+      entries.some((each) => typeof each !== "string")
+    )
+      throw new Refusal(
+        "candidates needs entry: a medication entry, or a list of one or more",
+      );
+    const wanted = [...new Set(entries as string[])];
+    for (const row of this.#kindsOf.all(JSON.stringify(wanted))) {
+      const entry = String(row["entry"]);
+      if (row["kind"] === null || row["kind"] === undefined)
+        throw new Refusal(`there is no entry ${entry}`);
+      if (row["kind"] !== MEDICATION)
+        throw new Refusal(`${entry} is not a medication entry`);
+    }
+    const tables = this.#ingredientNames().tables();
+    const products = tables
+      .origins("cascade:DrugProducts")
+      .filter((origin) => tables.current(origin));
+    // The tables' rows are there once their rows are asked for: `tables()` makes them.
+    const offered = (this.#offered ??= this.db.prepare(CANDIDATES)).all(
+      JSON.stringify(wanted),
+      JSON.stringify(products),
+    );
+    const ids = [...new Set(offered.map((row) => String(row["entry"])))];
+    const rows = new Map(
+      this.#rowsOf
+        .all(JSON.stringify(ids))
+        .map((row) => [String(row["iri"]), row]),
+    );
+    const fields = DEFAULT_FIELDS[MEDICATION] ?? [];
+    const answers = this.#answers.of(
+      fields.includes("takingAnswer") ? ids : [],
+    );
+    const references = this.#references.ofMany([
+      ...ids,
+      ...[...answers.values()].flatMap((each) =>
+        each.flatMap(({ saidBy, judgment }) => [saidBy, judgment]),
+      ),
+    ]);
+    const none = new Map<string, string[]>();
+    const found = offered.flatMap((each) => {
+      const row = rows.get(String(each["entry"]));
+      if (row === undefined) return [];
+      const shown = this.#shown(
+        row,
+        none,
+        fields,
+        answers,
+        none,
+        references,
+        {},
+      );
+      return [
+        {
+          ...shown,
+          for: String(each["asked"]),
+          reason: REASONS[Number(each["reason"])] as CandidateReason,
+          key: [
+            Number(each["reason"]),
+            shown.name ?? "",
+            shown.ref ?? String(row["iri"]),
+            String(each["asked"]),
+          ] as const,
+        },
+      ];
+    });
+    const compare = (a: string | number, b: string | number) =>
+      a < b ? -1 : a > b ? 1 : 0;
+    return found
+      .sort(
+        (a, b) =>
+          compare(a.key[0], b.key[0]) ||
+          compare(a.key[1], b.key[1]) ||
+          compare(a.key[2], b.key[2]) ||
+          compare(a.key[3], b.key[3]),
+      )
+      .map(({ key: _, ...candidate }) => candidate as Candidate);
+  }
+
+  /**
    * The notes that stand, newest first, a page at a time: each as `include: notes` gives it, with the records and entries
    * it is about. Read from the index on what a note targets, not from the entries of each kind.
    */
@@ -1050,8 +1263,13 @@ export class EntryCalls {
     const from = text(row["status_from"]);
     const answers = this.#answered(this.#answers.of([id]).get(id) ?? []);
     const [newest, ...older] = answers;
+    const ingredients =
+      row["kind"] === MEDICATION
+        ? this.#ingredientNames().of([id]).get(id)
+        : undefined;
     return {
       ...this.#listed(row, this.#codesOf([row]), this.#references.of(id)),
+      ...(ingredients === undefined ? {} : { ingredientName: ingredients }),
       statusFrom: from === null ? null : long(from),
       abatement: text(row["abatement"]),
       members,
@@ -1179,6 +1397,7 @@ export class EntryCalls {
     results: ReadonlyMap<string, string[]>,
     references: ReadonlyMap<string, string>,
     joined: Included,
+    ingredients: ReadonlyMap<string, string | string[]> = new Map(),
   ): EntrySummary {
     const iri = String(row["iri"]);
     const text = (value: unknown): string | undefined =>
@@ -1204,6 +1423,7 @@ export class EntryCalls {
         )[0],
       ],
       ["results", results.get(iri)],
+      ["ingredientName", ingredients.get(iri)],
       ["class", text(row["class_word"])],
     ]);
     const result = resultOf(row);

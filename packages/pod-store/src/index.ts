@@ -22,6 +22,8 @@ export * from "./writes.js";
 export * from "./short-references.js";
 export type { Kept, StoreCalls } from "./kept.js";
 export type {
+  Candidate,
+  CandidateReason,
   EntriesAsked,
   EntryFact,
   EntryListed,
