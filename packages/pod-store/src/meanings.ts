@@ -13,6 +13,7 @@ const EXACT = `${SKOS}exactMatch`;
 const NARROW = `${SKOS}narrowMatch`;
 const FLAG_MEANINGS = `${CASCADE}ResultFlagMeanings`;
 const STATUS_GROUPS = `${CASCADE}ConditionStatusGroups`;
+const TAKES_THE_REST = `${CASCADE}takesTheRest`;
 /** The IRI of a code of cascade:ObservationInterpretation is this and the code, percent-encoded. */
 const CODES = "https://ns.cascadeprotocol.org/codes/observationinterpretation/";
 
@@ -38,10 +39,13 @@ export class Meanings {
   readonly #flags = new Map<string, string[]>();
   /** Each group's word and the statuses it takes. */
   readonly #groups = new Map<string, ReadonlySet<string>>();
+  /** The words of the groups that take the rest: every entry no other group takes. */
+  readonly #rest = new Set<string>();
 
   constructor(terms: readonly Triple[]) {
     this.#broader = by(terms, BROADER);
     this.#notation = by(terms, NOTATION);
+    const rest = by(terms, TAKES_THE_REST);
     const exact = by(terms, EXACT);
     const narrow = by(terms, NARROW);
     const inScheme = by(terms, IN_SCHEME);
@@ -78,7 +82,21 @@ export class Meanings {
         walk.push(...(under.get(status) ?? []));
       }
       this.#groups.set(said, taken);
+      if (rest.get(concept)?.includes("true")) this.#rest.add(said);
     }
+  }
+
+  /** Whether a group takes the rest: it has no statuses of its own, and takes every entry no other group takes. */
+  takesTheRest(group: string): boolean {
+    return this.#rest.has(group);
+  }
+
+  /** The statuses that groups other than those taking the rest take. */
+  get statusesTaken(): ReadonlySet<string> {
+    const all = new Set<string>();
+    for (const [word, statuses] of this.#groups)
+      if (!this.#rest.has(word)) for (const status of statuses) all.add(status);
+    return all;
   }
 
   /** The words of the groups a condition's status falls in: those `conditionStatus` takes. */

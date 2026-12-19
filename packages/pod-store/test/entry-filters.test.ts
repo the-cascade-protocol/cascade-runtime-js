@@ -126,6 +126,7 @@ before(async () => {
      ${condition("Pox", 'cascade:clinicalStatus "resolved"')}
      ${condition("Measles", 'cascade:verificationStatus "refuted"')}
      ${condition("Mono", 'cascade:clinicalStatus "ruled out"')}
+     ${condition("Gout", 'cascade:clinicalStatus "unknown"')}
      ${condition("Sprain", 'cascade:clinicalStatus "active"', { session: true })}
      ${condition("Fever", 'cascade:clinicalStatus "entered-in-error"', { session: true })}
      ${condition("Rash", 'cascade:clinicalStatus "active"', { session: "modelSession" })}
@@ -291,6 +292,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     assert.deepEqual(names({ kind: "condition", entered: false }), [
       "Asthma",
       "Cough",
+      "Gout",
       "Measles",
       "Mono",
       "Pox",
@@ -302,7 +304,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         entered: false,
         notStatus: ["ruled out", "refuted", "entered-in-error"],
       }),
-      ["Asthma", "Cough", "Pox", "Rash"],
+      ["Asthma", "Cough", "Gout", "Pox", "Rash"],
       "refuted is the status a refuted verification gives",
     );
   });
@@ -1086,7 +1088,7 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
 });
 
 describe("conditionStatus keeps the conditions of a group of the vocabulary's, by the entry's status", () => {
-  it("takes a group or a list of them; a condition that states no status is in none", () => {
+  it("takes a group or a list of them; unstated takes the rest: no status, or one no group takes", () => {
     assert.deepEqual(names({ kind: "condition", conditionStatus: "current" }), [
       "Asthma",
       "Rash",
@@ -1098,6 +1100,14 @@ describe("conditionStatus keeps the conditions of a group of the vocabulary's, b
     assert.deepEqual(
       names({ kind: "condition", conditionStatus: ["past", "refuted"] }),
       ["Fever", "Measles", "Pox"],
+    );
+    assert.deepEqual(
+      names({ kind: "condition", conditionStatus: "unstated" }),
+      ["Cough", "Gout", "Mono"],
+    );
+    assert.deepEqual(
+      names({ kind: "condition", conditionStatus: ["past", "unstated"] }),
+      ["Cough", "Gout", "Mono", "Pox"],
     );
   });
 

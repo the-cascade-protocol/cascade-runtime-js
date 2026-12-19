@@ -1088,18 +1088,33 @@ export class EntryCalls {
         "conditionStatus is a word or a list of them, each once",
       );
       const taken = new Set<string>();
+      let rest = false;
       for (const word of words) {
         const statuses = meanings.statusesOf(word);
         if (statuses === undefined)
           throw new Refusal(
             `conditionStatus is one of ${groups.join(", ")}, not ${JSON.stringify(word)}`,
           );
+        if (meanings.takesTheRest(word)) rest = true;
         for (const status of statuses) taken.add(status);
       }
-      where.push(
-        `lower(${table}status) IN (${[...taken].map(() => "?").join(", ")})`,
-      );
-      values.push(...taken);
+      const tests: string[] = [];
+      if (taken.size > 0 || !rest) {
+        tests.push(
+          `lower(${table}status) IN (${[...taken].map(() => "?").join(", ")})`,
+        );
+        values.push(...taken);
+      }
+      if (rest) {
+        const others = [...meanings.statusesTaken];
+        tests.push(
+          others.length === 0
+            ? "1"
+            : `(${table}status IS NULL OR lower(${table}status) NOT IN (${others.map(() => "?").join(", ")}))`,
+        );
+        values.push(...others);
+      }
+      where.push(`(${tests.join(" OR ")})`);
     }
     return { where, values };
   }
