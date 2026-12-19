@@ -28,6 +28,12 @@ export interface IndexEntry {
   readonly received?: string;
 }
 
+/** What an import is given of a file that does not say it itself: the name its source goes by, when it was received. */
+export interface ImportGiven {
+  readonly sourceName?: string;
+  readonly receivedAt?: string;
+}
+
 /**
  * Finds the documents in one kind of export, a folder or a downloaded file; the runtime knows each by the name
  * `cascade-runtime.json` gives it.
@@ -38,6 +44,7 @@ export interface Importer {
   documents(
     files: Pick<Files, "read" | "list">,
     folder: string,
+    given?: ImportGiven,
   ): Promise<readonly ExportDocument[] | undefined>;
   /**
    * What the export's index says of each document, reading no document where the export has an index of its own, or
@@ -46,5 +53,6 @@ export interface Importer {
   index(
     files: Pick<Files, "read" | "list">,
     folder: string,
+    given?: ImportGiven,
   ): Promise<readonly IndexEntry[] | undefined>;
 }

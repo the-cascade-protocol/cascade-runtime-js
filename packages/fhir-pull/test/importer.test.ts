@@ -975,7 +975,9 @@ function connectWritten({
  * @rule runtime/arrivals.feature A21
  */
 describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.index()", () => {
-  const saved = (files: Record<string, unknown>): PullFiles & {
+  const saved = (
+    files: Record<string, unknown>,
+  ): PullFiles & {
     list(folder: string): Promise<string[]>;
   } => {
     const map = new Map(
@@ -1032,8 +1034,10 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
 
   it("makes an NDJSON file one Bundle holding each of its resources, in order", async () => {
     const [document] =
-      (await fhirFile.documents(saved({ "north.ndjson": lines }), "north.ndjson")) ??
-      [];
+      (await fhirFile.documents(
+        saved({ "north.ndjson": lines }),
+        "north.ndjson",
+      )) ?? [];
     const made = JSON.parse(decoder.decode(document!.bytes)) as {
       resourceType: string;
       entry: { resource: { id: string } }[];
@@ -1068,7 +1072,12 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
       "summary.xml": "<ClinicalDocument/>",
       "other.zip/notes.txt": "mine",
     });
-    for (const path of ["pull.json", "notes.ndjson", "summary.xml", "other.zip"])
+    for (const path of [
+      "pull.json",
+      "notes.ndjson",
+      "summary.xml",
+      "other.zip",
+    ])
       assert.equal(await fhirFile.documents(files, path), undefined, path);
   });
 
@@ -1147,20 +1156,18 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
           ),
         ),
       ],
-      [
-        JSON.stringify([
-          "Cascade North Portal",
-          BASE,
-          "2026-10-06T12:00:00Z",
-        ]),
-      ],
+      [JSON.stringify(["Cascade North Portal", BASE, "2026-10-06T12:00:00Z"])],
     );
   });
 
   it("refuses what it is given or a line it cannot read, naming why", async () => {
     const refused = [];
     for (const [files, path, given] of [
-      [saved({ "a.json": BUNDLE }), "a.json", { receivedAt: "2026-02-30T00:00:00Z" }],
+      [
+        saved({ "a.json": BUNDLE }),
+        "a.json",
+        { receivedAt: "2026-02-30T00:00:00Z" },
+      ],
       [saved({ "a.json": BUNDLE }), "a.json", { sourceName: "  " }],
       [saved({ "a.ndjson": `${lines}{"id": "x"}\n` }), "a.ndjson", undefined],
       [saved({ "a.ndjson": `${lines}{not json\n` }), "a.ndjson", undefined],
@@ -1174,8 +1181,8 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
     assert.deepEqual(refused, [
       "receivedAt is not a time in UTC",
       "sourceName is not a name",
-      "a.ndjson: line 14 is not a FHIR resource",
-      "a.ndjson: line 14 is not a FHIR resource",
+      `a.ndjson: line ${BUNDLE.entry.length + 1} is not a FHIR resource`,
+      `a.ndjson: line ${BUNDLE.entry.length + 1} is not a FHIR resource`,
     ]);
   });
 });

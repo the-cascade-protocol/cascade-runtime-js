@@ -12,6 +12,7 @@ export * from "./dataset.js";
 export * from "./features.js";
 export * from "./encryption.js";
 export * from "./files.js";
+export { unzipped } from "./downloads.js";
 export * from "./filings.js";
 export * from "./folder-pack.js";
 export * from "./graph.js";

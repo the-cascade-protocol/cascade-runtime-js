@@ -600,6 +600,230 @@ export const fhirPull = {
   },
 };
 
+/** What an import is given of a file that does not say it itself. */
+export interface FileGiven {
+  /** The name the file's source goes by. */
+  readonly sourceName?: string;
+  /** When the person received it, in UTC. */
+  readonly receivedAt?: string;
+}
+
+/** The files a saved file is read from, and those of a zip's folder listed. */
+export interface SavedFiles extends PullFiles {
+  list?(folder: string): Promise<string[]>;
+}
+
+/** A FHIR document a file holds: its path, its bytes and the Bundle as read. */
+interface FileDocument {
+  readonly path: string;
+  readonly bytes: Uint8Array;
+  readonly entries: readonly unknown[];
+  readonly server?: string;
+}
+
+const FILE_PATH = /\.(json|ndjson)$/i;
+const ZIP = /\.zip$/i;
+/** A `self` link's path past the base: a type, an id and an operation, or an operation alone. */
+const PAST_BASE =
+  /\/(?:[A-Z][A-Za-z]+(?:\/[A-Za-z0-9\-.]{1,64}(?:\/\$[A-Za-z-]+)?)?|\$[A-Za-z-]+)$/;
+
+function isResource(value: unknown): value is Record<string, unknown> {
+  const held = record(value);
+  return (
+    typeof held?.resourceType === "string" &&
+    RESOURCE_TYPE.test(held.resourceType)
+  );
+}
+
+/**
+ * The server a Bundle's records came from: the one base every `fullUrl` of the form `<base>/<type>/<id>` names, else the
+ * one its `self` link names past its type, id or operation; none where they name none, or more than one.
+ */
+function serverOf(bundle: Record<string, unknown>): string | undefined {
+  const bases = new Set<string>();
+  for (const entry of list(bundle.entry)) {
+    const { fullUrl, resource } = record(entry) ?? {};
+    if (typeof fullUrl !== "string" || !isResource(resource)) continue;
+    const tail = `/${resource.resourceType as string}/${String(resource.id)}`;
+    if (typeof resource.id === "string" && fullUrl.endsWith(tail))
+      bases.add(fullUrl.slice(0, -tail.length));
+  }
+  if (bases.size > 0) {
+    const [base] = bases;
+    return bases.size === 1 && isFhirBase(base) ? base : undefined;
+  }
+  const self = list(bundle.link)
+    .map(record)
+    .find((link) => link?.relation === "self")?.url;
+  if (typeof self !== "string") return undefined;
+  const base = self.replace(/[?#].*$/s, "").replace(PAST_BASE, "");
+  return base !== self && isFhirBase(base) ? base : undefined;
+}
+
+/** What the import is given, checked: a name with something in it, a time in UTC. */
+function checkedGiven(given: FileGiven = {}): FileGiven {
+  const { sourceName, receivedAt } = given;
+  if (
+    sourceName !== undefined &&
+    (typeof sourceName !== "string" || sourceName.trim() === "")
+  )
+    throw new PullRefused("sourceName is not a name");
+  if (receivedAt !== undefined && !isUtc(receivedAt))
+    throw new PullRefused("receivedAt is not a time in UTC");
+  return {
+    ...(sourceName !== undefined && { sourceName: sourceName.trim() }),
+    ...(receivedAt !== undefined && { receivedAt }),
+  };
+}
+
+/**
+ * The FHIR documents of a file, or of each file of a zip's folder: each Bundle as it is, and every other resource, a
+ * line of NDJSON or a `.json` of one, in one Bundle made of them in path and line order. Undefined where it holds none.
+ */
+async function fileDocuments(
+  files: SavedFiles,
+  path: string,
+): Promise<FileDocument[] | undefined> {
+  const paths = ZIP.test(path)
+    ? ((await files.list?.(path)) ?? []).filter(
+        (inside) => FILE_PATH.test(inside) && !inside.includes("__MACOSX/"),
+      )
+    : FILE_PATH.test(path)
+      ? [path]
+      : [];
+  const documents: FileDocument[] = [];
+  const loose: unknown[] = [];
+  for (const each of paths) {
+    const bytes = await files.read(each);
+    if (bytes === undefined) continue;
+    const text = new TextDecoder().decode(bytes).replace(/^\uFEFF/, "");
+    if (/\.ndjson$/i.test(each)) {
+      text.split("\n").forEach((line, at) => {
+        if (line.trim() === "") return;
+        let resource: unknown;
+        try {
+          resource = JSON.parse(line);
+        } catch {
+          resource = undefined;
+        }
+        if (!isResource(resource))
+          throw new PullRefused(
+            `${each}: line ${at + 1} is not a FHIR resource`,
+          );
+        loose.push(resource);
+      });
+      continue;
+    }
+    const value = json(bytes);
+    if (!isResource(value)) continue;
+    if (value.resourceType !== "Bundle") {
+      loose.push(value);
+      continue;
+    }
+    const server = serverOf(value);
+    documents.push({
+      path: each,
+      bytes,
+      entries: list(value.entry),
+      ...(server !== undefined && { server }),
+    });
+  }
+  if (loose.length > 0) {
+    const entries = loose.map((resource) => ({ resource }));
+    documents.push({
+      path,
+      bytes: new TextEncoder().encode(
+        JSON.stringify({
+          resourceType: "Bundle",
+          type: "collection",
+          entry: entries,
+        }),
+      ),
+      entries,
+    });
+  }
+  return documents.length === 0 ? undefined : documents;
+}
+
+/** What the import knows of a FHIR file's document and of its import, as Turtle, for the adapter to state. */
+function fileFacts(
+  document: FileDocument,
+  given: FileGiven,
+  importStarted: string,
+): Uint8Array {
+  const thisDocument = `<${BRIDGE}thisDocument>`;
+  const thisImport = `<${BRIDGE}thisImport>`;
+  const dateTime = (value: string): string =>
+    `${quoted(value)}^^<${XSD}dateTime>`;
+  const author = given.sourceName ?? document.server;
+  const lines = [
+    `${thisImport} <${RDFS}label> ${quoted("FHIR file")} .`,
+    `${thisImport} <${PROV}startedAtTime> ${dateTime(importStarted)} .`,
+    ...(document.server === undefined
+      ? []
+      : [
+          `${thisDocument} <${CASCADE}serverBaseUrl> ${quoted(document.server)} .`,
+        ]),
+    ...(given.receivedAt === undefined
+      ? []
+      : [
+          `${thisDocument} <${PAV}retrievedOn> ${dateTime(given.receivedAt)} .`,
+        ]),
+    ...(author === undefined ? [] : authored(thisDocument, author)),
+  ];
+  return new TextEncoder().encode(`${lines.join("\n")}\n`);
+}
+
+/**
+ * The importer of a FHIR file a person saved: a Bundle, NDJSON, or a zip of them, which a pod opens as a folder. The
+ * server is the one the Bundle names; the source's name and when it was received are what the import is given.
+ */
+export const fhirFile = {
+  name: "fhir-file",
+
+  async documents(
+    files: SavedFiles,
+    path: string,
+    given?: FileGiven,
+  ): Promise<PullDocument[] | undefined> {
+    const checked = checkedGiven(given);
+    const documents = await fileDocuments(files, path);
+    return documents?.map((document) => ({
+      path: document.path,
+      bytes: document.bytes,
+      mediaType: MEDIA_TYPE,
+      facts: (importStarted) => fileFacts(document, checked, importStarted),
+    }));
+  },
+
+  /** One entry for each resource of each document the adapter makes a record of. */
+  async index(
+    files: SavedFiles,
+    path: string,
+    given?: FileGiven,
+  ): Promise<PullIndexEntry[] | undefined> {
+    const { sourceName, receivedAt } = checkedGiven(given);
+    const documents = await fileDocuments(files, path);
+    return documents?.flatMap(({ entries, server }) =>
+      entries.flatMap((entry) => {
+        const resource = record(record(entry)?.resource);
+        const kind = resource === undefined ? undefined : kindOf(resource);
+        const source = sourceName ?? server;
+        return kind === undefined
+          ? []
+          : [
+              {
+                kind,
+                ...(source !== undefined && { source }),
+                ...(server !== undefined && { server }),
+                ...(receivedAt !== undefined && { received: receivedAt }),
+              },
+            ];
+      }),
+    );
+  },
+};
+
 const CONNECT = "connect.json";
 const CAPABILITY = "capability.json";
 const SMART_CONFIGURATION = "smart-configuration.json";

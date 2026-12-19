@@ -294,7 +294,7 @@ export async function archiveDirectory(
 }
 
 /** The bytes inflated, when they inflate to exactly `size` of them; none otherwise. */
-async function inflated(
+export async function inflated(
   data: Uint8Array,
   size: number,
 ): Promise<Uint8Array | undefined> {

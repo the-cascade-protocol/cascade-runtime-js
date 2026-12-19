@@ -167,7 +167,9 @@ describe("Looking into an export before importing · pod.look()", () => {
 });
 
 /** The files as a ZIP, each entry deflated, as a portal's download is. */
-function zipOf(files: readonly (readonly [string, string | Uint8Array])[]): Uint8Array {
+function zipOf(
+  files: readonly (readonly [string, string | Uint8Array])[],
+): Uint8Array {
   const encoder = new TextEncoder();
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
@@ -224,7 +226,9 @@ describe("Importing a zip a portal handed out · pod.look(), session.import()", 
         "kestrel-harbor-health-summary-2.xml",
       ].map(async (name): Promise<[string, Uint8Array]> => [
         name,
-        new Uint8Array(await readFile(await kitDownload("priya-natarajan", name))),
+        new Uint8Array(
+          await readFile(await kitDownload("priya-natarajan", name)),
+        ),
       ]),
     );
     xdm = zipOf([
@@ -234,7 +238,10 @@ describe("Importing a zip a portal handed out · pod.look(), session.import()", 
         "IHE_XDM/SUBSET01/METADATA.XML",
         '<SubmitObjectsRequest xmlns="urn:oasis:names:tc:ebxml-regrep:xsd:lcm:3.0"/>',
       ],
-      ["IHE_XDM/SUBSET01/CDA.XSL", '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0"/>'],
+      [
+        "IHE_XDM/SUBSET01/CDA.XSL",
+        '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0"/>',
+      ],
       ["INDEX.HTM", "<html><body>Your record</body></html>"],
       ["README.TXT", "Open INDEX.HTM to read your record."],
     ]);
@@ -257,10 +264,7 @@ describe("Importing a zip a portal handed out · pod.look(), session.import()", 
       alone.push(...(await recordsOf(new Map([[name, bytes]]))));
     const zipped = await recordsOf(new Map([["download.zip", xdm]]));
     assert.ok(alone.length > 0, "the documents brought no record");
-    assert.deepEqual(
-      [...new Set(zipped)].sort(),
-      [...new Set(alone)].sort(),
-    );
+    assert.deepEqual([...new Set(zipped)].sort(), [...new Set(alone)].sort());
   });
 
   it("looks into an XDM zip as into its C-CDA documents together: one custodian, the entries of both", async () => {
@@ -283,7 +287,9 @@ describe("Importing a zip a portal handed out · pod.look(), session.import()", 
   it("brings in the same records from a zip of a C-CDA document as from the document", async () => {
     const [name, bytes] = documents[0]!;
     assert.deepEqual(
-      (await recordsOf(new Map([["summary.zip", zipOf([[name, bytes]])]]))).sort(),
+      (
+        await recordsOf(new Map([["summary.zip", zipOf([[name, bytes]])]]))
+      ).sort(),
       (await recordsOf(new Map([[name, bytes]]))).sort(),
     );
   });

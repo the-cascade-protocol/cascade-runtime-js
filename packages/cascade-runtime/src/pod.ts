@@ -36,6 +36,7 @@ import {
   type Store,
   type StoreFactory,
   storeKey,
+  unzipped,
   storeMatcherInputs,
   type StoreRuleList,
   type StoreTables,
@@ -106,6 +107,10 @@ export interface ImportOptions {
   readonly match?: boolean;
   /** Told as each part of the import begins, with what is done so far; the import goes on once what it returns settles. */
   readonly onProgress?: (progress: ImportProgress) => void | Promise<void>;
+  /** For a FHIR Bundle or NDJSON file, which names no source: the name its source goes by, stated as its author. */
+  readonly sourceName?: string;
+  /** For a FHIR Bundle or NDJSON file: when the person received it, a time in UTC. */
+  readonly receivedAt?: string;
 }
 
 /** The first path of `files` whose value is no file's bytes (`isFileBytes`), with that value. */
@@ -1065,8 +1070,27 @@ class OpenPod implements Pod {
     );
   }
 
-  /** The export at the path or in the files the app holds, or why there is none to read. */
-  #exportOf(exported: string | Exported): Export | string {
+  /**
+   * The export at the path or in the files the app holds, or why there is none to read. A zip a person downloaded is
+   * read as a folder of its files, under its own name.
+   */
+  async #exportOf(exported: string | Exported): Promise<Export | string> {
+    const found = this.#exportFound(exported);
+    if (typeof found === "string" || !/\.zip$/i.test(found.name)) return found;
+    try {
+      const bytes = await found.files.read(found.name);
+      if (bytes === undefined) return found;
+      return {
+        files: new ExportedFiles(await unzipped(found.name, bytes), found.name),
+        name: found.name,
+      };
+    } catch (error) {
+      if (error instanceof Refusal) return error.message;
+      throw error;
+    }
+  }
+
+  #exportFound(exported: string | Exported): Export | string {
     if (typeof exported === "string") return this.#parts.exportAt(exported);
     let names: string[];
     try {
@@ -1081,7 +1105,7 @@ class OpenPod implements Pod {
   }
 
   async #look(exported: string | Exported): Promise<ExportSource[]> {
-    const found = this.#exportOf(exported);
+    const found = await this.#exportOf(exported);
     if (typeof found === "string") throw new Error(found);
     const { files, name } = found;
     const shown = typeof exported === "string" ? exported : name;
@@ -1167,7 +1191,7 @@ class OpenPod implements Pod {
       disclaimedProfiles: [],
       heldBackProfiles: [],
     };
-    const found = this.#exportOf(exported);
+    const found = await this.#exportOf(exported);
     if (typeof found === "string")
       return {
         imported: {
@@ -1176,7 +1200,7 @@ class OpenPod implements Pod {
         },
         profiles: [],
       };
-    const { onProgress, sourceSchema } = options;
+    const { onProgress, sourceSchema, sourceName, receivedAt } = options;
     const filed = await this.#core.import(
       found.files,
       found.name,
@@ -1184,6 +1208,10 @@ class OpenPod implements Pod {
       onProgress,
       { ...(sourceSchema === true && { sourceSchema }) },
       call,
+      {
+        ...(sourceName !== undefined && { sourceName }),
+        ...(receivedAt !== undefined && { receivedAt }),
+      },
     );
     const activity = filed.activity;
     if (filed.refused !== undefined || activity === undefined)

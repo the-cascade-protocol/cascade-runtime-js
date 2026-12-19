@@ -184,10 +184,32 @@ describe("Importing a FHIR Bundle or NDJSON file a person saved · session.impor
     );
   });
 
+  it("hands the importer the source's name and when the file was received, refusing a time that is none", async () => {
+    const file = new Map([
+      ["north.json", encoder.encode(JSON.stringify(north.bundle))],
+    ]);
+    const { pod, session } = await openWithSession();
+    const refused = [];
+    for (const receivedAt of ["2026-10-06", "2026-02-30T00:00:00Z"])
+      refused.push(
+        refusal(
+          await session.import(file, {
+            match: false,
+            sourceName: "Cascade North Portal",
+            receivedAt,
+          }),
+        )?.replace(/^.*?: /, ""),
+      );
+    await pod.close();
+    assert.equal(refused.length, 2);
+    assert.match(refused[0] ?? "", /a time in UTC/);
+    assert.equal(refused[1], "receivedAt is not a time in UTC");
+  });
+
   it("brings in as many records from an NDJSON file of the same resources, named by the file", async () => {
-    const lines = (
-      north.bundle as { entry: { resource: object }[] }
-    ).entry.map(({ resource }) => JSON.stringify(resource));
+    const lines = north.bundle.entry.map(({ resource }) =>
+      JSON.stringify(resource),
+    );
     const records = await recordsOf(
       new Map([["north.ndjson", encoder.encode(`${lines.join("\n")}\n`)]]),
     );

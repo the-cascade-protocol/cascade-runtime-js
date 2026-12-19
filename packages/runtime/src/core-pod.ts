@@ -35,7 +35,7 @@ import {
   fileReference,
 } from "./filings.js";
 import type { IdsAndTime } from "./ids.js";
-import type { ExportDocument, Importer } from "./importer.js";
+import type { ExportDocument, ImportGiven, Importer } from "./importer.js";
 import { HashedSet, type KeptSet } from "./kept-set.js";
 import { type Layout, SYNC } from "./layout.js";
 import {
@@ -628,7 +628,8 @@ export class CorePod {
    * converted by the first adapter of its media type that accepts it (A1 to A11, A14). The adapters are asked for only
    * once an importer reads the path. `onProgress` is told as loading the adapter, each conversion and saving begin;
    * `asked.sourceSchema` has each document checked against the schema its format publishes. Made as `call`, it leaves
-   * the call's audit record after it, done or refused, naming the import and each document it kept.
+   * the call's audit record after it, done or refused, naming the import and each document it kept. `given` is what the
+   * importer is told of a file that does not say it itself.
    */
   import(
     exported: Pick<Files, "read" | "list">,
@@ -637,9 +638,10 @@ export class CorePod {
     onProgress?: OnProgress,
     asked?: Pick<ConvertOptions, "sourceSchema">,
     call?: WriteCall,
+    given?: ImportGiven,
   ): Promise<Performed> {
     return this.#together(() =>
-      this.#import(exported, folder, adapters, onProgress, asked, call),
+      this.#import(exported, folder, adapters, onProgress, asked, call, given),
     );
   }
 
@@ -650,6 +652,7 @@ export class CorePod {
     onProgress?: OnProgress,
     asked?: Pick<ConvertOptions, "sourceSchema">,
     call?: WriteCall,
+    given?: ImportGiven,
   ): Promise<Performed> {
     const { importers } = this.#options;
     let kept: readonly string[] = [];
@@ -662,7 +665,7 @@ export class CorePod {
       for (const importer of importers) {
         try {
           documents = await timedAside("core-pod.import.documents", () =>
-            importer.documents(exported, folder),
+            importer.documents(exported, folder, given),
           );
         } catch (error) {
           throw new Refusal(
