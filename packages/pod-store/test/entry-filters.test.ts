@@ -629,40 +629,46 @@ describe("entries and counts filter by what the entry's rows say, from columns o
   });
 });
 
-describe("entries sorted by whether a person has answered, then by date", () => {
-  it("pages 120 medications, those no answer stands over first and the newest first within each, in three pages with no row twice, and refuses a cursor from another sort", async () => {
-    const own = newPodStore();
-    const at = (n: number) =>
-      `2025-${String((n % 12) + 1).padStart(2, "0")}-${String((n % 28) + 1).padStart(2, "0")}`;
-    const medications = Array.from({ length: 120 }, (_, n) =>
-      medication(
-        `Drug ${String(n).padStart(3, "0")}`,
-        `cascade:medicationUseStartDate "${at(n)}"^^xsd:date`,
-      ),
-    ).join("\n");
-    const answered = Array.from(
-      { length: 40 },
-      (_, n) => `:mDrug${String(n * 3).padStart(3, "0")}`,
-    );
-    await loadTurtle(
-      own,
-      "records.ttl",
-      `:subject a cascade:Subject .
+/** A store of 120 medications, 40 of them (every third) answered "taking", worked out. */
+async function medications120(): Promise<PodStore> {
+  const own = newPodStore();
+  const at = (n: number) =>
+    `2025-${String((n % 12) + 1).padStart(2, "0")}-${String((n % 28) + 1).padStart(2, "0")}`;
+  const medications = Array.from({ length: 120 }, (_, n) =>
+    medication(
+      `Drug ${String(n).padStart(3, "0")}`,
+      `cascade:medicationUseStartDate "${at(n)}"^^xsd:date`,
+    ),
+  ).join("\n");
+  const answered = Array.from(
+    { length: 40 },
+    (_, n) => `:mDrug${String(n * 3).padStart(3, "0")}`,
+  );
+  await loadTurtle(
+    own,
+    "records.ttl",
+    `:subject a cascade:Subject .
        :summary a prov:Entity .
        :person a prov:Person , cascade:RelatedPerson .
        ${medications}`,
-    );
-    await loadTurtle(
-      own,
-      "judgments/taking.ttl",
-      `<urn:uuid:3e2d1c0b-9a87-4654-8321-0fedcba98765> a cascade:Judgment ; cascade:verdict cascade:Taking ;
+  );
+  await loadTurtle(
+    own,
+    "judgments/taking.ttl",
+    `<urn:uuid:3e2d1c0b-9a87-4654-8321-0fedcba98765> a cascade:Judgment ; cascade:verdict cascade:Taking ;
          prov:hadMember ${answered.join(" , ")} ;
          prov:wasAttributedTo :person ;
          prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
          prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
-    );
-    workOutAll(own);
-    new EntryRows(own.db).workOutAll();
+  );
+  workOutAll(own);
+  new EntryRows(own.db).workOutAll();
+  return own;
+}
+
+describe("entries sorted by whether a person has answered, then by date", () => {
+  it("pages 120 medications, those no answer stands over first and the newest first within each, in three pages with no row twice, and refuses a cursor from another sort", async () => {
+    const own = await medications120();
     const listing = new EntryCalls(own.db);
     const asked = {
       kind: "medication",
@@ -702,6 +708,66 @@ describe("entries sorted by whether a person has answered, then by date", () => 
           cursor: pages[0]!.next!,
         }),
       /this cursor was given for another query/,
+    );
+  });
+
+  it("refuses a cursor read after the pod changed, so a row answered between pages is never listed twice nor lost", async () => {
+    const own = await medications120();
+    const listing = new EntryCalls(own.db);
+    const asked = {
+      kind: "medication",
+      sort: ["unanswered", "date"],
+      order: "desc",
+      fields: ["date"],
+    } as const;
+    const first = listing.entries({ ...asked });
+    const again = listing.entries({ ...asked, cursor: first.next! });
+    assert.equal(again.items.length, 50, "the pod unchanged: the cursor holds");
+    await loadTurtle(
+      own,
+      "judgments/later.ttl",
+      `<urn:uuid:4f3e2d1c-0b9a-4876-9432-1fedcba98766> a cascade:Judgment ; cascade:verdict cascade:Taking ;
+         prov:hadMember :mDrug083 ;
+         prov:wasAttributedTo :person ;
+         prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
+         prov:generatedAtTime "2026-02-02T00:00:00Z"^^xsd:dateTime .`,
+    );
+    workOutAll(own);
+    new EntryRows(own.db).workOutAll();
+    assert.throws(
+      () => listing.entries({ ...asked, cursor: first.next! }),
+      /cursor is stale/,
+    );
+    const all: string[] = [];
+    let page = listing.entries({ ...asked });
+    for (;;) {
+      all.push(...page.items.map(({ name }) => name));
+      if (page.next === undefined) break;
+      page = listing.entries({ ...asked, cursor: page.next });
+    }
+    assert.equal(all.length, 120);
+    assert.equal(new Set(all).size, 120, "starting again lists every row once");
+  });
+
+  it("shares one cursor between kinds listed in either order", async () => {
+    const own = await medications120();
+    const listing = new EntryCalls(own.db);
+    const first = listing.entries({
+      kind: ["medication", "allergy"],
+      limit: 5,
+    });
+    assert.notEqual(first.next, undefined);
+    assert.deepEqual(
+      listing.entries({
+        kind: ["allergy", "medication"],
+        limit: 5,
+        cursor: first.next!,
+      }),
+      listing.entries({
+        kind: ["medication", "allergy"],
+        limit: 5,
+        cursor: first.next!,
+      }),
     );
   });
 });
