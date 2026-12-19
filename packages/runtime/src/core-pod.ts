@@ -35,7 +35,7 @@ import {
   fileReference,
 } from "./filings.js";
 import type { IdsAndTime } from "./ids.js";
-import type { ExportDocument, Importer } from "./importer.js";
+import type { ExportDocument, ImportGiven, Importer } from "./importer.js";
 import { HashedSet, type KeptSet } from "./kept-set.js";
 import { type Layout, SYNC } from "./layout.js";
 import {
@@ -624,11 +624,13 @@ export class CorePod {
   }
 
   /**
-   * An export's or a download's arrival: its documents, as the first importer that reads the path finds them, each
+   * An export's or a download's arrival: its documents, as the one importer that reads the path finds them, each
    * converted by the first adapter of its media type that accepts it (A1 to A11, A14). The adapters are asked for only
-   * once an importer reads the path. `onProgress` is told as loading the adapter, each conversion and saving begin;
+   * once an importer reads the path. Every importer is asked: a path more than one reads is refused, naming them, so
+   * that no file one of them reads is passed over unsaid. `onProgress` is told as loading the adapter, each conversion and saving begin;
    * `asked.sourceSchema` has each document checked against the schema its format publishes. Made as `call`, it leaves
-   * the call's audit record after it, done or refused, naming the import and each document it kept.
+   * the call's audit record after it, done or refused, naming the import and each document it kept. `given` is what the
+   * importer is told of a file that does not say it itself.
    */
   import(
     exported: Pick<Files, "read" | "list">,
@@ -637,9 +639,10 @@ export class CorePod {
     onProgress?: OnProgress,
     asked?: Pick<ConvertOptions, "sourceSchema">,
     call?: WriteCall,
+    given?: ImportGiven,
   ): Promise<Performed> {
     return this.#together(() =>
-      this.#import(exported, folder, adapters, onProgress, asked, call),
+      this.#import(exported, folder, adapters, onProgress, asked, call, given),
     );
   }
 
@@ -650,6 +653,7 @@ export class CorePod {
     onProgress?: OnProgress,
     asked?: Pick<ConvertOptions, "sourceSchema">,
     call?: WriteCall,
+    given?: ImportGiven,
   ): Promise<Performed> {
     const { importers } = this.#options;
     let kept: readonly string[] = [];
@@ -658,23 +662,35 @@ export class CorePod {
     let notCarried: readonly NotCarried[] = [];
     let schemaRulesBroken: readonly SchemaRuleBroken[] = [];
     const performed = await this.#step(async (context) => {
-      let documents: readonly ExportDocument[] | undefined;
+      const read: { name: string; documents: readonly ExportDocument[] }[] = [];
       for (const importer of importers) {
+        let found: readonly ExportDocument[] | undefined;
         try {
-          documents = await timedAside("core-pod.import.documents", () =>
-            importer.documents(exported, folder),
+          found = await timedAside("core-pod.import.documents", () =>
+            importer.documents(exported, folder, given),
           );
         } catch (error) {
           throw new Refusal(
             `${folder}: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
-        if (documents !== undefined) break;
+        if (found !== undefined)
+          read.push({ name: importer.name, documents: found });
       }
-      if (documents === undefined)
+      const [first, ...others] = read;
+      if (first === undefined)
         throw new Refusal(
           `no importer of ${importers.map((importer) => importer.name).join(", ") || "none"} reads ${folder}`,
         );
+      if (others.length > 0)
+        throw new Refusal(
+          `${folder} holds files that ${read
+            .map(({ name }) => name)
+            .join(
+              " and ",
+            )} each read, and an import reads one kind of export: nothing is imported`,
+        );
+      const { documents } = first;
       const filed = await timedAside("arrivals.fileExport", () =>
         fileExport(
           context,

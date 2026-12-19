@@ -10,8 +10,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { crc32, deflateRawSync } from "node:zlib";
 import { openPod, ownerAbout } from "cascade-runtime";
-import { judgeAsSubject, openWithSession, written } from "./writing.js";
+import {
+  judgeAsSubject,
+  openWithSession,
+  refusal,
+  written,
+} from "./writing.js";
 import type { Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 
@@ -157,6 +163,175 @@ describe("Looking into an export before importing · pod.look()", () => {
       /^Error: ccda-download cannot read /,
     );
     await pod.close();
+  });
+});
+
+/** The files as a ZIP, each entry deflated, as a portal's download is. */
+function zipOf(
+  files: readonly (readonly [string, string | Uint8Array])[],
+): Uint8Array {
+  const encoder = new TextEncoder();
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [path, content] of files) {
+    const bytes =
+      typeof content === "string" ? encoder.encode(content) : content;
+    const name = Buffer.from(path, "utf8");
+    const data = deflateRawSync(bytes);
+    const crc = crc32(bytes);
+    const fields = (header: Buffer, at: number) => {
+      header.writeUInt16LE(20, at);
+      header.writeUInt16LE(0x0800, at + 2);
+      header.writeUInt16LE(8, at + 4);
+      header.writeUInt32LE(crc, at + 10);
+      header.writeUInt32LE(data.length, at + 14);
+      header.writeUInt32LE(bytes.length, at + 18);
+      header.writeUInt16LE(name.length, at + 22);
+    };
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    fields(local, 4);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    fields(central, 6);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, name, data);
+    centrals.push(central, name);
+    offset += local.length + name.length + data.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...locals, directory, end]));
+}
+
+/**
+ * A portal's "download my record" is often a zip: in the IHE XDM layout, `IHE_XDM/<submission set>/` holding each C-CDA
+ * document, a `METADATA.XML`, an `INDEX.HTM`, a `README.TXT` and a stylesheet. Each C-CDA document is brought in as
+ * when it is downloaded alone; the rest is passed over.
+ */
+describe("Importing a zip a portal handed out · pod.look(), session.import()", () => {
+  let documents: [string, Uint8Array][];
+  let xdm: Uint8Array;
+  before(async () => {
+    documents = await Promise.all(
+      [
+        "kestrel-harbor-health-summary.xml",
+        "kestrel-harbor-health-summary-2.xml",
+      ].map(async (name): Promise<[string, Uint8Array]> => [
+        name,
+        new Uint8Array(
+          await readFile(await kitDownload("priya-natarajan", name)),
+        ),
+      ]),
+    );
+    xdm = zipOf([
+      ["IHE_XDM/SUBSET01/DOC0001.XML", documents[0]![1]],
+      ["IHE_XDM/SUBSET01/DOC0002.XML", documents[1]![1]],
+      [
+        "IHE_XDM/SUBSET01/METADATA.XML",
+        '<SubmitObjectsRequest xmlns="urn:oasis:names:tc:ebxml-regrep:xsd:lcm:3.0"/>',
+      ],
+      [
+        "IHE_XDM/SUBSET01/CDA.XSL",
+        '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0"/>',
+      ],
+      ["INDEX.HTM", "<html><body>Your record</body></html>"],
+      ["README.TXT", "Open INDEX.HTM to read your record."],
+    ]);
+  });
+
+  /** Each record an import of the files brought, in a new pod. */
+  const recordsOf = async (files: Map<string, Uint8Array>) => {
+    const { pod, session } = await openWithSession();
+    const { activity } = written(await session.import(files, { match: false }));
+    const records = (pod.store.import(activity ?? "")?.records ?? []).map(
+      ({ record }) => record,
+    );
+    await pod.close();
+    return records;
+  };
+
+  it("brings in each C-CDA document of an XDM zip, the records of both as each brings alone", async () => {
+    const alone = [];
+    for (const [name, bytes] of documents)
+      alone.push(...(await recordsOf(new Map([[name, bytes]]))));
+    const zipped = await recordsOf(new Map([["download.zip", xdm]]));
+    assert.ok(alone.length > 0, "the documents brought no record");
+    assert.deepEqual([...new Set(zipped)].sort(), [...new Set(alone)].sort());
+  });
+
+  it("looks into an XDM zip as into its C-CDA documents together: one custodian, the entries of both", async () => {
+    const pod = await openPod();
+    const zipped = await pod.look(new Map([["download.zip", xdm]]));
+    const alone = [];
+    for (const document of documents)
+      alone.push(...(await pod.look(new Map([document]))));
+    await pod.close();
+    const summed: Record<string, number> = {};
+    for (const { sections = {} } of alone)
+      for (const [title, count] of Object.entries(sections))
+        summed[title] = (summed[title] ?? 0) + count;
+    assert.deepEqual(
+      zipped.map(({ name, sections }) => ({ name, sections })),
+      [{ name: "Kestrel Harbor Hospital", sections: summed }],
+    );
+  });
+
+  it("brings in the same records from a zip of a C-CDA document, or a zip of that zip, as from the document", async () => {
+    const [name, bytes] = documents[0]!;
+    const alone = (await recordsOf(new Map([[name, bytes]]))).sort();
+    const zipped = zipOf([[name, bytes]]);
+    for (const zip of [zipped, zipOf([["summary.zip", zipped]])])
+      assert.deepEqual(
+        (await recordsOf(new Map([["download.zip", zip]]))).sort(),
+        alone,
+      );
+  });
+
+  it("refuses a zip it cannot read, and one that holds no records, naming why", async () => {
+    const { pod, session } = await openWithSession();
+    const refused = [];
+    for (const [name, bytes] of [
+      ["torn.zip", xdm.subarray(0, xdm.length - 10)],
+      ["notes.zip", zipOf([["notes.txt", "mine"]])],
+      ["escape.zip", zipOf([["../summary.xml", documents[0]![1]]])],
+      [
+        "mixed.zip",
+        zipOf([
+          ["summary.xml", documents[0]![1]],
+          ["Condition.ndjson", '{"resourceType": "Condition", "id": "c1"}\n'],
+        ]),
+      ],
+      [
+        "export.zip",
+        zipOf([
+          [
+            "apple_health_export/export.xml",
+            '<?xml version="1.0"?>\n<!DOCTYPE HealthData>\n<HealthData locale="en_US"/>',
+          ],
+          ["apple_health_export/export_cda.xml", documents[0]![1]],
+        ]),
+      ],
+    ] as const)
+      refused.push(refusal(await session.import(new Map([[name, bytes]]))));
+    await pod.close();
+    assert.deepEqual(
+      refused.map((why) => why?.replace(/^(.*?:.*?):.*$/s, "$1")),
+      [
+        "torn.zip is no zip: it has no end of central directory record",
+        "no importer of apple-health-export, ccda-download, fhir-pull, fhir-file reads notes.zip",
+        `escape.zip is no zip: it holds "../summary.xml", which is no path`,
+        "mixed.zip holds files that ccda-download and fhir-file each read, and an import reads one kind of export: nothing is imported",
+        "export.zip: it is an Apple Health export, which is read from the folder it unzips to, never from the zip",
+      ],
+    );
   });
 });
 

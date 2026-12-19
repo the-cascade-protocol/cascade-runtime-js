@@ -142,7 +142,36 @@ function facts(entry: Entry | undefined, importStarted: string): Uint8Array {
   return new TextEncoder().encode(`${lines.join("\n")}\n`);
 }
 
-/** The importer of an Apple Health export: each clinical record file, with what export.xml says of it. */
+/** An `export.xml` at a zip's top or in its one folder, past the zip's own path. */
+const EXPORT_IN_ZIP = /^(?:[^/]+\/)?export\.xml$/;
+/** How far into an `export.xml` Apple names its `HealthData`, past the XML declaration and the DTD's start. */
+const HEAD = 4096;
+
+/**
+ * Refuses a zip of an Apple Health export, saying so: its records are read from the folder it unzips to, and read as a
+ * zip its `export_cda.xml` would pass for a downloaded C-CDA document and its clinical records for FHIR files.
+ */
+async function refuseZipped(files: ExportFiles, folder: string): Promise<void> {
+  if (!/\.zip$/i.test(folder)) return;
+  for (const path of await files.list(folder)) {
+    if (!EXPORT_IN_ZIP.test(path.slice(folder.length + 1))) continue;
+    const bytes = await files.read(path);
+    if (
+      bytes !== undefined &&
+      /<(?:!DOCTYPE\s+)?HealthData\b/.test(
+        new TextDecoder().decode(bytes.subarray(0, HEAD)),
+      )
+    )
+      throw new Error(
+        "it is an Apple Health export, which is read from the folder it unzips to, never from the zip",
+      );
+  }
+}
+
+/**
+ * The importer of an Apple Health export: each clinical record file, with what export.xml says of it. A zip of one is
+ * refused.
+ */
 export const appleHealthExport = {
   name: "apple-health-export",
 
@@ -150,6 +179,7 @@ export const appleHealthExport = {
     files: ExportFiles,
     folder: string,
   ): Promise<AppleHealthDocument[] | undefined> {
+    await refuseZipped(files, folder);
     const exportXml = await files.read(`${folder}/export.xml`);
     if (exportXml === undefined) return undefined;
     const entries = clinicalRecords(exportXml);
@@ -175,6 +205,7 @@ export const appleHealthExport = {
     files: ExportFiles,
     folder: string,
   ): Promise<AppleHealthIndexEntry[] | undefined> {
+    await refuseZipped(files, folder);
     const exportXml = await files.read(`${folder}/export.xml`);
     if (exportXml === undefined) return undefined;
     return [...clinicalRecords(exportXml).values()].map((entry) => {
