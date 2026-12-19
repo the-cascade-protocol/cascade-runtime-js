@@ -13,15 +13,17 @@ export const looker: Looker = async ({
   address,
   layout,
 }) => {
-  let entries: readonly IndexEntry[] | undefined;
+  const read: { name: string; entries: readonly IndexEntry[] }[] = [];
   for (const importer of importers) {
-    entries = await importer.index(files, path);
-    if (entries !== undefined) break;
+    const entries = await importer.index(files, path);
+    if (entries !== undefined) read.push({ name: importer.name, entries });
   }
-  if (entries === undefined)
+  const [first, ...others] = read;
+  if (first === undefined || others.length > 0)
     throw new Error(
-      `no importer of ${importers.map(({ name }) => name).join(", ") || "none"} reads ${path}`,
+      `${read.length} of the importers ${importers.map(({ name }) => name).join(", ") || "none"} read ${path}, not one`,
     );
+  const { entries } = first;
   const kept = await keptStore(pod.files, address, undefined, { layout });
   try {
     const sources = lookedSources(

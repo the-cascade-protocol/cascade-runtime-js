@@ -129,6 +129,10 @@ export interface ImportBody {
   sourceSchema?: boolean;
   /** Runs the matcher on what the import brought, the pod's own act, which leaves no audit record; on unless false. */
   match?: boolean;
+  /** For a FHIR Bundle or NDJSON file, which names no source: the name its source goes by, such as a portal's, stated as its author. Left out, the author is the server the file names, else no one. */
+  sourceName?: string;
+  /** For a FHIR Bundle or NDJSON file: when the person received it, a time in UTC. Left out, the file's records state no time they were received. */
+  receivedAt?: string;
 }
 
 /** What the import did. An import of documents the pod already keeps (A1, A11) wrote nothing, made no import and names no profile; it succeeded, and its audit record names nothing. */
@@ -727,7 +731,7 @@ export const CALL_KEYS: Readonly<Record<WriteCallName, readonly string[]>> = {
   annotate: ["id", "text", "about", "purpose", "saidBy", "draftedByModel"],
   connect: ["files", "id", "match"],
   enter: ["id", "records", "saidBy", "draftedByModel"],
-  import: ["files", "id", "sourceSchema", "match"],
+  import: ["files", "id", "sourceSchema", "match", "sourceName", "receivedAt"],
   judge: [
     "id",
     "verdict",
@@ -1251,6 +1255,27 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
               "Runs the matcher on what the import brought, the pod's own act, which leaves no audit record; on unless false.",
             type: "boolean",
             "x-cascade-property": [],
+          },
+          sourceName: {
+            description:
+              "For a FHIR Bundle or NDJSON file, which names no source: the name its source goes by, such as a portal's, stated as its author. Left out, the author is the server the file names, else no one.",
+            type: "string",
+            minLength: 1,
+            maxLength: 200,
+            pattern:
+              "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f])[\\s\\S]*\\S",
+            "x-cascade-path": [
+              "prov:used",
+              "prov:wasAttributedTo",
+              "rdfs:label",
+            ],
+          },
+          receivedAt: {
+            description:
+              "For a FHIR Bundle or NDJSON file: when the person received it, a time in UTC. Left out, the file's records state no time they were received.",
+            type: "string",
+            pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+            "x-cascade-path": ["prov:used", "pav:retrievedOn"],
           },
         },
         required: ["files"],

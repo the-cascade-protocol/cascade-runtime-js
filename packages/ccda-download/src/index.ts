@@ -32,6 +32,8 @@ const SECTION = [
 /** The files a download is read from, by path. */
 export interface DownloadFiles {
   read(path: string): Promise<Uint8Array | undefined>;
+  /** The path of every file under a zip's folder. */
+  list?(folder: string): Promise<string[]>;
 }
 
 export interface CcdaDocument {
@@ -357,19 +359,37 @@ function facts(header: Header, importStarted: string): Uint8Array {
   return new TextEncoder().encode(`${lines.join("\n")}\n`);
 }
 
+const XML = /\.xml$/i;
+
+/**
+ * The C-CDA documents at the path: the one file, or each `.xml` of a zip's folder that is a `ClinicalDocument`, in path
+ * order, an IHE XDM package's `METADATA.XML`, stylesheets, index and readme passed over. Undefined where there is none.
+ */
 async function read(
   files: DownloadFiles,
   path: string,
-): Promise<{ bytes: Uint8Array; header: Header } | undefined> {
-  if (!path.toLowerCase().endsWith(".xml")) return undefined;
-  const bytes = await files.read(path);
-  const header = bytes === undefined ? undefined : headerOf(bytes);
-  return bytes === undefined || header === undefined
-    ? undefined
-    : { bytes, header };
+): Promise<{ path: string; bytes: Uint8Array; header: Header }[] | undefined> {
+  const paths = /\.zip$/i.test(path)
+    ? ((await files.list?.(path)) ?? []).filter(
+        (inside) => XML.test(inside) && !inside.includes("__MACOSX/"),
+      )
+    : XML.test(path)
+      ? [path]
+      : [];
+  const found = [];
+  for (const each of paths) {
+    const bytes = await files.read(each);
+    const header = bytes === undefined ? undefined : headerOf(bytes);
+    if (bytes !== undefined && header !== undefined)
+      found.push({ path: each, bytes, header });
+  }
+  return found.length === 0 ? undefined : found;
 }
 
-/** The importer of a downloaded CDA file, which it hands on whole as one document, with what its header says. */
+/**
+ * The importer of a downloaded CDA file, or a zip of them as IHE XDM packs them, which hands on each document whole, with
+ * what its header says.
+ */
 export const ccdaDownload = {
   name: "ccda-download",
 
@@ -377,17 +397,12 @@ export const ccdaDownload = {
     files: DownloadFiles,
     path: string,
   ): Promise<CcdaDocument[] | undefined> {
-    const found = await read(files, path);
-    if (found === undefined) return undefined;
-    const { bytes, header } = found;
-    return [
-      {
-        path,
-        bytes,
-        mediaType: "application/cda+xml",
-        facts: (importStarted) => facts(header, importStarted),
-      },
-    ];
+    return (await read(files, path))?.map(({ path, bytes, header }) => ({
+      path,
+      bytes,
+      mediaType: "application/cda+xml",
+      facts: (importStarted) => facts(header, importStarted),
+    }));
   },
 
   /** An entry for each entry of each section of the body: the look counts entries per section, not records per kind. */
@@ -395,22 +410,26 @@ export const ccdaDownload = {
     files: DownloadFiles,
     path: string,
   ): Promise<CcdaIndexEntry[] | undefined> {
-    const found = await read(files, path);
-    if (found === undefined) return undefined;
-    const { custodian, effectiveTime, sections, people } = found.header;
-    const when =
-      effectiveTime === undefined ? undefined : dateOrUtcTimeOf(effectiveTime);
-    const source =
-      custodian === undefined || custodian === "" ? {} : { source: custodian };
-    return [
-      ...people.map((patient) => ({ ...source, patient })),
-      ...sections.flatMap(({ title, entries }) =>
-        Array.from({ length: entries }, () => ({
-          ...source,
-          ...(title === undefined || title === "" ? {} : { section: title }),
-          ...(when === undefined ? {} : { received: when }),
-        })),
-      ),
-    ];
+    return (await read(files, path))?.flatMap(({ header }) => {
+      const { custodian, effectiveTime, sections, people } = header;
+      const when =
+        effectiveTime === undefined
+          ? undefined
+          : dateOrUtcTimeOf(effectiveTime);
+      const source =
+        custodian === undefined || custodian === ""
+          ? {}
+          : { source: custodian };
+      return [
+        ...people.map((patient) => ({ ...source, patient })),
+        ...sections.flatMap(({ title, entries }) =>
+          Array.from({ length: entries }, () => ({
+            ...source,
+            ...(title === undefined || title === "" ? {} : { section: title }),
+            ...(when === undefined ? {} : { received: when }),
+          })),
+        ),
+      ];
+    });
   },
 };

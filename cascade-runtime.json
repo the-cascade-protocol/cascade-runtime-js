@@ -10,7 +10,12 @@
       "repository": "https://github.com/the-cascade-protocol/cascade-bridge-adapter-ccda"
     }
   ],
-  "importers": ["apple-health-export", "ccda-download", "fhir-pull"],
+  "importers": [
+    "apple-health-export",
+    "ccda-download",
+    "fhir-pull",
+    "fhir-file"
+  ],
   "lens": "everyday",
   "tables": {
     "repository": "https://github.com/the-cascade-protocol/cascade-reference-tables",

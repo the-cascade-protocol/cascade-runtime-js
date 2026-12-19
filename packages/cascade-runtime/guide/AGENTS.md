@@ -28,9 +28,9 @@ of `cascade-runtime` below: <https://reference.cascadeprotocol.org/>.
 - **Patient profile**: how each hospital names the person.
 
 Nothing else. A daily measurement is an observation, which no template below
-enters, so tell the person and build none. Records come from two formats: an Apple
-Health export, unzipped, whose clinical records are FHIR R4, and a C-CDA file,
-a summary of care as a patient portal hands it out.
+enters, so tell the person and build none. Records come from two formats: FHIR R4, in an
+Apple Health export, unzipped, or a Bundle or NDJSON file a portal hands out, and C-CDA, a summary of care as a file
+or a zip of them (IHE XDM).
 
 ## What an app never does
 
@@ -108,7 +108,9 @@ In a browser, `openPod(name, { from })` and the rest differ: see [In a browser](
 
 ## Bring in an export
 
-On each export or downloaded C-CDA file the person picks, `look` reads its index
+On each export or downloaded file the person picks (a C-CDA file, a FHIR Bundle or NDJSON file, or a zip of them as a
+portal hands it out, read as it is; a zip holding both C-CDA and FHIR files, or an Apple Health export's zip, is
+refused, naming why), `look` reads its index
 and writes nothing: one source per hospital server, or per document's custodian,
 with its `name`, a FHIR source's `server`, `records` by kind, a C-CDA's entries
 per `sections` title, the times `received`, and `holdsSubjectsRecords`. Asked with `{ patients: true }`,
@@ -117,7 +119,8 @@ each source also lists its `patients`, each with its `name` and `birthDate` as t
 whether the export is theirs; `session.import` it only after a yes. On a no, call nothing: the pod keeps none of it.
 An import is a write like the others: an app brings in with `session.import`, which leaves an audit record, done
 or refused, naming the person, the app, the import and each document it kept, never a record. A refused import answers
-`{ written: false, refused }`. The pod has no `import` or `connect` of its own: both are the session's, and a pod API whose host gives no session
+`{ written: false, refused }`. A FHIR file names no source and no time it was received: pass what the app kept with
+it as `sourceName` and `receivedAt`; its records are named by the server its `fullUrl`s name, as a pull's are. The pod has no `import` or `connect` of its own: both are the session's, and a pod API whose host gives no session
 refuses a bring-in and a connect, saying the host gives no session, so nothing is written.
 
 ```js
@@ -126,7 +129,7 @@ async function bringIn(folder, { claim = true, ...options } = {}) {
     if (!/^no importer .* reads |^\S+ cannot read /.test(error.message))
       throw error;
     await showPerson(
-      "That is neither an Apple Health export nor a C-CDA file.",
+      "That is no health record export this app reads.",
     );
   });
   if (sources === undefined) return undefined;
