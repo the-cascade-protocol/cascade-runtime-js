@@ -474,13 +474,24 @@ before it (a long import holds it back). It is kept until the next step this pro
 after one lists the pod's files, and the next ones are answered from memory, so a file written by anything else, a
 second opener or a sync tool, is not seen until then.
 
+`readPod(pod, asks)` answers `{ revision, answers }`: the revision and every ask are taken in one queued call, behind every call made before it,
+and so no answer is older than the revision it carries, and a write queued behind the
+call is in neither. `answers` is one `readStore` answer for each ask, in order. `pod.onRevision(listener)` calls
+`listener(revision)` after each call that changed the revision, and after none that only read; it returns the function
+that removes it. A listener's throw, or its rejected promise, is ignored, and it is not waited for, so it may call
+`readPod`. A write a session refuses, and an import that adds nothing (the same file again), leave an audit record, so they change
+the revision too and are heard: the revision moves, not the content, and a listener that must tell the two apart reads
+again and compares.
+
 ```js
-import { readStore } from "cascade-runtime";
+import { readPod } from "cascade-runtime";
 
 const labsAsked = { read: "entries", kind: "lab-result", sort: "date", order: "desc" };
-const labsKept = { revision: await pod.revision(), answer: readStore(pod.store, labsAsked) };
-await showPerson(labsKept.answer.items);
-if ((await pod.revision()) !== labsKept.revision) await showPerson(readStore(pod.store, labsAsked).items);
+let screen = await readPod(pod, [labsAsked]);
+await showPerson(screen.answers[0].items);
+const stop = pod.onRevision(async () => {
+  screen = await readPod(pod, [labsAsked]);
+});
 ```
 
 ### Short references
