@@ -286,6 +286,7 @@ export interface EntryRow {
     | "ecg"
     | "imaging"
     | "pathology"
+    | "pathology-section"
     | "questionnaire"
     | "question"
     | "text"
