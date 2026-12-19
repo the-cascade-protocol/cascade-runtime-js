@@ -146,12 +146,16 @@ before(async () => {
      ${lab("Narrative", undefined, "Line one\\nLine two")}
      ${lab("Comment", undefined, "Negative")}
      ${lab("Glucose note", undefined, "120 mg/dL, drawn after a fast of twelve hours overnight")}
+     ${lab("Interpretation", "19765-7", "NILM")}
+     ${lab("Comment", "22638-1", "See note", "PathComment")}
+     ${lab("Final diagnosis", "22637-3", "Benign breast tissue with fibrocystic change, no atypia.")}
      ${labCoded("Weekly total", ["http://a.example/code", "http://loinc.org/rdf#44261-6"], "9")}
      ${labCoded("Weekly glucose", ["http://a.example/code", "http://loinc.org/rdf#2345-7"], "5")}
      ${report("12 lead ECG", "11524-6", "Sinus rhythm.", `; ${LINK} :lQTinterval , :lAxis`)}
      ${report("Electrocardiogram", undefined, "Normal.")}
      ${report("Chest X-ray", undefined, "Clear.")}
-     ${report("Spine film", "18748-4")}
+     ${report("Spine film", "18748-4", undefined, `; ${LINK} :lPathComment`)}
+     ${report("Pap test", undefined, undefined, `; ${LINK} :lInterpretation , :lGlucose`)}
      ${report("CT chest", "24627-2")}
      ${report("Surgical pathology", "11529-5")}
      ${report("Bone film with biopsy", ["18748-4", "11526-1"])}
@@ -161,6 +165,8 @@ before(async () => {
      ${note("Visit note", "Seen today.")}
      ${note("Scanned form")}
      ${note("PHQ-9 form", undefined, "44249-1")}
+     ${note("Diagnostic imaging", "Chest film: clear.", "18726-0")}
+     ${note("ECG tracing", undefined, "11524-6")}
      ${medication("Melatonin", "cascade:supplement true")}
      ${medication("Zinc", "cascade:supplement true")}
      ${medication("Vitamin C", "cascade:supplement false")}
@@ -327,11 +333,16 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       "Bone film with biopsy",
       "CT chest",
       "Empty summary",
+      "Pap test",
       "Spine film",
       "Surgical pathology",
     ]);
-    assert.deepEqual(names({ kind: "note", hasText: true }), ["Visit note"]);
+    assert.deepEqual(names({ kind: "note", hasText: true }), [
+      "Diagnostic imaging",
+      "Visit note",
+    ]);
     assert.deepEqual(names({ kind: "note", hasText: false }), [
+      "ECG tracing",
       "PHQ-9 form",
       "Scanned form",
     ]);
@@ -344,9 +355,11 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       ["Bone film with biopsy", "CT chest", "Spine film"],
       "an imaging code is before a pathology code",
     );
-    assert.deepEqual(names({ kind: "report", class: "pathology" }), [
-      "Surgical pathology",
-    ]);
+    assert.deepEqual(
+      names({ kind: "report", class: "pathology" }),
+      ["Pap test", "Surgical pathology"],
+      "a pathology code, or a result it names that is a pathology report's section, after an ECG's or imaging code",
+    );
     assert.deepEqual(
       names({ kind: "report", class: "other" }),
       [
@@ -365,6 +378,12 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     assert.deepEqual(names({ kind: "note", class: "questionnaire" }), [
       "PHQ-9 form",
     ]);
+    assert.deepEqual(
+      names({ kind: "note", class: "imaging" }),
+      ["Diagnostic imaging"],
+      "a C-CDA imaging section, landed as a note",
+    );
+    assert.deepEqual(names({ kind: "note", class: "ecg" }), ["ECG tracing"]);
     assert.deepEqual(names({ kind: "note", class: "other" }), [
       "Scanned form",
       "Visit note",
@@ -378,6 +397,11 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       "PHQ-9 total score",
       "Weekly total",
     ]);
+    assert.deepEqual(
+      names({ kind: "lab-result", class: "pathology-section" }),
+      ["Comment", "Final diagnosis", "Interpretation"],
+      "a pathology report's section by its own code, whatever its value and whichever report names it",
+    );
     assert.deepEqual(names({ kind: "lab-result", class: "question" }), [
       "Patient fasting?",
     ]);
@@ -405,8 +429,15 @@ describe("entries and counts filter by what the entry's rows say, from columns o
   it("gives each row its class when fields asks for it, the word the class filter keeps it by, and none to a kind that has no class", () => {
     const classes: Record<string, readonly string[]> = {
       report: ["ecg", "imaging", "pathology", "other"],
-      note: ["questionnaire", "other"],
-      "lab-result": ["ecg", "questionnaire", "question", "text", "other"],
+      note: ["ecg", "imaging", "questionnaire", "other"],
+      "lab-result": [
+        "ecg",
+        "pathology-section",
+        "questionnaire",
+        "question",
+        "text",
+        "other",
+      ],
     };
     for (const [kind, words] of Object.entries(classes)) {
       const rows = calls.entries({ kind, fields: ["class"], limit: 500 })
@@ -439,7 +470,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       sort: "name",
     } as const;
     const whole = calls.entries({ ...asked, limit: 500 }).items;
-    assert.equal(whole.length, 13);
+    assert.equal(whole.length, 16);
     assert.deepEqual(
       whole.map(({ name }) => name),
       whole.map(({ name }) => name).sort(),
@@ -523,12 +554,12 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         /class of a report is one of ecg, imaging, pathology, other/,
       ],
       [
-        { kind: "note", class: "ecg" },
-        /class of a note is one of questionnaire, other/,
+        { kind: "note", class: "pathology" },
+        /class of a note is one of ecg, imaging, questionnaire, other/,
       ],
       [
         { kind: "lab-result", class: "imaging" },
-        /class of a lab-result is one of ecg, questionnaire, question, text, other/,
+        /class of a lab-result is one of ecg, pathology-section, questionnaire, question, text, other/,
       ],
       [{ kind: "report", class: [] }, /class is a word or a list of them/],
       [
