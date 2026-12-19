@@ -1215,11 +1215,12 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
   });
 
   it("lists a record for each resource the adapter makes one of, with the server, the name and the time it is given", async () => {
-    const entries =
+    const entries = (
       (await fhirFile.index(saved({ "north.json": BUNDLE }), "north.json", {
         sourceName: "Cascade North Portal",
         receivedAt: "2026-10-06T12:00:00Z",
-      })) ?? [];
+      })) ?? []
+    ).filter(({ patient }) => patient === undefined);
     assert.ok(entries.length > 0, "no record listed");
     assert.deepEqual(
       [

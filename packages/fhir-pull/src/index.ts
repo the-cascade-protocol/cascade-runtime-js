@@ -909,10 +909,18 @@ export const fhirFile = {
     if (documents === undefined) return undefined;
     const { sourceName, receivedAt } = checkedGiven(given);
     return documents.flatMap(({ entries, server }) =>
-      entries.flatMap((entry) => {
+      entries.flatMap((entry): PullIndexEntry[] => {
         const resource = record(record(entry)?.resource);
-        const kind = resource === undefined ? undefined : kindOf(resource);
         const source = sourceName ?? server;
+        if (resource?.resourceType === "Patient")
+          return [
+            {
+              ...(source !== undefined && { source }),
+              ...(server !== undefined && { server }),
+              patient: patientOf(resource),
+            },
+          ];
+        const kind = resource === undefined ? undefined : kindOf(resource);
         return kind === undefined
           ? []
           : [
