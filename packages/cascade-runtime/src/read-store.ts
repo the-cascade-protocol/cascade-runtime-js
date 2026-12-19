@@ -1,5 +1,6 @@
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
+import type { Pod } from "./pod.js";
 import type { ReadAnswer, ReadAsk, ReadName, Refused } from "./reads.js";
 
 const READS: readonly ReadName[] = [
@@ -29,6 +30,23 @@ export function readStore<A extends ReadAsk>(
     if (error instanceof Refusal) return { refused: error.message };
     throw error;
   }
+}
+
+/**
+ * The answers to `asks`, each as `readStore` gives it, with the pod's revision for all of them. The revision is asked of
+ * the pod's queue first, behind every call made before it, and the asks are read at once when it answers, so no answer is
+ * older than the revision it comes with: an app that keeps them keeps that revision, and reads again once `pod.revision()`
+ * or `pod.onRevision` says it differs.
+ */
+export async function readPod(
+  pod: Pick<Pod, "store" | "revision">,
+  asks: readonly ReadAsk[],
+): Promise<{
+  readonly revision: string;
+  readonly answers: readonly (ReadAnswer<ReadAsk> | Refused)[];
+}> {
+  const revision = await pod.revision();
+  return { revision, answers: asks.map((ask) => readStore(pod.store, ask)) };
 }
 
 /** An ask's arguments: all but `read`. */

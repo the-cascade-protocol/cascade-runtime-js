@@ -332,6 +332,16 @@ export interface Pod {
    * the pod's files. A file written by anything else, a second opener or a sync tool, is not seen until then.
    */
   revision(): Promise<string>;
+  /**
+   * Calls `listener` with the pod's new revision after each call on the pod that changed it (an import, a write on a
+   * session, a matcher run, the open's step), once the call has finished and before the next queued call starts, and
+   * after no call that wrote nothing: a read, a retitle. (A write a session refuses leaves its audit record, so it is heard.) A
+   * listener's throw, or the promise it returns rejecting, is ignored: it neither fails the call nor keeps another
+   * listener from being called. The listener is not waited for, so it may ask the pod. Returns the call that removes it.
+   * Listening costs each call a read of the revision, which the pod keeps until a step changes it; with no listener a
+   * call costs nothing.
+   */
+  onRevision(listener: (revision: string) => void): () => void;
   close(): Promise<void>;
 }
 
@@ -580,6 +590,7 @@ class OpenPod implements Pod {
   #unheldBefore: Promise<readonly string[]> | undefined;
   /** The calls queued or running. */
   #calls = 0;
+  readonly #listeners = new Set<(revision: string) => void>();
   /** While the open's step waits for the queue to go idle. */
   #waiting: Waiting | undefined;
   readonly opened: Promise<Opened | undefined>;
@@ -697,6 +708,34 @@ class OpenPod implements Pod {
 
   revision(): Promise<string> {
     return this.#next(() => this.#core.revision());
+  }
+
+  onRevision(listener: (revision: string) => void): () => void {
+    const own = (revision: string) => listener(revision);
+    this.#listeners.add(own);
+    return () => void this.#listeners.delete(own);
+  }
+
+  /** `call`, then each listener told of the revision it left the pod at, if it is not the one it found it at. */
+  async #listened<T>(call: () => Promise<T>): Promise<T> {
+    if (this.#listeners.size === 0) return call();
+    const before = await this.#core.revision().catch(() => undefined);
+    try {
+      return await call();
+    } finally {
+      await this.#told(before);
+    }
+  }
+
+  async #told(before: string | undefined): Promise<void> {
+    const after = await this.#core.revision().catch(() => undefined);
+    if (after === undefined || after === before) return;
+    for (const listener of [...this.#listeners])
+      try {
+        Promise.resolve(listener(after)).catch(() => undefined);
+      } catch {
+        // A listener's own failure is its own.
+      }
   }
 
   /** The connect, made as the session's `call` (U1). */
@@ -1041,7 +1080,7 @@ class OpenPod implements Pod {
         waiting.ceiling = setTimeout(waiting.start, DEFERRED_AT_MOST_MS);
       return this.#closed
         ? Promise.reject(new Error(`the pod at ${this.address} is closed`))
-        : call();
+        : this.#listened(call);
     };
     this.#calls += 1;
     const next = this.#queue.then(run, run);
