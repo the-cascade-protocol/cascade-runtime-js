@@ -279,6 +279,7 @@ async function takeWhatCodesFind(
   };
   if (values.length === 0) {
     db.transaction(scanned);
+    await takeIngredientNames(db, tableRows, origins, rowsAbout);
     return;
   }
   const taken = db.prepare(
@@ -338,6 +339,69 @@ async function takeWhatCodesFind(
       done(values.map(({ value, literal }) => [value, literal, signature]));
       scanned();
     });
+  await takeIngredientNames(db, tableRows, origins, rowsAbout);
+}
+
+/**
+ * Takes in, of each current names version, the rows of the ingredients the current product ingredients versions map the
+ * pod's codes to (`RO_0002248`), which no value of the pod finds: a medication's ingredient name (#1366) is read from
+ * them. Each ingredient is asked of a version once, as a value is (`reference_value_taken`); one the version gives no
+ * rows for is asked again at the next take.
+ */
+async function takeIngredientNames(
+  db: Database,
+  tableRows: TableRows,
+  origins: readonly { readonly version: string; readonly origin: string }[],
+  rowsAbout: NonNullable<StoreTables["rowsAbout"]>,
+): Promise<void> {
+  const of = (kind: string) => {
+    const listed = new Set(tableRows.origins(kind));
+    return origins.filter(({ origin }) => listed.has(origin));
+  };
+  const products = of("cascade:ProductIngredients");
+  const names = of("cascade:CodeNames");
+  if (products.length === 0 || names.length === 0) return;
+  const reached = db
+    .prepare(
+      `SELECT DISTINCT target.object AS ingredient FROM json_each(?) version
+       CROSS JOIN reference_row property ON property.origin = version.value
+         AND property.predicate = '${short(PROPERTY)}' AND property.object = '${short(`${OBO}RO_0002248`)}'
+       CROSS JOIN reference_row target ON target.origin = property.origin AND target.subject = property.subject
+         AND target.predicate = '${short(TARGET)}'`,
+    )
+    .all(JSON.stringify(products.map(({ origin }) => origin)))
+    .map((row) => String(row["ingredient"]))
+    .filter((value) => !value.startsWith("_:"));
+  if (reached.length === 0) return;
+  const taken = db.prepare(
+    `SELECT wanted.value FROM json_each(?) wanted
+     WHERE EXISTS (SELECT 1 FROM reference_value_taken taken
+                   WHERE taken.origin = ? AND taken.value = wanted.value AND taken.literal = 0)`,
+  );
+  const take = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES",
+    3,
+  );
+  for (const { version, origin } of names) {
+    const held = new Set(
+      taken
+        .all(JSON.stringify(reached), origin)
+        .map((row) => String(row["value"])),
+    );
+    const fresh = reached.filter((value) => !held.has(value));
+    if (fresh.length === 0) continue;
+    const rows = await rowsAbout(version, {
+      iris: new Set(fresh.map(long)),
+      literals: new Set(),
+    });
+    if (rows === undefined) continue;
+    putTableRows(db, version, rows, false);
+    grown.add(db);
+    db.transaction(() => {
+      take(fresh.map((value) => [origin, value, 0]));
+    });
+  }
 }
 
 /** How many values are looked up one by one in what a version holds; more are read from it whole and compared. */

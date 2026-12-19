@@ -994,15 +994,15 @@ describe("an include's fields list gives only the fields asked for, the same as 
       ],
       [
         [{ name: "leads" }],
-        /no include "leads": one of lead, members, history, from, report, results, notes/,
+        /no include "leads": one of lead, members, history, from, judgments, report, results, notes/,
       ],
       [
         [{}],
-        /no include undefined: one of lead, members, history, from, report, results, notes/,
+        /no include undefined: one of lead, members, history, from, judgments, report, results, notes/,
       ],
       [
         { name: "members" },
-        /include must be a list of lead, members, history, from, report, results/,
+        /include must be a list of lead, members, history, from, judgments, report, results/,
       ],
       ...OWN.flatMap((word): [unknown, RegExp][] =>
         ["lead", "members"].map((name) => [

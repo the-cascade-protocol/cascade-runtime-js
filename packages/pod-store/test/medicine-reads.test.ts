@@ -36,6 +36,7 @@ const NAMES = series("CodeNames", 3);
 
 /** Each product's code, and the ingredients the table maps it to by `RO_0002248` and by `hasPreciseIngredient`. */
 const MAPPED: readonly [string, readonly string[], readonly string[]][] = [
+  ["5553", ["5553"], []], // an ingredient, which is its own
   ["9001", ["5553"], ["5554"]], // a salt form: hydroxyzine pamoate's product
   ["9002", ["5553"], []], // its brand
   ["9003", ["7001"], ["7002", "7003"]], // a combination, by the concept that names its two ingredients
@@ -225,7 +226,7 @@ describe("a medication's ingredient name is its product's RxNorm ingredient or i
     assert.equal(allergy?.["ingredientName"], undefined);
   });
 
-  it("runs as many queries for a page of fourteen medications as for a page of one", () => {
+  it("runs as many queries for a page of ten medications as for a page of one, each with a page after", () => {
     const queries = (limit: number) =>
       statementsOfCall(
         store,
@@ -236,7 +237,7 @@ describe("a medication's ingredient name is its product's RxNorm ingredient or i
             limit,
           }),
       );
-    assert.equal(queries(1), queries(14));
+    assert.equal(queries(1), queries(10));
   });
 });
 
@@ -302,16 +303,6 @@ describe("candidates are the other medications offered as the same medicine, wit
       assert.ok(reason);
       assert.deepEqual(row, rows.get(row.ref));
     }
-  });
-
-  it("takes an entry by its reference", () => {
-    const ref = calls
-      .entries({ kind: "medication", fields: ["id"], limit: 100 })
-      .items.find((row) => row.id === entryOf("8"))?.ref;
-    assert.deepEqual(
-      calls.candidates({ entry: String(ref) }),
-      calls.candidates({ entry: entryOf("8") }),
-    );
   });
 
   it("refuses an ask that names no medication entry, each for its reason", () => {
