@@ -345,8 +345,9 @@ async function takeWhatCodesFind(
 /**
  * Takes in, of each current names version, the rows of the ingredients the current product ingredients versions map the
  * pod's codes to (`RO_0002248`), which no value of the pod finds: a medication's ingredient name (#1366) is read from
- * them. Each ingredient is asked of a version once, as a value is (`reference_value_taken`); one the version gives no
- * rows for is asked again at the next take.
+ * them. Each ingredient is asked of a version once, as a value is (`reference_value_taken`): once the version gives any
+ * rows (`rowsAbout` returns something, even none for an ingredient) every ingredient asked is taken; only a version it
+ * gives `undefined` for, which holds no rows yet, is asked again at the next take.
  */
 async function takeIngredientNames(
   db: Database,

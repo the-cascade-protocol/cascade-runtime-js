@@ -376,7 +376,7 @@ if (labs.next)
   `rangeHighUnit`, as `labResults` gives them (each bound as written, a unit as written else its UCUM one, a field a bound
   does not state left out), and its `test`, the key of the test it is of (below); for a report `results`, the ids of the entries of the result records it links (left out
   when it links none), read in one query for the page; for a medication `ingredientName` (its product's RxNorm
-  ingredient by name, as the current product ingredients tables map the lead's RxNorm codes, `RO_0002248`, and the
+  ingredient by name, each as the RxNorm names table writes it (lower case), as the current product ingredients tables map the lead's RxNorm codes, `RO_0002248`, and the
   current names tables name it: a salt form gives its base, "hydroxyzine" for a hydroxyzine pamoate capsule; two
   ingredients a list of their names; a combination that RxNorm maps to one concept naming its ingredients together,
   that concept's name, "amlodipine / benazepril"; left out when the lead states no RxNorm code, no current table maps
@@ -417,10 +417,9 @@ if (labs.next)
 - `candidates({ entry })`: for a medication entry, or a list of them (each by its reference or full name), the other
   medication entries offered as the same medicine, one list for all, each as `entries` lists its row with its default
   fields alone, with `for` (the asked entry's full name) and `reason`: `same-code` (a member's current version states
-  an RxNorm code or an NDC one of the asked entry's states, one no current drug products table lists),
+  a code one of the asked entry's states that is no product code: an ingredient's RxNorm code, or an NDC, one no current drug products table lists with a term type),
   `prior-prescription` (a member's says it follows one of the other's, `cascade:priorPrescription`, either way) or
-  `same-product-code` (the code they share is a product a current drug products table lists); of two reasons the
-  first. Never the asked entry, and never one a counting Different or Separate keeps apart from it (a judgment with a
+  `same-product-code` (the code they share is a product code, one a current drug products table lists with a term type); one reason is given: the first of these that holds. Never the asked entry, and never one a counting Different or Separate keeps apart from it (a judgment with a
   `from` keeps apart only the pairs with that member). Ordered by reason, then name, then reference; an entry offered
   for two asked is listed for each. As many queries for a list as for one. An entry the pod does not hold, one that is
   no medication, an empty list or any key but `entry` is refused. Only `pod.store` has it.

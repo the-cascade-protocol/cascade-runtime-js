@@ -1107,10 +1107,10 @@ export class EntryCalls {
 
   /**
    * For each medication entry asked, the other medication entries offered as the same medicine (#1441), with the reason:
-   * `same-code`, a member's current version states an RxNorm code or an NDC one of the asked entry's states, one no
-   * current drug products table lists; `prior-prescription`, a member's says it follows one of the other's
-   * (`cascade:priorPrescription`), either way; `same-product-code`, the code they share is a product a current drug
-   * products table lists. Of two reasons, the first of these. Never the entry itself, and never one a member of which a
+   * `same-code`, a member's current version states a code one of the asked entry's states that is no product code (an ingredient's RxNorm code, or an
+   * NDC: one no current drug products table lists); `prior-prescription`, a member's says it follows one of the other's
+   * (`cascade:priorPrescription`), either way; `same-product-code`, the code they share is a product code, one a current drug
+   * products table lists with a term type. Of two reasons, the first of these. Never the entry itself, and never one a member of which a
    * counting Different or Separate keeps apart from one of the asked entry's (no member of it apart from the two the
    * judgment's `from`, when it names one, as the vocabulary's review reads it). One list for every entry asked, by reason,
    * then name, then reference, then the entry it is for; each candidate a medication row with its default fields alone,

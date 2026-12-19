@@ -26,6 +26,7 @@ const series = (kind: string, n: number) => {
   ];
   return {
     version,
+    series: id,
     index: `<${id}> a cascade:ReferenceSeries ; cascade:tableKind cascade:${kind} ; cascade:defaultTableVersion <${version}> .
             <${version}> a prov:Entity ; prov:specializationOf <${id}> ; pav:version "1" .`,
   };
@@ -53,14 +54,19 @@ const NAMED: Readonly<Record<string, string>> = {
   "6001": "ingredient b",
   "6002": "ingredient a",
   "9001": "hydroxyzine pamoate 25 MG Oral Capsule",
+  "9500": "stale ingredient",
 };
+
+/** A version of the ingredients series the series does not name current, which maps the salt form's product elsewhere. */
+const STALE = "urn:uuid:7a1d4e83-9f2b-4c7a-8d36-5e8b2f1c9a0f";
 
 /**
  * Medication `m<n>` with its name and what else its version says. Entries: m1 and m1b, which a Same joins, state the
  * salt form's product, as do m10, m12 (judged different from m1) and m13 (set apart from m1 by a Separate); m2 its
  * brand; m3 the combination; m4 the product of two ingredients; m5 a code no table knows; m6 none; m7 the product
  * whose ingredient has no name; m8 and m9 the ingredient's own code, which no products table lists; m11 none, but it
- * says it follows m1's prescription; and an allergy.
+ * says it follows m1's prescription; m14, m15 and m16 one product, set apart by a Separate that m16 is the `from` of
+ * (m14 and m15 stay offered to each other); m17 and m18 one NDC; and an allergy.
  */
 const MEDICATIONS: readonly [string, string, string][] = [
   [
@@ -85,6 +91,11 @@ const MEDICATIONS: readonly [string, string, string][] = [
   ["11", "Atarax", `cascade:priorPrescription :m1`],
   ["12", "Hydroxyzine, judged different", `cascade:rxNormCode <${RX}9001>`],
   ["13", "Hydroxyzine, set apart", `cascade:rxNormCode <${RX}9001>`],
+  ["14", "Other product, first", `cascade:rxNormCode <${RX}9010>`],
+  ["15", "Other product, second", `cascade:rxNormCode <${RX}9010>`],
+  ["16", "Other product, third", `cascade:rxNormCode <${RX}9010>`],
+  ["17", "Packaged drug", `cascade:ndcCode <urn:test:ndc/00001000101>`],
+  ["18", "Packaged drug, again", `cascade:ndcCode <urn:test:ndc/00001000101>`],
 ];
 
 async function medicinesStore(): Promise<PodStore> {
@@ -92,7 +103,10 @@ async function medicinesStore(): Promise<PodStore> {
   await loadTurtle(
     store,
     TABLES_INDEX,
-    [INGREDIENTS, PRODUCTS, NAMES].map(({ index }) => index).join("\n"),
+    [
+      ...[INGREDIENTS, PRODUCTS, NAMES].map(({ index }) => index),
+      `<${STALE}> a prov:Entity ; prov:specializationOf <${INGREDIENTS.series}> ; pav:version "0" .`,
+    ].join("\n"),
   );
   const owl = `${PREFIXES}@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n`;
   const axioms = MAPPED.flatMap(([product, active, precise]) =>
@@ -114,7 +128,7 @@ async function medicinesStore(): Promise<PodStore> {
     PRODUCTS.version,
     await parsed(
       owl +
-        ["9001", "9002", "9003", "9004", "9008"]
+        ["9001", "9002", "9003", "9004", "9008", "9010"]
           .map((code) => `<${RX}${code}> cascade:termType "SCD" .`)
           .join("\n"),
       "products.ttl",
@@ -129,6 +143,14 @@ async function medicinesStore(): Promise<PodStore> {
           .map(([code, name]) => `<${RX}${code}> skos:prefLabel "${name}" .`)
           .join("\n"),
       "names.ttl",
+    ),
+  );
+  loadTableRows(
+    store.db,
+    STALE,
+    await parsed(
+      `${owl}:staleAxiom owl:annotatedSource <${RX}9001> ; owl:annotatedProperty <${ACTIVE}> ; owl:annotatedTarget <${RX}9500> .`,
+      "stale.ttl",
     ),
   );
   const medication = ([n, name, says]: readonly [string, string, string]) =>
@@ -153,6 +175,7 @@ async function medicinesStore(): Promise<PodStore> {
      ${judgment("joined", "Same", ":m1, :m1b")}
      ${judgment("apart", "Different", ":m1, :m12")}
      ${judgment("split", "Separate", ":m13, :m1", "; cascade:fromMember :m13")}
+     ${judgment("third", "Separate", ":m14, :m15, :m16", "; cascade:fromMember :m16")}
      :a a cascade:AllergyOrIntolerance .
      :aV prov:specializationOf :a ; cascade:patient :subject ; cascade:allergen "Peanut" .
      :aR a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV ;
@@ -278,6 +301,19 @@ describe("candidates are the other medications offered as the same medicine, wit
       { entry: "m1", for: "m11", reason: "prior-prescription" },
     ]);
     assert.deepEqual(offered("2"), []);
+  });
+
+  it("offers a shared NDC as the same code, which no products table lists", () => {
+    assert.deepEqual(offered("17"), [
+      { entry: "m18", for: "m17", reason: "same-code" },
+    ]);
+  });
+
+  it("keeps apart by a Separate only the pairs with its `from` member, so two of three it names stay offered to each other", () => {
+    assert.deepEqual(offered("14"), [
+      { entry: "m15", for: "m14", reason: "same-product-code" },
+    ]);
+    assert.deepEqual(offered("16"), []);
   });
 
   it("gives one list for a list asked, an entry offered for two in it twice, ordered by reason, then name", () => {
