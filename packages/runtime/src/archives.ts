@@ -46,7 +46,7 @@ export const MOST_DECLARED = MOST_BYTES;
 const SEALED_FILE = /^sealed\/[0-9a-f]{2}\/[0-9a-f]{62}$/;
 
 /** One file an archive holds, as its central directory gives it. */
-interface ArchiveEntry {
+export interface ArchiveEntry {
   /** The archive's path in the pod. */
   readonly archive: string;
   /** The file's path. */
@@ -111,14 +111,176 @@ function endIn(tail: Uint8Array): number | undefined {
   return undefined;
 }
 
+/** Reads up to `length` bytes of a zip from `start`, or, when `start` is negative, from that many bytes before its end. */
+export type ZipRange = (start: number, length: number) => Promise<Uint8Array>;
+
+/** What a reader of a zip refuses, by the refusal it names, and what more it asks of each path. */
+export interface ZipReading {
+  /** The refusal of a zip outside the profile, naming why. */
+  readonly refused: (why: string) => Refusal;
+  /** The refusal of a zip with no end record. */
+  readonly torn: () => Refusal;
+  /** The most the zip may declare of its files' sizes together, and the refusal of one declaring more. */
+  readonly mostDeclared: number;
+  readonly tooLarge: () => Refusal;
+  /** Of an entry's path: why it is refused, `true` when it is passed over, nothing when it is read. */
+  readonly held?: (path: string) => string | true | undefined;
+}
+
 /**
- * Every file the archive holds, from its directory alone: two ranged reads, its end and its central directory. An
- * archive with no end record is torn and refused; one outside the ISO/IEC 21320-1 profile as X1 narrows it (entries
- * stored or deflated, UTF-8 paths, no ZIP encryption, no ZIP64, one disk, one entry a path) is refused, naming it.
- * An entry for a folder holds no file and is passed over; any other that is not a file the layout names as N9 names a
- * file to keep in an archive (X1: a file of a snapshot's set, or a sealed one, never a view, a stored document, nor a
- * name a host may read as another's) is refused, as is an entry in the archives' folder. So is one declaring more than
- * deflate can give for the bytes it has, or an archive declaring more than `MOST_DECLARED` of them together.
+ * Every file a zip holds, from its directory alone: two ranged reads, its end and its central directory. A zip with no
+ * end record is torn and refused; one outside the ISO/IEC 21320-1 profile as X1 narrows it (entries stored or deflated,
+ * UTF-8 paths, no ZIP64, one disk, no ZIP encryption, one entry a path, no two entries sharing their bytes) is refused,
+ * naming why. The end record is the one whose comment reaches the end of the zip. An entry for a folder holds no file
+ * and is passed over. So is refused an entry declaring more than deflate can give for the bytes it has, or a zip
+ * declaring more than `reading.mostDeclared` of them together, before anything is read by what it declares.
+ */
+export async function zipDirectory(
+  archive: string,
+  ranged: ZipRange,
+  reading: ZipReading,
+): Promise<ArchiveEntry[]> {
+  const { refused } = reading;
+  let tail = await ranged(
+    -(END_LENGTH + ZIP64_LOCATOR_LENGTH),
+    END_LENGTH + ZIP64_LOCATOR_LENGTH,
+  );
+  let at = endIn(tail);
+  if (at === undefined) {
+    const longest = END_LENGTH + ZIP64_LOCATOR_LENGTH + MOST_COMMENT;
+    tail = await ranged(-longest, longest);
+    at = endIn(tail);
+  }
+  if (at === undefined) throw reading.torn();
+  const end = view(tail);
+  if (
+    at >= ZIP64_LOCATOR_LENGTH &&
+    end.getUint32(at - ZIP64_LOCATOR_LENGTH, true) === ZIP64_LOCATOR
+  )
+    throw refused("it has a ZIP64 end record");
+  const count = end.getUint16(at + 10, true);
+  const size = end.getUint32(at + 12, true);
+  const offset = end.getUint32(at + 16, true);
+  if (
+    end.getUint16(at + 4, true) !== 0 ||
+    end.getUint16(at + 6, true) !== 0 ||
+    end.getUint16(at + 8, true) !== count
+  )
+    throw refused("it spans more than one disk");
+  if (size === ZIP64_SIZE || offset === ZIP64_SIZE)
+    throw refused("it has a ZIP64 field");
+  const directory = await ranged(offset, size + 4);
+  if (
+    directory.length !== size + 4 ||
+    view(directory).getUint32(size, true) !== END
+  )
+    throw refused("its central directory is not where its end record says");
+  const fields = view(directory);
+  const entries: ArchiveEntry[] = [];
+  const paths = new Set<string>();
+  let next = 0;
+  let declared = 0;
+  for (let n = 0; n < count; n++) {
+    if (
+      next + CENTRAL_LENGTH > size ||
+      fields.getUint32(next, true) !== CENTRAL
+    )
+      throw refused("its central directory is malformed");
+    const flags = fields.getUint16(next + 8, true);
+    const method = fields.getUint16(next + 10, true);
+    const crc = fields.getUint32(next + 16, true);
+    const compressed = fields.getUint32(next + 20, true);
+    const length = fields.getUint32(next + 24, true);
+    const nameLength = fields.getUint16(next + 28, true);
+    const extraLength = fields.getUint16(next + 30, true);
+    const commentLength = fields.getUint16(next + 32, true);
+    const disk = fields.getUint16(next + 34, true);
+    const local = fields.getUint32(next + 42, true);
+    const nameAt = next + CENTRAL_LENGTH;
+    next = nameAt + nameLength + extraLength + commentLength;
+    if (next > size) throw refused("its central directory is malformed");
+    const name = directory.slice(nameAt, nameAt + nameLength);
+    const extra = directory.subarray(
+      nameAt + nameLength,
+      nameAt + nameLength + extraLength,
+    );
+    if ((flags & (ENCRYPTED | STRONGLY_ENCRYPTED)) !== 0)
+      throw refused("an entry is encrypted");
+    if (method !== STORED && method !== DEFLATED)
+      throw refused(
+        `an entry is compressed by method ${method}, and only stored and deflated entries are read`,
+      );
+    if (
+      hasZip64(extra) ||
+      compressed === ZIP64_SIZE ||
+      length === ZIP64_SIZE ||
+      local === ZIP64_SIZE
+    )
+      throw refused("it has a ZIP64 field");
+    if (disk !== 0) throw refused("it spans more than one disk");
+    const path = pathOf(name, flags);
+    if (typeof path !== "string") throw refused(path.why);
+    if (path.endsWith("/") && length === 0 && compressed === 0) continue;
+    try {
+      if (
+        path === "" ||
+        path.includes("\0") ||
+        relative({ iri: "urn:archive:" }, path) !== path
+      )
+        throw new Error(path);
+      if (path.split("/").some((part) => part === "" || part === "."))
+        throw new Error(path);
+    } catch {
+      throw refused(`it holds ${JSON.stringify(path)}, which is no path`);
+    }
+    const held = reading.held?.(path);
+    if (held === true) continue;
+    if (held !== undefined) throw refused(held);
+    if (paths.has(path)) throw refused(`it holds ${path} twice`);
+    if (method === STORED && compressed !== length)
+      throw refused(`${path} is stored, yet its sizes differ`);
+    if (length > compressed * MOST_RATIO + RATIO_SLACK)
+      throw refused(
+        `${path} declares ${length} bytes of ${compressed}, more than deflate gives`,
+      );
+    declared += length;
+    if (declared > reading.mostDeclared) throw reading.tooLarge();
+    paths.add(path);
+    entries.push({
+      archive,
+      path,
+      method,
+      crc,
+      compressed,
+      size: length,
+      offset: local,
+      end: offset,
+      name,
+    });
+  }
+  if (next !== size) throw refused("its central directory is malformed");
+  const byOffset = [...entries].sort((one, other) => one.offset - other.offset);
+  const spanned = new Map<ArchiveEntry, number>();
+  byOffset.forEach((entry, index) => {
+    const ends = byOffset[index + 1]?.offset ?? offset;
+    if (
+      entry.offset + LOCAL_LENGTH + entry.name.length + entry.compressed >
+      ends
+    )
+      throw refused("its entries overlap");
+    spanned.set(entry, ends);
+  });
+  return entries.map((entry) => ({
+    ...entry,
+    end: spanned.get(entry) ?? offset,
+  }));
+}
+
+/**
+ * Every file a pod's archive holds, from its directory alone, as `zipDirectory` reads it, refused naming the archive. An
+ * entry that is not a file the layout names as N9 names a file to keep in an archive (X1: a file of a snapshot's set,
+ * or a sealed one, never a view, a stored document, nor a name a host may read as another's) is refused, as is an entry
+ * in the archives' folder.
  */
 export async function archiveDirectory(
   files: Files,
@@ -137,164 +299,27 @@ export async function archiveDirectory(
     if (read === undefined) throw new Error(`${archive} is gone`);
     return read;
   };
-  let tail = await ranged(
-    -(END_LENGTH + ZIP64_LOCATOR_LENGTH),
-    END_LENGTH + ZIP64_LOCATOR_LENGTH,
-  );
-  let at = endIn(tail);
-  if (at === undefined) {
-    const longest = END_LENGTH + ZIP64_LOCATOR_LENGTH + MOST_COMMENT;
-    tail = await ranged(-longest, longest);
-    at = endIn(tail);
-  }
-  if (at === undefined) throw torn(archive);
-  const end = view(tail);
-  if (
-    at >= ZIP64_LOCATOR_LENGTH &&
-    end.getUint32(at - ZIP64_LOCATOR_LENGTH, true) === ZIP64_LOCATOR
-  )
-    throw notInProfile(archive, "it has a ZIP64 end record");
-  const count = end.getUint16(at + 10, true);
-  const size = end.getUint32(at + 12, true);
-  const offset = end.getUint32(at + 16, true);
-  if (
-    end.getUint16(at + 4, true) !== 0 ||
-    end.getUint16(at + 6, true) !== 0 ||
-    end.getUint16(at + 8, true) !== count
-  )
-    throw notInProfile(archive, "it spans more than one disk");
-  if (size === ZIP64_SIZE || offset === ZIP64_SIZE)
-    throw notInProfile(archive, "it has a ZIP64 field");
-  const directory = await ranged(offset, size + 4);
-  if (
-    directory.length !== size + 4 ||
-    view(directory).getUint32(size, true) !== END
-  )
-    throw notInProfile(
-      archive,
-      "its central directory is not where its end record says",
-    );
-  const fields = view(directory);
-  const entries: ArchiveEntry[] = [];
-  const paths = new Set<string>();
-  let next = 0;
-  let declared = 0;
-  for (let n = 0; n < count; n++) {
-    if (
-      next + CENTRAL_LENGTH > size ||
-      fields.getUint32(next, true) !== CENTRAL
-    )
-      throw notInProfile(archive, "its central directory is malformed");
-    const flags = fields.getUint16(next + 8, true);
-    const method = fields.getUint16(next + 10, true);
-    const crc = fields.getUint32(next + 16, true);
-    const compressed = fields.getUint32(next + 20, true);
-    const length = fields.getUint32(next + 24, true);
-    const nameLength = fields.getUint16(next + 28, true);
-    const extraLength = fields.getUint16(next + 30, true);
-    const commentLength = fields.getUint16(next + 32, true);
-    const disk = fields.getUint16(next + 34, true);
-    const local = fields.getUint32(next + 42, true);
-    const nameAt = next + CENTRAL_LENGTH;
-    next = nameAt + nameLength + extraLength + commentLength;
-    if (next > size)
-      throw notInProfile(archive, "its central directory is malformed");
-    const name = directory.slice(nameAt, nameAt + nameLength);
-    const extra = directory.subarray(
-      nameAt + nameLength,
-      nameAt + nameLength + extraLength,
-    );
-    if ((flags & (ENCRYPTED | STRONGLY_ENCRYPTED)) !== 0)
-      throw notInProfile(archive, "an entry is encrypted");
-    if (method !== STORED && method !== DEFLATED)
-      throw notInProfile(
-        archive,
-        `an entry is compressed by method ${method}, and only stored and deflated entries are read`,
-      );
-    if (
-      hasZip64(extra) ||
-      compressed === ZIP64_SIZE ||
-      length === ZIP64_SIZE ||
-      local === ZIP64_SIZE
-    )
-      throw notInProfile(archive, "it has a ZIP64 field");
-    if (disk !== 0) throw notInProfile(archive, "it spans more than one disk");
-    const path = pathOf(name, flags);
-    if (typeof path !== "string") throw notInProfile(archive, path.why);
-    if (path.endsWith("/") && length === 0 && compressed === 0) continue;
-    try {
-      if (
-        path === "" ||
-        path.includes("\0") ||
-        relative({ iri: "urn:archive:" }, path) !== path
-      )
-        throw new Error(path);
-      if (path.split("/").some((part) => part === "" || part === "."))
-        throw new Error(path);
-    } catch {
-      throw notInProfile(
-        archive,
-        `it holds ${JSON.stringify(path)}, which is no path`,
-      );
-    }
-    if (folder !== undefined && under(folder, path))
-      throw notInProfile(archive, `it holds ${path}, in the archives' folder`);
-    if (paths.has(path)) throw notInProfile(archive, `it holds ${path} twice`);
-    if (
-      !SEALED_FILE.test(path) &&
-      !(layout.inSnapshotSet(path) && !layout.inStoredBytes(path))
-    )
-      throw notInProfile(
-        archive,
-        `it holds ${path}, which is no file N9 names for an archive to hold (not a view, a stored document, nor a file the layout gives by itself)`,
-      );
-    if (method === STORED && compressed !== length)
-      throw notInProfile(archive, `${path} is stored, yet its sizes differ`);
-    if (length > compressed * MOST_RATIO + RATIO_SLACK)
-      throw notInProfile(
-        archive,
-        `${path} declares ${length} bytes of ${compressed}, more than deflate gives`,
-      );
-    declared += length;
-    if (declared > MOST_DECLARED)
-      throw notInProfile(
+  return zipDirectory(archive, ranged, {
+    refused: (why) => notInProfile(archive, why),
+    torn: () => torn(archive),
+    mostDeclared: MOST_DECLARED,
+    tooLarge: () =>
+      notInProfile(
         archive,
         `it declares more than ${MOST_DECLARED} bytes of files`,
-      );
-    paths.add(path);
-    entries.push({
-      archive,
-      path,
-      method,
-      crc,
-      compressed,
-      size: length,
-      offset: local,
-      end: offset,
-      name,
-    });
-  }
-  if (next !== size)
-    throw notInProfile(archive, "its central directory is malformed");
-  const byOffset = [...entries].sort((one, other) => one.offset - other.offset);
-  const spanned = new Map<ArchiveEntry, number>();
-  byOffset.forEach((entry, index) => {
-    const ends = byOffset[index + 1]?.offset ?? offset;
-    if (
-      entry.offset + LOCAL_LENGTH + entry.name.length + entry.compressed >
-      ends
-    )
-      throw notInProfile(archive, "its entries overlap");
-    spanned.set(entry, ends);
+      ),
+    held: (path) =>
+      folder !== undefined && under(folder, path)
+        ? `it holds ${path}, in the archives' folder`
+        : !SEALED_FILE.test(path) &&
+            !(layout.inSnapshotSet(path) && !layout.inStoredBytes(path))
+          ? `it holds ${path}, which is no file N9 names for an archive to hold (not a view, a stored document, nor a file the layout gives by itself)`
+          : undefined,
   });
-  return entries.map((entry) => ({
-    ...entry,
-    end: spanned.get(entry) ?? offset,
-  }));
 }
 
 /** The bytes inflated, when they inflate to exactly `size` of them; none otherwise. */
-export async function inflated(
+async function inflated(
   data: Uint8Array,
   size: number,
 ): Promise<Uint8Array | undefined> {
@@ -333,7 +358,7 @@ export async function inflated(
  * naming it and its archive, when the bytes are not those its directory says.
  */
 export async function archiveEntryBytes(
-  files: Files,
+  files: Pick<Files, "read" | "readRange">,
   entry: ArchiveEntry,
 ): Promise<Uint8Array> {
   counted("archives.entries.read");

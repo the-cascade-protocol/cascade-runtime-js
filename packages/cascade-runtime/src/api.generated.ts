@@ -1261,6 +1261,9 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
               "For a FHIR Bundle or NDJSON file, which names no source: the name its source goes by, such as a portal's, stated as its author. Left out, the author is the server the file names, else no one.",
             type: "string",
             minLength: 1,
+            maxLength: 200,
+            pattern:
+              "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f])[\\s\\S]*\\S",
             "x-cascade-path": [
               "prov:used",
               "prov:wasAttributedTo",

@@ -109,7 +109,8 @@ In a browser, `openPod(name, { from })` and the rest differ: see [In a browser](
 ## Bring in an export
 
 On each export or downloaded file the person picks (a C-CDA file, a FHIR Bundle or NDJSON file, or a zip of them as a
-portal hands it out, read as it is), `look` reads its index
+portal hands it out, read as it is; a zip holding both C-CDA and FHIR files, or an Apple Health export's zip, is
+refused, naming why), `look` reads its index
 and writes nothing: one source per hospital server, or per document's custodian,
 with its `name`, a FHIR source's `server`, `records` by kind, a C-CDA's entries
 per `sections` title, the times `received`, and `holdsSubjectsRecords`. Ask the person

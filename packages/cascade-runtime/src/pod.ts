@@ -1109,20 +1109,28 @@ class OpenPod implements Pod {
     if (typeof found === "string") throw new Error(found);
     const { files, name } = found;
     const shown = typeof exported === "string" ? exported : name;
-    let entries: readonly IndexEntry[] | undefined;
+    const read: { name: string; entries: readonly IndexEntry[] }[] = [];
     for (const importer of this.#parts.importers) {
+      let found: readonly IndexEntry[] | undefined;
       try {
-        entries = await importer.index(files, name);
+        found = await importer.index(files, name);
       } catch (error) {
         throw new Error(
           `${importer.name} cannot read ${shown}: ${error instanceof Error ? error.message : String(error)}`,
           { cause: error },
         );
       }
-      if (entries !== undefined) break;
+      if (found !== undefined)
+        read.push({ name: importer.name, entries: found });
     }
-    if (entries === undefined)
+    const [first, ...others] = read;
+    if (first === undefined)
       throw new Error(`no importer of ${this.#importerNames()} reads ${shown}`);
+    if (others.length > 0)
+      throw new Error(
+        `${shown} holds files that ${read.map(({ name }) => name).join(" and ")} each read, and an import reads one kind of export`,
+      );
+    const { entries } = first;
     const { servers, authors } = this.#kept.held.sourcesOf();
     const serversHoldingSubjectsRecords = new Set(
       servers.map((server) => normalised(server)),

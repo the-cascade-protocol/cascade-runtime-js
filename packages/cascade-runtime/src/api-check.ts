@@ -138,6 +138,8 @@ function takes(problem: Problem): string {
       return `is a list of at most ${String(params["limit"])}`;
     case "minLength":
       return `is at least ${String(params["limit"])} character${params["limit"] === 1 ? "" : "s"}`;
+    case "maxLength":
+      return `is at most ${String(params["limit"])} character${params["limit"] === 1 ? "" : "s"}`;
     case "enum":
       return `is one of ${(params["allowedValues"] as unknown[]).map(String).join(", ")}`;
     case "const":

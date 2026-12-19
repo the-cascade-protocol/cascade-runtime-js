@@ -660,14 +660,26 @@ function serverOf(bundle: Record<string, unknown>): string | undefined {
   return base !== self && isFhirBase(base) ? base : undefined;
 }
 
-/** What the import is given, checked: a name with something in it, a time in UTC. */
+/** The most characters a source's name may have, as the vocabulary's import schema bounds it. */
+const MOST_NAME = 200;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
+
+/**
+ * What the import is given, checked: a name with something besides spaces in it, no control character and at most
+ * `MOST_NAME` characters, and a time in UTC.
+ */
 function checkedGiven(given: FileGiven = {}): FileGiven {
   const { sourceName, receivedAt } = given;
-  if (
-    sourceName !== undefined &&
-    (typeof sourceName !== "string" || sourceName.trim() === "")
-  )
-    throw new PullRefused("sourceName is not a name");
+  if (sourceName !== undefined) {
+    if (typeof sourceName !== "string" || sourceName.trim() === "")
+      throw new PullRefused("sourceName is not a name");
+    if (CONTROL.test(sourceName))
+      throw new PullRefused("sourceName holds a control character");
+    if ([...sourceName].length > MOST_NAME)
+      throw new PullRefused(
+        `sourceName is longer than ${MOST_NAME} characters`,
+      );
+  }
   if (receivedAt !== undefined && !isUtc(receivedAt))
     throw new PullRefused("receivedAt is not a time in UTC");
   return {
@@ -676,9 +688,20 @@ function checkedGiven(given: FileGiven = {}): FileGiven {
   };
 }
 
+/** The JSON value of a line, or undefined where it is none. */
+function parsed(line: string): unknown {
+  try {
+    return JSON.parse(line) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The FHIR documents of a file, or of each file of a zip's folder: each Bundle as it is, and every other resource, a
- * line of NDJSON or a `.json` of one, in one Bundle made of them in path and line order. Undefined where it holds none.
+ * line of NDJSON, an item of a JSON list of resources or a `.json` of one, in one Bundle made of them in path and line
+ * order. A `.json` that is no JSON value is read as NDJSON when its first line is a resource, as an app names NDJSON
+ * it saved; a list whose first item is a resource holds no other thing, nor a Bundle. Undefined where it holds none.
  */
 async function fileDocuments(
   files: SavedFiles,
@@ -697,15 +720,15 @@ async function fileDocuments(
     const bytes = await files.read(each);
     if (bytes === undefined) continue;
     const text = new TextDecoder().decode(bytes).replace(/^\uFEFF/, "");
-    if (/\.ndjson$/i.test(each)) {
-      text.split("\n").forEach((line, at) => {
+    const value = /\.ndjson$/i.test(each) ? undefined : json(bytes);
+    if (value === undefined) {
+      const lines = text.split("\n");
+      const first = lines.find((line) => line.trim() !== "");
+      if (!/\.ndjson$/i.test(each) && !isResource(parsed(first ?? "")))
+        continue;
+      lines.forEach((line, at) => {
         if (line.trim() === "") return;
-        let resource: unknown;
-        try {
-          resource = JSON.parse(line);
-        } catch {
-          resource = undefined;
-        }
+        const resource = parsed(line);
         if (!isResource(resource))
           throw new PullRefused(
             `${each}: line ${at + 1} is not a FHIR resource`,
@@ -714,7 +737,21 @@ async function fileDocuments(
       });
       continue;
     }
-    const value = json(bytes);
+    if (Array.isArray(value)) {
+      if (!isResource(value[0])) continue;
+      value.forEach((item, at) => {
+        if (!isResource(item))
+          throw new PullRefused(
+            `${each}: item ${at + 1} is not a FHIR resource`,
+          );
+        if (item.resourceType === "Bundle")
+          throw new PullRefused(
+            `${each}: item ${at + 1} is a Bundle, which a list of resources does not hold`,
+          );
+        loose.push(item);
+      });
+      continue;
+    }
     if (!isResource(value)) continue;
     if (value.resourceType !== "Bundle") {
       loose.push(value);
@@ -786,9 +823,10 @@ export const fhirFile = {
     path: string,
     given?: FileGiven,
   ): Promise<PullDocument[] | undefined> {
-    const checked = checkedGiven(given);
     const documents = await fileDocuments(files, path);
-    return documents?.map((document) => ({
+    if (documents === undefined) return undefined;
+    const checked = checkedGiven(given);
+    return documents.map((document) => ({
       path: document.path,
       bytes: document.bytes,
       mediaType: MEDIA_TYPE,
@@ -802,9 +840,10 @@ export const fhirFile = {
     path: string,
     given?: FileGiven,
   ): Promise<PullIndexEntry[] | undefined> {
-    const { sourceName, receivedAt } = checkedGiven(given);
     const documents = await fileDocuments(files, path);
-    return documents?.flatMap(({ entries, server }) =>
+    if (documents === undefined) return undefined;
+    const { sourceName, receivedAt } = checkedGiven(given);
+    return documents.flatMap(({ entries, server }) =>
       entries.flatMap((entry) => {
         const resource = record(record(entry)?.resource);
         const kind = resource === undefined ? undefined : kindOf(resource);
