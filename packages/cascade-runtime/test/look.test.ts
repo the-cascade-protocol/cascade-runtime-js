@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { openPod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
-import { matchOf, nameOf } from "../src/look.js";
+import { lookedSources, matchOf, nameOf } from "../src/look.js";
 import { assertAnswer } from "./answers.js";
 
 // M2b (cascade-vocabulary runtime/matcher.feature): a file's patient against the profiles counted as the subject's. The
@@ -150,5 +150,27 @@ describe("Looking for an export's patients · pod.look(files, { patients: true }
       sources.map((source) => "patients" in source),
       [false],
     );
+  });
+});
+
+describe("A source's patients � lookedSources", () => {
+  it("shows one row for names that M2b treats as equal, of one day, in the form first seen", () => {
+    const [source] = lookedSources(
+      [
+        {
+          source: "Hospital",
+          patient: { whole: "GUS LINDQVIST", birthDate: "1971-03-18" },
+        },
+        {
+          source: "Hospital",
+          patient: { whole: "Gus Lindqvist", birthDate: "1971-03-18" },
+        },
+      ],
+      { servers: [], authors: [] },
+      [],
+    );
+    assert.deepEqual(source?.patients, [
+      { name: "GUS LINDQVIST", birthDate: "1971-03-18", matches: "unknown" },
+    ]);
   });
 });

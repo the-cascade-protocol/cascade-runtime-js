@@ -194,7 +194,10 @@ export function lookedSources(
         ...(name === undefined ? {} : { name }),
         ...(birthDate === undefined ? {} : { birthDate }),
       };
-      const named = JSON.stringify([name ?? null, birthDate ?? null]);
+      const named = JSON.stringify([
+        name === undefined ? null : folded(name),
+        birthDate ?? null,
+      ]);
       if (!source.patients.has(named))
         source.patients.set(named, {
           ...patient,
