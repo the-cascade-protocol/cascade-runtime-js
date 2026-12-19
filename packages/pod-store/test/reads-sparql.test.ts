@@ -171,6 +171,8 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
           subject.id,
           profile.id,
           String(profile.counted),
+          profile.name ?? "",
+          profile.birthDate ?? "",
         ]),
       ),
   review: (store) =>
