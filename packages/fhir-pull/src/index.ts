@@ -662,6 +662,7 @@ function serverOf(bundle: Record<string, unknown>): string | undefined {
 
 /** The most characters a source's name may have, as the vocabulary's import schema bounds it. */
 const MOST_NAME = 200;
+// eslint-disable-next-line no-control-regex -- refusing control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
 
 /**
