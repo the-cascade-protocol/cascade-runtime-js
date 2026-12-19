@@ -46,6 +46,12 @@ import {
 } from "@cascade-runtime/runtime";
 import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
 import { type Agreement, storeAgreement } from "./pod-tools.js";
+import {
+  countedProfiles,
+  type ExportSource,
+  type LookOptions,
+  lookedSources,
+} from "./look.js";
 import { tellListeners } from "./revision-listeners.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
@@ -77,19 +83,6 @@ const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PAV = "http://purl.org/pav/";
 const TYPE = `${RDF}type`;
 const UUID = "urn:uuid:";
-
-/** A name as a person reads it, its runs of white space one space. */
-function spaced(name: string): string {
-  return name.replace(/\s+/g, " ").trim();
-}
-
-function counted(counts: Map<string, number>, key?: string): void {
-  if (key !== undefined) counts.set(key, (counts.get(key) ?? 0) + 1);
-}
-
-function sorted(counts: Map<string, number>): Record<string, number> {
-  return Object.fromEntries([...counts].sort(([a], [b]) => compared(a, b)));
-}
 
 export type { Exported, ImportProgress } from "@cascade-runtime/runtime";
 
@@ -239,9 +232,13 @@ export interface Pod {
   readonly head: Head | undefined;
   /**
    * The export or download at the path, or the files the app holds of one. It reads the pod's records of the servers and
-   * authors it holds and writes nothing.
+   * authors it holds and writes nothing. With `patients`, each source also names the patients its files are about, each
+   * held against the profiles counted as the subject's (M2b).
    */
-  look(exported: string | Exported): Promise<readonly ExportSource[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions,
+  ): Promise<readonly ExportSource[]>;
   /**
    * A session for the person `requestingPerson` names, which every write is made on: the pod's subject or a related
    * person it holds, by a `person:` reference or IRI, or null for no one, given so on purpose. Nothing defaults, and
@@ -356,24 +353,12 @@ export interface Pod {
   close(): Promise<void>;
 }
 
-/** A source of an export or a download: a hospital's FHIR server, or a document's custodian. */
-export interface ExportSource {
-  /** Where the export says the records came from: the hospital, or the document's custodian. */
-  readonly name?: string;
-  /** A FHIR source's server base URL, normalised as an adapter does. */
-  readonly server?: string;
-  /** How many of each kind. */
-  readonly records: Readonly<Record<string, number>>;
-  /** How many entries each section holds, by its title, where the source has sections. */
-  readonly sections?: Readonly<Record<string, number>>;
-  /** Each time a record was received, in UTC, once each, in order; a document's own date where it gives no time. */
-  readonly received: readonly string[];
-  /**
-   * The pod holds the subject's records from that server or, for a source with none, from a document whose author is
-   * the source.
-   */
-  readonly holdsSubjectsRecords: boolean;
-}
+export type {
+  ExportSource,
+  LookedPatient,
+  LookOptions,
+  PatientMatch,
+} from "./look.js";
 
 export interface Done {
   /** Paths of the files new to the pod, in the order written. */
@@ -495,16 +480,6 @@ export interface Parts {
 interface Export {
   readonly files: Pick<Files, "read" | "list">;
   readonly name: string;
-}
-
-/** A server's base URL as an adapter normalises it: scheme and host lower-cased, every trailing slash removed. */
-function normalised(server: string): string {
-  const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(server);
-  const lowered =
-    parts === null
-      ? server
-      : `${(parts[1] ?? "").toLowerCase()}${(parts[2] ?? "").toLowerCase()}${parts[3] ?? ""}`;
-  return lowered.replace(/\/+$/, "");
 }
 
 function compared(a: string | undefined, b: string | undefined): number {
@@ -713,8 +688,11 @@ class OpenPod implements Pod {
     });
   }
 
-  look(exported: string | Exported): Promise<readonly ExportSource[]> {
-    return this.#next(() => this.#look(exported));
+  look(
+    exported: string | Exported,
+    options: LookOptions = {},
+  ): Promise<readonly ExportSource[]> {
+    return this.#next(() => this.#look(exported, options));
   }
 
   revision(): Promise<string> {
@@ -1135,7 +1113,10 @@ class OpenPod implements Pod {
     return { files: new ExportedFiles(exported, name), name };
   }
 
-  async #look(exported: string | Exported): Promise<ExportSource[]> {
+  async #look(
+    exported: string | Exported,
+    options: LookOptions,
+  ): Promise<ExportSource[]> {
     const found = this.#exportOf(exported);
     if (typeof found === "string") throw new Error(found);
     const { files, name } = found;
@@ -1154,55 +1135,13 @@ class OpenPod implements Pod {
     }
     if (entries === undefined)
       throw new Error(`no importer of ${this.#importerNames()} reads ${shown}`);
-    const { servers, authors } = this.#kept.held.sourcesOf();
-    const serversHoldingSubjectsRecords = new Set(
-      servers.map((server) => normalised(server)),
+    return lookedSources(
+      entries,
+      this.#kept.held.sourcesOf(),
+      options.patients === true
+        ? countedProfiles(this.store.subjects() as StoreSubject[])
+        : undefined,
     );
-    const authorsHoldingSubjectsRecords = new Set(
-      authors.map((author) => spaced(author)),
-    );
-    const sources = new Map<
-      string,
-      {
-        name?: string;
-        server?: string;
-        records: Map<string, number>;
-        sections: Map<string, number>;
-        received: Set<string>;
-      }
-    >();
-    for (const entry of entries) {
-      const server =
-        entry.server === undefined ? undefined : normalised(entry.server);
-      const key = JSON.stringify([entry.source ?? null, server ?? null]);
-      let source = sources.get(key);
-      if (source === undefined) {
-        source = {
-          ...(entry.source === undefined ? {} : { name: entry.source }),
-          ...(server === undefined ? {} : { server }),
-          records: new Map(),
-          sections: new Map(),
-          received: new Set(),
-        };
-        sources.set(key, source);
-      }
-      counted(source.records, entry.kind);
-      counted(source.sections, entry.section);
-      if (entry.received !== undefined) source.received.add(entry.received);
-    }
-    return [...sources.values()]
-      .sort((a, b) => compared(a.name, b.name) || compared(a.server, b.server))
-      .map(({ records, sections, received, ...source }) => ({
-        ...source,
-        records: sorted(records),
-        ...(sections.size === 0 ? {} : { sections: sorted(sections) }),
-        received: [...received].sort(),
-        holdsSubjectsRecords:
-          source.server === undefined
-            ? source.name !== undefined &&
-              authorsHoldingSubjectsRecords.has(spaced(source.name))
-            : serversHoldingSubjectsRecords.has(source.server),
-      }));
   }
 
   /**

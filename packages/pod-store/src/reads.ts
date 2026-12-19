@@ -278,6 +278,10 @@ export interface Profile {
   readonly ref?: string;
   /** Counted as the subject's: a standing About, and no standing NotAbout by a person (M2, M2a). */
   readonly counted: boolean;
+  /** Its current version's first given name and family name, a space between, else its whole name, else the one part it holds (M2b). */
+  readonly name: string | null;
+  /** The date of birth its current version holds, as its source wrote it. */
+  readonly birthDate: string | null;
   readonly judgments: readonly JudgmentRef[];
 }
 
@@ -1569,6 +1573,18 @@ export class Reads {
                AND ${IS_PERSON("j.attributed_to")} AND ${STANDS("j.iri")}`,
           )
           .get(profile, subject);
+        const held = this.db
+          .prepare(
+            `SELECT
+               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'foaf:givenName') AS given,
+               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'foaf:familyName') AS family,
+               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'foaf:name') AS whole,
+               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'cascade:dateOfBirth') AS born
+             FROM current c WHERE c.record = ?`,
+          )
+          .get(profile);
+        const given = held === undefined ? null : text(held, "given");
+        const family = held === undefined ? null : text(held, "family");
         return {
           id: long(profile),
           ...refd("ref", this.#references.of(long(profile))),
@@ -1577,6 +1593,13 @@ export class Reads {
             judgments.some(
               (one) => one.stands && one.verdict === `${CASCADE}About`,
             ),
+          name:
+            given !== null && family !== null
+              ? `${given} ${family}`
+              : ((held === undefined ? null : text(held, "whole")) ??
+                given ??
+                family),
+          birthDate: held === undefined ? null : text(held, "born"),
           judgments,
         };
       });

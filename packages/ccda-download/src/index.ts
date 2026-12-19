@@ -45,7 +45,20 @@ export interface CcdaIndexEntry {
   readonly source?: string;
   readonly section?: string;
   readonly received?: string;
+  readonly patient?: CcdaPatient;
 }
+
+/**
+ * A patientRole's patient as the adapter writes its profile's version: the first given name and the first family name
+ * of its names, and its first birthTime that is a time, as the XSD value it stands for.
+ */
+export interface CcdaPatient {
+  given?: string;
+  family?: string;
+  birthDate?: string;
+}
+
+const NAME_PART = [...PATIENT, "patient", "name"];
 
 interface Section {
   title?: string;
@@ -65,6 +78,8 @@ interface Header {
   custodian?: string;
   readonly custodianIds: CdaId[];
   patients: number;
+  /** Each patientRole's patient, in the order the header gives them. */
+  readonly people: CcdaPatient[];
   patientId?: CdaId;
   readonly sections: Section[];
 }
@@ -146,7 +161,14 @@ export function scopesOf(
  * than that element; it throws where a CDA is not well-formed XML.
  */
 function headerOf(bytes: Uint8Array): Header | undefined {
-  const header: Header = { custodianIds: [], patients: 0, sections: [] };
+  const header: Header = {
+    custodianIds: [],
+    patients: 0,
+    people: [],
+    sections: [],
+  };
+  let part:
+    { depth: number; key: "given" | "family"; text: string } | undefined;
   const path: string[] = [];
   let section: Section | undefined;
   let capture: { depth: number; text: string } | undefined;
@@ -174,7 +196,21 @@ function headerOf(bytes: Uint8Array): Header | undefined {
     else if (at(CUSTODIAN, "id")) {
       const id = idOf(tag);
       if (id !== undefined) header.custodianIds.push(id);
-    } else if (at(PATIENT)) header.patients++;
+    } else if (at(PATIENT)) {
+      header.patients++;
+      header.people.push({});
+    } else if (at([...PATIENT, "patient"], "birthTime")) {
+      const person = header.people.at(-1);
+      const value = tag.attributes.value?.value;
+      const birthDate = value === undefined ? undefined : xsdTimeOf(value);
+      if (person !== undefined && birthDate !== undefined)
+        person.birthDate ??= birthDate;
+    } else if (at(NAME_PART, "given") || at(NAME_PART, "family"))
+      part = {
+        depth: path.length,
+        key: path.at(-1) as "given" | "family",
+        text: "",
+      };
     else if (at(PATIENT, "id") && header.patients === 1)
       header.patientId ??= idOf(tag);
     else if (at(CUSTODIAN, "name") || at(SECTION, "title"))
@@ -186,8 +222,15 @@ function headerOf(bytes: Uint8Array): Header | undefined {
   });
   parser.on("text", (value) => {
     if (capture !== undefined) capture.text += value;
+    if (part !== undefined && part.depth === path.length) part.text += value;
   });
   parser.on("closetag", () => {
+    if (part !== undefined && part.depth === path.length) {
+      const person = header.people.at(-1);
+      const said = part.text.trim();
+      if (person !== undefined && said !== "") person[part.key] ??= said;
+      part = undefined;
+    }
     if (capture !== undefined && capture.depth === path.length) {
       const said = capture.text.replace(/\s+/g, " ").trim();
       if (path.at(-1) === "title" && section !== undefined)
@@ -253,6 +296,45 @@ export function dateOrUtcTimeOf(cdaTime: string): string | undefined {
   return `${new Date(local - offset * 60000).toISOString().slice(0, 19)}Z`;
 }
 
+/**
+ * A CDA time as the XSD value the adapter writes for it: to the hour or finer an `xsd:dateTime`, its minutes and
+ * seconds `00` where it states none; to the day an `xsd:date`, the month an `xsd:gYearMonth`, the year an `xsd:gYear`;
+ * an offset kept with a colon, and zero as `Z`. Undefined where it is no time, or names no such day.
+ */
+export function xsdTimeOf(cdaTime: string): string | undefined {
+  const parts =
+    /^(\d{4})(?:(\d\d)(?:(\d\d)(?:(\d\d)(?:(\d\d)(\d\d(?:\.\d+)?)?)?)?)?)?([+-]\d{4})?$/.exec(
+      cdaTime,
+    );
+  if (parts === null) return undefined;
+  const [, year, month, day, hour, minute, second, offset] = parts as (
+    string | undefined
+  )[];
+  const zone =
+    offset === undefined
+      ? ""
+      : offset.endsWith("0000")
+        ? "Z"
+        : `${offset.slice(0, 3)}:${offset.slice(3)}`;
+  const days = new Date(Date.UTC(Number(year), Number(month ?? 1), 0));
+  if (
+    (month !== undefined && (Number(month) < 1 || Number(month) > 12)) ||
+    (day !== undefined &&
+      (Number(day) < 1 || Number(day) > days.getUTCDate())) ||
+    (hour !== undefined && Number(hour) > 23) ||
+    (minute !== undefined && Number(minute) > 59) ||
+    (second !== undefined && Number(second) >= 60) ||
+    (offset !== undefined &&
+      (Math.abs(Number(offset.slice(0, 3))) > 14 ||
+        Number(offset.slice(3)) > 59))
+  )
+    return undefined;
+  if (month === undefined) return `${year}${zone}`;
+  if (day === undefined) return `${year}-${month}${zone}`;
+  if (hour === undefined) return `${year}-${month}-${day}${zone}`;
+  return `${year}-${month}-${day}T${hour}:${minute ?? "00"}:${second ?? "00"}${zone}`;
+}
+
 function quoted(text: string): string {
   return `"${text
     .replaceAll("\\", "\\\\")
@@ -315,17 +397,20 @@ export const ccdaDownload = {
   ): Promise<CcdaIndexEntry[] | undefined> {
     const found = await read(files, path);
     if (found === undefined) return undefined;
-    const { custodian, effectiveTime, sections } = found.header;
+    const { custodian, effectiveTime, sections, people } = found.header;
     const when =
       effectiveTime === undefined ? undefined : dateOrUtcTimeOf(effectiveTime);
-    return sections.flatMap(({ title, entries }) =>
-      Array.from({ length: entries }, () => ({
-        ...(custodian === undefined || custodian === ""
-          ? {}
-          : { source: custodian }),
-        ...(title === undefined || title === "" ? {} : { section: title }),
-        ...(when === undefined ? {} : { received: when }),
-      })),
-    );
+    const source =
+      custodian === undefined || custodian === "" ? {} : { source: custodian };
+    return [
+      ...people.map((patient) => ({ ...source, patient })),
+      ...sections.flatMap(({ title, entries }) =>
+        Array.from({ length: entries }, () => ({
+          ...source,
+          ...(title === undefined || title === "" ? {} : { section: title }),
+          ...(when === undefined ? {} : { received: when }),
+        })),
+      ),
+    ];
   },
 };

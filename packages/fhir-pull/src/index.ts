@@ -90,6 +90,60 @@ export interface PullIndexEntry {
   readonly kind?: string;
   readonly section?: string;
   readonly received?: string;
+  /** A Patient of the Bundle, or a patientRole of a C-CDA document, as the adapter writes its profile's version. */
+  readonly patient?: {
+    readonly given?: string;
+    readonly family?: string;
+    readonly whole?: string;
+    readonly birthDate?: string;
+  };
+}
+
+/** Text that is more than white space. */
+const said = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "";
+
+/** A FHIR date, a year, a year and month or a day, that names a day there is. */
+function fhirDateOf(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const parts = /^(\d{4})(?:-(\d\d)(?:-(\d\d))?)?$/.exec(value);
+  if (parts === null) return undefined;
+  const [, year, month, day] = parts as (string | undefined)[];
+  if (month === undefined) return value;
+  if (Number(month) < 1 || Number(month) > 12) return undefined;
+  const days = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  return day === undefined || (Number(day) >= 1 && Number(day) <= days)
+    ? value
+    : undefined;
+}
+
+/**
+ * A Patient as the FHIR adapter writes its profile's version: of the names that say anything, the first whose use is
+ * official, else the first, by its first given name, its family and its text (patient-name); its birthDate (day).
+ */
+function patientOf(
+  resource: Record<string, unknown>,
+): NonNullable<PullIndexEntry["patient"]> {
+  const names = (Array.isArray(resource.name) ? resource.name : []).filter(
+    (name: unknown): name is Record<string, unknown> =>
+      typeof name === "object" &&
+      name !== null &&
+      (said((name as Record<string, unknown>).family) ||
+        said((name as Record<string, unknown>).text) ||
+        (Array.isArray((name as Record<string, unknown>).given) &&
+          ((name as Record<string, unknown>).given as unknown[]).some(said))),
+  );
+  const name = names.find(({ use }) => use === "official") ?? names[0];
+  const given = Array.isArray(name?.given)
+    ? (name.given as unknown[]).find(said)
+    : undefined;
+  const birthDate = fhirDateOf(resource.birthDate);
+  return {
+    ...(given === undefined ? {} : { given }),
+    ...(said(name?.family) ? { family: name.family } : {}),
+    ...(said(name?.text) ? { whole: name.text } : {}),
+    ...(birthDate === undefined ? {} : { birthDate }),
+  };
 }
 
 /** What `pull.json` says, once each part of it the import states is checked. */
@@ -572,23 +626,33 @@ export const fhirPull = {
       !Array.isArray(bundle.entry ?? [])
     )
       throw new Error(`${BUNDLE} is not a Bundle`);
-    const records = ((bundle.entry ?? []) as unknown[]).flatMap((entry) => {
-      const resource =
-        typeof entry === "object" && entry !== null
-          ? (entry as { resource?: unknown }).resource
-          : undefined;
-      if (typeof resource !== "object" || resource === null) return [];
-      const kind = kindOf(resource as Record<string, unknown>);
-      if (kind === undefined) return [];
-      return [
-        {
-          source: pull.source,
-          server: pull.fhirBase,
-          kind,
-          received: pull.retrievedAt,
-        },
-      ];
-    });
+    const records = ((bundle.entry ?? []) as unknown[]).flatMap(
+      (entry): PullIndexEntry[] => {
+        const resource =
+          typeof entry === "object" && entry !== null
+            ? (entry as { resource?: unknown }).resource
+            : undefined;
+        if (typeof resource !== "object" || resource === null) return [];
+        if ((resource as { resourceType?: unknown }).resourceType === "Patient")
+          return [
+            {
+              source: pull.source,
+              server: pull.fhirBase,
+              patient: patientOf(resource as Record<string, unknown>),
+            },
+          ];
+        const kind = kindOf(resource as Record<string, unknown>);
+        if (kind === undefined) return [];
+        return [
+          {
+            source: pull.source,
+            server: pull.fhirBase,
+            kind,
+            received: pull.retrievedAt,
+          },
+        ];
+      },
+    );
     const sections: PullIndexEntry[] = [];
     for (const path of new Set(
       pull.documents.flatMap(({ path }) => path ?? []),

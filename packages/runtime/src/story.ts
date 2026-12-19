@@ -45,6 +45,11 @@ export type Happened =
       /** Made on a session for no one, given so on purpose. */
       readonly nobody?: true;
     }
+  | {
+      /** An app's look at a download or a saved pull, `downloads/<name>`, asked for its patients (M2b): it writes nothing. */
+      readonly kind: "look";
+      readonly export: string;
+    }
   | { readonly kind: "runs"; readonly person?: string }
   | { readonly kind: "reference"; readonly name: string }
   | { readonly kind: "matcher"; readonly takes?: string }

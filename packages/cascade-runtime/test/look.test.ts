@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { openPod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { matchOf, nameOf } from "../src/look.js";
+import { assertAnswer } from "./answers.js";
 
 // M2b (cascade-vocabulary runtime/matcher.feature): a file's patient against the profiles counted as the subject's. The
 // names and dates are the rule's own: "gus LINDQVIST" agrees with "Gus Lindqvist", "Lindqvist-Berg" with
@@ -74,12 +75,7 @@ describe("A file's patient against the subject's profiles (M2b)", () => {
       ],
       "unknown",
     ],
-    [
-      "a name alone",
-      { name: "Gus Lindqvist" },
-      [GUS],
-      "unknown",
-    ],
+    ["a name alone", { name: "Gus Lindqvist" }, [GUS], "unknown"],
     [
       "dates that agree where the names do not",
       { name: "Ines Lindqvist", birthDate: "1971-03-18" },
@@ -127,6 +123,7 @@ describe("Looking for an export's patients · pod.look(files, { patients: true }
     const pod = await openPod();
     const sources = await pod.look(await kestrel(), { patients: true });
     await pod.close();
+    await assertAnswer("look", sources);
     assert.deepEqual(
       sources.map(({ name, patients }) => ({ name, patients })),
       [
@@ -148,6 +145,7 @@ describe("Looking for an export's patients · pod.look(files, { patients: true }
     const pod = await openPod();
     const sources = await pod.look(await kestrel());
     await pod.close();
+    await assertAnswer("look", sources);
     assert.deepEqual(
       sources.map((source) => "patients" in source),
       [false],

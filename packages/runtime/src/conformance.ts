@@ -37,6 +37,7 @@ import {
   PERFORMERS,
   type Proposer,
   type Writer,
+  type Looker,
   Replay,
   type Replayed,
   titleOf,
@@ -184,6 +185,8 @@ export interface ConformanceOptions {
   readonly proposer?: Proposer;
   /** Performs a JSON write, which `{someone} writes {name}` steps do; without it, a runtime cannot perform them. */
   readonly writer?: Writer;
+  /** Makes a look for patients, which `the download {name} is looked at for its patients` steps do; without it, a runtime cannot perform them. */
+  readonly looker?: Looker;
   /** The vocabulary's layout, when already read. */
   readonly layout?: Layout;
   /** The vocabulary's shapes, which a kit's check 2 reads; without them, no kit's checks are run. */
@@ -635,6 +638,7 @@ class Run {
             ? {}
             : { proposer: options.proposer }),
           ...(options.writer === undefined ? {} : { writer: options.writer }),
+          ...(options.looker === undefined ? {} : { looker: options.looker }),
           keptStore: options.keptStore,
         }),
       );

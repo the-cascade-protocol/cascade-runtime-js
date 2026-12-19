@@ -7,6 +7,7 @@ import {
   type DownloadFiles,
   isCdaDocument,
   scopesOf,
+  xsdTimeOf,
 } from "../src/index.js";
 
 const CDA = `<?xml version="1.0"?>
@@ -277,6 +278,67 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
 
     it("returns undefined for a time that is not in CDA's form", () => {
       assert.equal(dateOrUtcTimeOf("2025-04-03"), undefined);
+    });
+  });
+
+  /**
+   * A patientRole's patient as the C-CDA adapter writes its profile's version (cascade-bridge-adapter-ccda
+   * tables/patient.yaml): the first given name and the first family name of its names, and its first birthTime that is a
+   * time, read as the adapter's time.rs reads one.
+   */
+  describe("index(files, path), of a document's patients", () => {
+    it("gives an entry for each patientRole, before the sections', with its name parts and date of birth", async () => {
+      const files = {
+        read: (path: string) =>
+          Promise.resolve(
+            path === "two.xml"
+              ? new TextEncoder().encode(`<?xml version="1.0"?>
+<ClinicalDocument xmlns="urn:hl7-org:v3">
+  <recordTarget><patientRole><patient>
+    <name><given> </given><family>Lindqvist</family></name>
+    <name><given>
+      Gus </given><given>Erik</given></name>
+    <birthTime value="1971x"/><birthTime value="19710318"/><birthTime value="1972"/>
+  </patient></patientRole></recordTarget>
+  <recordTarget><patientRole><patient><name><family>Lindqvist</family></name></patient></patientRole></recordTarget>
+  <custodian><assignedCustodian><representedCustodianOrganization><name>Clinic</name></representedCustodianOrganization></assignedCustodian></custodian>
+  <component><structuredBody><component><section><title>Problems</title><entry/></section></component></structuredBody></component>
+</ClinicalDocument>`)
+              : undefined,
+          ),
+      };
+      assert.deepEqual(await ccdaDownload.index(files, "two.xml"), [
+        {
+          source: "Clinic",
+          patient: {
+            family: "Lindqvist",
+            given: "Gus",
+            birthDate: "1971-03-18",
+          },
+        },
+        { source: "Clinic", patient: { family: "Lindqvist" } },
+        { source: "Clinic", section: "Problems" },
+      ]);
+    });
+  });
+
+  describe("xsdTimeOf(cdaTime)", () => {
+    it("gives a CDA time as the XSD value of its precision, an offset kept with a colon and zero as Z", () => {
+      for (const [time, value] of [
+        ["1971", "1971"],
+        ["197103", "1971-03"],
+        ["19710318", "1971-03-18"],
+        ["1971031808", "1971-03-18T08:00:00"],
+        ["197103180830-0500", "1971-03-18T08:30:00-05:00"],
+        ["19710318083015.5+0000", "1971-03-18T08:30:15.5Z"],
+        ["19710318+0530", "1971-03-18+05:30"],
+      ] as const)
+        assert.equal(xsdTimeOf(time), value, time);
+    });
+
+    it("gives nothing for what is no time: a month 13, a day 45, the 29th of February of 1971", () => {
+      for (const time of ["197113", "19710345", "19710229", "1971-03-18", ""])
+        assert.equal(xsdTimeOf(time), undefined, time);
     });
   });
 });
