@@ -109,6 +109,7 @@ export const INPUT_SCHEMAS = {
     class: z.union([string, z.array(string, { error: "a list of strings" })], {
       error: "a word or a list of them",
     }),
+    test: string,
     sort: sortBy,
     order,
     limit: positiveInteger,

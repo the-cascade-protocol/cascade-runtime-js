@@ -414,7 +414,7 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
  * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
  * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result its reference range
- * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, as `labResults` gives them), for a report `results` (the entries
+ * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, as `labResults` gives them) and its `test` key, for a report `results` (the entries
  * of the records it links by `RO_0002351`), and for a report, a note or a lab result its `class`. A word that is none of these is read as a term.
  */
 /** The fields every entry has, which `fields` need not name. */
@@ -656,6 +656,16 @@ export class EntryCalls {
       (word) => oneOf("sort", word, ["name", "date", "unanswered"]) as SortWord,
     );
     if (sorts.includes("unanswered")) this.#answering("unanswered", kinds);
+    if (asked.test !== undefined) {
+      if (typeof asked.test !== "string" || asked.test === "")
+        throw new Refusal(
+          `test is a test's key, a text, not ${JSON.stringify(asked.test)}`,
+        );
+      if (kinds?.length !== 1 || kinds[0] !== "lab-result")
+        throw new Refusal("test is for kind lab-result alone");
+      where.push("test = ?");
+      values.push(asked.test);
+    }
     const descending = oneOf("order", asked.order, ["asc", "desc"]) === "desc";
     // A lone word, or a list of one, is that word, so that its cursor is the one a word has always had.
     const query = {
@@ -669,6 +679,7 @@ export class EntryCalls {
       q: asked.q,
       ...Object.fromEntries(NARROWING.map((filter) => [filter, asked[filter]])),
       notStatus: asked.notStatus,
+      test: asked.test,
       sort: sorts.length === 1 ? sorts[0] : sorts,
       order: descending ? "desc" : "asc",
     };
@@ -1183,6 +1194,7 @@ export class EntryCalls {
       ["abatement", text(row["abatement"])],
       ["sources", Number(row["sources"])],
       ["supplement", Number(row["supplement"]) === 1 ? true : undefined],
+      ["test", text(row["test"])],
       ["codes", codes.get(iri)],
       [
         "takingAnswer",

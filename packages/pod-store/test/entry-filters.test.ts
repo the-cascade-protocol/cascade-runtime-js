@@ -824,7 +824,7 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
     result(
       `Day${n}`,
       `cascade:testName "Potassium" ; cascade:testCode ${loinc("2823-3")} ;
-       cascade:resultClinicallyRelevantTime "2025-01-${String(n + 1).padStart(2, "0")}T00:00:00Z"^^xsd:dateTime`,
+       cascade:resultClinicallyRelevantTime "${new Date(Date.UTC(2025, 0, 1 + n)).toISOString().slice(0, 19)}Z"^^xsd:dateTime`,
     );
 
   let keyed: EntryCalls;

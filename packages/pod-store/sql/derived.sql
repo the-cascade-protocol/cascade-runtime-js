@@ -153,7 +153,10 @@ CREATE TABLE IF NOT EXISTS entry (
   -- What the entry's codes, and a result's value, say it is (src/entry-classes.ts): a report's `ecg`, `imaging` or
   -- `pathology`, a note's `questionnaire`, a lab result's own `ecg`, `questionnaire`, `question` or `text`; none for any other.
   -- The `class` filter and the `class` of a row read it (src/calls.ts), a lab result's with the ECG report that names it.
-  class       TEXT
+  class       TEXT,
+  -- A lab result's test key (the vocabulary's runtime/currency.feature, C10; src/test-key.ts), from its lead's current
+  -- version; none for one that has no key, and for any other kind: the `test` of its row and of `entries`.
+  test        TEXT
 ) STRICT, WITHOUT ROWID;
 -- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '': by the
 -- sort's own key, then the other of date and name, then the entry's name (its iri), so that every order is total and the
@@ -162,6 +165,8 @@ CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), C
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 -- The sort `["unanswered", "date"]`: those no answer stands over (1 - answered) apart from the others, then by date.
 CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answered, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+-- A test's results, a lab result's history, in the date sort's order: the series alone, however many other tests the pod has.
+CREATE INDEX IF NOT EXISTS entry_kind_test ON entry (kind, test, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 
 -- A clinical record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts
 -- in none, with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version,
