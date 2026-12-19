@@ -3,7 +3,7 @@ import { workOutExport } from "./export.js";
 import { lifecycle as lifecycleOf } from "./medications.js";
 import { valuesManyReader, valuesReader } from "./entry-rows.js";
 import { resultValue } from "./result-value.js";
-import type { Agent } from "./reads.js";
+import type { Writer, WriterKind } from "./reads.js";
 import { long, short } from "./terms.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
@@ -104,7 +104,7 @@ export interface RecordFrom {
    * its id and its name: its label, else its record's name, and "the patient" for the pod's subject; an agent nothing
    * names has `name: null`. Never an import's or an entry session's own label, nor a document's custodian.
    */
-  readonly writers: readonly Agent[];
+  readonly writers: readonly Writer[];
   /**
    * The documents the revision came from, each once. A document is named by its content (`id`, a `ni:` IRI) and carries
    * a label, the day it was `retrieved` (the earliest `pav:retrievedOn` it states, as written) and where from
@@ -376,6 +376,16 @@ export class Facts {
            (SELECT named.object FROM current record JOIN other named INDEXED BY other_subject
               ON named.subject = record.version AND named.predicate = 'foaf:name'
             WHERE record.record = ${thing} ORDER BY named.object LIMIT 1)) END`;
+    // What a writer is, from its class: software by prov:SoftwareAgent, an organization by prov:Organization or
+    // cascade:Organization (as an agent's class or its record's kind), a person by prov:Person, cascade:Subject or
+    // cascade:RelatedPerson; none where the pod gives it no such class.
+    const classed = (thing: string, classes: string) =>
+      `EXISTS (SELECT 1 FROM is_a WHERE subject = ${thing} AND class IN (${classes}))`;
+    const writerKind = (thing: string) =>
+      `CASE WHEN ${classed(thing, "'prov:SoftwareAgent'")} THEN 'software'
+         WHEN ${classed(thing, "'prov:Organization', 'cascade:Organization'")}
+           OR EXISTS (SELECT 1 FROM record WHERE iri = ${thing} AND kind = 'cascade:Organization') THEN 'organization'
+         WHEN ${classed(thing, "'prov:Person', 'cascade:Subject', 'cascade:RelatedPerson'")} THEN 'person' END`;
     const fromSql = (batch: boolean) =>
       `WITH asked (record) AS (${batch ? "SELECT value FROM json_each(?)" : "SELECT ?"}), said (record, thing, n, document) AS MATERIALIZED (
          SELECT current.record, act.activity, 1, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
@@ -396,9 +406,10 @@ export class Facts {
            JOIN association wrote ON wrote.iri = made.association
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
            WHERE current.record IN (SELECT record FROM asked) AND wrote.agent IS NOT NULL),
-       described (thing, n, document, said, writer, wrote, retrieved, retrieved_from, session_kind) AS MATERIALIZED (
+       described (thing, n, document, said, writer, writer_kind, wrote, retrieved, retrieved_from, session_kind) AS MATERIALIZED (
          SELECT thing, n, document, CASE WHEN n < 4 THEN ${label("thing")} END,
                 CASE WHEN n >= 3 THEN ${writer("thing")} END,
+                CASE WHEN n >= 3 THEN ${writerKind("thing")} END,
                 CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END,
                 CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
                                       ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END,
@@ -407,7 +418,7 @@ export class Facts {
                   WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:DocumentImport') THEN 'import'
                   WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:HandEntrySession') THEN 'entry' END END
          FROM (SELECT DISTINCT thing, n, document FROM said) said)
-       SELECT said.record, said.n, described.said, described.writer, described.wrote,
+       SELECT said.record, said.n, described.said, described.writer, described.writer_kind, described.wrote,
               CASE WHEN said.n = 2 THEN said.thing END AS document, described.retrieved, described.retrieved_from,
               CASE WHEN said.n = 1 THEN said.thing END AS session, described.session_kind
        FROM said JOIN described ON described.thing IS said.thing AND described.n = said.n AND described.document IS said.document
@@ -723,8 +734,8 @@ export class Facts {
   }
 
   /** The writers among a record's source rows, each once by its id, in the rows' order. */
-  #writersOf(said: readonly Record<string, unknown>[]): Agent[] {
-    const found = new Map<string, Agent>();
+  #writersOf(said: readonly Record<string, unknown>[]): Writer[] {
+    const found = new Map<string, Writer>();
     for (const row of said) {
       if (row["wrote"] === null || row["wrote"] === undefined) continue;
       const id = long(String(row["wrote"]));
@@ -733,6 +744,7 @@ export class Facts {
       found.set(id, {
         id,
         name: name === null || name === undefined ? null : String(name),
+        kind: (row["writer_kind"] as WriterKind | null | undefined) ?? null,
       });
     }
     return [...found.values()];

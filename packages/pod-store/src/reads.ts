@@ -127,6 +127,14 @@ export interface Agent {
   readonly name: string | null;
 }
 
+/** What a writer is, as its class in the pod says; null where the pod gives it none. */
+export type WriterKind = "organization" | "software" | "person";
+
+/** Who wrote a record's current revision: an agent, and what kind it is. */
+export interface Writer extends Agent {
+  readonly kind: WriterKind | null;
+}
+
 /** A model that proposed an act: its IRI, and the text of its label and of its version when it states them. */
 export interface Proposer {
   readonly id: string;

@@ -17,7 +17,7 @@ from the pod's files, and made again from them whenever it is missing or out of 
 - **`src/facts.ts`** is `Facts`, what a screen reads of an entry beyond its list: `labResults` (each result's value and
   unit, and the written value and unit of its reference range's `rangeLow` and `rangeHigh`, where the source states
   them), `medicationHistory`, and `recordFrom`, a record's label and where its current revision came from: `from`, the
-  flat list of names, and beside it `writers` (who wrote it, each an `Agent`: a document's author, or the person who said it in an entry session, never
+  flat list of names, and beside it `writers` (who wrote it, each a `Writer`, an agent with its `kind`: a document's author, or the person who said it in an entry session, never
   the one who typed it nor a document's custodian),
   `documents` (each with its `id`, and its label, the day it was `retrieved` and where `retrievedFrom`, when the import
   wrote them) and `activities` (the imports and entry sessions), each apart.

@@ -145,6 +145,14 @@ export interface Agent {
   readonly name: string | null;
 }
 
+/** What a writer is, as its class in the pod says; null where the pod gives it none. */
+export type WriterKind = "organization" | "software" | "person";
+
+/** Who wrote a record's current revision: an agent, and what kind it is. */
+export interface Writer extends Agent {
+  readonly kind: WriterKind | null;
+}
+
 export interface RecordDocument {
   readonly id: string;
   readonly label?: string;
@@ -163,7 +171,7 @@ export interface RecordFrom {
   readonly label?: string;
   readonly from: readonly string[];
   readonly arrived?: string;
-  readonly writers: readonly Agent[];
+  readonly writers: readonly Writer[];
   readonly documents: readonly RecordDocument[];
   readonly activities: readonly string[];
   readonly sessions: readonly RecordSession[];
