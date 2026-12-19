@@ -1032,20 +1032,24 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
     assert.deepEqual(await files.read("north.json"), document?.bytes);
   });
 
-  it("makes an NDJSON file one Bundle holding each of its resources, in order", async () => {
-    const [document] =
-      (await fhirFile.documents(
-        saved({ "north.ndjson": lines }),
-        "north.ndjson",
-      )) ?? [];
-    const made = JSON.parse(decoder.decode(document!.bytes)) as {
-      resourceType: string;
-      entry: { resource: { id: string } }[];
-    };
-    assert.deepEqual(
-      [made.resourceType, made.entry.map(({ resource }) => resource.id)],
-      ["Bundle", BUNDLE.entry.map(({ resource }) => resource.id)],
-    );
+  it("makes an NDJSON file, by its name or its content, or a JSON list of resources one Bundle holding each, in order", async () => {
+    const files = saved({
+      "north.ndjson": lines,
+      "original.json": lines,
+      "list.json": BUNDLE.entry.map(({ resource }) => resource),
+    });
+    for (const path of ["north.ndjson", "original.json", "list.json"]) {
+      const [document] = (await fhirFile.documents(files, path)) ?? [];
+      const made = JSON.parse(decoder.decode(document!.bytes)) as {
+        resourceType: string;
+        entry: { resource: { id: string } }[];
+      };
+      assert.deepEqual(
+        [made.resourceType, made.entry.map(({ resource }) => resource.id)],
+        ["Bundle", BUNDLE.entry.map(({ resource }) => resource.id)],
+        path,
+      );
+    }
   });
 
   it("reads each Bundle and the NDJSON of a zip's folder, and passes over its other files", async () => {
@@ -1169,8 +1173,18 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
         { receivedAt: "2026-02-30T00:00:00Z" },
       ],
       [saved({ "a.json": BUNDLE }), "a.json", { sourceName: "  " }],
+      [saved({ "a.json": BUNDLE }), "a.json", { sourceName: "North\u0007" }],
+      [saved({ "a.json": BUNDLE }), "a.json", { sourceName: "n".repeat(201) }],
       [saved({ "a.ndjson": `${lines}{"id": "x"}\n` }), "a.ndjson", undefined],
       [saved({ "a.ndjson": `${lines}{not json\n` }), "a.ndjson", undefined],
+      [saved({ "a.json": `${lines}{not json\n` }), "a.json", undefined],
+      [
+        saved({
+          "a.json": [...BUNDLE.entry.map(({ resource }) => resource), 7],
+        }),
+        "a.json",
+        undefined,
+      ],
     ] as const)
       refused.push(
         await fhirFile.documents(files, path, given).then(
@@ -1181,8 +1195,12 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
     assert.deepEqual(refused, [
       "receivedAt is not a time in UTC",
       "sourceName is not a name",
+      "sourceName holds a control character",
+      "sourceName is longer than 200 characters",
       `a.ndjson: line ${BUNDLE.entry.length + 1} is not a FHIR resource`,
       `a.ndjson: line ${BUNDLE.entry.length + 1} is not a FHIR resource`,
+      `a.json: line ${BUNDLE.entry.length + 1} is not a FHIR resource`,
+      `a.json: item ${BUNDLE.entry.length + 1} is not a FHIR resource`,
     ]);
   });
 });

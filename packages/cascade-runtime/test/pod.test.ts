@@ -284,14 +284,15 @@ describe("Importing a zip a portal handed out · pod.look(), session.import()", 
     );
   });
 
-  it("brings in the same records from a zip of a C-CDA document as from the document", async () => {
+  it("brings in the same records from a zip of a C-CDA document, or a zip of that zip, as from the document", async () => {
     const [name, bytes] = documents[0]!;
-    assert.deepEqual(
-      (
-        await recordsOf(new Map([["summary.zip", zipOf([[name, bytes]])]]))
-      ).sort(),
-      (await recordsOf(new Map([[name, bytes]]))).sort(),
-    );
+    const alone = (await recordsOf(new Map([[name, bytes]]))).sort();
+    const zipped = zipOf([[name, bytes]]);
+    for (const zip of [zipped, zipOf([["summary.zip", zipped]])])
+      assert.deepEqual(
+        (await recordsOf(new Map([["download.zip", zip]]))).sort(),
+        alone,
+      );
   });
 
   it("refuses a zip it cannot read, and one that holds no records, naming why", async () => {
@@ -301,15 +302,34 @@ describe("Importing a zip a portal handed out · pod.look(), session.import()", 
       ["torn.zip", xdm.subarray(0, xdm.length - 10)],
       ["notes.zip", zipOf([["notes.txt", "mine"]])],
       ["escape.zip", zipOf([["../summary.xml", documents[0]![1]]])],
+      [
+        "mixed.zip",
+        zipOf([
+          ["summary.xml", documents[0]![1]],
+          ["Condition.ndjson", '{"resourceType": "Condition", "id": "c1"}\n'],
+        ]),
+      ],
+      [
+        "export.zip",
+        zipOf([
+          [
+            "apple_health_export/export.xml",
+            '<?xml version="1.0"?>\n<!DOCTYPE HealthData>\n<HealthData locale="en_US"/>',
+          ],
+          ["apple_health_export/export_cda.xml", documents[0]![1]],
+        ]),
+      ],
     ] as const)
       refused.push(refusal(await session.import(new Map([[name, bytes]]))));
     await pod.close();
     assert.deepEqual(
-      refused.map((why) => why?.replace(/:.*$/s, "")),
+      refused.map((why) => why?.replace(/^(.*?:.*?):.*$/s, "$1")),
       [
-        "torn.zip is no zip",
+        "torn.zip is no zip: it has no end of central directory record",
         "no importer of apple-health-export, ccda-download, fhir-pull, fhir-file reads notes.zip",
-        "escape.zip is no zip",
+        `escape.zip is no zip: it holds "../summary.xml", which is no path`,
+        "mixed.zip holds files that ccda-download and fhir-file each read, and an import reads one kind of export: nothing is imported",
+        "export.zip: it is an Apple Health export, which is read from the folder it unzips to, never from the zip",
       ],
     );
   });
