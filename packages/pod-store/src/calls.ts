@@ -8,7 +8,14 @@ import {
   TakingAnswers,
   type TakingWord,
 } from "./taking-answers.js";
-import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
+import {
+  cursorRevision,
+  fromCursor,
+  oneOf,
+  type Page,
+  pageLimit,
+  toCursor,
+} from "./paging.js";
 import {
   type Included,
   Includes,
@@ -666,8 +673,10 @@ export class EntryCalls {
     ];
     const keys = words.map((word) => SORT_KEYS[word]);
     const order = [...keys, "iri"];
+    // Read on every page, whether or not it has a cursor, so that the queries a page runs do not depend on which page it is.
+    const revision = this.#revision();
     if (asked.cursor !== undefined) {
-      const at = fromCursor(asked.cursor, query, this.#revision());
+      const at = fromCursor(asked.cursor, query);
       if (
         at.length !== order.length ||
         at.some(
@@ -677,6 +686,11 @@ export class EntryCalls {
         )
       )
         throw new Refusal(`not a cursor: ${asked.cursor}`);
+      // After the shape and the query, so that a malformed cursor is malformed whatever the revision.
+      if (cursorRevision(asked.cursor) !== revision)
+        throw new Refusal(
+          "cursor is stale: the pod changed since this page was read, so start again from the first page",
+        );
       where.push(
         `(${order.join(", ")}) ${descending ? "<" : ">"} (${order.map(() => "?").join(", ")})`,
       );
@@ -755,7 +769,7 @@ export class EntryCalls {
                 ),
                 String(last["iri"]),
               ],
-              this.#revision(),
+              revision,
             ),
           }
         : {};

@@ -43,7 +43,6 @@ export function toCursor(
 export function fromCursor(
   cursor: string,
   query: Readonly<Record<string, unknown>>,
-  revision?: number,
 ): unknown[] {
   let read: unknown;
   try {
@@ -62,18 +61,10 @@ export function fromCursor(
     !Array.isArray((read as { key?: unknown }).key)
   )
     throw new Refusal(`not a cursor: ${cursor}`);
-  const {
-    query: of,
-    key,
-    revision: at,
-  } = read as { query?: unknown; key: unknown[]; revision?: unknown };
+  const { query: of, key } = read as { query?: unknown; key: unknown[] };
   if (JSON.stringify(of) !== JSON.stringify(canonical(query)))
     throw new Refusal(
       "this cursor was given for another query: ask again with the same filters and sort, or without a cursor",
-    );
-  if (revision !== undefined && at !== revision)
-    throw new Refusal(
-      "cursor is stale: the pod changed since this page was read, so start again from the first page",
     );
   return key;
 }
@@ -99,4 +90,14 @@ export function oneOf<T extends string>(
   if (!(words as readonly string[]).includes(value))
     throw new Refusal(`${name} is one of ${words.join(", ")}, not ${value}`);
   return value as T;
+}
+
+/** The pod revision a cursor was cut at, or undefined when it holds none; its shape is read by `fromCursor`. */
+export function cursorRevision(cursor: string): unknown {
+  const text = new TextDecoder().decode(
+    Uint8Array.from(atob(cursor.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+      c.charCodeAt(0),
+    ),
+  );
+  return (JSON.parse(text) as { revision?: unknown }).revision;
 }
