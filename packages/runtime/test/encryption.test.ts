@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import vm from "node:vm";
 import { CorePod } from "../src/core-pod.js";
 import {
+  changedHeader,
   checkedKey,
   type DeriveKey,
   EncryptedFiles,
@@ -17,6 +19,7 @@ import {
   openHeader,
   type PodKey,
   SEALED_INDEX,
+  replaceHeader,
   SealedIndex,
   Unopened,
 } from "../src/encryption.js";
@@ -405,6 +408,126 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
             name,
           );
       assert.equal(derive.calls, 0);
+    });
+  });
+
+  describe("changedHeader(header, opening, change, derive)", () => {
+    const parsed = (bytes: Uint8Array) =>
+      JSON.parse(text(bytes)) as {
+        version: string;
+        wraps: Record<string, unknown>[];
+      };
+
+    it("states version 1.4 while the header holds a key wrap and 1.3 once it holds none, and keeps a wrap of a kind it does not know with all its members", async () => {
+      const derive = fastDerive();
+      const { bytes } = await newHeader(SECRET, derive);
+      const unknown = {
+        by: "from-later",
+        label: null,
+        createdAt: null,
+        more: { than: ["this"] },
+      };
+      const { wraps, ...rest } = parsed(bytes);
+      const held = encoded(
+        JSON.stringify({ ...rest, wraps: [unknown, ...wraps] }),
+      );
+      const added = await changedHeader(held, SECRET, { add: KEY }, derive);
+      assert.equal(parsed(added.bytes).version, "1.4");
+      assert.deepEqual(parsed(added.bytes).wraps[0], unknown);
+      const id = added.method?.id;
+      assert.ok(id !== undefined);
+      const removed = await changedHeader(
+        added.bytes,
+        SECRET,
+        { remove: id },
+        derive,
+      );
+      assert.equal(parsed(removed.bytes).version, "1.3");
+      assert.deepEqual(parsed(removed.bytes).wraps, [unknown, ...wraps]);
+    });
+
+    it("refuses a seventh passphrase, and a header of a version before 1.3", async () => {
+      const derive = fastDerive();
+      let { bytes } = await newHeader(SECRET, derive);
+      for (let more = 1; more < 6; more++)
+        ({ bytes } = await changedHeader(
+          bytes,
+          SECRET,
+          { add: `${SECRET} ${more}` },
+          derive,
+        ));
+      await assert.rejects(
+        changedHeader(bytes, SECRET, { add: "a seventh" }, derive),
+        (error) =>
+          error instanceof Refusal && /more than 6/.test(error.message),
+      );
+      const { wraps } = parsed(bytes);
+      const earlier = encoded(
+        JSON.stringify({ version: "1.1", algorithm: "aes-256-gcm", wraps }),
+      );
+      await assert.rejects(
+        changedHeader(earlier, SECRET, { add: KEY }, derive),
+        (error) =>
+          error instanceof Refusal && /open the pod once/.test(error.message),
+      );
+    });
+  });
+
+  describe("replaceHeader(files, held, bytes)", () => {
+    async function headers() {
+      const derive = fastDerive();
+      const { bytes: held } = await newHeader(SECRET, derive);
+      const { bytes } = await changedHeader(held, SECRET, { add: KEY }, derive);
+      return { held, bytes };
+    }
+
+    it("writes nothing over a header that is no longer the one the change was made from", async () => {
+      const { held, bytes } = await headers();
+      const { bytes: other } = await newHeader(SECRET, fastDerive());
+      const files = new MemoryFiles("urn:test:pod/");
+      await files.write(HEADER, other);
+      await assert.rejects(replaceHeader(files, held, bytes), Refusal);
+      assert.equal(text(await files.read(HEADER)), text(other));
+    });
+
+    it("puts the earlier header back when the new one does not read back as written", async () => {
+      const { held, bytes } = await headers();
+      class CutShort extends MemoryFiles {
+        cut = true;
+        override async replace(
+          path: string,
+          written: Uint8Array,
+          holds: Uint8Array | undefined,
+        ) {
+          const whole = this.cut ? written.subarray(0, 40) : written;
+          this.cut = false;
+          return super.replace(path, whole, holds);
+        }
+      }
+      const files = new CutShort("urn:test:pod/");
+      await files.write(HEADER, held);
+      await assert.rejects(replaceHeader(files, held, bytes), /put back/);
+      assert.equal(text(await files.read(HEADER)), text(held));
+    });
+
+    it("has the folder flush the new header's bytes before they are at its path", async () => {
+      const { held, bytes } = await headers();
+      const folder = await mkdtemp(join(tmpdir(), "replace-header-"));
+      try {
+        const files = new FolderFiles(folder);
+        await files.write(HEADER, held);
+        const flushed: string[] = [];
+        const writeFlushed = files.writeFlushed.bind(files);
+        files.writeFlushed = (path, written) => {
+          flushed.push(path);
+          return writeFlushed(path, written);
+        };
+        await replaceHeader(files, held, bytes);
+        assert.deepEqual(flushed, [HEADER]);
+        assert.equal(text(await files.read(HEADER)), text(bytes));
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
     });
   });
 

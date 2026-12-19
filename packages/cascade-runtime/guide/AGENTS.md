@@ -104,6 +104,15 @@ words pay on every opening, and opens with that key alone.
 A string, or bytes that are not 32 or read as text, throws a `TypeError`:
 words or a passphrase are always the `secret`.
 
+A sealed pod can open more than one way: six words on paper beside an app's key, say. Each is an unlock method, and
+changing one writes the pod's header alone, whatever the pod's size. Close the pod first. `opening` is what opens it
+now, `{ secret }` or `{ key }`, and so is what is added. `await unlockMethods(folder)` lists them, each with its `id`, asking for no secret.
+`await addUnlockMethod(folder, opening, adding)` adds one and gives it; adding what opens the pod already changes
+nothing, so a run over many pods that stopped can be run again.
+`await replaceUnlockMethod(folder, opening, id, replacement)` is how a person's words are changed.
+`await removeUnlockMethod(folder, opening, id)` takes one away, opened with one that stays, so the last is never removed.
+Neither shuts out an earlier copy of the pod, which still opens as it did. These four are in Node alone.
+
 In a browser, `openPod(name, { from })` and the rest differ: see [In a browser](#in-a-browser). The reference tables an app shows, and how it sets its own, are under [The reference tables](#the-reference-tables).
 
 ## Bring in an export

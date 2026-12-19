@@ -5,7 +5,14 @@ import { resolved } from "./node/resolved.js";
 import { acceptOptions } from "./options.js";
 import { checkedOutcome, startedOutcome } from "./outcomes.js";
 import type { Phase } from "./phase.js";
-import { checkFolderSecret, openFolderPod } from "./node/folder-pod.js";
+import type { UnlockMethod } from "@cascade-runtime/runtime";
+import type { Unlocking } from "./encrypted.js";
+import {
+  changeFolderMethods,
+  checkFolderSecret,
+  folderMethods,
+  openFolderPod,
+} from "./node/folder-pod.js";
 import type { KeepStore, Pod } from "./pod.js";
 import { CHECK_ON_OPEN_MS, type Tables } from "./tables.js";
 
@@ -76,6 +83,7 @@ export * from "./tools.js";
 export {
   newPodKey,
   Refusal,
+  type UnlockMethod,
   Unopened,
   type UnopenedOutcome,
 } from "@cascade-runtime/runtime";
@@ -278,4 +286,68 @@ export async function checkSecret(
   secret: string,
 ): Promise<boolean> {
   return checkFolderSecret({ derive: argon2id }, folder, secret);
+}
+
+export type { Unlocking } from "./encrypted.js";
+
+/**
+ * The ways the encrypted pod in `folder` opens, in its header's order: each its `id`, whether it is a `passphrase` or a
+ * `key`, and when it was made. Reads only the pod's header, which is in the clear, so it asks for no secret. Throws
+ * `Unopened`, `not encrypted`, for a folder with no header.
+ */
+export function unlockMethods(folder: string): Promise<UnlockMethod[]> {
+  return folderMethods(folder);
+}
+
+/**
+ * Adds a second way into the encrypted pod in `folder`, opened with `opening`, and gives it: `adding` opens the pod from
+ * then on, beside what opened it before. Adding what opens the pod already changes nothing and gives that method, so a
+ * run over many pods that stopped can be run again. As `replaceUnlockMethod` and `removeUnlockMethod`, it writes the
+ * pod's header alone, whole or not at all, once the new header is shown to open. Close the pod first, and change one
+ * pod's methods from one process at a time: an opening made before the change refuses its next write, saying to open
+ * the pod again.
+ */
+export async function addUnlockMethod(
+  folder: string,
+  opening: Unlocking,
+  adding: Unlocking,
+): Promise<UnlockMethod> {
+  return made(await changeFolderMethods(folder, opening, { add: adding }));
+}
+
+/**
+ * Puts `replacement` in place of the method `id` of the encrypted pod in `folder`, as when a person changes their words,
+ * and gives the new one. `opening` may be the method replaced or any other. A copy of the pod made before still opens
+ * with the old one, and so does this pod for whoever kept its old header: the data key is the same.
+ */
+export async function replaceUnlockMethod(
+  folder: string,
+  opening: Unlocking,
+  id: string,
+  replacement: Unlocking,
+): Promise<UnlockMethod> {
+  return made(
+    await changeFolderMethods(folder, opening, {
+      replace: id,
+      with: replacement,
+    }),
+  );
+}
+
+/**
+ * Removes the method `id` from the encrypted pod in `folder`. `opening` must be a method that stays, which shows that
+ * one works; so the last is never removed. An earlier copy still opens with it, as `replaceUnlockMethod` says.
+ */
+export async function removeUnlockMethod(
+  folder: string,
+  opening: Unlocking,
+  id: string,
+): Promise<void> {
+  await changeFolderMethods(folder, opening, { remove: id });
+}
+
+function made(method: UnlockMethod | undefined): UnlockMethod {
+  if (method === undefined)
+    throw new Error("a change that adds gave no method");
+  return method;
 }
