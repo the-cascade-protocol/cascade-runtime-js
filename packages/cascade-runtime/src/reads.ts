@@ -10,7 +10,14 @@ export interface Page<T> {
 
 /** A join `include` reads for each entry, beside its fields. */
 export type Include =
-  "lead" | "members" | "history" | "from" | "report" | "results" | "notes";
+  | "lead"
+  | "members"
+  | "history"
+  | "from"
+  | "judgments"
+  | "report"
+  | "results"
+  | "notes";
 
 /** An include by its name, or with the `fields` it gives; without `fields`, every one. */
 export type IncludeAsked =
@@ -238,6 +245,8 @@ export interface EntrySummary {
   readonly members?: readonly MemberIncluded[];
   readonly history?: Omit<MedicationHistory, "entry">;
   readonly from?: RecordFrom;
+  readonly judgments?: readonly JudgedMember[];
+  readonly ingredientName?: string | readonly string[];
   readonly report?: ReportShown;
   readonly notes?: readonly NoteShown[];
   readonly [field: string]:
@@ -250,6 +259,7 @@ export interface EntrySummary {
     | readonly MemberIncluded[]
     | Omit<MedicationHistory, "entry">
     | RecordFrom
+    | readonly JudgedMember[]
     | ReportShown
     | readonly ResultIncluded[]
     | readonly NoteShown[]
@@ -277,6 +287,8 @@ export interface EntryShown extends EntryListed {
   readonly lead?: LeadShown;
   readonly history?: Omit<MedicationHistory, "entry">;
   readonly from?: RecordFrom;
+  readonly judgments?: readonly JudgedMember[];
+  readonly ingredientName?: string | readonly string[];
   readonly report?: ReportShown;
   readonly results?: readonly ResultIncluded[];
   readonly notes?: readonly NoteShown[];
@@ -312,6 +324,23 @@ export interface JudgmentRef {
   readonly earlier?: string;
   readonly earlierRef?: string;
   readonly members?: readonly string[];
+}
+
+/** `include: judgments`: a member of an entry and the judgments that name it, or a revision of it, and stand. */
+export interface JudgedMember {
+  readonly record: string;
+  readonly ref?: string;
+  readonly judgments: readonly JudgmentRef[];
+}
+
+/** Why `candidates` offers an entry as the same medicine as one asked, in the order it lists them. */
+export type CandidateReason =
+  "same-code" | "prior-prescription" | "same-product-code";
+
+/** A medication entry `candidates` offers: its row with its default fields, the asked entry it is for, and why. */
+export interface Candidate extends EntrySummary {
+  readonly for: string;
+  readonly reason: CandidateReason;
 }
 
 export interface RecordRead {
@@ -397,6 +426,10 @@ export type ReadAsk =
   | { readonly read: "import"; readonly id: string }
   | { readonly read: "entriesOf"; readonly records: readonly string[] }
   | {
+      readonly read: "candidates";
+      readonly entry: string | readonly string[];
+    }
+  | {
       readonly read: "notes";
       readonly limit?: number;
       readonly cursor?: string;
@@ -411,6 +444,7 @@ export interface ReadAnswers {
   readonly imports: Page<ImportRow>;
   readonly import: ImportRead | null;
   readonly entriesOf: EntryOf[];
+  readonly candidates: Candidate[];
   readonly notes: Page<NoteListed>;
 }
 

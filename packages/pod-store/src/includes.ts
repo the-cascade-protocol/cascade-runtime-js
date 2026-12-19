@@ -3,7 +3,7 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
 import { valuesManyReader } from "./entry-rows.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
-import { KINDS, type Reads } from "./reads.js";
+import { type JudgmentRef, KINDS, type Reads } from "./reads.js";
 import type { ShortReferences } from "./short-references.js";
 import {
   keyOf,
@@ -21,6 +21,7 @@ export const INCLUDES = [
   "members",
   "history",
   "from",
+  "judgments",
   "report",
   "results",
   "notes",
@@ -293,12 +294,22 @@ export interface ResultIncluded extends ReportShown {
   readonly rangeHighUnit?: string;
 }
 
+/** `include: judgments`: a member of an entry and the judgments that name it, or a revision of it, and stand. */
+export interface JudgedMember {
+  readonly record: string;
+  readonly ref?: string;
+  /** As `record(id).judgments` lists them, those that stand alone, oldest first. */
+  readonly judgments: readonly JudgmentRef[];
+}
+
 /** What the includes add to an entry. */
 export interface Included {
   readonly lead?: LeadShown;
   readonly members?: readonly MemberIncluded[];
   readonly history?: Omit<MedicationHistory, "entry">;
   readonly from?: RecordFrom;
+  /** Each member, the lead first, with the judgments that stand naming it. */
+  readonly judgments?: readonly JudgedMember[];
   /** The newest report, by its date and then its entry's id, that names one of the entry's records; none when no report does. */
   readonly report?: ReportShown;
   /** The entries of the records the report names, by id, each once; left out when it names none. */
@@ -369,6 +380,7 @@ export class Includes {
   readonly #resultsOf;
   readonly #notesOf;
   readonly #noteReader;
+  readonly #judged;
 
   constructor(
     readonly db: Database,
@@ -444,6 +456,29 @@ export class Includes {
        ORDER BY found.entry, found.note`,
     );
     this.#noteReader = new NoteReader(db, references);
+    // Each member of the page's entries, the lead first, with each judgment naming it or a revision of it that stands
+    // (none taken back: the derived `taken_back`), and the members of each, by the index on a judgment's members.
+    this.#judged = db.prepare(
+      `WITH asked (entry, record, lead) AS (
+         SELECT member.entry, member.record, member.record = entry.lead
+         FROM json_each(?) wanted
+         CROSS JOIN entry ON entry.iri = wanted.value
+         CROSS JOIN entry_member member ON member.entry = entry.iri),
+       named (entry, record, judgment) AS (
+         SELECT asked.entry, asked.record, said.judgment
+         FROM asked CROSS JOIN judgment_member said ON said.member = asked.record
+         UNION
+         SELECT asked.entry, asked.record, said.judgment
+         FROM asked CROSS JOIN revision ON revision.record = asked.record
+         CROSS JOIN judgment_member said ON said.member = revision.iri)
+       SELECT asked.entry, asked.record, j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, j.earlier_member,
+              (SELECT json_group_array(each.member) FROM judgment_member each WHERE each.judgment = j.iri) AS members
+       FROM asked
+       LEFT JOIN named ON named.entry = asked.entry AND named.record = asked.record
+       LEFT JOIN judgment j ON j.iri = named.judgment
+         AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = j.iri)
+       ORDER BY asked.entry, asked.lead DESC, asked.record, j.generated_at_instant, j.iri`,
+    );
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
     this.#labels = db.prepare(
       `SELECT wanted.value AS thing,
@@ -487,6 +522,9 @@ export class Includes {
           ) as Omit<MedicationHistory, "entry">,
         });
       }
+    if (include.names.includes("judgments"))
+      for (const [entry, judgments] of this.#judgedOf(asked))
+        add(entry, { judgments });
     if (include.names.includes("report"))
       for (const [entry, report] of this.#reports(
         asked,
@@ -511,6 +549,67 @@ export class Includes {
         const shown = from.get(lead);
         if (shown !== undefined) add(iri, { from: shown });
       }
+    }
+    return found;
+  }
+
+  /** Each entry's members with the judgments that stand naming them, in one query and one for the references. */
+  #judgedOf(entries: readonly string[]): Map<string, JudgedMember[]> {
+    const rows = this.#judged.all(JSON.stringify(entries));
+    const membersOf = (row: Row): string[] =>
+      row["iri"] === null || row["iri"] === undefined
+        ? []
+        : (JSON.parse(String(row["members"])) as string[]).map(long).sort();
+    const optional = (row: Row, column: string): string | undefined =>
+      row[column] === null || row[column] === undefined
+        ? undefined
+        : long(String(row[column]));
+    const references = this.references.ofMany(
+      rows.flatMap((row) => [
+        long(String(row["record"])),
+        ...[row["iri"], row["from_member"], row["earlier_member"]].flatMap(
+          (each) =>
+            each === null || each === undefined ? [] : [long(String(each))],
+        ),
+        ...membersOf(row),
+      ]),
+    );
+    const refOf = (key: string, name: string | undefined) =>
+      name === undefined ? {} : refd(key, references.get(name));
+    const found = new Map<string, JudgedMember[]>();
+    for (const row of rows) {
+      const entry = String(row["entry"]);
+      const record = long(String(row["record"]));
+      let members = found.get(entry);
+      if (members === undefined) found.set(entry, (members = []));
+      let member = members.at(-1);
+      if (member?.record !== record) {
+        member = { record, ...refOf("ref", record), judgments: [] };
+        members.push(member);
+      }
+      if (row["iri"] === null || row["iri"] === undefined) continue;
+      const id = long(String(row["iri"]));
+      const from = optional(row, "from_member");
+      const earlier = optional(row, "earlier_member");
+      const refs = membersOf(row).map((each) => references.get(each));
+      (member.judgments as JudgmentRef[]).push({
+        id,
+        ...refOf("ref", id),
+        verdict: optional(row, "verdict") ?? null,
+        by: optional(row, "attributed_to") ?? null,
+        at:
+          row["generated_at"] === null || row["generated_at"] === undefined
+            ? null
+            : String(row["generated_at"]),
+        stands: true,
+        ...(from === undefined ? {} : { from, ...refOf("fromRef", from) }),
+        ...(earlier === undefined
+          ? {}
+          : { earlier, ...refOf("earlierRef", earlier) }),
+        ...(refs.length > 0 && refs.every((each) => each !== undefined)
+          ? { members: refs as string[] }
+          : {}),
+      });
     }
     return found;
   }
@@ -900,3 +999,10 @@ export function resultOf(row: Row): Map<string, string | readonly string[]> {
   }
   return found;
 }
+
+/** `{ [key]: reference }` of a thing that has one, else nothing. */
+const refd = (
+  key: string,
+  reference: string | undefined,
+): Record<string, string> =>
+  reference === undefined ? {} : { [key]: reference };
