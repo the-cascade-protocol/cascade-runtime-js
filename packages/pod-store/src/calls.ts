@@ -95,8 +95,15 @@ const FLAGS: readonly (readonly [
 /** The classes each kind has, in the words `class` takes, in their order of precedence. */
 const CLASSES: Readonly<Record<string, readonly string[]>> = {
   report: ["ecg", "imaging", "pathology", "other"],
-  note: ["questionnaire", "other"],
-  "lab-result": ["ecg", "questionnaire", "question", "text", "other"],
+  note: ["ecg", "imaging", "questionnaire", "other"],
+  "lab-result": [
+    "ecg",
+    "pathology-section",
+    "questionnaire",
+    "question",
+    "text",
+    "other",
+  ],
 };
 
 /** The kinds that have classes, as the `entry` table names them. */
@@ -114,10 +121,26 @@ const ECG_RESULT = `EXISTS (SELECT 1 FROM entry_member own
   CROSS JOIN entry ecg ON ecg.iri = filed.entry AND ecg.lead = current.record AND ecg.kind = 'cascade:DiagnosticReport' AND ecg.class = 'ecg'
   WHERE own.entry = entry.iri)`;
 
+/**
+ * Whether a report none of whose own codes classes it names a result that is a pathology report's section: the join
+ * `include: results` makes, from the report's lead's current version to the entries of the records it links.
+ */
+const PATHOLOGY_REPORT = `(entry.class IS NULL AND EXISTS (SELECT 1 FROM current named
+  CROSS JOIN other link INDEXED BY other_subject ON link.subject = named.version AND link.predicate = '${HAS_RESULT}'
+  CROSS JOIN entry_member filed ON filed.record = link.object
+  CROSS JOIN entry section ON section.iri = filed.entry AND section.kind = '${CLASSED_KINDS["lab-result"]}' AND section.class = 'pathology-section'
+  WHERE named.record = entry.lead))`;
+
+/** Of each kind that has one, the word a join gives a row beside its own class, and that join: a lab result an ECG report names, a report that names a pathology report's section. */
+const JOINED: Readonly<Record<string, readonly [string, string]>> = {
+  "lab-result": ["ecg", ECG_RESULT],
+  report: ["pathology", PATHOLOGY_REPORT],
+};
+
 /** The word a row of the `entry` table carries as `class`, the one the `class` filter keeps it by: none for a kind that has none. */
 const CLASS_WORD = `CASE entry.kind
   WHEN '${CLASSED_KINDS["lab-result"]}' THEN CASE WHEN entry.class = 'ecg' OR ${ECG_RESULT} THEN 'ecg' ELSE COALESCE(entry.class, 'other') END
-  WHEN '${CLASSED_KINDS["report"]}' THEN COALESCE(entry.class, 'other')
+  WHEN '${CLASSED_KINDS["report"]}' THEN CASE WHEN ${PATHOLOGY_REPORT} THEN 'pathology' ELSE COALESCE(entry.class, 'other') END
   WHEN '${CLASSED_KINDS["note"]}' THEN COALESCE(entry.class, 'other') END`;
 
 /** The words `sort` takes, and the expression of the `entry` table each orders by. */
@@ -203,10 +226,11 @@ interface Narrowing {
   readonly notSupplement?: boolean;
   /**
    * Only entries of this class, or of any in a list, for one kind that has classes (`CLASSES`): what the entry's codes say
-   * it is, and a lab result's value, never its name. A report is an `ecg`, `imaging` or `pathology`, in that order; a note a
+   * it is, and a lab result's value, never its name. A report is an `ecg`, `imaging` or `pathology` (its code, or a
+   * pathology report's section it names), in that order; a note an `ecg`, `imaging`, by a report's codes, or a
    * `questionnaire`'s form; a lab result an `ecg` (an ECG measurement's code, or a result an ECG report names), a
-   * screen's total (`questionnaire`), a `question` (49541-6), or `text` (a value that is no number and runs over a line or
-   * 40 characters), in that order; `other` for none of its kind's.
+   * `pathology-section` (a pathology report's section's code), a screen's total (`questionnaire`), a `question` (49541-6),
+   * or `text` (a value that is no number and runs over a line or 40 characters), in that order; `other` for none of its kind's.
    */
   readonly class?: string | readonly string[];
 }
@@ -1009,13 +1033,14 @@ export class EntryCalls {
           throw new Refusal(
             `class of a ${kind} is one of ${classes.join(", ")}, not ${JSON.stringify(word)}`,
           );
-      // A lab result's `ecg` is its own class or the ECG report that names it; every other word is its own class, or `other`
-      // for none, when no ECG report names it. The join is read only for the rows the class column has not decided.
-      const link = kind === "lab-result" ? ECG_RESULT : "0";
-      const rest = (words as string[]).filter((word) => word !== "ecg");
+      // A lab result's `ecg` is its own class or the ECG report that names it, and a report's `pathology` its own class or a
+      // pathology report's section it names; every other word is its own class, or `other` for none, when the join does not
+      // hold. The join is read only for the rows the class column has not decided.
+      const [joined, link] = JOINED[kind] ?? ["", "0"];
+      const rest = (words as string[]).filter((word) => word !== joined);
       const tests = [
         ...(rest.length < words.length
-          ? [`(${table}class = 'ecg' OR ${link})`]
+          ? [`(${table}class = '${joined}' OR ${link})`]
           : []),
         ...(rest.length > 0
           ? [

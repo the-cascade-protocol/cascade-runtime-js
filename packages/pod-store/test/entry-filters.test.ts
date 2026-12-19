@@ -156,6 +156,7 @@ before(async () => {
      ${report("Chest X-ray", undefined, "Clear.")}
      ${report("Spine film", "18748-4", undefined, `; ${LINK} :lPathComment`)}
      ${report("Pap test", undefined, undefined, `; ${LINK} :lInterpretation , :lGlucose`)}
+     ${report("Basic panel", undefined, undefined, `; ${LINK} :lGlucose`)}
      ${report("CT chest", "24627-2")}
      ${report("Surgical pathology", "11529-5")}
      ${report("Bone film with biopsy", ["18748-4", "11526-1"])}
@@ -329,6 +330,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       "Electrocardiogram",
     ]);
     assert.deepEqual(names({ kind: "report", hasText: false }), [
+      "Basic panel",
       "Blank summary",
       "Bone film with biopsy",
       "CT chest",
@@ -363,13 +365,14 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     assert.deepEqual(
       names({ kind: "report", class: "other" }),
       [
+        "Basic panel",
         "Blank summary",
         "Chest X-ray",
         "Discharge summary",
         "Electrocardiogram",
         "Empty summary",
       ],
-      "a name that says ECG or X-ray, with no code, says nothing",
+      "a name that says ECG or X-ray, with no code, says nothing, nor a result named that is no section",
     );
     assert.deepEqual(
       names({ kind: "report", class: ["ecg", "imaging"], hasText: true }),
@@ -470,7 +473,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       sort: "name",
     } as const;
     const whole = calls.entries({ ...asked, limit: 500 }).items;
-    assert.equal(whole.length, 16);
+    assert.equal(whole.length, 17);
     assert.deepEqual(
       whole.map(({ name }) => name),
       whole.map(({ name }) => name).sort(),
