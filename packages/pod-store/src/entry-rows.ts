@@ -11,6 +11,7 @@ import {
   reportClass,
   saysNoneKnown,
 } from "./entry-classes.js";
+import { testKey } from "./test-key.js";
 
 /**
  * What a kind's version says that a list shows, by the property that says it. A kind not listed here has entries with
@@ -289,6 +290,8 @@ export interface EntryRow {
     | "question"
     | "text"
     | null;
+  /** A lab result's test key (`test-key.ts`), from its lead's current version; none for one with no key and any other kind. */
+  readonly test: string | null;
   /** A lab result's reference range: each bound's written value and unit, as the lab results view gives them. */
   readonly range: {
     readonly low: string | null;
@@ -409,7 +412,7 @@ export class EntryRows {
        JOIN entry_member other ON other.record = later.record AND other.entry = member.entry`,
     );
     this.#said = db.prepare(
-      `SELECT other.subject AS version, other.predicate, other.object
+      `SELECT other.subject AS version, other.predicate, other.object, other.datatype
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN current ON current.record = member.record
@@ -460,8 +463,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, supplement, class)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, supplement, class, test)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -535,6 +538,7 @@ export class EntryRows {
             row.noneKnown ? 1 : 0,
             row.supplement ? 1 : 0,
             row.class,
+            row.test,
           );
         }
       }
@@ -575,6 +579,7 @@ export class EntryRows {
     const said = new Map<string, Map<string, string>>();
     // Every code and text a version states, which the classes read all of: the first of a property is no rule for them.
     const stated = new Map<string, Map<string, string[]>>();
+    const otherCodes = new Map<string, { code: string; datatype: string }[]>();
     for (const row of this.#said.all()) {
       const version = String(row["version"]);
       let of = said.get(version);
@@ -589,6 +594,11 @@ export class EntryRows {
           String(row["object"]),
         ]);
       }
+      if (predicate === "cascade:testCodeInOtherSystem")
+        otherCodes.set(version, [
+          ...(otherCodes.get(version) ?? []),
+          { code: String(row["object"]), datatype: String(row["datatype"]) },
+        ]);
     }
     const answered = new Set(
       this.#answered.all(...TAKING_VERDICTS).map((row) => String(row["entry"])),
@@ -606,6 +616,16 @@ export class EntryRows {
         entered: of.every((member) => member.handEntered === 1),
       });
     }
+    for (const [entry, row] of rows)
+      if (row.kind === LAB_RESULT)
+        rows.set(entry, {
+          ...row,
+          test: testKey(
+            stated.get(row.leadVersion)?.get("cascade:testCode") ?? [],
+            otherCodes.get(row.leadVersion) ?? [],
+            said.get(row.leadVersion)?.get("cascade:testName") ?? null,
+          ),
+        });
     return this.#withClasses(this.#withResults(rows, written), written, stated);
   }
 
@@ -863,6 +883,7 @@ function rowOf(
     noneKnown: false,
     supplement: false,
     class: null,
+    test: null,
     range: { low: null, lowUnit: null, high: null, highUnit: null },
   };
 }

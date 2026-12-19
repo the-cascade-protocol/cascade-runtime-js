@@ -225,6 +225,7 @@ export const INPUTS: Readonly<
     noneKnown: boolean,
     notSupplement: boolean,
     class: oneOrWords,
+    test: string,
     sort: sortBy,
     order,
     limit: positiveInteger,

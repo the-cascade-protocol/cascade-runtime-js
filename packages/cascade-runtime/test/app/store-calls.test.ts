@@ -120,6 +120,40 @@ describe("the app's API over a pod that keeps a store", () => {
     );
   });
 
+  it("takes a lab result's test key, and lists the results of that test and no other", async () => {
+    const rows = (
+      await api.entries({
+        pod: "priya",
+        kind: "lab-result",
+        fields: ["test"],
+        limit: 500,
+      })
+    ).items as readonly { test?: string }[];
+    const counted = new Map<string, number>();
+    for (const { test } of rows)
+      if (test !== undefined) counted.set(test, (counted.get(test) ?? 0) + 1);
+    const [test, results] = [...counted].sort((a, b) => b[1] - a[1])[0] ?? [];
+    assert.ok(
+      test !== undefined && results! > 0,
+      "Priya has lab results with a test key",
+    );
+    const history = (
+      await api.entries({
+        pod: "priya",
+        kind: "lab-result",
+        test,
+        fields: ["test"],
+        limit: 500,
+      })
+    ).items as readonly { test?: string }[];
+    assert.equal(history.length, results);
+    assert.ok(history.every((row) => row.test === test));
+    await assert.rejects(
+      api.entries({ pod: "priya", kind: "lab-result", test: 5 } as never),
+      /test must be a string/,
+    );
+  });
+
   it("draws the trend from the store: Kestrel Harbor's potassium of 4.1 mmol/l (E3), beside its medications", async () => {
     const trend = (await api.trend({ pod: "priya", named: false })) as {
       series: {

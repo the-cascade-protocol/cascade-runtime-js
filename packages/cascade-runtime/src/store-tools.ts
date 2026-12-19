@@ -87,7 +87,7 @@ const FILTERS = [
 function entriesAsked(asked: Readonly<Record<string, unknown>>) {
   return {
     ...filtersAsked(asked),
-    ...pick(asked, "cursor"),
+    ...pick(asked, "cursor", "test"),
     ...(asked["sort"] === undefined ? {} : { sort: asked["sort"] as "name" }),
     ...(asked["order"] === undefined ? {} : { order: asked["order"] as "asc" }),
     ...(asked["limit"] === undefined
