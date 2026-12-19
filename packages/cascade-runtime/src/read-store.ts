@@ -10,6 +10,7 @@ const READS: readonly ReadName[] = [
   "imports",
   "import",
   "entriesOf",
+  "candidates",
   "notes",
 ];
 
@@ -79,6 +80,8 @@ function answer(store: Pick<StoreCalls, ReadName>, ask: ReadAsk): unknown {
       return store.import(idOf(ask.id, ask.read)) ?? null;
     case "entriesOf":
       return store.entriesOf(recordsOf(ask.records));
+    case "candidates":
+      return store.candidates(argumentsOf(ask));
     case "notes":
       return store.notes(argumentsOf(ask));
   }

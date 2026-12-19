@@ -215,7 +215,7 @@ describe("the opened pod's store takes include", () => {
     ])
       assert.throws(
         read,
-        /no include "all": one of lead, members, history, from, report, results, notes/,
+        /no include "all": one of lead, members, history, from, judgments, report, results, notes/,
       );
   });
 });
