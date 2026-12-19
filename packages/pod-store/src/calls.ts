@@ -74,10 +74,18 @@ const FLAGS: readonly (readonly [
   ],
 ];
 
-/** The classes each kind has, in the words `class` takes. */
+/** The classes each kind has, in the words `class` takes, in their order of precedence. */
 const CLASSES: Readonly<Record<string, readonly string[]>> = {
-  report: ["ecg", "imaging", "other"],
-  "lab-result": ["ecg", "questionnaire", "other"],
+  report: ["ecg", "imaging", "pathology", "other"],
+  note: ["questionnaire", "other"],
+  "lab-result": ["ecg", "questionnaire", "question", "text", "other"],
+};
+
+/** The kinds that have classes, as the `entry` table names them. */
+const CLASSED_KINDS: Readonly<Record<string, string>> = {
+  report: "cascade:DiagnosticReport",
+  note: "cascade:ClinicalNoteOrDocument",
+  "lab-result": "cascade:LaboratoryTestResult",
 };
 
 /** Whether a lab result is one an ECG report names: the join `include: report` makes, from the result's records to a report's lead. */
@@ -87,6 +95,32 @@ const ECG_RESULT = `EXISTS (SELECT 1 FROM entry_member own
   CROSS JOIN entry_member filed ON filed.record = current.record
   CROSS JOIN entry ecg ON ecg.iri = filed.entry AND ecg.lead = current.record AND ecg.kind = 'cascade:DiagnosticReport' AND ecg.class = 'ecg'
   WHERE own.entry = entry.iri)`;
+
+/** The word a row of the `entry` table carries as `class`, the one the `class` filter keeps it by: none for a kind that has none. */
+const CLASS_WORD = `CASE entry.kind
+  WHEN '${CLASSED_KINDS["lab-result"]}' THEN CASE WHEN entry.class = 'ecg' OR ${ECG_RESULT} THEN 'ecg' ELSE COALESCE(entry.class, 'other') END
+  WHEN '${CLASSED_KINDS["report"]}' THEN COALESCE(entry.class, 'other')
+  WHEN '${CLASSED_KINDS["note"]}' THEN COALESCE(entry.class, 'other') END`;
+
+/** The words `sort` takes, and the expression of the `entry` table each orders by. */
+const SORT_KEYS: Readonly<Record<SortWord, string>> = {
+  name: "COALESCE(name, '')",
+  date: "COALESCE(date_key, '')",
+  unanswered: "1 - answered",
+};
+
+/** A list parameter's words, each once, or a lone word as a list of one; refused when it is neither. */
+function wordsOf(asked: unknown, refusal: string): string[] {
+  const words = typeof asked === "string" ? [asked] : asked;
+  if (
+    !Array.isArray(words) ||
+    words.length === 0 ||
+    words.some((word) => typeof word !== "string") ||
+    new Set(words).size !== words.length
+  )
+    throw new Refusal(refusal);
+  return words as string[];
+}
 
 /** The words of a `status` or `notStatus` list, refused when it is no non-empty list of words and null. */
 function statusWords(asked: unknown, name: string): (string | null)[] {
@@ -119,10 +153,8 @@ function statusIn(
   return `(${parts.join(" OR ")})`;
 }
 
-/** Which entries `entries` lists and `counts` counts. */
-interface EntryFilters {
-  /** A kind's word, as `kinds()` gives them: `allergy`, `lab-result`. Every clinical kind when not given. */
-  readonly kind?: string;
+/** Which entries `entries` lists and `counts` counts, beside their kind. */
+interface Narrowing {
   /**
    * Only entries with this status; `all` or not given for every entry. A list of statuses keeps the entries with any of them,
    * `null` in it standing for an entry that states none.
@@ -152,19 +184,35 @@ interface EntryFilters {
   /** Only medications whose lead's current version does not say they are a supplement (`true`), or the supplements (`false`); for `kind: "medication"` alone. Only the lead's current version counts: a supplement a person entered, joined to a lead that does not say so, is not one here. */
   readonly notSupplement?: boolean;
   /**
-   * Only entries of this class, or of any in a list, for `kind: "report"` (`ecg`, `imaging`, `other` for neither) or
-   * `kind: "lab-result"` (`ecg` for a result an ECG report names, `questionnaire` for a screen's total, `other` for neither).
+   * Only entries of this class, or of any in a list, for one kind that has classes (`CLASSES`): what the entry's codes say
+   * it is, and a lab result's value, never its name. A report is an `ecg`, `imaging` or `pathology`, in that order; a note a
+   * `questionnaire`'s form; a lab result an `ecg` (an ECG measurement's code, or a result an ECG report names), a
+   * screen's total (`questionnaire`), a `question` (49541-6), or `text` (a value that is no number and runs over a line or
+   * 40 characters), in that order; `other` for none of its kind's.
    */
   readonly class?: string | readonly string[];
 }
 
+/** Which entries `entries` lists and `counts` counts. */
+interface EntryFilters extends Narrowing {
+  /** A kind's word, as `kinds()` gives them: `allergy`, `lab-result`. Every clinical kind when not given. */
+  readonly kind?: string;
+}
+
+/** A key `entries` sorts by: the name, the date (none reading as the first), or whether no answer stands over the entry. */
+export type SortWord = "name" | "date" | "unanswered";
+
 /**
- * `GET /entries`: which entries, in what order, and which page. Every order is total: `sort` is the key (`name`, or
- * `date` with none reading as the first), then the other of the two, then the entry's id, each the same way round as
- * `order`, so that the pages are the same in any store of one pod, however its files arrived.
+ * `GET /entries`: which entries, in what order, and which page. Every order is total: `sort` is the key, or the keys in
+ * turn, the first deciding (`name`; `date` with none reading as the first; `unanswered`, 1 for an entry no answer stands
+ * over and 0 for one an answer does, for the kinds whose rows carry one), then whichever of name and date it did not name,
+ * then the entry's id, each the same way round as `order`, so that the pages are the same in any store of one pod, however
+ * its files arrived.
  */
-export interface EntriesAsked extends EntryFilters {
-  readonly sort?: "name" | "date";
+export interface EntriesAsked extends Narrowing {
+  /** A kind's word, or a list of them, each once, listed as one list: one order, one cursor. Every clinical kind when not given. */
+  readonly kind?: string | readonly string[];
+  readonly sort?: SortWord | readonly SortWord[];
   readonly order?: "asc" | "desc";
   /** At most this many, 50 when not given, never more than 500. */
   readonly limit?: number;
@@ -211,6 +259,8 @@ export interface EntrySummary {
   readonly abatement?: string;
   readonly sources?: number;
   readonly codes?: readonly string[];
+  /** With `fields: ["class"]`, a report's, a note's or a lab result's class, the word the `class` filter keeps it by. */
+  readonly class?: string;
   /**
    * A report's result entries, as `id` names them (`HAS_RESULT`); left out when it links none. With `include: results`,
    * each of them with its own fields.
@@ -352,8 +402,8 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
  * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
  * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result its reference range
- * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, as `labResults` gives them), and for a report `results` (the entries
- * of the records it links by `RO_0002351`). A word that is none of these is read as a term.
+ * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, as `labResults` gives them), for a report `results` (the entries
+ * of the records it links by `RO_0002351`), and for a report, a note or a lab result its `class`. A word that is none of these is read as a term.
  */
 /** The fields every entry has, which `fields` need not name. */
 const ALWAYS = new Set(["ref", "name"]);
@@ -532,6 +582,31 @@ export class EntryCalls {
     return [...this.#classOf.keys()].sort();
   }
 
+  /** The kinds' words `kind` names, each once, or none when it names none; refused when one is no kind's word. */
+  #kindsAsked(asked: unknown): readonly string[] | undefined {
+    if (asked === undefined) return undefined;
+    const words = wordsOf(
+      asked,
+      "kind is a kind's word or a list of them, each once",
+    );
+    for (const word of words)
+      if (!this.#classOf.has(word))
+        throw new Refusal(`no kind ${word}: one of ${this.kinds().join(", ")}`);
+    return words;
+  }
+
+  /** Refuses `asked` (`answered`, `unanswered`) unless every kind of `kinds` is one whose rows carry an answer. */
+  #answering(asked: string, kinds: readonly string[] | undefined): void {
+    const carrying = [...this.#classOf]
+      .filter(([, kind]) => DEFAULT_FIELDS[kind]?.includes("takingAnswer"))
+      .map(([word]) => word)
+      .sort();
+    if (kinds === undefined || kinds.some((kind) => !carrying.includes(kind)))
+      throw new Refusal(
+        `${asked} is for the kinds whose rows carry an answer: ${carrying.join(", ")}`,
+      );
+  }
+
   /**
    * `GET /entries`: each entry as `EntrySummary` (its reference, name and its kind's default fields, then each of
    * `asked.fields`); or, given `"whole"`, as `EntryListed`, every field, which the model's tools list until they move
@@ -549,37 +624,61 @@ export class EntryCalls {
       throw new Refusal(
         "include results gives each result's entry in results: leave results out of fields",
       );
-    const { where, values } = this.#filters(asked);
-    const sort = oneOf("sort", asked.sort, ["name", "date"]) ?? "name";
+    const kinds = this.#kindsAsked(asked.kind);
+    const { where, values } = this.#filters(asked, kinds);
+    const sorts = (
+      asked.sort === undefined
+        ? ["name"]
+        : wordsOf(asked.sort, "sort is a word or a list of them, each once")
+    ).map(
+      (word) => oneOf("sort", word, ["name", "date", "unanswered"]) as SortWord,
+    );
+    if (sorts.includes("unanswered")) this.#answering("unanswered", kinds);
     const descending = oneOf("order", asked.order, ["asc", "desc"]) === "desc";
+    // A lone word, or a list of one, is that word, so that its cursor is the one a word has always had.
     const query = {
-      kind: asked.kind,
+      kind:
+        kinds === undefined
+          ? undefined
+          : kinds.length === 1
+            ? kinds[0]
+            : [...kinds].sort(),
       status: asked.status,
       q: asked.q,
       ...Object.fromEntries(NARROWING.map((filter) => [filter, asked[filter]])),
       notStatus: asked.notStatus,
-      sort,
+      sort: sorts.length === 1 ? sorts[0] : sorts,
       order: descending ? "desc" : "asc",
     };
-    const name = "COALESCE(name, '')";
-    const date = "COALESCE(date_key, '')";
-    const keys = sort === "date" ? [date, name] : [name, date];
+    const words: SortWord[] = [
+      ...sorts,
+      ...(["name", "date"] as const).filter((word) => !sorts.includes(word)),
+    ];
+    const keys = words.map((word) => SORT_KEYS[word]);
     const order = [...keys, "iri"];
     if (asked.cursor !== undefined) {
-      const at = fromCursor(asked.cursor, query).map(String);
-      if (at.length !== order.length)
+      const at = fromCursor(asked.cursor, query);
+      if (
+        at.length !== order.length ||
+        at.some(
+          (key, index) =>
+            typeof key !==
+            (words[index] === "unanswered" ? "number" : "string"),
+        )
+      )
         throw new Refusal(`not a cursor: ${asked.cursor}`);
       where.push(
         `(${order.join(", ")}) ${descending ? "<" : ">"} (${order.map(() => "?").join(", ")})`,
       );
-      values.push(...at);
+      values.push(...(at as (string | number)[]));
     }
     const limit = pageLimit(asked.limit);
     const direction = descending ? "DESC" : "ASC";
+    const classed = rows !== "whole" && fields.includes("class");
     const found = this.db
       .prepare(
-        `SELECT *, ${keys[0]} AS sort_key, ${keys[1]} AS then_key FROM entry
-         ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
+        `SELECT *, ${keys.map((key, index) => `${key} AS key_${index}`).join(", ")}${classed ? `, ${CLASS_WORD} AS class_word` : ""}
+         FROM entry ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
          ORDER BY ${order.map((each) => `${each} ${direction}`).join(", ")} LIMIT ?`,
       )
       .all(...values, limit + 1);
@@ -637,8 +736,11 @@ export class EntryCalls {
       found.length > limit && last !== undefined
         ? {
             next: toCursor(query, [
-              String(last["sort_key"]),
-              String(last["then_key"]),
+              ...words.map((word, index) =>
+                word === "unanswered"
+                  ? Number(last[`key_${index}`])
+                  : String(last[`key_${index}`]),
+              ),
               String(last["iri"]),
             ]),
           }
@@ -668,7 +770,8 @@ export class EntryCalls {
 
   /** The conditions on the `entry` table that the filters make, and their values: what `entries` and `counts` share. */
   #filters(
-    asked: EntryFilters,
+    asked: Narrowing,
+    kinds: readonly string[] | undefined,
     table = "",
   ): {
     where: string[];
@@ -676,14 +779,13 @@ export class EntryCalls {
   } {
     const where: string[] = [];
     const values: (string | number)[] = [];
-    if (asked.kind !== undefined) {
-      const kind = this.#classOf.get(asked.kind);
-      if (kind === undefined)
-        throw new Refusal(
-          `no kind ${asked.kind}: one of ${this.kinds().join(", ")}`,
-        );
-      where.push(`${table}kind = ?`);
-      values.push(kind);
+    if (kinds !== undefined) {
+      where.push(
+        kinds.length === 1
+          ? `${table}kind = ?`
+          : `${table}kind IN (${kinds.map(() => "?").join(", ")})`,
+      );
+      values.push(...kinds.map((kind) => this.#classOf.get(kind)!));
     }
     if (asked.status !== undefined && asked.status !== "all") {
       if (typeof asked.status === "string") {
@@ -717,18 +819,11 @@ export class EntryCalls {
         throw new Refusal(
           `answered is true or false, not ${JSON.stringify(asked.answered)}`,
         );
-      const carrying = [...this.#classOf]
-        .filter(([, kind]) => DEFAULT_FIELDS[kind]?.includes("takingAnswer"))
-        .map(([word]) => word)
-        .sort();
-      if (asked.kind === undefined || !carrying.includes(asked.kind))
-        throw new Refusal(
-          `answered is for the kinds whose rows carry an answer: ${carrying.join(", ")}`,
-        );
+      this.#answering("answered", kinds);
       where.push(`${table}answered = ?`);
       values.push(asked.answered ? 1 : 0);
     }
-    for (const [filter, column, kinds, what, opposite] of FLAGS) {
+    for (const [filter, column, carrying, what, opposite] of FLAGS) {
       const wanted = asked[filter];
       if (wanted === undefined) continue;
       if (typeof wanted !== "boolean")
@@ -736,21 +831,21 @@ export class EntryCalls {
           `${filter} is true or false, not ${JSON.stringify(wanted)}`,
         );
       if (
-        kinds !== undefined &&
-        (asked.kind === undefined || !kinds.includes(asked.kind))
+        carrying !== undefined &&
+        (kinds === undefined || kinds.some((kind) => !carrying.includes(kind)))
       )
         throw new Refusal(
-          `${filter} is for the kinds ${what}: ${kinds.join(", ")}`,
+          `${filter} is for the kinds ${what}: ${carrying.join(", ")}`,
         );
       where.push(`${table}${column} = ?`);
       values.push(wanted === (opposite !== true) ? 1 : 0);
     }
     if (asked.class !== undefined) {
-      const kind = asked.kind;
+      const kind = kinds?.length === 1 ? kinds[0]! : undefined;
       const classes = kind === undefined ? undefined : CLASSES[kind];
-      if (classes === undefined)
+      if (kind === undefined || classes === undefined)
         throw new Refusal(
-          `class is for the kinds that have one: ${Object.keys(CLASSES).sort().join(", ")}`,
+          `class is for one kind that has one: ${Object.keys(CLASSES).sort().join(", ")}`,
         );
       const words = Array.isArray(asked.class) ? asked.class : [asked.class];
       if (words.length === 0 || words.some((word) => typeof word !== "string"))
@@ -760,19 +855,21 @@ export class EntryCalls {
           throw new Refusal(
             `class of a ${kind} is one of ${classes.join(", ")}, not ${JSON.stringify(word)}`,
           );
-      const lab = kind === "lab-result";
-      const link = lab ? ECG_RESULT : "0";
-      const tests = (words as string[]).map((word) =>
-        word === "ecg"
-          ? lab
-            ? link
-            : `${table}class = 'ecg'`
-          : word === "imaging"
-            ? `${table}class = 'imaging'`
-            : word === "questionnaire"
-              ? `(${table}class = 'questionnaire' AND NOT ${link})`
-              : `(${table}class IS NULL AND NOT ${link})`,
-      );
+      // A lab result's `ecg` is its own class or the ECG report that names it; every other word is its own class, or `other`
+      // for none, when no ECG report names it. The join is read only for the rows the class column has not decided.
+      const link = kind === "lab-result" ? ECG_RESULT : "0";
+      const rest = (words as string[]).filter((word) => word !== "ecg");
+      const tests = [
+        ...(rest.length < words.length
+          ? [`(${table}class = 'ecg' OR ${link})`]
+          : []),
+        ...(rest.length > 0
+          ? [
+              `(COALESCE(${table}class, 'other') IN (${rest.map(() => "?").join(", ")}) AND NOT ${link})`,
+            ]
+          : []),
+      ];
+      values.push(...rest);
       where.push(`(${tests.join(" OR ")})`);
     }
     return { where, values };
@@ -785,7 +882,13 @@ export class EntryCalls {
    * kind's records, current or not, including any that are in no entry.
    */
   counts(asked: EntryFilters = {}): KindCount[] {
-    const { where, values } = this.#filters(asked, "entry.");
+    if (asked.kind !== undefined && typeof asked.kind !== "string")
+      throw new Refusal("counts takes one kind's word, not a list");
+    const { where, values } = this.#filters(
+      asked,
+      this.#kindsAsked(asked.kind),
+      "entry.",
+    );
     const narrowed =
       (asked.status !== undefined && asked.status !== "all") ||
       (asked.q !== undefined && asked.q !== "") ||
@@ -1055,6 +1158,7 @@ export class EntryCalls {
         )[0],
       ],
       ["results", results.get(iri)],
+      ["class", text(row["class_word"])],
     ]);
     const result = resultOf(row);
     const stated = wanted.some(

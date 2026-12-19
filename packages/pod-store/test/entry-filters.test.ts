@@ -172,6 +172,8 @@ before(async () => {
 });
 
 type Asked = Parameters<EntryCalls["entries"]>[0];
+/** An ask of one kind, as `counts` takes it. */
+type Counted = Parameters<EntryCalls["counts"]>[0];
 
 /** The names of the entries `asked` lists, in order, and whether `counts` counts as many. */
 const names = (asked: Asked): string[] => {
@@ -181,7 +183,7 @@ const names = (asked: Asked): string[] => {
     }[]
   ).map(({ name }) => name);
   const counted = calls
-    .counts(asked)
+    .counts(asked as Counted)
     .reduce((all, one) => all + one.entries, 0);
   assert.equal(
     counted,
@@ -480,7 +482,11 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       seen.push(...page.items.map(({ name }) => name));
       if (page.next === undefined) break;
     }
-    assert.deepEqual(seen, ["Discharge summary"]);
+    assert.deepEqual(seen, [
+      "Chest X-ray",
+      "Discharge summary",
+      "Electrocardiogram",
+    ]);
     const kinds = calls
       .counts({ entered: true })
       .filter(({ entries }) => entries > 0);
@@ -571,7 +577,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         JSON.stringify(asked),
       );
       assert.match(
-        refusal(() => calls.counts(asked)),
+        refusal(() => calls.counts(asked as Counted)),
         expected,
         JSON.stringify(asked),
       );
@@ -589,7 +595,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         /class is for one kind that has one: lab-result, note, report/,
       ],
       [
-        { kind: ["report", "note"], hasText: true },
+        { kind: ["report", "allergy"], hasText: true },
         /hasText is for the kinds that carry text: note, report/,
       ],
       [{ sort: [] }, /sort is a word or a list of them, each once/],
@@ -642,9 +648,14 @@ describe("entries sorted by whether a person has answered, then by date", () => 
       own,
       "records.ttl",
       `:subject a cascade:Subject .
+       :summary a prov:Entity .
        :person a prov:Person , cascade:RelatedPerson .
-       ${medications}
-       <urn:uuid:3e2d1c0b-9a87-4654-8321-0fedcba98765> a cascade:Judgment ; cascade:verdict cascade:Taking ;
+       ${medications}`,
+    );
+    await loadTurtle(
+      own,
+      "judgments/taking.ttl",
+      `<urn:uuid:3e2d1c0b-9a87-4654-8321-0fedcba98765> a cascade:Judgment ; cascade:verdict cascade:Taking ;
          prov:hadMember ${answered.join(" , ")} ;
          prov:wasAttributedTo :person ;
          prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
@@ -657,7 +668,7 @@ describe("entries sorted by whether a person has answered, then by date", () => 
       kind: "medication",
       sort: ["unanswered", "date"],
       order: "desc",
-      fields: ["takingAnswer", "date"],
+      fields: ["date"],
     } as const;
     const pages = [listing.entries({ ...asked })];
     while (pages.at(-1)!.next !== undefined)
@@ -668,9 +679,16 @@ describe("entries sorted by whether a person has answered, then by date", () => 
     );
     const rows = pages.flatMap(({ items }) => items);
     assert.equal(new Set(rows.map(({ name }) => name)).size, 120);
-    const firstAnswered = rows.findIndex((row) => row.takingAnswer);
-    assert.equal(firstAnswered, 80);
-    assert.ok(rows.slice(80).every((row) => row.takingAnswer));
+    const answeredNames = new Set(
+      listing
+        .entries({ kind: "medication", answered: true, limit: 500 })
+        .items.map(({ name }) => name),
+    );
+    assert.equal(answeredNames.size, 40);
+    assert.deepEqual(
+      rows.map(({ name }) => answeredNames.has(name)),
+      Array.from({ length: 120 }, (_, n) => n >= 80),
+    );
     for (const part of [rows.slice(0, 80), rows.slice(80)]) {
       const dates = part.map(({ date }) => String(date));
       assert.deepEqual(dates, [...dates].sort().reverse());
