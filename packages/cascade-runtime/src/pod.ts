@@ -33,6 +33,7 @@ import {
   readText,
   type References,
   Refusal,
+  Shapes,
   type Store,
   type StoreFactory,
   storeKey,
@@ -168,6 +169,8 @@ interface StoreInputs {
     readonly ruleList: () => Promise<StoreRuleList | undefined>;
   }>;
   readonly layout: Layout;
+  /** The vocabulary's terms, which the store reads a result's flags' meanings and a condition's status groups from. */
+  terms(): Promise<readonly Triple[]>;
 }
 
 /** What a store kept beside a pod reads under `references`, as a read reads it. */
@@ -176,6 +179,8 @@ function storeInputs(parts: Parts, references: References): StoreInputs {
     matcher: async () =>
       storeMatcherInputs(references, parts.vocabulary, false, parts.newStore),
     layout: parts.layout,
+    terms: async () =>
+      (await Shapes.read(parts.vocabulary, parts.newStore)).terms,
   };
 }
 

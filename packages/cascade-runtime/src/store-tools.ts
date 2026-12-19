@@ -81,6 +81,7 @@ const FILTERS = [
   "noneKnown",
   "notSupplement",
   "class",
+  "conditionStatus",
 ] as const;
 
 /** What a read of entries asks for but its fields: the filters, the sort and the page. */

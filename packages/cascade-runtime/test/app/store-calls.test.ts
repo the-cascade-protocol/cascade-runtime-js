@@ -107,6 +107,7 @@ describe("the app's API over a pod that keeps a store", () => {
       { notStatus: 1 },
       { hasText: "yes" },
       { class: 1 },
+      { conditionStatus: 1 },
     ])
       for (const read of [api.entries, api.counts])
         await assert.rejects(
@@ -118,6 +119,21 @@ describe("the app's API over a pod that keeps a store", () => {
       api.entries({ pod: "priya", kind: "allergy", class: "ecg" }),
       /class is for one kind that has one: lab-result, note, report/,
     );
+    await assert.rejects(
+      api.entries({ pod: "priya", kind: "allergy", conditionStatus: "past" }),
+      /conditionStatus is for kind condition alone/,
+    );
+    // The store is given the vocabulary's terms, so the reads that need them answer.
+    await api.entries({
+      pod: "priya",
+      kind: "condition",
+      conditionStatus: ["current", "past"],
+    });
+    await api.entries({
+      pod: "priya",
+      kind: "lab-result",
+      fields: ["flag", "flagMeaning"],
+    });
   });
 
   it("takes a lab result's test key, and lists the results of that test and no other", async () => {

@@ -3,6 +3,7 @@ import { before, describe, it } from "node:test";
 import { CurrentRevisions, type PodStore } from "../src/index.js";
 import { Entries, EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
+import { meanings } from "./meanings.js";
 
 const LINK = "<http://purl.obolibrary.org/obo/RO_0002351>";
 /** A revision written by the session named, or read from a document when none is. */
@@ -175,7 +176,7 @@ before(async () => {
   );
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
-  calls = new EntryCalls(store.db);
+  calls = new EntryCalls(store.db, meanings);
 });
 
 type Asked = Parameters<EntryCalls["entries"]>[0];
@@ -1083,3 +1084,96 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
       );
   });
 });
+
+describe("conditionStatus keeps the conditions of a group of the vocabulary's, by the entry's status", () => {
+  it("takes a group or a list of them; a condition that states no status is in none", () => {
+    assert.deepEqual(names({ kind: "condition", conditionStatus: "current" }), [
+      "Asthma",
+      "Rash",
+      "Sprain",
+    ]);
+    assert.deepEqual(names({ kind: "condition", conditionStatus: "past" }), [
+      "Pox",
+    ]);
+    assert.deepEqual(
+      names({ kind: "condition", conditionStatus: ["past", "refuted"] }),
+      ["Fever", "Measles", "Pox"],
+    );
+  });
+
+  it("is refused for another kind, a status code, an empty or repeating list", () => {
+    for (const [asked, kind] of [
+      ["current", "allergy"],
+      ["active", "condition"],
+      [[], "condition"],
+      [["past", "past"], "condition"],
+      [1, "condition"],
+    ] as const)
+      assert.throws(
+        () =>
+          calls.entries({
+            kind,
+            conditionStatus: asked as unknown as string,
+          }),
+        { name: "Refusal" },
+        JSON.stringify([asked, kind]),
+      );
+    assert.throws(() => calls.entries({ conditionStatus: "current" }), {
+      name: "Refusal",
+    });
+  });
+});
+
+describe("flagMeaning is a field that says what a result's flags mean", () => {
+  it("is given beside flag, in fields and in results, and left out when no flag means anything", async () => {
+    const own = newPodStore();
+    await loadTurtle(
+      own,
+      "flags.ttl",
+      `:subject a cascade:Subject .
+       ${labFlagged("Both", ["H", "HH"])} ${labFlagged("Odd", ["POS"])} ${labFlagged("None", [])}
+       ${labFlagged("Critical", ["AA"])}
+       ${report("Panel", undefined, undefined, `; ${LINK} :lBoth , :lOdd`)}`,
+    );
+    workOutAll(own);
+    new EntryRows(own.db).workOutAll();
+    const asked = new EntryCalls(own.db, meanings);
+    const rows = asked.entries({
+      kind: "lab-result",
+      fields: ["flag", "flagMeaning"],
+    }).items as { name: string; flag?: unknown; flagMeaning?: unknown }[];
+    const of = (name: string) => rows.find((row) => row.name === name);
+    assert.deepEqual(of("Both")?.flagMeaning, "critical-high");
+    assert.deepEqual(of("Both")?.flag, ["H", "HH"]);
+    assert.equal(of("Odd")?.flagMeaning, undefined);
+    assert.equal(of("None")?.flagMeaning, undefined);
+    assert.equal(of("Critical")?.flagMeaning, "critical-abnormal");
+    assert.equal(
+      (asked.entries({ kind: "lab-result" }).items as object[]).some(
+        (row) => "flagMeaning" in row,
+      ),
+      false,
+      "not a default field",
+    );
+    const included = asked.entries({
+      kind: "report",
+      include: [{ name: "results", fields: ["flag", "flagMeaning"] }],
+    }).items as unknown as {
+      results?: { name: string; flagMeaning?: unknown }[];
+    }[];
+    assert.deepEqual(
+      included[0]?.results?.map((row) => [row.name, row.flagMeaning]),
+      [
+        ["Both", "critical-high"],
+        ["Odd", undefined],
+      ],
+    );
+  });
+});
+
+/** A lab result that states each of `flags` as a code of its interpretation. */
+function labFlagged(name: string, flags: readonly string[]): string {
+  return `:l${name} a cascade:LaboratoryTestResult .
+   :l${name}V prov:specializationOf :l${name} ; cascade:patient :subject ; cascade:testName "${name}"${flags.map((flag) => ` ; cascade:resultInterpretationCode "${flag}"`).join("")} .
+   ${REVISION(`l${name}`, false)}`;
+}

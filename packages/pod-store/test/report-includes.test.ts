@@ -327,7 +327,7 @@ describe("report and results are includes that take a fields list of the words e
       ],
       [
         refused([{ name: "results", fields: ["onsetDate"] }]),
-        /^onsetDate is not a field include results gives: id, kind, status, date, value, unit, flag, code, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit/,
+        /^onsetDate is not a field include results gives: id, kind, status, date, value, unit, flag, flagMeaning, code, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit/,
       ],
       [
         refused([{ name: "results", fields: "value" }]),

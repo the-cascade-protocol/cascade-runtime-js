@@ -109,6 +109,10 @@ export const INPUT_SCHEMAS = {
     class: z.union([string, z.array(string, { error: "a list of strings" })], {
       error: "a word or a list of them",
     }),
+    conditionStatus: z.union(
+      [string, z.array(string, { error: "a list of strings" })],
+      { error: "a word or a list of them" },
+    ),
     test: string,
     sort: sortBy,
     order,
@@ -132,6 +136,10 @@ export const INPUT_SCHEMAS = {
     class: z.union([string, z.array(string, { error: "a list of strings" })], {
       error: "a word or a list of them",
     }),
+    conditionStatus: z.union(
+      [string, z.array(string, { error: "a list of strings" })],
+      { error: "a word or a list of them" },
+    ),
   }),
   review: input({ pod: string }),
   leftOut: input({ pod: string }),

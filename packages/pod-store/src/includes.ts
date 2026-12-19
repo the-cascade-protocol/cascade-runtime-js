@@ -4,6 +4,7 @@ import type { EntryFact, Include, MemberShown } from "./calls.js";
 import { valuesManyReader } from "./entry-rows.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
 import { type JudgmentRef, KINDS, type Reads } from "./reads.js";
+import type { Meanings } from "./meanings.js";
 import type { ShortReferences } from "./short-references.js";
 import {
   keyOf,
@@ -52,6 +53,7 @@ const RESULT_WORDS = [
   "value",
   "unit",
   "flag",
+  "flagMeaning",
   "code",
   "rangeLow",
   "rangeLowUnit",
@@ -59,7 +61,7 @@ const RESULT_WORDS = [
   "rangeHighUnit",
 ] as const;
 const RESULT_DEFAULT: readonly string[] = RESULT_WORDS.filter(
-  (word) => word !== "status" && word !== "date",
+  (word) => word !== "status" && word !== "date" && word !== "flagMeaning",
 );
 
 /** What `notes` gives of a note when no list is asked. */
@@ -286,6 +288,8 @@ export interface ResultIncluded extends ReportShown {
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
+  /** What the flags mean, when asked for (the vocabulary's cascade:ResultFlagMeanings). */
+  readonly flagMeaning?: string | readonly string[];
   /** The result's test code, as `labResults` gives it. */
   readonly code?: string;
   readonly rangeLow?: string;
@@ -386,6 +390,7 @@ export class Includes {
     readonly db: Database,
     private readonly reads: Reads,
     private readonly references: ShortReferences,
+    private readonly meanings?: Meanings,
   ) {
     this.#facts = new Facts(db);
     this.#values = valuesManyReader(db);
@@ -644,12 +649,22 @@ export class Includes {
       rows.map((row) => String(row["iri"])),
     );
     const found = new Map<string, ResultIncluded[]>();
+    if (words.includes("flagMeaning") && this.meanings === undefined)
+      throw new Error(
+        "flagMeaning needs the vocabulary's terms, which this store was not given",
+      );
     for (const row of rows) {
       const report = String(row["report"]);
       let each = found.get(report);
       if (each === undefined) found.set(report, (each = []));
       each.push(
-        shownOf(row, words, references, resultOf(row), text(row["code"])),
+        shownOf(
+          row,
+          words,
+          references,
+          resultOf(row, this.meanings),
+          text(row["code"]),
+        ),
       );
     }
     return found;
@@ -981,7 +996,10 @@ function shownOf(
 }
 
 /** What an entry's row says of its lead's result: `value`, `unit` and `flag` (one code, or the list of them), and a lab result's reference range, as worked out. */
-export function resultOf(row: Row): Map<string, string | readonly string[]> {
+export function resultOf(
+  row: Row,
+  meanings?: Meanings,
+): Map<string, string | readonly string[]> {
   const found = new Map<string, string | readonly string[]>();
   if (row["result_value"] != null)
     found.set("value", String(row["result_value"]));
@@ -996,6 +1014,8 @@ export function resultOf(row: Row): Map<string, string | readonly string[]> {
   if (row["result_flag"] != null) {
     const flags = JSON.parse(String(row["result_flag"])) as string[];
     found.set("flag", flags.length === 1 ? (flags[0] ?? "") : flags);
+    const meaning = meanings?.flagMeaning(flags);
+    if (meaning !== undefined) found.set("flagMeaning", meaning);
   }
   return found;
 }

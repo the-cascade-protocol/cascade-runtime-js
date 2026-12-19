@@ -34,6 +34,7 @@ export interface Narrowing {
   readonly noneKnown?: boolean;
   readonly notSupplement?: boolean;
   readonly class?: string | readonly string[];
+  readonly conditionStatus?: string | readonly string[];
 }
 
 /** Which entries `counts` counts: of one kind, or of every one. */
@@ -181,6 +182,7 @@ export interface ResultIncluded extends ReportShown {
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
+  readonly flagMeaning?: string | readonly string[];
   readonly code?: string;
   readonly rangeLow?: string;
   readonly rangeLowUnit?: string;
@@ -237,6 +239,7 @@ export interface EntrySummary {
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
+  readonly flagMeaning?: string | readonly string[];
   readonly rangeLow?: string;
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
