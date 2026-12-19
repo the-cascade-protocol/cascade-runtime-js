@@ -500,7 +500,9 @@ test("a record's source gives its writers, documents and activities apart, besid
        prov:qualifiedAssociation [ prov:agent :bot ; prov:hadRole cascade:AuthorRole ] .
      :byNobody a cascade:HandEntrySession , prov:Activity ;
        prov:qualifiedAssociation [ prov:agent :nobody ; prov:hadRole cascade:AuthorRole ] .
-     :hie a prov:Organization ; rdfs:label "Regional HIE" .
+     :hie a cascade:Organization ; rdfs:label "Regional HIE" .
+     :tracker a prov:SoftwareAgent ; rdfs:label "Fitbit" .
+     :tracked a prov:Entity ; prov:wasAttributedTo :tracker .
      :upload a prov:Activity .
      :visit a prov:Entity ; rdfs:label "Visit summary" ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :upload .
      :upload prov:qualifiedAssociation [ prov:agent :hospital ; prov:hadRole cascade:AuthorRole ] ,
@@ -517,6 +519,7 @@ test("a record's source gives its writers, documents and activities apart, besid
        ["nobody", undefined, ":byNobody"],
        ["custodian", ":visit", ":download"],
        ["noAuthor", ":loose", ":download"],
+       ["device", ":tracked", ":download"],
      ]
        .map(
          ([name, document, activity]) => `:${name} a cascade:Condition .
@@ -541,8 +544,8 @@ test("a record's source gives its writers, documents and activities apart, besid
   // which has no stable name, so its writer is checked by its name.
   const pulled = parts("fhir");
   assert.deepEqual(
-    pulled.writers.map(({ name }) => name),
-    ["Riverside Pediatrics"],
+    pulled.writers.map(({ name, kind }) => [name, kind]),
+    [["Riverside Pediatrics", null]],
   );
   assert.deepEqual(
     { ...pulled, writers: [] },
@@ -555,7 +558,13 @@ test("a record's source gives its writers, documents and activities apart, besid
   );
   assert.deepEqual(parts("ccda"), {
     from: ["C-CDA download", "Discharge summary", "Riverside Pediatrics"],
-    writers: [{ id: "urn:x:hospital", name: "Riverside Pediatrics" }],
+    writers: [
+      {
+        id: "urn:x:hospital",
+        name: "Riverside Pediatrics",
+        kind: "organization",
+      },
+    ],
     documents: [
       {
         id: "urn:x:summary",
@@ -569,26 +578,30 @@ test("a record's source gives its writers, documents and activities apart, besid
   // The person who said it is the writer, not the one who typed it, nor the session's label.
   assert.deepEqual(parts("mom"), {
     from: ["entered by hand"],
-    writers: [{ id: "urn:x:mom", name: "Maria" }],
+    writers: [{ id: "urn:x:mom", name: "Maria", kind: "person" }],
     documents: [],
     activities: ["entered by hand"],
   });
   assert.deepEqual(parts("patient"), {
     from: ["entered by hand"],
-    writers: [{ id: "urn:x:subject", name: "the patient" }],
+    writers: [{ id: "urn:x:subject", name: "the patient", kind: "person" }],
     documents: [],
     activities: ["entered by hand"],
   });
   assert.deepEqual(parts("model"), {
     from: ["entered by a model in its own name"],
-    writers: [{ id: "urn:x:bot", name: "Helper model" }],
+    writers: [{ id: "urn:x:bot", name: "Helper model", kind: "software" }],
     documents: [],
     activities: ["entered by a model in its own name"],
   });
   // A document's custodian, the other organization its generation names, holds the document and did not write it; where
   // the generation names no author the document's attributions are all kept.
   assert.deepEqual(parts("custodian").writers, [
-    { id: "urn:x:hospital", name: "Riverside Pediatrics" },
+    {
+      id: "urn:x:hospital",
+      name: "Riverside Pediatrics",
+      kind: "organization",
+    },
   ]);
   assert.deepEqual(parts("custodian").from, [
     "C-CDA download",
@@ -597,13 +610,21 @@ test("a record's source gives its writers, documents and activities apart, besid
     "Riverside Pediatrics",
   ]);
   assert.deepEqual(parts("noAuthor").writers, [
-    { id: "urn:x:hie", name: "Regional HIE" },
-    { id: "urn:x:hospital", name: "Riverside Pediatrics" },
+    { id: "urn:x:hie", name: "Regional HIE", kind: "organization" },
+    {
+      id: "urn:x:hospital",
+      name: "Riverside Pediatrics",
+      kind: "organization",
+    },
+  ]);
+  // A device or app is a software writer, whatever its name says.
+  assert.deepEqual(parts("device").writers, [
+    { id: "urn:x:tracker", name: "Fitbit", kind: "software" },
   ]);
   // An agent nothing names is a writer with an id and no name.
   assert.deepEqual(parts("nobody"), {
     from: [],
-    writers: [{ id: "urn:x:nobody", name: null }],
+    writers: [{ id: "urn:x:nobody", name: null, kind: "person" }],
     documents: [],
     activities: [],
   });

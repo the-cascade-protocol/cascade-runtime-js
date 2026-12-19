@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { openPod, type Pod, type Session } from "cascade-runtime";
-import { enteredRecordName } from "@cascade-runtime/runtime";
+import {
+  enteredRecordName,
+  openPod,
+  type Pod,
+  type Session,
+} from "cascade-runtime";
 import { APP, enterAsSubject } from "./writing.js";
 import { checkedPod } from "./answers.js";
 
@@ -62,6 +66,14 @@ describe("A session enters records as JSON · session.write.enter", () => {
     const answered = (await session.write.enter(body)) as Entered;
     assert.equal(answered.records.length, 2);
     asthma = answered.records[0]!;
+    // An app names what it entered before the call answers: the package exports the rule the runtime names it by.
+    assert.deepEqual(
+      answered.records.map(({ ref }) => pod.refs.resolve(ref)?.iri),
+      [
+        await enteredRecordName(firstId, 0),
+        await enteredRecordName(firstId, 1),
+      ],
+    );
     const conditions = pod.store.entries({
       kind: "condition",
       fields: ["onsetDate", "clinicalStatus"],
@@ -302,10 +314,12 @@ describe("A session enters records as JSON · session.write.enter", () => {
     })) as Entered;
     const from = (entered: Entered) =>
       pod.store.recordFrom(pod.refs.resolve(entered.records[0]!.ref)!.iri);
-    assert.deepEqual(from(family).writers, [{ id: sally, name: "Sally" }]);
+    assert.deepEqual(from(family).writers, [
+      { id: sally, name: "Sally", kind: "person" },
+    ]);
     assert.deepEqual(from(family).activities, []);
     assert.deepEqual(from({ records: [asthma] }).writers, [
-      { id: pod.subject, name: "the patient" },
+      { id: pod.subject, name: "the patient", kind: "person" },
     ]);
   });
 
