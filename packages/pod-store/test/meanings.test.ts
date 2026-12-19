@@ -27,7 +27,12 @@ describe("a result's flags mean what the vocabulary's hierarchy of them says", (
 
 describe("a condition's status groups are the vocabulary's", () => {
   it("each takes its statuses and those under them", () => {
-    assert.deepEqual(meanings.statusGroups, ["current", "past", "refuted"]);
+    assert.deepEqual(meanings.statusGroups, [
+      "current",
+      "past",
+      "refuted",
+      "unstated",
+    ]);
     assert.deepEqual([...(meanings.statusesOf("current") ?? [])].sort(), [
       "active",
       "recurrence",
@@ -42,6 +47,11 @@ describe("a condition's status groups are the vocabulary's", () => {
       "entered-in-error",
       "refuted",
     ]);
+    assert.deepEqual([...(meanings.statusesOf("unstated") ?? [])], []);
+    assert.deepEqual(
+      meanings.statusGroups.filter((group) => meanings.takesTheRest(group)),
+      ["unstated"],
+    );
     assert.equal(meanings.statusesOf("active"), undefined);
   });
 });
