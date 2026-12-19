@@ -974,7 +974,11 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
     workOutAll(own);
     new EntryRows(own.db).workOutAll();
     assert.deepEqual(names("2085-9"), ["New"]);
-    assert.deepEqual(names("2093-3"), [], "the old lead's code no longer keys it");
+    assert.deepEqual(
+      names("2093-3"),
+      [],
+      "the old lead's code no longer keys it",
+    );
   });
 
   it("reads a history of 40 results in one ask, and pages it by date with no result twice", () => {
