@@ -840,9 +840,10 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
        ${result("TwoLocal", `cascade:testName "Two local" ; ${local("CHOL")} , "ALT"^^<http://example.org/local>`)}
        ${result("NameOnly", 'cascade:testName "  Total  Cholesterol: "')}
        ${result("Nothing", "")}
-       ${result("Snomed", `cascade:testName "SNOMED" ; cascade:testCode <http://snomed.info/id/123>`)}
+       ${result("Snomed", `cascade:testName "SNOMED" ; cascade:testCode <http://snomed.info/id/166842003>`)}
+       ${result("Bracketed", 'cascade:testName "Glucose (mg/dL)."')}
        ${result("Accented", 'cascade:testName "A\\u0301CIDO   U\\u0301RICO."')}
-       ${result("Punctuation", 'cascade:testName " -- ... "')}
+       ${result("Punctuation", 'cascade:testName " ... ! "')}
        ${result("OtherLab", `cascade:testName "Cholesterol, other lab" ; cascade:testCode ${loinc("2093-3")}`)}
        ${result("Hdl", `cascade:testName "HDL" ; cascade:testCode ${loinc("2085-9")}`)}
        ${result("Led", `cascade:testName "Led" ; cascade:testCode ${loinc("2093-3")}`, '; pav:lastUpdateOn "2025-06-01T00:00:00Z"^^xsd:dateTime')}
@@ -878,11 +879,13 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
       "  Total  Cholesterol: ": "name:total cholesterol",
       // No code and no name: the row has no `test`.
       null: undefined,
-      SNOMED: "http://snomed.info/sct|123",
+      SNOMED: "http://snomed.info/sct|166842003",
+      // Trailing punctuation is category Po alone, stripped once: the closing bracket stays.
+      "Glucose (mg/dL).": "name:glucose (mg/dl)",
       // NFC, then lower-cased in any script: the name as written is decomposed and in capitals.
       "A\u0301CIDO   U\u0301RICO.": "name:\u00e1cido \u00farico",
-      // A name of spaces and punctuation alone leaves nothing: no key.
-      " -- ... ": undefined,
+      // A name of spaces and Po punctuation alone leaves nothing: no key.
+      " ... ! ": undefined,
       "Cholesterol, other lab": "2093-3",
       HDL: "2085-9",
       // The lead's code, not the smallest of every member's.
@@ -905,6 +908,16 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
       "Led",
     ]);
     assert.deepEqual(series("2085-9"), ["HDL", "Two LOINC"]);
+    assert.deepEqual(
+      (
+        keyed.entries({ kind: ["lab-result"], test: "2085-9", limit: 500 })
+          .items as { name: string }[]
+      )
+        .map(({ name }) => name)
+        .sort(),
+      ["HDL", "Two LOINC"],
+      "a list of one kind is that kind",
+    );
     assert.deepEqual(series("name:total cholesterol"), [
       "  Total  Cholesterol: ",
     ]);
@@ -944,6 +957,18 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
     assert.equal(paged.length, 40);
     assert.equal(new Set(paged).size, 40);
     assert.deepEqual(paged, [...paged].sort().reverse());
+    const listed = keyed.entries({
+      kind: ["lab-result"],
+      test: "2823-3",
+      limit: 15,
+    }).next;
+    assert.ok(listed !== undefined);
+    assert.throws(
+      () =>
+        keyed.entries({ kind: "lab-result", test: "2085-9", cursor: listed }),
+      /another query/,
+      "a cursor carries its test",
+    );
     const other = keyed.entries({ kind: "lab-result", limit: 15 }).next;
     assert.ok(other !== undefined);
     assert.throws(

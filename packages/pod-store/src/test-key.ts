@@ -40,7 +40,7 @@ function least(texts: readonly string[]): string | undefined {
 
 /**
  * A name made plain: NFC, lower-cased in any script, trimmed, each run of spaces made one, then every trailing space and
- * punctuation character (Unicode category P) taken off, once.
+ * character of Unicode category Po taken off, once; a closing bracket or quote is none and stays.
  */
 export function plainName(name: string): string {
   return name
@@ -48,7 +48,7 @@ export function plainName(name: string): string {
     .toLowerCase()
     .trim()
     .replace(/\s+/gu, " ")
-    .replace(/[\s\p{P}]+$/u, "");
+    .replace(/[\s\p{Po}]+$/u, "");
 }
 
 /**
