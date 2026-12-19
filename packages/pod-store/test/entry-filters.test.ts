@@ -844,6 +844,11 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
        ${result("Bracketed", 'cascade:testName "Glucose (mg/dL)."')}
        ${result("Accented", 'cascade:testName "A\\u0301CIDO   U\\u0301RICO."')}
        ${result("Punctuation", 'cascade:testName " ... ! "')}
+       ${result("Quoted", 'cascade:testName "Glucose \\"fasting\\"."')}
+       ${result("Percent", 'cascade:testName "Neutrophils %"')}
+       ${result("Count", 'cascade:testName "Neutrophils #"')}
+       ${result("Dash", 'cascade:testName "HbA1c -"')}
+       ${result("BareStem", `cascade:testName "Bare stem" ; cascade:testCode <http://loinc.org/rdf/> , ${loinc("2093-3")}`)}
        ${result("OtherLab", `cascade:testName "Cholesterol, other lab" ; cascade:testCode ${loinc("2093-3")}`)}
        ${result("Hdl", `cascade:testName "HDL" ; cascade:testCode ${loinc("2085-9")}`)}
        ${result("Led", `cascade:testName "Led" ; cascade:testCode ${loinc("2093-3")}`, '; pav:lastUpdateOn "2025-06-01T00:00:00Z"^^xsd:dateTime')}
@@ -880,12 +885,18 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
       // No code and no name: the row has no `test`.
       null: undefined,
       SNOMED: "http://snomed.info/sct|166842003",
-      // Trailing punctuation is category Po alone, stripped once: the closing bracket stays.
+      // Only . , : ; ! ? are taken off the end, once: the closing bracket, quote, %, # and dash stay.
       "Glucose (mg/dL).": "name:glucose (mg/dl)",
       // NFC, then lower-cased in any script: the name as written is decomposed and in capitals.
       "A\u0301CIDO   U\u0301RICO.": "name:\u00e1cido \u00farico",
       // A name of spaces and Po punctuation alone leaves nothing: no key.
       " ... ! ": undefined,
+      'Glucose "fasting".': 'name:glucose "fasting"',
+      "Neutrophils %": "name:neutrophils %",
+      "Neutrophils #": "name:neutrophils #",
+      "HbA1c -": "name:hba1c -",
+      // The bare stem IRI has no code: it does not hide a real one.
+      "Bare stem": "2093-3",
       "Cholesterol, other lab": "2093-3",
       HDL: "2085-9",
       // The lead's code, not the smallest of every member's.
@@ -902,12 +913,13 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
       )
         .map(({ name }) => name)
         .sort();
+    assert.deepEqual(series("2085-9"), ["HDL", "Two LOINC"]);
     assert.deepEqual(series("2093-3"), [
+      "Bare stem",
       "Cholesterol, other lab",
       "LOINC and local",
       "Led",
     ]);
-    assert.deepEqual(series("2085-9"), ["HDL", "Two LOINC"]);
     assert.deepEqual(
       (
         keyed.entries({ kind: ["lab-result"], test: "2085-9", limit: 500 })
@@ -927,6 +939,42 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
       "a member that does not lead keys nothing",
     );
     assert.deepEqual(series("2093-3 "), [], "matched exactly, as a text");
+  });
+
+  it("follows the lead when a later write makes another source the lead", async () => {
+    const own = newPodStore();
+    await loadTurtle(
+      own,
+      "first.ttl",
+      `:subject a cascade:Subject .
+       :person a prov:Person .
+       ${result("Old", `cascade:testName "Old" ; cascade:testCode ${loinc("2093-3")}`, '; pav:lastUpdateOn "2025-06-01T00:00:00Z"^^xsd:dateTime')}
+       ${result("Other", `cascade:testName "Other" ; cascade:testCode ${loinc("14647-2")}`, '; pav:lastUpdateOn "2024-01-01T00:00:00Z"^^xsd:dateTime')}
+       :joined a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :tOld , :tOther ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+    );
+    workOutAll(own);
+    new EntryRows(own.db).workOutAll();
+    const asked = new EntryCalls(own.db);
+    const names = (test: string) =>
+      (
+        asked.entries({ kind: "lab-result", test, limit: 50 }).items as {
+          name: string;
+        }[]
+      ).map(({ name }) => name);
+    assert.deepEqual(names("2093-3"), ["Old"]);
+    assert.deepEqual(names("2085-9"), []);
+    await loadTurtle(
+      own,
+      "second.ttl",
+      `${result("New", `cascade:testName "New" ; cascade:testCode ${loinc("2085-9")}`, '; pav:lastUpdateOn "2026-01-01T00:00:00Z"^^xsd:dateTime')}
+       :joinedMore a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :tOld , :tNew ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-03-01T00:00:00Z"^^xsd:dateTime .`,
+    );
+    workOutAll(own);
+    new EntryRows(own.db).workOutAll();
+    assert.deepEqual(names("2085-9"), ["New"]);
+    assert.deepEqual(names("2093-3"), [], "the old lead's code no longer keys it");
   });
 
   it("reads a history of 40 results in one ask, and pages it by date with no result twice", () => {
@@ -974,7 +1022,7 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
     assert.throws(
       () =>
         keyed.entries({ kind: "lab-result", test: "2823-3", cursor: other }),
-      /cursor/,
+      /another query/,
       "a cursor from a page of another ask is refused",
     );
   });

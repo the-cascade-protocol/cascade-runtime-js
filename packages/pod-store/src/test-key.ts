@@ -6,7 +6,9 @@ import { long } from "./terms.js";
 /**
  * The code systems a cascade:testCode IRI is in, by the stem its codes start with, and the URI FHIR's Coding.system names
  * each by: the vocabulary's ontologies/cascade.ttl, cascade:LOINC and cascade:SNOMEDCT (`void:uriSpace`,
- * `cascade:codingSystemUri`). The vocabulary says a cascade:testCode is in one of these two and no other.
+ * `cascade:codingSystemUri`). The vocabulary says a cascade:testCode is in one of these two and no other. The stems
+ * are copies of `codeStems` in the cascade-runtime package's terms.ts, which this package cannot import: cascade-runtime
+ * depends on it. The SNOMED CT system URI is a copy of `cascade:codingSystemUri`, which the runtime does not keep.
  */
 const LOINC = "http://loinc.org/rdf/";
 const SYSTEMS: readonly (readonly [string, string])[] = [
@@ -40,7 +42,8 @@ function least(texts: readonly string[]): string | undefined {
 
 /**
  * A name made plain: NFC, lower-cased in any script, trimmed, each run of spaces made one, then every trailing space and
- * character of Unicode category Po taken off, once; a closing bracket or quote is none and stays.
+ * every trailing one of `.` `,` `:` `;` `!` `?` taken off, once, from the end; no other character is (quotes, `%`, `#`,
+ * `*`, `/`, dashes and closing brackets stay).
  */
 export function plainName(name: string): string {
   return name
@@ -48,7 +51,7 @@ export function plainName(name: string): string {
     .toLowerCase()
     .trim()
     .replace(/\s+/gu, " ")
-    .replace(/[\s\p{Po}]+$/u, "");
+    .replace(/[\s.,:;!?]+$/u, "");
 }
 
 /**
@@ -66,9 +69,12 @@ export function testKey(
 ): string | null {
   const iris = codes.map(long);
   const loinc = least(
-    iris.filter((iri) => iri.startsWith(LOINC)).map((iri) => tail(iri, LOINC)),
+    iris
+      .filter((iri) => iri.startsWith(LOINC))
+      .map((iri) => tail(iri, LOINC))
+      .filter((code) => code !== ""),
   );
-  if (loinc !== undefined && loinc !== "") return loinc;
+  if (loinc !== undefined) return loinc;
   const other = least([
     ...iris.flatMap((iri) => {
       const system = SYSTEMS.find(([stem]) => iri.startsWith(stem));
