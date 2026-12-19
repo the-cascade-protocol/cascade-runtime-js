@@ -116,7 +116,7 @@ describe("the app's API over a pod that keeps a store", () => {
         );
     await assert.rejects(
       api.entries({ pod: "priya", kind: "allergy", class: "ecg" }),
-      /class is for the kinds that have one: lab-result, report/,
+      /class is for one kind that has one: lab-result, note, report/,
     );
   });
 

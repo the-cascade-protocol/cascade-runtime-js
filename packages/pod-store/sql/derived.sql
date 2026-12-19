@@ -150,7 +150,9 @@ CREATE TABLE IF NOT EXISTS entry (
   -- 1 when the lead's current version states cascade:supplement true: the `supplement` of a medication's row and the
   -- `notSupplement` filter.
   supplement  INTEGER NOT NULL DEFAULT 0,
-  -- A report's `ecg` or `imaging`, a lab result's `questionnaire`; none for any other (src/entry-classes.ts): the `class` filter.
+  -- What the entry's codes, and a result's value, say it is (src/entry-classes.ts): a report's `ecg`, `imaging` or
+  -- `pathology`, a note's `questionnaire`, a lab result's own `ecg`, `questionnaire`, `question` or `text`; none for any other.
+  -- The `class` filter and the `class` of a row read it (src/calls.ts), a lab result's with the ECG report that names it.
   class       TEXT
 ) STRICT, WITHOUT ROWID;
 -- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '': by the
@@ -158,6 +160,8 @@ CREATE TABLE IF NOT EXISTS entry (
 -- page comes from the index with no sort of its own.
 CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), COALESCE(date_key, ''), iri);
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+-- The sort `["unanswered", "date"]`: those no answer stands over (1 - answered) apart from the others, then by date.
+CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answered, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 
 -- A clinical record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts
 -- in none, with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version,

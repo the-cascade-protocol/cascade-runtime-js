@@ -16,9 +16,8 @@ export type Include =
 export type IncludeAsked =
   Include | { readonly name: Include; readonly fields?: readonly string[] };
 
-/** Which entries `entries` lists and `counts` counts. */
-export interface EntryFilters {
-  readonly kind?: string;
+/** Which entries `entries` lists and `counts` counts, beside their kind. */
+export interface Narrowing {
   readonly status?: string | readonly (string | null)[];
   readonly notStatus?: string | readonly (string | null)[];
   readonly q?: string;
@@ -30,9 +29,18 @@ export interface EntryFilters {
   readonly class?: string | readonly string[];
 }
 
-/** Which entries, in what order, which page, and what of each. */
-export interface EntriesAsked extends EntryFilters {
-  readonly sort?: "name" | "date";
+/** Which entries `counts` counts: of one kind, or of every one. */
+export interface EntryFilters extends Narrowing {
+  readonly kind?: string;
+}
+
+/** A key `entries` sorts by. */
+export type SortWord = "name" | "date" | "unanswered";
+
+/** Which entries, in what order, which page, and what of each: a list of kinds is one list, with one order and one cursor. */
+export interface EntriesAsked extends Narrowing {
+  readonly kind?: string | readonly string[];
+  readonly sort?: SortWord | readonly SortWord[];
   readonly order?: "asc" | "desc";
   readonly limit?: number;
   readonly cursor?: string;
@@ -216,6 +224,7 @@ export interface EntrySummary {
   readonly abatement?: string;
   readonly sources?: number;
   readonly codes?: readonly string[];
+  readonly class?: string;
   readonly results?: readonly string[] | readonly ResultIncluded[];
   readonly value?: string;
   readonly unit?: string;

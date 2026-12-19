@@ -125,6 +125,7 @@ const OWN = [
   "codes",
   "takingAnswer",
   "results",
+  "class",
 ];
 
 /** The field names of a list, each once, refused when it is no list of words that name a short field or a term. */

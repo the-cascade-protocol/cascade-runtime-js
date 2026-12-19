@@ -166,9 +166,11 @@ const statuses: Check = [
     (Array.isArray(value) &&
       value.every((each) => each === null || typeof each === "string")),
 ];
+const sortWord = (value: unknown) =>
+  value === "name" || value === "date" || value === "unanswered";
 const sortBy: Check = [
-  "name or date",
-  (value) => value === "name" || value === "date",
+  "name, date or unanswered, or a list of them",
+  (value) => sortWord(value) || (Array.isArray(value) && value.every(sortWord)),
 ];
 const order: Check = [
   "asc or desc",
@@ -213,7 +215,7 @@ export const INPUTS: Readonly<
   bring: { pod: string, connection: positiveInteger },
   entries: {
     pod: string,
-    kind: string,
+    kind: oneOrWords,
     status: statuses,
     notStatus: statuses,
     q: string,

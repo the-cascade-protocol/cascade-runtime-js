@@ -5,7 +5,12 @@ import { resultValue } from "./result-value.js";
 import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
 import { long, objectOf } from "./terms.js";
 import { dateKey } from "./instant.js";
-import { labClass, reportClass, saysNoneKnown } from "./entry-classes.js";
+import {
+  labClass,
+  noteClass,
+  reportClass,
+  saysNoneKnown,
+} from "./entry-classes.js";
 
 /**
  * What a kind's version says that a list shows, by the property that says it. A kind not listed here has entries with
@@ -275,8 +280,15 @@ export interface EntryRow {
   readonly noneKnown: boolean;
   /** Whether the lead's current version says the medication is a supplement. */
   readonly supplement: boolean;
-  /** A report's `ecg` or `imaging`, a lab result's `questionnaire`; none for any other. */
-  readonly class: "ecg" | "imaging" | "questionnaire" | null;
+  /** What its codes (and a result's value) say it is (`entry-classes.ts`); none for any other. */
+  readonly class:
+    | "ecg"
+    | "imaging"
+    | "pathology"
+    | "questionnaire"
+    | "question"
+    | "text"
+    | null;
   /** A lab result's reference range: each bound's written value and unit, as the lab results view gives them. */
   readonly range: {
     readonly low: string | null;
@@ -315,6 +327,7 @@ const NODES = [
 /** The class of a lab result, whose entries have a reference range. */
 const LAB_RESULT = "cascade:LaboratoryTestResult";
 const REPORT = "cascade:DiagnosticReport";
+const NOTE = "cascade:ClinicalNoteOrDocument";
 const ALLERGY = "cascade:AllergyOrIntolerance";
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 
@@ -322,6 +335,7 @@ const MEDICATION = "cascade:PrescribedOrReportedMedication";
 const CLASSED = [
   "cascade:reportCode",
   "cascade:testCode",
+  "cascade:noteOrDocumentTypeCode",
   "cascade:narrativeText",
   "cascade:supplement",
 ];
@@ -627,14 +641,12 @@ export class EntryRows {
               ),
             class:
               row.kind === REPORT
-                ? reportClass(codes("cascade:reportCode"), row.name)
-                : row.kind === LAB_RESULT
-                  ? labClass(
-                      codes("cascade:testCode"),
-                      row.name,
-                      row.result.value,
-                    )
-                  : null,
+                ? reportClass(codes("cascade:reportCode"))
+                : row.kind === NOTE
+                  ? noteClass(codes("cascade:noteOrDocumentTypeCode"))
+                  : row.kind === LAB_RESULT
+                    ? labClass(codes("cascade:testCode"), row.result.value)
+                    : null,
           },
         ] as const;
       }),
