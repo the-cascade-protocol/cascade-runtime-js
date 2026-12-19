@@ -352,7 +352,7 @@ async function search(word) {
 
 Show a long list a page at a time. Every list call (`entries`, `imports`, `activity`) answers `{ items, next }`: at most
 `limit` items, 50 if not given and never more than 500, and `next` when there are more. Pass `next` back as `cursor`,
-with the same filters and sort, for the page after it; a cursor given for another query is refused.
+with the same filters and sort, for the page after it; a cursor given for another query is refused. `entries` also refuses a cursor read after the pod changed (an answer, an import, any write), with "cursor is stale": a reader starts again from the first page after any change, since a write can move a row across the page it left.
 
 ```js
 const labs = await pod.store.entries({ kind: "lab-result", sort: "date", order: "desc" });

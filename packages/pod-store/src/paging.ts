@@ -23,13 +23,15 @@ export function pageLimit(limit: number | undefined): number {
 
 /**
  * A cursor: the query it pages, and the sort key of the last item a page held, as JSON in unpadded base64url, the same
- * in a browser as on Node. Opaque to the caller.
+ * in a browser as on Node. Opaque to the caller. A list sorted by what a write can change gives `revision`, the pod's, so
+ * that a cursor read after a write is refused rather than skipping a row or listing it twice.
  */
 export function toCursor(
   query: Readonly<Record<string, unknown>>,
   key: readonly unknown[],
+  revision?: number,
 ): string {
-  const text = JSON.stringify({ query: canonical(query), key });
+  const text = JSON.stringify({ query: canonical(query), key, revision });
   const binary = String.fromCharCode(...new TextEncoder().encode(text));
   return btoa(binary)
     .replace(/\+/g, "-")
@@ -41,6 +43,7 @@ export function toCursor(
 export function fromCursor(
   cursor: string,
   query: Readonly<Record<string, unknown>>,
+  revision?: number,
 ): unknown[] {
   let read: unknown;
   try {
@@ -59,10 +62,18 @@ export function fromCursor(
     !Array.isArray((read as { key?: unknown }).key)
   )
     throw new Refusal(`not a cursor: ${cursor}`);
-  const { query: of, key } = read as { query?: unknown; key: unknown[] };
+  const {
+    query: of,
+    key,
+    revision: at,
+  } = read as { query?: unknown; key: unknown[]; revision?: unknown };
   if (JSON.stringify(of) !== JSON.stringify(canonical(query)))
     throw new Refusal(
       "this cursor was given for another query: ask again with the same filters and sort, or without a cursor",
+    );
+  if (revision !== undefined && at !== revision)
+    throw new Refusal(
+      "cursor is stale: the pod changed since this page was read, so start again from the first page",
     );
   return key;
 }

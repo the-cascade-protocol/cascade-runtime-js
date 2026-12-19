@@ -582,6 +582,16 @@ export class EntryCalls {
     return [...this.#classOf.keys()].sort();
   }
 
+  /**
+   * The pod's revision as the store holds it: the number of the last file it has taken in, which grows with each write
+   * (a file never changes once written). A cursor holds it, because an answer changes the order it was cut from.
+   */
+  #revision(): number {
+    return Number(
+      this.db.prepare("SELECT max(id) AS id FROM file").get()?.["id"] ?? 0,
+    );
+  }
+
   /** The kinds' words `kind` names, each once, or none when it names none; refused when one is no kind's word. */
   #kindsAsked(asked: unknown): readonly string[] | undefined {
     if (asked === undefined) return undefined;
@@ -657,7 +667,7 @@ export class EntryCalls {
     const keys = words.map((word) => SORT_KEYS[word]);
     const order = [...keys, "iri"];
     if (asked.cursor !== undefined) {
-      const at = fromCursor(asked.cursor, query);
+      const at = fromCursor(asked.cursor, query, this.#revision());
       if (
         at.length !== order.length ||
         at.some(
@@ -735,14 +745,18 @@ export class EntryCalls {
     const next =
       found.length > limit && last !== undefined
         ? {
-            next: toCursor(query, [
-              ...words.map((word, index) =>
-                word === "unanswered"
-                  ? Number(last[`key_${index}`])
-                  : String(last[`key_${index}`]),
-              ),
-              String(last["iri"]),
-            ]),
+            next: toCursor(
+              query,
+              [
+                ...words.map((word, index) =>
+                  word === "unanswered"
+                    ? Number(last[`key_${index}`])
+                    : String(last[`key_${index}`]),
+                ),
+                String(last["iri"]),
+              ],
+              this.#revision(),
+            ),
           }
         : {};
     return rows === "whole"

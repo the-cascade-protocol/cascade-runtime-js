@@ -738,7 +738,7 @@ describe("entries sorted by whether a person has answered, then by date", () => 
       () => listing.entries({ ...asked, cursor: first.next! }),
       /cursor is stale/,
     );
-    const all: string[] = [];
+    const all: (string | null)[] = [];
     let page = listing.entries({ ...asked });
     for (;;) {
       all.push(...page.items.map(({ name }) => name));
