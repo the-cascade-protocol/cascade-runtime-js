@@ -35,6 +35,7 @@ import { type NoteListed, Notes } from "./notes.js";
 import { isNode, long, objectOf, short } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import { IngredientNames } from "./ingredient-names.js";
+import type { Meanings } from "./meanings.js";
 
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 
@@ -70,6 +71,7 @@ const NARROWING = [
   "noneKnown",
   "notSupplement",
   "class",
+  "conditionStatus",
 ] as const;
 
 /** The true-or-false filters: the column each reads, the kinds it is for (all when none), and what they have that others do not. */
@@ -233,6 +235,12 @@ interface Narrowing {
    * or `text` (a value that is no number and runs over a line or 40 characters), in that order; `other` for none of its kind's.
    */
   readonly class?: string | readonly string[];
+  /**
+   * Only the conditions in this group, or in any of a list (`current`, `past`, `refuted`: the vocabulary's
+   * cascade:ConditionStatusGroups), by the entry's `status`; for `kind: "condition"` alone. An entry that states no status is
+   * in no group.
+   */
+  readonly conditionStatus?: string | readonly string[];
 }
 
 /** Which entries `entries` lists and `counts` counts. */
@@ -316,6 +324,8 @@ export interface EntrySummary {
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
+  /** With `fields: ["flagMeaning"]`: what the flags mean (the vocabulary's cascade:ResultFlagMeanings); left out when none does. */
+  readonly flagMeaning?: string | readonly string[];
   /** A lab result's reference range, as `labResults` gives it: each bound as written, and its unit (as written, else UCUM). */
   readonly rangeLow?: string;
   readonly rangeLowUnit?: string;
@@ -469,6 +479,7 @@ const RESULT = new Set([
   "value",
   "unit",
   "flag",
+  "flagMeaning",
   "rangeLow",
   "rangeLowUnit",
   "rangeHigh",
@@ -566,7 +577,22 @@ export class EntryCalls {
     return (this.#ingredients ??= new IngredientNames(this.db));
   }
 
-  constructor(readonly db: Database) {
+  readonly #meanings: Meanings | undefined;
+
+  /** What the vocabulary's terms say of flags and statuses, which `flagMeaning` and `conditionStatus` read; without it they cannot be answered. */
+  #terms(asked: string): Meanings {
+    if (this.#meanings === undefined)
+      throw new Error(
+        `${asked} needs the vocabulary's terms, which this store was not given`,
+      );
+    return this.#meanings;
+  }
+
+  constructor(
+    readonly db: Database,
+    meanings?: Meanings,
+  ) {
+    this.#meanings = meanings;
     this.#references = new ShortReferences(db);
     this.#answers = new TakingAnswers(db);
     const clinical = new Set(
@@ -625,6 +651,7 @@ export class EntryCalls {
       this.db,
       this.#reads,
       this.#references,
+      this.#meanings,
     ));
   }
 
@@ -1051,6 +1078,29 @@ export class EntryCalls {
       values.push(...rest);
       where.push(`(${tests.join(" OR ")})`);
     }
+    if (asked.conditionStatus !== undefined) {
+      if (kinds?.length !== 1 || kinds[0] !== "condition")
+        throw new Refusal("conditionStatus is for kind condition alone");
+      const meanings = this.#terms("conditionStatus");
+      const groups = meanings.statusGroups;
+      const words = wordsOf(
+        asked.conditionStatus,
+        "conditionStatus is a word or a list of them, each once",
+      );
+      const taken = new Set<string>();
+      for (const word of words) {
+        const statuses = meanings.statusesOf(word);
+        if (statuses === undefined)
+          throw new Refusal(
+            `conditionStatus is one of ${groups.join(", ")}, not ${JSON.stringify(word)}`,
+          );
+        for (const status of statuses) taken.add(status);
+      }
+      where.push(
+        `lower(${table}status) IN (${[...taken].map(() => "?").join(", ")})`,
+      );
+      values.push(...taken);
+    }
     return { where, values };
   }
 
@@ -1451,7 +1501,10 @@ export class EntryCalls {
       ["ingredientName", ingredients.get(iri)],
       ["class", text(row["class_word"])],
     ]);
-    const result = resultOf(row);
+    const result = resultOf(
+      row,
+      wanted.includes("flagMeaning") ? this.#terms("flagMeaning") : undefined,
+    );
     const stated = wanted.some(
       (field) => !own.has(field) && !RESULT.has(field),
     );

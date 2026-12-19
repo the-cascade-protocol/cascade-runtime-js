@@ -15,6 +15,7 @@ import { EntryRows } from "./entry-rows.js";
 import { Facts } from "./facts.js";
 import { StoreHeld } from "./held.js";
 import { Medications } from "./medications.js";
+import type { Meanings } from "./meanings.js";
 import { Reads } from "./reads.js";
 import { ShortReferences } from "./short-references.js";
 import type { PodStore } from "./index.js";
@@ -71,10 +72,12 @@ export class PodIndex {
      * none the runtime writes again from the others, the type index and the manifest. Without it, every Turtle file.
      */
     layout?: Pick<Layout, "loads" | "rebuilt">,
+    /** What the vocabulary's terms say of a result's flags and a condition's statuses, which the calls that read them need. */
+    meanings?: Meanings,
   ) {
     this.#loads = loadedBy(layout);
     this.#touched = new Touched(store.db);
-    this.calls = new EntryCalls(store.db);
+    this.calls = new EntryCalls(store.db, meanings);
     this.reads = new Reads(store.db);
     this.facts = new Facts(store.db);
     this.held = new StoreHeld(store);
