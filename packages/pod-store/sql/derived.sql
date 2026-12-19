@@ -151,8 +151,9 @@ CREATE TABLE IF NOT EXISTS entry (
   -- `notSupplement` filter.
   supplement  INTEGER NOT NULL DEFAULT 0,
   -- What the entry's codes, and a result's value, say it is (src/entry-classes.ts): a report's `ecg`, `imaging` or
-  -- `pathology`, a note's `questionnaire`, a lab result's own `ecg`, `questionnaire`, `question` or `text`; none for any other.
-  -- The `class` filter and the `class` of a row read it (src/calls.ts), a lab result's with the ECG report that names it.
+  -- `pathology`, a note's `ecg`, `imaging` or `questionnaire`, a lab result's own `ecg`, `pathology-section`, `questionnaire`,
+  -- `question` or `text`; none for any other. The `class` filter and the `class` of a row read it (src/calls.ts), a lab
+  -- result's with the ECG report that names it, a report's with the pathology report's section it names.
   class       TEXT,
   -- A lab result's test key (the vocabulary's runtime/currency.feature, C10; src/test-key.ts), from its lead's current
   -- version; none for one that has no key, and for any other kind: the `test` of its row and of `entries`.

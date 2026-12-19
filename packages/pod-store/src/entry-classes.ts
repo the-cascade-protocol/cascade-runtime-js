@@ -1,9 +1,9 @@
 import { long } from "./terms.js";
 
 // What an entry's row says of what it is, for the filters `entries` and `counts` take (`noneKnown`, `class`) and the `class`
-// of a row. The vocabulary defines none of these: they are the rules Full Picture applied to rows it had read, now applied
-// once, to the row, so that a count asks for them. A class is read from codes, and a result's from its value, never from a
-// name (#1447). A vocabulary term for each would replace the lists below (cascade-vocabulary#753).
+// of a row. The vocabulary names each kind's classes (its api/entries.schema.json) but holds none of their codes: these
+// are the rules Full Picture applied to rows it had read, now applied once, to the row, so that a count asks for them. A
+// class is read from codes, and a result's from its value, never from a name (#1447). A vocabulary term for each would replace the lists below (cascade-vocabulary#753).
 
 const NONE_KNOWN =
   /^(no known (drug |medication )?allerg(y|ies)( to medication)?|nka|nkda)\.?(\s*\((situation|finding)\))?\.?$/i;
@@ -40,6 +40,26 @@ const PATHOLOGY_CODES: ReadonlySet<string> = new Set([
   "11529-5",
   "33721-2",
   "51969-4",
+]);
+/**
+ * The LOINC codes of a pathology report's sections, which a result can state as its own: a surgical report's final
+ * diagnosis, comments, site of origin, relevant history, gross and microscopic observations, addendum and supplemental
+ * reports, and a cervical cytology (Bethesda) report's result, adequacy, comment and general category.
+ */
+const PATHOLOGY_SECTION_CODES: ReadonlySet<string> = new Set([
+  "22637-3",
+  "22638-1",
+  "22633-2",
+  "22636-5",
+  "22634-0",
+  "22635-7",
+  "35265-8",
+  "22639-9",
+  "19765-7",
+  "19766-5",
+  "19764-0",
+  "19774-9",
+  "19762-4",
 ]);
 /** The LOINC codes of the questionnaires a note can be a form of: PHQ-9, PHQ-9 modified for teens, PHQ-2, GAD-7. */
 const QUESTIONNAIRE_CODES: ReadonlySet<string> = new Set([
@@ -87,7 +107,10 @@ function states(codes: readonly string[], set: ReadonlySet<string>): boolean {
   });
 }
 
-/** A report's class from the codes of its records: an ECG, then imaging, then pathology, else none. */
+/**
+ * A report's class from the codes of its records: an ECG, then imaging, then pathology, else none. That a result it names
+ * is a pathology report's section makes it pathology too, after the others; that is no column but a join (`calls.ts`).
+ */
 export function reportClass(
   codes: readonly string[],
 ): "ecg" | "imaging" | "pathology" | null {
@@ -96,22 +119,27 @@ export function reportClass(
   return states(codes, PATHOLOGY_CODES) ? "pathology" : null;
 }
 
-/** A note's class from the codes of its records: a questionnaire's form, else none. */
-export function noteClass(codes: readonly string[]): "questionnaire" | null {
+/** A note's class from the codes of its records: an ECG, then imaging, by a report's codes, then a questionnaire's form, else none. */
+export function noteClass(
+  codes: readonly string[],
+): "ecg" | "imaging" | "questionnaire" | null {
+  if (states(codes, ECG_REPORT_CODES)) return "ecg";
+  if (states(codes, IMAGING_CODES)) return "imaging";
   return states(codes, QUESTIONNAIRE_CODES) ? "questionnaire" : null;
 }
 
 /**
  * A lab result's own class, from the codes its records state and its value, in this order: `ecg` for an ECG measurement's
- * code, `questionnaire` for a screen's total (its code, with a whole number for its value), `question` for a question's
+ * code, `pathology-section` for a pathology report's section's code, whatever its value, `questionnaire` for a screen's total (its code, with a whole number for its value), `question` for a question's
  * code, `text` for a value that is no number and runs over a line or 40 characters, else none. That an ECG report names the
  * result is no column but a join (`calls.ts`), since the report is another entry.
  */
 export function labClass(
   codes: readonly string[],
   value: string | null,
-): "ecg" | "questionnaire" | "question" | "text" | null {
+): "ecg" | "pathology-section" | "questionnaire" | "question" | "text" | null {
   if (states(codes, ECG_RESULT_CODES)) return "ecg";
+  if (states(codes, PATHOLOGY_SECTION_CODES)) return "pathology-section";
   const written = value?.trim() ?? "";
   if (/^\d+$/.test(written) && states(codes, SCREEN_TOTALS))
     return "questionnaire";
