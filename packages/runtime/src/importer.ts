@@ -26,6 +26,20 @@ export interface IndexEntry {
   readonly section?: string;
   /** When it was received, an `xsd:dateTime` in UTC, or the `xsd:date` alone where the export gives no offset. */
   readonly received?: string;
+  /** Where the entry is a patient the document is about, and no record: the patient as its import would write its profile's version. */
+  readonly patient?: IndexPatient;
+}
+
+/** A patient as its import would write the version of its patient profile: each part only where the file gives it. */
+export interface IndexPatient {
+  /** `foaf:givenName`: the first given name. */
+  readonly given?: string;
+  /** `foaf:familyName`. */
+  readonly family?: string;
+  /** `foaf:name`: the whole name, where the file writes one. */
+  readonly whole?: string;
+  /** `cascade:dateOfBirth`, its lexical form: a year, a year and month, a day, or a time. */
+  readonly birthDate?: string;
 }
 
 /** What an import is given of a file that does not say it itself: the name its source goes by, when it was received. */

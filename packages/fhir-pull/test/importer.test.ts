@@ -790,6 +790,13 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
  * brings. It counts a resource of the Bundle only where the import makes a record of it, and a C-CDA document by its
  * `entry` elements, as a downloaded C-CDA's look does.
  */
+/** The Bundle's Patient, which names no one and gives no date of birth. */
+const PATIENT = {
+  source: "Cascade North Demo Hospital",
+  server: BASE,
+  patient: {},
+};
+
 describe("Listing a saved pull's records before an import · fhirPull.index()", () => {
   describe("index(files, folder)", () => {
     it("returns undefined for a folder that holds no `pull.json`", async () => {
@@ -803,23 +810,26 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
       assert.deepEqual(
         await fhirPull.index(filesOf(pullFiles(PULL, "north")), "north"),
         [
-          "Allergy",
-          "Medication",
-          "Lab result",
-          "Report",
-          "Note or document",
-          "Note or document",
-        ].map((kind) => ({
-          source: "Cascade North Demo Hospital",
-          server: BASE,
-          kind,
-          received: "2026-10-07T07:00:00.000Z",
-        })),
+          PATIENT,
+          ...[
+            "Allergy",
+            "Medication",
+            "Lab result",
+            "Report",
+            "Note or document",
+            "Note or document",
+          ].map((kind) => ({
+            source: "Cascade North Demo Hospital",
+            server: BASE,
+            kind,
+            received: "2026-10-07T07:00:00.000Z",
+          })),
+        ],
       );
     });
 
     /**
-     * Of the Bundle's resources, the Patient, a vital-signs Observation, an Observation whose `category.coding` is
+     * Of the Bundle's resources, the Patient is a patient and no record, and a vital-signs Observation, an Observation whose `category.coding` is
      * no list, an Observation that groups others by `hasMember`, an Encounter and a Medication make no record.
      */
     it("leaves out a resource that becomes no record", async () => {
@@ -828,7 +838,64 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
           savedWith(["p1", "o2", "o3", "o4", "e1", "d1"]),
           "north",
         ),
-        [],
+        [PATIENT],
+      );
+    });
+
+    /**
+     * Each Patient as the fhir-r4 adapter writes its profile's version: its names as the adapter's patient-name vectors
+     * give them (cascade-bridge-adapter-fhir-r4 vectors/patient-name.yaml), its birthDate as the day rule takes one.
+     */
+    it("gives each Patient's name parts and date of birth as the adapter writes them", async () => {
+      const patients = [
+        {
+          name: [{ family: "Okafor", given: ["Ada"], text: "Ada Okafor" }],
+          birthDate: "1971-03",
+        },
+        {
+          name: [
+            { text: "Addie", family: "O" },
+            { use: "official", family: "Okafor" },
+          ],
+          birthDate: "1971-02-30",
+        },
+        {
+          name: [{ given: ["  ", "Ada", "Ngozi"] }],
+          birthDate: "1971-03-18T08:00:00Z",
+        },
+        {
+          name: [{ use: "official", family: "  " }, { family: "Okafor" }],
+          birthDate: "1971",
+        },
+      ];
+      const files = filesOf(
+        pullFiles(
+          {
+            ...PULL,
+            bundle: {
+              ...BUNDLE,
+              entry: patients.map((patient, at) => ({
+                fullUrl: `${BASE}/Patient/p${at}`,
+                resource: { resourceType: "Patient", id: `p${at}`, ...patient },
+              })),
+            },
+          },
+          "north",
+        ),
+      );
+      assert.deepEqual(
+        (await fhirPull.index(files, "north"))?.map(({ patient }) => patient),
+        [
+          {
+            given: "Ada",
+            family: "Okafor",
+            whole: "Ada Okafor",
+            birthDate: "1971-03",
+          },
+          { family: "Okafor" },
+          { given: "Ada" },
+          { family: "Okafor", birthDate: "1971" },
+        ],
       );
     });
 
@@ -872,6 +939,8 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
         received: "2026-09-01",
       });
       assert.deepEqual(await fhirPull.index(files, "north"), [
+        PATIENT,
+        { source: "Kestrel Harbor Hospital", patient: {} },
         kestrel("Problems"),
         kestrel("Problems"),
         kestrel("Allergies"),
@@ -1146,11 +1215,12 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
   });
 
   it("lists a record for each resource the adapter makes one of, with the server, the name and the time it is given", async () => {
-    const entries =
+    const entries = (
       (await fhirFile.index(saved({ "north.json": BUNDLE }), "north.json", {
         sourceName: "Cascade North Portal",
         receivedAt: "2026-10-06T12:00:00Z",
-      })) ?? [];
+      })) ?? []
+    ).filter(({ patient }) => patient === undefined);
     assert.ok(entries.length > 0, "no record listed");
     assert.deepEqual(
       [

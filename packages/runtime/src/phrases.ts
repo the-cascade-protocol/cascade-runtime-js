@@ -933,6 +933,20 @@ async function writeAnswers(
   const done = reading.replayed.steps.find(({ step }) => step.name === name);
   if (done?.answered === undefined) return `${name} answered nothing`;
   const { answer, named } = done.answered;
+  if (done.step.happened.kind === "look")
+    return compareRows(
+      reading,
+      stated,
+      none,
+      ((answer.sources ?? []) as { patients?: Record<string, unknown>[] }[])
+        .flatMap(({ patients = [] }) => patients)
+        .map(
+          (patient) =>
+            new Map(
+              Object.entries(patient).map(([k, v]) => [k, literal(String(v))]),
+            ),
+        ),
+    );
   const listed = ["records", "invalid"].find((key) =>
     Array.isArray(answer[key]),
   );
@@ -954,6 +968,16 @@ async function writeAnswers(
         row.set(k, term(k, v));
     return row;
   });
+  return compareRows(reading, stated, none, found);
+}
+
+/** The rows an answer gives, against the step's table, or against none. */
+async function compareRows(
+  reading: Reading,
+  stated: StatedStep,
+  none: boolean,
+  found: Row[],
+): Promise<string | undefined> {
   const variables = [...new Set(found.flatMap((row) => [...row.keys()]))];
   const [header = variables, ...rows] = none
     ? [variables]
@@ -1251,6 +1275,23 @@ const DEFINITIONS: Definition[] = [
   ],
   ["the download {name} is imported on {time}", importDownloaded],
   ["the pull {name} is imported on {time}", importDownloaded],
+  ...[
+    "the download {name} is looked at for its patients",
+    "the pull {name} is looked at for its patients",
+  ].map((expression): Definition => [
+    expression,
+    (compiled, [name], _stated, _compiling, label) => {
+      happen(
+        compiled,
+        label,
+        name as string,
+        compiled.steps.at(-1)?.when ?? "",
+        { kind: "look", export: `downloads/${String(name)}` },
+      );
+      compiled.written = label ?? (name as string);
+      compiled.query = undefined;
+    },
+  ]),
   [
     "the connect {name} is made on {time}",
     (compiled, [name, when], _stated, _compiling, label) => {

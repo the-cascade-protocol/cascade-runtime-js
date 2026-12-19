@@ -22,7 +22,7 @@ import {
   type TestedWith,
 } from "../conformance.js";
 import { repositoryName, type RuntimeConfig } from "../config.js";
-import type { Proposer, Writer } from "../replay.js";
+import type { Looker, Proposer, Writer } from "../replay.js";
 import { Shapes } from "../shapes.js";
 import { MemoryFiles } from "../files.js";
 import { Layout } from "../layout.js";
@@ -106,6 +106,19 @@ async function writerOf(): Promise<Writer> {
   } catch (error) {
     throw new Error(
       `${name} makes the JSON writes, and did not load (tsc -b packages/cascade-runtime builds it)`,
+      { cause: error },
+    );
+  }
+}
+
+/** What makes the looks of the examples: the package's looker, loaded as the writer is. */
+async function lookerOf(): Promise<Looker> {
+  const name = "cascade-runtime/tools/node";
+  try {
+    return ((await import(name)) as { looker: Looker }).looker;
+  } catch (error) {
+    throw new Error(
+      `${name} makes the looks, and did not load (tsc -b packages/cascade-runtime builds it)`,
       { cause: error },
     );
   }
@@ -395,6 +408,7 @@ async function conformed(
     tools: await toolsOffered(),
     proposer: await proposerOf(),
     writer: await writerOf(),
+    looker: await lookerOf(),
     entriesOf: await storeEntries(),
     keptStore: await storeKept(),
     ...(features === undefined ? {} : { features }),

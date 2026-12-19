@@ -113,7 +113,9 @@ portal hands it out, read as it is; a zip holding both C-CDA and FHIR files, or 
 refused, naming why), `look` reads its index
 and writes nothing: one source per hospital server, or per document's custodian,
 with its `name`, a FHIR source's `server`, `records` by kind, a C-CDA's entries
-per `sections` title, the times `received`, and `holdsSubjectsRecords`. Ask the person
+per `sections` title, the times `received`, and `holdsSubjectsRecords`. Asked with `{ patients: true }`,
+each source also lists its `patients`, each with its `name` and `birthDate` as the import would write them and
+`matches`, whether it is the subject (below). Ask the person
 whether the export is theirs; `session.import` it only after a yes. On a no, call nothing: the pod keeps none of it.
 An import is a write like the others: an app brings in with `session.import`, which leaves an audit record, done
 or refused, naming the person, the app, the import and each document it kept, never a record. A refused import answers
@@ -123,7 +125,7 @@ refuses a bring-in and a connect, saying the host gives no session, so nothing i
 
 ```js
 async function bringIn(folder, { claim = true, ...options } = {}) {
-  const sources = await pod.look(folder).catch(async (error) => {
+  const sources = await pod.look(folder, { patients: true }).catch(async (error) => {
     if (!/^no importer .* reads |^\S+ cannot read /.test(error.message))
       throw error;
     await showPerson(
@@ -166,7 +168,14 @@ await bringIn(twiceBroughtIn);
 await bringIn(pickExport());
 ```
 
-The look names no patient: `holdsSubjectsRecords` means the pod holds the subject's records
+A patient's `matches` holds it against the profiles counted as the subject's (the vocabulary's rule M2b): `same` when
+one agrees in name (compared without case, accents or punctuation) and in date of birth, written to one precision;
+`different` when the date of birth differs from that of every counted profile that gives one; `unknown` otherwise,
+which is what a pod with no profile claimed yet answers, and what a name alone answers. Ask the person as before
+whatever it says: on `same`, say the export looks like theirs; on `different`, say whose name it gives and ask before
+anything else whether it is someone else's (see When an export holds someone else's records); on `unknown`, ask as
+if nothing were known. It is a hint for the question, never a yes: `import` claims nothing because of it.
+`holdsSubjectsRecords` means the pod holds the subject's records
 from that server, or from a document that custodian wrote, not that this
 export's are theirs; a second server is a source of its own, and so is a
 hospital's custodian beside its server. `import` claims no profile: `bringIn` files the export with `match: false`, then a `judge` About for

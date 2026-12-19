@@ -86,6 +86,23 @@ export interface Writing {
  */
 export type Writer = (writing: Writing) => Promise<Performed>;
 
+/** What a runtime looks at of a download or a pull the story gives, asked for its patients (`look`, M2b). */
+export interface Looking {
+  readonly pod: CorePod;
+  /** The story's files, and the path of the download or the pull's folder among them. */
+  readonly files: Files;
+  readonly path: string;
+  readonly importers: readonly Importer[];
+  readonly address: string;
+  readonly layout: Layout;
+}
+
+/**
+ * Makes the `look` call with `patients` true on the download or the pull, over the pod as it stands, and answers what
+ * the call answered as `answered.answer.sources`. It writes nothing.
+ */
+export type Looker = (looking: Looking) => Promise<Performed>;
+
 /** Performs a story's step by turning it into its inputs and calling the pod's step of its kind. */
 type Perform = (
   pod: CorePod,
@@ -521,6 +538,8 @@ export interface ReplayOptions extends StepHooks {
   readonly proposer?: Proposer;
   /** What makes a JSON write, if the runtime has the calls. */
   readonly writer?: Writer;
+  /** What makes a look for patients, if the runtime has the call. */
+  readonly looker?: Looker;
   /** The runtime performing its acts, as N7 names it. */
   readonly runtime: string;
   /** The app the story's write calls are made through, by its package URL (U1): the runtime's own package. */
@@ -659,6 +678,22 @@ export class Replay {
     );
   };
 
+  /** A look for patients, made by the runtime's `looker` on the download or the pull the story gives. */
+  readonly #look: Perform = (pod, step, story) => {
+    const { happened } = step;
+    if (happened.kind !== "look") throw new Error("the step is no look");
+    const { looker, story: told, layout, importers = [] } = this.#options;
+    if (looker === undefined) throw new Error("this runtime has no look call");
+    return looker({
+      pod,
+      files: story.source,
+      path: inStory(story.folder, happened.export),
+      importers,
+      address: told.address,
+      layout,
+    });
+  };
+
   /** The step the replay stopped at, and why, once it could not perform one. */
   get stopped(): Replayed["stopped"] {
     return this.#stopped;
@@ -683,7 +718,9 @@ export class Replay {
         ? this.#proposal
         : happened.kind === "write"
           ? this.#write
-          : undefined);
+          : happened.kind === "look"
+            ? this.#look
+            : undefined);
     if (perform === undefined && happened.kind !== "runs") {
       this.#stopped = {
         step,
