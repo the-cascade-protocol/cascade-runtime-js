@@ -266,6 +266,22 @@ describe("Reading a pod by name, `readStore(store, ask)`, and its revision, `pod
       assert.equal(await answerProblems(call, answer), undefined, call);
   });
 
+  it("answers `from`, each writer with its kind, as the vocabulary's answers say", async () => {
+    const { store } = pod;
+    const [entry] = store.entries({ kind: "allergy" }).items;
+    const lead = store.entry(entry!.ref!, { include: ["from"] });
+    const members = store.entry(entry!.ref!, { include: ["members", "from"] });
+    const writers = lead?.from?.writers ?? [];
+    assert.ok(writers.length > 0, "a writer");
+    for (const writer of writers) assert.ok("kind" in writer, "a kind");
+    for (const [call, answer] of [
+      ["entry", lead],
+      ["entry", members],
+      ["entries", store.entries({ kind: "allergy", include: ["from"] })],
+    ] as const)
+      assert.equal(await answerProblems(call, answer), undefined, call);
+  });
+
   it("answers null for an entry, a record or an import the pod does not hold", () => {
     for (const read of ["entry", "record", "import"] as const)
       assert.equal(readStore(pod.store, { read, id: "urn:x:none" }), null);
