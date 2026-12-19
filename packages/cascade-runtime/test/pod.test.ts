@@ -375,4 +375,83 @@ describe("Claiming the patient an import names · session.import(), an About on 
     await pod.close();
     assert.deepEqual(later.unclaimedProfiles, [profile]);
   });
+
+  it("asks for the patient of a FHIR file that names no server, as of one that does, and shows its records once claimed", async () => {
+    const patient = {
+      resourceType: "Patient",
+      id: "p1",
+      name: [{ family: "Rivera", given: ["Alex"] }],
+      birthDate: "1980-01-02",
+    };
+    const condition = (subject: string) => ({
+      resourceType: "Condition",
+      id: "c1",
+      subject: { reference: subject },
+      code: {
+        coding: [{ system: "http://snomed.info/sct", code: "38341003" }],
+      },
+    });
+    const ndjson = (...resources: object[]) =>
+      `${resources.map((resource) => JSON.stringify(resource)).join("\n")}\n`;
+    const bundle = (...resources: object[]) => ({
+      resourceType: "Bundle",
+      type: "collection",
+      entry: resources.map((resource) => ({ resource })),
+    });
+    const server = (base: string) => [
+      `${base}.ndjson`,
+      ndjson(patient, condition(`https://${base}.example/fhir/Patient/p1`)),
+    ];
+    const shapes = {
+      "a Bundle without fullUrls": [
+        ["original.json", bundle(patient, condition("Patient/p1"))],
+      ],
+      "a JSON list": [["original.json", [patient, condition("Patient/p1")]]],
+      NDJSON: [["original.ndjson", ndjson(patient, condition("Patient/p1"))]],
+      "two NDJSON files of two servers": [server("a"), server("b")],
+    };
+    const seen: Record<string, unknown> = {};
+    for (const [shape, files] of Object.entries(shapes)) {
+      const { pod, session } = await openWithSession();
+      const profiles = [];
+      const looked = [];
+      for (const [name, content] of files) {
+        const bytes = new TextEncoder().encode(
+          typeof content === "string" ? content : JSON.stringify(content),
+        );
+        const given = new Map([[name as string, bytes]]);
+        looked.push(
+          ...(await pod.look(given, { patients: true })).flatMap(
+            ({ patients = [] }) => patients.map(({ name }) => name),
+          ),
+        );
+        const { unclaimedProfiles } = written(
+          await session.import(given, {
+            receivedAt: "2026-12-01T00:00:00Z",
+            match: false,
+          }),
+        );
+        profiles.push(...unclaimedProfiles);
+      }
+      for (const profile of profiles)
+        await judgeAsSubject(pod, ownerAbout(pod, profile));
+      seen[shape] = {
+        looked,
+        profiles: profiles.length,
+        entries: pod.store.entries().items.length > 0,
+      };
+      await pod.close();
+    }
+    const one = { looked: ["Alex Rivera"], profiles: 1, entries: true };
+    assert.deepEqual(seen, {
+      "a Bundle without fullUrls": one,
+      "a JSON list": one,
+      NDJSON: one,
+      "two NDJSON files of two servers": {
+        looked: ["Alex Rivera", "Alex Rivera"],
+        profiles: 2,
+        entries: true,
+      },
+    });
+  });
 });
