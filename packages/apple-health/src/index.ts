@@ -119,18 +119,29 @@ function facts(entry: Entry | undefined, importStarted: string): Uint8Array {
     `${thisImport} <${PROV}startedAtTime> ${dateTime(importStarted)} .`,
     `${document} <${PROV}wasGeneratedBy> _:writing .`,
   ];
-  const association = (label: string, role: string, n: number): void => {
+  const association = (
+    label: string,
+    role: string,
+    n: number,
+    kind: "Organization" | "SoftwareAgent",
+  ): void => {
     lines.push(
       `_:writing <${PROV}qualifiedAssociation> _:association${n} .`,
       `_:association${n} <${PROV}agent> _:agent${n} .`,
+      `_:agent${n} a <${PROV}${kind}> .`,
       `_:agent${n} <${RDFS}label> ${quoted(label)} .`,
       `_:association${n} <${PROV}hadRole> <${CASCADE}${role}> .`,
     );
   };
-  association("Apple Health", "TransmitterRole", 0);
+  association("Apple Health", "TransmitterRole", 0, "SoftwareAgent");
   if (entry !== undefined) {
     const sourceUrl = attribute(entry, "sourceURL");
-    association(attribute(entry, "sourceName"), "AuthorRole", 1);
+    association(
+      attribute(entry, "sourceName"),
+      "AuthorRole",
+      1,
+      "Organization",
+    );
     lines.push(
       `${document} <${PROV}wasAttributedTo> _:agent1 .`,
       `${document} <${CASCADE}serverBaseUrl> ${quoted(server(sourceUrl))} .`,

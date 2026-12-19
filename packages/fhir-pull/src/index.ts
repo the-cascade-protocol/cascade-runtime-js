@@ -446,14 +446,22 @@ function facts(pull: Described, importStarted: string): Uint8Array {
     ),
     ...scope("refusedForRecordClass", pull.denied),
     `${document} <${CASCADE}authenticatedPatient> ${quoted(`Patient/${pull.patient}`)} .`,
-    ...authored(document, pull.source),
+    ...authored(document, pull.source, true),
   ];
   return new TextEncoder().encode(`${lines.join("\n")}\n`);
 }
 
-/** The source as the document's author: the one act that wrote it, its association, and the document attributed to the same agent. */
-function authored(document: string, source: string): string[] {
+/**
+ * The source as the document's author: the one act that wrote it, its association, and the document attributed to the
+ * same agent, typed as an organization where the source is known to be one, and untyped where it is only a name.
+ */
+function authored(
+  document: string,
+  source: string,
+  organization: boolean,
+): string[] {
   return [
+    ...(organization ? [`_:agent a <${PROV}Organization> .`] : []),
     `${document} <${PROV}wasAttributedTo> _:agent .`,
     `${document} <${PROV}wasGeneratedBy> _:writing .`,
     `_:writing <${PROV}qualifiedAssociation> _:association .`,
@@ -479,7 +487,7 @@ function documentFacts(
     `${document} <${PAV}retrievedFrom> <${retrievedFrom}> .`,
     `${document} <${PAV}retrievedOn> ${dateTime(pull.retrievedAt)} .`,
     `${document} <${CASCADE}authenticatedPatient> ${quoted(`Patient/${pull.patient}`)} .`,
-    ...authored(document, pull.source),
+    ...authored(document, pull.source, true),
   ];
   return new TextEncoder().encode(`${lines.join("\n")}\n`);
 }
@@ -871,7 +879,7 @@ function fileFacts(
       : [
           `${thisDocument} <${PAV}retrievedOn> ${dateTime(given.receivedAt)} .`,
         ]),
-    ...(author === undefined ? [] : authored(thisDocument, author)),
+    ...(author === undefined ? [] : authored(thisDocument, author, false)),
   ];
   return new TextEncoder().encode(`${lines.join("\n")}\n`);
 }

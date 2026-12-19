@@ -144,6 +144,7 @@ const threePatients = () =>
 describe("the profiles an import names, in a pull of three patients · session.import()", () => {
   /** The three profiles the pull names, in the order of their IRIs. */
   let named: string[];
+  let writers: unknown;
   before(async () => {
     const { pod, session } = await openWithSession();
     try {
@@ -151,6 +152,12 @@ describe("the profiles an import names, in a pull of three patients · session.i
         ...written(await session.import(threePatients(), { match: false }))
           .unclaimedProfiles,
       ];
+      const { records } = pod.store.import(pod.store.imports().items[0]!.id)!;
+      writers = records.flatMap(({ record }) =>
+        pod.store
+          .recordFrom(record)
+          .writers.map(({ name, kind }) => ({ name, kind })),
+      );
     } finally {
       await pod.close();
     }
@@ -159,6 +166,13 @@ describe("the profiles an import names, in a pull of three patients · session.i
   it("names every patient's profile, unclaimed, in the order of their IRIs: an import claims none", () => {
     assert.equal(named.length, 3);
     assert.deepEqual(named, [...named].sort());
+  });
+
+  it("names the hospital the pull came from as an organization that wrote each record", () => {
+    assert.deepEqual(
+      writers,
+      Array(3).fill({ name: "Three Patients Hospital", kind: "organization" }),
+    );
   });
 
   it("lists a profile by what the person said of it before: an About answers it, a NotAbout disclaims it, an About after her NotAbout holds it back", async () => {

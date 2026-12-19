@@ -94,7 +94,9 @@ describe("what the store says of variants, and of what a proposal names", () => 
     assert.deepEqual(facts.recordFrom("urn:x:v"), {
       label: "Variant · MLH1",
       from: ["C-CDA download", "Genetic report 2024", "Northwind Genetics"],
-      writers: [{ id: "urn:x:lab", name: "Northwind Genetics" }],
+      writers: [
+        { id: "urn:x:lab", name: "Northwind Genetics", kind: "organization" },
+      ],
       documents: [{ id: "urn:x:document", label: "Genetic report 2024" }],
       activities: ["C-CDA download"],
       sessions: [

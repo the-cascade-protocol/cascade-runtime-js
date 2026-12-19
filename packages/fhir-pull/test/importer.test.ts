@@ -658,7 +658,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
           store,
           `ASK { bridge:thisDocument prov:wasAttributedTo ?author ;
             prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent ?author ; prov:hadRole cascade:AuthorRole ] ] .
-            ?author rdfs:label "Cascade North Demo Hospital" }`,
+            ?author a prov:Organization ; rdfs:label "Cascade North Demo Hospital" }`,
         ),
         true,
       );
@@ -767,7 +767,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
           store,
           `ASK { bridge:thisDocument prov:wasAttributedTo ?author ;
             prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent ?author ; prov:hadRole cascade:AuthorRole ] ] .
-            ?author rdfs:label ?name }`,
+            ?author a prov:Organization ; rdfs:label ?name }`,
         ),
         true,
       );
@@ -1194,6 +1194,14 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
             prov:wasAttributedTo [ rdfs:label "Cascade North Portal" ] }`,
       ),
       true,
+    );
+    // A name the person gave says nothing of whether the source is a hospital, a device or an app, so it is not typed.
+    assert.equal(
+      ask(
+        store,
+        "ASK { bridge:thisDocument prov:wasAttributedTo [ a ?kind ] }",
+      ),
+      false,
     );
   });
 
