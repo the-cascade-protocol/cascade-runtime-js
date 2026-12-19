@@ -219,6 +219,11 @@ export type SortWord = "name" | "date" | "unanswered";
 export interface EntriesAsked extends Narrowing {
   /** A kind's word, or a list of them, each once, listed as one list: one order, one cursor. Every clinical kind when not given. */
   readonly kind?: string | readonly string[];
+  /**
+   * Only the lab results of this test: the `test` key of their rows (the vocabulary's runtime/currency.feature, C10),
+   * matched exactly, as a text. Needs `kind` to be `lab-result`, alone or a list of that one.
+   */
+  readonly test?: string;
   readonly sort?: SortWord | readonly SortWord[];
   readonly order?: "asc" | "desc";
   /** At most this many, 50 when not given, never more than 500. */

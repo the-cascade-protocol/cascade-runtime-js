@@ -40,6 +40,7 @@ export type SortWord = "name" | "date" | "unanswered";
 /** Which entries, in what order, which page, and what of each: a list of kinds is one list, with one order and one cursor. */
 export interface EntriesAsked extends Narrowing {
   readonly kind?: string | readonly string[];
+  readonly test?: string;
   readonly sort?: SortWord | readonly SortWord[];
   readonly order?: "asc" | "desc";
   readonly limit?: number;

@@ -808,3 +808,167 @@ describe("the supplement flag follows the lead's current version", () => {
     assert.deepEqual(flagged(), ["Elderberry"]);
   });
 });
+
+describe("a lab result's test key (the vocabulary's C10) is a field of its row and a filter of entries", () => {
+  /** A lab result `t<id>` read from its own document, stating `said`, with `revision` added to its revision. */
+  const result = (id: string, said: string, revision = "") =>
+    `:t${id} a cascade:LaboratoryTestResult .
+     :t${id}V prov:specializationOf :t${id} ; cascade:patient :subject${said === "" ? "" : ` ; ${said}`} .
+     :t${id}R a cascade:Revision ; cascade:revisionOf :t${id} ; cascade:version :t${id}V ;
+       prov:wasDerivedFrom :doc${id} ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ${revision} .`;
+  const loinc = (code: string) => `<http://loinc.org/rdf/${code}>`;
+  const local = (code: string) =>
+    `cascade:testCodeInOtherSystem "${code}"^^<http://example.org/local>`;
+  /** One result of a series of 40 of one code, a day apart. */
+  const day = (n: number) =>
+    result(
+      `Day${n}`,
+      `cascade:testName "Potassium" ; cascade:testCode ${loinc("2823-3")} ;
+       cascade:resultClinicallyRelevantTime "2025-01-${String(n + 1).padStart(2, "0")}T00:00:00Z"^^xsd:dateTime`,
+    );
+
+  let keyed: EntryCalls;
+  before(async () => {
+    const own = newPodStore();
+    await loadTurtle(
+      own,
+      "tests.ttl",
+      `:subject a cascade:Subject .
+       :person a prov:Person .
+       ${result("TwoLoinc", `cascade:testName "Two LOINC" ; cascade:testCode ${loinc("2093-3")} , ${loinc("2085-9")}`)}
+       ${result("LoincAndLocal", `cascade:testName "LOINC and local" ; cascade:testCode ${loinc("2093-3")} ; ${local("CHOL")}`)}
+       ${result("TwoLocal", `cascade:testName "Two local" ; ${local("CHOL")} , "ALT"^^<http://example.org/local>`)}
+       ${result("NameOnly", 'cascade:testName "  Total  Cholesterol: "')}
+       ${result("Nothing", "")}
+       ${result("Snomed", `cascade:testName "SNOMED" ; cascade:testCode <http://snomed.info/id/123>`)}
+       ${result("Accented", 'cascade:testName "A\\u0301CIDO   U\\u0301RICO."')}
+       ${result("Punctuation", 'cascade:testName " -- ... "')}
+       ${result("OtherLab", `cascade:testName "Cholesterol, other lab" ; cascade:testCode ${loinc("2093-3")}`)}
+       ${result("Hdl", `cascade:testName "HDL" ; cascade:testCode ${loinc("2085-9")}`)}
+       ${result("Led", `cascade:testName "Led" ; cascade:testCode ${loinc("2093-3")}`, '; pav:lastUpdateOn "2025-06-01T00:00:00Z"^^xsd:dateTime')}
+       ${result("Followed", `cascade:testName "Followed" ; cascade:testCode ${loinc("14647-2")}`, '; pav:lastUpdateOn "2024-01-01T00:00:00Z"^^xsd:dateTime')}
+       :joined a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :tLed , :tFollowed ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .
+       ${Array.from({ length: 40 }, (_, n) => day(n)).join("\n")}`,
+    );
+    workOutAll(own);
+    new EntryRows(own.db).workOutAll();
+    keyed = new EntryCalls(own.db);
+  });
+
+  /** Each lab result's name and its row's `test`, absent when the row has none. */
+  const keys = (): Map<string | null, unknown> =>
+    new Map(
+      (
+        keyed.entries({
+          kind: "lab-result",
+          fields: ["test"],
+          limit: 500,
+        }).items as { name: string | null; test?: string }[]
+      )
+        .filter(({ name }) => name !== "Potassium")
+        .map(({ name, test }) => [name, test]),
+    );
+
+  it("is the smallest LOINC code, else the smallest other code as its system and code, else the name made plain, read from the lead's current version", () => {
+    assert.deepEqual(Object.fromEntries(keys()), {
+      "Two LOINC": "2085-9",
+      "LOINC and local": "2093-3",
+      "Two local": "http://example.org/local|ALT",
+      "  Total  Cholesterol: ": "name:total cholesterol",
+      // No code and no name: the row has no `test`.
+      null: undefined,
+      SNOMED: "http://snomed.info/sct|123",
+      // NFC, then lower-cased in any script: the name as written is decomposed and in capitals.
+      "A\u0301CIDO   U\u0301RICO.": "name:\u00e1cido \u00farico",
+      // A name of spaces and punctuation alone leaves nothing: no key.
+      " -- ... ": undefined,
+      "Cholesterol, other lab": "2093-3",
+      HDL: "2085-9",
+      // The lead's code, not the smallest of every member's.
+      Led: "2093-3",
+    });
+  });
+
+  it("pages the results of one key as one series, whoever sent them, and two codes as two", () => {
+    const series = (test: string) =>
+      (
+        keyed.entries({ kind: "lab-result", test, limit: 500 }).items as {
+          name: string;
+        }[]
+      )
+        .map(({ name }) => name)
+        .sort();
+    assert.deepEqual(series("2093-3"), [
+      "Cholesterol, other lab",
+      "LOINC and local",
+      "Led",
+    ]);
+    assert.deepEqual(series("2085-9"), ["HDL", "Two LOINC"]);
+    assert.deepEqual(series("name:total cholesterol"), [
+      "  Total  Cholesterol: ",
+    ]);
+    assert.deepEqual(
+      series("14647-2"),
+      [],
+      "a member that does not lead keys nothing",
+    );
+    assert.deepEqual(series("2093-3 "), [], "matched exactly, as a text");
+  });
+
+  it("reads a history of 40 results in one ask, and pages it by date with no result twice", () => {
+    const whole = keyed.entries({
+      kind: "lab-result",
+      test: "2823-3",
+      sort: "date",
+      order: "desc",
+      limit: 50,
+    });
+    assert.equal(whole.items.length, 40);
+    assert.equal(whole.next, undefined);
+    const paged: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = keyed.entries({
+        kind: "lab-result",
+        test: "2823-3",
+        sort: "date",
+        order: "desc",
+        limit: 15,
+        fields: ["date"],
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      paged.push(...page.items.map((item) => String(item["date"])));
+      cursor = page.next;
+    } while (cursor !== undefined);
+    assert.equal(paged.length, 40);
+    assert.equal(new Set(paged).size, 40);
+    assert.deepEqual(paged, [...paged].sort().reverse());
+    const other = keyed.entries({ kind: "lab-result", limit: 15 }).next;
+    assert.ok(other !== undefined);
+    assert.throws(
+      () =>
+        keyed.entries({ kind: "lab-result", test: "2823-3", cursor: other }),
+      /cursor/,
+      "a cursor from a page of another ask is refused",
+    );
+  });
+
+  it("refuses a test asked with no kind, another kind, or as anything but a text of something", () => {
+    const table: [Asked, RegExp][] = [
+      [{ test: "2093-3" }, /test is for kind lab-result/],
+      [{ kind: "condition", test: "2093-3" }, /test is for kind lab-result/],
+      [{ kind: "lab-result", test: "" }, /test is a test's key, a text/],
+      [
+        { kind: "lab-result", test: 5 as never },
+        /test is a test's key, a text/,
+      ],
+    ];
+    for (const [asked, expected] of table)
+      assert.throws(
+        () => keyed.entries(asked),
+        expected,
+        JSON.stringify(asked),
+      );
+  });
+});

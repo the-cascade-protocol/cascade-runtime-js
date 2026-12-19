@@ -145,6 +145,42 @@ test("a page of lab results sorted by date or by name is read from the index, wi
     }
 });
 
+test("a lab result's history, its test's results by date, is read from the test's index: the series alone, with no sort of its own", () => {
+  const calls = new EntryCalls(labs.db);
+  const [first] = calls.entries({
+    kind: "lab-result",
+    fields: ["test"],
+    limit: 1,
+  }).items;
+  const test = first?.["test"];
+  assert.equal(typeof test, "string");
+  for (const order of ["asc", "desc"] as const) {
+    const { ran } = statementsRead(labs, (db) =>
+      new EntryCalls(db).entries({
+        kind: "lab-result",
+        test: test as string,
+        sort: "date",
+        order,
+        limit: 500,
+      }),
+    );
+    const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+    assert.ok(page, "the page's query");
+    assert.equal(
+      page.rows,
+      50,
+      "the 50 results of one test of 2,000, and no other row",
+    );
+    const plan = labs.db
+      .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
+      .all(...(page.values as never[]))
+      .map((row) => String(row["detail"]))
+      .join("\n");
+    assert.match(plan, /USING INDEX entry_kind_test/, `${order}: ${plan}`);
+    assert.doesNotMatch(plan, /TEMP B-TREE/, `${order}: ${plan}`);
+  }
+});
+
 // A filter on `answered` is a column of the entry row beside the sort's index: the page is the index's range of the kind,
 // walked in order with the filter applied to each row and stopped at the page's end. The work is the plan (the index, no
 // sort of its own) and the rows the page's statement hands back (the page and one more), not a time.
