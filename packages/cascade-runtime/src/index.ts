@@ -42,7 +42,7 @@ export type {
 } from "./writes.js";
 export type { AppPackage } from "@cascade-runtime/runtime";
 export type { AuditRow } from "@cascade-runtime/pod-store";
-export { readStore } from "./read-store.js";
+export { readPod, readStore } from "./read-store.js";
 export type {
   ReadAnswer,
   ReadAnswers,

@@ -47,6 +47,7 @@ import {
 } from "@cascade-runtime/runtime";
 import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
 import { type Agreement, storeAgreement } from "./pod-tools.js";
+import { tellListeners } from "./revision-listeners.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import { type Described, Description } from "./described.js";
@@ -337,6 +338,26 @@ export interface Pod {
    * the pod's files. A file written by anything else, a second opener or a sync tool, is not seen until then.
    */
   revision(): Promise<string>;
+  /**
+   * `read` given the pod's store, and the pod's revision, both taken inside one call in the pod's queue (behind every
+   * call made before it, ahead of every call made after), so the revision is the one the store `read` was given was at.
+   * `readPod` is this.
+   */
+  readAtRevision<T>(
+    read: (store: StoreCalls) => T,
+  ): Promise<{ readonly revision: string; readonly value: T }>;
+  /**
+   * Calls `listener` with the pod's new revision after each call on the pod that changed it (an import, a write on a
+   * session, a matcher run, the open's step), once the call has finished and before the next queued call starts, and
+   * after no call that wrote nothing: a read, a retitle. The revision is what moves, not the content: an import that
+   * adds nothing (the same file again) and a write a session refuses both leave an audit record, so both are heard,
+   * and a listener that must tell a changed pod from an unchanged one reads again and compares. A
+   * listener's throw, or the promise it returns rejecting, is ignored: it neither fails the call nor keeps another
+   * listener from being called. The listener is not waited for, so it may ask the pod. Returns the call that removes it.
+   * Listening costs each call a read of the revision, which the pod keeps until a step changes it; with no listener a
+   * call costs nothing.
+   */
+  onRevision(listener: (revision: string) => void): () => void;
   close(): Promise<void>;
 }
 
@@ -585,6 +606,7 @@ class OpenPod implements Pod {
   #unheldBefore: Promise<readonly string[]> | undefined;
   /** The calls queued or running. */
   #calls = 0;
+  readonly #listeners = new Set<(revision: string) => void>();
   /** While the open's step waits for the queue to go idle. */
   #waiting: Waiting | undefined;
   readonly opened: Promise<Opened | undefined>;
@@ -702,6 +724,39 @@ class OpenPod implements Pod {
 
   revision(): Promise<string> {
     return this.#next(() => this.#core.revision());
+  }
+
+  /** `read` of the store and the revision, both taken inside the one queued call, so no write falls between them. */
+  readAtRevision<T>(
+    read: (store: StoreCalls) => T,
+  ): Promise<{ readonly revision: string; readonly value: T }> {
+    return this.#next(async () => {
+      const revision = await this.#core.revision();
+      return { revision, value: read(this.store) };
+    });
+  }
+
+  onRevision(listener: (revision: string) => void): () => void {
+    const own = (revision: string) => listener(revision);
+    this.#listeners.add(own);
+    return () => void this.#listeners.delete(own);
+  }
+
+  /** `call`, then each listener told of the revision it left the pod at, if it is not the one it found it at. */
+  async #listened<T>(call: () => Promise<T>): Promise<T> {
+    if (this.#listeners.size === 0) return call();
+    const before = await this.#core.revision().catch(() => undefined);
+    try {
+      return await call();
+    } finally {
+      await this.#told(before);
+    }
+  }
+
+  async #told(before: string | undefined): Promise<void> {
+    const after = await this.#core.revision().catch(() => undefined);
+    if (after === undefined || after === before) return;
+    tellListeners(this.#listeners, after);
   }
 
   /** The connect, made as the session's `call` (U1). */
@@ -1046,7 +1101,7 @@ class OpenPod implements Pod {
         waiting.ceiling = setTimeout(waiting.start, DEFERRED_AT_MOST_MS);
       return this.#closed
         ? Promise.reject(new Error(`the pod at ${this.address} is closed`))
-        : call();
+        : this.#listened(call);
     };
     this.#calls += 1;
     const next = this.#queue.then(run, run);

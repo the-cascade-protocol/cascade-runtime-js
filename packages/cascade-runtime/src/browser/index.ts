@@ -39,6 +39,7 @@ import { LOOKUPS, type Lookups, lookupsOf, withLookups } from "../lookups.js";
 import { givenSecret, podKey, secretChecked } from "../encrypted.js";
 import { acceptOptions } from "../options.js";
 import { type Agreement, storeAgreement } from "../pod-tools.js";
+import { tellListeners } from "../revision-listeners.js";
 import {
   adaptersLoaded,
   type Done,
@@ -86,7 +87,7 @@ export type {
 } from "../writes.js";
 export type { AppPackage } from "@cascade-runtime/runtime";
 export type { AuditRow } from "@cascade-runtime/pod-store";
-export { readStore } from "../read-store.js";
+export { readPod, readStore } from "../read-store.js";
 export type {
   ReadAnswer,
   ReadAnswers,
@@ -573,6 +574,9 @@ class BrowserPod implements Pod {
       }
     | undefined;
   #closed = false;
+  readonly #listeners = new Set<(revision: string) => void>();
+  /** Whether the engine's pod calls `#listeners`, which it does once there is one to call. */
+  #listening = false;
   /** The store opened from the pod's files before the engine, which the engine's open takes over. */
   readonly #early: Kept | undefined;
 
@@ -621,6 +625,7 @@ class BrowserPod implements Pod {
       this.#openedLater?.settle(this.#opening.then((pod) => pod.opened));
       const opened = await this.#opening;
       if (!this.#closed) this.#opened = opened;
+      this.#listen();
     }
     if (this.#closed || this.#opened === undefined)
       throw new Error(`the pod at ${this.address} is closed`);
@@ -693,6 +698,29 @@ class BrowserPod implements Pod {
 
   async revision(): Promise<string> {
     return (await this.#pod()).revision();
+  }
+
+  async readAtRevision<T>(
+    read: (store: Pod["store"]) => T,
+  ): Promise<{ readonly revision: string; readonly value: T }> {
+    return (await this.#pod()).readAtRevision(read);
+  }
+
+  onRevision(listener: (revision: string) => void): () => void {
+    const own = (revision: string) => listener(revision);
+    this.#listeners.add(own);
+    this.#listen();
+    return () => void this.#listeners.delete(own);
+  }
+
+  /** Has the engine's pod, once it is open, call the listeners, which it does for no call before there is one. */
+  #listen(): void {
+    if (this.#listening || this.#opened === undefined) return;
+    if (this.#listeners.size === 0) return;
+    this.#listening = true;
+    this.#opened.onRevision((revision) => {
+      tellListeners(this.#listeners, revision);
+    });
   }
 
   /** A session of the pod, whose import waits, after each `onProgress`, for a frame the page paints what it was told in. */
