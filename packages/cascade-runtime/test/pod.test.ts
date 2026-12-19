@@ -454,4 +454,40 @@ describe("Claiming the patient an import names · session.import(), an About on 
       },
     });
   });
+
+  it("asks for the patient of a FHIR file holding one Observation and no Patient, and names that profile on its record", async () => {
+    const { pod, session } = await openWithSession();
+    const observation = {
+      resourceType: "Observation",
+      id: "o1",
+      status: "final",
+      subject: { reference: "Patient/p1" },
+      code: { coding: [{ system: "http://loinc.org", code: "2339-0" }] },
+      valueQuantity: { value: 95, unit: "mg/dL" },
+    };
+    const { unclaimedProfiles } = written(
+      await session.import(
+        new Map([
+          [
+            "original.json",
+            new TextEncoder().encode(JSON.stringify(observation)),
+          ],
+        ]),
+        { receivedAt: "2026-12-01T00:00:00Z", match: false },
+      ),
+    );
+    const waiting = pod.store
+      .review()
+      .filter(({ kind }) => kind === "profile-unanswered");
+    for (const profile of unclaimedProfiles)
+      await judgeAsSubject(pod, ownerAbout(pod, profile));
+    const claimed = pod.store.entries().items.length;
+    await pod.close();
+    assert.equal(unclaimedProfiles.length, 1);
+    assert.equal(waiting.length, 1);
+    assert.equal(waiting[0]!.about, unclaimedProfiles[0]);
+    assert.equal(waiting[0]!.records, 1, "the Observation names the profile");
+    assert.equal(waiting[0]!.answers?.isMe.verdict, "about");
+    assert.equal(claimed, 1);
+  });
 });
