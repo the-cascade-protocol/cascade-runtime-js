@@ -671,7 +671,10 @@ and says why:
   later `importedFor` of the same import replaces the standing one, so a wrong pick is put right without importing again.
   `import`'s `for: { id, subject }` files the same judgment for the import it makes, before its matcher run, and answers
   its reference as `importedFor`; a `for` the judge call would refuse (a subject not the pod's, a session for no one, the
-  import's own id, an id an earlier call carried or the pod holds) refuses the import before it writes. Answers `{ judgment: "judgment:..." }`.
+  import's own id, an id an earlier call carried or the pod holds) refuses the import before it writes. Where the pod
+  keeps a sealed index (an encrypted pod), the import and its naming are committed together: a process that stops
+  between them leaves neither, so the same import made again imports and names. An import of files the pod holds already
+  writes no records (its own audit record still stands) and names nothing. Answers `{ judgment: "judgment:..." }`.
 - `judge({ id, verdict, earlier, later, saidBy })` with `verdict` `before`: that one revision is a state before another,
   of one record or of two records a Same joins. `earlier` and `later` are each a `revision:` reference
   (`store.record(...).revisions[].ref`, or its `current.revisionRef`), two different revisions, never a record's or an
