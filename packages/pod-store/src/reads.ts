@@ -1884,13 +1884,15 @@ export class Reads {
     // A Same that counts, a member of which has changed since it was judged: a person's, once a member's current
     // revision came from a document it does not name; a machine's, once a member has a version it was not made from,
     // unless a person's counting Same holding all its members names the document that member's current revision came from.
-    // Only while every clinical record it names is the subject's (M2c).
+    // A person's stands for a changed member that is the subject's; a matcher's only while every clinical record it names is the
+    // subject's (M2c).
     const changed = this.db
       .prepare(
         `SELECT DISTINCT j.iri FROM counting_judgment j
          JOIN judgment_member m ON m.judgment = j.iri
          JOIN current c ON c.record = m.member
-         WHERE j.verdict = 'cascade:Same' AND NOT ${NAMES_A_STRANGER("j.iri")} AND (
+         WHERE j.verdict = 'cascade:Same' AND NOT ${NOT_THE_SUBJECTS("m.member")}
+           AND (${IS_PERSON("j.attributed_to")} OR NOT ${NAMES_A_STRANGER("j.iri")}) AND (
            (${IS_PERSON("j.attributed_to")}
             AND EXISTS (SELECT 1 FROM revision_document d WHERE d.revision = c.revision
                         AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f

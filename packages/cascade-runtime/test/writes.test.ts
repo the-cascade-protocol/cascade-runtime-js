@@ -1001,9 +1001,14 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         .map(({ reason }) => reason),
       [`${CASCADE}PatientProfileNotClaimed`],
     );
-    assert.equal(
-      unanswered().filter((profile) => !askedBefore.includes(profile)).length,
-      1,
+    const asked = unanswered().filter(
+      (profile) => !askedBefore.includes(profile),
+    );
+    assert.equal(asked.length, 1);
+    // The profile asked about is Mom's, which the pod holds; Finn's, which it does not, is not asked about.
+    assert.deepEqual(
+      asked.map((profile) => pod.store.record(profile)?.sourceRecordId),
+      ["mom"],
     );
   });
 

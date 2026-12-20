@@ -93,3 +93,22 @@ test("a Same of two servers, written later, is worked out from one server and jo
   assert.equal(newA1, oldA1);
   assert.notEqual(clinicA1, oldA1);
 });
+
+test("a person's Same keeps its other members joined when one is left out; a matcher's, naming one, joins none", async () => {
+  const store = await fixtureStore(
+    "a-persons-same-keeps-its-other-members-joined-a-matchers-does-not",
+  );
+  assert.deepEqual(entries(store), ["b c", "e", "f"]);
+});
+
+test("a matcher's Same naming a record left out does not undo two servers' records of one id", async () => {
+  const store = await fixtureStore(
+    "a-server-join-stands-when-a-matchers-same-names-a-left-out-record",
+  );
+  const [hospitalA1, clinicA1] = [
+    "urn:uuid:fa930b35-e0db-86a1-b23c-90fc2c6b0dba",
+    "urn:uuid:eeec6b1e-b538-87ac-bebb-839281f51375",
+  ].map((record) => entryOf(store, record));
+  assert.equal(hospitalA1, clinicA1);
+  assert.notEqual(hospitalA1, undefined);
+});
