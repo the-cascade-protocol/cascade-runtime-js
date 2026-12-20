@@ -664,7 +664,9 @@ and says why:
   is the subject's when its current version names no patient, or a patient profile the pod holds no revision of, unless
   a NotAbout over that profile stands, and the review does not ask about that profile; a record whose profile any import
   brought is not affected (an About claims it). Once the naming no longer stands, a record it gave is left out and joins
-  nothing: a Same holding it joins none of its members, and the review lists no finding or Same that names it.
+  nothing through a matcher's Same: a matcher's Same holding it joins none of its members, and the review lists no
+  finding or matcher's Same that names it. A person's own Same keeps its other members joined, and still shows as changed
+  since judged when a member that is the subject's changed; two records joined under the same servers stay joined.
   Nothing is written into the records: `retract` of the judgment leaves them nobody's again (`store.leftOut()`), and a
   later `importedFor` of the same import replaces the standing one, so a wrong pick is put right without importing again.
   `import`'s `for: { id, subject }` files the same judgment for the import it makes, before its matcher run, and answers
