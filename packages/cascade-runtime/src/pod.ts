@@ -1275,23 +1275,37 @@ class OpenPod implements Pod {
         profiles: [],
       };
     const { onProgress, sourceSchema, sourceName, receivedAt } = options;
-    const filed = await this.#core.import(
-      found.files,
-      found.name,
-      async () => (await this.#loadedAdapters()).adapters,
-      onProgress,
-      { ...(sourceSchema === true && { sourceSchema }) },
-      call,
-      {
-        ...(sourceName !== undefined && { sourceName }),
-        ...(receivedAt !== undefined && { receivedAt }),
-      },
-    );
+    let importedFor: string | undefined;
+    // The person's naming of the import, before the matcher runs, so that the records it makes theirs are matched; where
+    // the pod keeps a sealed index, committed with the import, so that a stop between them leaves neither.
+    const importing = async () => {
+      const done = await this.#core.import(
+        found.files,
+        found.name,
+        async () => (await this.#loadedAdapters()).adapters,
+        onProgress,
+        { ...(sourceSchema === true && { sourceSchema }) },
+        call,
+        {
+          ...(sourceName !== undefined && { sourceName }),
+          ...(receivedAt !== undefined && { receivedAt }),
+        },
+      );
+      if (
+        name !== undefined &&
+        done.refused === undefined &&
+        done.activity !== undefined
+      )
+        importedFor = await name(done.activity);
+      return done;
+    };
+    const filed =
+      name !== undefined && this.#core.commitsTogether
+        ? await this.#core.atomically(importing)
+        : await importing();
     const activity = filed.activity;
     if (filed.refused !== undefined || activity === undefined)
       return { imported: { ...filed, ...nothing }, profiles: [] };
-    // The person's naming of the import, before the matcher runs, so that the records it makes theirs are matched.
-    const importedFor = name === undefined ? undefined : await name(activity);
     const matching = options.match !== false;
     if (matching) await onProgress?.({ part: "judging", done: 0, of: 1 });
     const matched = matching
