@@ -3,7 +3,13 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import type { Pod, Session } from "cascade-runtime";
+import {
+  type KeepStore,
+  type Pod,
+  pullFiles,
+  type Session,
+} from "cascade-runtime";
+import { keptStore } from "@cascade-runtime/pod-store/node";
 import { enteredRecordName } from "@cascade-runtime/runtime";
 import { openWithSession } from "./writing.js";
 
@@ -293,6 +299,119 @@ describe("A press of one act or of several is written whole or not at all · ses
       assert.equal(plain.pod.store.audit().items.length, 0);
     } finally {
       await plain.pod.close();
+    }
+  });
+
+  it("writes an import and its `for` naming whole or not at all: a stop between them leaves neither, so a retry imports and names it; a re-import of the held files writes nothing new", async () => {
+    const at = join(folder, "stopped");
+    const base = "https://fhir.stopped-import.invalid/r4";
+    const files = pullFiles(
+      {
+        fhirBase: base,
+        patient: "p-stop",
+        source: "Stopped Import Clinic",
+        retrievedAt: "2026-11-06T09:00:00Z",
+        bundle: {
+          resourceType: "Bundle",
+          type: "collection",
+          entry: [
+            {
+              fullUrl: `${base}/AllergyIntolerance/a-stop`,
+              resource: {
+                resourceType: "AllergyIntolerance",
+                id: "a-stop",
+                code: {
+                  coding: [
+                    {
+                      system: "http://snomed.info/sct",
+                      code: "91935009",
+                      display: "Peanuts",
+                    },
+                  ],
+                },
+                patient: { reference: "Patient/p-stop" },
+              },
+            },
+          ],
+        },
+      },
+      "pull",
+    );
+    // The process stops once the import and its audit record are in the store, as the next step, the naming, begins.
+    let taken: number | undefined;
+    const stopping: KeepStore = async (...args) => {
+      const kept = await keptStore(...args);
+      return {
+        ...kept,
+        async written(written) {
+          await kept.written(written);
+          if (taken !== undefined) taken += 1;
+        },
+        step(work) {
+          if (taken === 2) throw new Error("the process stopped");
+          return kept.step === undefined ? work() : kept.step(work);
+        },
+      };
+    };
+    const stopped = await openWithSession(at, {
+      secret: WORDS,
+      store: stopping,
+    });
+    const options = (naming: string) => ({
+      match: false,
+      for: { id: naming, subject: stopped.pod.subject },
+    });
+    const naming = id();
+    taken = 0;
+    await assert.rejects(
+      stopped.session.import(files, options(naming)),
+      /the process stopped/,
+    );
+    await stopped.pod.close().catch(() => undefined);
+
+    const { pod: again, session: retrying } = await openWithSession(at, {
+      secret: WORDS,
+    });
+    try {
+      const imports = () =>
+        again.store.activity().items.filter(({ kind }) => kind === "import");
+      assert.deepEqual(imports(), []);
+      const retried = (await retrying.import(files, options(naming))) as {
+        activity?: string;
+        importedFor?: string;
+      };
+      assert.match(retried.importedFor ?? "", /^judgment:[0-9a-f]{12}$/);
+      assert.equal(
+        again.store.import(retried.activity ?? "")?.importedFor?.judgment,
+        retried.importedFor,
+      );
+
+      const held = JSON.stringify([
+        again.store.activity().items.length,
+        again.store.counts(),
+      ]);
+      const late = id();
+      const reimported = (await retrying.import(files, options(late))) as {
+        activity?: string;
+        importedFor?: string;
+      };
+      assert.deepEqual(
+        [reimported.activity, reimported.importedFor],
+        [undefined, undefined],
+      );
+      assert.equal(
+        JSON.stringify([
+          again.store.activity().items.length,
+          again.store.counts(),
+        ]),
+        held,
+      );
+      assert.deepEqual(
+        again.store.audit({ callId: late }).items.map(({ action }) => action),
+        [],
+      );
+    } finally {
+      await again.close();
     }
   });
 });
