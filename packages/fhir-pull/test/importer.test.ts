@@ -1291,7 +1291,7 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
         "a.json",
         "a.json",
       ],
-      [saved({ "a.json": whole.slice(0, 1) }), "a.json", "a.json"],
+      [saved({ "a.json": whole.slice(0, 30) }), "a.json", "a.json"],
       [
         saved({ "a.ndjson": `${lines}{"resourceType": "Obs` }),
         "a.ndjson",
@@ -1317,6 +1317,15 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
           (error) => error instanceof EndsPartway && error.file === file,
           file,
         );
+  });
+
+  it("skips a cut JSON file that holds no FHIR resource, beside a whole one", async () => {
+    const files = saved({
+      "d.zip/manifest.json": '{"files": ["a.json", "b.json"',
+      "d.zip/list.json": '[{"name": "a"',
+      "d.zip/a.json": JSON.stringify(BUNDLE),
+    });
+    assert.ok(await fhirFile.documents(files, "d.zip"));
   });
 });
 

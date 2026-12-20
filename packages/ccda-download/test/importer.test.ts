@@ -267,6 +267,23 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
       }
     });
 
+    it("reads no file that never starts a `ClinicalDocument`, though it ends before a root element", async () => {
+      for (const text of [
+        "",
+        "  \n",
+        "<!-- empty -->",
+        '<?xml version="1.0"?>',
+      ])
+        assert.equal(
+          await ccdaDownload.index(
+            { read: () => Promise.resolve(bytes(text)) },
+            "empty.xml",
+          ),
+          undefined,
+          JSON.stringify(text),
+        );
+    });
+
     it("rejects with another error for a `ClinicalDocument` that breaks XML before its end", async () => {
       const broken = bytes(
         '<ClinicalDocument xmlns="urn:hl7-org:v3"><id></title></ClinicalDocument>',

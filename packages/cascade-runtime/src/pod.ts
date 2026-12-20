@@ -1137,9 +1137,9 @@ class OpenPod implements Pod {
 
   /**
    * The export at the path or in the files the app holds, or why there is none to read. A zip a person downloaded is
-   * read as a folder of its files, under its own name.
+   * read as a folder of its files, under its own name. With `torn`, a zip with no end of central directory record is
+   * thrown as `TornZip`, not answered as why.
    */
-  /** With `torn`, a zip with no end of central directory record is thrown as `TornZip`, not answered as why. */
   async #exportOf(
     exported: string | Exported,
     torn = false,

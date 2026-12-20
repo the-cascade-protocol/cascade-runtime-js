@@ -186,6 +186,59 @@ describe("Looking into an export before importing · pod.look()", () => {
     await pod.close();
   });
 
+  it("counts a C-CDA document's records by kind as the import makes them, as the adapter does", async () => {
+    const pod = await openPod();
+    const [source] = await pod.look(await kestrel());
+    await pod.close();
+    const { pod: imported, session } = await openWithSession();
+    written(await session.import(await kestrel(), { match: false }));
+    // The pod's kinds in the words look uses. Its profile and organization are no statement, and its two notes are the
+    // narratives of the vital signs and social history sections, which the document states no `4.202` note for.
+    const words: Record<string, string> = {
+      allergy: "Allergy",
+      condition: "Condition",
+      immunization: "Immunization",
+      "lab-result": "Lab result",
+      medication: "Medication",
+      procedure: "Procedure",
+      report: "Report",
+    };
+    const made = Object.fromEntries(
+      imported.store
+        .counts()
+        .filter(({ kind }) => kind in words)
+        .map(({ kind, records }) => [words[kind], records]),
+    );
+    await imported.close();
+    assert.deepEqual(
+      (source as { records: Record<string, number> }).records,
+      made,
+    );
+  });
+
+  it("looks at a zip's good C-CDA document, asked for unread, though an empty .xml and a cut manifest.json lie beside it", async () => {
+    const summary = new Uint8Array(await readFile(await kestrel()));
+    const pod = await openPod();
+    const answer = await pod.look(
+      new Map([
+        [
+          "download.zip",
+          zipOf([
+            ["DOC0001.XML", summary],
+            ["EMPTY.XML", ""],
+            ["manifest.json", '{"files": ["DOC0001.XML"'],
+          ]),
+        ],
+      ]),
+      { unread: true },
+    );
+    await pod.close();
+    assert.deepEqual(
+      answer.map((each) => ("unread" in each ? each.unread : each.name)),
+      ["Kestrel Harbor Hospital"],
+    );
+  });
+
   it("answers, asked for unread, the file it would not read and why, in place of throwing, and nothing else", async () => {
     const summary = new Uint8Array(await readFile(await kestrel()));
     const bundle = JSON.stringify({

@@ -320,6 +320,7 @@ function headerOf(
   let section: Section | undefined;
   let capture:
     { depth: number; text: string; done: (text: string) => void } | undefined;
+  let rooted = false;
   const parser = new SaxesParser({ xmlns: true });
   /** Whether the element just opened is the one `last` names in `parent`, or `parent` itself. */
   const at = (parent: readonly string[], last?: string): boolean =>
@@ -334,6 +335,7 @@ function headerOf(
       (tag.local !== "ClinicalDocument" || tag.uri !== HL7)
     )
       throw OTHER;
+    if (path.length === 0) rooted = true;
     path.push(tag.uri === HL7 ? tag.local : `{${tag.uri}}${tag.local}`);
     if (entry !== undefined && path.length > SECTION.length + 1) {
       const below = path.length - SECTION.length - 1;
@@ -466,7 +468,7 @@ function headerOf(
   try {
     parser.write(decoder.decode()).close();
   } catch (error) {
-    if (error === OTHER) return undefined;
+    if (error === OTHER || !rooted) return undefined;
     throw new EndsPartway(file, error);
   }
   return header;

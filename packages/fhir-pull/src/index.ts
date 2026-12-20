@@ -774,6 +774,7 @@ const BETWEEN = /[\s:,0-9+\-.eEtrufalsn]/;
  * what JSON holds outside its strings, closes nothing it did not open, and stops with a string or a bracket open.
  */
 function endsPartway(text: string): boolean {
+  if (!/"resourceType"\s*:/.test(text)) return false;
   const open: string[] = [];
   let inString = false;
   let escaped = false;
