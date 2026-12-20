@@ -1,6 +1,10 @@
-import { ccdaDownload, isCdaDocument } from "@cascade-runtime/ccda-download";
+import {
+  ccdaDownload,
+  EndsPartway,
+  isCdaDocument,
+} from "@cascade-runtime/ccda-download";
 
-export { isCdaDocument };
+export { EndsPartway, isCdaDocument };
 const BRIDGE = "https://ns.cascadeprotocol.org/bridge/v1-draft#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
@@ -761,6 +765,33 @@ function checkedGiven(given: FileGiven = {}): FileGiven {
   };
 }
 
+/** What may stand outside a string in JSON: white space, punctuation, a number's characters, and true, false and null's letters. */
+const BETWEEN = /[\s:,0-9+\-.eEtrufalsn]/;
+
+/**
+ * Whether JSON text stops partway through its value, as a file cut off does: it begins an object or a list, holds only
+ * what JSON holds outside its strings, closes nothing it did not open, and stops with a string or a bracket open.
+ */
+function endsPartway(text: string): boolean {
+  const open: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (const char of text.replace(/^\uFEFF?\s*/, "")) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+    } else if (char === "{" || char === "[")
+      open.push(char === "{" ? "}" : "]");
+    else if (open.length === 0) return false;
+    else if (char === '"') inString = true;
+    else if (char === "}" || char === "]") {
+      if (open.pop() !== char || open.length === 0) return false;
+    } else if (!BETWEEN.test(char)) return false;
+  }
+  return open.length > 0;
+}
+
 /** The JSON value of a line, or undefined where it is none. */
 function parsed(line: string): unknown {
   try {
@@ -793,15 +824,19 @@ async function fileDocuments(
     const bytes = await files.read(each);
     if (bytes === undefined) continue;
     const text = new TextDecoder().decode(bytes).replace(/^\uFEFF/, "");
-    const value = /\.ndjson$/i.test(each) ? undefined : json(bytes);
+    const ndjson = /\.ndjson$/i.test(each);
+    const value = ndjson ? undefined : json(bytes);
     if (value === undefined) {
+      if (!ndjson && endsPartway(text)) throw new EndsPartway(each);
       const lines = text.split("\n");
       const first = lines.find((line) => line.trim() !== "");
-      if (!/\.ndjson$/i.test(each) && !isResource(parsed(first ?? "")))
-        continue;
+      const last = lines.findLastIndex((line) => line.trim() !== "");
+      if (!ndjson && !isResource(parsed(first ?? ""))) continue;
       lines.forEach((line, at) => {
         if (line.trim() === "") return;
         const resource = parsed(line);
+        if (resource === undefined && at === last && endsPartway(line))
+          throw new EndsPartway(each);
         if (!isResource(resource))
           throw new PullRefused(
             `${each}: line ${at + 1} is not a FHIR resource`,
