@@ -9,6 +9,7 @@ import { takeTables } from "./tables.js";
 import { workOutExport } from "./export.js";
 import { KINDS, Reads, type ReviewItem } from "./reads.js";
 import { PodIndex } from "./pod-index.js";
+import { Facts } from "./facts.js";
 import { ShortReferences } from "./short-references.js";
 import { type TakingAnswered, TakingAnswers } from "./taking-answers.js";
 import type { PodStore } from "./index.js";
@@ -56,6 +57,8 @@ export interface EntryShows {
   readonly status: string | null;
   readonly criticality: string | null;
   readonly abatement: string | null;
+  /** A medication's start (L4), as written; none for any other kind, or one no member states. */
+  readonly started: string | null;
   readonly statusFrom: string | null;
   readonly lead: string;
   /** The entry's own answer to "are you taking this?" (L3), by full names; none when no answer stands. */
@@ -142,6 +145,7 @@ export async function entriesRead(
   );
   const references = new ShortReferences(db);
   const answers = new TakingAnswers(db);
+  const facts = new Facts(db);
   const text = (value: unknown): string | null =>
     value === null || value === undefined ? null : String(value);
   const profiles = (): string[] =>
@@ -175,11 +179,13 @@ export async function entriesRead(
       const shown = row.get(short(record));
       if (shown === undefined) return Promise.resolve(undefined);
       const from = text(shown["status_from"]);
+      const entry = long(String(shown["iri"]));
       return Promise.resolve({
         type: long(String(shown["kind"])),
         status: text(shown["status"]),
         criticality: text(shown["criticality"]),
         abatement: text(shown["abatement"]),
+        started: facts.historyOf([entry]).get(entry)?.started ?? null,
         statusFrom: from === null ? null : long(from),
         lead: long(String(shown["lead"])),
         takingAnswer:
