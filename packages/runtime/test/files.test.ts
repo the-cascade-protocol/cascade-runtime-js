@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import {
   mkdir,
   mkdtemp,
+  open as openFile,
   readdir,
   readFile,
   rm,
@@ -736,6 +737,44 @@ async function fetching(packed: boolean): Promise<Fetching> {
     globalThis.fetch = fetchedNow;
   }
 }
+
+describe("Flushing many files of a folder · FolderFiles.flush()", () => {
+  it("flushes 3,000 files with a bounded number open at once, so that an import of thousands of files stays under the system's limit on open files", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "flush-many-"));
+    try {
+      const open = { now: 0, most: 0, synced: 0 };
+      const files = new FolderFiles(folder, POD, {
+        fs: {
+          openFile: async (path) => {
+            const handle = await openFile(path, "r+");
+            open.now += 1;
+            open.most = Math.max(open.most, open.now);
+            const { sync, close } = handle;
+            handle.sync = async () => {
+              await new Promise((resolve) => setImmediate(resolve));
+              open.synced += 1;
+              return sync.call(handle);
+            };
+            handle.close = async () => {
+              open.now -= 1;
+              return close.call(handle);
+            };
+            return handle;
+          },
+        },
+      });
+      const paths = Array.from({ length: 3000 }, (_, n) => `r/${n % 50}/${n}`);
+      await files.writeMany(paths.map((path) => [path, bytes(path)]));
+      await files.flush(paths);
+      assert.equal(open.synced, paths.length);
+      assert.equal(open.now, 0);
+      assert.ok(open.most > 1 && open.most <= 100, `${open.most} open at once`);
+      assert.equal(text(await files.read("r/7/2957")), "r/7/2957");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("Naming what a file holds without reading it � Files.identities()", () => {
   it("gives a file's path another identity once its bytes are written again, even to the same size, and the same while they are not", async () => {
