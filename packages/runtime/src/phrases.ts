@@ -138,6 +138,8 @@ export interface EntryShows {
   readonly abatement: string | null;
   /** A medication's start (L4), as written; none for any other kind, or one no member states. */
   readonly started: string | null;
+  /** A medication's written day (L4), as written; none for any other kind, or one no member states. */
+  readonly written: string | null;
   readonly statusFrom: string | null;
   readonly lead: string;
   /** The entry's own answer to "are you taking this?" (L3), by full names; none when no answer stands. */
@@ -468,6 +470,10 @@ const FIELDS: Readonly<Record<string, Field>> = {
   "abatement date": { predicates: [`${CASCADE}abatementDate`], entry: true },
   "start date": {
     predicates: [`${CASCADE}medicationUseStartDate`],
+    entry: true,
+  },
+  "written date": {
+    predicates: [`${CASCADE}prescriptionWrittenDate`],
     entry: true,
   },
   "status from": {
@@ -1126,6 +1132,7 @@ async function storeEntryShows(
     criticality: shows.criticality,
     "abatement date": shows.abatement,
     "start date": shows.started,
+    "written date": shows.written,
     "status from":
       shows.statusFrom === null ? null : reading.words.shown(shows.statusFrom),
     "lead member": reading.words.shown(shows.lead),
