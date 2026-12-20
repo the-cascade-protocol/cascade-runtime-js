@@ -68,6 +68,7 @@ export const terms = Object.freeze({
   NotSureIfTaking: `${CASCADE}NotSureIfTaking`,
   About: `${CASCADE}About`,
   NotAbout: `${CASCADE}NotAbout`,
+  ImportedFor: `${CASCADE}ImportedFor`,
   GivenForLink: `${CASCADE}GivenForLink`,
   IsAboutLink: `${CASCADE}IsAboutLink`,
 

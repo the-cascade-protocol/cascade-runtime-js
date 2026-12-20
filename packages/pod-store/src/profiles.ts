@@ -2,12 +2,14 @@ import type { Database } from "@cascade-runtime/runtime";
 
 /**
  * M2a: each profile a record's current version names, other than the subject, that no counting About or NotAbout names.
- * A related person is none: no About or NotAbout of `judge` answers a person (D4a).
+ * A related person is none: no About or NotAbout of `judge` answers a person (D4a). Nor is the profile of a record a
+ * standing naming of its import makes the subject's (M2c, `imported_for`).
  */
 const UNANSWERED = `
   SELECT DISTINCT version.patient AS profile FROM current
   JOIN version ON version.iri = current.version
   WHERE version.patient IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM imported_for WHERE imported_for.record = current.record)
     AND NOT EXISTS (SELECT 1 FROM is_a WHERE subject = version.patient AND class IN ('cascade:Subject', 'cascade:RelatedPerson'))
     AND NOT EXISTS (SELECT 1 FROM counting_judgment j JOIN judgment_member m ON m.judgment = j.iri
                     WHERE m.member = version.patient AND j.verdict IN ('cascade:About', 'cascade:NotAbout'))
