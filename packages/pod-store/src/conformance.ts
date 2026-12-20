@@ -59,6 +59,8 @@ export interface EntryShows {
   readonly abatement: string | null;
   /** A medication's start (L4), as written; none for any other kind, or one no member states. */
   readonly started: string | null;
+  /** A medication's written day (L4), as written; none for any other kind, or one no member states. */
+  readonly written: string | null;
   readonly statusFrom: string | null;
   readonly lead: string;
   /** The entry's own answer to "are you taking this?" (L3), by full names; none when no answer stands. */
@@ -180,12 +182,14 @@ export async function entriesRead(
       if (shown === undefined) return Promise.resolve(undefined);
       const from = text(shown["status_from"]);
       const entry = long(String(shown["iri"]));
+      const history = facts.historyOf([entry]).get(entry);
       return Promise.resolve({
         type: long(String(shown["kind"])),
         status: text(shown["status"]),
         criticality: text(shown["criticality"]),
         abatement: text(shown["abatement"]),
-        started: facts.historyOf([entry]).get(entry)?.started ?? null,
+        started: history?.started ?? null,
+        written: history?.written ?? null,
         statusFrom: from === null ? null : long(from),
         lead: long(String(shown["lead"])),
         takingAnswer:

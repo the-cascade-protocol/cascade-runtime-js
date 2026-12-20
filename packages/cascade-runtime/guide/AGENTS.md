@@ -408,7 +408,9 @@ if (labs.next)
   its lead's first, and its own `fields`, each `{ field, value }` with `valueLabel` and `part` where it has them, and for a medication member its `dosages`: each structured dosage its version states, in the order of the dosages' node names, as `{ dose, doseComparator, doseUnit, doseUnitText, frequency, period, periodUnit }` (the dose as written, its comparator such as `<=` as stated, its UCUM unit and its unit text, and `frequency` times in each `period` of `periodUnit`), each key left out when the dosage does not state it, only a dosage's first dose quantity shown, and no `dosages` for a member with none; with `fields`, `dosages` is there only when `structuredDosage` is asked),
   `history` (what `medicationHistory` gives of a medication: `medication`, `code`, `status`, `lifecycle`, `started`,
   `written`, `ended`, `lead`; `started` is the start of the member the entry's date comes from, else the earliest start
-  any member states, so a newer prescription that states none does not hide a list's start), `judgments` (each member of the entry, its lead's first, `{ record, ref, judgments }`,
+  any member states, so a newer prescription that states none does not hide a list's start; `written` likewise is the
+  written day of that member, else the latest any member states, so a list that states none does not hide a
+  prescription's), `judgments` (each member of the entry, its lead's first, `{ record, ref, judgments }`,
   with the judgments that name it or one of its revisions and stand, as `record(ref).judgments` lists them, oldest
   first: a Same, Different, Separate, Before, a taking answer, whoever made it, the matcher's included, so `by` says
   whose; a member none names has an empty list; one query for the page however many members), and `from` (what `recordFrom` gives of the lead, or, with `members`, of each member: put

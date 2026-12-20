@@ -11,7 +11,8 @@ import { dateKey } from "./instant.js";
 // code, and which reference tables joined an entry. Each is read from the entry's lead's current version, but for a
 // medication's status and end of use, read from the member its status comes from (status-sources.rq), and its start
 // of use and the day it was prescribed, read from the member its date comes from (date-sources.rq), as the entry's own
-// fields are (src/entry-rows.ts); when that member states no start, the start is the earliest its members state (L4).
+// fields are (src/entry-rows.ts); when that member states no start, the start is the earliest its members state, and when it states no written day, the
+// written day is the latest its members state (L4).
 
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
@@ -44,6 +45,7 @@ export type MedicationHistory = {
   readonly lifecycle?: string;
   /** The start of the member the entry takes its date from, else the earliest its members state (L4). */
   readonly started?: string;
+  /** The written day of the member the entry takes its date from, else the latest its members state (L4). */
   readonly written?: string;
   readonly ended?: string;
 };
@@ -189,27 +191,28 @@ const namedAfter = (name: string | null | undefined): string =>
   name === null || name === undefined ? "" : ` · ${name}`;
 
 /**
- * The start an entry takes when the member it takes its date from states none (L4): the earliest its members state, by
- * the instant each begins (of two at one instant, the lesser as text), as written; none when no member states one.
+ * The day an entry takes when the member it takes its date from states none (L4): the earliest or the latest of those
+ * its members state, by the instant each begins (of two at one instant, the lesser as text), as written; a value that
+ * is no date or time is skipped; none when no member states one.
  */
-function earliest(starts: readonly string[]): string | null {
-  let found: { start: string; key: string } | null = null;
-  for (const start of starts) {
-    const key = dateKey(start);
+function pickDay(days: readonly string[], latest: boolean): string | null {
+  let found: { day: string; key: string } | null = null;
+  for (const day of days) {
+    const key = dateKey(day);
     if (
       key !== null &&
       (found === null ||
-        key < found.key ||
-        (key === found.key && start < found.start))
+        (latest ? key > found.key : key < found.key) ||
+        (key === found.key && day < found.day))
     )
-      found = { start, key };
+      found = { day, key };
   }
-  return found?.start ?? null;
+  return found?.day ?? null;
 }
 
 /** A medication entry's row of the query as `MedicationHistory`: its code and lifecycle worked out, its gaps left out. */
 function historyRow(row: Record<string, unknown>): MedicationHistory {
-  const { selected, rxnorm, codes, starts, ...rest } = row;
+  const { selected, rxnorm, codes, starts, writtens, ...rest } = row;
   // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
   // that code's IRI.
   const asIri = (value: unknown): string =>
@@ -227,7 +230,10 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
   return present<MedicationHistory>({
     ...rest,
     started:
-      rest["started"] ?? earliest(JSON.parse(String(starts)) as string[]),
+      rest["started"] ?? pickDay(JSON.parse(String(starts)) as string[], false),
+    written:
+      rest["written"] ??
+      pickDay(JSON.parse(String(writtens)) as string[], true),
     entry: long(String(rest["entry"])),
     lead: long(String(rest["lead"])),
     lifecycle: long(
@@ -294,6 +300,11 @@ export class Facts {
                  JOIN other value INDEXED BY other_subject ON value.subject = now.version
                    AND value.predicate = 'cascade:medicationUseStartDate'
                WHERE member.entry = entry.iri) AS starts,
+              (SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
+                 JOIN current now ON now.record = member.record
+                 JOIN other value INDEXED BY other_subject ON value.subject = now.version
+                   AND value.predicate = 'cascade:prescriptionWrittenDate'
+               WHERE member.entry = entry.iri) AS writtens,
               ${from("written", "dating", "cascade:prescriptionWrittenDate")},
               ${from("ended", "stating", "cascade:medicationUseEndDate")}, ${pick("selected", "cascade:userSelectedCode")},
               COUNT(DISTINCT CASE WHEN said.predicate = 'cascade:rxNormCode' THEN said.object END) AS codes,
