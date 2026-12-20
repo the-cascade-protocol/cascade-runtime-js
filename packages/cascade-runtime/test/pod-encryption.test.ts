@@ -16,6 +16,7 @@ import {
   checkSecret,
   type KeepStore,
   openPod,
+  pullFiles,
   Refusal,
   sixWords,
   typedWords,
@@ -148,6 +149,73 @@ describe("Sealing a pod with six words · openPod(folder, { secret })", () => {
       }
     }
     assert.deepEqual(given, [undefined]);
+  });
+
+  it("keeps the day of a FHIR lab result whose time has no zone: 2025-03-04T09:30:00 reads as a lab result of that day, as written", async () => {
+    const base = "https://fhir.zoneless.invalid/r4";
+    const { pod, session } = await openWithSession(join(pods, "zoneless"), {
+      secret: WORDS,
+    });
+    try {
+      await claimingImport(
+        pod,
+        session,
+        pullFiles(
+          {
+            fhirBase: base,
+            patient: "p-zone",
+            source: "Zoneless Clinic",
+            retrievedAt: "2026-11-06T09:00:00Z",
+            bundle: {
+              resourceType: "Bundle",
+              type: "collection",
+              entry: [
+                {
+                  fullUrl: `${base}/Observation/o-zone`,
+                  resource: {
+                    resourceType: "Observation",
+                    id: "o-zone",
+                    status: "final",
+                    category: [
+                      {
+                        coding: [
+                          {
+                            system:
+                              "http://terminology.hl7.org/CodeSystem/observation-category",
+                            code: "laboratory",
+                          },
+                        ],
+                      },
+                    ],
+                    code: {
+                      coding: [
+                        {
+                          system: "http://loinc.org",
+                          code: "2823-3",
+                          display: "Potassium",
+                        },
+                      ],
+                    },
+                    subject: { reference: "Patient/p-zone" },
+                    effectiveDateTime: "2025-03-04T09:30:00",
+                    valueQuantity: { value: 4.1, unit: "mmol/L" },
+                  },
+                },
+              ],
+            },
+          },
+          "pull",
+        ),
+      );
+      assert.deepEqual(
+        pod.store
+          .entries({ kind: "lab-result", fields: ["date"] })
+          .items.map(({ name, date }) => ({ name, date })),
+        [{ name: "Potassium", date: "2025-03-04T09:30:00" }],
+      );
+    } finally {
+      await pod.close();
+    }
   });
 
   it("throws `Unopened`, `secret needed` with no words and `incorrect secret` with others, and writes nothing, its kept store left as it was", async () => {
