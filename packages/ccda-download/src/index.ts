@@ -45,6 +45,9 @@ export interface CcdaDocument {
 
 export interface CcdaIndexEntry {
   readonly source?: string;
+  /** The software the document's header says made it. */
+  readonly system?: string;
+  readonly kind?: string;
   readonly section?: string;
   readonly received?: string;
   readonly patient?: CcdaPatient;
@@ -65,6 +68,142 @@ const NAME_PART = [...PATIENT, "patient", "name"];
 interface Section {
   title?: string;
   entries: number;
+  /** The roots of its `templateId`s. */
+  readonly templates: string[];
+  /** The kind of each record the C-CDA adapter makes of its entries' statements. */
+  readonly kinds: string[];
+}
+
+/** An element of an entry, as far as the C-CDA adapter's tables tell a statement by it. */
+interface Element {
+  readonly name: string;
+  readonly templates: string[];
+  readonly children: Element[];
+  readonly mood?: string;
+  readonly negated: boolean;
+}
+
+const AUTHOR_DEVICE = [
+  "ClinicalDocument",
+  "author",
+  "assignedAuthor",
+  "assignedAuthoringDevice",
+];
+
+const C = "2.16.840.1.113883.10.20.22.";
+const MEDICATIONS = [`${C}2.1`, `${C}2.1.1`];
+const RESULTS = [`${C}2.3`, `${C}2.3.1`];
+
+/**
+ * The `from` of each table of the C-CDA adapter that makes a record (cascade-bridge-adapter-ccda tables/*.yaml, read as
+ * entry.rs `found` reads them), with the word queries/derivations/records.rq gives the class the table's records become.
+ * `at` is the path from the entry to the statement and `when` the template the statement states; `holder` a template the
+ * element directly in the entry states, `section` the templates one of which the section states, `not` a template the
+ * statement does not state, `moods` the moods it is in, and `negated` false leaves out one whose `negationInd` is true.
+ */
+const STATEMENTS: readonly {
+  readonly kind: string;
+  readonly at: readonly string[];
+  readonly when: string;
+  readonly holder?: string;
+  readonly section?: readonly string[];
+  readonly not?: string;
+  readonly moods?: readonly string[];
+  readonly negated?: false;
+}[] = [
+  {
+    kind: "Allergy",
+    at: ["act", "entryRelationship", "observation"],
+    when: `${C}4.7`,
+  },
+  { kind: "Allergy", at: ["act", "observation"], when: `${C}4.7` },
+  {
+    kind: "Condition",
+    at: ["act", "entryRelationship", "observation"],
+    when: `${C}4.4`,
+    holder: `${C}4.3`,
+  },
+  {
+    kind: "Condition",
+    at: ["act", "observation"],
+    when: `${C}4.4`,
+    holder: `${C}4.3`,
+  },
+  { kind: "Immunization", at: ["substanceAdministration"], when: `${C}4.52` },
+  {
+    kind: "Medication",
+    at: ["substanceAdministration"],
+    when: `${C}4.16`,
+    section: MEDICATIONS,
+    not: `${C}4.52`,
+    moods: ["INT", "EVN"],
+    negated: false,
+  },
+  { kind: "Note or document", at: ["act"], when: `${C}4.202` },
+  { kind: "Procedure", at: ["procedure"], when: `${C}4.14` },
+  { kind: "Report", at: ["organizer"], when: `${C}4.1`, section: RESULTS },
+  {
+    kind: "Lab result",
+    at: ["organizer", "component", "observation"],
+    when: `${C}4.2`,
+    section: RESULTS,
+    holder: `${C}4.1`,
+  },
+];
+
+/** The most steps a table's `at` takes from the entry. */
+const STEPS = Math.max(...STATEMENTS.map(({ at }) => at.length));
+
+/** The elements the path's steps reach from the element, each step a child by its name. */
+function along(element: Element, steps: readonly string[]): Element[] {
+  const [step, ...rest] = steps;
+  if (step === undefined) return [element];
+  return element.children
+    .filter(({ name }) => name === step)
+    .flatMap((child) => along(child, rest));
+}
+
+/**
+ * The kind of each record the C-CDA adapter makes of an entry's statements, in the tables' order. The note the adapter
+ * makes of a section's text that no statement references is not among them.
+ */
+function kindsOf(entry: Element, section: readonly string[]): string[] {
+  return STATEMENTS.flatMap((table) => {
+    if (table.section?.some((root) => section.includes(root)) === false)
+      return [];
+    const [first, ...rest] = table.at as [string, ...string[]];
+    return entry.children
+      .filter(({ name }) => name === first)
+      .filter(
+        (holder) =>
+          table.holder === undefined || holder.templates.includes(table.holder),
+      )
+      .flatMap((holder) => along(holder, rest))
+      .filter(
+        (statement) =>
+          statement.templates.includes(table.when) &&
+          (table.not === undefined ||
+            !statement.templates.includes(table.not)) &&
+          (table.moods === undefined ||
+            (statement.mood !== undefined &&
+              table.moods.includes(statement.mood))) &&
+          (table.negated === undefined || !statement.negated),
+      )
+      .map(() => table.kind);
+  });
+}
+
+/** What a C-CDA importer throws for a file whose bytes stop before its document ends, as a download cut off does. */
+export class EndsPartway extends Error {
+  override readonly name = "EndsPartway";
+
+  constructor(
+    /** The file, by its path in the files read. */
+    readonly file: string,
+    cause?: unknown,
+  ) {
+    super(`${file} ends partway: its bytes stop before its end`, { cause });
+  }
 }
 
 /** A CDA `id`: its root, and its extension where it has one. */
@@ -84,6 +223,8 @@ interface Header {
   readonly people: CcdaPatient[];
   patientId?: CdaId;
   readonly sections: Section[];
+  /** The software the first authoring device of its authors that names one names. */
+  system?: string;
 }
 
 const OTHER = Symbol("another document element");
@@ -160,9 +301,13 @@ export function scopesOf(
 
 /**
  * The header of the file's `ClinicalDocument`, or undefined where its document element is another, read no further
- * than that element; it throws where a CDA is not well-formed XML.
+ * than that element; it throws where a CDA is not well-formed XML, EndsPartway, naming it `file`, where it is well-formed
+ * until its bytes stop.
  */
-function headerOf(bytes: Uint8Array): Header | undefined {
+function headerOf(
+  bytes: Uint8Array,
+  file = "the document",
+): Header | undefined {
   const header: Header = {
     custodianIds: [],
     patients: 0,
@@ -173,22 +318,68 @@ function headerOf(bytes: Uint8Array): Header | undefined {
     { depth: number; key: "given" | "family"; text: string } | undefined;
   const path: string[] = [];
   let section: Section | undefined;
-  let capture: { depth: number; text: string } | undefined;
+  let capture:
+    { depth: number; text: string; done: (text: string) => void } | undefined;
+  let rooted = false;
   const parser = new SaxesParser({ xmlns: true });
   /** Whether the element just opened is the one `last` names in `parent`, or `parent` itself. */
   const at = (parent: readonly string[], last?: string): boolean =>
     path.length === parent.length + (last === undefined ? 0 : 1) &&
     (last === undefined || path[parent.length] === last) &&
     parent.every((name, index) => path[index] === name);
+  let entry: Element[] | undefined;
+  let device: { software?: string; model?: string } | undefined;
   parser.on("opentag", (tag: SaxesTagNS) => {
     if (
       path.length === 0 &&
       (tag.local !== "ClinicalDocument" || tag.uri !== HL7)
     )
       throw OTHER;
+    if (path.length === 0) rooted = true;
     path.push(tag.uri === HL7 ? tag.local : `{${tag.uri}}${tag.local}`);
+    if (entry !== undefined && path.length > SECTION.length + 1) {
+      const below = path.length - SECTION.length - 1;
+      const parent = entry[below - 1];
+      if (parent === undefined || below > STEPS + 1) return;
+      if (path.at(-1) === "templateId") {
+        const root = tag.attributes.root?.value;
+        if (root !== undefined) parent.templates.push(root);
+        return;
+      }
+      if (below > STEPS) return;
+      const element: Element = {
+        name: path.at(-1) as string,
+        templates: [],
+        children: [],
+        ...(tag.attributes.moodCode === undefined
+          ? {}
+          : { mood: tag.attributes.moodCode.value }),
+        negated: tag.attributes.negationInd?.value === "true",
+      };
+      parent.children.push(element);
+      entry[below] = element;
+      return;
+    }
     if (path.length > SECTION.length + 1) return;
-    if (
+    if (at(AUTHOR_DEVICE)) device = {};
+    else if (
+      device !== undefined &&
+      (at(AUTHOR_DEVICE, "softwareName") ||
+        at(AUTHOR_DEVICE, "manufacturerModelName"))
+    ) {
+      const said = device;
+      const key = path.at(-1) === "softwareName" ? "software" : "model";
+      capture = {
+        depth: path.length,
+        text: "",
+        done: (text) => {
+          if (text !== "") said[key] ??= text;
+        },
+      };
+    } else if (at(SECTION, "templateId") && section !== undefined) {
+      const root = tag.attributes.root?.value;
+      if (root !== undefined) section.templates.push(root);
+    } else if (
       at(HEADER, "templateId") &&
       tag.attributes.root?.value === US_REALM_HEADER
     )
@@ -215,12 +406,26 @@ function headerOf(bytes: Uint8Array): Header | undefined {
       };
     else if (at(PATIENT, "id") && header.patients === 1)
       header.patientId ??= idOf(tag);
-    else if (at(CUSTODIAN, "name") || at(SECTION, "title"))
-      capture = { depth: path.length, text: "" };
-    else if (at(SECTION)) {
-      section = { entries: 0 };
+    else if (at(CUSTODIAN, "name"))
+      capture = {
+        depth: path.length,
+        text: "",
+        done: (text) => (header.custodian = text),
+      };
+    else if (at(SECTION, "title") && section !== undefined) {
+      const titled = section;
+      capture = {
+        depth: path.length,
+        text: "",
+        done: (text) => (titled.title = text),
+      };
+    } else if (at(SECTION)) {
+      section = { entries: 0, templates: [], kinds: [] };
       header.sections.push(section);
-    } else if (section !== undefined && at(SECTION, "entry")) section.entries++;
+    } else if (section !== undefined && at(SECTION, "entry")) {
+      section.entries++;
+      entry = [{ name: "entry", templates: [], children: [], negated: false }];
+    }
   });
   parser.on("text", (value) => {
     if (capture !== undefined) capture.text += value;
@@ -234,11 +439,19 @@ function headerOf(bytes: Uint8Array): Header | undefined {
       part = undefined;
     }
     if (capture !== undefined && capture.depth === path.length) {
-      const said = capture.text.replace(/\s+/g, " ").trim();
-      if (path.at(-1) === "title" && section !== undefined)
-        section.title = said;
-      else header.custodian = said;
+      capture.done(capture.text.replace(/\s+/g, " ").trim());
       capture = undefined;
+    }
+    if (entry !== undefined && path.length === SECTION.length + 1) {
+      const [root] = entry;
+      if (section !== undefined && root !== undefined)
+        section.kinds.push(...kindsOf(root, section.templates));
+      entry = undefined;
+    }
+    if (device !== undefined && at(AUTHOR_DEVICE)) {
+      const named = device.software ?? device.model;
+      if (named !== undefined) header.system ??= named;
+      device = undefined;
     }
     if (path.pop() === "section" && path.length === 4) section = undefined;
   });
@@ -248,10 +461,15 @@ function headerOf(bytes: Uint8Array): Header | undefined {
       parser.write(
         decoder.decode(bytes.subarray(from, from + SLICE), { stream: true }),
       );
-    parser.write(decoder.decode()).close();
   } catch (error) {
     if (error === OTHER) return undefined;
     throw error;
+  }
+  try {
+    parser.write(decoder.decode()).close();
+  } catch (error) {
+    if (error === OTHER || !rooted) return undefined;
+    throw new EndsPartway(file, error);
   }
   return header;
 }
@@ -379,7 +597,7 @@ async function read(
   const found = [];
   for (const each of paths) {
     const bytes = await files.read(each);
-    const header = bytes === undefined ? undefined : headerOf(bytes);
+    const header = bytes === undefined ? undefined : headerOf(bytes, each);
     if (bytes !== undefined && header !== undefined)
       found.push({ path: each, bytes, header });
   }
@@ -405,29 +623,38 @@ export const ccdaDownload = {
     }));
   },
 
-  /** An entry for each entry of each section of the body: the look counts entries per section, not records per kind. */
+  /**
+   * An entry for each entry of each section of the body, by its section's title, and one for each record the C-CDA
+   * adapter makes of its statements, by its kind; each names the custodian and the software the header says made it.
+   */
   async index(
     files: DownloadFiles,
     path: string,
   ): Promise<CcdaIndexEntry[] | undefined> {
     return (await read(files, path))?.flatMap(({ header }) => {
-      const { custodian, effectiveTime, sections, people } = header;
+      const { custodian, effectiveTime, sections, people, system } = header;
       const when =
         effectiveTime === undefined
           ? undefined
           : dateOrUtcTimeOf(effectiveTime);
-      const source =
-        custodian === undefined || custodian === ""
+      const source = {
+        ...(custodian === undefined || custodian === ""
           ? {}
-          : { source: custodian };
+          : { source: custodian }),
+        ...(system === undefined ? {} : { system }),
+      };
+      const received = when === undefined ? {} : { received: when };
       return [
         ...people.map((patient) => ({ ...source, patient })),
         ...sections.flatMap(({ title, entries }) =>
           Array.from({ length: entries }, () => ({
             ...source,
             ...(title === undefined || title === "" ? {} : { section: title }),
-            ...(when === undefined ? {} : { received: when }),
+            ...received,
           })),
+        ),
+        ...sections.flatMap(({ kinds }) =>
+          kinds.map((kind) => ({ ...source, kind, ...received })),
         ),
       ];
     });

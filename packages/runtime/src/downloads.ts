@@ -1,6 +1,16 @@
 import { archiveEntryBytes, zipDirectory } from "./archives.js";
 import { Refusal } from "./step.js";
 
+/** What `unzipped` throws for a zip with no end of central directory record, as a download cut off is. */
+export class TornZip extends Refusal {
+  constructor(
+    /** The zip, by its path in the files read. */
+    readonly file: string,
+  ) {
+    super(`${file} is no zip: it has no end of central directory record`);
+  }
+}
+
 /** The most a download's files may come to together: a portal's is tens of megabytes. */
 export const MOST_UNZIPPED = 512 * 1024 * 1024;
 const ZIP = /\.zip$/i;
@@ -37,7 +47,7 @@ async function unzipInto(
     async (start, length) => range(start, length),
     {
       refused: no,
-      torn: () => no("it has no end of central directory record"),
+      torn: () => new TornZip(name),
       mostDeclared: most,
       tooLarge: () =>
         new Refusal(

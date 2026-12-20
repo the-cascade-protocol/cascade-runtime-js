@@ -3,6 +3,7 @@ import { before, describe, it } from "node:test";
 import * as oxigraph from "oxigraph";
 import {
   connectFiles,
+  EndsPartway,
   fhirFile,
   fhirPull,
   type PullFiles,
@@ -1280,6 +1281,51 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
       `a.json: line ${BUNDLE.entry.length + 1} is not a FHIR resource`,
       `a.json: item ${BUNDLE.entry.length + 1} is not a FHIR resource`,
     ]);
+  });
+
+  it("rejects with EndsPartway, naming the file, for JSON well-formed until its bytes stop with a value open", async () => {
+    const whole = JSON.stringify(BUNDLE, null, 2);
+    for (const [files, path, file] of [
+      [
+        saved({ "a.json": whole.slice(0, whole.length / 2) }),
+        "a.json",
+        "a.json",
+      ],
+      [saved({ "a.json": whole.slice(0, 30) }), "a.json", "a.json"],
+      [
+        saved({ "a.ndjson": `${lines}{"resourceType": "Obs` }),
+        "a.ndjson",
+        "a.ndjson",
+      ],
+      [
+        saved({ "a.json": `${lines}{"resourceType": "Condition", "id": 1` }),
+        "a.json",
+        "a.json",
+      ],
+      [
+        saved({ "d.zip/north.json": whole.slice(0, 200) }),
+        "d.zip",
+        "d.zip/north.json",
+      ],
+    ] as const)
+      for (const reading of [
+        fhirFile.documents(files, path),
+        fhirFile.index(files, path),
+      ])
+        await assert.rejects(
+          reading,
+          (error) => error instanceof EndsPartway && error.file === file,
+          file,
+        );
+  });
+
+  it("skips a cut JSON file that holds no FHIR resource, beside a whole one", async () => {
+    const files = saved({
+      "d.zip/manifest.json": '{"files": ["a.json", "b.json"',
+      "d.zip/list.json": '[{"name": "a"',
+      "d.zip/a.json": JSON.stringify(BUNDLE),
+    });
+    assert.ok(await fhirFile.documents(files, "d.zip"));
   });
 });
 

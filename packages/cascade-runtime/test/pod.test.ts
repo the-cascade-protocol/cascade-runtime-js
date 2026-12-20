@@ -20,6 +20,7 @@ import {
 } from "./writing.js";
 import type { Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { assertAnswer } from "./answers.js";
 
 // A pod as an app opens it, looks into an export with, and imports into. The exports are the conformance kits':
 // Alex Rivera's Apple Health export x-e12, from two Larkspur servers and one Meridian server, and Priya Natarajan's
@@ -118,13 +119,33 @@ describe("Looking into an export before importing · pod.look()", () => {
     assert.deepEqual(after.sort(), before.sort());
   });
 
-  it("returns one source for a C-CDA document, named for its custodian, with no server and no records counted", async () => {
+  it("returns one source for a C-CDA document, named for its custodian and the software its header names, with no server and its records by kind", async () => {
     const pod = await openPod();
     const sources = await pod.look(await kestrel());
     await pod.close();
     assert.deepEqual(
-      sources.map(({ name, server, records }) => ({ name, server, records })),
-      [{ name: "Kestrel Harbor Hospital", server: undefined, records: {} }],
+      sources.map(({ name, server, system, records }) => ({
+        name,
+        server,
+        system,
+        records,
+      })),
+      [
+        {
+          name: "Kestrel Harbor Hospital",
+          server: undefined,
+          system: "Kestrel Harbor Patient Portal",
+          // An allergy, two medications, a problem, and a result organizer of one result; the vital signs and the
+          // smoking status are statements no table of the C-CDA adapter makes a record of.
+          records: {
+            Allergy: 1,
+            Condition: 1,
+            "Lab result": 1,
+            Medication: 2,
+            Report: 1,
+          },
+        },
+      ],
     );
   });
 
@@ -163,6 +184,111 @@ describe("Looking into an export before importing · pod.look()", () => {
       /^Error: ccda-download cannot read /,
     );
     await pod.close();
+  });
+
+  it("counts a C-CDA document's records by kind as the import makes them, as the adapter does", async () => {
+    const pod = await openPod();
+    const [source] = await pod.look(await kestrel());
+    await pod.close();
+    const { pod: imported, session } = await openWithSession();
+    written(await session.import(await kestrel(), { match: false }));
+    // The pod's kinds in the words look uses. Its profile and organization are no statement, and its two notes are the
+    // narratives of the vital signs and social history sections, which the document states no `4.202` note for.
+    const words: Record<string, string> = {
+      allergy: "Allergy",
+      condition: "Condition",
+      immunization: "Immunization",
+      "lab-result": "Lab result",
+      medication: "Medication",
+      procedure: "Procedure",
+      report: "Report",
+    };
+    const made = Object.fromEntries(
+      imported.store
+        .counts()
+        .filter(({ kind }) => kind in words)
+        .map(({ kind, records }) => [words[kind], records]),
+    );
+    await imported.close();
+    assert.deepEqual(
+      (source as { records: Record<string, number> }).records,
+      made,
+    );
+  });
+
+  it("looks at a zip's good C-CDA document, asked for unread, though an empty .xml and a cut manifest.json lie beside it", async () => {
+    const summary = new Uint8Array(await readFile(await kestrel()));
+    const pod = await openPod();
+    const answer = await pod.look(
+      new Map([
+        [
+          "download.zip",
+          zipOf([
+            ["DOC0001.XML", summary],
+            ["EMPTY.XML", ""],
+            ["manifest.json", '{"files": ["DOC0001.XML"'],
+          ]),
+        ],
+      ]),
+      { unread: true },
+    );
+    await pod.close();
+    assert.deepEqual(
+      answer.map((each) => ("unread" in each ? each.unread : each.name)),
+      ["Kestrel Harbor Hospital"],
+    );
+  });
+
+  it("answers, asked for unread, the file it would not read and why, in place of throwing, and nothing else", async () => {
+    const summary = new Uint8Array(await readFile(await kestrel()));
+    const bundle = JSON.stringify({
+      resourceType: "Bundle",
+      type: "collection",
+      entry: [{ resource: { resourceType: "Condition", id: "c1" } }],
+    });
+    const pod = await openPod();
+    const answers = [];
+    for (const [name, bytes] of [
+      ["cut.xml", summary.subarray(0, summary.length / 2)],
+      ["cut.json", bundle.slice(0, bundle.length - 3)],
+      ["torn.zip", zipOf([["summary.xml", summary]]).subarray(0, 100)],
+      [
+        "download.zip",
+        zipOf([
+          ["DOC0001.XML", summary],
+          ["DOC0002.XML", summary.subarray(0, 900)],
+        ]),
+      ],
+      ["notes.zip", zipOf([["notes.txt", "mine"]])],
+      ["notes.txt", "mine"],
+    ] as const)
+      answers.push(
+        await pod.look(
+          new Map([
+            [
+              name,
+              typeof bytes === "string"
+                ? new TextEncoder().encode(bytes)
+                : bytes,
+            ],
+          ]),
+          { unread: true },
+        ),
+      );
+    await assert.rejects(
+      pod.look(new Map([["notes.zip", zipOf([["notes.txt", "mine"]])]])),
+      /no importer of .* reads notes.zip/,
+    );
+    await pod.close();
+    for (const answer of answers) await assertAnswer("look", answer);
+    assert.deepEqual(answers, [
+      [{ file: "cut.xml", unread: "ends-partway" }],
+      [{ file: "cut.json", unread: "ends-partway" }],
+      [{ file: "torn.zip", unread: "ends-partway" }],
+      [{ file: "download.zip/DOC0002.XML", unread: "ends-partway" }],
+      [{ file: "notes.zip", unread: "read-by-no-importer" }],
+      [{ file: "notes.txt", unread: "read-by-no-importer" }],
+    ]);
   });
 });
 
