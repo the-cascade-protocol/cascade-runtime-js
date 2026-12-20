@@ -118,13 +118,33 @@ describe("Looking into an export before importing · pod.look()", () => {
     assert.deepEqual(after.sort(), before.sort());
   });
 
-  it("returns one source for a C-CDA document, named for its custodian, with no server and no records counted", async () => {
+  it("returns one source for a C-CDA document, named for its custodian and the software its header names, with no server and its records by kind", async () => {
     const pod = await openPod();
     const sources = await pod.look(await kestrel());
     await pod.close();
     assert.deepEqual(
-      sources.map(({ name, server, records }) => ({ name, server, records })),
-      [{ name: "Kestrel Harbor Hospital", server: undefined, records: {} }],
+      sources.map(({ name, server, system, records }) => ({
+        name,
+        server,
+        system,
+        records,
+      })),
+      [
+        {
+          name: "Kestrel Harbor Hospital",
+          server: undefined,
+          system: "Kestrel Harbor Patient Portal",
+          // An allergy, two medications, a problem, and a result organizer of one result; the vital signs and the
+          // smoking status are statements no table of the C-CDA adapter makes a record of.
+          records: {
+            Allergy: 1,
+            Condition: 1,
+            "Lab result": 1,
+            Medication: 2,
+            Report: 1,
+          },
+        },
+      ],
     );
   });
 
@@ -163,6 +183,57 @@ describe("Looking into an export before importing · pod.look()", () => {
       /^Error: ccda-download cannot read /,
     );
     await pod.close();
+  });
+
+  it("answers, asked for unread, the file it would not read and why, in place of throwing, and nothing else", async () => {
+    const summary = new Uint8Array(await readFile(await kestrel()));
+    const bundle = JSON.stringify({
+      resourceType: "Bundle",
+      type: "collection",
+      entry: [{ resource: { resourceType: "Condition", id: "c1" } }],
+    });
+    const pod = await openPod();
+    const answers = [];
+    for (const [name, bytes] of [
+      ["cut.xml", summary.subarray(0, summary.length / 2)],
+      ["cut.json", bundle.slice(0, bundle.length - 3)],
+      ["torn.zip", zipOf([["summary.xml", summary]]).subarray(0, 100)],
+      [
+        "download.zip",
+        zipOf([
+          ["DOC0001.XML", summary],
+          ["DOC0002.XML", summary.subarray(0, 900)],
+        ]),
+      ],
+      ["notes.zip", zipOf([["notes.txt", "mine"]])],
+      ["notes.txt", "mine"],
+    ] as const)
+      answers.push(
+        await pod.look(
+          new Map([
+            [
+              name,
+              typeof bytes === "string"
+                ? new TextEncoder().encode(bytes)
+                : bytes,
+            ],
+          ]),
+          { unread: true },
+        ),
+      );
+    await assert.rejects(
+      pod.look(new Map([["notes.zip", zipOf([["notes.txt", "mine"]])]])),
+      /no importer of .* reads notes.zip/,
+    );
+    await pod.close();
+    assert.deepEqual(answers, [
+      [{ file: "cut.xml", unread: "ends-partway" }],
+      [{ file: "cut.json", unread: "ends-partway" }],
+      [{ file: "torn.zip", unread: "ends-partway" }],
+      [{ file: "download.zip/DOC0002.XML", unread: "ends-partway" }],
+      [{ file: "notes.zip", unread: "read-by-no-importer" }],
+      [{ file: "notes.txt", unread: "read-by-no-importer" }],
+    ]);
   });
 });
 
