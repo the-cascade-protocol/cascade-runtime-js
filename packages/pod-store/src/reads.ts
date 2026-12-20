@@ -119,6 +119,14 @@ export interface ImportRow {
   readonly added: number;
   /** Records it gave a new revision of one they already had. */
   readonly changed: number;
+  /** Whom it is for (M2c): the person's standing ImportedFor of it, the latest made; null when none stands. */
+  readonly importedFor: ImportedFor | null;
+}
+
+/** Whom an import is for: the standing naming of it, by its reference, and the person it names, by theirs. */
+export interface ImportedFor {
+  readonly judgment: string;
+  readonly person: string;
 }
 
 /** Who did or said something, by name: "the patient" for the subject; null where the pod names it nowhere. */
@@ -497,6 +505,18 @@ const STANDS = (judgment: string): string =>
 const IS_PERSON = (agent: string): string =>
   `EXISTS (SELECT 1 FROM is_a WHERE subject = ${agent} AND class = 'prov:Person')`;
 
+/** Whether a clinical record is not the subject's (M2c): it has no current version, or `not_the_subjects` lists it. */
+const NOT_THE_SUBJECTS = (record: string): string =>
+  `(NOT EXISTS (SELECT 1 FROM current WHERE current.record = ${record})
+    OR ${record} IN (SELECT record FROM not_the_subjects))`;
+
+/** Whether a judgment names a clinical record that is not the subject's: an item of it stands only while none is. */
+const NAMES_A_STRANGER = (judgment: string): string =>
+  `EXISTS (SELECT 1 FROM judgment_member stranger
+           JOIN record ON record.iri = stranger.member
+           JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+           WHERE stranger.judgment = ${judgment} AND ${NOT_THE_SUBJECTS("stranger.member")})`;
+
 /**
  * The two tables of a `WITH` clause: `made(thing, kind, act)`, a record by the act that generated a revision of it, a
  * judgment or a note by the act that generated it; `used(act, thing)`, what an act used. A note has no table, and an act
@@ -733,7 +753,11 @@ export class Reads {
       (SELECT count(DISTINCT r.record) FROM revision_activity ra JOIN revision r ON r.iri = ra.revision
        WHERE ra.activity = a.iri AND NOT EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri)) AS added,
       (SELECT count(DISTINCT r.record) FROM revision_activity ra JOIN revision r ON r.iri = ra.revision
-       WHERE ra.activity = a.iri AND EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri)) AS changed
+       WHERE ra.activity = a.iri AND EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri)) AS changed,
+      (SELECT j.iri || ' ' || j.about FROM judgment_member m
+         JOIN counting_judgment j ON j.iri = m.judgment AND j.verdict = 'cascade:ImportedFor'
+       WHERE m.member = a.iri AND j.about IS NOT NULL
+       ORDER BY j.generated_at_instant DESC, j.iri LIMIT 1) AS imported_for
     FROM activity a
     WHERE EXISTS (SELECT 1 FROM is_a WHERE subject = a.iri
                   AND class IN ('cascade:DocumentImport', 'cascade:HandEntrySession'))`;
@@ -759,6 +783,17 @@ export class Reads {
       ...refsOf(this.#references, documents),
       added: Number(row["added"]),
       changed: Number(row["changed"]),
+      importedFor: this.#importedFor(row["imported_for"]),
+    };
+  }
+
+  /** The standing naming of an import and the person it names, by their references; null when none stands. */
+  #importedFor(named: unknown): ImportedFor | null {
+    if (typeof named !== "string") return null;
+    const [judgment = "", person = ""] = named.split(" ").map(long);
+    return {
+      judgment: this.#references.of(judgment) ?? judgment,
+      person: this.#references.of(person) ?? person,
     };
   }
 
@@ -1849,12 +1884,13 @@ export class Reads {
     // A Same that counts, a member of which has changed since it was judged: a person's, once a member's current
     // revision came from a document it does not name; a machine's, once a member has a version it was not made from,
     // unless a person's counting Same holding all its members names the document that member's current revision came from.
+    // Only while every clinical record it names is the subject's (M2c).
     const changed = this.db
       .prepare(
         `SELECT DISTINCT j.iri FROM counting_judgment j
          JOIN judgment_member m ON m.judgment = j.iri
          JOIN current c ON c.record = m.member
-         WHERE j.verdict = 'cascade:Same' AND (
+         WHERE j.verdict = 'cascade:Same' AND NOT ${NAMES_A_STRANGER("j.iri")} AND (
            (${IS_PERSON("j.attributed_to")}
             AND EXISTS (SELECT 1 FROM revision_document d WHERE d.revision = c.revision
                         AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f
@@ -1974,7 +2010,7 @@ export class Reads {
     // R16, R17: a finding of two results at one instant, while both are at the versions it compared (a record with no
     // current version is at none), until a person acknowledges it naming the two and no other, or judges them the same
     // or different; and not while a counting Same of R18 joins them and the current version of one says it was
-    // corrected or amended.
+    // corrected or amended. Only while both are the subject's (M2c).
     for (const row of this.db
       .prepare(
         `SELECT f.subject AS finding, body.object AS body, pair.a, pair.b FROM is_a f
@@ -1984,6 +2020,7 @@ export class Reads {
                JOIN other tb ON tb.subject = ta.subject AND tb.predicate = 'oa:hasTarget' AND tb.object > ta.object
                WHERE ta.predicate = 'oa:hasTarget') pair ON pair.finding = f.subject
          WHERE f.class = 'cascade:FindingForReview'
+           AND NOT ${NOT_THE_SUBJECTS("pair.a")} AND NOT ${NOT_THE_SUBJECTS("pair.b")}
            AND (SELECT COUNT(*) FROM current c WHERE c.record IN (pair.a, pair.b)
                 AND EXISTS (SELECT 1 FROM other d WHERE d.subject = f.subject
                             AND d.predicate = 'prov:wasDerivedFrom' AND d.object = c.version)) = 2
@@ -2146,11 +2183,12 @@ export class Reads {
         names: [long(a), long(b)],
       });
     }
-    // R15: a Same of one result on one day, listed with each entry it joins.
+    // R15: a Same of one result on one day, listed with each entry it joins, while each is the subject's (M2c).
     const sameDay = db
       .prepare(
         `SELECT DISTINCT j.iri FROM counting_judgment j
          WHERE j.verdict = 'cascade:Same' AND j.justification = 'cascade:SameResultOnOneDay'
+           AND NOT ${NAMES_A_STRANGER("j.iri")}
          ORDER BY j.iri`,
       )
       .all();

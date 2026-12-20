@@ -13,7 +13,8 @@ import { long } from "./terms.js";
  * each other, make one entry, named from the least of them. The groups come from joining each Same's members by
  * union-find, never by listing every pair a group holds.
  *
- * A record the `left_out` view lists (the vocabulary's excluded-* derivations) is in no entry.
+ * A record the `left_out` view lists (the vocabulary's excluded-* derivations) is in no entry, and joins nothing: a Same
+ * that names one joins none of its members (entry-pairs.rq), so records joined only through it are apart again.
  *
  * Records under two servers that are currently the same are joined too, as same-records-under-same-servers.rq joins
  * them: one of each server's records whose source URL holds, after the server's base URL and a /, what the other's
@@ -49,6 +50,7 @@ export class Entries {
   readonly #differents;
   readonly #kinds;
   readonly #kindsOfFew;
+  readonly #clinical;
   readonly #was;
   readonly #dropOne;
   readonly #keep;
@@ -111,6 +113,7 @@ export class Entries {
         "record.iri NOT IN (SELECT record FROM left_out WHERE record IN (SELECT record FROM temp.entries_at))",
       ),
     );
+    this.#clinical = db.prepare(kinds("1"));
     this.#person = db.prepare(
       "SELECT 1 FROM is_a WHERE subject = ? AND class = 'prov:Person'",
     );
@@ -198,13 +201,25 @@ export class Entries {
       const agents = this.#agents();
       this.#fill(reached);
       const apart = this.#apart();
-      const { find, join } = joined(sames.values(), apart);
-      for (const [a, b] of this.#underSameServers(agents, apart)) join(a, b);
       const kinds = new Map(
         (reached.size > FEW ? this.#kinds : this.#kindsOfFew)
           .all()
           .map((row) => [String(row["iri"]), String(row["kind"])] as const),
       );
+      const out = new Set(
+        this.#clinical
+          .all()
+          .map((row) => String(row["iri"]))
+          .filter((record) => !kinds.has(record)),
+      );
+      const { find, join } = joined(
+        [...sames.values()].filter((members) =>
+          members.every((member) => !out.has(member)),
+        ),
+        apart,
+      );
+      for (const [a, b] of this.#underSameServers(agents, apart))
+        if (!out.has(a) && !out.has(b)) join(a, b);
       const least = new Map<string, string>();
       for (const [record, kind] of kinds) {
         const key = `${find(record)} ${kind}`;

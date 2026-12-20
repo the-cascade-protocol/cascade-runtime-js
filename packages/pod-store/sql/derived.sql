@@ -171,9 +171,9 @@ CREATE INDEX IF NOT EXISTS entry_kind_test ON entry (kind, test, COALESCE(date_k
 
 -- A clinical record a person's naming of its import makes the subject's (the vocabulary's cascade:ImportedFor, the third
 -- branch of queries/derivations/subjects.rq, M2c): a counting ImportedFor names for a subject the act that brought its
--- current revision, and its current version names no patient, or a patient profile that act brought no revision of and
--- no counting NotAbout names for that subject. Worked out at read time from the judgments standing now, so a retraction
--- or a naming that replaces it leaves nothing behind.
+-- current revision, and its current version names no patient, or a patient profile the pod holds no revision of and no
+-- counting NotAbout names for that subject: a profile any import brought is answered by About alone. Worked out at read
+-- time from the judgments standing now, so a retraction or a naming that replaces it leaves nothing behind.
 CREATE VIEW IF NOT EXISTS imported_for AS
 SELECT current.record, named.about AS subject, named.iri AS judgment FROM current
 JOIN record ON record.iri = current.record
@@ -184,8 +184,7 @@ JOIN counting_judgment named ON named.iri = member.judgment AND named.verdict = 
 JOIN version ON version.iri = current.version
 WHERE named.about IS NOT NULL
   AND (version.patient IS NULL
-       OR (NOT EXISTS (SELECT 1 FROM revision held JOIN revision_activity held_by ON held_by.revision = held.iri
-                       WHERE held.record = version.patient AND held_by.activity = brought.activity)
+       OR (NOT EXISTS (SELECT 1 FROM revision held WHERE held.record = version.patient)
            AND NOT EXISTS (SELECT 1 FROM judgment_member denied
                            JOIN counting_judgment not_about ON not_about.iri = denied.judgment
                              AND not_about.verdict = 'cascade:NotAbout'

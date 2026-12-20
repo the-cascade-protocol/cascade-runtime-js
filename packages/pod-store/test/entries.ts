@@ -18,7 +18,7 @@ export const ENTRIES = "queries/derivations/entries.rq";
 
 /** The lower-case hex SHA-256 of the text of `entries.rq` that `entries` gives the triples of. */
 const ENTRIES_TEXT =
-  "18724f88b81f6aa75639fb28f3eec8fee5ebd43925630782d298f2dc0ca3e635";
+  "1244388e4b05037474d01bd7e3742097950ea5cccba25c0a1fdf1758858ee550";
 
 const answered = new Map<string, Promise<boolean>>();
 
@@ -64,13 +64,13 @@ export function unionFind(pairs: readonly Row[]): {
 }
 
 /**
- * The triples `queries/derivations/entries.rq` constructs, found by union-find over the currently-same pairs: linear in
- * the pairs, where the query's `cascade:currentlySame*` walks every entry once from each of its members (#246). The
- * derivations write `cascade:currentlySame` both ways, so what a record reaches through it is what it is joined to.
+ * The triples `queries/derivations/entries.rq` constructs, found by union-find over the pairs joined in an entry: linear
+ * in the pairs, where the query's `cascade:joinedInEntry*` walks every entry once from each of its members (#246). The
+ * derivations write `cascade:joinedInEntry` both ways, so what a record reaches through it is what it is joined to.
  */
 export async function entries(dataset: Dataset): Promise<Triple[]> {
   const { rows: pairs } = await dataset.select(
-    `SELECT ?one ?other WHERE { ?one <${CASCADE}currentlySame> ?other }`,
+    `SELECT ?one ?other WHERE { ?one <${CASCADE}joinedInEntry> ?other }`,
   );
   const { rows: kinds } = await dataset.select(
     `SELECT ?record ?kind WHERE { ?record <${CASCADE}recordKind> ?kind FILTER NOT EXISTS { ?record <${CASCADE}leftOutFor> [] } }`,

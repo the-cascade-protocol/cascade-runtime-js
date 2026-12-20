@@ -391,6 +391,13 @@ export interface ImportRow {
   readonly documentRefs?: readonly string[];
   readonly added: number;
   readonly changed: number;
+  readonly importedFor: ImportedFor | null;
+}
+
+/** Whom an import is for: the standing naming of it, by its reference, and the person it names, by theirs. */
+export interface ImportedFor {
+  readonly judgment: string;
+  readonly person: string;
 }
 
 /** What a document held that the adapter did not carry. */

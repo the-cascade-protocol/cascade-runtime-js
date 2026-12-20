@@ -449,7 +449,8 @@ if (labs.next)
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
   `order: "desc"`, a page at a time: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
-  records each began or changed.
+  records each began or changed, and whom it is for (`importedFor`: the standing naming's `{ judgment, person }`, each
+  a reference, the latest made of several, what `retract` takes back; `null` when none stands).
 - `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
   session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
   `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it
@@ -660,12 +661,15 @@ and says why:
 - `judge({ id, verdict: "importedFor", subject, members, saidBy })`: that an import was made for the pod's subject, the
   person the files are for. `members` is one import, by its full name (the `activity` the import answered, or
   `store.imports()`'s `id`); it has no reference. While it stands, each record whose current revision that import brought
-  is the subject's when its current version names no patient, or a patient profile the import did not bring, unless a
-  NotAbout over that profile stands; a record whose profile the import brought is not affected (an About claims it).
+  is the subject's when its current version names no patient, or a patient profile the pod holds no revision of, unless
+  a NotAbout over that profile stands, and the review does not ask about that profile; a record whose profile any import
+  brought is not affected (an About claims it). Once the naming no longer stands, a record it gave is left out and joins
+  nothing: a Same holding it joins none of its members, and the review lists no finding or Same that names it.
   Nothing is written into the records: `retract` of the judgment leaves them nobody's again (`store.leftOut()`), and a
   later `importedFor` of the same import replaces the standing one, so a wrong pick is put right without importing again.
   `import`'s `for: { id, subject }` files the same judgment for the import it makes, before its matcher run, and answers
-  its reference as `importedFor`. Answers `{ judgment: "judgment:..." }`.
+  its reference as `importedFor`; a `for` the judge call would refuse (a subject not the pod's, a session for no one, the
+  import's own id, an id an earlier call carried or the pod holds) refuses the import before it writes. Answers `{ judgment: "judgment:..." }`.
 - `judge({ id, verdict, earlier, later, saidBy })` with `verdict` `before`: that one revision is a state before another,
   of one record or of two records a Same joins. `earlier` and `later` are each a `revision:` reference
   (`store.record(...).revisions[].ref`, or its `current.revisionRef`), two different revisions, never a record's or an

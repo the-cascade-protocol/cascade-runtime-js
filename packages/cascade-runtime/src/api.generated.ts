@@ -131,7 +131,7 @@ export interface ImportBody {
   match?: boolean;
   /** For a FHIR Bundle or NDJSON file, which names no source: the name its source goes by, such as a portal's, stated as its author. Left out, the author is the server the file names, else no one. */
   sourceName?: string;
-  /** The person the files are for, as the person bringing them in says: the import files a person's cascade:ImportedFor naming itself, its id the one given, of the subject given, attributed to the session's requesting person, as judge's importedFor arm files it, with that call's own audit record, before it runs the matcher. A subject that is not the pod's, or an id the pod holds, refuses the import before it writes. A record the import brings whose patient it does not hold is then the subject's while that judgment stands (M2c); retract takes it back, and judge's importedFor names the import again. An import that keeps nothing makes no import, and files none. Left out, the import names no one. */
+  /** The person the files are for, as the person bringing them in says: the import files a person's cascade:ImportedFor naming itself, its id the one given, of the subject given, attributed to the session's requesting person, as judge's importedFor arm files it, with that call's own audit record, before it runs the matcher. Whatever that judge call would refuse refuses the import before it writes: a subject that is not the pod's, a session for no one, the import's own id, an id an earlier call carried, or one the pod holds. A record the import brings whose patient the pod holds no revision of is then the subject's while that judgment stands (M2c); retract takes it back, and judge's importedFor names the import again. An import that keeps nothing makes no import, and files none. Left out, the import names no one. */
   for?: {
     /** The ImportedFor's name, which the app mints once. */
     id: string;
@@ -327,7 +327,7 @@ export interface NotAboutJudgeBody {
   members: string[];
 }
 
-/** The person says the member, an import, was made for the subject: each record whose current revision it generated and whose patient it does not hold is the subject's while the judgment stands (runtime/matcher.feature, M2c). A later importedFor of the same import by the same person replaces it, so a wrong naming is put right without bringing the files in again; retract takes it back, and the records are nobody's again. */
+/** The person says the member, an import, was made for the subject: each record whose current revision it generated and whose patient the pod holds no revision of is the subject's while the judgment stands (runtime/matcher.feature, M2c). A later importedFor of the same import by the same person replaces it, so a wrong naming is put right without bringing the files in again; retract takes it back, and the records are nobody's again. */
 export interface ImportedForJudgeBody {
   /** The judgment's name. */
   id: string;
@@ -1328,7 +1328,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
           },
           for: {
             description:
-              "The person the files are for, as the person bringing them in says: the import files a person's cascade:ImportedFor naming itself, its id the one given, of the subject given, attributed to the session's requesting person, as judge's importedFor arm files it, with that call's own audit record, before it runs the matcher. A subject that is not the pod's, or an id the pod holds, refuses the import before it writes. A record the import brings whose patient it does not hold is then the subject's while that judgment stands (M2c); retract takes it back, and judge's importedFor names the import again. An import that keeps nothing makes no import, and files none. Left out, the import names no one.",
+              "The person the files are for, as the person bringing them in says: the import files a person's cascade:ImportedFor naming itself, its id the one given, of the subject given, attributed to the session's requesting person, as judge's importedFor arm files it, with that call's own audit record, before it runs the matcher. Whatever that judge call would refuse refuses the import before it writes: a subject that is not the pod's, a session for no one, the import's own id, an id an earlier call carried, or one the pod holds. A record the import brings whose patient the pod holds no revision of is then the subject's while that judgment stands (M2c); retract takes it back, and judge's importedFor names the import again. An import that keeps nothing makes no import, and files none. Left out, the import names no one.",
             type: "object",
             properties: {
               id: {
@@ -1785,7 +1785,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       importedFor: {
         description:
-          "The person says the member, an import, was made for the subject: each record whose current revision it generated and whose patient it does not hold is the subject's while the judgment stands (runtime/matcher.feature, M2c). A later importedFor of the same import by the same person replaces it, so a wrong naming is put right without bringing the files in again; retract takes it back, and the records are nobody's again.",
+          "The person says the member, an import, was made for the subject: each record whose current revision it generated and whose patient the pod holds no revision of is the subject's while the judgment stands (runtime/matcher.feature, M2c). A later importedFor of the same import by the same person replaces it, so a wrong naming is put right without bringing the files in again; retract takes it back, and the records are nobody's again.",
         type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {

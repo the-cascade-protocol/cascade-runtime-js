@@ -77,6 +77,7 @@ import {
   type Act,
   type JsonCall,
   judgmentTurtle,
+  succeeded,
   type WriteContext,
   writeCall,
   writeCalls,
@@ -842,7 +843,9 @@ class OpenPod implements Pod {
     if (bad !== undefined) return refuse(bad);
     const naming = named as { id: string; subject: string } | undefined;
     const unnamed =
-      naming === undefined ? undefined : this.#namingRefusal(naming);
+      naming === undefined
+        ? undefined
+        : this.#namingRefusal(session, naming, rest["id"]);
     if (unnamed !== undefined) return refuse(unnamed);
     if (typeof files !== "string" && !(files instanceof Map))
       return refuse(
@@ -1309,13 +1312,25 @@ class OpenPod implements Pod {
   }
 
   /**
-   * Why an import's `for` is refused before anything is written: its subject is no name of the pod's subject, or its id
-   * names something the pod holds already. Undefined when the naming can be filed once the import has made its act.
+   * Why an import's `for` is refused before anything is written, each refusal the judge call filing it would give: its
+   * subject is no name of the pod's subject; the session is for no one, so no one says it; its id is the import's own,
+   * which the import's audit record carries, or one an earlier call carried; or its id names something the pod holds
+   * already. Undefined when the naming can be filed once the import has made its act.
    */
-  #namingRefusal(naming: { id: string; subject: string }): string | undefined {
+  #namingRefusal(
+    session: Session,
+    naming: { id: string; subject: string },
+    importId: unknown,
+  ): string | undefined {
     const subject = this.refs.resolve(naming.subject)?.iri ?? naming.subject;
     if (subject !== this.subject)
       return `for's subject is the pod's own subject, by its person: reference or full name as store.subjects() gives it, not ${shown(naming.subject)}`;
+    if (session.requestingPerson === null)
+      return "for names whom the files are for, said by the session's person, and the session is for no one";
+    if (naming.id === importId)
+      return `for's id ${naming.id} is the import's own id: the naming is a call of its own and takes a new id`;
+    if (succeeded(this.store, naming.id).length > 0)
+      return `for's id ${naming.id} names what another call wrote: the naming takes a new id`;
     if (this.store.classesOf(naming.id).length > 0)
       return `for's id ${naming.id} names something the pod already holds: the naming takes a new id`;
     return undefined;

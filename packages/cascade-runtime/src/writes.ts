@@ -373,7 +373,7 @@ ${attributed(author, role, model)}`;
 }
 
 /** The audit records of calls that carried `id` and succeeded, newest first. */
-function succeeded(store: WriteContext["store"], id: string) {
+export function succeeded(store: WriteContext["store"], id: string) {
   const found = [];
   let cursor: string | undefined;
   do {
