@@ -5,12 +5,13 @@ import { valuesManyReader, valuesReader } from "./entry-rows.js";
 import { resultValue } from "./result-value.js";
 import type { Writer, WriterKind } from "./reads.js";
 import { long, short } from "./terms.js";
+import { dateKey } from "./instant.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
 // code, and which reference tables joined an entry. Each is read from the entry's lead's current version, but for a
 // medication's status and end of use, read from the member its status comes from (status-sources.rq), and its start
 // of use and the day it was prescribed, read from the member its date comes from (date-sources.rq), as the entry's own
-// fields are (src/entry-rows.ts).
+// fields are (src/entry-rows.ts); when that member states no start, the start is the earliest its members state (L4).
 
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
@@ -41,6 +42,7 @@ export type MedicationHistory = {
   readonly code?: string;
   readonly status?: string;
   readonly lifecycle?: string;
+  /** The start of the member the entry takes its date from, else the earliest its members state (L4). */
   readonly started?: string;
   readonly written?: string;
   readonly ended?: string;
@@ -186,9 +188,28 @@ interface LensCount {
 const namedAfter = (name: string | null | undefined): string =>
   name === null || name === undefined ? "" : ` · ${name}`;
 
+/**
+ * The start an entry takes when the member it takes its date from states none (L4): the earliest its members state, by
+ * the instant each begins (of two at one instant, the lesser as text), as written; none when no member states one.
+ */
+function earliest(starts: readonly string[]): string | null {
+  let found: { start: string; key: string } | null = null;
+  for (const start of starts) {
+    const key = dateKey(start);
+    if (
+      key !== null &&
+      (found === null ||
+        key < found.key ||
+        (key === found.key && start < found.start))
+    )
+      found = { start, key };
+  }
+  return found?.start ?? null;
+}
+
 /** A medication entry's row of the query as `MedicationHistory`: its code and lifecycle worked out, its gaps left out. */
 function historyRow(row: Record<string, unknown>): MedicationHistory {
-  const { selected, rxnorm, codes, ...rest } = row;
+  const { selected, rxnorm, codes, starts, ...rest } = row;
   // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
   // that code's IRI.
   const asIri = (value: unknown): string =>
@@ -205,6 +226,8 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
         : null;
   return present<MedicationHistory>({
     ...rest,
+    started:
+      rest["started"] ?? earliest(JSON.parse(String(starts)) as string[]),
     entry: long(String(rest["entry"])),
     lead: long(String(rest["lead"])),
     lifecycle: long(
@@ -266,6 +289,11 @@ export class Facts {
       `SELECT entry.iri AS entry, entry.lead,
               ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
               ${from("started", "dating", "cascade:medicationUseStartDate")},
+              (SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
+                 JOIN current now ON now.record = member.record
+                 JOIN other value INDEXED BY other_subject ON value.subject = now.version
+                   AND value.predicate = 'cascade:medicationUseStartDate'
+               WHERE member.entry = entry.iri) AS starts,
               ${from("written", "dating", "cascade:prescriptionWrittenDate")},
               ${from("ended", "stating", "cascade:medicationUseEndDate")}, ${pick("selected", "cascade:userSelectedCode")},
               COUNT(DISTINCT CASE WHEN said.predicate = 'cascade:rxNormCode' THEN said.object END) AS codes,
