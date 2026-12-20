@@ -825,14 +825,25 @@ class OpenPod implements Pod {
       await this.#core.refuseCall(refused, call);
       return { written: false, refused };
     };
-    const { onProgress, ...rest } = given;
+    const { onProgress, for: named, ...rest } = given;
     const bad =
       options !== undefined && !object(options)
         ? `import's options are an object, not ${shown(options)}`
         : onProgress !== undefined && typeof onProgress !== "function"
           ? `onProgress is a function, told as each part of the import begins, not ${shown(onProgress)}`
-          : await bodyRefusal("import", asJson({ files: {}, ...rest }));
+          : await bodyRefusal(
+              "import",
+              asJson({
+                files: {},
+                ...rest,
+                ...(named === undefined ? {} : { for: named }),
+              }),
+            );
     if (bad !== undefined) return refuse(bad);
+    const naming = named as { id: string; subject: string } | undefined;
+    const unnamed =
+      naming === undefined ? undefined : this.#namingRefusal(naming);
+    if (unnamed !== undefined) return refuse(unnamed);
     if (typeof files !== "string" && !(files instanceof Map))
       return refuse(
         `import takes the files, a Map from each path to its bytes, or in Node the path of a folder or a file, not ${shown(files)}`,
@@ -842,7 +853,11 @@ class OpenPod implements Pod {
       return refuse(
         `import takes each file as its bytes or a Blob, not ${shown(unread.file)} for ${shown(unread.path)}`,
       );
-    const { imported: done, profiles } = await this.#import(
+    const {
+      imported: done,
+      profiles,
+      importedFor,
+    } = await this.#import(
       files as string | Exported,
       {
         ...(rest as Omit<ImportOptions, "onProgress">),
@@ -851,12 +866,16 @@ class OpenPod implements Pod {
           : { onProgress: onProgress as ImportOptions["onProgress"] }),
       },
       call,
+      naming === undefined
+        ? undefined
+        : (activity) => this.#nameImport(session, naming, activity),
     );
     if (done.refused !== undefined)
       return { written: false, refused: done.refused };
     return {
       wrote: [...done.wrote],
       ...(done.activity === undefined ? {} : { activity: done.activity }),
+      ...(importedFor === undefined ? {} : { importedFor }),
       ...(done.matched === undefined
         ? {}
         : { matched: matcherRun(done.matched) }),
@@ -1232,9 +1251,11 @@ class OpenPod implements Pod {
     exported: string | Exported,
     options: ImportOptions,
     call: WriteCall,
+    name?: (activity: string) => Promise<string>,
   ): Promise<{
     readonly imported: Imported;
     readonly profiles: readonly { ref: string; claimed: boolean }[];
+    readonly importedFor?: string;
   }> {
     const nothing = {
       unclaimedProfiles: [],
@@ -1266,6 +1287,8 @@ class OpenPod implements Pod {
     const activity = filed.activity;
     if (filed.refused !== undefined || activity === undefined)
       return { imported: { ...filed, ...nothing }, profiles: [] };
+    // The person's naming of the import, before the matcher runs, so that the records it makes theirs are matched.
+    const importedFor = name === undefined ? undefined : await name(activity);
     const matching = options.match !== false;
     if (matching) await onProgress?.({ part: "judging", done: 0, of: 1 });
     const matched = matching
@@ -1281,7 +1304,44 @@ class OpenPod implements Pod {
         ...listed,
       },
       profiles,
+      ...(importedFor === undefined ? {} : { importedFor }),
     };
+  }
+
+  /**
+   * Why an import's `for` is refused before anything is written: its subject is no name of the pod's subject, or its id
+   * names something the pod holds already. Undefined when the naming can be filed once the import has made its act.
+   */
+  #namingRefusal(naming: { id: string; subject: string }): string | undefined {
+    const subject = this.refs.resolve(naming.subject)?.iri ?? naming.subject;
+    if (subject !== this.subject)
+      return `for's subject is the pod's own subject, by its person: reference or full name as store.subjects() gives it, not ${shown(naming.subject)}`;
+    if (this.store.classesOf(naming.id).length > 0)
+      return `for's id ${naming.id} names something the pod already holds: the naming takes a new id`;
+    return undefined;
+  }
+
+  /**
+   * The person's ImportedFor of the import `activity`, filed as the session's judge call of the importedFor arm, which
+   * leaves its own audit record: its reference. The naming was checked before the import wrote, so a refusal here says
+   * the runtime is broken.
+   */
+  async #nameImport(
+    session: Session,
+    naming: { id: string; subject: string },
+    activity: string,
+  ): Promise<string> {
+    const answered = (await writeCall(this.#writing(), session, "judge", {
+      id: naming.id,
+      verdict: "importedFor",
+      subject: naming.subject,
+      members: [activity],
+    } as never)) as { judgment?: string; refused?: string };
+    if (answered.judgment === undefined)
+      throw new Error(
+        `the import's naming for ${naming.subject} was refused after the import wrote: ${answered.refused ?? JSON.stringify(answered)}`,
+      );
+    return answered.judgment;
   }
 
   #loadedAdapters(): Promise<LoadedAdapters> {

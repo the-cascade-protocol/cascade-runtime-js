@@ -136,7 +136,9 @@ export async function entriesRead(
        AND NOT EXISTS (
          SELECT 1 FROM judgment_member denied
          JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
-         WHERE denied.member = version.patient AND not_about.about IS about.about)`,
+         WHERE denied.member = version.patient AND not_about.about IS about.about)
+     UNION
+     SELECT subject FROM imported_for WHERE record = ?`,
   );
   const references = new ShortReferences(db);
   const answers = new TakingAnswers(db);
@@ -212,7 +214,7 @@ export async function entriesRead(
     subjects(record) {
       return Promise.resolve(
         subjects
-          .all(short(record), short(record))
+          .all(short(record), short(record), short(record))
           .map((row) => long(String(row["subject"]))),
       );
     },
