@@ -643,6 +643,95 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     );
   });
 
+  it("makes an import's records whose patient it does not hold the subject's by its `for`, leaves the reads as they were before it once that naming is retracted, and gives them back by a judge importedFor of the import", async () => {
+    const base = "https://fhir.no-patient-held.invalid/r4";
+    const files = pullFiles(
+      {
+        fhirBase: base,
+        patient: "p-1",
+        source: "No Patient Held Clinic",
+        retrievedAt: "2026-11-02T09:00:00Z",
+        bundle: {
+          resourceType: "Bundle",
+          type: "collection",
+          entry: [
+            {
+              fullUrl: `${base}/AllergyIntolerance/a-1`,
+              resource: {
+                resourceType: "AllergyIntolerance",
+                id: "a-1",
+                code: {
+                  coding: [
+                    {
+                      system: "http://snomed.info/sct",
+                      code: "91935009",
+                      display: "Peanuts",
+                    },
+                  ],
+                },
+                patient: { reference: "Patient/p-1" },
+              },
+            },
+          ],
+        },
+      },
+      "pull",
+    );
+    // What the reads show the person: each kind's entries, and the allergies listed.
+    const reads = () =>
+      JSON.stringify([
+        pod.store.counts().map(({ kind, entries }) => [kind, entries]),
+        rows(pod.store.entries({ kind: "allergy", fields: ["id"] })),
+      ]);
+    const before = reads();
+    const leftOutBefore = pod.store.leftOut().map(({ record }) => record);
+
+    const refused = await session.import(files, {
+      match: false,
+      for: { id: id(), subject: sallyRef },
+    });
+    assert.equal((refused as { written?: boolean }).written, false);
+    assert.equal(reads(), before);
+
+    const naming = id();
+    const imported = (await session.import(files, {
+      match: false,
+      for: { id: naming, subject: pod.subject },
+    })) as { activity?: string; importedFor?: string };
+    assert.match(imported.importedFor ?? "", /^judgment:[0-9a-f]{12}$/);
+    const named = reads();
+    assert.notEqual(named, before);
+    assert.deepEqual(
+      pod.store
+        .leftOut()
+        .filter(({ record }) => !leftOutBefore.includes(record)),
+      [],
+    );
+
+    await session.write.retract({ id: id(), what: imported.importedFor! });
+    assert.equal(reads(), before);
+    assert.deepEqual(
+      pod.store
+        .leftOut()
+        .filter(({ record }) => !leftOutBefore.includes(record))
+        .map(({ reason }) => reason),
+      [`${CASCADE}PatientProfileNotClaimed`],
+    );
+
+    const again = await session.write.judge({
+      id: id(),
+      verdict: "importedFor",
+      subject: pod.subject,
+      members: [imported.activity!],
+    });
+    assert.match((again as { judgment?: string }).judgment ?? "", /^judgment:/);
+    assert.equal(reads(), named);
+    assert.deepEqual(
+      [naming].map((call) => audited(call).map(({ action }) => action)),
+      [["judge"]],
+    );
+  });
+
   it("says in one body what a medicine was given for, and the link stands on the medicine and on the condition", async () => {
     const entered = (await session.write.enter({
       id: id(),
@@ -1135,11 +1224,21 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /already holds.*no call/ },
         ],
         [
-          "an import's full name for a member: held, but with no reference",
+          "an import's full name for a Same's member: an import, which only importedFor takes",
           () => judgeBody({ members: [importName(), lisinopril[0]!.ref] }),
+          { refused: /is an import: same's members are records, named by/ },
+        ],
+        [
+          "a record for an importedFor's member",
+          () =>
+            judgeBody({
+              verdict: "importedFor",
+              subject: pod.refs.of(pod.subject),
+              members: [lisinopril[0]!.ref],
+            }),
           {
             refused:
-              /has no reference: same's members are records, named by a reference or a full name that has one$/,
+              /is a record: importedFor's members are imports, named by its full name/,
           },
         ],
         [
