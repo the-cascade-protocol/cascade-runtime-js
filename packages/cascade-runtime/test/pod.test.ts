@@ -20,6 +20,7 @@ import {
 } from "./writing.js";
 import type { Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { assertAnswer } from "./answers.js";
 
 // A pod as an app opens it, looks into an export with, and imports into. The exports are the conformance kits':
 // Alex Rivera's Apple Health export x-e12, from two Larkspur servers and one Meridian server, and Priya Natarajan's
@@ -226,6 +227,7 @@ describe("Looking into an export before importing · pod.look()", () => {
       /no importer of .* reads notes.zip/,
     );
     await pod.close();
+    for (const answer of answers) await assertAnswer("look", answer);
     assert.deepEqual(answers, [
       [{ file: "cut.xml", unread: "ends-partway" }],
       [{ file: "cut.json", unread: "ends-partway" }],

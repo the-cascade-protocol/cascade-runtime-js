@@ -44,13 +44,16 @@ import {
   type Triple,
   turtleCallId,
   Union,
+  TornZip,
   type WriteCall,
 } from "@cascade-runtime/runtime";
+import { EndsPartway } from "@cascade-runtime/fhir-pull";
 import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
 import { type Agreement, storeAgreement } from "./pod-tools.js";
 import {
   countedProfiles,
   type ExportSource,
+  type Looked,
   type LookOptions,
   lookedSources,
 } from "./look.js";
@@ -243,12 +246,21 @@ export interface Pod {
   /**
    * The export or download at the path, or the files the app holds of one. It reads the pod's records of the servers and
    * authors it holds and writes nothing. With `patients`, each source also names the patients its files are about, each
-   * held against the profiles counted as the subject's (M2b).
+   * held against the profiles counted as the subject's (M2b). With `unread`, files the import would not read are
+   * answered as an `UnreadFile`, in place of refusing the look.
    */
   look(
     exported: string | Exported,
-    options?: LookOptions,
+    options: LookOptions & { readonly unread: true },
+  ): Promise<readonly Looked[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions & { readonly unread?: false },
   ): Promise<readonly ExportSource[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions,
+  ): Promise<readonly Looked[]>;
   /**
    * A session for the person `requestingPerson` names, which every write is made on: the pod's subject or a related
    * person it holds, by a `person:` reference or IRI, or null for no one, given so on purpose. Nothing defaults, and
@@ -365,9 +377,12 @@ export interface Pod {
 
 export type {
   ExportSource,
+  Looked,
   LookedPatient,
   LookOptions,
   PatientMatch,
+  Unread,
+  UnreadFile,
 } from "./look.js";
 
 export interface Done {
@@ -700,8 +715,20 @@ class OpenPod implements Pod {
 
   look(
     exported: string | Exported,
+    options: LookOptions & { readonly unread: true },
+  ): Promise<readonly Looked[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions & { readonly unread?: false },
+  ): Promise<readonly ExportSource[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions,
+  ): Promise<readonly Looked[]>;
+  look(
+    exported: string | Exported,
     options: LookOptions = {},
-  ): Promise<readonly ExportSource[]> {
+  ): Promise<readonly Looked[]> {
     return this.#next(() => this.#look(exported, options));
   }
 
@@ -1112,7 +1139,11 @@ class OpenPod implements Pod {
    * The export at the path or in the files the app holds, or why there is none to read. A zip a person downloaded is
    * read as a folder of its files, under its own name.
    */
-  async #exportOf(exported: string | Exported): Promise<Export | string> {
+  /** With `torn`, a zip with no end of central directory record is thrown as `TornZip`, not answered as why. */
+  async #exportOf(
+    exported: string | Exported,
+    torn = false,
+  ): Promise<Export | string> {
     const found = this.#exportFound(exported);
     if (typeof found === "string" || !/\.zip$/i.test(found.name)) return found;
     try {
@@ -1123,7 +1154,8 @@ class OpenPod implements Pod {
         name: found.name,
       };
     } catch (error) {
-      if (error instanceof Refusal) return error.message;
+      if (error instanceof Refusal && !(torn && error instanceof TornZip))
+        return error.message;
       throw error;
     }
   }
@@ -1145,8 +1177,16 @@ class OpenPod implements Pod {
   async #look(
     exported: string | Exported,
     options: LookOptions,
-  ): Promise<ExportSource[]> {
-    const found = await this.#exportOf(exported);
+  ): Promise<Looked[]> {
+    const unread = options.unread === true;
+    let found: Export | string;
+    try {
+      found = await this.#exportOf(exported, unread);
+    } catch (error) {
+      if (error instanceof TornZip)
+        return [{ file: error.file, unread: "ends-partway" }];
+      throw error;
+    }
     if (typeof found === "string") throw new Error(found);
     const { files, name } = found;
     const shown = typeof exported === "string" ? exported : name;
@@ -1156,6 +1196,8 @@ class OpenPod implements Pod {
       try {
         found = await importer.index(files, name);
       } catch (error) {
+        if (unread && error instanceof EndsPartway)
+          return [{ file: error.file, unread: "ends-partway" }];
         throw new Error(
           `${importer.name} cannot read ${shown}: ${error instanceof Error ? error.message : String(error)}`,
           { cause: error },
@@ -1165,6 +1207,8 @@ class OpenPod implements Pod {
         read.push({ name: importer.name, entries: found });
     }
     const [first, ...others] = read;
+    if (first === undefined && unread)
+      return [{ file: name, unread: "read-by-no-importer" }];
     if (first === undefined)
       throw new Error(`no importer of ${this.#importerNames()} reads ${shown}`);
     if (others.length > 0)

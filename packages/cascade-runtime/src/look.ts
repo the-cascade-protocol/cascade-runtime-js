@@ -18,7 +18,9 @@ export interface ExportSource {
   readonly name?: string;
   /** A FHIR source's server base URL, normalised as an adapter does. */
   readonly server?: string;
-  /** How many of each kind. */
+  /** The software the files say made the records, as the first of them that names one writes it. */
+  readonly system?: string;
+  /** How many of each kind, as the adapter that imports the files would make them. */
   readonly records: Readonly<Record<string, number>>;
   /** How many entries each section holds, by its title, where the source has sections. */
   readonly sections?: Readonly<Record<string, number>>;
@@ -36,6 +38,24 @@ export interface ExportSource {
 export interface LookOptions {
   /** Names each source's patients; left out or false, no source names any. */
   readonly patients?: boolean;
+  /**
+   * Answers files the import would not read as an `UnreadFile`, in place of refusing the look; left out or false, the
+   * look is refused, as before.
+   */
+  readonly unread?: boolean;
+}
+
+/** Why the import would not read a file: it stops before its end, as a download cut off does; or no importer reads it. */
+export type Unread = "ends-partway" | "read-by-no-importer";
+
+/** What `look` answers of each source of the files, or asked for unread, of a file the import would not read. */
+export type Looked = ExportSource | UnreadFile;
+
+/** A file the import would not read, so nothing of the files comes in. */
+export interface UnreadFile {
+  /** Its path within the files, a file of a zip by the zip's name, a slash and its path in the zip. */
+  readonly file: string;
+  readonly unread: Unread;
 }
 
 /** A profile counted as a subject's, by the name and date of birth its current version holds (`subjects`). */
@@ -164,6 +184,7 @@ export function lookedSources(
     {
       name?: string;
       server?: string;
+      system?: string;
       records: Map<string, number>;
       sections: Map<string, number>;
       received: Set<string>;
@@ -187,6 +208,7 @@ export function lookedSources(
       };
       sources.set(key, source);
     }
+    if (entry.system !== undefined) source.system ??= entry.system;
     if (entry.patient !== undefined) {
       const name = nameOf(entry.patient);
       const { birthDate } = entry.patient;

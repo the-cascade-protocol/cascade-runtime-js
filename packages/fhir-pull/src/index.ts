@@ -91,6 +91,7 @@ export interface PullDocument {
 export interface PullIndexEntry {
   readonly source?: string;
   readonly server?: string;
+  readonly system?: string;
   readonly kind?: string;
   readonly section?: string;
   readonly received?: string;

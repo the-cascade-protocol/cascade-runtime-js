@@ -20,6 +20,8 @@ export interface IndexEntry {
   readonly source?: string;
   /** That source's server base URL, as the importer states `cascade:serverBaseUrl` in the document's facts. */
   readonly server?: string;
+  /** The software the document says made it, as it writes it. */
+  readonly system?: string;
   /** The kind of record, as the word `cascade:recordKind` gives it. */
   readonly kind?: string;
   /** The title of the section of the document it is an entry of, where the export has sections. */

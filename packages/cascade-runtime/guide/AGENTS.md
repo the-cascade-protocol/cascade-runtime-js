@@ -112,8 +112,11 @@ On each export or downloaded file the person picks (a C-CDA file, a FHIR Bundle 
 portal hands it out, read as it is; a zip holding both C-CDA and FHIR files, or an Apple Health export's zip, is
 refused, naming why), `look` reads its index
 and writes nothing: one source per hospital server, or per document's custodian,
-with its `name`, a FHIR source's `server`, `records` by kind, a C-CDA's entries
-per `sections` title, the times `received`, and `holdsSubjectsRecords`. Asked with `{ patients: true }`,
+with its `name`, a FHIR source's `server`, the `system` a C-CDA's header says made it, `records` by kind (a C-CDA's
+as the C-CDA adapter makes them), a C-CDA's entries per `sections` title, the times `received`, and
+`holdsSubjectsRecords`. Asked with `{ unread: true }`, a file the import would not read is answered as
+`{ file, unread }` in place of a refusal: `ends-partway` for one cut off before its end (a download that did not
+finish), `read-by-no-importer` for one no importer reads. Asked with `{ patients: true }`,
 each source also lists its `patients`, each with its `name` and `birthDate` as the import would write them and
 `matches`, whether it is the subject (below). Ask the person
 whether the export is theirs; `session.import` it only after a yes. On a no, call nothing: the pod keeps none of it.

@@ -46,6 +46,7 @@ import {
   type Exported,
   type ExportSource,
   type KeepStore,
+  type Looked,
   type KeptPod,
   type LookOptions,
   type Opened,
@@ -69,10 +70,13 @@ export type {
   Exported,
   ExportSource,
   ImportProgress,
+  Looked,
   LookedPatient,
   LookOptions,
   Opened,
   PatientMatch,
+  Unread,
+  UnreadFile,
   Pod,
   Row,
   TextRow,
@@ -697,10 +701,22 @@ class BrowserPod implements Pod {
     return warm().catch(() => undefined);
   }
 
+  look(
+    exported: string | Exported,
+    options: LookOptions & { readonly unread: true },
+  ): Promise<readonly Looked[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions & { readonly unread?: false },
+  ): Promise<readonly ExportSource[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions,
+  ): Promise<readonly Looked[]>;
   async look(
     exported: string | Exported,
     options?: LookOptions,
-  ): Promise<readonly ExportSource[]> {
+  ): Promise<readonly Looked[]> {
     return (await this.#pod()).look(exported, options);
   }
 
