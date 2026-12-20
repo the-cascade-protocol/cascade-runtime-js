@@ -120,10 +120,10 @@ describe("Recognising a downloaded C-CDA document · ccdaDownload.documents(), i
         );
     });
 
-    it("rejects for a `ClinicalDocument` that is not well-formed XML", async () => {
+    it("rejects with EndsPartway for a `ClinicalDocument` whose bytes stop before its end", async () => {
       await assert.rejects(
         ccdaDownload.documents(download, "broken.xml"),
-        /unclosed tag/,
+        (error) => error instanceof EndsPartway && error.file === "broken.xml",
       );
     });
   });
@@ -254,13 +254,14 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
         ["cut-in-a-character.xml", euro.subarray(0, euro.length - 1)],
       ] as const) {
         const reading = ccdaDownload.index(
-          { read: (asked) => Promise.resolve(asked === path ? held : undefined) },
+          {
+            read: (asked) => Promise.resolve(asked === path ? held : undefined),
+          },
           path,
         );
         await assert.rejects(
           reading,
-          (error) =>
-            error instanceof EndsPartway && error.file === path,
+          (error) => error instanceof EndsPartway && error.file === path,
           path,
         );
       }
@@ -361,7 +362,12 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
       bytes(`<ClinicalDocument xmlns="urn:hl7-org:v3">${authors}
   <component><structuredBody>${sections}</structuredBody></component></ClinicalDocument>`);
     const kindsOf = async (xml: Uint8Array) =>
-      ((await ccdaDownload.index({ read: () => Promise.resolve(xml) }, "d.xml")) ?? [])
+      (
+        (await ccdaDownload.index(
+          { read: () => Promise.resolve(xml) },
+          "d.xml",
+        )) ?? []
+      )
         .flatMap(({ kind }) => kind ?? [])
         .sort();
 
@@ -410,6 +416,7 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
         "Condition",
         "Condition",
         "Immunization",
+        "Immunization",
         "Lab result",
         "Lab result",
         "Medication",
@@ -433,7 +440,12 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
             device("<softwareName>Other</softwareName>"),
           "Epic",
         ],
-        [device("<manufacturerModelName>Cerner  Millennium</manufacturerModelName>"), "Cerner Millennium"],
+        [
+          device(
+            "<manufacturerModelName>Cerner  Millennium</manufacturerModelName>",
+          ),
+          "Cerner Millennium",
+        ],
         [person, undefined],
         [device("<softwareName> </softwareName>"), undefined],
       ] as const) {
