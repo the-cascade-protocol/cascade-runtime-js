@@ -366,6 +366,31 @@ test("a page of 50 lab results, reports, allergies or conditions, in any filter 
   assert.equal(counted({ kind: "lab-result", class: "questionnaire" }), 60);
   assert.equal(counted({ kind: "report", hasText: true }), 100);
   assert.equal(counted({ kind: "allergy", noneKnown: true }), 10);
+  // Split by class and flags, every kind's rows come from one query, and each row counts what its filter counts.
+  const by = ["class", "noneKnown", "entered"] as const;
+  assert.equal(
+    statementsOfCall(store, (calls) => calls.counts({ by })),
+    1,
+  );
+  const rows = new EntryCalls(store.db).counts({ by });
+  const at = (kind: string, value: object) =>
+    rows
+      .filter(
+        (row) =>
+          row.kind === kind &&
+          Object.entries(value).every(
+            ([key, want]) =>
+              (row as unknown as Record<string, unknown>)[key] === want,
+          ),
+      )
+      .reduce((all, row) => all + row.entries, 0);
+  assert.equal(at("report", { class: "ecg" }), 20);
+  assert.equal(
+    at("lab-result", { class: "ecg" }),
+    counted({ kind: "lab-result", class: "ecg" }),
+  );
+  assert.equal(at("lab-result", { class: "questionnaire" }), 60);
+  assert.equal(at("allergy", { noneKnown: true }), 10);
   for (const asked of FILTERS) {
     const counts = statementsRead(store, (db) =>
       new EntryCalls(db).counts(asked),

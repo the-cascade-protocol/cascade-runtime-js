@@ -140,6 +140,7 @@ export const INPUT_SCHEMAS = {
       [string, z.array(string, { error: "a list of strings" })],
       { error: "a word or a list of them" },
     ),
+    by: z.array(string, { error: "a list of strings" }),
   }),
   review: input({ pod: string }),
   leftOut: input({ pod: string }),

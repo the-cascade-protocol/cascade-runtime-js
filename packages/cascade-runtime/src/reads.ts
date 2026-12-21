@@ -42,6 +42,14 @@ export interface EntryFilters extends Narrowing {
   readonly kind?: string;
 }
 
+/** What `counts` splits each kind's row by: the entry's class, condition group and flags. */
+export type CountSplit = "class" | "conditionStatus" | "entered" | "noneKnown";
+
+/** What `counts` counts, and what it splits each kind's row by. */
+export interface CountsAsked extends EntryFilters {
+  readonly by?: readonly CountSplit[];
+}
+
 /** A key `entries` sorts by. */
 export type SortWord = "name" | "date" | "unanswered" | "records";
 
@@ -378,6 +386,11 @@ export interface KindCount {
   readonly records: number;
   readonly current: number;
   readonly entries: number;
+  /** With `by`, the value of each word it names, of the kinds the word is of. */
+  readonly class?: string;
+  readonly conditionStatus?: string;
+  readonly entered?: boolean;
+  readonly noneKnown?: boolean;
 }
 
 /** An import or an entry session, as `imports` lists it. */
@@ -433,7 +446,7 @@ export type ReadAsk =
       readonly include?: readonly IncludeAsked[];
     }
   | { readonly read: "record"; readonly id: string; history?: boolean }
-  | ({ readonly read: "counts" } & EntryFilters)
+  | ({ readonly read: "counts" } & CountsAsked)
   | {
       readonly read: "imports";
       since?: string;

@@ -537,6 +537,91 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     );
   });
 
+  it("counts by class, condition group and flags gives each split row what the filter of its value counts, in one query", () => {
+    const filterOf = (row: Record<string, unknown>) => ({
+      kind: row["kind"] as string,
+      ...Object.fromEntries(
+        ["entered", "noneKnown"].flatMap((word) =>
+          row[word] === undefined ? [] : [[word, row[word]]],
+        ),
+      ),
+      ...(row["class"] === undefined ? {} : { class: row["class"] }),
+      ...(row["conditionStatus"] === undefined
+        ? {}
+        : { conditionStatus: row["conditionStatus"] }),
+    });
+    const asks: Counted[] = [
+      { by: ["class"] },
+      { by: ["class", "entered", "noneKnown", "conditionStatus"] },
+      { kind: "allergy", status: ["active", null], by: ["noneKnown"] },
+      { kind: "condition", entered: false, by: ["conditionStatus"] },
+      { kind: "report", by: ["class"] },
+    ] as Counted[];
+    for (const asked of asks) {
+      const split = calls.counts(asked);
+      const filters = { ...asked, by: undefined } as Counted & {
+        status?: unknown;
+      };
+      // Of every kind, the split rows add up to the kind's count with the same filters, and none splits a kind it is not of.
+      const whole = calls.counts({
+        ...filters,
+        status: filters.status ?? "all",
+      } as Counted);
+      for (const { kind, entries } of whole)
+        assert.equal(
+          split
+            .filter((row) => row.kind === kind)
+            .reduce((all, row) => all + row.entries, 0),
+          entries,
+          `${JSON.stringify(asked)} ${kind}`,
+        );
+      for (const row of split.filter(({ entries }) => entries > 0)) {
+        const [alone] = calls.counts({
+          ...filters,
+          ...filterOf(row as unknown as Record<string, unknown>),
+        } as Counted);
+        assert.deepEqual(
+          [row.records, row.current, row.entries],
+          [alone?.records, alone?.current, alone?.entries],
+          `${JSON.stringify(asked)} ${JSON.stringify(row)}`,
+        );
+      }
+    }
+    const every = calls.counts({
+      by: ["class", "entered", "noneKnown", "conditionStatus"],
+    } as Counted);
+    const of = (kind: string) =>
+      every
+        .filter((row) => row.kind === kind)
+        .map((row) =>
+          Object.keys(row)
+            .filter(
+              (key) => !["kind", "records", "current", "entries"].includes(key),
+            )
+            .sort()
+            .join(" "),
+        );
+    assert.deepEqual(new Set(of("medication")), new Set(["entered"]));
+    assert.deepEqual(new Set(of("report")), new Set(["class entered"]));
+    assert.deepEqual(new Set(of("allergy")), new Set(["entered noneKnown"]));
+    assert.deepEqual(
+      new Set(of("condition")),
+      new Set(["conditionStatus entered"]),
+    );
+    assert.deepEqual(
+      calls
+        .counts({ kind: "condition", by: ["conditionStatus"] } as Counted)
+        .map(({ conditionStatus, entries }) => `${conditionStatus} ${entries}`),
+      ["current 3", "past 1", "refuted 2", "unstated 3"],
+    );
+    assert.deepEqual(
+      calls
+        .counts({ kind: "report", by: ["class"] } as Counted)
+        .map((row) => `${row.class} ${row.entries}`),
+      ["ecg 1", "imaging 3", "other 6", "pathology 2"],
+    );
+  });
+
   it("refuses a filter asked of a kind that does not carry it, and a word it does not take, saying what it takes", () => {
     const refusal = (run: () => unknown): string => {
       try {
@@ -667,6 +752,33 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       refusal(() => calls.counts({ kind: ["note"] } as never)),
       /counts takes one kind's word, not a list/,
     );
+    const splitting: [unknown, RegExp][] = [
+      [{ by: "class" }, /by is a list of words, each once/],
+      [{ by: [] }, /by is a list of words, each once/],
+      [{ by: ["class", "class"] }, /by is a list of words, each once/],
+      [
+        { by: ["status"] },
+        /by is of class, conditionStatus, entered, noneKnown, not "status"/,
+      ],
+      [
+        { kind: "medication", by: ["class"] },
+        /by class is for the kinds lab-result, note, report/,
+      ],
+      [
+        { kind: "note", by: ["noneKnown"] },
+        /by noneKnown is for the kinds allergy/,
+      ],
+      [
+        { kind: "allergy", by: ["conditionStatus"] },
+        /by conditionStatus is for the kinds condition/,
+      ],
+    ];
+    for (const [asked, expected] of splitting)
+      assert.match(
+        refusal(() => calls.counts(asked as never)),
+        expected,
+        JSON.stringify(asked),
+      );
   });
 });
 

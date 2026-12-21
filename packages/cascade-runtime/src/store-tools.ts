@@ -3,6 +3,7 @@
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { DeclaredTool, PodReads, ToolInput } from "./pod-tools.js";
 import type { InputSchema } from "./check.js";
+import type { CountSplit } from "./reads.js";
 
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 
@@ -26,7 +27,10 @@ export const STORE_READS = {
     store: StoreCalls,
     asked: Readonly<Record<string, unknown>> = {},
   ) => ({
-    kinds: store.counts(filtersAsked(asked)),
+    kinds: store.counts({
+      ...filtersAsked(asked),
+      ...(asked["by"] === undefined ? {} : { by: asked["by"] as CountSplit[] }),
+    }),
   }),
   review: (store: StoreCalls) => ({ items: store.review() }),
   leftOut: (store: StoreCalls) => ({ items: store.leftOut() }),

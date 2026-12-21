@@ -318,6 +318,11 @@ export interface KindCount {
   readonly current: number;
   /** Entries of the kind; none for a kind that has no entries. */
   readonly entries: number;
+  /** With `by`, the value of each word it names of the row's entries, on the kinds the word is of. */
+  readonly class?: string;
+  readonly conditionStatus?: string;
+  readonly entered?: boolean;
+  readonly noneKnown?: boolean;
 }
 
 /** A record no entry holds, with the reason it is left out and what that reason rests on, when it has one. */
