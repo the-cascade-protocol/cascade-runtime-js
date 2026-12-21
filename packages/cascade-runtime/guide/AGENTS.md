@@ -427,8 +427,12 @@ if (labs.next)
   its `ref` and its version's `versionRef`. It takes the record's full name too.
 - `counts({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, notSupplement, class, conditionStatus })`: for each kind, how many records, how many with a current version, and how many entries, one query. The entries
   are those `entries` lists. Given `status`, `notStatus`, `q`, `answered`, `entered`, `hasText`, `noneKnown`, `notSupplement`, `class` or `conditionStatus`, as `entries` takes them, they are those it lists with the same filters, and the records
-  and those with a current version are the records in them; `kind` keeps that kind's row alone, and is one kind's word, never a list. `pod.store` and
-  `/api` take the filters; the model's tools do not.
+  and those with a current version are the records in them; `kind` keeps that kind's row alone, and is one kind's word, never a list. `by`, a list of
+  `class`, `conditionStatus`, `entered` and `noneKnown`, splits each kind's row into one for each value its entries have, still one query: `class` splits
+  reports, notes and lab results, `conditionStatus` conditions, `noneKnown` allergies, `entered` every kind, and a kind a word is not of keeps one row
+  (with `kind`, such a word is refused). A split row carries the value under the word's name and counts the records of its entries, so
+  `counts({ by: ["class"] })` gives, in one ask, every kind's entries and each class's, what one ask a class gave before. `pod.store` and
+  `/api` take the filters and `by`; the model's tools do not.
 - `entriesOf(records)`: the entry of each record named, one query for all, as `record(ref).entry` and `entryRef` give it:
   `[{ record, entry, entryRef }]` in the order asked, with no row for a record in no entry or one the pod does not hold. Only
   `pod.store` has it.

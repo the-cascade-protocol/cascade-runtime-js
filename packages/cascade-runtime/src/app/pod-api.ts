@@ -251,6 +251,7 @@ export const INPUTS: Readonly<
     notSupplement: boolean,
     class: oneOrWords,
     conditionStatus: oneOrWords,
+    by: strings,
   },
   review: { pod: string },
   leftOut: { pod: string },
