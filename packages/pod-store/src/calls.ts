@@ -256,6 +256,26 @@ interface EntryFilters extends Narrowing {
   readonly kind?: string;
 }
 
+/** What `counts` splits each kind's row by, each of the kinds it is of. */
+export type CountSplit = "class" | "conditionStatus" | "entered" | "noneKnown";
+
+/** What `counts` counts, and what it splits each kind's row by. */
+interface CountsAsked extends EntryFilters {
+  /**
+   * One row for each value of these each kind's entries have, read from the entry's columns in the one query: a word
+   * splits the kinds it is of (`SPLITS`), every other kind keeps one row, and with `kind` a word not of it is refused.
+   */
+  readonly by?: readonly CountSplit[];
+}
+
+/** The kinds each word of `by` splits, by their word (all when none). */
+const SPLITS: Readonly<Record<CountSplit, readonly string[] | undefined>> = {
+  class: Object.keys(CLASSES).sort(),
+  conditionStatus: ["condition"],
+  entered: undefined,
+  noneKnown: ["allergy"],
+};
+
 /**
  * A key `entries` sorts by: the name, the date (none reading as the first), whether no answer stands over the entry, or
  * how many records it holds (its `sources`).
@@ -1141,14 +1161,13 @@ export class EntryCalls {
    * neither). When `status`, `q` or `answered` narrows, `records` and `current` are those of the records in those entries; else the
    * kind's records, current or not, including any that are in no entry.
    */
-  counts(asked: EntryFilters = {}): KindCount[] {
+  counts(asked: CountsAsked = {}): KindCount[] {
     if (asked.kind !== undefined && typeof asked.kind !== "string")
       throw new Refusal("counts takes one kind's word, not a list");
-    const { where, values } = this.#filters(
-      asked,
-      this.#kindsAsked(asked.kind),
-      "entry.",
-    );
+    const kinds = this.#kindsAsked(asked.kind);
+    const { where, values } = this.#filters(asked, kinds, "entry.");
+    if (asked.by !== undefined)
+      return this.#countsBy(asked, kinds, where, values);
     const narrowed =
       (asked.status !== undefined && asked.status !== "all") ||
       (asked.q !== undefined && asked.q !== "") ||
@@ -1184,6 +1203,101 @@ export class EntryCalls {
       }))
       .filter(({ kind }) => asked.kind === undefined || kind === asked.kind)
       .sort((a, b) => a.kind.localeCompare(b.kind));
+  }
+
+  /**
+   * `counts` split `by` the entry's columns, in one query: each entry's class, condition group and flags worked out once,
+   * then grouped. A row's `records` and `current` are those of its entries' records, as a narrowed count's are.
+   */
+  #countsBy(
+    asked: CountsAsked,
+    kinds: readonly string[] | undefined,
+    where: readonly string[],
+    values: readonly (string | number)[],
+  ): KindCount[] {
+    const by = wordsOf(asked.by, "by is a list of words, each once");
+    if (!Array.isArray(asked.by))
+      throw new Refusal("by is a list of words, each once");
+    for (const word of by) {
+      if (!(word in SPLITS))
+        throw new Refusal(
+          `by is of ${Object.keys(SPLITS).join(", ")}, not ${JSON.stringify(word)}`,
+        );
+      const of = SPLITS[word as CountSplit];
+      if (of !== undefined && kinds !== undefined && !of.includes(kinds[0]!))
+        throw new Refusal(`by ${word} is for the kinds ${of.join(", ")}`);
+    }
+    const splits = by as CountSplit[];
+    const groupValues: string[] = [];
+    const condition = this.#classOf.get("condition")!;
+    const expression = (word: CountSplit): string => {
+      switch (word) {
+        case "class":
+          return CLASS_WORD;
+        case "entered":
+          return "entry.entered";
+        case "noneKnown":
+          return `CASE WHEN entry.kind = '${this.#classOf.get("allergy")!}' THEN entry.none_known END`;
+        case "conditionStatus": {
+          const meanings = this.#terms("conditionStatus");
+          const groups = meanings.statusGroups;
+          const rest = groups.find((group) => meanings.takesTheRest(group));
+          const arms = groups
+            .filter((group) => group !== rest)
+            .map((group) => {
+              const statuses = [...(meanings.statusesOf(group) ?? [])];
+              if (statuses.length === 0) return "";
+              groupValues.push(...statuses, group);
+              return `WHEN lower(entry.status) IN (${statuses.map(() => "?").join(", ")}) THEN ?`;
+            })
+            .join(" ");
+          if (rest !== undefined) groupValues.push(rest);
+          return `CASE WHEN entry.kind <> '${condition}' THEN NULL ${arms} ${rest === undefined ? "" : "ELSE ?"} END`;
+        }
+      }
+    };
+    const columns = splits.map((word, n) => `${expression(word)} AS split${n}`);
+    const names = splits.map((_, n) => `split${n}`);
+    const rows = this.db
+      .prepare(
+        `SELECT kinds.kind, ${names.map((name) => `split.${name}`).join(", ")},
+           COALESCE(split.records, 0) AS records, COALESCE(split.current, 0) AS current,
+           COALESCE(split.entries, 0) AS entries
+         FROM (SELECT DISTINCT kind FROM record WHERE kind IS NOT NULL) kinds
+         LEFT JOIN (SELECT kind, ${names.join(", ")}, count(*) AS entries, sum(records) AS records, sum(current) AS current
+           FROM (SELECT entry.kind, ${columns.join(", ")},
+               entry.sources AS records,
+               (SELECT count(*) FROM entry_member member CROSS JOIN current ON current.record = member.record
+                WHERE member.entry = entry.iri) AS current
+             FROM entry${where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`})
+           GROUP BY kind, ${names.join(", ")}) split ON split.kind = kinds.kind`,
+      )
+      .all(...groupValues, ...values);
+    const shown = (word: CountSplit, value: unknown): unknown =>
+      word === "entered" || word === "noneKnown"
+        ? Number(value) === 1
+        : String(value);
+    const key = (row: KindCount): string =>
+      splits.map((word) => String(row[word] ?? "")).join("\u0000");
+    return rows
+      .map((row): KindCount => ({
+        kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
+        ...Object.fromEntries(
+          splits.flatMap((word, n) => {
+            const value = row[`split${n}`];
+            return value === null || value === undefined
+              ? []
+              : [[word, shown(word, value)]];
+          }),
+        ),
+        records: Number(row["records"]),
+        current: Number(row["current"]),
+        entries: Number(row["entries"]),
+      }))
+      .filter(({ kind }) => asked.kind === undefined || kind === asked.kind)
+      .sort(
+        (a, b) => a.kind.localeCompare(b.kind) || key(a).localeCompare(key(b)),
+      );
   }
 
   /**
