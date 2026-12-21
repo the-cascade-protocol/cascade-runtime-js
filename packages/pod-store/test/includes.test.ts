@@ -155,6 +155,41 @@ describe("entries and entry include the lead, members, history and source of eac
     }
   });
 
+  it("gives from's named fields alone, on the row and on each member, as the full from has them, reading only what they need", () => {
+    const named = ["writers", "arrived", "documents", "sessions"];
+    const pick = (from: unknown) =>
+      Object.fromEntries(
+        Object.entries(from as Loose).filter(([key]) => named.includes(key)),
+      );
+    const full = listed(["history", "from"]);
+    const some = listed(["history", { name: "from", fields: named }]);
+    assert.ok(full.length > 0);
+    for (const [at, item] of some.entries()) {
+      assert.deepEqual(item["from"], pick(full[at]?.["from"]));
+      assert.ok(!("label" in (item["from"] as Loose)));
+    }
+    const members = (items: Loose[]) =>
+      items.flatMap((item) => item["members"] as Loose[]);
+    const fullMembers = members(listed(["members", "from"]));
+    const someMembers = members(
+      listed(["members", { name: "from", fields: named }]),
+    );
+    assert.deepEqual(
+      someMembers.map((member) => member["from"]),
+      fullMembers.map((member) => pick(member["from"])),
+    );
+    // Writers and arrival alone skip the label's queries; arrival alone also skips the sources'.
+    const runs = (fields?: string[]) =>
+      statementsRun(store, (db) =>
+        new EntryCalls(db).entries({
+          kind: "medication",
+          include: [fields === undefined ? "from" : { name: "from", fields }],
+        }),
+      );
+    assert.ok(runs(["writers", "arrived"]) < runs());
+    assert.ok(runs(["arrived"]) < runs(["writers", "arrived"]));
+  });
+
   it("gives what entry(id) gives, and the same joins when asked", () => {
     const [first] = listed(ALL);
     const id = String(first?.["id"]);
@@ -961,9 +996,12 @@ describe("an include's fields list gives only the fields asked for, the same as 
     const table: [unknown, RegExp][] = [
       [
         [{ name: "history", fields: ["value"] }],
-        /include history takes no fields: only lead, members, report, results and notes do/,
+        /include history takes no fields: only lead, members, report, results, notes and from do/,
       ],
-      [[{ name: "from", fields: ["value"] }], /include from takes no fields/],
+      [
+        [{ name: "from", fields: ["value"] }],
+        /value is not a field include from gives: label, from, arrived, writers, documents, activities, sessions/,
+      ],
       [
         [{ name: "members", fields: "value" }],
         /fields must be a list of field names/,
