@@ -201,6 +201,8 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
         await call<{ items: { ref: string }[] }>("entries", {
           pod,
           kind: "allergy",
+          sort: "records",
+          order: "desc",
         })
       ).items;
       const [member] = (

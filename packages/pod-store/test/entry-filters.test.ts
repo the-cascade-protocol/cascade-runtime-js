@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import { CurrentRevisions, type PodStore } from "../src/index.js";
+import {
+  CurrentRevisions,
+  type EntrySummary,
+  type PodStore,
+} from "../src/index.js";
 import { Entries, EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { meanings } from "./meanings.js";
@@ -642,7 +646,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       ],
       [
         { kind: "medication", sort: ["unanswered", "size"] as never },
-        /sort is one of name, date, unanswered, not size/,
+        /sort is one of name, date, unanswered, records, not size/,
       ],
       [
         { sort: "unanswered" },
@@ -805,6 +809,116 @@ describe("entries sorted by whether a person has answered, then by date", () => 
         limit: 5,
         cursor: first.next!,
       }),
+    );
+  });
+});
+
+/** Each condition entry of `conditionsByRecords`: its name, how many records it holds and their date. */
+const HELD: readonly (readonly [string, number, string])[] = [
+  ...Array.from(
+    { length: 30 },
+    (_, n) =>
+      [
+        `Cond ${String(n).padStart(2, "0")}`,
+        (n % 3) + 1,
+        `2025-01-${String(n + 1).padStart(2, "0")}`,
+      ] as const,
+  ),
+  ["Twin", 2, "2024-03-01"],
+  ["Twin", 2, "2024-04-01"],
+];
+
+/** A store of the conditions `HELD` names, each entry's records joined by a person's Same, worked out. */
+async function conditionsByRecords(): Promise<PodStore> {
+  const own = newPodStore();
+  const turtle = HELD.map(([name, held, date], entry) => {
+    const records = Array.from({ length: held }, (_, n) => `e${entry}r${n}`);
+    return [
+      ...records.map((each) =>
+        record(
+          each,
+          "ProblemOrDiagnosis",
+          `cascade:conditionName "${name}" ; cascade:onsetDate "${date}"^^xsd:date`,
+        ),
+      ),
+      held === 1
+        ? ""
+        : `:same${entry} a cascade:Judgment ; cascade:verdict cascade:Same ;
+             prov:hadMember ${records.map((each) => `:${each}`).join(" , ")} ;
+             prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+    ].join("\n");
+  }).join("\n");
+  await loadTurtle(
+    own,
+    "records.ttl",
+    `:subject a cascade:Subject .
+     :summary a prov:Entity .
+     :person a prov:Person .
+     ${turtle}`,
+  );
+  workOutAll(own);
+  new EntryRows(own.db).workOutAll();
+  return own;
+}
+
+describe("entries sorted by how many records each holds", () => {
+  it("lists the entry holding the most records first, ties by name then date the same way round, pages it with no row twice, and refuses a cursor from another sort or with a count that is no number", async () => {
+    const listing = new EntryCalls((await conditionsByRecords()).db);
+    const asked = {
+      kind: "condition",
+      sort: "records",
+      order: "desc",
+      fields: ["date", "sources"],
+    } as const;
+    const shown = (items: readonly EntrySummary[]) =>
+      items.map(({ name, sources, date }) => [name, sources, date]);
+    const descending = [...HELD].sort(
+      ([name, held, date], [otherName, otherHeld, otherDate]) =>
+        otherHeld - held ||
+        (otherName < name ? -1 : otherName > name ? 1 : 0) ||
+        (otherDate < date ? -1 : otherDate > date ? 1 : 0),
+    );
+    assert.deepEqual(
+      shown(listing.entries({ ...asked, limit: 500 }).items),
+      descending,
+    );
+    assert.deepEqual(
+      shown(listing.entries({ ...asked, order: "asc", limit: 500 }).items),
+      [...descending].reverse(),
+    );
+    const pages = [listing.entries({ ...asked, limit: 7 })];
+    while (pages.at(-1)!.next !== undefined)
+      pages.push(
+        listing.entries({ ...asked, limit: 7, cursor: pages.at(-1)!.next! }),
+      );
+    assert.deepEqual(
+      pages.map(({ items }) => items.length),
+      [7, 7, 7, 7, 4],
+    );
+    assert.deepEqual(shown(pages.flatMap(({ items }) => items)), descending);
+    const cursor = pages[0]!.next!;
+    assert.throws(
+      () =>
+        listing.entries({
+          ...asked,
+          sort: "name",
+          limit: 7,
+          cursor,
+        }),
+      /this cursor was given for another query/,
+    );
+    const read = JSON.parse(
+      Buffer.from(cursor, "base64url").toString("utf8"),
+    ) as { key: unknown[] };
+    read.key[0] = String(read.key[0]);
+    assert.throws(
+      () =>
+        listing.entries({
+          ...asked,
+          limit: 7,
+          cursor: Buffer.from(JSON.stringify(read)).toString("base64url"),
+        }),
+      /not a cursor/,
     );
   });
 });

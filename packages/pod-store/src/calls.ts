@@ -150,7 +150,14 @@ const SORT_KEYS: Readonly<Record<SortWord, string>> = {
   name: "COALESCE(name, '')",
   date: "COALESCE(date_key, '')",
   unanswered: "1 - answered",
+  records: "sources",
 };
+
+/** The sort words whose key is a number, which a cursor carries as one. */
+const NUMBERED: ReadonlySet<SortWord | undefined> = new Set([
+  "unanswered",
+  "records",
+]);
 
 /** A list parameter's words, each once, or a lone word as a list of one; refused when it is neither. */
 function wordsOf(asked: unknown, refusal: string): string[] {
@@ -249,13 +256,17 @@ interface EntryFilters extends Narrowing {
   readonly kind?: string;
 }
 
-/** A key `entries` sorts by: the name, the date (none reading as the first), or whether no answer stands over the entry. */
-export type SortWord = "name" | "date" | "unanswered";
+/**
+ * A key `entries` sorts by: the name, the date (none reading as the first), whether no answer stands over the entry, or
+ * how many records it holds (its `sources`).
+ */
+export type SortWord = "name" | "date" | "unanswered" | "records";
 
 /**
  * `GET /entries`: which entries, in what order, and which page. Every order is total: `sort` is the key, or the keys in
  * turn, the first deciding (`name`; `date` with none reading as the first; `unanswered`, 1 for an entry no answer stands
- * over and 0 for one an answer does, for the kinds whose rows carry one), then whichever of name and date it did not name,
+ * over and 0 for one an answer does, for the kinds whose rows carry one; `records`, how many records the entry holds, the
+ * same number as its `sources`), then whichever of name and date it did not name,
  * then the entry's id, each the same way round as `order`, so that the pages are the same in any store of one pod, however
  * its files arrived.
  */
@@ -801,7 +812,13 @@ export class EntryCalls {
         ? ["name"]
         : wordsOf(asked.sort, "sort is a word or a list of them, each once")
     ).map(
-      (word) => oneOf("sort", word, ["name", "date", "unanswered"]) as SortWord,
+      (word) =>
+        oneOf("sort", word, [
+          "name",
+          "date",
+          "unanswered",
+          "records",
+        ]) as SortWord,
     );
     if (sorts.includes("unanswered")) this.#answering("unanswered", kinds);
     if (asked.test !== undefined) {
@@ -845,8 +862,7 @@ export class EntryCalls {
         at.length !== order.length ||
         at.some(
           (key, index) =>
-            typeof key !==
-            (words[index] === "unanswered" ? "number" : "string"),
+            typeof key !== (NUMBERED.has(words[index]) ? "number" : "string"),
         )
       )
         throw new Refusal(`not a cursor: ${asked.cursor}`);
@@ -939,7 +955,7 @@ export class EntryCalls {
               query,
               [
                 ...words.map((word, index) =>
-                  word === "unanswered"
+                  NUMBERED.has(word)
                     ? Number(last[`key_${index}`])
                     : String(last[`key_${index}`]),
                 ),
