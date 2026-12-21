@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { openDatabase } from "@cascade-runtime/runtime/node";
 import { PodStore, Reads } from "../src/index.js";
-import { EntryCalls, EntryRows, storeSql } from "../src/node.js";
+import {
+  EntryCalls,
+  EntryRows,
+  type IncludeAsked,
+  storeSql,
+} from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { ShortReferences } from "../src/short-references.js";
 import { labsStore } from "./lab-results.js";
@@ -120,6 +125,38 @@ test("lab result entries with members and a fields list run as many queries for 
       .filter(({ sql }) => sql.includes("SELECT said.subject"))
       .map(({ rows }) => rows)[0] ?? 0;
   assert.ok(versionRows(read(500, some)) * 3 < versionRows(read(500)) * 2);
+});
+
+test("500 lab result entries with members and from of four fields run fewer queries and give its members under three quarters of the full from's bytes", () => {
+  const read = (from: IncludeAsked) => {
+    let bytes = 0;
+    const runs = statementsRun(labs, (db) => {
+      const { items } = new EntryCalls(db).entries({
+        kind: "lab-result",
+        include: ["members", from],
+        limit: 500,
+      });
+      bytes = JSON.stringify(
+        items.flatMap(
+          (item) =>
+            (item as { members?: { from?: unknown }[] }).members?.map(
+              (member) => member.from,
+            ) ?? [],
+        ),
+      ).length;
+    });
+    return { runs, bytes };
+  };
+  const full = read("from");
+  const some = read({
+    name: "from",
+    fields: ["writers", "arrived", "documents", "sessions"],
+  });
+  assert.ok(some.runs < full.runs, `${some.runs} of ${full.runs} queries`);
+  assert.ok(
+    some.bytes * 4 < full.bytes * 3,
+    `${some.bytes} of ${full.bytes} bytes`,
+  );
 });
 
 test("a page of lab results sorted by date or by name is read from the index, with no sort of its own", () => {

@@ -670,17 +670,23 @@ export class Facts {
 
   /**
    * `recordFrom` of each of `records`, in four queries for all of them. `known` holds the name of each version the caller
-   * has already read, which a query for the names leaves out.
+   * has already read, which a query for the names leaves out. With `only`, each holds those keys alone, and a query no key
+   * of them needs is not run: the label's two, `arrived`'s, and the sources' for the rest.
    */
   recordsFrom(
     records: readonly string[],
     known: ReadonlyMap<string, string | null> = new Map(),
+    only?: readonly string[],
   ): Map<string, RecordFrom> {
     const found = new Map<string, RecordFrom>();
     if (records.length === 0) return found;
+    const wants = (key: string) => only === undefined || only.includes(key);
     const asked = JSON.stringify(records.map(short));
     const labels = new Map(
-      this.#labelMany.all(asked).map((row) => [String(row["record"]), row]),
+      (wants("label") ? this.#labelMany.all(asked) : []).map((row) => [
+        String(row["record"]),
+        row,
+      ]),
     );
     const names = new Map([
       ...known,
@@ -695,12 +701,14 @@ export class Facts {
       ),
     ]);
     const arrived = new Map(
-      this.#arrivedMany
-        .all(asked)
-        .map((row) => [String(row["record"]), row["arrived"]]),
+      (wants("arrived") ? this.#arrivedMany.all(asked) : []).map((row) => [
+        String(row["record"]),
+        row["arrived"],
+      ]),
     );
     const said = new Map<string, Record<string, unknown>[]>();
-    for (const row of this.#fromMany.all(asked)) {
+    const sourced = ["from", "writers", "documents", "activities", "sessions"];
+    for (const row of sourced.some(wants) ? this.#fromMany.all(asked) : []) {
       const record = String(row["record"]);
       let each = said.get(record);
       if (each === undefined) said.set(record, (each = []));
@@ -721,6 +729,7 @@ export class Facts {
               )}`,
           arrived.get(name),
           said.get(name) ?? [],
+          only,
         ),
       );
     }
@@ -731,6 +740,7 @@ export class Facts {
     label: string | undefined,
     arrived: unknown,
     said: readonly Record<string, unknown>[],
+    only?: readonly string[],
   ): RecordFrom {
     const names = (column: string, ranks: readonly number[]): string[] => [
       ...new Set(
@@ -744,16 +754,20 @@ export class Facts {
           .map((each) => String(each[column])),
       ),
     ];
+    const wants = (key: keyof RecordFrom) =>
+      only === undefined || only.includes(key);
+    // With `only`, a key not asked is left out, so the shape holds those asked alone (the vocabulary's recordFromAsked).
     return {
-      ...(label !== undefined && { label }),
-      from: names("said", [1, 2, 3]),
+      ...(label !== undefined && wants("label") && { label }),
+      ...(wants("from") && { from: names("said", [1, 2, 3]) }),
       ...(arrived !== undefined &&
-        arrived !== null && { arrived: String(arrived) }),
-      writers: this.#writersOf(said),
-      documents: this.#documentsOf(said),
-      activities: names("said", [1]),
-      sessions: this.#sessionsOf(said),
-    };
+        arrived !== null &&
+        wants("arrived") && { arrived: String(arrived) }),
+      ...(wants("writers") && { writers: this.#writersOf(said) }),
+      ...(wants("documents") && { documents: this.#documentsOf(said) }),
+      ...(wants("activities") && { activities: names("said", [1]) }),
+      ...(wants("sessions") && { sessions: this.#sessionsOf(said) }),
+    } as RecordFrom;
   }
 
   /** The imports and entry sessions among a record's source rows, each once, as `imports` gives their id, kind and label. */

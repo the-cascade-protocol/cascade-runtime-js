@@ -35,10 +35,22 @@ const FIELDED: readonly Include[] = [
   "report",
   "results",
   "notes",
+  "from",
 ];
 
 /** The property a report's version states its result records by (`obo:RO_0002351`). */
 export const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
+
+/** What `from` may give: the keys of `RecordFrom`. */
+const FROM_WORDS: readonly (keyof RecordFrom)[] = [
+  "label",
+  "from",
+  "arrived",
+  "writers",
+  "documents",
+  "activities",
+  "sessions",
+];
 
 /** What `report` may give of a report's entry, beside its reference and name, and what it gives when no list is asked. */
 const REPORT_WORDS = ["id", "status", "date"] as const;
@@ -70,6 +82,7 @@ const NOTE_DEFAULT: readonly string[] = NOTE_WORDS.filter(
 );
 
 const WORDS_OF: Readonly<Partial<Record<Include, readonly string[]>>> = {
+  from: FROM_WORDS,
   report: REPORT_WORDS,
   results: RESULT_WORDS,
   notes: NOTE_WORDS,
@@ -515,6 +528,7 @@ export class Includes {
           entries,
           include.names.includes("from"),
           include.fields.get("members"),
+          include.fields.get("from"),
         )
       : undefined;
     if (members !== undefined)
@@ -549,7 +563,11 @@ export class Includes {
       ))
         add(entry, { notes });
     if (include.names.includes("from") && members === undefined) {
-      const from = this.#facts.recordsFrom(entries.map(({ lead }) => lead));
+      const from = this.#facts.recordsFrom(
+        entries.map(({ lead }) => lead),
+        undefined,
+        include.fields.get("from"),
+      );
       for (const { iri, lead } of entries) {
         const shown = from.get(lead);
         if (shown !== undefined) add(iri, { from: shown });
@@ -739,6 +757,7 @@ export class Includes {
     asked: readonly Asked[],
     withFrom: boolean,
     only: readonly string[] | undefined,
+    fromOnly?: readonly string[],
   ): Map<string, MemberIncluded[]> {
     const lead = new Map(asked.map(({ iri, lead }) => [iri, lead]));
     const members = this.reads.membersOfMany(asked.map(({ iri }) => iri));
@@ -779,6 +798,7 @@ export class Includes {
           new Map(
             [...values].map(([version, said]) => [version, said?.name ?? null]),
           ),
+          fromOnly,
         )
       : undefined;
     return new Map(
