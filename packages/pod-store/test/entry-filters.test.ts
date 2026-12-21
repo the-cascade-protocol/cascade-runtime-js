@@ -895,10 +895,7 @@ describe("entries sorted by how many records each holds", () => {
       pages.map(({ items }) => items.length),
       [7, 7, 7, 7, 4],
     );
-    assert.deepEqual(
-      shown(pages.flatMap(({ items }) => items)),
-      descending,
-    );
+    assert.deepEqual(shown(pages.flatMap(({ items }) => items)), descending);
     const cursor = pages[0]!.next!;
     assert.throws(
       () =>

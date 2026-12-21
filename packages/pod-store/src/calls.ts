@@ -862,8 +862,7 @@ export class EntryCalls {
         at.length !== order.length ||
         at.some(
           (key, index) =>
-            typeof key !==
-            (NUMBERED.has(words[index]) ? "number" : "string"),
+            typeof key !== (NUMBERED.has(words[index]) ? "number" : "string"),
         )
       )
         throw new Refusal(`not a cursor: ${asked.cursor}`);
