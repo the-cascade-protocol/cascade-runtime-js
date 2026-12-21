@@ -205,6 +205,24 @@ describe("Serving PodApi to the app's pages from any server · appHandler()", ()
           order: "desc",
         })
       ).items;
+      // counts split by a column of the entry: the allergies' rows add up to the allergies' count.
+      type Count = { kind: string; entries: number; noneKnown?: boolean };
+      const sum = (rows: Count[]) =>
+        rows.reduce((all, { entries }) => all + entries, 0);
+      const { kinds: split } = await call<{ kinds: Count[] }>("counts", {
+        pod,
+        kind: "allergy",
+        by: ["noneKnown"],
+      });
+      assert.ok(split.length > 0);
+      assert.ok(split.every(({ noneKnown }) => typeof noneKnown === "boolean"));
+      assert.equal(
+        sum(split),
+        sum(
+          (await call<{ kinds: Count[] }>("counts", { pod, kind: "allergy" }))
+            .kinds,
+        ),
+      );
       const [member] = (
         await call<{ members: { record: string }[] }>("entry", {
           pod,
