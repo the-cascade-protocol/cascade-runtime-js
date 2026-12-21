@@ -25,11 +25,11 @@ const statuses = z.union(
   [string, z.array(z.union([string, z.null()]), { error: "a list" })],
   { error: "a status, or a list of them with null for none stated" },
 );
-const sortWord = z.enum(["name", "date", "unanswered"], {
-  error: "name, date or unanswered",
+const sortWord = z.enum(["name", "date", "unanswered", "records"], {
+  error: "name, date, unanswered or records",
 });
 const sortBy = z.union([sortWord, z.array(sortWord, { error: "a list" })], {
-  error: "name, date or unanswered, or a list of them",
+  error: "name, date, unanswered or records, or a list of them",
 });
 const order = z.enum(["asc", "desc"], { error: "asc or desc" });
 const waitFor = z.union([z.literal(true), z.literal("change")], {

@@ -167,9 +167,12 @@ const statuses: Check = [
       value.every((each) => each === null || typeof each === "string")),
 ];
 const sortWord = (value: unknown) =>
-  value === "name" || value === "date" || value === "unanswered";
+  value === "name" ||
+  value === "date" ||
+  value === "unanswered" ||
+  value === "records";
 const sortBy: Check = [
-  "name, date or unanswered, or a list of them",
+  "name, date, unanswered or records, or a list of them",
   (value) => sortWord(value) || (Array.isArray(value) && value.every(sortWord)),
 ];
 const order: Check = [
