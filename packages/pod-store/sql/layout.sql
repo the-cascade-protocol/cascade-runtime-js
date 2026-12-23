@@ -421,11 +421,14 @@ CREATE TABLE stating_document (
 ) STRICT, WITHOUT ROWID;
 
 -- The version a kept document gives each record it states (A11), written by the import that kept it whether or not
--- that arrival wrote a revision: what a person's judgment over the document or a state of it reaches.
+-- that arrival wrote a revision: what a person's judgment over the document or a state of it reaches. Two writers on
+-- different builds may each state a version for the same document, so each version is kept as the file's that first
+-- stated it, whichever file gave the document its row.
 -- rows: each cascade:statesVersion of a stating_document (a version)
 CREATE TABLE document_states_version (
   document TEXT NOT NULL REFERENCES stating_document,
   version  TEXT NOT NULL,
+  file     INTEGER NOT NULL REFERENCES file, -- the file that stated it
   PRIMARY KEY (document, version)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX document_states_version_version ON document_states_version (version);

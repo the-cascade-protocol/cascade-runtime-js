@@ -26,6 +26,11 @@ export interface Repeating {
   readonly object: string;
   /** The column that holds its value's instant, where it has one. */
   readonly instant?: string;
+  /**
+   * The column that holds the file that stated each value, where the table has one: a later file may then state a value
+   * of a subject an earlier file gave the row, and each value is kept as its own file's.
+   */
+  readonly file?: string;
   /** The tables whose rows its values name, where the layout says. */
   readonly names: readonly string[];
 }
@@ -127,8 +132,12 @@ export function layoutOf(sql: string): Table[] {
       if (owner === undefined)
         throw refused(name, `${parent} is no table above it`);
       const [subject, object, third] = columns;
+      const stated =
+        third !== undefined &&
+        third.type === "INTEGER" &&
+        third.says === "the file that stated it";
       const instant =
-        third === undefined
+        third === undefined || stated
           ? undefined
           : /^the instant of (\w+)$/.exec(third.says ?? "");
       if (
@@ -136,6 +145,7 @@ export function layoutOf(sql: string): Table[] {
         object === undefined ||
         columns.length > 3 ||
         (third !== undefined &&
+          !stated &&
           (instant === null ||
             instant === undefined ||
             instant[1] !== object.column ||
@@ -143,13 +153,17 @@ export function layoutOf(sql: string): Table[] {
       )
         throw refused(
           name,
-          "a repeating property's table has two columns, and a third only for the instant of a time",
+          "a repeating property's table has two columns, and a third only for the instant of a time or the file that stated it",
         );
       owner.repeating.push({
         name,
         property,
         ...(datatype === undefined ? {} : { datatype }),
-        ...(third === undefined ? {} : { instant: third.column }),
+        ...(third === undefined
+          ? {}
+          : stated
+            ? { file: third.column }
+            : { instant: third.column }),
         names: namesOf(names),
         integer: object.type === "INTEGER",
         subject: subject.column,

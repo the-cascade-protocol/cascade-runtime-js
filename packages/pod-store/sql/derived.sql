@@ -104,6 +104,9 @@ CREATE INDEX IF NOT EXISTS revision_file ON revision (file);
 CREATE INDEX IF NOT EXISTS version_file ON version (file);
 CREATE INDEX IF NOT EXISTS judgment_file ON judgment (file);
 CREATE INDEX IF NOT EXISTS activity_file ON activity (file);
+CREATE INDEX IF NOT EXISTS document_states_version_file ON document_states_version (file);
+-- What the take's reach of a stated version asks (src/pod-index.ts): whether a state names a document.
+CREATE INDEX IF NOT EXISTS state_document ON state (document);
 -- What joining records under servers currently the same looks up (src/entries.ts): the records of a source record
 -- id, and the documents an organization is custodian of.
 CREATE INDEX IF NOT EXISTS record_source_record_id ON record (source_record_id);

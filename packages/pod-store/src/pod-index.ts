@@ -246,15 +246,14 @@ class Touched {
        JOIN activity_association made ON made.association = who.iri
        JOIN revision_activity wrote ON wrote.activity = made.activity JOIN revision ON revision.iri = wrote.revision
        WHERE is_a.file >= ? AND is_a.class = 'prov:Person' AND revision.record IS NOT NULL`,
-      // A kept document's statement of a version another document a judgment or a state names states too (A11): the
-      // arrival wrote no revision, yet what a judgment over that other document leaves out or asks may now change.
-      `SELECT version.record FROM stating_document kept JOIN document_states_version said ON said.document = kept.iri
-       JOIN version ON version.iri = said.version
-       WHERE kept.file >= ? AND version.record IS NOT NULL
+      // A version a kept document states, which it or another document a judgment or a state names states too (A11): the
+      // arrival wrote no revision, yet what a judgment over that document, or over a state in it, leaves out or asks may
+      // now change. A later file may state a new version for a document an earlier one kept.
+      `SELECT version.record FROM document_states_version said JOIN version ON version.iri = said.version
+       WHERE said.file >= ? AND version.record IS NOT NULL
          AND EXISTS (SELECT 1 FROM document_states_version also WHERE also.version = said.version
-           AND also.document <> said.document
-           AND (also.document IN (SELECT member FROM judgment_member)
-                OR also.document IN (SELECT document FROM state)))`,
+           AND (EXISTS (SELECT 1 FROM judgment_member WHERE member = also.document)
+                OR EXISTS (SELECT 1 FROM state WHERE state.document = also.document)))`,
     );
     this.#judged = each(
       "SELECT iri FROM judgment WHERE file >= ?",
