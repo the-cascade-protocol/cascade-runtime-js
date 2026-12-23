@@ -1,6 +1,7 @@
 import type { CorePod } from "./core-pod.js";
+import { stateNodeName } from "./names.js";
 import { counted } from "./probe.js";
-import { iri, RDF, type Triple, written } from "./rdf.js";
+import { iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import type { ShapeResult, Shapes } from "./shapes.js";
 
 /** What the pod's files state of some subjects (`HeldState.statedOf`). */
@@ -348,6 +349,58 @@ async function statesRefused(
   return undefined;
 }
 
+/** What an app writes in a state node's place to have the pod name it (N16): `<urn:cascade:this-judgment#…>`. */
+const THIS_JUDGMENT_NODE = "urn:cascade:this-judgment#";
+
+/**
+ * The judgment's triples with each state node named as N16 names it, from the judgment, the link, and the state's record
+ * and document: a blank node or a `<urn:cascade:this-judgment#…>` node is given that name, and an IRI that is not it is
+ * refused. The states are as `statesRefused` takes them.
+ */
+async function statesNamed(
+  triples: readonly Triple[],
+  judgment: string,
+): Promise<{ refused: string } | { triples: Triple[] }> {
+  const same = (a: Term, b: Term) =>
+    a.termType === b.termType && a.value === b.value;
+  const of = (subject: Term, predicate: string): Term | undefined =>
+    triples.find(([s, p]) => same(s, subject) && p.value === predicate)?.[2];
+  const renamed: [Term, Term][] = [];
+  for (const [s, p, node] of triples) {
+    if (
+      s.value !== judgment ||
+      s.termType !== "NamedNode" ||
+      ![JUDGED_STATE, EARLIER_STATE, LATER_STATE].includes(p.value)
+    )
+      continue;
+    const record = of(node, STATE_OF_RECORD);
+    const document = of(node, STATE_IN_DOCUMENT);
+    if (record === undefined || document === undefined) continue;
+    const name = await stateNodeName(
+      judgment,
+      p.value,
+      record.value,
+      document.value,
+    );
+    if (
+      node.termType === "BlankNode" ||
+      node.value.startsWith(THIS_JUDGMENT_NODE)
+    )
+      renamed.push([node, iri(name)]);
+    else if (node.value !== name)
+      return {
+        refused: `${written(node)} is a state named other than N16 names it: <${name}>. Name it so, or give it as a blank node or <${THIS_JUDGMENT_NODE}…> to have the pod name it`,
+      };
+  }
+  const named = (term: Term): Term =>
+    renamed.find(([from]) => same(from, term))?.[1] ?? term;
+  return {
+    triples: triples.map(
+      ([s, p, o]) => [named(s), p, named(o)] as unknown as Triple,
+    ),
+  };
+}
+
 /**
  * Why `name`, the name a judgment, a note or a retraction (`kind`) is filed under, is no name for it: the pod holds
  * that IRI as something else already, which includes a retraction under a judgment's name and the reverse. Nothing when
@@ -562,6 +615,8 @@ export async function judgmentFiled(
     )) ??
     (await statesRefused(stated, triples, judgment, verdicts, members));
   if (named !== undefined) return { refused: named };
+  const nodes = await statesNamed(kept, judgment);
+  if ("refused" in nodes) return nodes;
   const answered = triples.flatMap(([s, p, o]) =>
     s.value === judgment && p.value === `${CASCADE}answersWarningOfKind`
       ? [o]
@@ -614,7 +669,7 @@ export async function judgmentFiled(
       documents.add(document);
   for (const document of documents)
     added.push([iri(judgment), iri(`${PROV}wasDerivedFrom`), iri(document)]);
-  const filed = [...kept, ...added];
+  const filed = [...nodes.triples, ...added];
   const key = (triple: Triple) => triple.map(written).join(" ");
   const before = new Set(triples.map(key));
   const changed =

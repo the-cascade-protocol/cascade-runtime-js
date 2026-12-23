@@ -613,9 +613,9 @@ const SHAPES: Readonly<Record<string, Shape>> = {
         writer,
         `<${id}> a cascade:Judgment ; cascade:verdict cascade:Before ;
   prov:hadMember <${lead}>, <${other}> ;
-  cascade:earlierState <${id}#earlier-state> ; cascade:laterState <${id}#later-state> ; ${stamped("02")} .
-<${id}#earlier-state> cascade:stateOfRecord <${lead}> ; cascade:stateInDocument <${document(lead)}> .
-<${id}#later-state> cascade:stateOfRecord <${other}> ; cascade:stateInDocument <${document(other)}> .`,
+  cascade:earlierState <urn:cascade:this-judgment#earlier> ; cascade:laterState <urn:cascade:this-judgment#later> ; ${stamped("02")} .
+<urn:cascade:this-judgment#earlier> cascade:stateOfRecord <${lead}> ; cascade:stateInDocument <${document(lead)}> .
+<urn:cascade:this-judgment#later> cascade:stateOfRecord <${other}> ; cascade:stateInDocument <${document(other)}> .`,
       );
       assert.notEqual(
         joinedAllergy(writer).lead,
