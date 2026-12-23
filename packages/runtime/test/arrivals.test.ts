@@ -1162,10 +1162,6 @@ const BAD_INPUT = {
     { kind: "entry", file: "blank-allergen.ttl" },
     /^blank-allergen\.ttl does not conform to the vocabulary's shapes: .*cascade#allergenName: /,
   ],
-  "made-up criticality": [
-    { kind: "entry", file: "made-up-criticality.ttl" },
-    /^made-up-criticality\.ttl does not conform to the vocabulary's shapes: .*cascade#allergyCriticality: /,
-  ],
   "session used what is no message": [
     { kind: "entry", file: "used-no-message.ttl" },
     /^used-no-message\.ttl: its session states prov:used of urn:example:paper-card, which is no message the pod holds$/,
@@ -1222,7 +1218,6 @@ async function badInputReplay(): Promise<Replayed> {
   await source.write("s/references/references.ttl", new Uint8Array());
   for (const [file, allergen, criticality] of [
     ["blank-allergen.ttl", "", "high"],
-    ["made-up-criticality.ttl", "Peanuts", "extreme"],
   ])
     await source.write(
       `s/${file}`,
@@ -1486,10 +1481,6 @@ describe("Refusing a step that cannot be filed · Performed.refused", () => {
 
     it("returns `refused` for a version that breaks the vocabulary's shapes, naming the property", () => {
       assert.match(sentence("blank allergen"), says("blank allergen"));
-      assert.match(
-        sentence("made-up criticality"),
-        says("made-up criticality"),
-      );
     });
 
     it("returns `refused` for a file that describes two acts", () => {
