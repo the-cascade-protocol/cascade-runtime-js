@@ -92,8 +92,8 @@ const CASES: readonly [string, Expected][] = [
     "judged-erroneous/left-out-because-of-the-judgment.tsv",
   ],
   [
-    "a record whose current revision an import judged erroneous brought is in no entry",
-    "an-import-judged-erroneous/left-out-with-the-import.tsv",
+    "a record whose current version only documents judged erroneous state is in no entry",
+    "a-document-judged-erroneous/left-out-with-the-document.tsv",
   ],
   [
     "a record whose profile is judged both about and not about the subject is in no entry",

@@ -145,14 +145,18 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
     ),
     [joined],
   );
-  // A Before that places b's revision behind a's: a leads.
+  // A Before that places b's state behind a's: a leads.
   const placed = await take(
     "judgments/before.ttl",
-    `:before a cascade:Judgment ; cascade:verdict cascade:Before ;
-       prov:hadMember :bR , :aR2 ; cascade:earlierMember :bR ;
+    `:bDocument cascade:statesVersion :bV . :aDocument cascade:statesVersion :aV2 .
+     :before a cascade:Judgment ; cascade:verdict cascade:Before ;
+       prov:hadMember :b , :a ;
+       cascade:earlierState <urn:x:before#earlier-state> ; cascade:laterState <urn:x:before#later-state> ;
        prov:wasAttributedTo :person ;
        prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
-       prov:generatedAtTime "2026-04-02T00:00:00Z"^^xsd:dateTime .`,
+       prov:generatedAtTime "2026-04-02T00:00:00Z"^^xsd:dateTime .
+     <urn:x:before#earlier-state> cascade:stateOfRecord :b ; cascade:stateInDocument :bDocument .
+     <urn:x:before#later-state> cascade:stateOfRecord :a ; cascade:stateInDocument :aDocument .`,
   );
   assert.deepEqual(placed, [againJoined]);
   // Its retraction gives the lead back to b.

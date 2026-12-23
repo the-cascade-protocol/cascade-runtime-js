@@ -151,9 +151,9 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       namedKeys({
         type: "array",
         ...named,
-        "x-cascade-property": ["cascade:earlierMember", "prov:hadMember"],
+        "x-cascade-property": ["cascade:fromMember", "prov:hadMember"],
       }),
-      [["members", ["cascade:earlierMember", "prov:hadMember"]]],
+      [["members", ["cascade:fromMember", "prov:hadMember"]]],
     );
     assert.deepEqual(namedKeys({ type: "string" }), []);
     assert.throws(

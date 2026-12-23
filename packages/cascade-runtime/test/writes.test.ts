@@ -90,6 +90,14 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
   /** The reference of a record's current revision, as a read gives it. */
   const currentOf = (record: string) =>
     pod.store.record(record)?.current?.revisionRef ?? "";
+  /** A record's state in the first document its current revision was read from, by the references a read gives. */
+  const stateOf = (record: string) => ({
+    record,
+    document:
+      pod.store
+        .entry(pod.store.record(record)?.entryRef ?? "")
+        ?.members.find(({ ref }) => ref === record)?.documentRefs?.[0] ?? "",
+  });
   /** The full name of an import the pod holds: a thing it holds that no reference names. */
   const importName = () => rows(pod.store.imports())[0]!.id;
   const entryOf = (kind: string, name: string) =>
@@ -404,7 +412,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     assert.equal(medication("amlodipine").status, statusBefore);
   });
 
-  it("places one revision before another, and the entry of the records a Same joined leads with the other; revisions of records no Same joins are filed too", async () => {
+  it("places one record's state before another's, and the entry of the records a Same joined leads with the other; states of records no Same joins are filed too", async () => {
     const [one] = lisinopril;
     const entry = () =>
       pod.store.entry(pod.store.record(one!.ref)?.entryRef ?? "");
@@ -417,8 +425,9 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     const written = await session.write.judge({
       id: id(),
       verdict: "before",
-      earlier: currentOf(leading),
-      later: currentOf(led),
+      members: [leading, led],
+      earlier: stateOf(leading),
+      later: stateOf(led),
     });
     assert.match(
       (written as { judgment: string }).judgment,
@@ -459,8 +468,9 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     const unjoined = await session.write.judge({
       id: id(),
       verdict: "before",
-      earlier: currentOf(amlodipine.ref),
-      later: revisionRef,
+      members: [amlodipine.ref, lab.ref],
+      earlier: stateOf(amlodipine.ref),
+      later: stateOf(lab.ref),
     });
     assert.match(
       (unjoined as { judgment: string }).judgment,
@@ -643,7 +653,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     );
   });
 
-  it("makes an import's records whose patient it does not hold the subject's by its `for`, leaves the reads as they were before it once that naming is retracted, and gives them back by a judge importedFor of the import", async () => {
+  it("makes an import's records whose patient it does not hold the subject's by its `for`, leaves the reads as they were before it once that naming is retracted, and gives them back by a judge importedFor of the import's documents", async () => {
     const base = "https://fhir.no-patient-held.invalid/r4";
     const files = pullFiles(
       {
@@ -722,7 +732,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
       id: id(),
       verdict: "importedFor",
       subject: pod.subject,
-      members: [imported.activity!],
+      members: [...(pod.store.import(imported.activity!)?.documents ?? [])],
     });
     assert.match((again as { judgment?: string }).judgment ?? "", /^judgment:/);
     assert.equal(reads(), named);
@@ -1185,11 +1195,26 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         Object.entries({
           id: id(),
           verdict: "before",
-          earlier: revisionRef,
-          later: currentOf(amlodipine.ref),
+          members: [lab.ref, amlodipine.ref],
+          earlier: stateOf(lab.ref),
+          later: stateOf(amlodipine.ref),
           ...over,
         }).filter(([key]) => key !== without),
       );
+
+    /** A document the lab result's current revision was not read from. */
+    const elsewhere = () => {
+      const documentsOf = (record: string) =>
+        pod.store
+          .entry(pod.store.record(record)?.entryRef ?? "")
+          ?.members.find(({ ref }) => ref === record)?.documentRefs ?? [];
+      const labs = documentsOf(lab.ref);
+      return (
+        [amlodipine.ref, allergy.ref, ...lisinopril.map(({ ref }) => ref)]
+          .flatMap(documentsOf)
+          .find((document) => !labs.includes(document)) ?? ""
+      );
+    };
 
     it("judge: a body of no shape, a thing the call does not take, and a bad name", async () => {
       await session.write.judge({
@@ -1344,30 +1369,62 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /^before takes later: .*It got none\.$/ },
         ],
         [
-          "a Before with members, which it does not take",
-          () => before({ members: [lisinopril[0]!.ref, lisinopril[1]!.ref] }),
-          { refused: /^before takes no members: its keys are / },
+          "a Before that names no members",
+          () => before({}, "members"),
+          { refused: /^before takes members: .*It got none\.$/ },
         ],
         [
-          "a Before of one revision as both",
-          () => before({ later: revisionRef }),
+          "a Before of one state as both",
+          () => before({ members: [lab.ref], later: stateOf(lab.ref) }),
+          { refused: /is both/ },
+        ],
+        [
+          "a Before whose earlier state is of a revision",
+          () =>
+            before({
+              earlier: {
+                record: revisionRef,
+                document: stateOf(lab.ref).document,
+              },
+            }),
+          { refused: /is a revision/ },
+        ],
+        [
+          "a Before whose later state is in a record, not a document",
+          () =>
+            before({
+              later: { record: amlodipine.ref, document: allergy.ref },
+            }),
+          { refused: /is a record/ },
+        ],
+        [
+          "a Before whose state is of a record it does not name among its members",
+          () => before({ members: [lab.ref, lisinopril[0]!.ref] }),
+          { refused: /members/ },
+        ],
+        [
+          "a Before whose state is in a document that gave its record no state",
+          () =>
+            before({
+              earlier: { record: lab.ref, document: elsewhere() },
+            }),
           {
             refused:
-              /^before takes earlier and later that are two revisions: .* is both$/,
+              /no state: no import states that the document gives a version of that record/,
           },
         ],
         [
-          "a Before whose earlier is a record",
-          () => before({ earlier: allergy.ref }),
-          {
-            refused:
-              /is a record: before's earlier is a revision, named by a revision: reference or a full name$/,
-          },
+          "an Erroneous over a revision",
+          () => judgeBody({ verdict: "erroneous", members: [revisionRef] }),
+          { refused: /is a revision/ },
         ],
         [
-          "a Before whose later is a patient profile",
-          () => before({ later: profileRef }),
-          { refused: /is a profile: before's later is a revision/ },
+          "an Erroneous over an import",
+          () => judgeBody({ verdict: "erroneous", members: [importName()] }),
+          {
+            refused:
+              /has no reference: erroneous's members are records or documents, named by/,
+          },
         ],
         [
           "a link that names no from",
@@ -1510,9 +1567,12 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /already holds.*no call/ },
         ],
         [
-          "an import's full name for a Same's member: an import, which only importedFor takes",
+          "an import's full name for a Same's member: an import, which no judgment takes",
           () => judgeBody({ members: [importName(), lisinopril[0]!.ref] }),
-          { refused: /is an import: same's members are records, named by/ },
+          {
+            refused:
+              /is held by the pod and has no reference: same's members are records, named by/,
+          },
         ],
         [
           "a record for an importedFor's member",
@@ -1522,9 +1582,19 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
               subject: pod.refs.of(pod.subject),
               members: [lisinopril[0]!.ref],
             }),
+          { refused: /is a record: importedFor's members are documents/ },
+        ],
+        [
+          "an import for an importedFor's member",
+          () =>
+            judgeBody({
+              verdict: "importedFor",
+              subject: pod.refs.of(pod.subject),
+              members: [importName()],
+            }),
           {
             refused:
-              /is a record: importedFor's members are imports, named by its full name/,
+              /has no reference: importedFor's members are documents, named by/,
           },
         ],
         [

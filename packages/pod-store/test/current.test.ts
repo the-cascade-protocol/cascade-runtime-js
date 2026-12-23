@@ -27,10 +27,8 @@ test("between revisions with no change time, the latest observation wins, whatev
   ]);
 });
 
-test("a revision an Erroneous names is never current, and a record with nothing left has none (C2)", async () => {
-  const store = await fixtureStore(
-    "a-revision-judged-erroneous-is-never-current",
-  );
+test("a revision holding a state an Erroneous names is never current, and a record with nothing left has none (C2)", async () => {
+  const store = await fixtureStore("a-state-judged-erroneous-is-never-current");
   assert.deepEqual(currentRevisions(store), ["revised revisedFirst"]);
 });
 
@@ -84,8 +82,8 @@ test("a tie falls to the least IRI (C2)", async () => {
   assert.deepEqual(currentRevisions(store), ["tie tieA"]);
 });
 
-test("a ClockDiscounted ranks every revision its act generated as carrying no observation time (C7)", async () => {
-  const store = await fixtureStore("an-act-whose-clock-is-discounted");
+test("a ClockDiscounted ranks every revision from the documents it names as carrying no observation time (C7)", async () => {
+  const store = await fixtureStore("a-document-whose-clock-is-discounted");
   assert.deepEqual(currentRevisions(store), [
     "asthma asthmaOnTheSkewedClock",
     "eczema eczemaOnTheSkewedClock",
@@ -104,8 +102,11 @@ test("a Before filed later is worked out for its record alone, and a retraction 
     store,
     "judgments.ttl",
     `:person a prov:Person .
-     :bBeforeA a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :b , :a ; cascade:earlierMember :b ;
-       prov:wasAttributedTo :person .`,
+     :bBeforeA a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :record ;
+       cascade:earlierState <urn:x:bBeforeA#earlier-state> ; cascade:laterState <urn:x:bBeforeA#later-state> ;
+       prov:wasAttributedTo :person .
+     <urn:x:bBeforeA#earlier-state> cascade:stateOfRecord :record ; cascade:stateInDocument :february .
+     <urn:x:bBeforeA#later-state> cascade:stateOfRecord :record ; cascade:stateInDocument :january .`,
   );
   const current = new CurrentRevisions(store.db);
   current.workOut(["urn:x:record"]);
