@@ -1376,7 +1376,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "a Before of one state as both",
           () => before({ members: [lab.ref], later: stateOf(lab.ref) }),
-          { refused: /is both/ },
+          {
+            refused:
+              /^before takes earlier and later that are two states: .* is both$/,
+          },
         ],
         [
           "a Before whose earlier state is of a revision",
@@ -1387,7 +1390,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
                 document: stateOf(lab.ref).document,
               },
             }),
-          { refused: /is a revision/ },
+          {
+            refused:
+              /^\S+ is a revision: before's record is a record, named by an @r reference or a full name$/,
+          },
         ],
         [
           "a Before whose later state is in a record, not a document",
@@ -1400,7 +1406,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "a Before whose state is of a record it does not name among its members",
           () => before({ members: [lab.ref, lisinopril[0]!.ref] }),
-          { refused: /members/ },
+          {
+            refused:
+              /^before's later is a state of .*, which is not among its members: a state's record is one of them$/,
+          },
         ],
         [
           "a Before whose state is in a document that gave its record no state",
@@ -1416,7 +1425,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         [
           "an Erroneous over a revision",
           () => judgeBody({ verdict: "erroneous", members: [revisionRef] }),
-          { refused: /is a revision/ },
+          {
+            refused:
+              /^\S+ is a revision: erroneous's members are records or documents, named by /,
+          },
         ],
         [
           "an Erroneous over an import",
