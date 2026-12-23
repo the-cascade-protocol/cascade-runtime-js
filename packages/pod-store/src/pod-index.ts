@@ -269,7 +269,9 @@ class Touched {
        WHERE activity.file >= ?`,
     );
     [this.#named] = each(
-      "SELECT DISTINCT member FROM judgment_member WHERE judgment IN (SELECT value FROM json_each(?))",
+      `WITH asked (iri) AS (SELECT value FROM json_each(?))
+       SELECT member FROM judgment_member WHERE judgment IN asked
+       UNION SELECT judged_entry_session FROM judgment WHERE iri IN asked AND judged_entry_session IS NOT NULL`,
     ) as [Statement];
     this.#by = each(
       "SELECT iri AS record FROM record WHERE iri IN (SELECT value FROM json_each(?))",

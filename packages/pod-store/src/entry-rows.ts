@@ -384,8 +384,7 @@ export class EntryRows {
                        WHERE read.revision = current.revision)
                OR EXISTS (SELECT 1 FROM revision_activity made
                           JOIN is_a session ON session.subject = made.activity AND session.class = 'cascade:HandEntrySession'
-                          JOIN judgment_member discount ON discount.member = made.activity
-                          JOIN persons_judgment judgment ON judgment.iri = discount.judgment
+                          JOIN persons_judgment judgment ON judgment.judged_entry_session = made.activity
                             AND judgment.verdict = 'cascade:ClockDiscounted'
                           WHERE made.revision = current.revision)) AS discounted,
               revision.source_changed_instant AS changed, revision.observed_as_of_instant AS observed,

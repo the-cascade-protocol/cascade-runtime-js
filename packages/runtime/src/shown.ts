@@ -192,28 +192,55 @@ const ACTS = [
 ];
 
 /**
- * Why a judgment of `verdicts` may not name `members` (N16): a revision, whose name holds its import's random name, or
- * an act, an import among them, whose name changes in a rebuild; an entry session, which no document holds, is named by
- * a ClockDiscounted or an Acknowledged itself. Nothing when it names none.
+ * Why a judgment may not name `members` (N16): a revision, whose name holds its import's random name, or an act, an
+ * import or an entry session among them, whose name changes in a rebuild and which PROV-O takes as no member. Nothing
+ * when it names none.
  */
 async function revisionOrActRefused(
   stated: StatedOf,
   members: readonly string[],
-  verdicts: readonly string[],
 ): Promise<string | undefined> {
   if (members.length === 0) return undefined;
   const of = await statedBy(stated, members);
-  const session = verdicts.some((verdict) =>
-    [`${CASCADE}ClockDiscounted`, `${CASCADE}Acknowledged`].includes(verdict),
-  );
   for (const member of members) {
     const triples = of(member);
     if (typed(triples, `${CASCADE}Revision`))
       return `${member} is a revision: a person's judgment names a record, a kept document or a state, never a revision, whose name changes in a rebuild`;
-    if (session && typed(triples, `${CASCADE}HandEntrySession`)) continue;
     if (ACTS.some((act) => typed(triples, act)))
-      return `${member} is an act: a person's judgment names the documents an import kept, never the import or another act, whose name changes in a rebuild`;
+      return `${member} is an act: a person's judgment names the documents an import kept, never the import or another act, whose name changes in a rebuild; an entry session is named by cascade:judgedEntrySession`;
   }
+  return undefined;
+}
+
+const JUDGED_ENTRY_SESSION = `${CASCADE}judgedEntrySession`;
+
+/**
+ * Why the entry session a judgment names (cascade:judgedEntrySession, C7, A19) is refused: one named by other than a
+ * ClockDiscounted or an Acknowledged of cascade:ClockBehind, more than one, one that is no entry session, or one named
+ * beside a member. Nothing when it names none, or one as the rules take it.
+ */
+async function sessionRefused(
+  stated: StatedOf,
+  sessions: readonly Triple[2][],
+  verdicts: readonly string[],
+  kinds: readonly string[],
+  members: readonly string[],
+): Promise<string | undefined> {
+  if (sessions.length === 0) return undefined;
+  const takes =
+    verdicts.includes(`${CASCADE}ClockDiscounted`) ||
+    (verdicts.includes(`${CASCADE}Acknowledged`) &&
+      kinds.includes(`${CASCADE}ClockBehind`));
+  if (!takes)
+    return `only a ClockDiscounted, or an Acknowledged of cascade:ClockBehind, names an entry session (cascade:judgedEntrySession)`;
+  const [session] = sessions;
+  if (sessions.length !== 1 || session?.termType !== "NamedNode")
+    return `a judgment names one entry session (cascade:judgedEntrySession): it names ${sessions.map(written).join(", ")}`;
+  if (members.length > 0)
+    return `a judgment that names an entry session (cascade:judgedEntrySession) names no member: it names ${members.join(", ")}`;
+  const of = await statedBy(stated, [session.value]);
+  if (!typed(of(session.value), `${CASCADE}HandEntrySession`))
+    return `${session.value} is no entry session (cascade:HandEntrySession): cascade:judgedEntrySession names one`;
   return undefined;
 }
 
@@ -436,14 +463,15 @@ async function basisRefused(
  * finding, whatever the verdict, and for an Acknowledged, one that names no one kind of warning or a member that is a
  * version, a revision, a judgment or a matcher judgment assertion, or, of a kind that is about a pair, other than two
  * records; any other verdict that names a kind of warning; else its triples with the document each member was shown
- * from, and none the input states for the judgment itself. A member the pod does not hold is kept: it names no
+ * from and, for each state it names, every kept document that states a version of the state's record now, and none
+ * the input states for the judgment itself: the filing writes these once, and nothing that reads the file adds any. A member the pod does not hold is kept: it names no
  * document, and a restore or a rebuild may bring it back. `changed` is false when those are the triples it was given.
  * `stated` reads the pod's files, `held` the store kept beside the pod for the documents each member was shown from. `shapes` are the vocabulary's, which say whose a basis is.
  * `kinds` reads the kinds of warning the vocabulary names, the concepts of cascade:FindingForReviewKinds, and is called
  * only for a judgment that is an Acknowledged or names a kind.
  */
 export async function judgmentFiled(
-  held: Pick<CorePod, "shownFrom">,
+  held: Pick<CorePod, "shownFrom" | "statingDocuments">,
   triples: readonly Triple[],
   given: StatedOf,
   shapes: () => Promise<Pick<Shapes, "resultsOf">>,
@@ -522,7 +550,16 @@ export async function judgmentFiled(
   const acknowledged = verdicts.includes(`${CASCADE}Acknowledged`);
   const named =
     (await memberRefused(stated, members, acknowledged)) ??
-    (await revisionOrActRefused(stated, members, verdicts)) ??
+    (await revisionOrActRefused(stated, members)) ??
+    (await sessionRefused(
+      stated,
+      triples.flatMap(([s, p, o]) =>
+        s.value === judgment && p.value === JUDGED_ENTRY_SESSION ? [o] : [],
+      ),
+      verdicts,
+      of(`${CASCADE}answersWarningOfKind`),
+      members,
+    )) ??
     (await statesRefused(stated, triples, judgment, verdicts, members));
   if (named !== undefined) return { refused: named };
   const answered = triples.flatMap(([s, p, o]) =>
@@ -557,12 +594,26 @@ export async function judgmentFiled(
       };
   }
   const added: Triple[] = [];
-  if (verdicts.some(sawVersions)) {
-    const shown = await held.shownFrom(members);
-    const documents = new Set([...shown.values()].flatMap((from) => [...from]));
-    for (const document of documents)
-      added.push([iri(judgment), iri(`${PROV}wasDerivedFrom`), iri(document)]);
-  }
+  const documents = new Set<string>();
+  if (verdicts.some(sawVersions))
+    for (const from of (await held.shownFrom(members)).values())
+      for (const document of from) documents.add(document);
+  const stateRecords = [
+    ...new Set(
+      [JUDGED_STATE, EARLIER_STATE, LATER_STATE]
+        .flatMap((link) => of(link))
+        .flatMap((node) =>
+          triples.flatMap(([s, p, o]) =>
+            s.value === node && p.value === STATE_OF_RECORD ? [o.value] : [],
+          ),
+        ),
+    ),
+  ];
+  if (stateRecords.length > 0)
+    for (const document of await held.statingDocuments(stateRecords))
+      documents.add(document);
+  for (const document of documents)
+    added.push([iri(judgment), iri(`${PROV}wasDerivedFrom`), iri(document)]);
   const filed = [...kept, ...added];
   const key = (triple: Triple) => triple.map(written).join(" ");
   const before = new Set(triples.map(key));

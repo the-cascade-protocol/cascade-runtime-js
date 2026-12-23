@@ -59,7 +59,7 @@ export async function fileCreation(context: StepContext): Promise<void> {
 export async function fileJudgment(
   context: StepContext,
   judgment: StepFile,
-  store: Pick<CorePod, "shownFrom">,
+  store: Pick<CorePod, "shownFrom" | "statingDocuments">,
   shapes: () => Promise<Shapes>,
   recorder: string | null,
 ): Promise<{ filed: string; action: "judge" | "annotate" | "retract" }> {

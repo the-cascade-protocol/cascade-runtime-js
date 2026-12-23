@@ -110,8 +110,8 @@ export class CurrentRevisions {
        FROM temp.current_at at
        CROSS JOIN revision ON revision.record = at.record
        CROSS JOIN revision_activity made ON made.revision = revision.iri
-       CROSS JOIN judgment_member member ON member.member = made.activity
-       CROSS JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:ClockDiscounted'
+       CROSS JOIN persons_judgment judgment ON judgment.judged_entry_session = made.activity
+         AND judgment.verdict = 'cascade:ClockDiscounted'
        WHERE EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = made.activity AND is_a.class = 'cascade:HandEntrySession')`,
     );
     this.#documents = db.prepare(

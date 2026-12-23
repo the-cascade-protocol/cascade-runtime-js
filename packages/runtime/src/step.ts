@@ -150,6 +150,8 @@ export interface HeldState {
   shownFrom(
     members: readonly string[],
   ): ReadonlyMap<string, ReadonlySet<string>>;
+  /** Each kept document that states a version of one of the records (cascade:statesVersion, A11). */
+  statingDocuments(records: readonly string[]): ReadonlySet<string>;
   /** The version of each series the pod names (M10), by series: of those its own files describe, the newest. */
   namedVersions(): ReadonlyMap<string, readonly string[]>;
   /**

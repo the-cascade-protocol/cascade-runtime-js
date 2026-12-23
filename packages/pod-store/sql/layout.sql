@@ -186,9 +186,11 @@ CREATE TABLE judgment (
   matcher_rule            TEXT,       -- cascade:matcherRule
   justification           TEXT,       -- cascade:justification
   answers_warning_of_kind TEXT,       -- cascade:answersWarningOfKind
+  judged_entry_session    TEXT,       -- cascade:judgedEntrySession (an activity)
   file                    INTEGER NOT NULL REFERENCES file
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX judgment_attributed_to ON judgment (attributed_to);
+CREATE INDEX judgment_judged_entry_session ON judgment (judged_entry_session);
 
 -- The shape lets a judgment be made by more than one act.
 -- rows: each prov:wasGeneratedBy of a judgment (an activity)

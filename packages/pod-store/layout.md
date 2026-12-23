@@ -71,6 +71,7 @@ erDiagram
     TEXT matcher_rule "cascade:matcherRule"
     TEXT justification "cascade:justification"
     TEXT answers_warning_of_kind "cascade:answersWarningOfKind"
+    TEXT judged_entry_session "cascade:judgedEntrySession"
   }
   judgment_activity {
     TEXT judgment PK
@@ -269,6 +270,7 @@ erDiagram
   judgment }o--o| state : earlier_state
   judgment }o--o| state : later_state
   judgment }o--o| agent : about
+  judgment }o--o| activity : judged_entry_session
   state }o--o| record : record
   state }o--o| document : document
   matcher_assertion }o--o| judgment : judgment

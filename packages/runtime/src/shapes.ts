@@ -13,6 +13,7 @@ import {
 } from "./sparql-constraints.js";
 import type { Store, StoreFactory } from "./store.js";
 
+const SH_VIOLATION = "http://www.w3.org/ns/shacl#Violation";
 const ONTOLOGIES = "ontologies/";
 const SHAPES = ".shapes.ttl";
 const DERIVATIONS = "queries/derivations/";
@@ -244,9 +245,10 @@ export class Shapes {
     ));
   }
 
-  /** Each result, as a line naming its focus node, its path and its message. */
+  /** Each result of severity Violation, as a line naming its focus node, its path and its message: a warning refuses nothing. */
   async resultLines(triples: readonly Triple[]): Promise<string[]> {
     return (await this.results(triples))
+      .filter(({ severity }) => severity.value === SH_VIOLATION)
       .map(
         (result) =>
           `${result.focusNode.value} ${result.path?.value ?? ""}: ${result.message.join(" ") || result.sourceConstraintComponent.value}`,
