@@ -1,6 +1,7 @@
 import type { CorePod } from "./core-pod.js";
+import { stateNodeName } from "./names.js";
 import { counted } from "./probe.js";
-import { iri, RDF, type Triple, written } from "./rdf.js";
+import { iri, RDF, type Term, type Triple, written } from "./rdf.js";
 import type { ShapeResult, Shapes } from "./shapes.js";
 
 /** What the pod's files state of some subjects (`HeldState.statedOf`). */
@@ -178,9 +179,226 @@ async function memberRefused(
         ["assertion", "a matcher judgment assertion"],
       ] as const)
         if (is(member, kept))
-          return `${member} is ${what}: an Acknowledged names records, documents or acts, never ${what}`;
+          return `${member} is ${what}: an Acknowledged names records or documents, never ${what}`;
   }
   return undefined;
+}
+
+/** The classes of an act, which no judgment names as a member: PROV-O takes no activity as one (N16). */
+const ACTS = [
+  `${PROV}Activity`,
+  `${CASCADE}DocumentImport`,
+  `${CASCADE}HandEntrySession`,
+  `${CASCADE}MatcherRun`,
+];
+
+/**
+ * Why a judgment may not name `members` (N16): a revision, whose name holds its import's random name, or an act, an
+ * import or an entry session among them, whose name changes in a rebuild and which PROV-O takes as no member. Nothing
+ * when it names none.
+ */
+async function revisionOrActRefused(
+  stated: StatedOf,
+  members: readonly string[],
+): Promise<string | undefined> {
+  if (members.length === 0) return undefined;
+  const of = await statedBy(stated, members);
+  for (const member of members) {
+    const triples = of(member);
+    if (typed(triples, `${CASCADE}Revision`))
+      return `${member} is a revision: a person's judgment names a record, a kept document or a state, never a revision, whose name changes in a rebuild`;
+    if (ACTS.some((act) => typed(triples, act)))
+      return `${member} is an act: a person's judgment names the documents an import kept, never the import or another act, whose name changes in a rebuild; an entry session is named by cascade:judgedEntrySession`;
+  }
+  return undefined;
+}
+
+const JUDGED_ENTRY_SESSION = `${CASCADE}judgedEntrySession`;
+
+/**
+ * Why the entry session a judgment names (cascade:judgedEntrySession, C7, A19) is refused: one named by other than a
+ * ClockDiscounted or an Acknowledged of cascade:ClockBehind, more than one, one that is no entry session, or one named
+ * beside a member. Nothing when it names none, or one as the rules take it.
+ */
+async function sessionRefused(
+  stated: StatedOf,
+  sessions: readonly Triple[2][],
+  verdicts: readonly string[],
+  kinds: readonly string[],
+  members: readonly string[],
+): Promise<string | undefined> {
+  if (sessions.length === 0) return undefined;
+  const takes =
+    verdicts.includes(`${CASCADE}ClockDiscounted`) ||
+    (verdicts.includes(`${CASCADE}Acknowledged`) &&
+      kinds.includes(`${CASCADE}ClockBehind`));
+  if (!takes)
+    return `only a ClockDiscounted, or an Acknowledged of cascade:ClockBehind, names an entry session (cascade:judgedEntrySession)`;
+  const [session] = sessions;
+  if (sessions.length !== 1 || session?.termType !== "NamedNode")
+    return `a judgment names one entry session (cascade:judgedEntrySession): it names ${sessions.map(written).join(", ")}`;
+  if (members.length > 0)
+    return `a judgment that names an entry session (cascade:judgedEntrySession) names no member: it names ${members.join(", ")}`;
+  const of = await statedBy(stated, [session.value]);
+  if (!typed(of(session.value), `${CASCADE}HandEntrySession`))
+    return `${session.value} is no entry session (cascade:HandEntrySession): cascade:judgedEntrySession names one`;
+  return undefined;
+}
+
+/** The links a judgment names its states by (N16), the one an Erroneous takes and the two a Before takes. */
+const JUDGED_STATE = `${CASCADE}judgedState`;
+const EARLIER_STATE = `${CASCADE}earlierState`;
+const LATER_STATE = `${CASCADE}laterState`;
+const STATE_OF_RECORD = `${CASCADE}stateOfRecord`;
+const STATE_IN_DOCUMENT = `${CASCADE}stateInDocument`;
+const STATES_VERSION = `${CASCADE}statesVersion`;
+
+/**
+ * Why the states the judgment `judgment` names are refused (C2, C3, N16, D4, D4b): a state that is not one record and
+ * one document; whose record is not among the members, or is a revision; whose document states no version of its record
+ * (cascade:statesVersion, A11), so gave it no state; a Before that names other than one earlier and one later state, one
+ * state as both, or members other than its states' records. Nothing when they are as the rules take them.
+ */
+async function statesRefused(
+  stated: StatedOf,
+  triples: readonly Triple[],
+  judgment: string,
+  verdicts: readonly string[],
+  members: readonly string[],
+): Promise<string | undefined> {
+  const of = (subject: string, predicate: string): Triple[2][] =>
+    triples.flatMap(([s, p, o]) =>
+      s.value === subject && p.value === predicate ? [o] : [],
+    );
+  const links = [JUDGED_STATE, EARLIER_STATE, LATER_STATE];
+  const named = links.flatMap((link) =>
+    of(judgment, link).map((node) => ({ link, node })),
+  );
+  const before = verdicts.includes(`${CASCADE}Before`);
+  if (before) {
+    const earlier = of(judgment, EARLIER_STATE).length;
+    const later = of(judgment, LATER_STATE).length;
+    if (earlier !== 1 || later !== 1)
+      return `a Before names one earlier state and one later state (cascade:earlierState, cascade:laterState): it names ${earlier} and ${later}`;
+  }
+  if (named.length === 0) return undefined;
+  const states: { link: string; record: string; document: string }[] = [];
+  for (const { link, node } of named) {
+    const records = of(node.value, STATE_OF_RECORD);
+    const documents = of(node.value, STATE_IN_DOCUMENT);
+    const [record] = records;
+    const [document] = documents;
+    if (
+      records.length !== 1 ||
+      documents.length !== 1 ||
+      record?.termType !== "NamedNode" ||
+      document?.termType !== "NamedNode"
+    )
+      return `${written(node)} is a state, one record and the one kept document that gave it (cascade:stateOfRecord, cascade:stateInDocument): it names ${records.length} and ${documents.length}`;
+    states.push({ link, record: record.value, document: document.value });
+  }
+  const records = [...new Set(states.map(({ record }) => record))];
+  const outside = records.find((record) => !members.includes(record));
+  if (outside !== undefined)
+    return `${outside} is the record of a state the judgment names, and not among its members: a state's record is one of them`;
+  if (before) {
+    const other = members.find((member) => !records.includes(member));
+    if (other !== undefined)
+      return `a Before's members are its states' records and no other: ${other} is neither state's`;
+    const [earlier, later] = [EARLIER_STATE, LATER_STATE].map((link) =>
+      states.find((state) => state.link === link),
+    );
+    if (
+      earlier !== undefined &&
+      later !== undefined &&
+      earlier.record === later.record &&
+      earlier.document === later.document
+    )
+      return `a Before names two states: ${earlier.record} as ${earlier.document} gave it is both`;
+  }
+  const byRecord = await statedBy(stated, records);
+  const revision = records.find((record) =>
+    typed(byRecord(record), `${CASCADE}Revision`),
+  );
+  if (revision !== undefined)
+    return `${revision} is a revision: a state is a record as a kept document gave it, never a revision`;
+  const documents = [...new Set(states.map(({ document }) => document))];
+  const byDocument = await statedBy(stated, documents);
+  const versions = [
+    ...new Set(
+      documents.flatMap((document) =>
+        byDocument(document).flatMap(([, p, o]) =>
+          p.value === STATES_VERSION ? [o.value] : [],
+        ),
+      ),
+    ),
+  ];
+  const byVersion = await statedBy(stated, versions);
+  for (const { record, document } of states) {
+    const gave = byDocument(document).some(
+      ([, p, o]) =>
+        p.value === STATES_VERSION &&
+        byVersion(o.value).some(
+          ([, q, of]) =>
+            q.value === `${PROV}specializationOf` && of.value === record,
+        ),
+    );
+    if (!gave)
+      return `${document} gave ${record} no state: no import states that the document gives a version of that record (cascade:statesVersion)`;
+  }
+  return undefined;
+}
+
+/** What an app writes in a state node's place to have the pod name it (N16): `<urn:cascade:this-judgment#…>`. */
+const THIS_JUDGMENT_NODE = "urn:cascade:this-judgment#";
+
+/**
+ * The judgment's triples with each state node named as N16 names it, from the judgment, the link, and the state's record
+ * and document: a blank node or a `<urn:cascade:this-judgment#…>` node is given that name, and an IRI that is not it is
+ * refused. The states are as `statesRefused` takes them.
+ */
+async function statesNamed(
+  triples: readonly Triple[],
+  judgment: string,
+): Promise<{ refused: string } | { triples: Triple[] }> {
+  const same = (a: Term, b: Term) =>
+    a.termType === b.termType && a.value === b.value;
+  const of = (subject: Term, predicate: string): Term | undefined =>
+    triples.find(([s, p]) => same(s, subject) && p.value === predicate)?.[2];
+  const renamed: [Term, Term][] = [];
+  for (const [s, p, node] of triples) {
+    if (
+      s.value !== judgment ||
+      s.termType !== "NamedNode" ||
+      ![JUDGED_STATE, EARLIER_STATE, LATER_STATE].includes(p.value)
+    )
+      continue;
+    const record = of(node, STATE_OF_RECORD);
+    const document = of(node, STATE_IN_DOCUMENT);
+    if (record === undefined || document === undefined) continue;
+    const name = await stateNodeName(
+      judgment,
+      p.value,
+      record.value,
+      document.value,
+    );
+    if (
+      node.termType === "BlankNode" ||
+      node.value.startsWith(THIS_JUDGMENT_NODE)
+    )
+      renamed.push([node, iri(name)]);
+    else if (node.value !== name)
+      return {
+        refused: `${written(node)} is a state named other than N16 names it: <${name}>. Name it so, or give it as a blank node or <${THIS_JUDGMENT_NODE}…> to have the pod name it`,
+      };
+  }
+  const named = (term: Term): Term =>
+    renamed.find(([from]) => same(from, term))?.[1] ?? term;
+  return {
+    triples: triples.map(
+      ([s, p, o]) => [named(s), p, named(o)] as unknown as Triple,
+    ),
+  };
 }
 
 /**
@@ -298,14 +516,15 @@ async function basisRefused(
  * finding, whatever the verdict, and for an Acknowledged, one that names no one kind of warning or a member that is a
  * version, a revision, a judgment or a matcher judgment assertion, or, of a kind that is about a pair, other than two
  * records; any other verdict that names a kind of warning; else its triples with the document each member was shown
- * from, and none the input states for the judgment itself. A member the pod does not hold is kept: it names no
+ * from and, for each state it names, every kept document that states a version of the state's record now, and none
+ * the input states for the judgment itself: the filing writes these once, and nothing that reads the file adds any. A member the pod does not hold is kept: it names no
  * document, and a restore or a rebuild may bring it back. `changed` is false when those are the triples it was given.
  * `stated` reads the pod's files, `held` the store kept beside the pod for the documents each member was shown from. `shapes` are the vocabulary's, which say whose a basis is.
  * `kinds` reads the kinds of warning the vocabulary names, the concepts of cascade:FindingForReviewKinds, and is called
  * only for a judgment that is an Acknowledged or names a kind.
  */
 export async function judgmentFiled(
-  held: Pick<CorePod, "shownFrom">,
+  held: Pick<CorePod, "shownFrom" | "statingDocuments">,
   triples: readonly Triple[],
   given: StatedOf,
   shapes: () => Promise<Pick<Shapes, "resultsOf">>,
@@ -382,8 +601,22 @@ export async function judgmentFiled(
       refused: `${entry} is an entry: a judgment is of records, never entries`,
     };
   const acknowledged = verdicts.includes(`${CASCADE}Acknowledged`);
-  const named = await memberRefused(stated, members, acknowledged);
+  const named =
+    (await memberRefused(stated, members, acknowledged)) ??
+    (await revisionOrActRefused(stated, members)) ??
+    (await sessionRefused(
+      stated,
+      triples.flatMap(([s, p, o]) =>
+        s.value === judgment && p.value === JUDGED_ENTRY_SESSION ? [o] : [],
+      ),
+      verdicts,
+      of(`${CASCADE}answersWarningOfKind`),
+      members,
+    )) ??
+    (await statesRefused(stated, triples, judgment, verdicts, members));
   if (named !== undefined) return { refused: named };
+  const nodes = await statesNamed(kept, judgment);
+  if ("refused" in nodes) return nodes;
   const answered = triples.flatMap(([s, p, o]) =>
     s.value === judgment && p.value === `${CASCADE}answersWarningOfKind`
       ? [o]
@@ -416,13 +649,27 @@ export async function judgmentFiled(
       };
   }
   const added: Triple[] = [];
-  if (verdicts.some(sawVersions)) {
-    const shown = await held.shownFrom(members);
-    const documents = new Set([...shown.values()].flatMap((from) => [...from]));
-    for (const document of documents)
-      added.push([iri(judgment), iri(`${PROV}wasDerivedFrom`), iri(document)]);
-  }
-  const filed = [...kept, ...added];
+  const documents = new Set<string>();
+  if (verdicts.some(sawVersions))
+    for (const from of (await held.shownFrom(members)).values())
+      for (const document of from) documents.add(document);
+  const stateRecords = [
+    ...new Set(
+      [JUDGED_STATE, EARLIER_STATE, LATER_STATE]
+        .flatMap((link) => of(link))
+        .flatMap((node) =>
+          triples.flatMap(([s, p, o]) =>
+            s.value === node && p.value === STATE_OF_RECORD ? [o.value] : [],
+          ),
+        ),
+    ),
+  ];
+  if (stateRecords.length > 0)
+    for (const document of await held.statingDocuments(stateRecords))
+      documents.add(document);
+  for (const document of documents)
+    added.push([iri(judgment), iri(`${PROV}wasDerivedFrom`), iri(document)]);
+  const filed = [...nodes.triples, ...added];
   const key = (triple: Triple) => triple.map(written).join(" ");
   const before = new Set(triples.map(key));
   const changed =

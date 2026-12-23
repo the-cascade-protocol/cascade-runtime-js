@@ -201,6 +201,41 @@ describe("whether an act in a snapshot's ancestry filed findings no person answe
       [true, false],
     );
   });
+
+  it("is false of a finding on an entry session's revision the person acknowledged on its session, and on a connect's revision acknowledged on the server's record, a finding of another kind on another of its revisions notwithstanding (A19)", async () => {
+    const act = (name: string, kind: string, target: string) =>
+      `:${name} a cascade:${kind} , prov:Activity .
+       :${name}Snapshot a cascade:Snapshot ; prov:wasGeneratedBy :${name} ; cascade:fileAddedToSet "${name}.ttl" .
+       :${target} a cascade:Revision ; cascade:revisionOf :${target}Record ; prov:wasGeneratedBy :${name} .
+       :${target}Record a cascade:ProblemOrDiagnosis .
+       :${name}Finding a cascade:FindingForReview ; oa:hasBody cascade:ClockBehind ; oa:hasTarget :${target} .`;
+    const acknowledged = (name: string, said: string) =>
+      `:${name}Answer a cascade:Judgment ; cascade:verdict cascade:Acknowledged ;
+         cascade:answersWarningOfKind cascade:ClockBehind ; ${said} ; prov:wasAttributedTo :person .`;
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "acts.ttl",
+      `@prefix oa: <http://www.w3.org/ns/oa#> .
+       :person a prov:Person .
+       ${act("entered", "HandEntrySession", "enteredRevision")}
+       ${acknowledged("entered", "cascade:judgedEntrySession :entered")}
+       ${act("connected", "ConnectToServer", "connectedRevision")}
+       ${acknowledged("connected", "prov:hadMember :connectedRevisionRecord")}
+       :connectedOnTime a cascade:Revision ; cascade:revisionOf :onTimeRecord ; prov:wasGeneratedBy :connected .
+       :onTimeRecord a cascade:ProblemOrDiagnosis .
+       :laterFinding a cascade:FindingForReview ; oa:hasBody cascade:SourceReportedOlderStates ; oa:hasTarget :connectedOnTime .
+       ${act("unanswered", "ConnectToServer", "unansweredRevision")}`,
+    );
+    workOutAll(store);
+    const held = new StoreHeld(store);
+    assert.deepEqual(
+      ["entered", "connected", "unanswered"].map((name) =>
+        held.filedUnanswered(`urn:x:${name}Snapshot`, [`${name}.ttl`]),
+      ),
+      [false, false, true],
+    );
+  });
 });
 
 describe("the profiles held back", () => {

@@ -489,7 +489,8 @@ export class Includes {
          SELECT asked.entry, asked.record, said.judgment
          FROM asked CROSS JOIN revision ON revision.record = asked.record
          CROSS JOIN judgment_member said ON said.member = revision.iri)
-       SELECT asked.entry, asked.record, j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, j.earlier_member,
+       SELECT asked.entry, asked.record, j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member,
+              (SELECT min(held.revision) FROM state_revision held WHERE held.state = j.earlier_state) AS earlier_member,
               (SELECT json_group_array(each.member) FROM judgment_member each WHERE each.judgment = j.iri) AS members
        FROM asked
        LEFT JOIN named ON named.entry = asked.entry AND named.record = asked.record

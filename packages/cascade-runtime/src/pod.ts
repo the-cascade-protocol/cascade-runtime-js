@@ -1351,9 +1351,9 @@ class OpenPod implements Pod {
   }
 
   /**
-   * The person's ImportedFor of the import `activity`, filed as the session's judge call of the importedFor arm, which
-   * leaves its own audit record: its reference. The naming was checked before the import wrote, so a refusal here says
-   * the runtime is broken.
+   * The person's ImportedFor of the documents the import `activity` kept, never the import, whose name a rebuild changes
+   * (M2c), filed as the session's judge call of the importedFor arm, which leaves its own audit record: its reference.
+   * The naming was checked before the import wrote, so a refusal here says the runtime is broken.
    */
   async #nameImport(
     session: Session,
@@ -1364,7 +1364,7 @@ class OpenPod implements Pod {
       id: naming.id,
       verdict: "importedFor",
       subject: naming.subject,
-      members: [activity],
+      members: this.store.import(activity)?.documents ?? [],
     } as never)) as { judgment?: string; refused?: string };
     if (answered.judgment === undefined)
       throw new Error(

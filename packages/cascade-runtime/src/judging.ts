@@ -37,6 +37,7 @@ export interface Judging {
     | "judge"
     | "refuseCall"
     | "shownFrom"
+    | "statingDocuments"
     | "statedOf"
     | "vocabularyShapes"
     | "findingKinds"

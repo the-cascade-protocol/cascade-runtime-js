@@ -13,6 +13,7 @@ import { CurrentRevisions } from "./current.js";
 import { PodMatcher, takeable } from "./matcher.js";
 import { lensBasisOf, SCHEMA as TABLES, takeTables } from "./tables.js";
 import { heldBackProfiles } from "./profiles.js";
+import { clockAnswered } from "./clock-answered.js";
 import { long, short } from "./terms.js";
 
 /** Several rows of a query as cells. */
@@ -49,6 +50,7 @@ export class StoreHeld implements HeldState {
   readonly #kinds: Statement;
   readonly #current: Statement;
   readonly #shownFrom: Statement;
+  readonly #statingDocuments: Statement;
   readonly #named: Statement;
   readonly #syncOf: Statement;
   readonly #made: Statement;
@@ -168,6 +170,11 @@ export class StoreHeld implements HeldState {
          JOIN revision ON revision.iri = asked.iri
          LEFT JOIN revision_document document ON document.revision = revision.iri`,
     );
+    this.#statingDocuments = db.prepare(
+      `SELECT DISTINCT said.document FROM (${asked}) asked
+         JOIN version ON version.record = asked.iri
+         JOIN document_states_version said ON said.version = version.iri`,
+    );
     db.exec(TABLES);
     // A matcher Same an assertion no act invalidated keeps, and a version of a series it used that is not the one named.
     this.#namedOverUsed = db.prepare(
@@ -191,7 +198,10 @@ export class StoreHeld implements HeldState {
          AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = assertion.iri)
        ORDER BY assertion.iri`,
     );
-    // A judgment stands when no act invalidates it and no judgment replaces it that no act invalidates.
+    // A clock finding (oa:hasBody cascade:ClockBehind) targeting a revision the act generated is answered when, for that
+    // revision, a person's judgment that stands answers it (A19), as `CLOCK_ANSWERED` reads one; a judgment stands when
+    // no act invalidates it and no judgment replaces it that no act invalidates. A finding of another kind on one of the
+    // act's revisions, such as a later import's SourceReportedOlderStates, is no clock finding and leaves it answered.
     this.#filedUnanswered = db.prepare(
       `WITH RECURSIVE line (snapshot) AS (
          SELECT ? UNION SELECT snapshot.first_parent FROM line JOIN snapshot ON snapshot.iri = line.snapshot
@@ -199,16 +209,11 @@ export class StoreHeld implements HeldState {
        SELECT 1 FROM line
        JOIN snapshot ON snapshot.iri = line.snapshot
        JOIN snapshot_file added ON added.snapshot = snapshot.iri AND added.path IN (SELECT value FROM json_each(?))
-       WHERE NOT EXISTS (
-         SELECT 1 FROM judgment_member named JOIN judgment answer ON answer.iri = named.judgment
-         JOIN is_a person ON person.subject = answer.attributed_to AND person.class = 'prov:Person'
-         WHERE named.member = snapshot.activity
-           AND ((answer.verdict = 'cascade:Acknowledged' AND answer.answers_warning_of_kind = 'cascade:ClockBehind')
-                OR answer.verdict = 'cascade:ClockDiscounted')
-           AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = answer.iri)
-           AND NOT EXISTS (
-             SELECT 1 FROM judgment_replaces replacing WHERE replacing.replaced = answer.iri
-               AND NOT EXISTS (SELECT 1 FROM activity_invalidated undone WHERE undone.thing = replacing.judgment)))
+       JOIN revision_activity generated ON generated.activity = snapshot.activity
+       JOIN other finding ON finding.predicate = 'oa:hasTarget' AND finding.object = generated.revision
+       WHERE EXISTS (SELECT 1 FROM other body WHERE body.subject = finding.subject AND body.predicate = 'oa:hasBody'
+                     AND body.object = 'cascade:ClockBehind')
+         AND NOT ${clockAnswered("finding.object")}
        LIMIT 1`,
     );
     this.#patients = db.prepare(
@@ -261,6 +266,14 @@ export class StoreHeld implements HeldState {
       found.set(member, documents);
     }
     return found;
+  }
+
+  statingDocuments(records: readonly string[]): ReadonlySet<string> {
+    return new Set(
+      this.#statingDocuments
+        .all(JSON.stringify(records.map(short)))
+        .map((row) => long(String(row["document"]))),
+    );
   }
 
   namedVersions(): ReadonlyMap<string, readonly string[]> {

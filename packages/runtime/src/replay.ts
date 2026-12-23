@@ -183,47 +183,6 @@ async function storyCall(
   };
 }
 
-const SETTING = /<urn:cascade:revision-setting:([^>]+)>/g;
-const SETTING_IN_JSON = /(?<=")urn:cascade:revision-setting:([^"]+)(?=")/g;
-
-/**
- * A judgment's Turtle with each <urn:cascade:revision-setting:{version}> made the one revision that sets the version: a
- * revision's name depends on its run, so a story cannot write it. A JSON body names one as the string
- * "urn:cascade:revision-setting:{version}", and has it made the revision's full name. A version no revision sets, or
- * several do, is the story's mistake, and throws.
- */
-async function revisionsNamed(
-  story: Pick<StorySide, "layout" | "newStore">,
-  pod: CorePod,
-  bytes: Uint8Array,
-  json = false,
-): Promise<Uint8Array> {
-  const pattern = json ? SETTING_IN_JSON : SETTING;
-  const text = new TextDecoder().decode(bytes);
-  const named = new Map<string, string>();
-  for (const [placeholder, version = ""] of text.matchAll(pattern)) {
-    if (named.has(placeholder)) continue;
-    const { rows } = await selectedOver(
-      story,
-      pod,
-      `SELECT DISTINCT ?revision WHERE { ?revision <https://ns.cascadeprotocol.org/cascade#version> <${version}> }`,
-    );
-    const [only] = rows;
-    const revision = only?.get("revision")?.value;
-    if (rows.length !== 1 || revision === undefined)
-      throw new Error(
-        `the ${json ? "write body" : "judgment's Turtle"} names the revision setting ${version}, which ${rows.length} revisions set, not one`,
-      );
-    named.set(placeholder, json ? revision : `<${revision}>`);
-  }
-  return new TextEncoder().encode(
-    text.replace(
-      pattern,
-      (placeholder) => named.get(placeholder) ?? placeholder,
-    ),
-  );
-}
-
 /**
  * The query's rows over every file of the writer's pod: a story names what it judges by what the pod holds, so it reads
  * the pod whole, as no app does.
@@ -243,32 +202,6 @@ async function selectedOver(
   } finally {
     union.store.free?.();
   }
-}
-
-const ACT_OF_STEP = /<urn:cascade:act-of-step:([^>]+)>/g;
-
-/**
- * A judgment's Turtle with each <urn:cascade:act-of-step:{step}> made the act the step so named performed: an act's name
- * is random, so a story cannot write it. A step that performed no act, or none before this one, is the story's mistake,
- * and throws.
- */
-function actsNamed(
-  story: StorySide,
-  bytes: Uint8Array,
-  steps: Readonly<Record<string, string>> = {},
-): Uint8Array {
-  return new TextEncoder().encode(
-    new TextDecoder()
-      .decode(bytes)
-      .replace(ACT_OF_STEP, (_placeholder, step: string) => {
-        const act = story.activities.get(steps[step] ?? step);
-        if (act === undefined)
-          throw new Error(
-            `the judgment names the act of the step ${step}, which performed none before it`,
-          );
-        return `<${act}>`;
-      }),
-  );
 }
 
 /** The step happened when the story says. */
@@ -395,22 +328,13 @@ export const PERFORMERS: Performers = {
       pod,
       story,
       happened.file,
-      async (judgment) => {
-        const named = {
-          ...judgment,
-          bytes: await revisionsNamed(
-            story,
-            pod,
-            actsNamed(story, judgment.bytes, happened.steps),
-          ),
-        };
+      async (judgment) =>
         // N16 is the pod's own (core.judge); a story differs from an app only in keeping the times and prov:used it states.
-        return pod.judge(
-          named,
+        pod.judge(
+          judgment,
           story.runner,
           await storyCall(story, "judge", judgment),
-        );
-      },
+        ),
       "judge",
     );
   },
@@ -662,10 +586,7 @@ export class Replay {
     return withStoryFile(pod, story, happened.file, async (file) =>
       writer({
         pod,
-        file: {
-          ...file,
-          bytes: await revisionsNamed(story, pod, file.bytes, true),
-        },
+        file,
         call: happened.call,
         person: happened.nobody === true ? null : story.runner,
         subject: told.subject,

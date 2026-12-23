@@ -37,8 +37,8 @@ test("the lead is the member a person's Before does not place before another mem
   assert.equal(row("urn:x:clocksFirst")?.lead, "urn:x:shownFirst");
 });
 
-test("a member whose act's clock a person discounted stands beside the one observed last, and the least IRI leads", async () => {
-  const row = await rowOf("an-act-whose-clock-is-discounted");
+test("a member from a document whose clock a person discounted stands beside the one observed last, and the least IRI leads", async () => {
+  const row = await rowOf("a-document-whose-clock-is-discounted");
   assert.equal(
     row("urn:x:migrainePulledByThemLater")?.lead,
     "urn:x:migraineNotedOnTheSkewedClock",
@@ -104,27 +104,31 @@ test("the status comes from the latest change time among the members that state 
   assert.equal(row?.statusFrom, "urn:x:a2");
 });
 
-test("of two members the person entered, a Before places one behind the other in the lead", async () => {
+test("of two members, a Before of their states places one behind the other in the lead", async () => {
   // lead-member-candidates.rq: e1, observed last, is placed before e2, so e2 leads.
   const row = await joined(
     [
       condition(
         "e1",
         "",
-        `cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime`,
+        `prov:wasDerivedFrom :e1Document ; cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime`,
       ),
       condition(
         "e2",
         "",
-        `cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime`,
+        `prov:wasDerivedFrom :e2Document ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime`,
       ),
+      `:e1Document cascade:statesVersion :e1Version . :e2Document cascade:statesVersion :e2Version .`,
     ].join("\n"),
     ["e1", "e2"],
     `:e1First a cascade:Judgment ; cascade:verdict cascade:Before ;
-       prov:hadMember :e1Revision , :e2Revision ; cascade:earlierMember :e1Revision ;
+       prov:hadMember :e1 , :e2 ;
+       cascade:earlierState <urn:x:e1First#earlier-state> ; cascade:laterState <urn:x:e1First#later-state> ;
        prov:wasAttributedTo :person ;
        prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
-       prov:generatedAtTime "2026-03-02T00:00:00Z"^^xsd:dateTime .`,
+       prov:generatedAtTime "2026-03-02T00:00:00Z"^^xsd:dateTime .
+     <urn:x:e1First#earlier-state> cascade:stateOfRecord :e1 ; cascade:stateInDocument :e1Document .
+     <urn:x:e1First#later-state> cascade:stateOfRecord :e2 ; cascade:stateInDocument :e2Document .`,
   );
   assert.equal(row?.lead, "urn:x:e2");
 });

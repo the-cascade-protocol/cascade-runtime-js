@@ -63,6 +63,7 @@ const ARRIVED_AS = `${BRIDGE}arrivedAs`;
 const GENERATED_BY = `${PROV}wasGeneratedBy`;
 const STARTED = `${PROV}startedAtTime`;
 const USED = `${PROV}used`;
+const STATES_VERSION = `${CASCADE}statesVersion`;
 const DATE_TIME = `${XSD}dateTime`;
 const HAS_SELECTOR = "http://www.w3.org/ns/oa#hasSelector";
 const DRAFT = /^urn:cascade:output-(\d+)$/;
@@ -882,8 +883,8 @@ export class Revisions {
 
   /**
    * Whether an act in the first-parent ancestry of the writer's last snapshot filed one of the findings, by its path, that
-   * no person's judgment answers: neither an Acknowledged of its kind nor a ClockDiscounted of that act stands, each
-   * naming the act that filed it.
+   * no person's judgment answers: an Acknowledged of its kind or a ClockDiscounted standing over each document its
+   * revisions were derived from and each entry session that wrote one.
    */
   #firstParentsFiledUnanswered(findings: ReadonlySet<string>): boolean {
     const head = this.context.lastSnapshot;
@@ -1258,6 +1259,8 @@ export async function fileExport(
   let revisions: Revisions | undefined;
   let adaptersOf: AdaptersOf | undefined;
   const kept = new Map<string, Triple[]>();
+  // The version each kept document gives each record it states, whether its arrival wrote a revision or not (A11).
+  const statesVersion: Triple[] = [];
   const wentBack: WentBack[] = [];
   const served = new Set<string>();
   for (const [done, found] of documents.entries()) {
@@ -1310,6 +1313,8 @@ export async function fileExport(
     for (const { record, changeTimesDropped: dropped = [] } of arriving)
       for (const changeTime of dropped)
         changeTimesDropped.push({ record: record.value, changeTime });
+    for (const version of new Set(arriving.map(({ version }) => version.value)))
+      statesVersion.push([subject, iri(STATES_VERSION), iri(version)]);
     await timedAside("arrivals.revisions", async () => {
       await timedAside("arrivals.revisions.prepare", () =>
         held.prepare(arriving),
@@ -1404,6 +1409,7 @@ export async function fileExport(
         iri(USED),
         iri(document),
       ]),
+      ...statesVersion,
     ],
   });
   return {

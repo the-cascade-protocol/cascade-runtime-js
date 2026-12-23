@@ -91,16 +91,24 @@ test("a record the pod does not hold is not found", async () => {
   );
 });
 
-test("a judgment naming a record, or a revision of it, is listed with it once, says which revision a Before puts earlier, and does not stand once withdrawn", async () => {
+test("a judgment naming a record is listed with it once, says which revision holds the earlier state a Before names, and does not stand once withdrawn", async () => {
   const pod = await reads({
     ...TWO_ALLERGIES_AND_AN_ENTRY,
-    "j.ttl": `:same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a, :c ;
+    "j.ttl": `:bundle cascade:statesVersion :aV1, :bV1 .
+    :copy cascade:statesVersion :aV2, :cV1 .
+    :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a, :c ;
       prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-03T09:00:00Z"^^xsd:dateTime .
     :undo a prov:Activity ; prov:invalidated :same ; prov:wasAssociatedWith :alex .
-    :within a cascade:Judgment ; cascade:verdict cascade:Before ; cascade:earlierMember :aR2 ; prov:hadMember :aR1, :aR2 ;
+    :within a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :a ;
+      cascade:earlierState <urn:x:within#earlier-state> ; cascade:laterState <urn:x:within#later-state> ;
       prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-04T09:00:00Z"^^xsd:dateTime .
-    :across a cascade:Judgment ; cascade:verdict cascade:Before ; cascade:earlierMember :bR1 ; prov:hadMember :bR1, :cR1 ;
-      prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-05T09:00:00Z"^^xsd:dateTime .`,
+    <urn:x:within#earlier-state> cascade:stateOfRecord :a ; cascade:stateInDocument :copy .
+    <urn:x:within#later-state> cascade:stateOfRecord :a ; cascade:stateInDocument :bundle .
+    :across a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :b, :c ;
+      cascade:earlierState <urn:x:across#earlier-state> ; cascade:laterState <urn:x:across#later-state> ;
+      prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-05T09:00:00Z"^^xsd:dateTime .
+    <urn:x:across#earlier-state> cascade:stateOfRecord :b ; cascade:stateInDocument :bundle .
+    <urn:x:across#later-state> cascade:stateOfRecord :c ; cascade:stateInDocument :copy .`,
   });
   const listed = (record: string) =>
     pod
@@ -122,42 +130,48 @@ test("a judgment naming a record, or a revision of it, is listed with it once, s
   assert.deepEqual(listed("b"), [before("across", "bR1")]);
   assert.deepEqual(listed("c"), [same, before("across", "bR1")]);
 
-  // A record with three revisions, two Befores of its third and two Erroneous (one over a revision, one over the record and one): the
-  // members, as references, tell them apart. Named as a pod names things, so that each has a reference.
+  // A record with three revisions, each from a document of its own, a Before of two of its states and three Erroneous
+  // (one over the record and a document, one over a state, one naming what the pod has no reference for): the members,
+  // as references, tell them apart. Named as a pod names things, so that each has a reference.
   const u = (n: number, kind: string) =>
     `<urn:uuid:a000000${n}-0000-4000-8000-000000000000> a cascade:${kind}`;
+  const doc = (n: number) => `ni:///sha-256;AAAAAAA${n}${"A".repeat(35)}`;
+  const record = "urn:uuid:a0000000-0000-4000-8000-000000000000";
+  const judgment = (index: number, verdict: string, said: string) =>
+    `<urn:uuid:b000000${index}-0000-4000-8000-000000000000> a cascade:Judgment ; cascade:verdict cascade:${verdict} ;
+  ${said} ;
+  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-1${index}T09:00:00Z"^^xsd:dateTime .`;
+  const state = (index: number, link: string, n: number) =>
+    `<urn:uuid:b000000${index}-0000-4000-8000-000000000000#${link}> cascade:stateOfRecord <${record}> ; cascade:stateInDocument <${doc(n)}> .`;
   const named3 = await reads({
     "u.ttl": `${u(0, "AllergyOrIntolerance")} .
-${[1, 2, 3].map((n) => `${u(n, "Revision")} ; cascade:revisionOf <urn:uuid:a0000000-0000-4000-8000-000000000000> ; cascade:observedAsOf "2026-03-0${n}T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-0${n}T09:00:05Z"^^xsd:dateTime .`).join("\n")}
-${[
-  ["b1", "Before", [1, 3]],
-  ["b2", "Before", [2, 3]],
-  ["e1", "Erroneous", [1]],
-  ["e2", "Erroneous", [0, 2]],
-]
+${[1, 2, 3]
   .map(
-    ([id, verdict, members], index) =>
-      `<urn:uuid:b000000${index}-0000-4000-8000-000000000000> a cascade:Judgment ; cascade:verdict cascade:${verdict} ;
-  ${verdict === "Before" ? "cascade:earlierMember <urn:uuid:a0000003-0000-4000-8000-000000000000> ;" : ""}
-  prov:hadMember ${(members as number[]).map((n) => `<urn:uuid:a000000${n}-0000-4000-8000-000000000000>`).join(", ")} ;
-  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-1${index}T09:00:00Z"^^xsd:dateTime . # ${String(id)}`,
+    (
+      n,
+    ) => `${u(n, "Revision")} ; cascade:revisionOf <${record}> ; cascade:version <urn:x:v${n}> ; prov:wasDerivedFrom <${doc(n)}> ; cascade:observedAsOf "2026-03-0${n}T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-0${n}T09:00:05Z"^^xsd:dateTime .
+<urn:x:v${n}> prov:specializationOf <${record}> .
+<${doc(n)}> cascade:statesVersion <urn:x:v${n}> .`,
   )
   .join("\n")}
-<urn:uuid:b0000009-0000-4000-8000-000000000000> a cascade:Judgment ; cascade:verdict cascade:Erroneous ;
-  prov:hadMember <urn:uuid:a0000001-0000-4000-8000-000000000000>, :unnamed ;
-  prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-19T09:00:00Z"^^xsd:dateTime .`,
+${judgment(0, "Before", `prov:hadMember <${record}> ; cascade:earlierState <urn:uuid:b0000000-0000-4000-8000-000000000000#earlier-state> ; cascade:laterState <urn:uuid:b0000000-0000-4000-8000-000000000000#later-state>`)}
+${state(0, "earlier-state", 1)}
+${state(0, "later-state", 3)}
+${judgment(1, "Erroneous", `prov:hadMember <${record}>, <${doc(2)}>`)}
+${judgment(2, "Erroneous", `prov:hadMember <${record}> ; cascade:judgedState <urn:uuid:b0000002-0000-4000-8000-000000000000#judged-state>`)}
+${state(2, "judged-state", 2)}
+${judgment(9, "Erroneous", `prov:hadMember <${record}>, :unnamed`)}`,
   });
   const rows = named3
-    .record("urn:uuid:a0000000-0000-4000-8000-000000000000")
+    .record(record)
     ?.judgments.map(({ verdict, members }) => [
       verdict?.replace(C, ""),
       members,
     ]);
   assert.deepEqual(rows, [
-    ["Before", ["revision:a00000010000", "revision:a00000030000"]],
-    ["Before", ["revision:a00000020000", "revision:a00000030000"]],
-    ["Erroneous", ["revision:a00000010000"]],
-    ["Erroneous", ["allergy@r:a00000000000", "revision:a00000020000"]],
+    ["Before", ["allergy@r:a00000000000"]],
+    ["Erroneous", ["doc:000000000036", "allergy@r:a00000000000"]],
+    ["Erroneous", ["allergy@r:a00000000000"]],
     ["Erroneous", undefined], // a member with no reference leaves members out
   ]);
 });
@@ -353,7 +367,7 @@ test("a person's standing NotAbout keeps a profile from the subject, whatever Ab
 });
 
 const CLOCK = `:skewed a prov:Activity, cascade:DocumentImport .
-:r a cascade:Revision ; cascade:revisionOf :rec ; prov:wasGeneratedBy :skewed .
+:r a cascade:Revision ; cascade:revisionOf :rec ; prov:wasGeneratedBy :skewed ; prov:wasDerivedFrom :bundle .
 :rec a cascade:ProblemOrDiagnosis .
 :finn a prov:Person .
 :behind a cascade:FindingForReview ; oa:hasBody cascade:ClockBehind ; oa:hasTarget :r .`;
@@ -368,11 +382,11 @@ test("a finding that a writer's clock was behind waits on the person, naming its
   ]);
 });
 
-test("a person's acknowledgement of that kind naming the act answers the clock finding (A19)", async () => {
+test("a person's acknowledgement of that kind naming the revision's document answers the clock finding (A19)", async () => {
   const pod = await reads({
     "f.ttl": `${CLOCK}
     :ack a cascade:Judgment ; cascade:verdict cascade:Acknowledged ; cascade:answersWarningOfKind cascade:ClockBehind ;
-      prov:hadMember :skewed ; prov:wasAttributedTo :finn .`,
+      prov:hadMember :bundle ; prov:wasAttributedTo :finn .`,
   });
   assert.deepEqual(pod.review(), []);
 });
@@ -382,7 +396,7 @@ test("an acknowledgement of another kind answers no clock finding (A19)", async 
     "f.ttl": `${CLOCK}
     :ack a cascade:Judgment ; cascade:verdict cascade:Acknowledged ;
       cascade:answersWarningOfKind cascade:MatcherJudgmentsNoLongerReached ;
-      prov:hadMember :skewed ; prov:wasAttributedTo :finn .`,
+      prov:hadMember :bundle ; prov:wasAttributedTo :finn .`,
   });
   assert.equal(pod.review().length, 1);
 });

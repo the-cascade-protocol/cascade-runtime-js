@@ -64,7 +64,16 @@ function joinedAllergy(writer: Writer) {
         .prepare("SELECT revision FROM current WHERE record = ?")
         .get(record)?.["revision"],
     );
-  return { lead, other, current };
+  const document = (record: string) =>
+    String(
+      writer.index.store.db
+        .prepare(
+          `SELECT read.document FROM current JOIN revision_document read ON read.revision = current.revision
+           WHERE current.record = ? ORDER BY read.document LIMIT 1`,
+        )
+        .get(record)?.["document"],
+    );
+  return { lead, other, current, document };
 }
 
 /** Two allergy records of the writer's pod that are in two entries, which a Same joins. */
@@ -598,12 +607,15 @@ const SHAPES: Readonly<Record<string, Shape>> = {
       await judged(writer, same(twoAllergies(writer), "01").turtle);
     },
     work: async (writer) => {
-      const { lead, other, current } = joinedAllergy(writer);
-      const earlier = current(lead);
+      const { lead, other, document } = joinedAllergy(writer);
+      const id = `urn:uuid:${randomUUID()}`;
       await judged(
         writer,
-        `<urn:uuid:${randomUUID()}> a cascade:Judgment ; cascade:verdict cascade:Before ;
-  prov:hadMember <${earlier}>, <${current(other)}> ; cascade:earlierMember <${earlier}> ; ${stamped("02")} .`,
+        `<${id}> a cascade:Judgment ; cascade:verdict cascade:Before ;
+  prov:hadMember <${lead}>, <${other}> ;
+  cascade:earlierState <urn:cascade:this-judgment#earlier> ; cascade:laterState <urn:cascade:this-judgment#later> ; ${stamped("02")} .
+<urn:cascade:this-judgment#earlier> cascade:stateOfRecord <${lead}> ; cascade:stateInDocument <${document(lead)}> .
+<urn:cascade:this-judgment#later> cascade:stateOfRecord <${other}> ; cascade:stateInDocument <${document(other)}> .`,
       );
       assert.notEqual(
         joinedAllergy(writer).lead,

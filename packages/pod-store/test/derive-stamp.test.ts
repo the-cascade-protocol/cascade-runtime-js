@@ -48,6 +48,7 @@ const DERIVING = [
 const READING = [
   "browser.ts",
   "calls.ts",
+  "clock-answered.ts",
   "conformance.ts",
   "default-fields.generated.ts",
   "derive-stamp.ts",
@@ -105,6 +106,8 @@ const STAMPED: Readonly<Record<number, string>> = {
   23: "cbdf9d55e6c734e689b8a56dfa1c6fe43e5c956e3b20d99aa07516990e56195e",
   24: "847758208b55f608aadf390f780b48b21dd5af7bbbb866119f0ce040f0cc4ec7",
   25: "1fe86226685b2e3a46e2cf12d83dba6722b0415ff52dc99d91c35c6420593d87",
+  26: "a834568538c0a885398977385a6dcd28b69cdfe5bffe9d96883e75f2be809af0",
+  27: "3d54bb8009ec36bc74a9020eaf0b5821ce8ab2e2ac132deb456927d1bfe9f087",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

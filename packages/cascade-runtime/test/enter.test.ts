@@ -42,6 +42,8 @@ describe("A session enters records as JSON · session.write.enter", () => {
   after(() => pod.close());
 
   it("enters a resolved condition with an onset year and an allergy with a coded allergen, reads each back from its list by the references answered; the same body again answers them", async () => {
+    // The allergy's criticality is no FHIR code, which its shape says only at severity Warning: a warning refuses no
+    // entry, as an import with the same value is filed.
     const body = {
       id: firstId,
       records: [
@@ -59,6 +61,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
             allergenName: "Codeine phosphate",
             allergenCode: { system: RXNORM, code: "2670" },
             onsetDate: "2019-04",
+            allergyCriticality: "extreme",
           },
         },
       ],

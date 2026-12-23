@@ -103,10 +103,10 @@ for (const fixture of await fixtureNames(vocabulary.files))
     }
   });
 
-// C7, written as a person answers a clock finding: the discount after the pulls. Before it, the revision from the clock
-// that was behind is not current; filed, it stands beside the latest and the least IRI picks it; retracted, the
-// ranking is as it was.
-test("a ClockDiscounted filed after the pulls makes current a revision of the act that was not, and its retraction undoes it (C7)", async () => {
+// C7, written as a person answers a clock finding: the discount after the pulls. Before it, the revision from the
+// document whose clock was behind is not current; filed, it stands beside the latest and the least IRI picks it;
+// retracted, the ranking is as it was.
+test("a ClockDiscounted filed after the pulls makes current a revision of the document that was not, and its retraction undoes it (C7)", async () => {
   const index = new PodIndex(newPodStore(), unread, ADDRESS);
   const take = async (path: string, turtle: string) =>
     index.take([{ path, triples: await parsed(PREFIXES + turtle, path) }]);
@@ -121,6 +121,7 @@ test("a ClockDiscounted filed after the pulls makes current a revision of the ac
 :goutActive prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
 :goutResolved prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
 :aSkewed a cascade:Revision ; cascade:revisionOf :gout ; cascade:version :goutActive ; prov:wasGeneratedBy :skewedPull ;
+  prov:wasDerivedFrom :skewedBundle ;
   prov:generatedAtTime "2026-01-20T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-20T00:00:00Z"^^xsd:dateTime .
 :bLater a cascade:Revision ; cascade:revisionOf :gout ; cascade:version :goutResolved ; prov:wasGeneratedBy :theirPull ;
   prov:generatedAtTime "2026-01-25T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-25T00:00:00Z"^^xsd:dateTime .
@@ -129,7 +130,7 @@ test("a ClockDiscounted filed after the pulls makes current a revision of the ac
   assert.equal(current(), "urn:x:bLater");
   await take(
     "judgments/discounted.ttl",
-    `:discounted a cascade:Judgment ; cascade:verdict cascade:ClockDiscounted ; prov:hadMember :skewedPull ;
+    `:discounted a cascade:Judgment ; cascade:verdict cascade:ClockDiscounted ; prov:hadMember :skewedBundle ;
   prov:wasAttributedTo :person ; prov:generatedAtTime "2026-01-26T00:00:00Z"^^xsd:dateTime .`,
   );
   assert.equal(current(), "urn:x:aSkewed");
@@ -139,4 +140,55 @@ test("a ClockDiscounted filed after the pulls makes current a revision of the ac
   prov:startedAtTime "2026-01-27T00:00:00Z"^^xsd:dateTime .`,
   );
   assert.equal(current(), "urn:x:bLater");
+});
+
+// C8 and A11, written as a second writer's import arrives after a person's judgment: the document an Erroneous's state
+// is in is stated again by a later file, at a version the first did not state. The revision at that version is held by
+// the state too, so it is out of the ladder as soon as that file is taken, as a store built whole has it.
+test("a later file stating a new version for a document a judged state is in reaches the record, and the Erroneous passes over that version too (C8)", async () => {
+  const index = new PodIndex(newPodStore(), unread, ADDRESS);
+  const so: File[] = [];
+  const take = async (path: string, turtle: string) => {
+    const triples = await parsed(PREFIXES + turtle, path);
+    so.push([path, triples]);
+    await index.take([{ path, triples }]);
+    assert.deepEqual(
+      derived(index),
+      derived(await whole("", so, false)),
+      `after ${path}`,
+    );
+  };
+  const current = () =>
+    index.store.db
+      .prepare("SELECT revision FROM current WHERE record = 'urn:x:gout'")
+      .get()?.["revision"];
+  const revision = (name: string, version: string, day: string) =>
+    `:${name} a cascade:Revision ; cascade:revisionOf :gout ; cascade:version :${version} ;
+  prov:generatedAtTime "2026-01-${day}T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-${day}T00:00:00Z"^^xsd:dateTime .`;
+  await take(
+    "records.ttl",
+    `:subject a cascade:Subject .
+:gout a cascade:ProblemOrDiagnosis .
+:goutOld prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
+:goutResolved prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
+:goutActive prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
+${revision("first", "goutOld", "10")}
+${revision("second", "goutResolved", "15")}
+${revision("third", "goutActive", "20")}
+:person a prov:Person .`,
+  );
+  await take("imports/one.ttl", ":docOne cascade:statesVersion :goutActive .");
+  assert.equal(current(), "urn:x:third");
+  await take(
+    "judgments/wrong.ttl",
+    `:wrong a cascade:Judgment ; cascade:verdict cascade:Erroneous ; prov:hadMember :gout ; cascade:judgedState :wrongState ;
+  prov:wasAttributedTo :person ; prov:generatedAtTime "2026-01-26T00:00:00Z"^^xsd:dateTime .
+:wrongState cascade:stateOfRecord :gout ; cascade:stateInDocument :docOne .`,
+  );
+  assert.equal(current(), "urn:x:second");
+  await take(
+    "imports/two.ttl",
+    ":docOne cascade:statesVersion :goutResolved .",
+  );
+  assert.equal(current(), "urn:x:first");
 });

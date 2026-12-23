@@ -164,7 +164,7 @@ export class PodStore {
           each,
           {
             add: db.prepare(
-              `INSERT INTO ${each.name} (${each.subject}, ${each.object}${each.instant === undefined ? "" : `, ${each.instant}`}) VALUES (?, ?${each.instant === undefined ? "" : ", ?"})`,
+              `INSERT INTO ${each.name} (${each.subject}, ${each.object}${each.instant === undefined ? "" : `, ${each.instant}`}${each.file === undefined ? "" : `, ${each.file}`}) VALUES (?, ?${each.instant === undefined && each.file === undefined ? "" : ", ?"})`,
             ),
             has: db.prepare(
               `SELECT 1 FROM ${each.name} WHERE ${each.subject} = ? AND ${each.object} = ?`,
@@ -568,7 +568,8 @@ export class PodStore {
           for (const value of said)
             if (value.property === each.property && fits(value, each)) {
               const at = cell(value, each.integer);
-              if (each.instant === undefined) add.run(subject, at);
+              if (each.file !== undefined) add.run(subject, at, file);
+              else if (each.instant === undefined) add.run(subject, at);
               else add.run(subject, at, instantOf(at, each.datatype));
               this.#named(`${each.name}.${each.object}`, at);
               held.push(value);
@@ -590,14 +591,12 @@ export class PodStore {
         held.push(only);
       }
     }
-    for (const [each, { has }] of repeating)
+    for (const [each, { add, has }] of repeating)
       if (properties.has(each.property))
-        for (const value of said)
-          if (
-            value.property === each.property &&
-            fits(value, each) &&
-            has.get(subject, cell(value, each.integer)) !== undefined
-          ) {
+        for (const value of said) {
+          if (value.property !== each.property || !fits(value, each)) continue;
+          const at = cell(value, each.integer);
+          if (has.get(subject, at) !== undefined) {
             this.#restated.run(
               subject,
               each.name,
@@ -606,7 +605,12 @@ export class PodStore {
               file,
             );
             held.push(value);
+          } else if (each.file !== undefined) {
+            add.run(subject, at, file);
+            this.#named(`${each.name}.${each.object}`, at);
+            held.push(value);
           }
+        }
     return held;
   }
 
@@ -784,7 +788,7 @@ export class PodStore {
             ];
       for (const each of table.repeating)
         for (const row of rows(
-          `SELECT r.${each.subject} AS subject, r.${each.object} AS object, file.path AS file_path FROM ${each.name} r JOIN ${table.name} t ON t.iri = r.${each.subject} JOIN file ON file.id = t.file
+          `SELECT r.${each.subject} AS subject, r.${each.object} AS object, file.path AS file_path FROM ${each.name} r JOIN ${table.name} t ON t.iri = r.${each.subject} JOIN file ON file.id = ${each.file === undefined ? "t.file" : `r.${each.file}`}
            WHERE 1${of(`r.${each.subject}`)}
            UNION ALL
            SELECT subject, object, file.path FROM restated JOIN file ON file.id = restated.file

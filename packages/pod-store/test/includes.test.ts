@@ -1351,7 +1351,8 @@ async function judgedStore(): Promise<PodStore> {
     `<${named(1, n)}> a cascade:PrescribedOrReportedMedication .
      <${named(3, n)}> prov:specializationOf <${named(1, n)}> ; cascade:patient :subject ; cascade:drugName "Drug ${n}" .
      <${named(2, n)}> a cascade:Revision ; cascade:revisionOf <${named(1, n)}> ; cascade:version <${named(3, n)}> ;
-       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:wasGeneratedBy :pull .`;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:wasGeneratedBy :pull ; prov:wasDerivedFrom <urn:x:document${n}> .
+     <urn:x:document${n}> cascade:statesVersion <${named(3, n)}> .`;
   const judgment = (n: number, verdict: string, members: string, more = "") =>
     `<${named(4, n)}> a cascade:Judgment ; cascade:verdict cascade:${verdict} ; prov:hadMember ${members} ;
        prov:wasAttributedTo <${named(5, 0)}> ; prov:generatedAtTime "2026-02-0${n}T00:00:00Z"^^xsd:dateTime ${more} .`;
@@ -1365,7 +1366,9 @@ async function judgedStore(): Promise<PodStore> {
      ${judgment(1, "Same", fifteen.map((n) => `<${named(1, n)}>`).join(", "))}
      ${judgment(2, "Same", `<${named(1, 1)}>, <${named(1, 2)}>`)}
      <${named(6, 0)}> a prov:Activity ; prov:invalidated <${named(4, 2)}> .
-     ${judgment(3, "Before", `<${named(2, 2)}>, <${named(2, 3)}>`, `; cascade:earlierMember <${named(2, 2)}>`)}
+     ${judgment(3, "Before", `<${named(1, 2)}>, <${named(1, 3)}>`, `; cascade:earlierState <${named(4, 3)}#earlier-state> ; cascade:laterState <${named(4, 3)}#later-state>`)}
+     <${named(4, 3)}#earlier-state> cascade:stateOfRecord <${named(1, 2)}> ; cascade:stateInDocument <urn:x:document2> .
+     <${named(4, 3)}#later-state> cascade:stateOfRecord <${named(1, 3)}> ; cascade:stateInDocument <urn:x:document3> .
      ${judgment(4, "Different", `<${named(1, 15)}>, <${named(1, 16)}>`)}`,
   );
   workOutAll(store);

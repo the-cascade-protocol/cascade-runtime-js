@@ -127,6 +127,31 @@ test("what no fixture holds comes back out: a literal with a language, literals 
   store.db.close();
 });
 
+test("two files that state versions for one document each keep every version they state, whichever loads first (A11)", async () => {
+  const stating = (versions: string) =>
+    `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix : <urn:x:> . :d cascade:statesVersion ${versions} .`;
+  const files = [
+    ["imports/one.ttl", await parsed(stating(":v1, :v2"), "imports/one.ttl")],
+    ["imports/two.ttl", await parsed(stating(":v2, :v3"), "imports/two.ttl")],
+  ] as const;
+  for (const order of [files, [...files].reverse()]) {
+    const store = newPodStore();
+    for (const [path, triples] of order) store.load(path, triples);
+    assert.deepEqual(
+      store.db
+        .prepare(
+          "SELECT version FROM document_states_version WHERE document = 'urn:x:d' ORDER BY version",
+        )
+        .all()
+        .map((row) => row["version"]),
+      ["urn:x:v1", "urn:x:v2", "urn:x:v3"],
+      `${order[0][0]} first`,
+    );
+    assert.deepEqual(await differences(store, new Map(order)), []);
+    store.db.close();
+  }
+});
+
 test("a file that makes one statement twice loads, and the statement is held once, where it would be were it made once", async () => {
   const path = "records/twice.ttl";
   const once = await parsed(

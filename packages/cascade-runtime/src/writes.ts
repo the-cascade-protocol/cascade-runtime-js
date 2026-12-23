@@ -8,6 +8,7 @@ import {
   Abandoned,
   type CorePod,
   enteredRecordName,
+  stateNodeName,
   type Performed,
   referenceOf,
   requestBodyDigest,
@@ -164,10 +165,8 @@ function literal(text: string): string {
     .join("")}"`;
 }
 
-/** A thing a body names: what a reference points at, or an import, which has no reference and is named by its full name. */
-type Named = Omit<Referred, "is"> & { readonly is: Referred["is"] | "import" };
-
-const DOCUMENT_IMPORT = `${CASCADE}DocumentImport`;
+/** A thing a body names: what a reference points at. */
+type Named = Referred;
 
 /** What a thing a body names is: a reference or a full name resolved to what it points at, or nothing. */
 function resolver(refs: PodRefs): (name: string) => Referred | undefined {
@@ -176,18 +175,6 @@ function resolver(refs: PodRefs): (name: string) => Referred | undefined {
     const reference = IRI.test(name) ? refs.of(name) : undefined;
     return reference === undefined ? undefined : refs.resolve(reference);
   };
-}
-
-/** `resolve`, and besides, an import named by its full name, which a judge body names (judge's importedFor). */
-function withImports(
-  resolve: (name: string) => Referred | undefined,
-  isImport: (name: string) => boolean,
-): (name: string) => Named | undefined {
-  return (name) =>
-    resolve(name) ??
-    (IRI.test(name) && isImport(name)
-      ? { iri: name, kind: "", is: "import" }
-      : undefined);
 }
 
 const termOf = (verdict: string): string =>
@@ -204,7 +191,6 @@ const PREFIXES: Readonly<Record<string, string>> = {
 };
 const MEMBER = "prov:hadMember";
 const SUBJECT = "cascade:subject";
-const EARLIER = "cascade:earlierMember";
 const FROM = "cascade:fromMember";
 /** The value the runtime gives each property an arm's `x-cascade-filled` lists: a person's own statement's basis. */
 const FILLED: Readonly<Record<string, string>> = {
@@ -268,6 +254,12 @@ const FORMS: Readonly<
     one: "revision",
     written: "a revision: reference",
   },
+  docReference: {
+    is: "document",
+    noun: "documents",
+    one: "document",
+    written: "a doc: reference",
+  },
   annotationReference: {
     is: "annotation",
     noun: "notes",
@@ -276,17 +268,20 @@ const FORMS: Readonly<
   },
 };
 
-/** What a key named by its full name alone takes: an import, the one thing a body names that has no reference. */
-const FULL_NAME_ONLY = {
-  is: "import",
-  noun: "imports",
-  one: "import",
-  written: "its full name, as import answers it as its activity",
-} as const;
+/** What a reference's form says the thing it names is, as a key's forms say it, or undefined for no reference. */
+function formOfReference(name: string): string | undefined {
+  const parsed = parseReference(name);
+  if (parsed === undefined) return undefined;
+  if (parsed.marker === "r") return "record";
+  if (parsed.marker === "v") return "version";
+  if (parsed.marker === "e") return "entry";
+  return (
+    { doc: "document", "patient-profile": "profile" }[parsed.kind] ??
+    parsed.kind
+  );
+}
 
 function formsOf(key: NamedKey) {
-  if (key.named.length === 1 && key.named[0] === "fullName")
-    return [FULL_NAME_ONLY];
   return key.named
     .filter((form) => form !== "fullName")
     .map((form) => {
@@ -315,13 +310,93 @@ const takes = (verdict: string, key: NamedKey) =>
         : `is ${oneOf(key)}`
   }`;
 
-/** Each name a judge body gives, in its arm's order, with the key that gives it. */
-function judgedNames(
-  body: Record<string, unknown>,
-): { key: NamedKey; item: string }[] {
-  return VERDICTS[body["verdict"] as JudgeVerdict].names.flatMap((key) =>
-    [body[key.key] ?? []].flat().map((item) => ({ key, item: item as string })),
-  );
+/** A name a judge body gives, with the key that gives it, and for a part of a state, the state's key and place. */
+interface JudgedName {
+  readonly key: NamedKey;
+  readonly item: string;
+  readonly state?: { readonly of: NamedKey; readonly at: number };
+}
+
+/** Each name a judge body gives, in its arm's order, with the key that gives it: a state's record and document each. */
+function judgedNames(body: Record<string, unknown>): JudgedName[] {
+  return VERDICTS[body["verdict"] as JudgeVerdict].names.flatMap((key) => {
+    const given = [body[key.key] ?? []].flat();
+    const { parts } = key;
+    return parts === undefined
+      ? given.map((item) => ({ key, item: item as string }))
+      : given.flatMap((state, at) =>
+          parts.map((part) => ({
+            key: part,
+            item: (state as Record<string, unknown>)[part.key] as string,
+            state: { of: key, at },
+          })),
+        );
+  });
+}
+
+/** A state a judgment names: the property that links it, its record and its document. */
+interface NamedState {
+  readonly link: string;
+  readonly key: string;
+  readonly record: string;
+  readonly document: string;
+}
+
+/** The states a judge body names, each with the record and document its names resolved to, in the body's order. */
+function statesOf(
+  judgedBy: readonly JudgedName[],
+  named: readonly { readonly iri: string }[],
+): NamedState[] {
+  const found = new Map<
+    string,
+    { link: string; key: string; parts: Map<string, string> }
+  >();
+  judgedBy.forEach(({ key, state }, at) => {
+    if (state === undefined) return;
+    const id = `${state.of.key} ${state.at}`;
+    const one = found.get(id) ?? {
+      link: state.of.fills[0]!,
+      key: state.of.key,
+      parts: new Map<string, string>(),
+    };
+    one.parts.set(key.fills[0]!, named[at]!.iri);
+    found.set(id, one);
+  });
+  return [...found.values()].map(({ link, key, parts }) => ({
+    link,
+    key,
+    record: parts.get("cascade:stateOfRecord")!,
+    document: parts.get("cascade:stateInDocument")!,
+  }));
+}
+
+/**
+ * Why a judge body's states are refused (D4, D4b): a state whose record is not among the members; a Before whose members
+ * are not its states' records, or that names one state as both. Nothing when they are as the rules take them. Whether a
+ * state's document gave its record that state is the pod's to say, where every judgment is filed (`judgmentFiled`).
+ */
+function stateRefusal(
+  verdict: string,
+  states: readonly NamedState[],
+  members: readonly string[],
+): string | undefined {
+  const outside = states.find(({ record }) => !members.includes(record));
+  if (outside !== undefined)
+    return `${verdict}'s ${outside.key} is a state of ${outside.record}, which is not among its members: a state's record is one of them`;
+  if (verdict !== "before") return undefined;
+  const records = new Set(states.map(({ record }) => record));
+  const other = members.find((member) => !records.has(member));
+  if (other !== undefined)
+    return `before's members are its states' records and no other: ${other} is neither state's`;
+  const [earlier, later] = states;
+  if (
+    earlier !== undefined &&
+    later !== undefined &&
+    earlier.record === later.record &&
+    earlier.document === later.document
+  )
+    return `before takes earlier and later that are two states: ${earlier.record} as ${earlier.document} gave it is both`;
+  return undefined;
 }
 
 /**
@@ -337,6 +412,7 @@ export function judgmentTurtle({
   role,
   model,
   replaced,
+  states,
 }: {
   readonly id: string;
   readonly verdict: JudgeVerdict;
@@ -345,10 +421,19 @@ export function judgmentTurtle({
   readonly role: string;
   readonly model?: Model;
   readonly replaced?: string;
+  readonly states?: readonly {
+    link: string;
+    node: string;
+    record: string;
+    document: string;
+  }[];
 }): string {
   const arm = VERDICTS[verdict];
   const said = [`cascade:verdict ${prefixed(arm.term)}`];
+  for (const { link, node } of states ?? [])
+    said.push(`${prefixed(link)} <${node}>`);
   for (const key of arm.names) {
+    if (key.parts !== undefined) continue;
     const iris = [...new Set(names[key.key] ?? [])];
     if (iris.length > 0)
       for (const fill of key.fills)
@@ -365,11 +450,19 @@ export function judgmentTurtle({
     said.push(`${prefixed(property)} ${prefixed(value)}`);
   }
   if (replaced !== undefined) said.push(`dct:replaces <${replaced}>`);
+  const nodes = [
+    ...new Map((states ?? []).map((one) => [one.node, one])).values(),
+  ]
+    .map(
+      ({ node, record, document }) =>
+        `<${node}> cascade:stateOfRecord <${record}> ;\n  cascade:stateInDocument <${document}> .\n`,
+    )
+    .join("");
   return `${Object.entries(PREFIXES)
     .map(([prefix, namespace]) => `@prefix ${prefix}: <${namespace}> .\n`)
     .join("")}<${id}> a cascade:Judgment ;
   ${said.join(" ;\n  ")} ;
-${attributed(author, role, model)}`;
+${attributed(author, role, model)}${nodes}`;
 }
 
 /** The audit records of calls that carried `id` and succeeded, newest first. */
@@ -497,12 +590,7 @@ export async function writeCall(
   if (bad !== undefined) return refuse(bad);
   const sent = named as Record<string, unknown> & { id: string };
   const resolve = resolver(refs);
-  const find: (name: string) => Named | undefined =
-    call === "judge"
-      ? withImports(resolve, (name) =>
-          store.classesOf(name).includes(DOCUMENT_IMPORT),
-        )
-      : resolve;
+  const find: (name: string) => Named | undefined = resolve;
 
   // A retry: the same call, id and body as an earlier call that wrote answers what that one wrote.
   const carried = succeeded(store, sent.id);
@@ -530,13 +618,27 @@ export async function writeCall(
     call === "enter"
       ? namesIn(vocabulary!, sent["records"] as EnterRecord[])
       : call === "judge"
-        ? judgedBy.map(({ key, item }) => ({ key: key.key, item }))
+        ? judgedBy.map(({ key, item, state }) => ({
+            key: state?.of.key ?? key.key,
+            item,
+          }))
         : (
             (call === "annotate" ? sent["about"] : [sent["what"]]) as string[]
           ).map((item) => ({
             key: call === "annotate" ? "about" : "what",
             item,
           }));
+  // A reference of a form the key does not take is refused whatever it points at, as a name of the wrong thing would be.
+  if (call === "judge") {
+    const misformed = judgedBy.find(({ key, item }) => {
+      const form = formOfReference(item);
+      return form !== undefined && !formsOf(key).some(({ is }) => is === form);
+    });
+    if (misformed !== undefined)
+      return refuse(
+        `${misformed.item} is ${article(formOfReference(misformed.item)!)}: ${takes(sent["verdict"] as string, misformed.key)}, named by ${[...new Set(formsOf(misformed.key).map(({ written }) => written))].join(" or ")} or a full name`,
+      );
+  }
   const naming = [
     ...things,
     ...(said === undefined ? [] : [{ key: "saidBy", item: said }]),
@@ -670,24 +772,24 @@ export async function writeCall(
           named.filter((one) => one.key === key).map(({ iri }) => iri),
         ),
       ];
-      const few = arm.names.find((key) => iris(key).length < key.min);
+      const few = arm.names.find(
+        (key) => key.parts === undefined && iris(key).length < key.min,
+      );
       if (few !== undefined)
         return refuse(`${verdict} takes at least ${few.min} ${nounOf(few)}`);
-      // An earlier member is a state before the others, and a from member is about or for them: one thing cannot be both.
-      for (const apart of [EARLIER, FROM]) {
-        const first = arm.names.find((key) => key.fills.includes(apart));
-        const both = named.find(
-          (one) =>
-            first !== undefined &&
-            one.key !== first &&
-            one.key.fills.includes(MEMBER) &&
-            iris(first).includes(one.iri),
+      // A from member is about or for the others: one thing cannot be both.
+      const first = arm.names.find((key) => key.fills.includes(FROM));
+      const both = named.find(
+        (one) =>
+          first !== undefined &&
+          one.key !== first &&
+          one.key.fills.includes(MEMBER) &&
+          iris(first).includes(one.iri),
+      );
+      if (first !== undefined && both !== undefined)
+        return refuse(
+          `${verdict} takes ${first.key} and ${both.key.key} that are two ${nounOf(both.key)}: ${both.item} is both`,
         );
-        if (first !== undefined && both !== undefined)
-          return refuse(
-            `${verdict} takes ${first.key} and ${both.key.key} that are two ${nounOf(both.key)}: ${both.item} is both`,
-          );
-      }
       const unkinded = named
         .map((one) => ({
           ...one,
@@ -710,6 +812,9 @@ export async function writeCall(
             .map(({ iri }) => iri),
         ),
       ];
+      const states = statesOf(judgedBy, named);
+      const refusedState = stateRefusal(verdict, states, members);
+      if (refusedState !== undefined) return refuse(refusedState);
       const replaced =
         arm.replaces.length === 0
           ? undefined
@@ -722,6 +827,17 @@ export async function writeCall(
         role,
         ...(model === undefined ? {} : { model }),
         ...(replaced === undefined ? {} : { replaced }),
+        states: await Promise.all(
+          states.map(async (state) => ({
+            ...state,
+            node: await stateNodeName(
+              sent.id,
+              state.link,
+              state.record,
+              state.document,
+            ),
+          })),
+        ),
       });
       break;
     }

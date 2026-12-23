@@ -86,13 +86,27 @@ CREATE INDEX IF NOT EXISTS export_member_entry ON export_member (entry);
 CREATE INDEX IF NOT EXISTS other_subject ON other (subject, predicate);
 CREATE INDEX IF NOT EXISTS other_value ON other (predicate, object);
 CREATE INDEX IF NOT EXISTS current_version ON current (version);
--- What an entry's row looks up (src/entry-rows.ts): the Befores that place a member's current revision before another.
-CREATE INDEX IF NOT EXISTS judgment_earlier_member ON judgment (earlier_member);
+-- What the ladder and an entry's row look up (src/current.ts, src/entry-rows.ts): the Befores that name a state.
+CREATE INDEX IF NOT EXISTS judgment_earlier_state ON judgment (earlier_state);
+CREATE INDEX IF NOT EXISTS judgment_later_state ON judgment (later_state);
+-- A revision by its record and version: the revisions that hold a state.
+CREATE INDEX IF NOT EXISTS revision_record_version ON revision (record, version);
+
+-- Each revision that holds a state a person's judgment names (the vocabulary's queries/derivations/
+-- revision-judgments.rq): a revision of the state's record at the version the state's document states for it
+-- (cascade:statesVersion, A11), whichever import wrote the revision.
+CREATE VIEW IF NOT EXISTS state_revision AS
+SELECT state.iri AS state, revision.iri AS revision, revision.record, revision.version FROM state
+JOIN document_states_version said ON said.document = state.document
+JOIN revision ON revision.record = state.record AND revision.version = said.version;
 -- What a take looks up (src/pod-index.ts, touched): the rows of the files it loaded, by the first of their numbers.
 CREATE INDEX IF NOT EXISTS revision_file ON revision (file);
 CREATE INDEX IF NOT EXISTS version_file ON version (file);
 CREATE INDEX IF NOT EXISTS judgment_file ON judgment (file);
 CREATE INDEX IF NOT EXISTS activity_file ON activity (file);
+CREATE INDEX IF NOT EXISTS document_states_version_file ON document_states_version (file);
+-- What the take's reach of a stated version asks (src/pod-index.ts): whether a state names a document.
+CREATE INDEX IF NOT EXISTS state_document ON state (document);
 -- What joining records under servers currently the same looks up (src/entries.ts): the records of a source record
 -- id, and the documents an organization is custodian of.
 CREATE INDEX IF NOT EXISTS record_source_record_id ON record (source_record_id);
@@ -169,17 +183,18 @@ CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answer
 -- A test's results, a lab result's history, in the date sort's order: the series alone, however many other tests the pod has.
 CREATE INDEX IF NOT EXISTS entry_kind_test ON entry (kind, test, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 
--- A clinical record a person's naming of its import makes the subject's (the vocabulary's cascade:ImportedFor, the third
--- branch of queries/derivations/subjects.rq, M2c): a counting ImportedFor names for a subject the act that brought its
--- current revision, and its current version names no patient, or a patient profile the pod holds no revision of and no
--- counting NotAbout names for that subject: a profile any import brought is answered by About alone. Worked out at read
--- time from the judgments standing now, so a retraction or a naming that replaces it leaves nothing behind.
+-- A clinical record a person's naming of its files makes the subject's (the vocabulary's cascade:ImportedFor, the third
+-- branch of queries/derivations/subjects.rq, M2c): a counting ImportedFor names for a subject a kept document that
+-- states its current version (cascade:statesVersion), and its current version names no patient, or a patient profile the
+-- pod holds no revision of and no counting NotAbout names for that subject: a profile any document gave is answered by
+-- About alone. Worked out at read time from the judgments standing now, so a retraction or a naming that replaces it
+-- leaves nothing behind.
 CREATE VIEW IF NOT EXISTS imported_for AS
 SELECT current.record, named.about AS subject, named.iri AS judgment FROM current
 JOIN record ON record.iri = current.record
 JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
-JOIN revision_activity brought ON brought.revision = current.revision
-JOIN judgment_member member ON member.member = brought.activity
+JOIN document_states_version said ON said.version = current.version
+JOIN judgment_member member ON member.member = said.document
 JOIN counting_judgment named ON named.iri = member.judgment AND named.verdict = 'cascade:ImportedFor'
 JOIN version ON version.iri = current.version
 WHERE named.about IS NOT NULL
@@ -192,10 +207,11 @@ WHERE named.about IS NOT NULL
 
 -- A clinical record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts
 -- in none, with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version,
--- for naming no patient, and because of each person's standing Erroneous that names one of its revisions; one
--- whose current version its source marks entered in error, or an allergy refuted; one a counting Erroneous names, or
--- whose current revision an import brought that a counting Erroneous names, because of that judgment; one whose current
--- version names no patient; and one whose current version names a patient not known to be the subject, because of that
+-- for naming no patient, and because of each person's standing Erroneous that names a state one of its revisions
+-- holds; one whose current version its source marks entered in error, or an allergy refuted; one a counting Erroneous
+-- names and names no state of, because of that judgment; one whose current version a document a counting Erroneous
+-- names states, and no document no counting Erroneous names states, because of each such judgment (excluded-with-
+-- their-document.rq); one whose current version names no patient; and one whose current version names a patient not known to be the subject, because of that
 -- profile: held back when a counting NotAbout names it and a person's standing About for the same subject is against it
 -- (no counting NotAbout of that About's maker for that subject made after it), judged not about the subject when a counting NotAbout names it
 -- otherwise, and not claimed when none names it. A patient is known to be the subject when it is a subject itself or a
@@ -208,11 +224,11 @@ WHERE NOT EXISTS (SELECT 1 FROM current WHERE current.record = record.iri)
   AND (EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
        OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri))
 UNION ALL
-SELECT revision.record, 'cascade:JudgedErroneous', judgment.iri FROM persons_judgment judgment
-JOIN judgment_member member ON member.judgment = judgment.iri
-JOIN revision ON revision.iri = member.member
+SELECT DISTINCT held.record, 'cascade:JudgedErroneous', judgment.iri FROM persons_judgment judgment
+JOIN judgment_judged_state judged ON judged.judgment = judgment.iri
+JOIN state_revision held ON held.state = judged.state
 WHERE judgment.verdict = 'cascade:Erroneous'
-  AND NOT EXISTS (SELECT 1 FROM current WHERE current.record = revision.record)
+  AND NOT EXISTS (SELECT 1 FROM current WHERE current.record = held.record)
 UNION ALL
 SELECT current.record,
        CASE WHEN said.object = 'refuted' THEN 'cascade:RefutedAtSource' ELSE 'cascade:EnteredInErrorAtSource' END,
@@ -232,11 +248,19 @@ UNION ALL
 SELECT member.member, 'cascade:JudgedErroneous', judgment.iri FROM judgment_member member
 JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
 JOIN current ON current.record = member.member
+WHERE NOT EXISTS (SELECT 1 FROM judgment_judged_state judged JOIN state ON state.iri = judged.state
+                  WHERE judged.judgment = judgment.iri AND state.record = member.member)
 UNION ALL
-SELECT current.record, 'cascade:ImportJudgedErroneous', judgment.iri FROM current
-JOIN revision_activity brought ON brought.revision = current.revision
-JOIN judgment_member member ON member.member = brought.activity
+SELECT DISTINCT current.record, 'cascade:DocumentJudgedErroneous', judgment.iri FROM current
+JOIN document_states_version said ON said.version = current.version
+JOIN judgment_member member ON member.member = said.document
 JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
+WHERE NOT EXISTS (SELECT 1 FROM document_states_version other
+                  WHERE other.version = current.version
+                    AND NOT EXISTS (SELECT 1 FROM judgment_member named
+                                    JOIN counting_judgment naming ON naming.iri = named.judgment
+                                      AND naming.verdict = 'cascade:Erroneous'
+                                    WHERE named.member = other.document))
 UNION ALL
 SELECT current.record,
        CASE

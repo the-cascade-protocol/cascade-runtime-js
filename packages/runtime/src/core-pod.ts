@@ -833,7 +833,10 @@ export class CorePod {
         context,
         judgment,
         // The store is read only for a judgment that names the documents its members were shown from.
-        { shownFrom: (members) => this.shownFrom(members) },
+        {
+          shownFrom: (members) => this.shownFrom(members),
+          statingDocuments: (records) => this.statingDocuments(records),
+        },
         () => this.#shapes(),
         recorder,
       );
@@ -1384,6 +1387,16 @@ export class CorePod {
     members: readonly string[],
   ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
     return (await this.#heldState()).shownFrom(members);
+  }
+
+  /**
+   * Each kept document that states a version of one of the records (cascade:statesVersion, A11), as the store kept
+   * beside the pod gives them.
+   */
+  async statingDocuments(
+    records: readonly string[],
+  ): Promise<ReadonlySet<string>> {
+    return (await this.#heldState()).statingDocuments(records);
   }
 
   /** Each record's current version, the ladder's pick (C2), as the store kept beside the pod gives it. */
