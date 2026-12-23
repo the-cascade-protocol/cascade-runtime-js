@@ -198,9 +198,10 @@ export class StoreHeld implements HeldState {
          AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = assertion.iri)
        ORDER BY assertion.iri`,
     );
-    // A finding targeting a revision the act generated is answered when, for that revision, a person's judgment that
-    // stands answers it (A19), as `CLOCK_ANSWERED` reads one; a judgment stands when no act invalidates it and no
-    // judgment replaces it that no act invalidates.
+    // A clock finding (oa:hasBody cascade:ClockBehind) targeting a revision the act generated is answered when, for that
+    // revision, a person's judgment that stands answers it (A19), as `CLOCK_ANSWERED` reads one; a judgment stands when
+    // no act invalidates it and no judgment replaces it that no act invalidates. A finding of another kind on one of the
+    // act's revisions, such as a later import's SourceReportedOlderStates, is no clock finding and leaves it answered.
     this.#filedUnanswered = db.prepare(
       `WITH RECURSIVE line (snapshot) AS (
          SELECT ? UNION SELECT snapshot.first_parent FROM line JOIN snapshot ON snapshot.iri = line.snapshot
@@ -210,7 +211,9 @@ export class StoreHeld implements HeldState {
        JOIN snapshot_file added ON added.snapshot = snapshot.iri AND added.path IN (SELECT value FROM json_each(?))
        JOIN revision_activity generated ON generated.activity = snapshot.activity
        JOIN other finding ON finding.predicate = 'oa:hasTarget' AND finding.object = generated.revision
-       WHERE NOT ${clockAnswered("finding.object")}
+       WHERE EXISTS (SELECT 1 FROM other body WHERE body.subject = finding.subject AND body.predicate = 'oa:hasBody'
+                     AND body.object = 'cascade:ClockBehind')
+         AND NOT ${clockAnswered("finding.object")}
        LIMIT 1`,
     );
     this.#patients = db.prepare(
