@@ -202,7 +202,7 @@ describe("whether an act in a snapshot's ancestry filed findings no person answe
     );
   });
 
-  it("is false of a finding on an entry session's revision the person acknowledged on its session, and on a connect's revision acknowledged on the server's record (A19)", async () => {
+  it("is false of a finding on an entry session's revision the person acknowledged on its session, and on a connect's revision acknowledged on the server's record, a finding of another kind on another of its revisions notwithstanding (A19)", async () => {
     const act = (name: string, kind: string, target: string) =>
       `:${name} a cascade:${kind} , prov:Activity .
        :${name}Snapshot a cascade:Snapshot ; prov:wasGeneratedBy :${name} ; cascade:fileAddedToSet "${name}.ttl" .
@@ -222,6 +222,9 @@ describe("whether an act in a snapshot's ancestry filed findings no person answe
        ${acknowledged("entered", "cascade:judgedEntrySession :entered")}
        ${act("connected", "ConnectToServer", "connectedRevision")}
        ${acknowledged("connected", "prov:hadMember :connectedRevisionRecord")}
+       :connectedOnTime a cascade:Revision ; cascade:revisionOf :onTimeRecord ; prov:wasGeneratedBy :connected .
+       :onTimeRecord a cascade:ProblemOrDiagnosis .
+       :laterFinding a cascade:FindingForReview ; oa:hasBody cascade:SourceReportedOlderStates ; oa:hasTarget :connectedOnTime .
        ${act("unanswered", "ConnectToServer", "unansweredRevision")}`,
     );
     workOutAll(store);
