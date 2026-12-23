@@ -99,8 +99,9 @@ export interface HeldState {
   }[];
   /**
    * Whether an act in the first-parent ancestry of the snapshot `head` added one of the files at `paths` (findings it
-   * filed) that no person's judgment answers: neither an Acknowledged of the kind ClockBehind nor a ClockDiscounted
-   * naming the act stands, one that no act invalidates and no judgment that stands replaces.
+   * filed) that no person's judgment answers: an Acknowledged of the kind ClockBehind or a ClockDiscounted, one that no
+   * act invalidates and no judgment that stands replaces, naming each document the finding's revisions were derived from
+   * and each entry session that wrote one (A19).
    */
   filedUnanswered(head: string, paths: readonly string[]): boolean;
   /** The profiles held back (M2a): a counting NotAbout of each, and a person's standing About against it. */

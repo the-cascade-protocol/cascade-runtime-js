@@ -494,7 +494,8 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
       faults.push(`N17: ${audit.value} is not named from what it records`);
   }
 
-  // A9, A11: each converted output is in the pod less its arrivals, with the import its step wrote.
+  // A9, A11: each converted output is in the pod less its arrivals, with the import its step wrote and the versions it
+  // states the document gives.
   const stored = new Set(
     [...by.keys()]
       .filter((path) => !layout.isRdf(path))
@@ -562,6 +563,18 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
       ];
       if (!expected.some((t) => keyed(t) === keyed(typed)))
         expected.push(typed);
+      // A11: the import states the version the document gives each record it states.
+      for (const version of new Set(
+        graph
+          .subjects(`${BRIDGE}arrivedAs`)
+          .flatMap((arrival) => graph.objects(arrival, `${BRIDGE}arrivedAs`))
+          .map(({ value }) => value),
+      ))
+        expected.push([
+          document,
+          iri(`${CASCADE}statesVersion`),
+          iri(version),
+        ] as unknown as Triple);
       for (const subject of new Set(
         expected.flatMap(([s]) =>
           s.termType === "NamedNode" ? [s.value] : [],

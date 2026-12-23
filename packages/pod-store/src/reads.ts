@@ -119,7 +119,7 @@ export interface ImportRow {
   readonly added: number;
   /** Records it gave a new revision of one they already had. */
   readonly changed: number;
-  /** Whom it is for (M2c): the person's standing ImportedFor of it, the latest made; null when none stands. */
+  /** Whom it is for (M2c): the person's standing ImportedFor naming a document it kept, the latest made; null when none stands. */
   readonly importedFor: ImportedFor | null;
 }
 
@@ -346,6 +346,8 @@ export interface ReviewItem {
     | "withdrawn-by-another"
     | "replaced-by-another"
     | "changed-since-judged"
+    | "again-says-marked-wrong"
+    | "changed-since-marked-wrong"
     | "profile-unanswered"
     | "profile-held-back"
     | "no-longer-joined"
@@ -396,7 +398,7 @@ export interface ReviewName {
   readonly iri: string;
   /** The reference of what it names, where that has one. */
   readonly ref?: string;
-  readonly is: "record" | "revision" | "profile" | "other";
+  readonly is: "record" | "revision" | "profile" | "document" | "other";
 }
 
 /** A review item as `review` finds it, before each name is said to be what it is. */
@@ -613,7 +615,8 @@ export class Reads {
     );
     return this.db
       .prepare(
-        `SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, j.earlier_member, ${STANDS("j.iri")} AS stands
+        `SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member,
+              (SELECT min(held.revision) FROM state_revision held WHERE held.state = j.earlier_state) AS earlier_member, ${STANDS("j.iri")} AS stands
          FROM judgment j
          WHERE j.iri IN (
            SELECT judgment FROM judgment_member WHERE member = ?
@@ -759,9 +762,10 @@ export class Reads {
        WHERE ra.activity = a.iri AND NOT EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri)) AS added,
       (SELECT count(DISTINCT r.record) FROM revision_activity ra JOIN revision r ON r.iri = ra.revision
        WHERE ra.activity = a.iri AND EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri)) AS changed,
-      (SELECT j.iri || ' ' || j.about FROM judgment_member m
+      (SELECT j.iri || ' ' || j.about FROM activity_used kept
+         JOIN judgment_member m ON m.member = kept.used
          JOIN counting_judgment j ON j.iri = m.judgment AND j.verdict = 'cascade:ImportedFor'
-       WHERE m.member = a.iri AND j.about IS NOT NULL
+       WHERE kept.activity = a.iri AND j.about IS NOT NULL
        ORDER BY j.generated_at_instant DESC, j.iri LIMIT 1) AS imported_for
     FROM activity a
     WHERE EXISTS (SELECT 1 FROM is_a WHERE subject = a.iri
@@ -1695,7 +1699,7 @@ export class Reads {
    * orders (C4), and each pick the source's change time did not decide, the state shown first (C5, C7).
    */
   review(): ReviewItem[] {
-    const clockAnswered = (act: string) =>
+    const clockAnswered = (taken: string) =>
       this.db
         .prepare(
           `SELECT 1 FROM judgment j JOIN judgment_member m ON m.judgment = j.iri
@@ -1703,9 +1707,10 @@ export class Reads {
              AND ((j.verdict = 'cascade:Acknowledged' AND j.answers_warning_of_kind = 'cascade:ClockBehind')
                   OR j.verdict = 'cascade:ClockDiscounted')`,
         )
-        .get(act) !== undefined;
+        .get(taken) !== undefined;
     const items: Listed[] = [];
-    // A19: each revision the finding names, until a person acknowledges the act that wrote it, or discounts it.
+    // A19: each revision the finding names, until a person acknowledges the document it was derived from, or the entry
+    // session that wrote it, or discounts that document's or session's clock.
     for (const row of this.db
       .prepare(
         `SELECT f.subject, t.object AS target FROM other f
@@ -1714,11 +1719,17 @@ export class Reads {
       )
       .all()) {
       const revision = String(row["target"]);
-      const acts = this.db
-        .prepare("SELECT activity FROM revision_activity WHERE revision = ?")
-        .all(revision)
-        .map((each) => String(each["activity"]));
-      if (acts.some(clockAnswered)) continue;
+      const taken = this.db
+        .prepare(
+          `SELECT document AS taken FROM revision_document WHERE revision = ?
+           UNION
+           SELECT made.activity FROM revision_activity made
+           JOIN is_a session ON session.subject = made.activity AND session.class = 'cascade:HandEntrySession'
+           WHERE made.revision = ?`,
+        )
+        .all(revision, revision)
+        .map((each) => String(each["taken"]));
+      if (taken.some(clockAnswered)) continue;
       items.push({
         kind: "clock-behind",
         about: long(String(row["subject"])),
@@ -1737,9 +1748,11 @@ export class Reads {
          WHERE f.predicate = 'oa:hasBody' AND f.object = 'cascade:SourceReportedOlderStates' AND r.record IS NOT NULL
            AND NOT EXISTS (
              SELECT 1 FROM other c
-             JOIN persons_judgment b ON b.verdict = 'cascade:Before' AND b.earlier_member IN (t.object, c.object)
-             JOIN judgment_member bt ON bt.judgment = b.iri AND bt.member = t.object
-             JOIN judgment_member bc ON bc.judgment = b.iri AND bc.member = c.object
+             JOIN state_revision held ON held.revision IN (t.object, c.object)
+             JOIN persons_judgment b ON b.verdict = 'cascade:Before' AND held.state IN (b.earlier_state, b.later_state)
+             JOIN state_revision other_held ON other_held.state IN (b.earlier_state, b.later_state)
+               AND other_held.state <> held.state
+               AND other_held.revision IN (t.object, c.object) AND other_held.revision <> held.revision
              WHERE c.subject = f.subject AND c.predicate = 'cascade:contradictedEarlierRevision'
                AND c.object <> t.object)
            AND NOT EXISTS (
@@ -1872,6 +1885,85 @@ export class Reads {
     return items;
   }
 
+  /**
+   * C2: a person's counting Erroneous over a state while another kept document states that state's version for its
+   * record and no person's counting Erroneous names that record's state in it, naming the record and each such document
+   * (again-says-marked-wrong); and one whose state's record has a current version that no document the Erroneous was
+   * shown from or names states, unless a counting Agreed of the same maker over the record, shown a document stating
+   * it, answers it, naming the record (changed-since-marked-wrong).
+   */
+  #markedWrong(): Listed[] {
+    const items: Listed[] = [];
+    const again = new Map<string, Map<string, Set<string>>>();
+    for (const row of this.db
+      .prepare(
+        `SELECT DISTINCT j.iri AS judgment, state.record, other.document AS other
+         FROM counting_judgment j
+         JOIN judgment_judged_state judged ON judged.judgment = j.iri
+         JOIN state ON state.iri = judged.state
+         JOIN document_states_version said ON said.document = state.document
+         JOIN version ON version.iri = said.version AND version.record = state.record
+         JOIN document_states_version other ON other.version = said.version AND other.document <> state.document
+         WHERE j.verdict = 'cascade:Erroneous' AND ${IS_PERSON("j.attributed_to")}
+           AND NOT EXISTS (
+             SELECT 1 FROM counting_judgment again
+             JOIN judgment_judged_state named ON named.judgment = again.iri
+             JOIN state twice ON twice.iri = named.state AND twice.record = state.record
+               AND twice.document = other.document
+             WHERE again.verdict = 'cascade:Erroneous' AND ${IS_PERSON("again.attributed_to")})
+         ORDER BY j.iri, state.record, other.document`,
+      )
+      .all()) {
+      const judgment = String(row["judgment"]);
+      const records = again.get(judgment) ?? new Map<string, Set<string>>();
+      const record = String(row["record"]);
+      records.set(
+        record,
+        (records.get(record) ?? new Set()).add(String(row["other"])),
+      );
+      again.set(judgment, records);
+    }
+    for (const [judgment, records] of again)
+      for (const [record, others] of records)
+        items.push({
+          kind: "again-says-marked-wrong",
+          about: long(judgment),
+          names: [long(record), ...[...others].map(long)],
+        });
+    for (const row of this.db
+      .prepare(
+        `SELECT DISTINCT j.iri AS judgment, state.record
+         FROM counting_judgment j
+         JOIN judgment_judged_state judged ON judged.judgment = j.iri
+         JOIN state ON state.iri = judged.state
+         JOIN current ON current.record = state.record
+         WHERE j.verdict = 'cascade:Erroneous' AND ${IS_PERSON("j.attributed_to")}
+           AND EXISTS (SELECT 1 FROM document_states_version giver WHERE giver.version = current.version)
+           AND NOT EXISTS (
+             SELECT 1 FROM document_states_version shown
+             WHERE shown.version = current.version
+               AND (EXISTS (SELECT 1 FROM judgment_derived_from seen
+                            WHERE seen.judgment = j.iri AND seen.source = shown.document)
+                    OR EXISTS (SELECT 1 FROM judgment_judged_state again JOIN state named ON named.iri = again.state
+                               WHERE again.judgment = j.iri AND named.document = shown.document)))
+           AND NOT EXISTS (
+             SELECT 1 FROM counting_judgment agreed
+             JOIN judgment_member over ON over.judgment = agreed.iri AND over.member = state.record
+             JOIN judgment_derived_from seen ON seen.judgment = agreed.iri
+             JOIN document_states_version stating ON stating.document = seen.source
+               AND stating.version = current.version
+             WHERE agreed.verdict = 'cascade:Agreed' AND agreed.attributed_to = j.attributed_to)
+         ORDER BY j.iri, state.record`,
+      )
+      .all())
+      items.push({
+        kind: "changed-since-marked-wrong",
+        about: long(String(row["judgment"])),
+        names: [long(String(row["record"]))],
+      });
+    return items;
+  }
+
   /** What `review` lists after A18, A19 and the judgments someone else took back. */
   #reviewedLater(): Listed[] {
     const items: Listed[] = [];
@@ -1927,6 +2019,7 @@ export class Reads {
         names: (changedMembers.get(judgment) ?? []).map(long),
       });
     }
+    items.push(...this.#markedWrong());
     const naming = this.db.prepare(
       `SELECT count(*) AS records FROM current JOIN version ON version.iri = current.version
        WHERE version.patient = ?`,
@@ -2226,6 +2319,20 @@ export class Reads {
         "iri",
       ),
     );
+    const documents = new Set(
+      list(
+        this.db
+          .prepare(
+            `SELECT iri FROM document WHERE iri IN (SELECT value FROM json_each(?))
+             UNION SELECT iri FROM stating_document WHERE iri IN (SELECT value FROM json_each(?))`,
+          )
+          .all(
+            JSON.stringify(asked.map(short)),
+            JSON.stringify(asked.map(short)),
+          ),
+        "iri",
+      ).map(long),
+    );
     const subjects = this.#subjects.all();
     const only =
       subjects.length === 1
@@ -2252,7 +2359,9 @@ export class Reads {
               ? "other"
               : revisions.has(iri)
                 ? "revision"
-                : "record",
+                : documents.has(iri)
+                  ? "document"
+                  : "record",
         })),
       };
     });

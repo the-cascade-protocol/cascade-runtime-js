@@ -861,6 +861,30 @@ export function revisionName(triples: Iterable<Triple>): Promise<string> {
   return contentName(triples);
 }
 
+/**
+ * A state's node in a person's judgment (N16, the nested-node rule): the judgment's IRI, `#`, the link's local name in
+ * kebab case (`judged-state`, `earlier-state`, `later-state`), `-`, and the first 16 characters of the name of the node's
+ * two statements about `urn:cascade:this-node`, its record and its document.
+ */
+export async function stateNodeName(
+  judgment: string,
+  link: string,
+  record: string,
+  document: string,
+): Promise<string> {
+  const node = { termType: "NamedNode", value: "urn:cascade:this-node" };
+  const named = (value: string) => ({ termType: "NamedNode", value });
+  const local = link.split(/[#/:]/).at(-1) ?? link;
+  const kebab = local.replace(/[A-Z]/g, (upper) => `-${upper.toLowerCase()}`);
+  const name = await contentName([
+    [node, named(`${CASCADE_NS}stateOfRecord`), named(record)],
+    [node, named(`${CASCADE_NS}stateInDocument`), named(document)],
+  ] as unknown as Triple[]);
+  return `${judgment}#${kebab}-${name.slice(NI.length, NI.length + 16)}`;
+}
+
+const CASCADE_NS = "https://ns.cascadeprotocol.org/cascade#";
+
 /** A finding, from its triples about `urn:cascade:this-finding`. */
 export function findingName(triples: Iterable<Triple>): Promise<string> {
   return contentName(triples);

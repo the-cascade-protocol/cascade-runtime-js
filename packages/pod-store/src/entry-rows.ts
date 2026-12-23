@@ -306,7 +306,7 @@ interface Member {
   readonly record: string;
   /** Its current revision. */
   readonly revision: string;
-  /** Whether a person's ClockDiscounted names the act that generated its current revision (C7). */
+  /** Whether a person's ClockDiscounted names the document its current revision came from, or the entry session that wrote it (C7). */
   readonly discounted: number;
   readonly kind: string;
   readonly version: string;
@@ -377,11 +377,17 @@ export class EntryRows {
     );
     this.#members = db.prepare(
       `SELECT member.entry, member.record, record.kind, current.version, current.revision,
-              EXISTS (SELECT 1 FROM revision_activity made
-                      JOIN judgment_member discount ON discount.member = made.activity
-                      JOIN persons_judgment judgment ON judgment.iri = discount.judgment
-                        AND judgment.verdict = 'cascade:ClockDiscounted'
-                      WHERE made.revision = current.revision) AS discounted,
+              (EXISTS (SELECT 1 FROM revision_document read
+                       JOIN judgment_member discount ON discount.member = read.document
+                       JOIN persons_judgment judgment ON judgment.iri = discount.judgment
+                         AND judgment.verdict = 'cascade:ClockDiscounted'
+                       WHERE read.revision = current.revision)
+               OR EXISTS (SELECT 1 FROM revision_activity made
+                          JOIN is_a session ON session.subject = made.activity AND session.class = 'cascade:HandEntrySession'
+                          JOIN judgment_member discount ON discount.member = made.activity
+                          JOIN persons_judgment judgment ON judgment.iri = discount.judgment
+                            AND judgment.verdict = 'cascade:ClockDiscounted'
+                          WHERE made.revision = current.revision)) AS discounted,
               revision.source_changed_instant AS changed, revision.observed_as_of_instant AS observed,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
               EXISTS (SELECT 1 FROM revision_activity wrote
@@ -401,16 +407,19 @@ export class EntryRows {
        CROSS JOIN revision ON revision.iri = current.revision`,
     );
     this.#befores = db.prepare(
-      `SELECT DISTINCT member.entry, judgment.earlier_member AS earlier, placed.member AS later
+      `SELECT DISTINCT member.entry, current.revision AS earlier, shown.revision AS later
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN current ON current.record = member.record
-       CROSS JOIN persons_judgment judgment ON judgment.earlier_member = current.revision
-         AND judgment.verdict = 'cascade:Before'
-       JOIN judgment_member placed ON placed.judgment = judgment.iri AND placed.member <> judgment.earlier_member
-       JOIN revision later ON later.iri = placed.member
-       JOIN current shown ON shown.record = later.record AND shown.revision = later.iri
-       JOIN entry_member other ON other.record = later.record AND other.entry = member.entry`,
+       CROSS JOIN state first ON first.record = current.record
+       CROSS JOIN document_states_version firstSaid ON firstSaid.document = first.document
+         AND firstSaid.version = current.version
+       CROSS JOIN persons_judgment judgment ON judgment.earlier_state = first.iri AND judgment.verdict = 'cascade:Before'
+       JOIN state second ON second.iri = judgment.later_state
+       JOIN current shown ON shown.record = second.record
+       JOIN document_states_version secondSaid ON secondSaid.document = second.document
+         AND secondSaid.version = shown.version AND secondSaid.version <> current.version
+       JOIN entry_member other ON other.record = second.record AND other.entry = member.entry`,
     );
     this.#said = db.prepare(
       `SELECT other.subject AS version, other.predicate, other.object, other.datatype

@@ -63,7 +63,8 @@ erDiagram
     TEXT attributed_to "prov:wasAttributedTo"
     TEXT generated_at "prov:generatedAtTime, xsd:dateTime"
     TEXT generated_at_instant "the instant of generated_at"
-    TEXT earlier_member "cascade:earlierMember"
+    TEXT earlier_state "cascade:earlierState"
+    TEXT later_state "cascade:laterState"
     TEXT from_member "cascade:fromMember"
     TEXT about "cascade:subject"
     TEXT basis "cascade:basis"
@@ -83,9 +84,18 @@ erDiagram
     TEXT judgment PK
     TEXT member PK "prov:hadMember"
   }
+  judgment_judged_state {
+    TEXT judgment PK
+    TEXT state PK "cascade:judgedState"
+  }
   judgment_derived_from {
     TEXT judgment PK
     TEXT source PK "prov:wasDerivedFrom"
+  }
+  state {
+    TEXT iri PK
+    TEXT record "cascade:stateOfRecord"
+    TEXT document "cascade:stateInDocument"
   }
   matcher_assertion {
     TEXT iri PK
@@ -176,6 +186,13 @@ erDiagram
     TEXT document PK
     TEXT record_class PK "cascade:refusedForRecordClass"
   }
+  stating_document {
+    TEXT iri PK
+  }
+  document_states_version {
+    TEXT document PK
+    TEXT version PK "cascade:statesVersion"
+  }
   agent {
     TEXT iri PK
     TEXT label "rdfs:label, a literal"
@@ -242,14 +259,18 @@ erDiagram
   judgment_replaces }o--o| judgment : replaced
   judgment ||--o{ judgment_member : "prov:hadMember"
   judgment_member }o--o| record : member
-  judgment_member }o--o| revision : member
-  judgment_member }o--o| activity : member
   judgment_member }o--o| document : member
+  judgment_member }o--o| activity : member
+  judgment ||--o{ judgment_judged_state : "cascade:judgedState"
+  judgment_judged_state }o--o| state : state
   judgment ||--o{ judgment_derived_from : "prov:wasDerivedFrom"
   judgment_derived_from }o--o| version : source
   judgment }o--o| agent : attributed_to
-  judgment }o--o| revision : earlier_member
+  judgment }o--o| state : earlier_state
+  judgment }o--o| state : later_state
   judgment }o--o| agent : about
+  state }o--o| record : record
+  state }o--o| document : document
   matcher_assertion }o--o| judgment : judgment
   matcher_assertion }o--o| version : rule_list_version
   snapshot ||--o{ snapshot_merged_parent : "cascade:mergedParentSnapshot"
@@ -281,6 +302,8 @@ erDiagram
   document ||--o{ document_base_url : "cascade:serverBaseUrl"
   document ||--o{ document_answers_for : "cascade:answersForRecordClass"
   document ||--o{ document_refused_for : "cascade:refusedForRecordClass"
+  stating_document ||--o{ document_states_version : "cascade:statesVersion"
+  document_states_version }o--o| version : version
   message ||--o{ message_activity : "prov:wasGeneratedBy"
   message_activity }o--o| activity : activity
   message ||--o{ message_reference : "dct:references"

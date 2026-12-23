@@ -250,6 +250,44 @@ export function armsOf(docs, file, request) {
         const named =
           along(docs, home, list.items ?? {}, "x-cascade-named-by") ??
           along(docs, home, schema, "x-cascade-named-by");
+        // A key whose value, or each item of it, is an object of keys that each name a thing (a state's record and
+        // document) names a node of the judgment the runtime files: its parts are those keys.
+        const part = resolved(docs, home, list.items ?? schema);
+        const parts =
+          named === undefined && part.node.properties !== undefined
+            ? Object.entries(part.node.properties).map(([inner, at]) => {
+                const of = [at["x-cascade-property"] ?? []].flat();
+                const by = along(docs, part.file, at, "x-cascade-named-by");
+                if (of.length === 0 || by === undefined)
+                  throw new Error(
+                    `${file}: the key ${key}'s ${inner} names no kind or fills no property`,
+                  );
+                return {
+                  key: inner,
+                  fills: of,
+                  named: by,
+                  list: false,
+                  min: 1,
+                  max: 1,
+                };
+              })
+            : undefined;
+        if (parts !== undefined) {
+          const one = list.type !== "array";
+          return {
+            key,
+            fills,
+            named: [],
+            list: !one,
+            min: one ? 1 : (list.minItems ?? 0),
+            ...(one
+              ? { max: 1 }
+              : list.maxItems === undefined
+                ? {}
+                : { max: list.maxItems }),
+            parts,
+          };
+        }
         if (named === undefined) {
           if (fills.includes(MEMBER))
             throw new Error(`${file}: the member key ${key} names no kind`);
@@ -326,6 +364,11 @@ export interface NamedKey {
   readonly list: boolean;
   readonly min: number;
   readonly max?: number;
+  /**
+   * For a key that names a node of the judgment, as a state: the keys of each of its objects, each naming one thing the
+   * node states by the property it fills. Such a key names nothing itself.
+   */
+  readonly parts?: readonly NamedKey[];
 }
 
 /**

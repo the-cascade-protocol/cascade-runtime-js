@@ -215,8 +215,9 @@ async function inOrder<T, R>(
 /**
  * The records the files from number `first` on touch: those their records, revisions and versions are of; those named by
  * a judgment they file, take back (an act that invalidates it, which brings back the judgments it replaced) or replace, or by a judgment of an agent they say is a
- * person, directly or by a revision of theirs; those with a revision an act such a judgment names brought, since a
- * ClockDiscounted may make that revision current (C7); and those whose current version names a patient profile such a
+ * person, directly or by a revision of theirs; those with a revision a document or an entry session such a judgment names
+ * brought, since a ClockDiscounted may make that revision current (C7); those a document such a judgment names states a version of, and
+ * those whose version a document they keep states beside a document a judgment or a state names (C8); and those whose current version names a patient profile such a
  * judgment names, or one they say is the subject, since whether those are left out of every entry turns on it.
  *
  * Each part is a query of its own, from the rows of the new files by their file's index, then the few judgments they
@@ -245,6 +246,15 @@ class Touched {
        JOIN activity_association made ON made.association = who.iri
        JOIN revision_activity wrote ON wrote.activity = made.activity JOIN revision ON revision.iri = wrote.revision
        WHERE is_a.file >= ? AND is_a.class = 'prov:Person' AND revision.record IS NOT NULL`,
+      // A kept document's statement of a version another document a judgment or a state names states too (A11): the
+      // arrival wrote no revision, yet what a judgment over that other document leaves out or asks may now change.
+      `SELECT version.record FROM stating_document kept JOIN document_states_version said ON said.document = kept.iri
+       JOIN version ON version.iri = said.version
+       WHERE kept.file >= ? AND version.record IS NOT NULL
+         AND EXISTS (SELECT 1 FROM document_states_version also WHERE also.version = said.version
+           AND also.document <> said.document
+           AND (also.document IN (SELECT member FROM judgment_member)
+                OR also.document IN (SELECT document FROM state)))`,
     );
     this.#judged = each(
       "SELECT iri FROM judgment WHERE file >= ?",
@@ -268,6 +278,10 @@ class Touched {
        WHERE version.patient IN (SELECT value FROM json_each(?))`,
       `SELECT revision.record FROM revision_activity brought JOIN revision ON revision.iri = brought.revision
        WHERE brought.activity IN (SELECT value FROM json_each(?)) AND revision.record IS NOT NULL`,
+      `SELECT version.record FROM document_states_version said JOIN version ON version.iri = said.version
+       WHERE said.document IN (SELECT value FROM json_each(?)) AND version.record IS NOT NULL`,
+      `SELECT revision.record FROM revision_document read JOIN revision ON revision.iri = read.revision
+       WHERE read.document IN (SELECT value FROM json_each(?)) AND revision.record IS NOT NULL`,
     );
     [this.#subject] = each(
       `SELECT current.record FROM is_a JOIN version ON version.patient = is_a.subject

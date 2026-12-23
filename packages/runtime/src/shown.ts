@@ -178,7 +178,145 @@ async function memberRefused(
         ["assertion", "a matcher judgment assertion"],
       ] as const)
         if (is(member, kept))
-          return `${member} is ${what}: an Acknowledged names records, documents or acts, never ${what}`;
+          return `${member} is ${what}: an Acknowledged names records or documents, never ${what}`;
+  }
+  return undefined;
+}
+
+/** The classes of an act, which no judgment names as a member: PROV-O takes no activity as one (N16). */
+const ACTS = [
+  `${PROV}Activity`,
+  `${CASCADE}DocumentImport`,
+  `${CASCADE}HandEntrySession`,
+  `${CASCADE}MatcherRun`,
+];
+
+/**
+ * Why a judgment of `verdicts` may not name `members` (N16): a revision, whose name holds its import's random name, or
+ * an act, an import among them, whose name changes in a rebuild; an entry session, which no document holds, is named by
+ * a ClockDiscounted or an Acknowledged itself. Nothing when it names none.
+ */
+async function revisionOrActRefused(
+  stated: StatedOf,
+  members: readonly string[],
+  verdicts: readonly string[],
+): Promise<string | undefined> {
+  if (members.length === 0) return undefined;
+  const of = await statedBy(stated, members);
+  const session = verdicts.some((verdict) =>
+    [`${CASCADE}ClockDiscounted`, `${CASCADE}Acknowledged`].includes(verdict),
+  );
+  for (const member of members) {
+    const triples = of(member);
+    if (typed(triples, `${CASCADE}Revision`))
+      return `${member} is a revision: a person's judgment names a record, a kept document or a state, never a revision, whose name changes in a rebuild`;
+    if (session && typed(triples, `${CASCADE}HandEntrySession`)) continue;
+    if (ACTS.some((act) => typed(triples, act)))
+      return `${member} is an act: a person's judgment names the documents an import kept, never the import or another act, whose name changes in a rebuild`;
+  }
+  return undefined;
+}
+
+/** The links a judgment names its states by (N16), the one an Erroneous takes and the two a Before takes. */
+const JUDGED_STATE = `${CASCADE}judgedState`;
+const EARLIER_STATE = `${CASCADE}earlierState`;
+const LATER_STATE = `${CASCADE}laterState`;
+const STATE_OF_RECORD = `${CASCADE}stateOfRecord`;
+const STATE_IN_DOCUMENT = `${CASCADE}stateInDocument`;
+const STATES_VERSION = `${CASCADE}statesVersion`;
+
+/**
+ * Why the states the judgment `judgment` names are refused (C2, C3, N16, D4, D4b): a state that is not one record and
+ * one document; whose record is not among the members, or is a revision; whose document states no version of its record
+ * (cascade:statesVersion, A11), so gave it no state; a Before that names other than one earlier and one later state, one
+ * state as both, or members other than its states' records. Nothing when they are as the rules take them.
+ */
+async function statesRefused(
+  stated: StatedOf,
+  triples: readonly Triple[],
+  judgment: string,
+  verdicts: readonly string[],
+  members: readonly string[],
+): Promise<string | undefined> {
+  const of = (subject: string, predicate: string): Triple[2][] =>
+    triples.flatMap(([s, p, o]) =>
+      s.value === subject && p.value === predicate ? [o] : [],
+    );
+  const links = [JUDGED_STATE, EARLIER_STATE, LATER_STATE];
+  const named = links.flatMap((link) =>
+    of(judgment, link).map((node) => ({ link, node })),
+  );
+  const before = verdicts.includes(`${CASCADE}Before`);
+  if (before) {
+    const earlier = of(judgment, EARLIER_STATE).length;
+    const later = of(judgment, LATER_STATE).length;
+    if (earlier !== 1 || later !== 1)
+      return `a Before names one earlier state and one later state (cascade:earlierState, cascade:laterState): it names ${earlier} and ${later}`;
+  }
+  if (named.length === 0) return undefined;
+  const states: { link: string; record: string; document: string }[] = [];
+  for (const { link, node } of named) {
+    const records = of(node.value, STATE_OF_RECORD);
+    const documents = of(node.value, STATE_IN_DOCUMENT);
+    const [record] = records;
+    const [document] = documents;
+    if (
+      records.length !== 1 ||
+      documents.length !== 1 ||
+      record?.termType !== "NamedNode" ||
+      document?.termType !== "NamedNode"
+    )
+      return `${written(node)} is a state, one record and the one kept document that gave it (cascade:stateOfRecord, cascade:stateInDocument): it names ${records.length} and ${documents.length}`;
+    states.push({ link, record: record.value, document: document.value });
+  }
+  const records = [...new Set(states.map(({ record }) => record))];
+  const outside = records.find((record) => !members.includes(record));
+  if (outside !== undefined)
+    return `${outside} is the record of a state the judgment names, and not among its members: a state's record is one of them`;
+  if (before) {
+    const other = members.find((member) => !records.includes(member));
+    if (other !== undefined)
+      return `a Before's members are its states' records and no other: ${other} is neither state's`;
+    const [earlier, later] = [EARLIER_STATE, LATER_STATE].map((link) =>
+      states.find((state) => state.link === link),
+    );
+    if (
+      earlier !== undefined &&
+      later !== undefined &&
+      earlier.record === later.record &&
+      earlier.document === later.document
+    )
+      return `a Before names two states: ${earlier.record} as ${earlier.document} gave it is both`;
+  }
+  const byRecord = await statedBy(stated, records);
+  const revision = records.find((record) =>
+    typed(byRecord(record), `${CASCADE}Revision`),
+  );
+  if (revision !== undefined)
+    return `${revision} is a revision: a state is a record as a kept document gave it, never a revision`;
+  const documents = [...new Set(states.map(({ document }) => document))];
+  const byDocument = await statedBy(stated, documents);
+  const versions = [
+    ...new Set(
+      documents.flatMap((document) =>
+        byDocument(document).flatMap(([, p, o]) =>
+          p.value === STATES_VERSION ? [o.value] : [],
+        ),
+      ),
+    ),
+  ];
+  const byVersion = await statedBy(stated, versions);
+  for (const { record, document } of states) {
+    const gave = byDocument(document).some(
+      ([, p, o]) =>
+        p.value === STATES_VERSION &&
+        byVersion(o.value).some(
+          ([, q, of]) =>
+            q.value === `${PROV}specializationOf` && of.value === record,
+        ),
+    );
+    if (!gave)
+      return `${document} gave ${record} no state: no import states that the document gives a version of that record (cascade:statesVersion)`;
   }
   return undefined;
 }
@@ -382,7 +520,10 @@ export async function judgmentFiled(
       refused: `${entry} is an entry: a judgment is of records, never entries`,
     };
   const acknowledged = verdicts.includes(`${CASCADE}Acknowledged`);
-  const named = await memberRefused(stated, members, acknowledged);
+  const named =
+    (await memberRefused(stated, members, acknowledged)) ??
+    (await revisionOrActRefused(stated, members, verdicts)) ??
+    (await statesRefused(stated, triples, judgment, verdicts, members));
   if (named !== undefined) return { refused: named };
   const answered = triples.flatMap(([s, p, o]) =>
     s.value === judgment && p.value === `${CASCADE}answersWarningOfKind`

@@ -191,7 +191,9 @@ export class StoreHeld implements HeldState {
          AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = assertion.iri)
        ORDER BY assertion.iri`,
     );
-    // A judgment stands when no act invalidates it and no judgment replaces it that no act invalidates.
+    // A finding targeting a revision the act generated is answered when a person's judgment that stands names the
+    // document the revision was derived from or the entry session that wrote it (A19); a judgment stands when no act
+    // invalidates it and no judgment replaces it that no act invalidates.
     this.#filedUnanswered = db.prepare(
       `WITH RECURSIVE line (snapshot) AS (
          SELECT ? UNION SELECT snapshot.first_parent FROM line JOIN snapshot ON snapshot.iri = line.snapshot
@@ -199,10 +201,17 @@ export class StoreHeld implements HeldState {
        SELECT 1 FROM line
        JOIN snapshot ON snapshot.iri = line.snapshot
        JOIN snapshot_file added ON added.snapshot = snapshot.iri AND added.path IN (SELECT value FROM json_each(?))
+       JOIN revision_activity generated ON generated.activity = snapshot.activity
+       JOIN other finding ON finding.predicate = 'oa:hasTarget' AND finding.object = generated.revision
+       JOIN (SELECT read.revision, read.document AS taken FROM revision_document read
+             UNION
+             SELECT made.revision, made.activity FROM revision_activity made
+             JOIN is_a session ON session.subject = made.activity AND session.class = 'cascade:HandEntrySession') came
+         ON came.revision = finding.object
        WHERE NOT EXISTS (
          SELECT 1 FROM judgment_member named JOIN judgment answer ON answer.iri = named.judgment
          JOIN is_a person ON person.subject = answer.attributed_to AND person.class = 'prov:Person'
-         WHERE named.member = snapshot.activity
+         WHERE named.member = came.taken
            AND ((answer.verdict = 'cascade:Acknowledged' AND answer.answers_warning_of_kind = 'cascade:ClockBehind')
                 OR answer.verdict = 'cascade:ClockDiscounted')
            AND NOT EXISTS (SELECT 1 FROM activity_invalidated taken WHERE taken.thing = answer.iri)

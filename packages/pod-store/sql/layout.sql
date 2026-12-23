@@ -178,7 +178,8 @@ CREATE TABLE judgment (
   attributed_to           TEXT,       -- prov:wasAttributedTo (an agent)
   generated_at            TEXT,       -- prov:generatedAtTime, xsd:dateTime
   generated_at_instant    TEXT,       -- the instant of generated_at
-  earlier_member          TEXT,       -- cascade:earlierMember (a revision)
+  earlier_state           TEXT,       -- cascade:earlierState (a state)
+  later_state             TEXT,       -- cascade:laterState (a state)
   from_member             TEXT,       -- cascade:fromMember
   about                   TEXT,       -- cascade:subject (an agent)
   basis                   TEXT,       -- cascade:basis
@@ -206,13 +207,33 @@ CREATE TABLE judgment_replaces (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX judgment_replaces_replaced ON judgment_replaces (replaced);
 
--- rows: each prov:hadMember of a judgment (a record, a revision, an activity, a document)
+-- rows: each prov:hadMember of a judgment (a record, a document, an activity)
 CREATE TABLE judgment_member (
   judgment TEXT NOT NULL REFERENCES judgment,
   member   TEXT NOT NULL,
   PRIMARY KEY (judgment, member)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX judgment_member_member ON judgment_member (member);
+
+-- The states an Erroneous says are wrong.
+-- rows: each cascade:judgedState of a judgment (a state)
+CREATE TABLE judgment_judged_state (
+  judgment TEXT NOT NULL REFERENCES judgment,
+  state    TEXT NOT NULL,
+  PRIMARY KEY (judgment, state)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX judgment_judged_state_state ON judgment_judged_state (state);
+
+-- A state a person's judgment names (N16): a record as one kept document gave it, a node of the judgment. It is held by
+-- each revision of the record at the version the document states for it (document_states_version).
+-- rows: with cascade:stateOfRecord, cascade:stateInDocument
+CREATE TABLE state (
+  iri      TEXT PRIMARY KEY,
+  record   TEXT,                      -- cascade:stateOfRecord (a record)
+  document TEXT,                      -- cascade:stateInDocument (a document)
+  file     INTEGER NOT NULL REFERENCES file
+) STRICT, WITHOUT ROWID;
+CREATE INDEX state_record ON state (record);
 
 -- What a judgment's maker saw: the versions it was shown and the reference versions it applied.
 -- rows: each prov:wasDerivedFrom of a judgment (a version)
@@ -388,6 +409,24 @@ CREATE TABLE document_refused_for (
   record_class TEXT NOT NULL,
   PRIMARY KEY (document, record_class)
 ) STRICT, WITHOUT ROWID;
+
+-- A kept document as the import that kept it describes it (A11): its own table, since the document's row may come from
+-- another file, and a statement of the import's file would then not be kept in it.
+-- rows: with cascade:statesVersion
+CREATE TABLE stating_document (
+  iri  TEXT PRIMARY KEY,
+  file INTEGER NOT NULL REFERENCES file
+) STRICT, WITHOUT ROWID;
+
+-- The version a kept document gives each record it states (A11), written by the import that kept it whether or not
+-- that arrival wrote a revision: what a person's judgment over the document or a state of it reaches.
+-- rows: each cascade:statesVersion of a stating_document (a version)
+CREATE TABLE document_states_version (
+  document TEXT NOT NULL REFERENCES stating_document,
+  version  TEXT NOT NULL,
+  PRIMARY KEY (document, version)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX document_states_version_version ON document_states_version (version);
 
 -- A person, an organization or a piece of software that did or said something: whatever is of an agent's class,
 -- and whatever a file names as one.
