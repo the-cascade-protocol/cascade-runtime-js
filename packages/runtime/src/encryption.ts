@@ -793,18 +793,24 @@ function askedOf(change: UnlockChange): {
   };
 }
 
+/** How many times a change to a pod's unlock methods looks at a file that another writer or a failed read may have in the way, and how long between, in milliseconds. */
+const LOOKS = 3;
+const LOOK_EVERY = 100;
+
 /**
  * Refuses a data key that does not open the pod's sealed index, of which every pod has one from when it is made, so that
  * a header is changed only by what opens the pod's files. One file is read, the latest; on files that write in place, the
- * one before it too, when a stop cut the latest short.
+ * one before it too, when a stop cut the latest short. An index listed and gone when it is read, which an opening that
+ * writes a later one removes, is listed again, `LOOKS` times in all; then the change is refused.
  */
 async function openingFiles(files: Files, raw: Uint8Array): Promise<void> {
   const key = await aesKey(raw);
-  const looks = writtenWhole(files) ? 1 : 2;
-  look: for (;;) {
+  const latest = writtenWhole(files) ? 1 : 2;
+  look: for (let looks = 1; looks <= LOOKS; looks++) {
+    if (looks > 1) await sleep(LOOK_EVERY);
     const counters = countersIn(await files.list(SEALED_INDEX));
     if (counters.length === 0) throw changed("its sealed index is missing");
-    for (const counter of counters.slice(0, looks)) {
+    for (const counter of counters.slice(0, latest)) {
       const bytes = await files.read(indexAt(counter));
       if (bytes === undefined) continue look;
       if ((await storedAs({ key }, bytes, counter)) !== undefined) return;
@@ -814,6 +820,9 @@ async function openingFiles(files: Files, raw: Uint8Array): Promise<void> {
       "The secret or key given opens the pod's header and not its sealed files. Its unlock methods were not changed: open it with another of them.",
     );
   }
+  throw new Refusal(
+    "the pod's sealed index was gone each time it was read, as while another opening writes the pod: nothing was changed; close the pod and try again",
+  );
 }
 
 const DIFFERENT_KEYS =
@@ -935,15 +944,15 @@ const settled = <T>(call: Promise<T>): Promise<Settled<T>> =>
     (error: unknown) => ({ error }),
   );
 
-/** What is at the header's path, looked at three times in all while a read fails, 100 milliseconds apart. */
+/** What is at the header's path, looked at `LOOKS` times in all while a read fails. */
 async function headerThere(
   files: Files,
 ): Promise<Settled<Uint8Array | "none">> {
   for (let looks = 1; ; looks++) {
     const read = await settled(files.read(HEADER));
     if (!("error" in read)) return { value: read.value ?? "none" };
-    if (looks === 3) return read;
-    await sleep(100);
+    if (looks === LOOKS) return read;
+    await sleep(LOOK_EVERY);
   }
 }
 
@@ -978,10 +987,11 @@ export async function replaceHeader(
     throw new Refusal(
       "the pod's header changed since it was read: nothing was written; try again",
     );
-  /** Whether what is at the path would outlast a power cut: so when the write that put it there ended well. */
+  /** Whether what is at the path would outlast a power cut: so when the write that put it there ended well, or a flush now does; files with no flush cannot show it. */
   const kept = async (put: Settled<unknown>) =>
     !("error" in put) ||
-    !("error" in (await settled(files.flush?.([HEADER]) ?? Promise.resolve())));
+    (files.flush !== undefined &&
+      !("error" in (await settled(files.flush([HEADER])))));
   const there = await headerThere(files);
   const is = (found: Settled<Uint8Array | "none">, header: Uint8Array) =>
     found.value !== undefined &&

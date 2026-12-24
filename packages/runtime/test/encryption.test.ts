@@ -585,7 +585,24 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       await memory.write(`${SEALED_INDEX}/1`, encoded("cut short"));
       assert.equal(await change(inPlace), "opened");
       assert.equal(await change(memory), "changed outside the runtime");
-      await memory.remove([`${SEALED_INDEX}/0`, `${SEALED_INDEX}/1`]);
+      await memory.remove([`${SEALED_INDEX}/1`]);
+      /** Files whose index is gone at the first `times` reads, though listed, as when another opening removes it between. */
+      const gone = (times: number): Files => {
+        let left = times;
+        return {
+          ...inPlace,
+          read: async (path) =>
+            path.startsWith(SEALED_INDEX) && left-- > 0
+              ? undefined
+              : memory.read(path),
+        };
+      };
+      assert.equal(await change(gone(1)), "opened");
+      await assert.rejects(
+        change(gone(Infinity)),
+        (error) => error instanceof Refusal && /was gone/.test(error.message),
+      );
+      await memory.remove([`${SEALED_INDEX}/0`]);
       assert.equal(await change(memory), "changed outside the runtime");
     });
   });
@@ -648,7 +665,7 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
             readonly lands?: Uint8Array;
             readonly throws?: boolean;
             readonly reads?: number;
-            readonly flush?: boolean;
+            readonly flush?: boolean | "none";
             readonly back?: boolean;
           },
         ) {
@@ -662,9 +679,9 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
           }
           return super.read(path);
         }
-        async flush() {
+        flush?: Files["flush"] = async () => {
           if (this.fails.flush === true) throw failed;
-        }
+        };
         override async replace(
           path: string,
           written: Uint8Array,
@@ -718,6 +735,13 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
           bytes,
         ],
         [
+          "lands, throws, on files with no flush",
+          { lands: bytes, throws: true, flush: "none" },
+          Unconfirmed,
+          /power cut/,
+          bytes,
+        ],
+        [
           "throws before it lands",
           { throws: true },
           "throws it",
@@ -750,6 +774,7 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       ];
       for (const [what, fails, gives, why, holds] of cases) {
         const files = new Failing(fails);
+        if (fails.flush === "none") files.flush = undefined;
         await files.write(HEADER, held);
         const gave = await replaceHeader(files, held, bytes).then(
           () => undefined,
