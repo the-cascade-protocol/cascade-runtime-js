@@ -90,6 +90,7 @@ export {
   enteredRecordName,
   newPodKey,
   Refusal,
+  Unconfirmed,
   type UnlockMethod,
   Unopened,
   type UnopenedOutcome,
@@ -310,9 +311,12 @@ export function unlockMethods(folder: string): Promise<UnlockMethod[]> {
  * Adds a second way into the encrypted pod in `folder`, opened with `opening`, and gives it: `adding` opens the pod from
  * then on, beside what opened it before. Adding what opens the pod already changes nothing and gives that method, so a
  * run over many pods that stopped can be run again. As `replaceUnlockMethod` and `removeUnlockMethod`, it writes the
- * pod's header alone, whole or not at all, once the new header is shown to open. Close the pod first, and change one
- * pod's methods from one process at a time: an opening made before the change refuses its next write, saying to open
- * the pod again.
+ * pod's header alone, whole or not at all, once `opening` is shown to open the pod's files and the new header to open.
+ * Close the pod first, and change one pod's methods from one process at a time: an opening made before the change
+ * refuses its next write, saying to open the pod again.
+ *
+ * It returns only when the change is in the pod. It throws `Unconfirmed` when the change may be in it or not: add again,
+ * which changes nothing when it is. After any other error the change is not in the pod. The other two are the same.
  */
 export async function addUnlockMethod(
   folder: string,
@@ -325,7 +329,9 @@ export async function addUnlockMethod(
 /**
  * Puts `replacement` in place of the method `id` of the encrypted pod in `folder`, as when a person changes their words,
  * and gives the new one. `opening` may be the method replaced or any other. A copy of the pod made before still opens
- * with the old one, and so does this pod for whoever kept its old header: the data key is the same.
+ * with the old one, and so does this pod for whoever kept its old header: the data key is the same. After an
+ * `Unconfirmed`, keep the old and the new until `unlockMethods`, asked again when the app next starts, says which
+ * there is: it lists `id` while the old one is.
  */
 export async function replaceUnlockMethod(
   folder: string,
@@ -343,7 +349,8 @@ export async function replaceUnlockMethod(
 
 /**
  * Removes the method `id` from the encrypted pod in `folder`. `opening` must be a method that stays, which shows that
- * one works; so the last is never removed. An earlier copy still opens with it, as `replaceUnlockMethod` says.
+ * one works; so the last is never removed. An earlier copy still opens with it, as `replaceUnlockMethod` says. After an
+ * `Unconfirmed`, the method is there while `unlockMethods` lists its `id`.
  */
 export async function removeUnlockMethod(
   folder: string,

@@ -21,6 +21,7 @@ import {
   SEALED_INDEX,
   replaceHeader,
   SealedIndex,
+  Unconfirmed,
   type UnlockChange,
   unlockMethods,
   Unopened,
@@ -629,6 +630,138 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       await files.write(HEADER, held);
       await assert.rejects(replaceHeader(files, held, bytes), /put back/);
       assert.equal(text(await files.read(HEADER)), text(held));
+    });
+
+    it("says what the pod holds after a failure, reading its header again: the new one, the earlier one, or that it is not known", async () => {
+      const { held, bytes } = await headers();
+      const { bytes: third } = await newHeader(SECRET, fastDerive());
+      const later = encoded(
+        text(third).replace('"version": "1.3"', '"version": "9.9"'),
+      );
+      const cut = bytes.subarray(0, 40);
+      const failed = new Error("the disk failed");
+      /** Files whose first replace puts `lands` at the path, and may throw then; and whose next reads, flush and next replace may fail. */
+      class Failing extends MemoryFiles {
+        replaces = 0;
+        constructor(
+          readonly fails: {
+            readonly lands?: Uint8Array;
+            readonly throws?: boolean;
+            readonly reads?: number;
+            readonly flush?: boolean;
+            readonly back?: boolean;
+          },
+        ) {
+          super("urn:test:pod/");
+        }
+        left = 0;
+        override async read(path: string) {
+          if (this.left > 0) {
+            this.left -= 1;
+            throw failed;
+          }
+          return super.read(path);
+        }
+        async flush() {
+          if (this.fails.flush === true) throw failed;
+        }
+        override async replace(
+          path: string,
+          written: Uint8Array,
+          holds: Uint8Array | undefined,
+        ) {
+          this.replaces += 1;
+          if (this.replaces > 1) {
+            if (this.fails.back === true) throw failed;
+            return super.replace(path, written, holds);
+          }
+          const { lands, throws, reads } = this.fails;
+          if (lands !== undefined) await super.replace(path, lands, holds);
+          this.left = reads ?? 0;
+          if (throws === true) throw failed;
+          return true;
+        }
+      }
+      const cases: readonly (readonly [
+        string,
+        Failing["fails"],
+        "returns" | "throws it" | typeof Refusal | typeof Unconfirmed,
+        RegExp,
+        Uint8Array,
+      ])[] = [
+        [
+          "one read back fails",
+          { lands: bytes, reads: 1 },
+          "returns",
+          /^$/,
+          bytes,
+        ],
+        [
+          "no read back",
+          { lands: bytes, reads: 9 },
+          Unconfirmed,
+          /could not be read/,
+          bytes,
+        ],
+        [
+          "lands, then throws",
+          { lands: bytes, throws: true },
+          "returns",
+          /^$/,
+          bytes,
+        ],
+        [
+          "lands, throws, and is not flushed",
+          { lands: bytes, throws: true, flush: true },
+          Unconfirmed,
+          /power cut/,
+          bytes,
+        ],
+        [
+          "throws before it lands",
+          { throws: true },
+          "throws it",
+          /the disk failed/,
+          held,
+        ],
+        ["writes nothing, saying it did", {}, Refusal, /still there/, held],
+        ["is cut short", { lands: cut }, Refusal, /was put back/, held],
+        [
+          "is cut short and cannot be put back",
+          { lands: cut, back: true },
+          Unconfirmed,
+          /could not be put back/,
+          cut,
+        ],
+        [
+          "another writes a header",
+          { lands: third },
+          Unconfirmed,
+          /another writer/,
+          third,
+        ],
+        [
+          "a later version writes a header",
+          { lands: later },
+          Unconfirmed,
+          /another writer/,
+          later,
+        ],
+      ];
+      for (const [what, fails, gives, why, holds] of cases) {
+        const files = new Failing(fails);
+        await files.write(HEADER, held);
+        const gave = await replaceHeader(files, held, bytes).then(
+          () => undefined,
+          (error: unknown) => error as Error,
+        );
+        if (gives === "returns") assert.equal(gave, undefined, what);
+        else if (gives === "throws it") assert.equal(gave, failed, what);
+        else assert.ok(gave instanceof gives, `${what}: ${gave?.message}`);
+        assert.match(gave?.message ?? "", why, what);
+        files.left = 0;
+        assert.equal(text(await files.read(HEADER)), text(holds), what);
+      }
     });
 
     it("has the folder flush the new header's bytes before they are at its path", async () => {

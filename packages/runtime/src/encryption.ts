@@ -77,6 +77,14 @@ export class Unopened extends Refusal {
   }
 }
 
+/**
+ * That a change to how a pod opens was written and could not be shown to stand: the pod may open as before the change or
+ * as after it. Its message says what was found. Any other error of such a change leaves it out of the pod.
+ */
+export class Unconfirmed extends Error {
+  override readonly name = "Unconfirmed";
+}
+
 interface PassphraseWrap {
   /** Its place among the header's wraps. */
   readonly at: number;
@@ -916,36 +924,112 @@ export async function changedHeader(
   }
 }
 
+/** What a call gave, or the error it threw. */
+type Settled<T> =
+  | { readonly value: T }
+  | { readonly value?: undefined; readonly error: unknown };
+
+const settled = <T>(call: Promise<T>): Promise<Settled<T>> =>
+  call.then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error }),
+  );
+
+/** What is at the header's path, looked at three times in all while a read fails, 100 milliseconds apart. */
+async function headerThere(
+  files: Files,
+): Promise<Settled<Uint8Array | "none">> {
+  for (let looks = 1; ; looks++) {
+    const read = await settled(files.read(HEADER));
+    if (!("error" in read)) return { value: read.value ?? "none" };
+    if (looks === 3) return read;
+    await sleep(100);
+  }
+}
+
+/** Whether the bytes are no whole header of any version, so that what is there was damaged and not another writer's. */
+function damaged(bytes: Uint8Array): boolean {
+  try {
+    readHeader(bytes);
+    return false;
+  } catch (error) {
+    return error instanceof Unopened && error.outcome === "malformed";
+  }
+}
+
 /**
  * Writes a changed header over the one it was made from: whole or not at all, its bytes on storage before they are at
- * its path, so that a stop or a power cut leaves the one or the other. Refused, writing nothing, when the header there
- * is no longer `held`. It is read back, and the earlier one put back when it is not what was written.
+ * its path, so that a stop or a power cut leaves the one or the other. Returns only when the new header is read back
+ * there. A failure on the way is not taken for what the pod holds: the path is read again, and what it holds decides.
+ *
+ * - Throws `Unconfirmed` when the change may be in the pod or not: the path cannot be read, it holds a third header, which
+ *   another writer made of this one or of the earlier one, the new header is there and storage did not confirm it, or a
+ *   damaged header is there and the earlier one could not be put back.
+ * - Throws anything else with the earlier header there, or, when it changed since it was read, the one another wrote:
+ *   a `Refusal`, or the failure of a write that did not land.
  */
 export async function replaceHeader(
   files: Files,
   held: Uint8Array,
   bytes: Uint8Array,
 ): Promise<void> {
-  if (!(await replaced(files, HEADER, bytes, held, true)))
+  const wrote = await settled(replaced(files, HEADER, bytes, held, true));
+  if (wrote.value === false)
     throw new Refusal(
       "the pod's header changed since it was read: nothing was written; try again",
     );
-  const there = await files.read(HEADER).catch(() => undefined);
-  if (there !== undefined && same(there, bytes)) return;
-  let another = false;
-  try {
-    if (there !== undefined) {
-      readHeader(there);
-      another = true;
-    }
-  } catch {
-    // Not a header: the earlier one goes back.
+  /** Whether what is at the path would outlast a power cut: so when the write that put it there ended well. */
+  const kept = async (put: Settled<unknown>) =>
+    !("error" in put) ||
+    !("error" in (await settled(files.flush?.([HEADER]) ?? Promise.resolve())));
+  const there = await headerThere(files);
+  const is = (found: Settled<Uint8Array | "none">, header: Uint8Array) =>
+    found.value !== undefined &&
+    found.value !== "none" &&
+    same(found.value, header);
+  if (is(there, bytes)) {
+    if (await kept(wrote)) return;
+    throw unconfirmed(
+      "the new header is there, and storage did not confirm it, so a power cut could bring the earlier one back",
+      wrote,
+    );
   }
-  if (!another) await replaced(files, HEADER, held, there, true);
-  throw new Refusal(
-    another
-      ? "another writer changed the pod's header at the same time: read its unlock methods again"
-      : "the pod's new header did not read back as written: the earlier one was put back",
+  if (is(there, held)) {
+    if ("error" in wrote) throw wrote.error;
+    throw new Refusal(
+      "the pod's new header did not read back: the earlier one is still there",
+    );
+  }
+  let found = there;
+  if (
+    there.value === "none" ||
+    (there.value !== undefined && damaged(there.value))
+  ) {
+    const before = there.value === "none" ? undefined : there.value;
+    const back = await settled(replaced(files, HEADER, held, before, true));
+    found = await headerThere(files);
+    if (is(found, held) && (await kept(back)))
+      throw new Refusal(
+        "the pod's new header did not read back as written: the earlier one was put back",
+      );
+  }
+  const { value } = found;
+  throw unconfirmed(
+    value === undefined
+      ? "its header could not be read after the write"
+      : value === "none" || damaged(value)
+        ? "its header is damaged, and the earlier one could not be put back: put settings/encryption.json back from a copy"
+        : is(found, held)
+          ? "the earlier header was put back, and storage did not confirm it"
+          : "another writer changed its header at the same time",
+    found,
+  );
+}
+
+function unconfirmed(why: string, after: Settled<unknown>): Unconfirmed {
+  return new Unconfirmed(
+    `The change to the pod's unlock methods may be in it or not: ${why}. Read its unlock methods again before giving up what opened it before.`,
+    "error" in after ? { cause: after.error } : undefined,
   );
 }
 
