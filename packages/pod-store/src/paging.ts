@@ -23,13 +23,15 @@ export function pageLimit(limit: number | undefined): number {
 
 /**
  * A cursor: the query it pages, and the sort key of the last item a page held, as JSON in unpadded base64url, the same
- * in a browser as on Node. Opaque to the caller.
+ * in a browser as on Node. Opaque to the caller. A list sorted by what a write can change gives `revision`, the pod's, so
+ * that a cursor read after a write is refused rather than skipping a row or listing it twice.
  */
 export function toCursor(
   query: Readonly<Record<string, unknown>>,
   key: readonly unknown[],
+  revision?: number,
 ): string {
-  const text = JSON.stringify({ query: canonical(query), key });
+  const text = JSON.stringify({ query: canonical(query), key, revision });
   const binary = String.fromCharCode(...new TextEncoder().encode(text));
   return btoa(binary)
     .replace(/\+/g, "-")
@@ -88,4 +90,14 @@ export function oneOf<T extends string>(
   if (!(words as readonly string[]).includes(value))
     throw new Refusal(`${name} is one of ${words.join(", ")}, not ${value}`);
   return value as T;
+}
+
+/** The pod revision a cursor was cut at, or undefined when it holds none; its shape is read by `fromCursor`. */
+export function cursorRevision(cursor: string): unknown {
+  const text = new TextDecoder().decode(
+    Uint8Array.from(atob(cursor.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+      c.charCodeAt(0),
+    ),
+  );
+  return (JSON.parse(text) as { revision?: unknown }).revision;
 }

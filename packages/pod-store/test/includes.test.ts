@@ -155,6 +155,41 @@ describe("entries and entry include the lead, members, history and source of eac
     }
   });
 
+  it("gives from's named fields alone, on the row and on each member, as the full from has them, reading only what they need", () => {
+    const named = ["writers", "arrived", "documents", "sessions"];
+    const pick = (from: unknown) =>
+      Object.fromEntries(
+        Object.entries(from as Loose).filter(([key]) => named.includes(key)),
+      );
+    const full = listed(["history", "from"]);
+    const some = listed(["history", { name: "from", fields: named }]);
+    assert.ok(full.length > 0);
+    for (const [at, item] of some.entries()) {
+      assert.deepEqual(item["from"], pick(full[at]?.["from"]));
+      assert.ok(!("label" in (item["from"] as Loose)));
+    }
+    const members = (items: Loose[]) =>
+      items.flatMap((item) => item["members"] as Loose[]);
+    const fullMembers = members(listed(["members", "from"]));
+    const someMembers = members(
+      listed(["members", { name: "from", fields: named }]),
+    );
+    assert.deepEqual(
+      someMembers.map((member) => member["from"]),
+      fullMembers.map((member) => pick(member["from"])),
+    );
+    // Writers and arrival alone skip the label's queries; arrival alone also skips the sources'.
+    const runs = (fields?: string[]) =>
+      statementsRun(store, (db) =>
+        new EntryCalls(db).entries({
+          kind: "medication",
+          include: [fields === undefined ? "from" : { name: "from", fields }],
+        }),
+      );
+    assert.ok(runs(["writers", "arrived"]) < runs());
+    assert.ok(runs(["arrived"]) < runs(["writers", "arrived"]));
+  });
+
   it("gives what entry(id) gives, and the same joins when asked", () => {
     const [first] = listed(ALL);
     const id = String(first?.["id"]);
@@ -961,9 +996,12 @@ describe("an include's fields list gives only the fields asked for, the same as 
     const table: [unknown, RegExp][] = [
       [
         [{ name: "history", fields: ["value"] }],
-        /include history takes no fields: only lead, members, report, results and notes do/,
+        /include history takes no fields: only lead, members, report, results, notes and from do/,
       ],
-      [[{ name: "from", fields: ["value"] }], /include from takes no fields/],
+      [
+        [{ name: "from", fields: ["value"] }],
+        /value is not a field include from gives: label, from, arrived, writers, documents, activities, sessions/,
+      ],
       [
         [{ name: "members", fields: "value" }],
         /fields must be a list of field names/,
@@ -994,15 +1032,15 @@ describe("an include's fields list gives only the fields asked for, the same as 
       ],
       [
         [{ name: "leads" }],
-        /no include "leads": one of lead, members, history, from, report, results, notes/,
+        /no include "leads": one of lead, members, history, from, judgments, report, results, notes/,
       ],
       [
         [{}],
-        /no include undefined: one of lead, members, history, from, report, results, notes/,
+        /no include undefined: one of lead, members, history, from, judgments, report, results, notes/,
       ],
       [
         { name: "members" },
-        /include must be a list of lead, members, history, from, report, results/,
+        /include must be a list of lead, members, history, from, judgments, report, results/,
       ],
       ...OWN.flatMap((word): [unknown, RegExp][] =>
         ["lead", "members"].map((name) => [
@@ -1296,4 +1334,119 @@ test("include members with fields gives dosages only when a dosage term is asked
   assert.ok(member()?.["dosages"]);
   assert.equal(member(["drugName"])?.["dosages"], undefined);
   assert.ok(member(["structuredDosage"])?.["dosages"]);
+});
+
+/** A name a short reference is made from, one of its first twelve digits `n`'s and `kind`'s, so no two share one. */
+const named = (kind: number, n: number) =>
+  `urn:uuid:${kind}${String(n).padStart(7, "0")}-1111-4000-8000-000000000000`;
+
+/**
+ * Three medication entries, each name one a short reference is made from: one of fifteen records a person's Same joins,
+ * the second and third of which a person's Before orders, a Same over the first two of which was taken back; one record
+ * a person judged Different from the fifteenth; and one record no judgment names.
+ */
+async function judgedStore(): Promise<PodStore> {
+  const store = newPodStore();
+  const medication = (n: number) =>
+    `<${named(1, n)}> a cascade:PrescribedOrReportedMedication .
+     <${named(3, n)}> prov:specializationOf <${named(1, n)}> ; cascade:patient :subject ; cascade:drugName "Drug ${n}" .
+     <${named(2, n)}> a cascade:Revision ; cascade:revisionOf <${named(1, n)}> ; cascade:version <${named(3, n)}> ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:wasGeneratedBy :pull .`;
+  const judgment = (n: number, verdict: string, members: string, more = "") =>
+    `<${named(4, n)}> a cascade:Judgment ; cascade:verdict cascade:${verdict} ; prov:hadMember ${members} ;
+       prov:wasAttributedTo <${named(5, 0)}> ; prov:generatedAtTime "2026-02-0${n}T00:00:00Z"^^xsd:dateTime ${more} .`;
+  const fifteen = Array.from({ length: 15 }, (_, at) => at + 1);
+  await loadTurtle(
+    store,
+    "judged.ttl",
+    `:subject a cascade:Subject . <${named(5, 0)}> a prov:Person .
+     :pull a cascade:DocumentImport , prov:Activity .
+     ${[...fifteen, 16, 17].map(medication).join("\n")}
+     ${judgment(1, "Same", fifteen.map((n) => `<${named(1, n)}>`).join(", "))}
+     ${judgment(2, "Same", `<${named(1, 1)}>, <${named(1, 2)}>`)}
+     <${named(6, 0)}> a prov:Activity ; prov:invalidated <${named(4, 2)}> .
+     ${judgment(3, "Before", `<${named(2, 2)}>, <${named(2, 3)}>`, `; cascade:earlierMember <${named(2, 2)}>`)}
+     ${judgment(4, "Different", `<${named(1, 15)}>, <${named(1, 16)}>`)}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  return store;
+}
+
+describe("include judgments gives each member of an entry the judgments that stand naming it, in one query for the page", () => {
+  let store: PodStore;
+  let calls: EntryCalls;
+  let reads: Reads;
+  before(async () => {
+    store = await judgedStore();
+    calls = new EntryCalls(store.db);
+    reads = new Reads(store.db);
+  });
+
+  /** The entry a record is in. */
+  const entryOf = (n: number): string =>
+    String(calls.entriesOf([named(1, n)])[0]?.entry);
+
+  it("gives one item a member, its record and reference, with what record(id) lists of it that stands, one that none names included", () => {
+    for (const n of [1, 16, 17]) {
+      const shown = calls.entry(entryOf(n), { include: ["judgments"] });
+      const judged = (shown as unknown as Loose)["judgments"] as Loose[];
+      assert.deepEqual(
+        judged.map(({ record }) => record).sort(),
+        shown!.members.map(({ record }) => record).sort(),
+      );
+      for (const item of judged) {
+        const read = reads.record(String(item["record"]));
+        assert.deepEqual(item, {
+          record: read!.id,
+          ref: read!.ref,
+          judgments: read!.judgments.filter(({ stands }) => stands),
+        });
+      }
+    }
+    const verdicts = (n: number) =>
+      (
+        (
+          calls.entry(entryOf(1), { include: ["judgments"] }) as unknown as {
+            judgments: { record: string; judgments: { verdict: string }[] }[];
+          }
+        ).judgments.find(({ record }) => record === named(1, n))?.judgments ??
+        []
+      ).map(({ verdict }) => verdict.replace(CASCADE, ""));
+    assert.deepEqual(
+      verdicts(2),
+      ["Same", "Before"],
+      "the Same taken back left out",
+    );
+    assert.deepEqual(verdicts(15), ["Same", "Different"]);
+  });
+
+  it("gives entries each row's judgments as entry(id) gives them", () => {
+    const rows = calls.entries({
+      kind: "medication",
+      fields: ["id"],
+      include: ["judgments"],
+    }).items as unknown as Loose[];
+    assert.equal(rows.length, 3);
+    for (const row of rows)
+      assert.deepEqual(
+        row["judgments"],
+        (
+          calls.entry(String(row["id"]), {
+            include: ["judgments"],
+          }) as unknown as Loose
+        )["judgments"],
+      );
+  });
+
+  it("runs as many queries for an entry of fifteen records as for an entry of one", () => {
+    const added = (n: number) =>
+      statementsOfCall(
+        store,
+        (each) => void each.entry(entryOf(n), { include: ["judgments"] }),
+      ) - statementsOfCall(store, (each) => void each.entry(entryOf(n)));
+    assert.ok(added(1) > 0);
+    assert.equal(added(1), added(17));
+  });
 });

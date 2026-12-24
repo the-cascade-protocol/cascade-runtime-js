@@ -55,6 +55,23 @@ export const terms = Object.freeze({
   justification: `${CASCADE}justification`,
   SameMappedCodeAndDate: `${CASCADE}SameMappedCodeAndDate`,
 
+  /** The verdicts a `judge` call writes, each the term of the verdict `JUDGE_VERDICTS` names, its first letter in upper case. */
+  Same: `${CASCADE}Same`,
+  Different: `${CASCADE}Different`,
+  Separate: `${CASCADE}Separate`,
+  Erroneous: `${CASCADE}Erroneous`,
+  Before: `${CASCADE}Before`,
+  Agreed: `${CASCADE}Agreed`,
+  Declined: `${CASCADE}Declined`,
+  Taking: `${CASCADE}Taking`,
+  StoppedTaking: `${CASCADE}StoppedTaking`,
+  NotSureIfTaking: `${CASCADE}NotSureIfTaking`,
+  About: `${CASCADE}About`,
+  NotAbout: `${CASCADE}NotAbout`,
+  ImportedFor: `${CASCADE}ImportedFor`,
+  GivenForLink: `${CASCADE}GivenForLink`,
+  IsAboutLink: `${CASCADE}IsAboutLink`,
+
   CodeSystem: `${CASCADE}CodeSystem`,
   ReferenceSeries: `${CASCADE}ReferenceSeries`,
   defaultTableVersion: `${CASCADE}defaultTableVersion`,

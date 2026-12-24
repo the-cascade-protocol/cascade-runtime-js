@@ -61,6 +61,7 @@ export const JUSTIFICATIONS: Readonly<Record<string, string>> = {
   "same note type and text grown within one organization": `${CASCADE}SameNoteTypeAndTextGrownWithinOneOrganization`,
   "same note type and text": `${CASCADE}SameNoteTypeAndText`,
   "same note or document master identifier": `${CASCADE}SameNoteOrDocumentMasterIdentifier`,
+  "same product code and prior prescription": `${CASCADE}SameProductCodeAndPriorPrescription`,
 };
 
 /** What a code system's name in a step joins: the IRIs of a registered code system, a property's literals, or either. */

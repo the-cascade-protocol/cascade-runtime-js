@@ -35,6 +35,31 @@ let writes = 0;
 /** How many files `writeMany` has in hand at once, which is what the descriptors and libuv's threads give. */
 const WRITING_AT_ONCE = 16;
 
+/** How many files `flush` has open at once: Windows refuses to open more than a few thousand files in a process (EMFILE). */
+const FLUSHING_AT_ONCE = 64;
+
+/** Does `each` to every item with at most `limit` in hand, and throws the first failure once those begun have settled. */
+async function inPool<T>(
+  items: readonly T[],
+  limit: number,
+  each: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  let failure: { readonly error: unknown } | undefined;
+  const worker = async (): Promise<void> => {
+    try {
+      while (failure === undefined && next < items.length)
+        await each(items[next++] as T);
+    } catch (error) {
+      failure ??= { error };
+    }
+  };
+  await Promise.allSettled(
+    Array.from({ length: Math.min(limit, items.length) }, () => worker()),
+  );
+  if (failure !== undefined) throw failure.error;
+}
+
 /** What touches one path in this process: Windows refuses a rename over a file while any handle on it is open, so a write waits for the reads to end and holds new ones. */
 interface Touching {
   reads: number;
@@ -213,6 +238,8 @@ interface LinkChecks {
   readonly mkdir: (path: string) => Promise<unknown>;
   /** Opens a folder to flush its entries. */
   readonly openFolder: (path: string) => Promise<FileHandle>;
+  /** Opens a file to flush its bytes. */
+  readonly openFile: (path: string) => Promise<FileHandle>;
   /** The flag that makes opening a file fail at a link, where the platform has one. */
   readonly noFollow: number | undefined;
 }
@@ -222,6 +249,7 @@ const NODE_CHECKS: LinkChecks = {
   realpath: (path) => realpath(path),
   mkdir: (path) => mkdir(path),
   openFolder: (path) => open(path, "r"),
+  openFile: (path) => open(path, "r+"),
   noFollow: constants.O_NOFOLLOW,
 };
 
@@ -519,30 +547,26 @@ export class FolderFiles implements Files {
   async flush(pathsOrIris: readonly string[]): Promise<void> {
     if (process.permission !== undefined) return;
     const folders = new Set<string>();
-    await Promise.all(
-      pathsOrIris.map(async (pathOrIri) => {
-        const at = await this.#removable(pathOrIri);
-        if (at === undefined) return;
+    await inPool(pathsOrIris, FLUSHING_AT_ONCE, async (pathOrIri) => {
+      const at = await this.#removable(pathOrIri);
+      if (at === undefined) return;
+      try {
+        const handle = await retried(() => this.#fs.openFile(at));
         try {
-          const handle = await retried(() => open(at, "r+"));
-          try {
-            await handle.sync();
-          } finally {
-            await handle.close();
-          }
-          folders.add(dirname(at));
-        } catch (error) {
-          if (!absent(error)) throw this.#stopped(error, pathOrIri);
+          await handle.sync();
+        } finally {
+          await handle.close();
         }
-      }),
-    );
-    await Promise.all(
-      [...folders].map((folder) =>
-        flushedFolder(folder, this.#host, this.#fs.openFolder).catch(
-          (error: unknown) => {
-            if (!absent(error)) throw error;
-          },
-        ),
+        folders.add(dirname(at));
+      } catch (error) {
+        if (!absent(error)) throw this.#stopped(error, pathOrIri);
+      }
+    });
+    await inPool([...folders], FLUSHING_AT_ONCE, (folder) =>
+      flushedFolder(folder, this.#host, this.#fs.openFolder).catch(
+        (error: unknown) => {
+          if (!absent(error)) throw error;
+        },
       ),
     );
   }

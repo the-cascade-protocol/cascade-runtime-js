@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { openDatabase } from "@cascade-runtime/runtime/node";
 import { PodStore, Reads } from "../src/index.js";
-import { EntryCalls, EntryRows, storeSql } from "../src/node.js";
+import {
+  EntryCalls,
+  EntryRows,
+  type IncludeAsked,
+  storeSql,
+} from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { ShortReferences } from "../src/short-references.js";
 import { labsStore } from "./lab-results.js";
@@ -122,6 +127,38 @@ test("lab result entries with members and a fields list run as many queries for 
   assert.ok(versionRows(read(500, some)) * 3 < versionRows(read(500)) * 2);
 });
 
+test("500 lab result entries with members and from of four fields run fewer queries and give its members under three quarters of the full from's bytes", () => {
+  const read = (from: IncludeAsked) => {
+    let bytes = 0;
+    const runs = statementsRun(labs, (db) => {
+      const { items } = new EntryCalls(db).entries({
+        kind: "lab-result",
+        include: ["members", from],
+        limit: 500,
+      });
+      bytes = JSON.stringify(
+        items.flatMap(
+          (item) =>
+            (item as { members?: { from?: unknown }[] }).members?.map(
+              (member) => member.from,
+            ) ?? [],
+        ),
+      ).length;
+    });
+    return { runs, bytes };
+  };
+  const full = read("from");
+  const some = read({
+    name: "from",
+    fields: ["writers", "arrived", "documents", "sessions"],
+  });
+  assert.ok(some.runs < full.runs, `${some.runs} of ${full.runs} queries`);
+  assert.ok(
+    some.bytes * 4 < full.bytes * 3,
+    `${some.bytes} of ${full.bytes} bytes`,
+  );
+});
+
 test("a page of lab results sorted by date or by name is read from the index, with no sort of its own", () => {
   for (const sort of ["date", "name"] as const)
     for (const order of ["asc", "desc"] as const) {
@@ -142,6 +179,50 @@ test("a page of lab results sorted by date or by name is read from the index, wi
         .join("\n");
       assert.match(plan, /USING INDEX/, `${sort} ${order}`);
       assert.doesNotMatch(plan, /TEMP B-TREE/, `${sort} ${order}: ${plan}`);
+    }
+});
+
+test("a lab result's history, its test's results, is read from the test's index: the series alone, by date with no sort of its own, by name with a sort of the series", () => {
+  const calls = new EntryCalls(labs.db);
+  const [first] = calls.entries({
+    kind: "lab-result",
+    fields: ["test"],
+    limit: 1,
+  }).items;
+  const test = first?.["test"];
+  assert.equal(typeof test, "string");
+  for (const sort of ["date", "name"] as const)
+    for (const order of ["asc", "desc"] as const) {
+      const { ran } = statementsRead(labs, (db) =>
+        new EntryCalls(db).entries({
+          kind: "lab-result",
+          test: test as string,
+          sort,
+          order,
+          limit: 500,
+        }),
+      );
+      const page = ran.find(({ sql }) =>
+        /FROM entry INDEXED BY entry_kind_test\s+WHERE kind/.test(sql),
+      );
+      assert.ok(page, "the page's query");
+      assert.equal(
+        page.rows,
+        50,
+        "the 50 results of one test of 2,000, and no other row",
+      );
+      const plan = labs.db
+        .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
+        .all(...(page.values as never[]))
+        .map((row) => String(row["detail"]))
+        .join("\n");
+      assert.match(
+        plan,
+        /USING INDEX entry_kind_test \(kind=\? AND test=\?\)/,
+        `${sort} ${order}: ${plan}`,
+      );
+      if (sort === "date")
+        assert.doesNotMatch(plan, /TEMP B-TREE/, `${sort} ${order}: ${plan}`);
     }
 });
 
@@ -285,6 +366,31 @@ test("a page of 50 lab results, reports, allergies or conditions, in any filter 
   assert.equal(counted({ kind: "lab-result", class: "questionnaire" }), 60);
   assert.equal(counted({ kind: "report", hasText: true }), 100);
   assert.equal(counted({ kind: "allergy", noneKnown: true }), 10);
+  // Split by class and flags, every kind's rows come from one query, and each row counts what its filter counts.
+  const by = ["class", "noneKnown", "entered"] as const;
+  assert.equal(
+    statementsOfCall(store, (calls) => calls.counts({ by })),
+    1,
+  );
+  const rows = new EntryCalls(store.db).counts({ by });
+  const at = (kind: string, value: object) =>
+    rows
+      .filter(
+        (row) =>
+          row.kind === kind &&
+          Object.entries(value).every(
+            ([key, want]) =>
+              (row as unknown as Record<string, unknown>)[key] === want,
+          ),
+      )
+      .reduce((all, row) => all + row.entries, 0);
+  assert.equal(at("report", { class: "ecg" }), 20);
+  assert.equal(
+    at("lab-result", { class: "ecg" }),
+    counted({ kind: "lab-result", class: "ecg" }),
+  );
+  assert.equal(at("lab-result", { class: "questionnaire" }), 60);
+  assert.equal(at("allergy", { noneKnown: true }), 10);
   for (const asked of FILTERS) {
     const counts = statementsRead(store, (db) =>
       new EntryCalls(db).counts(asked),

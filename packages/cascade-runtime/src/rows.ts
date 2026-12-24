@@ -26,14 +26,16 @@ interface RowsToVerify {
   readonly foundBy: readonly string[];
   /** Each code system's URI space, for its listing. */
   readonly uriSpaces: readonly string[];
+  /** Whether its index by code and its listing are made beside its N-Triples (true when not given): where a database of the version answers the lookups, they are not. */
+  readonly derive?: boolean;
 }
 
-/** Verified rows: the version's N-Triples, its index by code and its listing; or why they do not verify. */
+/** Verified rows: the version's N-Triples and, asked for, its index by code and its listing; or why they do not verify. */
 type Verified =
   | {
       readonly text: Uint8Array<ArrayBuffer>;
       readonly codes?: Uint8Array<ArrayBuffer>;
-      readonly listed: Uint8Array<ArrayBuffer>;
+      readonly listed?: Uint8Array<ArrayBuffer>;
     }
   | { readonly refused: string };
 
@@ -84,6 +86,22 @@ function nameOver(
     named.splice(low, 0, line);
   }
   return documentName(new TextEncoder().encode(`${named.join("\n")}\n`));
+}
+
+/**
+ * The name (N12) the N-Triples text of a version's rows gives it, over its series and the version it revises: what a
+ * version's name is when the text is its rows whole, and another name when it is anything else.
+ */
+export function nameOfRows(
+  text: string,
+  series: string,
+  previous: string | undefined,
+): Promise<string> {
+  return nameOver(
+    text.split("\n").filter((line) => line !== ""),
+    series,
+    previous,
+  );
 }
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -178,6 +196,7 @@ export async function verified(rows: RowsToVerify): Promise<Verified> {
       rows.series,
       rows.previous,
     );
+    if (rows.derive === false) return { text: new TextEncoder().encode(text) };
     const codes = rowsByCode(terms, rows.foundBy);
     return {
       text: new TextEncoder().encode(text),

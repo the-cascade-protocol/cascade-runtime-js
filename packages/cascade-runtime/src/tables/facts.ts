@@ -1,4 +1,4 @@
-import { notation, OWL, rowsAbout } from "../rows.js";
+import { notation, OWL } from "../rows.js";
 import { about, nameOf, statusOf } from "./about.js";
 import { CLASSIFICATIONS, PAGE_SIZE, CASCADE } from "./constants.js";
 import { classes } from "./drug-classes.js";
@@ -25,7 +25,7 @@ export async function facts(
     Promise.all(
       held(kind).map(async (fact) => ({
         fact,
-        rows: rowsAbout(await context.indexes.text(fact.version), code),
+        rows: await context.reads.rowsAbout(fact.version, code),
       })),
     );
   const page = (codes: readonly string[]) => ({
@@ -33,25 +33,27 @@ export async function facts(
     codes: codes.slice(0, PAGE_SIZE),
   });
   const mapped = async ({ series, version }: Fact) => {
-    const [{ mapsTo }, from] = await Promise.all([
-      context.indexes.listed(version),
-      context.indexes.mappedFrom(version),
-    ]);
-    const others = (target: string): string[] =>
-      (from.get(target) ?? []).filter((each) => each !== code);
-    const targets = Object.hasOwn(mapsTo, code) ? mapsTo[code]! : [];
+    const others = async (target: string): Promise<string[]> =>
+      (await context.reads.mappedFrom(version, target)).filter(
+        (each) => each !== code,
+      );
+    const targets = await context.reads.mapsTo(version, code);
     // A code that maps to itself lists the codes mapped to it beside itself, once.
-    const sources = targets.includes(code) ? [] : others(code);
+    const sources = targets.includes(code) ? [] : await others(code);
     return targets.length === 0 && sources.length === 0
       ? []
       : [
           {
             series,
             version,
-            mapsTo: targets.map((target) => ({
-              code: target,
-              alongside: page(others(target).filter((each) => each !== target)),
-            })),
+            mapsTo: await Promise.all(
+              targets.map(async (target) => ({
+                code: target,
+                alongside: page(
+                  (await others(target)).filter((each) => each !== target),
+                ),
+              })),
+            ),
             mappedFrom: page(sources),
           },
         ];
@@ -83,7 +85,7 @@ export async function facts(
         ? held(CLASSIFICATIONS)
         : []
       ).map(async (fact) => {
-        const rows = rowsAbout(await context.indexes.text(fact.version), code);
+        const rows = await context.reads.rowsAbout(fact.version, code);
         return rows.length === 0
           ? []
           : [{ ...fact, ...(await classificationRow(context, code, rows)) }];

@@ -1,6 +1,10 @@
-import { ccdaDownload, isCdaDocument } from "@cascade-runtime/ccda-download";
+import {
+  ccdaDownload,
+  EndsPartway,
+  isCdaDocument,
+} from "@cascade-runtime/ccda-download";
 
-export { isCdaDocument };
+export { EndsPartway, isCdaDocument };
 const BRIDGE = "https://ns.cascadeprotocol.org/bridge/v1-draft#";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PROV = "http://www.w3.org/ns/prov#";
@@ -87,9 +91,64 @@ export interface PullDocument {
 export interface PullIndexEntry {
   readonly source?: string;
   readonly server?: string;
+  readonly system?: string;
   readonly kind?: string;
   readonly section?: string;
   readonly received?: string;
+  /** A Patient of the Bundle, or a patientRole of a C-CDA document, as the adapter writes its profile's version. */
+  readonly patient?: {
+    readonly given?: string;
+    readonly family?: string;
+    readonly whole?: string;
+    readonly birthDate?: string;
+  };
+}
+
+/** Text that is more than white space. */
+const said = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "";
+
+/** A FHIR date, a year, a year and month or a day, that names a day there is. */
+function fhirDateOf(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const parts = /^(\d{4})(?:-(\d\d)(?:-(\d\d))?)?$/.exec(value);
+  if (parts === null) return undefined;
+  const [, year, month, day] = parts as (string | undefined)[];
+  if (month === undefined) return value;
+  if (Number(month) < 1 || Number(month) > 12) return undefined;
+  const days = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  return day === undefined || (Number(day) >= 1 && Number(day) <= days)
+    ? value
+    : undefined;
+}
+
+/**
+ * A Patient as the FHIR adapter writes its profile's version: of the names that say anything, the first whose use is
+ * official, else the first, by its first given name, its family and its text (patient-name); its birthDate (day).
+ */
+function patientOf(
+  resource: Record<string, unknown>,
+): NonNullable<PullIndexEntry["patient"]> {
+  const names = (Array.isArray(resource.name) ? resource.name : []).filter(
+    (name: unknown): name is Record<string, unknown> =>
+      typeof name === "object" &&
+      name !== null &&
+      (said((name as Record<string, unknown>).family) ||
+        said((name as Record<string, unknown>).text) ||
+        (Array.isArray((name as Record<string, unknown>).given) &&
+          ((name as Record<string, unknown>).given as unknown[]).some(said))),
+  );
+  const name = names.find(({ use }) => use === "official") ?? names[0];
+  const given = Array.isArray(name?.given)
+    ? (name.given as unknown[]).find(said)
+    : undefined;
+  const birthDate = fhirDateOf(resource.birthDate);
+  return {
+    ...(given === undefined ? {} : { given }),
+    ...(said(name?.family) ? { family: name.family } : {}),
+    ...(said(name?.text) ? { whole: name.text } : {}),
+    ...(birthDate === undefined ? {} : { birthDate }),
+  };
 }
 
 /** What `pull.json` says, once each part of it the import states is checked. */
@@ -392,14 +451,22 @@ function facts(pull: Described, importStarted: string): Uint8Array {
     ),
     ...scope("refusedForRecordClass", pull.denied),
     `${document} <${CASCADE}authenticatedPatient> ${quoted(`Patient/${pull.patient}`)} .`,
-    ...authored(document, pull.source),
+    ...authored(document, pull.source, true),
   ];
   return new TextEncoder().encode(`${lines.join("\n")}\n`);
 }
 
-/** The source as the document's author: the one act that wrote it, its association, and the document attributed to the same agent. */
-function authored(document: string, source: string): string[] {
+/**
+ * The source as the document's author: the one act that wrote it, its association, and the document attributed to the
+ * same agent, typed as an organization where the source is known to be one, and untyped where it is only a name.
+ */
+function authored(
+  document: string,
+  source: string,
+  organization: boolean,
+): string[] {
   return [
+    ...(organization ? [`_:agent a <${PROV}Organization> .`] : []),
     `${document} <${PROV}wasAttributedTo> _:agent .`,
     `${document} <${PROV}wasGeneratedBy> _:writing .`,
     `_:writing <${PROV}qualifiedAssociation> _:association .`,
@@ -425,7 +492,7 @@ function documentFacts(
     `${document} <${PAV}retrievedFrom> <${retrievedFrom}> .`,
     `${document} <${PAV}retrievedOn> ${dateTime(pull.retrievedAt)} .`,
     `${document} <${CASCADE}authenticatedPatient> ${quoted(`Patient/${pull.patient}`)} .`,
-    ...authored(document, pull.source),
+    ...authored(document, pull.source, true),
   ];
   return new TextEncoder().encode(`${lines.join("\n")}\n`);
 }
@@ -572,23 +639,33 @@ export const fhirPull = {
       !Array.isArray(bundle.entry ?? [])
     )
       throw new Error(`${BUNDLE} is not a Bundle`);
-    const records = ((bundle.entry ?? []) as unknown[]).flatMap((entry) => {
-      const resource =
-        typeof entry === "object" && entry !== null
-          ? (entry as { resource?: unknown }).resource
-          : undefined;
-      if (typeof resource !== "object" || resource === null) return [];
-      const kind = kindOf(resource as Record<string, unknown>);
-      if (kind === undefined) return [];
-      return [
-        {
-          source: pull.source,
-          server: pull.fhirBase,
-          kind,
-          received: pull.retrievedAt,
-        },
-      ];
-    });
+    const records = ((bundle.entry ?? []) as unknown[]).flatMap(
+      (entry): PullIndexEntry[] => {
+        const resource =
+          typeof entry === "object" && entry !== null
+            ? (entry as { resource?: unknown }).resource
+            : undefined;
+        if (typeof resource !== "object" || resource === null) return [];
+        if ((resource as { resourceType?: unknown }).resourceType === "Patient")
+          return [
+            {
+              source: pull.source,
+              server: pull.fhirBase,
+              patient: patientOf(resource as Record<string, unknown>),
+            },
+          ];
+        const kind = kindOf(resource as Record<string, unknown>);
+        if (kind === undefined) return [];
+        return [
+          {
+            source: pull.source,
+            server: pull.fhirBase,
+            kind,
+            received: pull.retrievedAt,
+          },
+        ];
+      },
+    );
     const sections: PullIndexEntry[] = [];
     for (const path of new Set(
       pull.documents.flatMap(({ path }) => path ?? []),
@@ -597,6 +674,310 @@ export const fhirPull = {
         ...((await ccdaDownload.index(files, `${folder}/${path}`)) ?? []),
       );
     return [...records, ...sections];
+  },
+};
+
+/** What an import is given of a file that does not say it itself. */
+export interface FileGiven {
+  /** The name the file's source goes by. */
+  readonly sourceName?: string;
+  /** When the person received it, in UTC. */
+  readonly receivedAt?: string;
+}
+
+/** The files a saved file is read from, and those of a zip's folder listed. */
+export interface SavedFiles extends PullFiles {
+  list?(folder: string): Promise<string[]>;
+}
+
+/** A FHIR document a file holds: its path, its bytes and the Bundle as read. */
+interface FileDocument {
+  readonly path: string;
+  readonly bytes: Uint8Array;
+  readonly entries: readonly unknown[];
+  readonly server?: string;
+}
+
+const FILE_PATH = /\.(json|ndjson)$/i;
+const ZIP = /\.zip$/i;
+/** A `self` link's path past the base: a type, an id and an operation, or an operation alone. */
+const PAST_BASE =
+  /\/(?:[A-Z][A-Za-z]+(?:\/[A-Za-z0-9\-.]{1,64}(?:\/\$[A-Za-z-]+)?)?|\$[A-Za-z-]+)$/;
+
+function isResource(value: unknown): value is Record<string, unknown> {
+  const held = record(value);
+  return (
+    typeof held?.resourceType === "string" &&
+    RESOURCE_TYPE.test(held.resourceType)
+  );
+}
+
+/**
+ * The server a Bundle's records came from: the one base every `fullUrl` of the form `<base>/<type>/<id>` names, else the
+ * one its `self` link names past its type, id or operation; none where they name none, or more than one.
+ */
+function serverOf(bundle: Record<string, unknown>): string | undefined {
+  const bases = new Set<string>();
+  for (const entry of list(bundle.entry)) {
+    const { fullUrl, resource } = record(entry) ?? {};
+    if (typeof fullUrl !== "string" || !isResource(resource)) continue;
+    const tail = `/${resource.resourceType as string}/${String(resource.id)}`;
+    if (typeof resource.id === "string" && fullUrl.endsWith(tail))
+      bases.add(fullUrl.slice(0, -tail.length));
+  }
+  if (bases.size > 0) {
+    const [base] = bases;
+    return bases.size === 1 && isFhirBase(base) ? base : undefined;
+  }
+  const self = list(bundle.link)
+    .map(record)
+    .find((link) => link?.relation === "self")?.url;
+  if (typeof self !== "string") return undefined;
+  const base = self.replace(/[?#].*$/s, "").replace(PAST_BASE, "");
+  return base !== self && isFhirBase(base) ? base : undefined;
+}
+
+/** The most characters a source's name may have, as the vocabulary's import schema bounds it. */
+const MOST_NAME = 200;
+// eslint-disable-next-line no-control-regex -- refusing control characters is the point
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
+
+/**
+ * What the import is given, checked: a name with something besides spaces in it, no control character and at most
+ * `MOST_NAME` characters, and a time in UTC.
+ */
+function checkedGiven(given: FileGiven = {}): FileGiven {
+  const { sourceName, receivedAt } = given;
+  if (sourceName !== undefined) {
+    if (typeof sourceName !== "string" || sourceName.trim() === "")
+      throw new PullRefused("sourceName is not a name");
+    if (CONTROL.test(sourceName))
+      throw new PullRefused("sourceName holds a control character");
+    if ([...sourceName].length > MOST_NAME)
+      throw new PullRefused(
+        `sourceName is longer than ${MOST_NAME} characters`,
+      );
+  }
+  if (receivedAt !== undefined && !isUtc(receivedAt))
+    throw new PullRefused("receivedAt is not a time in UTC");
+  return {
+    ...(sourceName !== undefined && { sourceName: sourceName.trim() }),
+    ...(receivedAt !== undefined && { receivedAt }),
+  };
+}
+
+/** What may stand outside a string in JSON: white space, punctuation, a number's characters, and true, false and null's letters. */
+const BETWEEN = /[\s:,0-9+\-.eEtrufalsn]/;
+
+/**
+ * Whether JSON text stops partway through its value, as a file cut off does: it begins an object or a list, holds only
+ * what JSON holds outside its strings, closes nothing it did not open, and stops with a string or a bracket open.
+ */
+function endsPartway(text: string): boolean {
+  if (!/"resourceType"\s*:/.test(text)) return false;
+  const open: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (const char of text.replace(/^\uFEFF?\s*/, "")) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+    } else if (char === "{" || char === "[")
+      open.push(char === "{" ? "}" : "]");
+    else if (open.length === 0) return false;
+    else if (char === '"') inString = true;
+    else if (char === "}" || char === "]") {
+      if (open.pop() !== char || open.length === 0) return false;
+    } else if (!BETWEEN.test(char)) return false;
+  }
+  return open.length > 0;
+}
+
+/** The JSON value of a line, or undefined where it is none. */
+function parsed(line: string): unknown {
+  try {
+    return JSON.parse(line) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The FHIR documents of a file, or of each file of a zip's folder: each Bundle as it is, and every other resource, a
+ * line of NDJSON, an item of a JSON list of resources or a `.json` of one, in one Bundle made of them in path and line
+ * order. A `.json` that is no JSON value is read as NDJSON when its first line is a resource, as an app names NDJSON
+ * it saved; a list whose first item is a resource holds no other thing, nor a Bundle. Undefined where it holds none.
+ */
+async function fileDocuments(
+  files: SavedFiles,
+  path: string,
+): Promise<FileDocument[] | undefined> {
+  const paths = ZIP.test(path)
+    ? ((await files.list?.(path)) ?? []).filter(
+        (inside) => FILE_PATH.test(inside) && !inside.includes("__MACOSX/"),
+      )
+    : FILE_PATH.test(path)
+      ? [path]
+      : [];
+  const documents: FileDocument[] = [];
+  const loose: unknown[] = [];
+  for (const each of paths) {
+    const bytes = await files.read(each);
+    if (bytes === undefined) continue;
+    const text = new TextDecoder().decode(bytes).replace(/^\uFEFF/, "");
+    const ndjson = /\.ndjson$/i.test(each);
+    const value = ndjson ? undefined : json(bytes);
+    if (value === undefined) {
+      if (!ndjson && endsPartway(text)) throw new EndsPartway(each);
+      const lines = text.split("\n");
+      const first = lines.find((line) => line.trim() !== "");
+      const last = lines.findLastIndex((line) => line.trim() !== "");
+      if (!ndjson && !isResource(parsed(first ?? ""))) continue;
+      lines.forEach((line, at) => {
+        if (line.trim() === "") return;
+        const resource = parsed(line);
+        if (resource === undefined && at === last && endsPartway(line))
+          throw new EndsPartway(each);
+        if (!isResource(resource))
+          throw new PullRefused(
+            `${each}: line ${at + 1} is not a FHIR resource`,
+          );
+        loose.push(resource);
+      });
+      continue;
+    }
+    if (Array.isArray(value)) {
+      if (!isResource(value[0])) continue;
+      value.forEach((item, at) => {
+        if (!isResource(item))
+          throw new PullRefused(
+            `${each}: item ${at + 1} is not a FHIR resource`,
+          );
+        if (item.resourceType === "Bundle")
+          throw new PullRefused(
+            `${each}: item ${at + 1} is a Bundle, which a list of resources does not hold`,
+          );
+        loose.push(item);
+      });
+      continue;
+    }
+    if (!isResource(value)) continue;
+    if (value.resourceType !== "Bundle") {
+      loose.push(value);
+      continue;
+    }
+    const server = serverOf(value);
+    documents.push({
+      path: each,
+      bytes,
+      entries: list(value.entry),
+      ...(server !== undefined && { server }),
+    });
+  }
+  if (loose.length > 0) {
+    const entries = loose.map((resource) => ({ resource }));
+    documents.push({
+      path,
+      bytes: new TextEncoder().encode(
+        JSON.stringify({
+          resourceType: "Bundle",
+          type: "collection",
+          entry: entries,
+        }),
+      ),
+      entries,
+    });
+  }
+  return documents.length === 0 ? undefined : documents;
+}
+
+/** What the import knows of a FHIR file's document and of its import, as Turtle, for the adapter to state. */
+function fileFacts(
+  document: FileDocument,
+  given: FileGiven,
+  importStarted: string,
+): Uint8Array {
+  const thisDocument = `<${BRIDGE}thisDocument>`;
+  const thisImport = `<${BRIDGE}thisImport>`;
+  const dateTime = (value: string): string =>
+    `${quoted(value)}^^<${XSD}dateTime>`;
+  const author = given.sourceName ?? document.server;
+  const lines = [
+    `${thisImport} <${RDFS}label> ${quoted("FHIR file")} .`,
+    `${thisImport} <${PROV}startedAtTime> ${dateTime(importStarted)} .`,
+    ...(document.server === undefined
+      ? []
+      : [
+          `${thisDocument} <${CASCADE}serverBaseUrl> ${quoted(document.server)} .`,
+        ]),
+    ...(given.receivedAt === undefined
+      ? []
+      : [
+          `${thisDocument} <${PAV}retrievedOn> ${dateTime(given.receivedAt)} .`,
+        ]),
+    ...(author === undefined ? [] : authored(thisDocument, author, false)),
+  ];
+  return new TextEncoder().encode(`${lines.join("\n")}\n`);
+}
+
+/**
+ * The importer of a FHIR file a person saved: a Bundle, NDJSON, or a zip of them, which a pod opens as a folder. The
+ * server is the one the Bundle names; the source's name and when it was received are what the import is given.
+ */
+export const fhirFile = {
+  name: "fhir-file",
+
+  async documents(
+    files: SavedFiles,
+    path: string,
+    given?: FileGiven,
+  ): Promise<PullDocument[] | undefined> {
+    const documents = await fileDocuments(files, path);
+    if (documents === undefined) return undefined;
+    const checked = checkedGiven(given);
+    return documents.map((document) => ({
+      path: document.path,
+      bytes: document.bytes,
+      mediaType: MEDIA_TYPE,
+      facts: (importStarted) => fileFacts(document, checked, importStarted),
+    }));
+  },
+
+  /** One entry for each resource of each document the adapter makes a record of. */
+  async index(
+    files: SavedFiles,
+    path: string,
+    given?: FileGiven,
+  ): Promise<PullIndexEntry[] | undefined> {
+    const documents = await fileDocuments(files, path);
+    if (documents === undefined) return undefined;
+    const { sourceName, receivedAt } = checkedGiven(given);
+    return documents.flatMap(({ entries, server }) =>
+      entries.flatMap((entry): PullIndexEntry[] => {
+        const resource = record(record(entry)?.resource);
+        const source = sourceName ?? server;
+        if (resource?.resourceType === "Patient")
+          return [
+            {
+              ...(source !== undefined && { source }),
+              ...(server !== undefined && { server }),
+              patient: patientOf(resource),
+            },
+          ];
+        const kind = resource === undefined ? undefined : kindOf(resource);
+        return kind === undefined
+          ? []
+          : [
+              {
+                kind,
+                ...(source !== undefined && { source }),
+                ...(server !== undefined && { server }),
+                ...(receivedAt !== undefined && { received: receivedAt }),
+              },
+            ];
+      }),
+    );
   },
 };
 

@@ -8,6 +8,7 @@ import ts from "typescript";
 import {
   openPod,
   type Pod,
+  readPod,
   readStore,
   type ReadAsk as Asked,
 } from "cascade-runtime";
@@ -19,9 +20,10 @@ import type {
 } from "cascade-runtime/reads";
 import type * as Store from "@cascade-runtime/pod-store";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { answerProblems } from "./answers.js";
 import { claimingImport } from "./claiming.js";
 import { removed } from "./settled.js";
-import { APP, subjectSession, written } from "./writing.js";
+import { APP, openWithSession, subjectSession, written } from "./writing.js";
 
 // The store's reads by name, as an app that is a separate process asks for them: `cascade-runtime/reads` names each read's
 // ask and answer in one file that imports nothing, `readStore` answers an ask with the store's own value or `{ refused }`,
@@ -60,6 +62,14 @@ const SAME: [
   >,
   Equal<ReadAnswer<{ read: "notes" }>, ReturnType<Store.StoreCalls["notes"]>>,
   Equal<
+    ReadAnswer<{ read: "candidates" }>,
+    ReturnType<Store.StoreCalls["candidates"]>
+  >,
+  Equal<
+    Omit<Extract<ReadAsk, { read: "candidates" }>, "read">,
+    Parameters<Store.StoreCalls["candidates"]>[0]
+  >,
+  Equal<
     Omit<Extract<ReadAsk, { read: "entries" }>, "read">,
     Store.EntriesAsked
   >,
@@ -93,6 +103,8 @@ const SAME: [
   >,
   Equal<Asked, ReadAsk>,
 ] = [
+  true,
+  true,
   true,
   true,
   true,
@@ -199,8 +211,12 @@ describe("Reading a pod by name, `readStore(store, ask)`, and its revision, `pod
     await removed(pods);
   });
 
-  it("answers each of the eight reads with the store's own value", () => {
+  it("answers each of the nine reads with the store's own value", async () => {
     const { store } = pod;
+    const medicines = store.entries({ kind: "medication" }).items;
+    assert.ok(medicines.length >= 2);
+    const [medicine, other] = medicines.map(({ ref }) => ref!);
+    const opened = store.entry(medicine!, { include: ["judgments"] });
     const [entry] = store.entries({ kind: "allergy" }).items;
     const shown = store.entry(entry!.ref!, { include: ["members"] });
     const record = shown!.members[0]!.record;
@@ -223,9 +239,47 @@ describe("Reading a pod by name, `readStore(store, ask)`, and its revision, `pod
         store.entriesOf([record, "urn:x:none"]),
       ],
       [{ read: "notes", limit: 5 }, store.notes({ limit: 5 })],
+      [{ read: "entry", id: medicine!, include: ["judgments"] }, opened],
+      [
+        { read: "candidates", entry: [medicine!, other!] },
+        store.candidates({ entry: [medicine!, other!] }),
+      ],
     ];
     for (const [ask, direct] of asks)
       assert.deepEqual(readStore(store, ask), direct, ask.read);
+    // The medicines screen's reads hold to the vocabulary's answers: an entry's judgments, its ingredient name and the
+    // candidates, asked by a reference or a full name.
+    assert.equal(
+      (opened?.judgments ?? []).length,
+      opened?.members.length,
+      "one item a member",
+    );
+    for (const [call, answer] of [
+      ["entry", opened],
+      [
+        "entries",
+        store.entries({ kind: "medication", fields: ["ingredientName"] }),
+      ],
+      ["candidates", store.candidates({ entry: medicine! })],
+      ["candidates", store.candidates({ entry: [opened!.id, other!] })],
+    ] as const)
+      assert.equal(await answerProblems(call, answer), undefined, call);
+  });
+
+  it("answers `from`, each writer with its kind, as the vocabulary's answers say", async () => {
+    const { store } = pod;
+    const [entry] = store.entries({ kind: "allergy" }).items;
+    const lead = store.entry(entry!.ref!, { include: ["from"] });
+    const members = store.entry(entry!.ref!, { include: ["members", "from"] });
+    const writers = lead?.from?.writers ?? [];
+    assert.ok(writers.length > 0, "a writer");
+    for (const writer of writers) assert.ok("kind" in writer, "a kind");
+    for (const [call, answer] of [
+      ["entry", lead],
+      ["entry", members],
+      ["entries", store.entries({ kind: "allergy", include: ["from"] })],
+    ] as const)
+      assert.equal(await answerProblems(call, answer), undefined, call);
   });
 
   it("answers null for an entry, a record or an import the pod does not hold", () => {
@@ -286,5 +340,118 @@ describe("Reading a pod by name, `readStore(store, ask)`, and its revision, `pod
   it("keeps the revision through a retitle", async () => {
     await pod.retitle("Priya's pod, renamed");
     assert.equal(await pod.revision(), imported);
+  });
+});
+
+describe("Reading a pod's asks with its revision, `readPod(pod, asks)`, and `pod.onRevision(listener)`", () => {
+  const SUMMARY = [
+    "priya-natarajan",
+    "kestrel-harbor-health-summary.xml",
+  ] as const;
+  const health = async () =>
+    join(await kitDownload("priya-natarajan", "x-e2"), "apple_health_export");
+  const ASKS: ReadAsk[] = [
+    { read: "counts" },
+    { read: "entries", kind: "allergy" },
+    { read: "entry", id: "no-such-entry" },
+    { read: "no-such-read" } as unknown as ReadAsk,
+  ];
+  let pod: Pod;
+  let session: Awaited<ReturnType<typeof subjectSession>>;
+  before(async () => {
+    ({ pod, session } = await openWithSession());
+    await pod.opened;
+  });
+  after(() => pod.close());
+
+  it("answers every ask over the one revision, which is the revision taken before them, a refused ask as `{ refused }`", async () => {
+    const before = await pod.revision();
+    const empty = await readPod(pod, ASKS);
+    assert.equal(empty.revision, before);
+    assert.equal(empty.answers.length, ASKS.length);
+    assert.deepEqual(
+      empty.answers.slice(0, 3),
+      ASKS.slice(0, 3).map((ask) => readStore(pod.store, ask)),
+    );
+    assert.deepEqual(empty.answers[2], null);
+    assert.match((empty.answers[3] as { refused: string }).refused, /no read/);
+    assert.deepEqual((await readPod(pod, [])).answers, []);
+  });
+
+  it("is never older than the revision it names, and never newer than its answers: a write before it is in both, a write behind it in neither", async () => {
+    const { pod, session } = await openWithSession();
+    try {
+      const empty = await pod.revision();
+      const counts = { read: "counts" } as const;
+      const emptyCounts = readStore(pod.store, counts);
+      const before = readPod(pod, [counts]);
+      const importing = claimingImport(
+        pod,
+        session,
+        await kitDownload(...SUMMARY),
+      );
+      const behind = await before;
+      written(await importing);
+      assert.equal(behind.revision, empty);
+      assert.deepEqual(behind.answers, [emptyCounts]);
+
+      const importingMore = session.import(await health());
+      const after = await readPod(pod, [counts]);
+      written(await importingMore);
+      assert.equal(after.revision, await pod.revision());
+      assert.deepEqual(after.answers, [readStore(pod.store, counts)]);
+      assert.notDeepEqual(after.answers, behind.answers);
+    } finally {
+      await pod.close();
+    }
+  });
+
+  it("calls a listener with the new revision after a step that changed it, and after no call that only read", async () => {
+    // A listener that throws or rejects neither fails the step nor keeps the next listener from being called.
+    pod.onRevision(() => {
+      throw new Error("a listener's own");
+    });
+    pod.onRevision(() => Promise.reject(new Error("an async listener's own")));
+    const heard: string[] = [];
+    const stop = pod.onRevision((revision) => heard.push(revision));
+    await readPod(pod, ASKS);
+    await pod.retitle("Priya's pod, renamed");
+    assert.deepEqual(heard, []);
+
+    const again = await health();
+    written(await session.import(again));
+    assert.deepEqual(heard, [await pod.revision()]);
+
+    // A call that reads through the pod's queue, and one that only reads.
+    await pod.agreement();
+    await pod.medicationClasses();
+    assert.equal(heard.length, 1);
+
+    stop();
+    written(await claimingImport(pod, session, await kitDownload(...SUMMARY)));
+    assert.equal(heard.length, 1);
+  });
+
+  it("tells listeners of a call that throws after it wrote", async () => {
+    const { pod, session } = await openWithSession();
+    try {
+      const heard: string[] = [];
+      pod.onRevision((revision) => void heard.push(revision));
+      const before = await pod.revision();
+      await assert.rejects(
+        session.import(await kitDownload(...SUMMARY), {
+          onProgress: ({ part }) => {
+            if (part === "judging")
+              throw new Error("a progress callback's own");
+          },
+        }),
+        /progress callback/,
+      );
+      const after = await pod.revision();
+      assert.notEqual(after, before);
+      assert.deepEqual(heard, [after]);
+    } finally {
+      await pod.close();
+    }
   });
 });

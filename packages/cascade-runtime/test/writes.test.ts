@@ -643,6 +643,375 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
     );
   });
 
+  it("makes an import's records whose patient it does not hold the subject's by its `for`, leaves the reads as they were before it once that naming is retracted, and gives them back by a judge importedFor of the import", async () => {
+    const base = "https://fhir.no-patient-held.invalid/r4";
+    const files = pullFiles(
+      {
+        fhirBase: base,
+        patient: "p-1",
+        source: "No Patient Held Clinic",
+        retrievedAt: "2026-11-02T09:00:00Z",
+        bundle: {
+          resourceType: "Bundle",
+          type: "collection",
+          entry: [
+            {
+              fullUrl: `${base}/AllergyIntolerance/a-1`,
+              resource: {
+                resourceType: "AllergyIntolerance",
+                id: "a-1",
+                code: {
+                  coding: [
+                    {
+                      system: "http://snomed.info/sct",
+                      code: "91935009",
+                      display: "Peanuts",
+                    },
+                  ],
+                },
+                patient: { reference: "Patient/p-1" },
+              },
+            },
+          ],
+        },
+      },
+      "pull",
+    );
+    // What the reads show the person: each kind's entries, and the allergies listed.
+    const reads = () =>
+      JSON.stringify([
+        pod.store.counts().map(({ kind, entries }) => [kind, entries]),
+        rows(pod.store.entries({ kind: "allergy", fields: ["id"] })),
+      ]);
+    const before = reads();
+    const leftOutBefore = pod.store.leftOut().map(({ record }) => record);
+
+    const refused = await session.import(files, {
+      match: false,
+      for: { id: id(), subject: sallyRef },
+    });
+    assert.equal((refused as { written?: boolean }).written, false);
+    assert.equal(reads(), before);
+
+    const naming = id();
+    const imported = (await session.import(files, {
+      match: false,
+      for: { id: naming, subject: pod.subject },
+    })) as { activity?: string; importedFor?: string };
+    assert.match(imported.importedFor ?? "", /^judgment:[0-9a-f]{12}$/);
+    const named = reads();
+    assert.notEqual(named, before);
+    assert.deepEqual(
+      pod.store
+        .leftOut()
+        .filter(({ record }) => !leftOutBefore.includes(record)),
+      [],
+    );
+
+    await session.write.retract({ id: id(), what: imported.importedFor! });
+    assert.equal(reads(), before);
+    assert.deepEqual(
+      pod.store
+        .leftOut()
+        .filter(({ record }) => !leftOutBefore.includes(record))
+        .map(({ reason }) => reason),
+      [`${CASCADE}PatientProfileNotClaimed`],
+    );
+
+    const again = await session.write.judge({
+      id: id(),
+      verdict: "importedFor",
+      subject: pod.subject,
+      members: [imported.activity!],
+    });
+    assert.match((again as { judgment?: string }).judgment ?? "", /^judgment:/);
+    assert.equal(reads(), named);
+    assert.deepEqual(
+      [naming].map((call) => audited(call).map(({ action }) => action)),
+      [["judge"]],
+    );
+  });
+
+  it("leaves no join behind once a naming is taken back: two courses a named statement bridged are two entries again, and the review is as it was", async () => {
+    const ndc = "https://ns.cascadeprotocol.org/codes/ndc11/99999000011";
+    for (const [drugName, from, to] of [
+      ["Bridgepril, winter", "2024-01-01", "2024-03-31"],
+      ["Bridgepril, summer", "2024-05-01", "2024-07-31"],
+    ] as const) {
+      const entered = await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "medication",
+            fields: {
+              drugName,
+              ndcCode: ndc,
+              prescribedOrReported: "reportedUse",
+              medicationUseStartDate: from,
+              medicationUseEndDate: to,
+            },
+          },
+        ],
+      });
+      assert.ok(!("refused" in entered), JSON.stringify(entered));
+    }
+    const base = "https://fhir.bridge-statement.invalid/r4";
+    const files = pullFiles(
+      {
+        fhirBase: base,
+        patient: "p-bridge",
+        source: "Bridge Pharmacy",
+        retrievedAt: "2026-11-03T09:00:00Z",
+        bundle: {
+          resourceType: "Bundle",
+          type: "collection",
+          entry: [
+            {
+              fullUrl: `${base}/MedicationStatement/ms-1`,
+              resource: {
+                resourceType: "MedicationStatement",
+                id: "ms-1",
+                status: "completed",
+                medicationCodeableConcept: {
+                  coding: [
+                    {
+                      system: "http://hl7.org/fhir/sid/ndc",
+                      code: "99999000011",
+                    },
+                  ],
+                  text: "Bridgepril, spring",
+                },
+                subject: { reference: "Patient/p-bridge" },
+                effectivePeriod: { start: "2024-02-01", end: "2024-06-30" },
+              },
+            },
+          ],
+        },
+      },
+      "pull",
+    );
+    // The medicine's entries, each by its members' names, and what the review lists.
+    const entries = () =>
+      rows(
+        pod.store.entries({
+          kind: "medication",
+          q: "Bridgepril",
+          fields: ["id"],
+        }),
+      )
+        .map(({ id: entry }) =>
+          (pod.store.entry(entry ?? "")?.members ?? [])
+            .map(({ name }) => name)
+            .sort()
+            .join(" + "),
+        )
+        .sort();
+    const review = () =>
+      pod.store
+        .review()
+        .map(
+          ({ kind, names }) =>
+            `${kind} ${names.map(({ iri }) => iri).join(" ")}`,
+        );
+    const leftOutBefore = pod.store.leftOut().map(({ record }) => record);
+    // The profile the statement's record names, once it is left out.
+    const statement = () =>
+      pod.store
+        .leftOut()
+        .filter(({ record }) => !leftOutBefore.includes(record))
+        .map(({ because }) => because)
+        .join(" ");
+    const [entriesBefore, reviewBefore] = [entries(), review()];
+    assert.deepEqual(entriesBefore, [
+      "Bridgepril, summer",
+      "Bridgepril, winter",
+    ]);
+
+    const imported = (await session.import(files, {
+      for: { id: id(), subject: pod.subject },
+    })) as { importedFor?: string };
+    assert.deepEqual(entries(), [
+      "Bridgepril, spring + Bridgepril, summer + Bridgepril, winter",
+    ]);
+
+    await session.write.retract({ id: id(), what: imported.importedFor! });
+    assert.deepEqual(entries(), entriesBefore);
+    // As an import named for no one leaves it: the statement's profile is asked about again, and nothing else is new.
+    assert.deepEqual(
+      review().filter((item) => !reviewBefore.includes(item)),
+      [`profile-unanswered ${statement()}`],
+    );
+    assert.deepEqual(
+      reviewBefore.filter((item) => !review().includes(item)),
+      [],
+    );
+  });
+
+  it("refuses, before the import writes, each `for` the judge call filing it would refuse", async () => {
+    const files = twoPatients();
+    const used = id();
+    const earlier = (await session.write.enter({
+      id: used,
+      records: [{ kind: "condition", fields: { conditionName: "Hay fever" } }],
+    })) as object;
+    assert.ok(!("refused" in earlier), JSON.stringify(earlier));
+    const own = id();
+    for (const [what, on, options, refused] of [
+      [
+        "its own id for the naming's",
+        session,
+        { id: own, for: { id: own, subject: pod.subject } },
+        /is the import's own id/,
+      ],
+      [
+        "an id an earlier call carried",
+        session,
+        { for: { id: used, subject: pod.subject } },
+        /names what another call wrote/,
+      ],
+      [
+        "a session for no one",
+        forNoOne,
+        { for: { id: id(), subject: pod.subject } },
+        /the session is for no one/,
+      ],
+    ] as const) {
+      const before = held();
+      const answer = (await on.import(files, { match: false, ...options })) as {
+        written?: boolean;
+        refused?: string;
+      };
+      assert.equal(answer.written, false, what);
+      assert.match(answer.refused ?? "", refused, what);
+      assert.equal(held(), before, what);
+    }
+  });
+
+  it("says whom an import is for in the imports read and in the import's own, by the naming that stands, and null once it is taken back", async () => {
+    const base = "https://fhir.named-import.invalid/r4";
+    const files = pullFiles(
+      {
+        fhirBase: base,
+        patient: "p-named",
+        source: "Named Import Clinic",
+        retrievedAt: "2026-11-05T09:00:00Z",
+        bundle: {
+          resourceType: "Bundle",
+          type: "collection",
+          entry: [
+            {
+              fullUrl: `${base}/Immunization/i-1`,
+              resource: {
+                resourceType: "Immunization",
+                id: "i-1",
+                status: "completed",
+                vaccineCode: {
+                  coding: [
+                    { system: "http://hl7.org/fhir/sid/cvx", code: "115" },
+                  ],
+                  text: "Tdap",
+                },
+                patient: { reference: "Patient/p-named" },
+                occurrenceDateTime: "2026-05-30",
+              },
+            },
+          ],
+        },
+      },
+      "pull",
+    );
+    const imported = (await session.import(files, {
+      match: false,
+      for: { id: id(), subject: pod.subject },
+    })) as { activity: string; importedFor: string };
+    const said = () => [
+      rows(pod.store.imports()).find(({ id: act }) => act === imported.activity)
+        ?.importedFor,
+      pod.store.import(imported.activity)?.importedFor,
+    ];
+    const named = {
+      judgment: imported.importedFor,
+      person: pod.refs.of(pod.subject),
+    };
+    assert.deepEqual(said(), [named, named]);
+    await session.write.retract({ id: id(), what: imported.importedFor });
+    assert.deepEqual(said(), [null, null]);
+  });
+
+  it("gives a naming none of the records of a profile an earlier import brought, and does not ask about a profile whose records it gives", async () => {
+    const base = "https://fhir.mom-and-finn.invalid/r4";
+    const pull = (patient: string, entry: object[]) =>
+      pullFiles(
+        {
+          fhirBase: base,
+          patient,
+          source: "Mom and Finn Clinic",
+          retrievedAt: "2026-11-04T09:00:00Z",
+          bundle: { resourceType: "Bundle", type: "collection", entry },
+        },
+        "pull",
+      );
+    const allergy = (key: string, patient: string, display: string) => ({
+      fullUrl: `${base}/AllergyIntolerance/${key}`,
+      resource: {
+        resourceType: "AllergyIntolerance",
+        id: key,
+        code: {
+          coding: [
+            { system: "http://snomed.info/sct", code: "91935009", display },
+          ],
+        },
+        patient: { reference: `Patient/${patient}` },
+      },
+    });
+    const mom = await session.import(
+      pull("mom", [
+        {
+          fullUrl: `${base}/Patient/mom`,
+          resource: {
+            resourceType: "Patient",
+            id: "mom",
+            name: [{ family: "Lindqvist", given: ["Ingrid"] }],
+          },
+        },
+      ]),
+      { match: false },
+    );
+    assert.ok(!("refused" in mom), JSON.stringify(mom));
+    const unanswered = () =>
+      pod.store
+        .review()
+        .filter(({ kind }) => kind === "profile-unanswered")
+        .map(({ about }) => about);
+    const leftOut = () => pod.store.leftOut().map(({ record }) => record);
+    const [askedBefore, leftOutBefore] = [unanswered(), leftOut()];
+    await session.import(
+      pull("finn", [
+        allergy("a-mom", "mom", "Peanuts, Mom's"),
+        allergy("a-finn", "finn", "Peanuts, Finn's"),
+      ]),
+      { match: false, for: { id: id(), subject: pod.subject } },
+    );
+    // Mom's allergy names a profile the pod holds, and stays unclaimed, its profile asked about; Finn's names one it does
+    // not, and is the subject's, its profile not asked about.
+    assert.deepEqual(
+      pod.store
+        .leftOut()
+        .filter(({ record }) => !leftOutBefore.includes(record))
+        .map(({ reason }) => reason),
+      [`${CASCADE}PatientProfileNotClaimed`],
+    );
+    const asked = unanswered().filter(
+      (profile) => !askedBefore.includes(profile),
+    );
+    assert.equal(asked.length, 1);
+    // The profile asked about is Mom's, which the pod holds; Finn's, which it does not, is not asked about.
+    assert.deepEqual(
+      asked.map((profile) => pod.store.record(profile)?.sourceRecordId),
+      ["mom"],
+    );
+  });
+
   it("says in one body what a medicine was given for, and the link stands on the medicine and on the condition", async () => {
     const entered = (await session.write.enter({
       id: id(),
@@ -697,7 +1066,13 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         .map(({ verdict, stands: standing }) => [verdict, standing]);
     assert.deepEqual(stands(condition), [[`${CASCADE}IsAboutLink`, true]]);
     assert.deepEqual(stands(lab.ref), []);
-    const [note] = rows(pod.store.activity()).filter(
+    const acts = [];
+    for (let page = pod.store.activity(); ;) {
+      acts.push(...rows(page));
+      if (page.next === undefined) break;
+      page = pod.store.activity({ cursor: page.next });
+    }
+    const [note] = acts.filter(
       ({ kind, id: each }) =>
         kind === "note" && each === pod.refs.resolve([concern])[0]?.iri,
     );
@@ -1135,11 +1510,21 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /already holds.*no call/ },
         ],
         [
-          "an import's full name for a member: held, but with no reference",
+          "an import's full name for a Same's member: an import, which only importedFor takes",
           () => judgeBody({ members: [importName(), lisinopril[0]!.ref] }),
+          { refused: /is an import: same's members are records, named by/ },
+        ],
+        [
+          "a record for an importedFor's member",
+          () =>
+            judgeBody({
+              verdict: "importedFor",
+              subject: pod.refs.of(pod.subject),
+              members: [lisinopril[0]!.ref],
+            }),
           {
             refused:
-              /has no reference: same's members are records, named by a reference or a full name that has one$/,
+              /is a record: importedFor's members are imports, named by its full name/,
           },
         ],
         [

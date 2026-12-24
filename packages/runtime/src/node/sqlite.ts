@@ -30,7 +30,10 @@ interface Binding {
   close(): unknown;
 }
 
-type Constructor = new (path: string) => Binding;
+type Constructor = new (
+  path: string,
+  options?: { readonly?: boolean; fileMustExist?: boolean },
+) => Binding;
 
 let constructor: Constructor | undefined;
 
@@ -46,6 +49,8 @@ interface DatabaseOptions {
   /** The 32 random bytes the file is sealed with. */
   readonly key?: Uint8Array;
   readonly functions?: readonly DatabaseFunction[];
+  /** Whether the file is kept in write-ahead mode; a file written once, then only read, is not (true when not given). */
+  readonly writeAhead?: boolean;
 }
 
 /**
@@ -73,7 +78,7 @@ function keyed(db: Binding, key: Uint8Array): void {
  */
 export function openDatabase(
   path: string,
-  { key, functions = [] }: DatabaseOptions = {},
+  { key, functions = [], writeAhead = true }: DatabaseOptions = {},
 ): Database {
   if (key !== undefined && key.length !== DATABASE_KEY_BYTES)
     throw new RangeError(
@@ -83,7 +88,7 @@ export function openDatabase(
   try {
     if (key !== undefined) keyed(db, key);
     try {
-      db.pragma("journal_mode=WAL");
+      db.pragma(writeAhead ? "journal_mode=WAL" : "journal_mode=DELETE");
     } catch (error) {
       if ((error as { code?: unknown }).code === "SQLITE_NOTADB")
         throw new DatabaseKeyRefused(path, error);
@@ -100,6 +105,28 @@ export function openDatabase(
     }
     throw error;
   }
+  return over(db);
+}
+
+/**
+ * Opens the database at `path`, which must exist, to read only, as a file written once and never changed is: no
+ * write-ahead log, nothing written beside it, so it opens from a folder it cannot write to. The shared lock is taken at
+ * the first read and held until the connection closes (`locking_mode=EXCLUSIVE` on a connection that only reads), so a
+ * lookup does not take and drop the file's lock each time; other readers still open it, a writer is refused.
+ */
+export function openReadOnly(path: string): Database {
+  const db = new (binding())(path, { readonly: true, fileMustExist: true });
+  try {
+    db.pragma("locking_mode=EXCLUSIVE");
+    db.pragma("temp_store=MEMORY");
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  return over(db);
+}
+
+function over(db: Binding): Database {
   return {
     prepare: (sql) => {
       const statement = db.prepare(sql);

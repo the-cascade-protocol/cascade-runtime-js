@@ -5,8 +5,10 @@ import {
   ccdaDownload,
   dateOrUtcTimeOf,
   type DownloadFiles,
+  EndsPartway,
   isCdaDocument,
   scopesOf,
+  xsdTimeOf,
 } from "../src/index.js";
 
 const CDA = `<?xml version="1.0"?>
@@ -118,10 +120,10 @@ describe("Recognising a downloaded C-CDA document · ccdaDownload.documents(), i
         );
     });
 
-    it("rejects for a `ClinicalDocument` that is not well-formed XML", async () => {
+    it("rejects with EndsPartway for a `ClinicalDocument` whose bytes stop before its end", async () => {
       await assert.rejects(
         ccdaDownload.documents(download, "broken.xml"),
-        /unclosed tag/,
+        (error) => error instanceof EndsPartway && error.file === "broken.xml",
       );
     });
   });
@@ -243,10 +245,52 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
         assert.equal(await ccdaDownload.index(download, path), undefined, path);
     });
 
-    it("rejects for a `ClinicalDocument` that is not well-formed XML", async () => {
+    it("rejects with EndsPartway, naming the file, for a `ClinicalDocument` well-formed until its bytes stop before its end", async () => {
+      const cut = bytes(SUMMARY).subarray(0, 300);
+      const euro = bytes(`${SUMMARY.slice(0, 200)}€`);
+      for (const [path, held] of [
+        ["broken.xml", bytes(files["broken.xml"] as string)],
+        ["cut.xml", cut],
+        ["cut-in-a-character.xml", euro.subarray(0, euro.length - 1)],
+      ] as const) {
+        const reading = ccdaDownload.index(
+          {
+            read: (asked) => Promise.resolve(asked === path ? held : undefined),
+          },
+          path,
+        );
+        await assert.rejects(
+          reading,
+          (error) => error instanceof EndsPartway && error.file === path,
+          path,
+        );
+      }
+    });
+
+    it("reads no file that never starts a `ClinicalDocument`, though it ends before a root element", async () => {
+      for (const text of [
+        "",
+        "  \n",
+        "<!-- empty -->",
+        '<?xml version="1.0"?>',
+      ])
+        assert.equal(
+          await ccdaDownload.index(
+            { read: () => Promise.resolve(bytes(text)) },
+            "empty.xml",
+          ),
+          undefined,
+          JSON.stringify(text),
+        );
+    });
+
+    it("rejects with another error for a `ClinicalDocument` that breaks XML before its end", async () => {
+      const broken = bytes(
+        '<ClinicalDocument xmlns="urn:hl7-org:v3"><id></title></ClinicalDocument>',
+      );
       await assert.rejects(
-        ccdaDownload.index(download, "broken.xml"),
-        /unclosed tag/,
+        ccdaDownload.index({ read: () => Promise.resolve(broken) }, "x.xml"),
+        (error) => error instanceof Error && !(error instanceof EndsPartway),
       );
     });
   });
@@ -277,6 +321,182 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
 
     it("returns undefined for a time that is not in CDA's form", () => {
       assert.equal(dateOrUtcTimeOf("2025-04-03"), undefined);
+    });
+  });
+
+  /**
+   * A patientRole's patient as the C-CDA adapter writes its profile's version (cascade-bridge-adapter-ccda
+   * tables/patient.yaml): the first given name and the first family name of its names, and its first birthTime that is a
+   * time, read as the adapter's time.rs reads one.
+   */
+  describe("index(files, path), of a document's patients", () => {
+    it("gives an entry for each patientRole, before the sections', with its name parts and date of birth", async () => {
+      const files = {
+        read: (path: string) =>
+          Promise.resolve(
+            path === "two.xml"
+              ? new TextEncoder().encode(`<?xml version="1.0"?>
+<ClinicalDocument xmlns="urn:hl7-org:v3">
+  <recordTarget><patientRole><patient>
+    <name><given> </given><family>Lindqvist</family></name>
+    <name><given>
+      Gus </given><given>Erik</given></name>
+    <birthTime value="1971x"/><birthTime value="19710318"/><birthTime value="1972"/>
+  </patient></patientRole></recordTarget>
+  <recordTarget><patientRole><patient><name><family>Lindqvist</family></name></patient></patientRole></recordTarget>
+  <custodian><assignedCustodian><representedCustodianOrganization><name>Clinic</name></representedCustodianOrganization></assignedCustodian></custodian>
+  <component><structuredBody><component><section><title>Problems</title><entry/></section></component></structuredBody></component>
+</ClinicalDocument>`)
+              : undefined,
+          ),
+      };
+      assert.deepEqual(await ccdaDownload.index(files, "two.xml"), [
+        {
+          source: "Clinic",
+          patient: {
+            family: "Lindqvist",
+            given: "Gus",
+            birthDate: "1971-03-18",
+          },
+        },
+        { source: "Clinic", patient: { family: "Lindqvist" } },
+        { source: "Clinic", section: "Problems" },
+      ]);
+    });
+  });
+
+  /**
+   * A document's records by kind, as the C-CDA adapter makes them: each statement of an entry that a table's `from` tells
+   * (cascade-bridge-adapter-ccda tables/*.yaml, entry.rs `found`), by the word queries/derivations/records.rq gives its
+   * class; and the software its header's first authoring device names.
+   */
+  describe("index(files, path), of a document's records by kind and its software", () => {
+    const t = (root: string) =>
+      `<templateId root="2.16.840.1.113883.10.20.22.${root}"/>`;
+    const section = (template: string, entries: string) =>
+      `<component><section>${t(template)}<title>${template}</title>${entries}</section></component>`;
+    const document = (authors: string, sections: string) =>
+      bytes(`<ClinicalDocument xmlns="urn:hl7-org:v3">${authors}
+  <component><structuredBody>${sections}</structuredBody></component></ClinicalDocument>`);
+    const kindsOf = async (xml: Uint8Array) =>
+      (
+        (await ccdaDownload.index(
+          { read: () => Promise.resolve(xml) },
+          "d.xml",
+        )) ?? []
+      )
+        .flatMap(({ kind }) => kind ?? [])
+        .sort();
+
+    it("gives an entry for each statement a table makes a record of, by its kind, and none for one no table tells", async () => {
+      const xml = document(
+        "",
+        section(
+          "2.6.1",
+          `<entry><act>${t("4.30")}<entryRelationship><observation>${t("4.7")}</observation></entryRelationship></act></entry>`,
+        ) +
+          section(
+            "2.5.1",
+            `<entry><act>${t("4.3")}<entryRelationship><observation>${t("4.4")}</observation></entryRelationship>` +
+              `<entryRelationship><observation>${t("4.4")}</observation></entryRelationship></act></entry>` +
+              `<entry><act><entryRelationship><observation>${t("4.4")}</observation></entryRelationship></act></entry>`,
+          ) +
+          section(
+            "2.1.1",
+            `<entry><substanceAdministration moodCode="INT">${t("4.16")}</substanceAdministration></entry>` +
+              `<entry><substanceAdministration moodCode="EVN" negationInd="true">${t("4.16")}</substanceAdministration></entry>` +
+              `<entry><substanceAdministration moodCode="RQO">${t("4.16")}</substanceAdministration></entry>` +
+              `<entry><substanceAdministration moodCode="EVN">${t("4.16")}${t("4.52")}</substanceAdministration></entry>`,
+          ) +
+          section(
+            "2.2.1",
+            `<entry><substanceAdministration moodCode="EVN">${t("4.52")}</substanceAdministration></entry>` +
+              `<entry><substanceAdministration moodCode="EVN">${t("4.16")}</substanceAdministration></entry>`,
+          ) +
+          section(
+            "2.3.1",
+            `<entry><organizer>${t("4.1")}<component><observation>${t("4.2")}</observation></component>` +
+              `<component><observation>${t("4.2")}</observation></component></organizer></entry>`,
+          ) +
+          section("2.14", `<entry><organizer>${t("4.1")}</organizer></entry>`) +
+          section(
+            "2.7.1",
+            `<entry><procedure>${t("4.14")}</procedure></entry><entry><act>${t("4.202")}</act></entry>`,
+          ) +
+          section(
+            "2.22.1",
+            `<entry><encounter>${t("4.49")}</encounter></entry>`,
+          ),
+      );
+      assert.deepEqual(await kindsOf(xml), [
+        "Allergy",
+        "Condition",
+        "Condition",
+        "Immunization",
+        "Immunization",
+        "Lab result",
+        "Lab result",
+        "Medication",
+        "Note or document",
+        "Procedure",
+        "Report",
+      ]);
+    });
+
+    it("gives each entry the software of the first author with a device, its softwareName, else its manufacturerModelName, as written", async () => {
+      const device = (inside: string) =>
+        `<author><assignedAuthor><assignedAuthoringDevice>${inside}</assignedAuthoringDevice></assignedAuthor></author>`;
+      const person = `<author><assignedAuthor><assignedPerson><name>Dr. A</name></assignedPerson></assignedAuthor></author>`;
+      const body = section("2.6.1", "<entry/>");
+      for (const [authors, system] of [
+        [
+          person +
+            device(
+              "<manufacturerModelName>Epic - Version 10.3</manufacturerModelName><softwareName> Epic </softwareName>",
+            ) +
+            device("<softwareName>Other</softwareName>"),
+          "Epic",
+        ],
+        [
+          device(
+            "<manufacturerModelName>Cerner  Millennium</manufacturerModelName>",
+          ),
+          "Cerner Millennium",
+        ],
+        [person, undefined],
+        [device("<softwareName> </softwareName>"), undefined],
+      ] as const) {
+        const entries =
+          (await ccdaDownload.index(
+            { read: () => Promise.resolve(document(authors, body)) },
+            "d.xml",
+          )) ?? [];
+        assert.deepEqual(
+          entries.map((entry) => entry.system),
+          [system],
+          authors,
+        );
+      }
+    });
+  });
+
+  describe("xsdTimeOf(cdaTime)", () => {
+    it("gives a CDA time as the XSD value of its precision, an offset kept with a colon and zero as Z", () => {
+      for (const [time, value] of [
+        ["1971", "1971"],
+        ["197103", "1971-03"],
+        ["19710318", "1971-03-18"],
+        ["1971031808", "1971-03-18T08:00:00"],
+        ["197103180830-0500", "1971-03-18T08:30:00-05:00"],
+        ["19710318083015.5+0000", "1971-03-18T08:30:15.5Z"],
+        ["19710318+0530", "1971-03-18+05:30"],
+      ] as const)
+        assert.equal(xsdTimeOf(time), value, time);
+    });
+
+    it("gives nothing for what is no time: a month 13, a day 45, the 29th of February of 1971", () => {
+      for (const time of ["197113", "19710345", "19710229", "1971-03-18", ""])
+        assert.equal(xsdTimeOf(time), undefined, time);
     });
   });
 });

@@ -1,5 +1,6 @@
 import {
   CODES,
+  type Files,
   fileStem,
   Graph,
   iri,
@@ -12,6 +13,7 @@ import {
 } from "@cascade-runtime/runtime";
 import {
   IN_THIS_THREAD,
+  nameOfRows,
   PROV,
   REVISION_OF,
   SPECIALIZATION_OF,
@@ -20,6 +22,7 @@ import { DCT, INDEX, PAV, RDFS, CASCADE } from "./constants.js";
 import type { HeldRecord } from "./held-record.js";
 import { currentIn } from "./references-index.js";
 import { LISTED } from "./starter.js";
+import { keepQuietly } from "./version-indexes.js";
 import type {
   Checked,
   TablesContext,
@@ -53,7 +56,7 @@ const VERSION_KEPT = [
 /** What a check of a feed reads and writes, beside what the other modules do. */
 interface FeedContext extends Pick<
   TablesContext,
-  "options" | "files" | "terms" | "indexes"
+  "options" | "files" | "terms" | "reads"
 > {
   readonly held: HeldRecord;
   kindsRead(): Promise<ReadonlySet<string>>;
@@ -96,6 +99,35 @@ function only(graph: Graph, subject: Term, kept: readonly string[]): Triple[] {
       ([, predicate, object]) =>
         kept.includes(predicate.value) && object.termType !== "BlankNode",
     );
+}
+
+/** The file stem of a version named by its content, or none for a name no file is made from. */
+function stemOf(version: string): string | undefined {
+  try {
+    return fileStem(version);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the files hold a version's rows whole: a file of that name whose text gives the version's name (N12), so that a
+ * file cut short, empty or changed, by this app, another on the same shared folder, a run, or a copy from elsewhere, is
+ * not taken for the version. What is held is then neither downloaded nor verified again.
+ */
+async function holdsRows(
+  files: Files,
+  stem: string,
+  version: string,
+  series: string,
+  previous: string | undefined,
+): Promise<boolean> {
+  const bytes = await files.read(`${stem}.ttl`);
+  return (
+    bytes !== undefined &&
+    (await nameOfRows(new TextDecoder().decode(bytes), series, previous)) ===
+      version
+  );
 }
 
 /** The watcher's checks in a feed's `checked.json`, by source; none when it is not one. */
@@ -214,48 +246,63 @@ export async function checkFeed(
       });
       continue;
     }
-    const [distribution] = catalog.objects(version, `${DCAT}distribution`);
-    const [url] =
-      distribution === undefined
-        ? []
-        : catalog.objects(distribution, `${DCAT}downloadURL`);
-    const [checksum] =
-      distribution === undefined
-        ? []
-        : catalog
-            .objects(distribution, `${SPDX}checksum`)
-            .flatMap((sum) => catalog.objects(sum, `${SPDX}checksumValue`));
-    if (url === undefined || checksum === undefined) {
-      refused.push({
+    const named = stemOf(version.value);
+    const previous = catalog.objects(version, REVISION_OF)[0]?.value;
+    if (
+      named === undefined ||
+      !(await holdsRows(
+        context.files,
+        named,
+        version.value,
+        series.value,
+        previous,
+      ))
+    ) {
+      const [distribution] = catalog.objects(version, `${DCAT}distribution`);
+      const [url] =
+        distribution === undefined
+          ? []
+          : catalog.objects(distribution, `${DCAT}downloadURL`);
+      const [checksum] =
+        distribution === undefined
+          ? []
+          : catalog
+              .objects(distribution, `${SPDX}checksum`)
+              .flatMap((sum) => catalog.objects(sum, `${SPDX}checksumValue`));
+      if (url === undefined || checksum === undefined) {
+        refused.push({
+          version: version.value,
+          reason: "the feed gives no download URL and checksum for it",
+        });
+        continue;
+      }
+      const bytes = await answer(url.value);
+      if (typeof bytes === "string") {
+        later = bytes;
+        continue;
+      }
+      const terms = await context.terms();
+      const rows = await (context.options.work ?? IN_THIS_THREAD).verified({
+        bytes,
+        checksum: checksum.value,
         version: version.value,
-        reason: "the feed gives no download URL and checksum for it",
+        series: series.value,
+        previous,
+        foundBy: terms.foundBy.get(kind) ?? [],
+        uriSpaces: terms.uriSpaces,
+        derive: context.reads.derives,
       });
-      continue;
+      if ("refused" in rows) {
+        refused.push({ version: version.value, reason: rows.refused });
+        continue;
+      }
+      const stem = fileStem(version.value);
+      await context.files.write(`${stem}.ttl`, rows.text);
+      if (rows.codes !== undefined)
+        await keepQuietly(context.files, stem + CODES, rows.codes);
+      if (rows.listed !== undefined)
+        await keepQuietly(context.files, stem + LISTED, rows.listed);
     }
-    const bytes = await answer(url.value);
-    if (typeof bytes === "string") {
-      later = bytes;
-      continue;
-    }
-    const terms = await context.terms();
-    const rows = await (context.options.work ?? IN_THIS_THREAD).verified({
-      bytes,
-      checksum: checksum.value,
-      version: version.value,
-      series: series.value,
-      previous: catalog.objects(version, REVISION_OF)[0]?.value,
-      foundBy: terms.foundBy.get(kind) ?? [],
-      uriSpaces: terms.uriSpaces,
-    });
-    if ("refused" in rows) {
-      refused.push({ version: version.value, reason: rows.refused });
-      continue;
-    }
-    const stem = fileStem(version.value);
-    await context.files.write(`${stem}.ttl`, rows.text);
-    if (rows.codes !== undefined)
-      await context.files.write(stem + CODES, rows.codes);
-    await context.files.write(stem + LISTED, rows.listed);
     index = new Graph([
       ...index.triples.filter(
         ([subject, predicate]) =>
@@ -281,7 +328,10 @@ export async function checkFeed(
     context.forgetIndex();
     const current = currentIn(index);
     await context.held.change((held) => ({ ...held, current }));
-    if (held !== undefined) context.indexes.forget(held.value);
+    if (held !== undefined) context.reads.forget(held.value);
+    // A version's database is built as it arrives, once the index says its kind, and not waited for: a lookup waits.
+    if (!context.reads.derives)
+      void context.reads.keep([version.value]).catch(() => undefined);
     kept.push(version.value);
   }
   const watched = await answer(new URL(WATCHED, feed).href);
