@@ -33,19 +33,31 @@ import {
   readText,
   type References,
   Refusal,
+  Shapes,
   type Store,
   type StoreFactory,
   storeKey,
+  unzipped,
   storeMatcherInputs,
   type StoreRuleList,
   type StoreTables,
   type Triple,
   turtleCallId,
   Union,
+  TornZip,
   type WriteCall,
 } from "@cascade-runtime/runtime";
+import { EndsPartway } from "@cascade-runtime/fhir-pull";
 import type { Subject as StoreSubject } from "@cascade-runtime/pod-store";
 import { type Agreement, storeAgreement } from "./pod-tools.js";
+import {
+  countedProfiles,
+  type ExportSource,
+  type Looked,
+  type LookOptions,
+  lookedSources,
+} from "./look.js";
+import { tellListeners } from "./revision-listeners.js";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { timed, timedAside } from "@cascade-runtime/runtime/probe";
 import { type Described, Description } from "./described.js";
@@ -65,6 +77,7 @@ import {
   type Act,
   type JsonCall,
   judgmentTurtle,
+  succeeded,
   type WriteContext,
   writeCall,
   writeCalls,
@@ -76,19 +89,6 @@ const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PAV = "http://purl.org/pav/";
 const TYPE = `${RDF}type`;
 const UUID = "urn:uuid:";
-
-/** A name as a person reads it, its runs of white space one space. */
-function spaced(name: string): string {
-  return name.replace(/\s+/g, " ").trim();
-}
-
-function counted(counts: Map<string, number>, key?: string): void {
-  if (key !== undefined) counts.set(key, (counts.get(key) ?? 0) + 1);
-}
-
-function sorted(counts: Map<string, number>): Record<string, number> {
-  return Object.fromEntries([...counts].sort(([a], [b]) => compared(a, b)));
-}
 
 export type { Exported, ImportProgress } from "@cascade-runtime/runtime";
 
@@ -106,6 +106,10 @@ export interface ImportOptions {
   readonly match?: boolean;
   /** Told as each part of the import begins, with what is done so far; the import goes on once what it returns settles. */
   readonly onProgress?: (progress: ImportProgress) => void | Promise<void>;
+  /** For a FHIR Bundle or NDJSON file, which names no source: the name its source goes by, stated as its author. */
+  readonly sourceName?: string;
+  /** For a FHIR Bundle or NDJSON file: when the person received it, a time in UTC. */
+  readonly receivedAt?: string;
 }
 
 /** The first path of `files` whose value is no file's bytes (`isFileBytes`), with that value. */
@@ -169,6 +173,8 @@ interface StoreInputs {
     readonly ruleList: () => Promise<StoreRuleList | undefined>;
   }>;
   readonly layout: Layout;
+  /** The vocabulary's terms, which the store reads a result's flags' meanings and a condition's status groups from. */
+  terms(): Promise<readonly Triple[]>;
 }
 
 /** What a store kept beside a pod reads under `references`, as a read reads it. */
@@ -177,6 +183,8 @@ function storeInputs(parts: Parts, references: References): StoreInputs {
     matcher: async () =>
       storeMatcherInputs(references, parts.vocabulary, false, parts.newStore),
     layout: parts.layout,
+    terms: async () =>
+      (await Shapes.read(parts.vocabulary, parts.newStore)).terms,
   };
 }
 
@@ -238,9 +246,22 @@ export interface Pod {
   readonly head: Head | undefined;
   /**
    * The export or download at the path, or the files the app holds of one. It reads the pod's records of the servers and
-   * authors it holds and writes nothing.
+   * authors it holds and writes nothing. With `patients`, each source also names the patients its files are about, each
+   * held against the profiles counted as the subject's (M2b). With `unread`, files the import would not read are
+   * answered as an `UnreadFile`, in place of refusing the look.
    */
-  look(exported: string | Exported): Promise<readonly ExportSource[]>;
+  look(
+    exported: string | Exported,
+    options: LookOptions & { readonly unread: true },
+  ): Promise<readonly Looked[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions & { readonly unread?: false },
+  ): Promise<readonly ExportSource[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions,
+  ): Promise<readonly Looked[]>;
   /**
    * A session for the person `requestingPerson` names, which every write is made on: the pod's subject or a related
    * person it holds, by a `person:` reference or IRI, or null for no one, given so on purpose. Nothing defaults, and
@@ -332,27 +353,38 @@ export interface Pod {
    * the pod's files. A file written by anything else, a second opener or a sync tool, is not seen until then.
    */
   revision(): Promise<string>;
+  /**
+   * `read` given the pod's store, and the pod's revision, both taken inside one call in the pod's queue (behind every
+   * call made before it, ahead of every call made after), so the revision is the one the store `read` was given was at.
+   * `readPod` is this.
+   */
+  readAtRevision<T>(
+    read: (store: StoreCalls) => T,
+  ): Promise<{ readonly revision: string; readonly value: T }>;
+  /**
+   * Calls `listener` with the pod's new revision after each call on the pod that changed it (an import, a write on a
+   * session, a matcher run, the open's step), once the call has finished and before the next queued call starts, and
+   * after no call that wrote nothing: a read, a retitle. The revision is what moves, not the content: an import that
+   * adds nothing (the same file again) and a write a session refuses both leave an audit record, so both are heard,
+   * and a listener that must tell a changed pod from an unchanged one reads again and compares. A
+   * listener's throw, or the promise it returns rejecting, is ignored: it neither fails the call nor keeps another
+   * listener from being called. The listener is not waited for, so it may ask the pod. Returns the call that removes it.
+   * Listening costs each call a read of the revision, which the pod keeps until a step changes it; with no listener a
+   * call costs nothing.
+   */
+  onRevision(listener: (revision: string) => void): () => void;
   close(): Promise<void>;
 }
 
-/** A source of an export or a download: a hospital's FHIR server, or a document's custodian. */
-export interface ExportSource {
-  /** Where the export says the records came from: the hospital, or the document's custodian. */
-  readonly name?: string;
-  /** A FHIR source's server base URL, normalised as an adapter does. */
-  readonly server?: string;
-  /** How many of each kind. */
-  readonly records: Readonly<Record<string, number>>;
-  /** How many entries each section holds, by its title, where the source has sections. */
-  readonly sections?: Readonly<Record<string, number>>;
-  /** Each time a record was received, in UTC, once each, in order; a document's own date where it gives no time. */
-  readonly received: readonly string[];
-  /**
-   * The pod holds the subject's records from that server or, for a source with none, from a document whose author is
-   * the source.
-   */
-  readonly holdsSubjectsRecords: boolean;
-}
+export type {
+  ExportSource,
+  Looked,
+  LookedPatient,
+  LookOptions,
+  PatientMatch,
+  Unread,
+  UnreadFile,
+} from "./look.js";
 
 export interface Done {
   /** Paths of the files new to the pod, in the order written. */
@@ -476,16 +508,6 @@ interface Export {
   readonly name: string;
 }
 
-/** A server's base URL as an adapter normalises it: scheme and host lower-cased, every trailing slash removed. */
-function normalised(server: string): string {
-  const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(server);
-  const lowered =
-    parts === null
-      ? server
-      : `${(parts[1] ?? "").toLowerCase()}${(parts[2] ?? "").toLowerCase()}${parts[3] ?? ""}`;
-  return lowered.replace(/\/+$/, "");
-}
-
 function compared(a: string | undefined, b: string | undefined): number {
   const [x, y] = [a ?? "", b ?? ""];
   return x < y ? -1 : x > y ? 1 : 0;
@@ -580,6 +602,7 @@ class OpenPod implements Pod {
   #unheldBefore: Promise<readonly string[]> | undefined;
   /** The calls queued or running. */
   #calls = 0;
+  readonly #listeners = new Set<(revision: string) => void>();
   /** While the open's step waits for the queue to go idle. */
   #waiting: Waiting | undefined;
   readonly opened: Promise<Opened | undefined>;
@@ -691,12 +714,60 @@ class OpenPod implements Pod {
     });
   }
 
-  look(exported: string | Exported): Promise<readonly ExportSource[]> {
-    return this.#next(() => this.#look(exported));
+  look(
+    exported: string | Exported,
+    options: LookOptions & { readonly unread: true },
+  ): Promise<readonly Looked[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions & { readonly unread?: false },
+  ): Promise<readonly ExportSource[]>;
+  look(
+    exported: string | Exported,
+    options?: LookOptions,
+  ): Promise<readonly Looked[]>;
+  look(
+    exported: string | Exported,
+    options: LookOptions = {},
+  ): Promise<readonly Looked[]> {
+    return this.#next(() => this.#look(exported, options));
   }
 
   revision(): Promise<string> {
     return this.#next(() => this.#core.revision());
+  }
+
+  /** `read` of the store and the revision, both taken inside the one queued call, so no write falls between them. */
+  readAtRevision<T>(
+    read: (store: StoreCalls) => T,
+  ): Promise<{ readonly revision: string; readonly value: T }> {
+    return this.#next(async () => {
+      const revision = await this.#core.revision();
+      return { revision, value: read(this.store) };
+    });
+  }
+
+  onRevision(listener: (revision: string) => void): () => void {
+    const own = (revision: string) => listener(revision);
+    this.#listeners.add(own);
+    return () => void this.#listeners.delete(own);
+  }
+
+  /** `call`, then each listener told of the revision it left the pod at, if it is not the one it found it at. */
+  async #listened<T>(call: () => Promise<T>): Promise<T> {
+    if (this.#listeners.size === 0) return call();
+    const before = await this.#core.revision().catch(() => undefined);
+    try {
+      return await call();
+    } finally {
+      await this.#told(before);
+    }
+  }
+
+  async #told(before: string | undefined): Promise<void> {
+    const after = await this.#core.revision().catch(() => undefined);
+    if (after === undefined || after === before) return;
+    tellListeners(this.#listeners, after);
   }
 
   /** The connect, made as the session's `call` (U1). */
@@ -755,14 +826,27 @@ class OpenPod implements Pod {
       await this.#core.refuseCall(refused, call);
       return { written: false, refused };
     };
-    const { onProgress, ...rest } = given;
+    const { onProgress, for: named, ...rest } = given;
     const bad =
       options !== undefined && !object(options)
         ? `import's options are an object, not ${shown(options)}`
         : onProgress !== undefined && typeof onProgress !== "function"
           ? `onProgress is a function, told as each part of the import begins, not ${shown(onProgress)}`
-          : await bodyRefusal("import", asJson({ files: {}, ...rest }));
+          : await bodyRefusal(
+              "import",
+              asJson({
+                files: {},
+                ...rest,
+                ...(named === undefined ? {} : { for: named }),
+              }),
+            );
     if (bad !== undefined) return refuse(bad);
+    const naming = named as { id: string; subject: string } | undefined;
+    const unnamed =
+      naming === undefined
+        ? undefined
+        : this.#namingRefusal(session, naming, rest["id"]);
+    if (unnamed !== undefined) return refuse(unnamed);
     if (typeof files !== "string" && !(files instanceof Map))
       return refuse(
         `import takes the files, a Map from each path to its bytes, or in Node the path of a folder or a file, not ${shown(files)}`,
@@ -772,7 +856,11 @@ class OpenPod implements Pod {
       return refuse(
         `import takes each file as its bytes or a Blob, not ${shown(unread.file)} for ${shown(unread.path)}`,
       );
-    const { imported: done, profiles } = await this.#import(
+    const {
+      imported: done,
+      profiles,
+      importedFor,
+    } = await this.#import(
       files as string | Exported,
       {
         ...(rest as Omit<ImportOptions, "onProgress">),
@@ -781,12 +869,16 @@ class OpenPod implements Pod {
           : { onProgress: onProgress as ImportOptions["onProgress"] }),
       },
       call,
+      naming === undefined
+        ? undefined
+        : (activity) => this.#nameImport(session, naming, activity),
     );
     if (done.refused !== undefined)
       return { written: false, refused: done.refused };
     return {
       wrote: [...done.wrote],
       ...(done.activity === undefined ? {} : { activity: done.activity }),
+      ...(importedFor === undefined ? {} : { importedFor }),
       ...(done.matched === undefined
         ? {}
         : { matched: matcherRun(done.matched) }),
@@ -1041,7 +1133,7 @@ class OpenPod implements Pod {
         waiting.ceiling = setTimeout(waiting.start, DEFERRED_AT_MOST_MS);
       return this.#closed
         ? Promise.reject(new Error(`the pod at ${this.address} is closed`))
-        : call();
+        : this.#listened(call);
     };
     this.#calls += 1;
     const next = this.#queue.then(run, run);
@@ -1065,8 +1157,32 @@ class OpenPod implements Pod {
     );
   }
 
-  /** The export at the path or in the files the app holds, or why there is none to read. */
-  #exportOf(exported: string | Exported): Export | string {
+  /**
+   * The export at the path or in the files the app holds, or why there is none to read. A zip a person downloaded is
+   * read as a folder of its files, under its own name. With `torn`, a zip with no end of central directory record is
+   * thrown as `TornZip`, not answered as why.
+   */
+  async #exportOf(
+    exported: string | Exported,
+    torn = false,
+  ): Promise<Export | string> {
+    const found = this.#exportFound(exported);
+    if (typeof found === "string" || !/\.zip$/i.test(found.name)) return found;
+    try {
+      const bytes = await found.files.read(found.name);
+      if (bytes === undefined) return found;
+      return {
+        files: new ExportedFiles(await unzipped(found.name, bytes), found.name),
+        name: found.name,
+      };
+    } catch (error) {
+      if (error instanceof Refusal && !(torn && error instanceof TornZip))
+        return error.message;
+      throw error;
+    }
+  }
+
+  #exportFound(exported: string | Exported): Export | string {
     if (typeof exported === "string") return this.#parts.exportAt(exported);
     let names: string[];
     try {
@@ -1080,74 +1196,54 @@ class OpenPod implements Pod {
     return { files: new ExportedFiles(exported, name), name };
   }
 
-  async #look(exported: string | Exported): Promise<ExportSource[]> {
-    const found = this.#exportOf(exported);
+  async #look(
+    exported: string | Exported,
+    options: LookOptions,
+  ): Promise<Looked[]> {
+    const unread = options.unread === true;
+    let found: Export | string;
+    try {
+      found = await this.#exportOf(exported, unread);
+    } catch (error) {
+      if (error instanceof TornZip)
+        return [{ file: error.file, unread: "ends-partway" }];
+      throw error;
+    }
     if (typeof found === "string") throw new Error(found);
     const { files, name } = found;
     const shown = typeof exported === "string" ? exported : name;
-    let entries: readonly IndexEntry[] | undefined;
+    const read: { name: string; entries: readonly IndexEntry[] }[] = [];
     for (const importer of this.#parts.importers) {
+      let found: readonly IndexEntry[] | undefined;
       try {
-        entries = await importer.index(files, name);
+        found = await importer.index(files, name);
       } catch (error) {
+        if (unread && error instanceof EndsPartway)
+          return [{ file: error.file, unread: "ends-partway" }];
         throw new Error(
           `${importer.name} cannot read ${shown}: ${error instanceof Error ? error.message : String(error)}`,
           { cause: error },
         );
       }
-      if (entries !== undefined) break;
+      if (found !== undefined)
+        read.push({ name: importer.name, entries: found });
     }
-    if (entries === undefined)
+    const [first, ...others] = read;
+    if (first === undefined && unread)
+      return [{ file: name, unread: "read-by-no-importer" }];
+    if (first === undefined)
       throw new Error(`no importer of ${this.#importerNames()} reads ${shown}`);
-    const { servers, authors } = this.#kept.held.sourcesOf();
-    const serversHoldingSubjectsRecords = new Set(
-      servers.map((server) => normalised(server)),
+    if (others.length > 0)
+      throw new Error(
+        `${shown} holds files that ${read.map(({ name }) => name).join(" and ")} each read, and an import reads one kind of export`,
+      );
+    return lookedSources(
+      first.entries,
+      this.#kept.held.sourcesOf(),
+      options.patients === true
+        ? countedProfiles(this.store.subjects() as StoreSubject[])
+        : undefined,
     );
-    const authorsHoldingSubjectsRecords = new Set(
-      authors.map((author) => spaced(author)),
-    );
-    const sources = new Map<
-      string,
-      {
-        name?: string;
-        server?: string;
-        records: Map<string, number>;
-        sections: Map<string, number>;
-        received: Set<string>;
-      }
-    >();
-    for (const entry of entries) {
-      const server =
-        entry.server === undefined ? undefined : normalised(entry.server);
-      const key = JSON.stringify([entry.source ?? null, server ?? null]);
-      let source = sources.get(key);
-      if (source === undefined) {
-        source = {
-          ...(entry.source === undefined ? {} : { name: entry.source }),
-          ...(server === undefined ? {} : { server }),
-          records: new Map(),
-          sections: new Map(),
-          received: new Set(),
-        };
-        sources.set(key, source);
-      }
-      counted(source.records, entry.kind);
-      counted(source.sections, entry.section);
-      if (entry.received !== undefined) source.received.add(entry.received);
-    }
-    return [...sources.values()]
-      .sort((a, b) => compared(a.name, b.name) || compared(a.server, b.server))
-      .map(({ records, sections, received, ...source }) => ({
-        ...source,
-        records: sorted(records),
-        ...(sections.size === 0 ? {} : { sections: sorted(sections) }),
-        received: [...received].sort(),
-        holdsSubjectsRecords:
-          source.server === undefined
-            ? source.name !== undefined &&
-              authorsHoldingSubjectsRecords.has(spaced(source.name))
-            : serversHoldingSubjectsRecords.has(source.server),
-      }));
   }
 
   /**
@@ -1158,16 +1254,18 @@ class OpenPod implements Pod {
     exported: string | Exported,
     options: ImportOptions,
     call: WriteCall,
+    name?: (activity: string) => Promise<string>,
   ): Promise<{
     readonly imported: Imported;
     readonly profiles: readonly { ref: string; claimed: boolean }[];
+    readonly importedFor?: string;
   }> {
     const nothing = {
       unclaimedProfiles: [],
       disclaimedProfiles: [],
       heldBackProfiles: [],
     };
-    const found = this.#exportOf(exported);
+    const found = await this.#exportOf(exported);
     if (typeof found === "string")
       return {
         imported: {
@@ -1176,15 +1274,35 @@ class OpenPod implements Pod {
         },
         profiles: [],
       };
-    const { onProgress, sourceSchema } = options;
-    const filed = await this.#core.import(
-      found.files,
-      found.name,
-      async () => (await this.#loadedAdapters()).adapters,
-      onProgress,
-      { ...(sourceSchema === true && { sourceSchema }) },
-      call,
-    );
+    const { onProgress, sourceSchema, sourceName, receivedAt } = options;
+    let importedFor: string | undefined;
+    // The person's naming of the import, before the matcher runs, so that the records it makes theirs are matched; where
+    // the pod keeps a sealed index, committed with the import, so that a stop between them leaves neither.
+    const importing = async () => {
+      const done = await this.#core.import(
+        found.files,
+        found.name,
+        async () => (await this.#loadedAdapters()).adapters,
+        onProgress,
+        { ...(sourceSchema === true && { sourceSchema }) },
+        call,
+        {
+          ...(sourceName !== undefined && { sourceName }),
+          ...(receivedAt !== undefined && { receivedAt }),
+        },
+      );
+      if (
+        name !== undefined &&
+        done.refused === undefined &&
+        done.activity !== undefined
+      )
+        importedFor = await name(done.activity);
+      return done;
+    };
+    const filed =
+      name !== undefined && this.#core.commitsTogether
+        ? await this.#core.atomically(importing)
+        : await importing();
     const activity = filed.activity;
     if (filed.refused !== undefined || activity === undefined)
       return { imported: { ...filed, ...nothing }, profiles: [] };
@@ -1203,7 +1321,56 @@ class OpenPod implements Pod {
         ...listed,
       },
       profiles,
+      ...(importedFor === undefined ? {} : { importedFor }),
     };
+  }
+
+  /**
+   * Why an import's `for` is refused before anything is written, each refusal the judge call filing it would give: its
+   * subject is no name of the pod's subject; the session is for no one, so no one says it; its id is the import's own,
+   * which the import's audit record carries, or one an earlier call carried; or its id names something the pod holds
+   * already. Undefined when the naming can be filed once the import has made its act.
+   */
+  #namingRefusal(
+    session: Session,
+    naming: { id: string; subject: string },
+    importId: unknown,
+  ): string | undefined {
+    const subject = this.refs.resolve(naming.subject)?.iri ?? naming.subject;
+    if (subject !== this.subject)
+      return `for's subject is the pod's own subject, by its person: reference or full name as store.subjects() gives it, not ${shown(naming.subject)}`;
+    if (session.requestingPerson === null)
+      return "for names whom the files are for, said by the session's person, and the session is for no one";
+    if (naming.id === importId)
+      return `for's id ${naming.id} is the import's own id: the naming is a call of its own and takes a new id`;
+    if (succeeded(this.store, naming.id).length > 0)
+      return `for's id ${naming.id} names what another call wrote: the naming takes a new id`;
+    if (this.store.classesOf(naming.id).length > 0)
+      return `for's id ${naming.id} names something the pod already holds: the naming takes a new id`;
+    return undefined;
+  }
+
+  /**
+   * The person's ImportedFor of the import `activity`, filed as the session's judge call of the importedFor arm, which
+   * leaves its own audit record: its reference. The naming was checked before the import wrote, so a refusal here says
+   * the runtime is broken.
+   */
+  async #nameImport(
+    session: Session,
+    naming: { id: string; subject: string },
+    activity: string,
+  ): Promise<string> {
+    const answered = (await writeCall(this.#writing(), session, "judge", {
+      id: naming.id,
+      verdict: "importedFor",
+      subject: naming.subject,
+      members: [activity],
+    } as never)) as { judgment?: string; refused?: string };
+    if (answered.judgment === undefined)
+      throw new Error(
+        `the import's naming for ${naming.subject} was refused after the import wrote: ${answered.refused ?? JSON.stringify(answered)}`,
+      );
+    return answered.judgment;
   }
 
   #loadedAdapters(): Promise<LoadedAdapters> {

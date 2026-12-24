@@ -13,7 +13,10 @@ import { long } from "./terms.js";
  * each other, make one entry, named from the least of them. The groups come from joining each Same's members by
  * union-find, never by listing every pair a group holds.
  *
- * A record the `left_out` view lists (the vocabulary's excluded-* derivations) is in no entry.
+ * A record the `left_out` view lists (the vocabulary's excluded-* derivations) is in no entry, and joins nothing: a matcher's
+ * Same that names one joins none of its members, and a person's joins the members that are not left out (entry-pairs.rq),
+ * so records joined only through a matcher's Same naming it are apart again. Two servers' records are not joined through
+ * any Same: a Same naming a record left out does not undo them.
  *
  * Records under two servers that are currently the same are joined too, as same-records-under-same-servers.rq joins
  * them: one of each server's records whose source URL holds, after the server's base URL and a /, what the other's
@@ -49,6 +52,7 @@ export class Entries {
   readonly #differents;
   readonly #kinds;
   readonly #kindsOfFew;
+  readonly #clinical;
   readonly #was;
   readonly #dropOne;
   readonly #keep;
@@ -78,7 +82,9 @@ export class Entries {
        CROSS JOIN ${members} mate ON mate.entry = member.entry`,
     );
     this.#sames = db.prepare(
-      `SELECT DISTINCT judgment.iri AS same, other.member FROM temp.entries_at at
+      `SELECT DISTINCT judgment.iri AS same, other.member,
+              EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attributed_to AND class = 'prov:Person') AS persons
+       FROM temp.entries_at at
        CROSS JOIN judgment_member member ON member.member = at.record
        CROSS JOIN ${judgments} judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
        CROSS JOIN judgment_member other ON other.judgment = judgment.iri`,
@@ -111,6 +117,7 @@ export class Entries {
         "record.iri NOT IN (SELECT record FROM left_out WHERE record IN (SELECT record FROM temp.entries_at))",
       ),
     );
+    this.#clinical = db.prepare(kinds("1"));
     this.#person = db.prepare(
       "SELECT 1 FROM is_a WHERE subject = ? AND class = 'prov:Person'",
     );
@@ -194,17 +201,33 @@ export class Entries {
    */
   workOut(records: Iterable<string>): Moved {
     return this.db.transaction(() => {
-      const { reached, sames } = this.#reached(records);
+      const { reached, sames, persons } = this.#reached(records);
       const agents = this.#agents();
       this.#fill(reached);
       const apart = this.#apart();
-      const { find, join } = joined(sames.values(), apart);
-      for (const [a, b] of this.#underSameServers(agents, apart)) join(a, b);
       const kinds = new Map(
         (reached.size > FEW ? this.#kinds : this.#kindsOfFew)
           .all()
           .map((row) => [String(row["iri"]), String(row["kind"])] as const),
       );
+      const out = new Set(
+        this.#clinical
+          .all()
+          .map((row) => String(row["iri"]))
+          .filter((record) => !kinds.has(record)),
+      );
+      const { find, join } = joined(
+        [...sames].flatMap(([same, members]) =>
+          persons.has(same)
+            ? [members.filter((member) => !out.has(member))]
+            : members.every((member) => !out.has(member))
+              ? [members]
+              : [],
+        ),
+        apart,
+      );
+      for (const [a, b] of this.#underSameServers(agents, apart))
+        if (!out.has(a) && !out.has(b)) join(a, b);
       const least = new Map<string, string>();
       for (const [record, kind] of kinds) {
         const key = `${find(record)} ${kind}`;
@@ -350,9 +373,11 @@ export class Entries {
   #reached(records: Iterable<string>): {
     reached: Set<string>;
     sames: Map<string, string[]>;
+    persons: Set<string>;
   } {
     const reached = new Set<string>();
     const sames = new Map<string, string[]>();
+    const persons = new Set<string>();
     let wave = [...new Set(records)];
     while (wave.length > 0) {
       for (const record of wave) reached.add(record);
@@ -367,6 +392,7 @@ export class Entries {
         const members = sames.get(same) ?? [];
         if (!members.includes(member)) members.push(member);
         sames.set(same, members);
+        if (Number(row["persons"]) === 1) persons.add(same);
         if (!reached.has(member)) next.add(member);
       }
       for (const query of [
@@ -380,7 +406,7 @@ export class Entries {
         }
       wave = [...next];
     }
-    return { reached, sames };
+    return { reached, sames, persons };
   }
 }
 

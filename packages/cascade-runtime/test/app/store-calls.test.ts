@@ -107,6 +107,7 @@ describe("the app's API over a pod that keeps a store", () => {
       { notStatus: 1 },
       { hasText: "yes" },
       { class: 1 },
+      { conditionStatus: 1 },
     ])
       for (const read of [api.entries, api.counts])
         await assert.rejects(
@@ -116,7 +117,56 @@ describe("the app's API over a pod that keeps a store", () => {
         );
     await assert.rejects(
       api.entries({ pod: "priya", kind: "allergy", class: "ecg" }),
-      /class is for the kinds that have one: lab-result, report/,
+      /class is for one kind that has one: lab-result, note, report/,
+    );
+    await assert.rejects(
+      api.entries({ pod: "priya", kind: "allergy", conditionStatus: "past" }),
+      /conditionStatus is for kind condition alone/,
+    );
+    // The store is given the vocabulary's terms, so the reads that need them answer.
+    await api.entries({
+      pod: "priya",
+      kind: "condition",
+      conditionStatus: ["current", "past"],
+    });
+    await api.entries({
+      pod: "priya",
+      kind: "lab-result",
+      fields: ["flag", "flagMeaning"],
+    });
+  });
+
+  it("takes a lab result's test key, and lists the results of that test and no other", async () => {
+    const rows = (
+      await api.entries({
+        pod: "priya",
+        kind: "lab-result",
+        fields: ["test"],
+        limit: 500,
+      })
+    ).items as readonly { test?: string }[];
+    const counted = new Map<string, number>();
+    for (const { test } of rows)
+      if (test !== undefined) counted.set(test, (counted.get(test) ?? 0) + 1);
+    const [test, results] = [...counted].sort((a, b) => b[1] - a[1])[0] ?? [];
+    assert.ok(
+      test !== undefined && results! > 0,
+      "Priya has lab results with a test key",
+    );
+    const history = (
+      await api.entries({
+        pod: "priya",
+        kind: "lab-result",
+        test,
+        fields: ["test"],
+        limit: 500,
+      })
+    ).items as readonly { test?: string }[];
+    assert.equal(history.length, results);
+    assert.ok(history.every((row) => row.test === test));
+    await assert.rejects(
+      api.entries({ pod: "priya", kind: "lab-result", test: 5 } as never),
+      /test must be a string/,
     );
   });
 

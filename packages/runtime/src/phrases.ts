@@ -136,6 +136,10 @@ export interface EntryShows {
   readonly status: string | null;
   readonly criticality: string | null;
   readonly abatement: string | null;
+  /** A medication's start (L4), as written; none for any other kind, or one no member states. */
+  readonly started: string | null;
+  /** A medication's written day (L4), as written; none for any other kind, or one no member states. */
+  readonly written: string | null;
   readonly statusFrom: string | null;
   readonly lead: string;
   /** The entry's own answer to "are you taking this?" (L3), by full names; none when no answer stands. */
@@ -464,6 +468,14 @@ const FIELDS: Readonly<Record<string, Field>> = {
     of: "version",
   },
   "abatement date": { predicates: [`${CASCADE}abatementDate`], entry: true },
+  "start date": {
+    predicates: [`${CASCADE}medicationUseStartDate`],
+    entry: true,
+  },
+  "written date": {
+    predicates: [`${CASCADE}prescriptionWrittenDate`],
+    entry: true,
+  },
   "status from": {
     predicates: [`${CASCADE}statusFrom`],
     entry: true,
@@ -933,6 +945,20 @@ async function writeAnswers(
   const done = reading.replayed.steps.find(({ step }) => step.name === name);
   if (done?.answered === undefined) return `${name} answered nothing`;
   const { answer, named } = done.answered;
+  if (done.step.happened.kind === "look")
+    return compareRows(
+      reading,
+      stated,
+      none,
+      ((answer.sources ?? []) as { patients?: Record<string, unknown>[] }[])
+        .flatMap(({ patients = [] }) => patients)
+        .map(
+          (patient) =>
+            new Map(
+              Object.entries(patient).map(([k, v]) => [k, literal(String(v))]),
+            ),
+        ),
+    );
   const listed = ["records", "invalid"].find((key) =>
     Array.isArray(answer[key]),
   );
@@ -954,6 +980,16 @@ async function writeAnswers(
         row.set(k, term(k, v));
     return row;
   });
+  return compareRows(reading, stated, none, found);
+}
+
+/** The rows an answer gives, against the step's table, or against none. */
+async function compareRows(
+  reading: Reading,
+  stated: StatedStep,
+  none: boolean,
+  found: Row[],
+): Promise<string | undefined> {
   const variables = [...new Set(found.flatMap((row) => [...row.keys()]))];
   const [header = variables, ...rows] = none
     ? [variables]
@@ -1095,6 +1131,8 @@ async function storeEntryShows(
     status: shows.status,
     criticality: shows.criticality,
     "abatement date": shows.abatement,
+    "start date": shows.started,
+    "written date": shows.written,
     "status from":
       shows.statusFrom === null ? null : reading.words.shown(shows.statusFrom),
     "lead member": reading.words.shown(shows.lead),
@@ -1251,6 +1289,23 @@ const DEFINITIONS: Definition[] = [
   ],
   ["the download {name} is imported on {time}", importDownloaded],
   ["the pull {name} is imported on {time}", importDownloaded],
+  ...[
+    "the download {name} is looked at for its patients",
+    "the pull {name} is looked at for its patients",
+  ].map((expression): Definition => [
+    expression,
+    (compiled, [name], _stated, _compiling, label) => {
+      happen(
+        compiled,
+        label,
+        name as string,
+        compiled.steps.at(-1)?.when ?? "",
+        { kind: "look", export: `downloads/${String(name)}` },
+      );
+      compiled.written = label ?? (name as string);
+      compiled.query = undefined;
+    },
+  ]),
   [
     "the connect {name} is made on {time}",
     (compiled, [name, when], _stated, _compiling, label) => {

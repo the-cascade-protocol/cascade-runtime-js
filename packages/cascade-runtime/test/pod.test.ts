@@ -10,10 +10,17 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { openPod, ownerAbout, tablesBeside } from "cascade-runtime";
-import { judgeAsSubject, openWithSession, written } from "./writing.js";
-import type { Pod, Tables } from "cascade-runtime";
+import { crc32, deflateRawSync } from "node:zlib";
+import { openPod, ownerAbout } from "cascade-runtime";
+import {
+  judgeAsSubject,
+  openWithSession,
+  refusal,
+  written,
+} from "./writing.js";
+import type { Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
+import { assertAnswer } from "./answers.js";
 
 // A pod as an app opens it, looks into an export with, and imports into. The exports are the conformance kits':
 // Alex Rivera's Apple Health export x-e12, from two Larkspur servers and one Meridian server, and Priya Natarajan's
@@ -67,73 +74,6 @@ describe("Opening a pod · openPod()", () => {
 });
 
 /**
- * The reference tables beside a folder of pods are kept in memory while a pod opened from that folder is open, and let
- * go once the last one closes, so a process that opens many folders does not grow with them.
- */
-describe("Letting go of a folder's reference tables · tablesBeside()", () => {
-  /** What was seen of one folder's tables as two pods from it open, close one by one, and one opens again. */
-  const seen = {
-    keptAtStart: 0,
-    keptWhileOneOpen: 0,
-    keptAfterLastClose: -1,
-    sameAfterReopen: false,
-    recorded: {} as Record<string, string[]>,
-  };
-
-  /** The folder's tables once the release the last close starts has ended. */
-  async function released(parent: string): Promise<Tables> {
-    const tables = await tablesBeside(parent);
-    await tables.idle();
-    await new Promise((resolve) => setImmediate(resolve));
-    return tables;
-  }
-
-  before(async () => {
-    const parent = join(pods, "tables");
-    const first = await openPod(join(parent, "first"));
-    const second = await openPod(join(parent, "second"));
-    const held = await tablesBeside(parent);
-    await held.held();
-    seen.keptAtStart = held.keptInMemory();
-    await first.close();
-    seen.keptWhileOneOpen = (await released(parent)).keptInMemory();
-    await second.close();
-    seen.keptAfterLastClose = (await released(parent)).keptInMemory();
-    const reopened = await openPod(join(parent, "first"));
-    const reopenedTables = await tablesBeside(parent);
-    seen.sameAfterReopen = reopenedTables === held;
-    await Promise.all([
-      held.recordOpen("urn:test:app-pod", ["a"], "app"),
-      reopenedTables.recordOpen("urn:test:reopened-pod", ["b"], "reopened"),
-    ]);
-    await reopened.close();
-    seen.recorded = (
-      JSON.parse(
-        await readFile(join(parent, ".tables", "tables.json"), "utf8"),
-      ) as { pods: Record<string, string[]> }
-    ).pods;
-  });
-
-  it("keeps the tables in memory while a pod opened from the folder is open", () => {
-    assert.ok(seen.keptAtStart > 0, "kept nothing to start with");
-    assert.ok(seen.keptWhileOneOpen > 0);
-  });
-
-  it("keeps nothing of the tables in memory once the last pod opened from the folder has closed", () => {
-    assert.equal(seen.keptAfterLastClose, 0);
-  });
-
-  it("gives a pod reopened after the release the same tables, which an app may still hold", () => {
-    assert.equal(seen.sameAfterReopen, true);
-  });
-
-  it("lands both of two writes made together, through tables an app held over the release and by a reopened pod", () => {
-    assert.deepEqual(seen.recorded["urn:test:app-pod"], ["a"]);
-    assert.deepEqual(seen.recorded["urn:test:reopened-pod"], ["b"]);
-  });
-});
-
-/**
  * `look` lists an export's sources and saves nothing, so an app can say whose records an export holds before it imports
  * them. An Apple Health export holds the records of every hospital server the phone connects to; a C-CDA document is
  * one portal's summary.
@@ -179,13 +119,33 @@ describe("Looking into an export before importing · pod.look()", () => {
     assert.deepEqual(after.sort(), before.sort());
   });
 
-  it("returns one source for a C-CDA document, named for its custodian, with no server and no records counted", async () => {
+  it("returns one source for a C-CDA document, named for its custodian and the software its header names, with no server and its records by kind", async () => {
     const pod = await openPod();
     const sources = await pod.look(await kestrel());
     await pod.close();
     assert.deepEqual(
-      sources.map(({ name, server, records }) => ({ name, server, records })),
-      [{ name: "Kestrel Harbor Hospital", server: undefined, records: {} }],
+      sources.map(({ name, server, system, records }) => ({
+        name,
+        server,
+        system,
+        records,
+      })),
+      [
+        {
+          name: "Kestrel Harbor Hospital",
+          server: undefined,
+          system: "Kestrel Harbor Patient Portal",
+          // An allergy, two medications, a problem, and a result organizer of one result; the vital signs and the
+          // smoking status are statements no table of the C-CDA adapter makes a record of.
+          records: {
+            Allergy: 1,
+            Condition: 1,
+            "Lab result": 1,
+            Medication: 2,
+            Report: 1,
+          },
+        },
+      ],
     );
   });
 
@@ -224,6 +184,280 @@ describe("Looking into an export before importing · pod.look()", () => {
       /^Error: ccda-download cannot read /,
     );
     await pod.close();
+  });
+
+  it("counts a C-CDA document's records by kind as the import makes them, as the adapter does", async () => {
+    const pod = await openPod();
+    const [source] = await pod.look(await kestrel());
+    await pod.close();
+    const { pod: imported, session } = await openWithSession();
+    written(await session.import(await kestrel(), { match: false }));
+    // The pod's kinds in the words look uses. Its profile and organization are no statement, and its two notes are the
+    // narratives of the vital signs and social history sections, which the document states no `4.202` note for.
+    const words: Record<string, string> = {
+      allergy: "Allergy",
+      condition: "Condition",
+      immunization: "Immunization",
+      "lab-result": "Lab result",
+      medication: "Medication",
+      procedure: "Procedure",
+      report: "Report",
+    };
+    const made = Object.fromEntries(
+      imported.store
+        .counts()
+        .filter(({ kind }) => kind in words)
+        .map(({ kind, records }) => [words[kind], records]),
+    );
+    await imported.close();
+    assert.deepEqual(
+      (source as { records: Record<string, number> }).records,
+      made,
+    );
+  });
+
+  it("looks at a zip's good C-CDA document, asked for unread, though an empty .xml and a cut manifest.json lie beside it", async () => {
+    const summary = new Uint8Array(await readFile(await kestrel()));
+    const pod = await openPod();
+    const answer = await pod.look(
+      new Map([
+        [
+          "download.zip",
+          zipOf([
+            ["DOC0001.XML", summary],
+            ["EMPTY.XML", ""],
+            ["manifest.json", '{"files": ["DOC0001.XML"'],
+          ]),
+        ],
+      ]),
+      { unread: true },
+    );
+    await pod.close();
+    assert.deepEqual(
+      answer.map((each) => ("unread" in each ? each.unread : each.name)),
+      ["Kestrel Harbor Hospital"],
+    );
+  });
+
+  it("answers, asked for unread, the file it would not read and why, in place of throwing, and nothing else", async () => {
+    const summary = new Uint8Array(await readFile(await kestrel()));
+    const bundle = JSON.stringify({
+      resourceType: "Bundle",
+      type: "collection",
+      entry: [{ resource: { resourceType: "Condition", id: "c1" } }],
+    });
+    const pod = await openPod();
+    const answers = [];
+    for (const [name, bytes] of [
+      ["cut.xml", summary.subarray(0, summary.length / 2)],
+      ["cut.json", bundle.slice(0, bundle.length - 3)],
+      ["torn.zip", zipOf([["summary.xml", summary]]).subarray(0, 100)],
+      [
+        "download.zip",
+        zipOf([
+          ["DOC0001.XML", summary],
+          ["DOC0002.XML", summary.subarray(0, 900)],
+        ]),
+      ],
+      ["notes.zip", zipOf([["notes.txt", "mine"]])],
+      ["notes.txt", "mine"],
+    ] as const)
+      answers.push(
+        await pod.look(
+          new Map([
+            [
+              name,
+              typeof bytes === "string"
+                ? new TextEncoder().encode(bytes)
+                : bytes,
+            ],
+          ]),
+          { unread: true },
+        ),
+      );
+    await assert.rejects(
+      pod.look(new Map([["notes.zip", zipOf([["notes.txt", "mine"]])]])),
+      /no importer of .* reads notes.zip/,
+    );
+    await pod.close();
+    for (const answer of answers) await assertAnswer("look", answer);
+    assert.deepEqual(answers, [
+      [{ file: "cut.xml", unread: "ends-partway" }],
+      [{ file: "cut.json", unread: "ends-partway" }],
+      [{ file: "torn.zip", unread: "ends-partway" }],
+      [{ file: "download.zip/DOC0002.XML", unread: "ends-partway" }],
+      [{ file: "notes.zip", unread: "read-by-no-importer" }],
+      [{ file: "notes.txt", unread: "read-by-no-importer" }],
+    ]);
+  });
+});
+
+/** The files as a ZIP, each entry deflated, as a portal's download is. */
+function zipOf(
+  files: readonly (readonly [string, string | Uint8Array])[],
+): Uint8Array {
+  const encoder = new TextEncoder();
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [path, content] of files) {
+    const bytes =
+      typeof content === "string" ? encoder.encode(content) : content;
+    const name = Buffer.from(path, "utf8");
+    const data = deflateRawSync(bytes);
+    const crc = crc32(bytes);
+    const fields = (header: Buffer, at: number) => {
+      header.writeUInt16LE(20, at);
+      header.writeUInt16LE(0x0800, at + 2);
+      header.writeUInt16LE(8, at + 4);
+      header.writeUInt32LE(crc, at + 10);
+      header.writeUInt32LE(data.length, at + 14);
+      header.writeUInt32LE(bytes.length, at + 18);
+      header.writeUInt16LE(name.length, at + 22);
+    };
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    fields(local, 4);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    fields(central, 6);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, name, data);
+    centrals.push(central, name);
+    offset += local.length + name.length + data.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...locals, directory, end]));
+}
+
+/**
+ * A portal's "download my record" is often a zip: in the IHE XDM layout, `IHE_XDM/<submission set>/` holding each C-CDA
+ * document, a `METADATA.XML`, an `INDEX.HTM`, a `README.TXT` and a stylesheet. Each C-CDA document is brought in as
+ * when it is downloaded alone; the rest is passed over.
+ */
+describe("Importing a zip a portal handed out · pod.look(), session.import()", () => {
+  let documents: [string, Uint8Array][];
+  let xdm: Uint8Array;
+  before(async () => {
+    documents = await Promise.all(
+      [
+        "kestrel-harbor-health-summary.xml",
+        "kestrel-harbor-health-summary-2.xml",
+      ].map(async (name): Promise<[string, Uint8Array]> => [
+        name,
+        new Uint8Array(
+          await readFile(await kitDownload("priya-natarajan", name)),
+        ),
+      ]),
+    );
+    xdm = zipOf([
+      ["IHE_XDM/SUBSET01/DOC0001.XML", documents[0]![1]],
+      ["IHE_XDM/SUBSET01/DOC0002.XML", documents[1]![1]],
+      [
+        "IHE_XDM/SUBSET01/METADATA.XML",
+        '<SubmitObjectsRequest xmlns="urn:oasis:names:tc:ebxml-regrep:xsd:lcm:3.0"/>',
+      ],
+      [
+        "IHE_XDM/SUBSET01/CDA.XSL",
+        '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0"/>',
+      ],
+      ["INDEX.HTM", "<html><body>Your record</body></html>"],
+      ["README.TXT", "Open INDEX.HTM to read your record."],
+    ]);
+  });
+
+  /** Each record an import of the files brought, in a new pod. */
+  const recordsOf = async (files: Map<string, Uint8Array>) => {
+    const { pod, session } = await openWithSession();
+    const { activity } = written(await session.import(files, { match: false }));
+    const records = (pod.store.import(activity ?? "")?.records ?? []).map(
+      ({ record }) => record,
+    );
+    await pod.close();
+    return records;
+  };
+
+  it("brings in each C-CDA document of an XDM zip, the records of both as each brings alone", async () => {
+    const alone = [];
+    for (const [name, bytes] of documents)
+      alone.push(...(await recordsOf(new Map([[name, bytes]]))));
+    const zipped = await recordsOf(new Map([["download.zip", xdm]]));
+    assert.ok(alone.length > 0, "the documents brought no record");
+    assert.deepEqual([...new Set(zipped)].sort(), [...new Set(alone)].sort());
+  });
+
+  it("looks into an XDM zip as into its C-CDA documents together: one custodian, the entries of both", async () => {
+    const pod = await openPod();
+    const zipped = await pod.look(new Map([["download.zip", xdm]]));
+    const alone = [];
+    for (const document of documents)
+      alone.push(...(await pod.look(new Map([document]))));
+    await pod.close();
+    const summed: Record<string, number> = {};
+    for (const { sections = {} } of alone)
+      for (const [title, count] of Object.entries(sections))
+        summed[title] = (summed[title] ?? 0) + count;
+    assert.deepEqual(
+      zipped.map(({ name, sections }) => ({ name, sections })),
+      [{ name: "Kestrel Harbor Hospital", sections: summed }],
+    );
+  });
+
+  it("brings in the same records from a zip of a C-CDA document, or a zip of that zip, as from the document", async () => {
+    const [name, bytes] = documents[0]!;
+    const alone = (await recordsOf(new Map([[name, bytes]]))).sort();
+    const zipped = zipOf([[name, bytes]]);
+    for (const zip of [zipped, zipOf([["summary.zip", zipped]])])
+      assert.deepEqual(
+        (await recordsOf(new Map([["download.zip", zip]]))).sort(),
+        alone,
+      );
+  });
+
+  it("refuses a zip it cannot read, and one that holds no records, naming why", async () => {
+    const { pod, session } = await openWithSession();
+    const refused = [];
+    for (const [name, bytes] of [
+      ["torn.zip", xdm.subarray(0, xdm.length - 10)],
+      ["notes.zip", zipOf([["notes.txt", "mine"]])],
+      ["escape.zip", zipOf([["../summary.xml", documents[0]![1]]])],
+      [
+        "mixed.zip",
+        zipOf([
+          ["summary.xml", documents[0]![1]],
+          ["Condition.ndjson", '{"resourceType": "Condition", "id": "c1"}\n'],
+        ]),
+      ],
+      [
+        "export.zip",
+        zipOf([
+          [
+            "apple_health_export/export.xml",
+            '<?xml version="1.0"?>\n<!DOCTYPE HealthData>\n<HealthData locale="en_US"/>',
+          ],
+          ["apple_health_export/export_cda.xml", documents[0]![1]],
+        ]),
+      ],
+    ] as const)
+      refused.push(refusal(await session.import(new Map([[name, bytes]]))));
+    await pod.close();
+    assert.deepEqual(
+      refused.map((why) => why?.replace(/^(.*?:.*?):.*$/s, "$1")),
+      [
+        "torn.zip is no zip: it has no end of central directory record",
+        "no importer of apple-health-export, ccda-download, fhir-pull, fhir-file reads notes.zip",
+        `escape.zip is no zip: it holds "../summary.xml", which is no path`,
+        "mixed.zip holds files that ccda-download and fhir-file each read, and an import reads one kind of export: nothing is imported",
+        "export.zip: it is an Apple Health export, which is read from the folder it unzips to, never from the zip",
+      ],
+    );
   });
 });
 
@@ -266,5 +500,84 @@ describe("Claiming the patient an import names · session.import(), an About on 
     );
     await pod.close();
     assert.deepEqual(later.unclaimedProfiles, [profile]);
+  });
+
+  it("asks for the patient of a FHIR file that names no server, as of one that does, and shows its records once claimed", async () => {
+    const patient = {
+      resourceType: "Patient",
+      id: "p1",
+      name: [{ family: "Rivera", given: ["Alex"] }],
+      birthDate: "1980-01-02",
+    };
+    const condition = (subject: string) => ({
+      resourceType: "Condition",
+      id: "c1",
+      subject: { reference: subject },
+      code: {
+        coding: [{ system: "http://snomed.info/sct", code: "38341003" }],
+      },
+    });
+    const ndjson = (...resources: object[]) =>
+      `${resources.map((resource) => JSON.stringify(resource)).join("\n")}\n`;
+    const bundle = (...resources: object[]) => ({
+      resourceType: "Bundle",
+      type: "collection",
+      entry: resources.map((resource) => ({ resource })),
+    });
+    const server = (base: string) => [
+      `${base}.ndjson`,
+      ndjson(patient, condition(`https://${base}.example/fhir/Patient/p1`)),
+    ];
+    const shapes = {
+      "a Bundle without fullUrls": [
+        ["original.json", bundle(patient, condition("Patient/p1"))],
+      ],
+      "a JSON list": [["original.json", [patient, condition("Patient/p1")]]],
+      NDJSON: [["original.ndjson", ndjson(patient, condition("Patient/p1"))]],
+      "two NDJSON files of two servers": [server("a"), server("b")],
+    };
+    const seen: Record<string, unknown> = {};
+    for (const [shape, files] of Object.entries(shapes)) {
+      const { pod, session } = await openWithSession();
+      const profiles = [];
+      const looked = [];
+      for (const [name, content] of files) {
+        const bytes = new TextEncoder().encode(
+          typeof content === "string" ? content : JSON.stringify(content),
+        );
+        const given = new Map([[name as string, bytes]]);
+        looked.push(
+          ...(await pod.look(given, { patients: true })).flatMap(
+            ({ patients = [] }) => patients.map(({ name }) => name),
+          ),
+        );
+        const { unclaimedProfiles } = written(
+          await session.import(given, {
+            receivedAt: "2026-12-01T00:00:00Z",
+            match: false,
+          }),
+        );
+        profiles.push(...unclaimedProfiles);
+      }
+      for (const profile of profiles)
+        await judgeAsSubject(pod, ownerAbout(pod, profile));
+      seen[shape] = {
+        looked,
+        profiles: profiles.length,
+        entries: pod.store.entries().items.length > 0,
+      };
+      await pod.close();
+    }
+    const one = { looked: ["Alex Rivera"], profiles: 1, entries: true };
+    assert.deepEqual(seen, {
+      "a Bundle without fullUrls": one,
+      "a JSON list": one,
+      NDJSON: one,
+      "two NDJSON files of two servers": {
+        looked: ["Alex Rivera", "Alex Rivera"],
+        profiles: 2,
+        entries: true,
+      },
+    });
   });
 });

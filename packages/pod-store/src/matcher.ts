@@ -519,6 +519,14 @@ const share = (
   );
 };
 
+/** Whether a version names a record by a property. */
+const names = (
+  said: Map<string, Said[]>,
+  property: string,
+  record: string,
+): boolean =>
+  (said.get(property) ?? []).some(({ object }) => object === record);
+
 /** What a rule that reads a table compares beyond the key its rows give, by the query its row names. */
 const TABLE_ALIKE: Readonly<Record<string, NonNullable<Criterion["alike"]>>> = {
   "matcher/same-vaccine-group-and-day-or-exact-time-key-joined-first.rq": (
@@ -544,6 +552,19 @@ const TABLE_ALIKE: Readonly<Record<string, NonNullable<Criterion["alike"]>>> = {
     (pair, said, derived) =>
       !share(said, pair, ["cascade:ndcCode"]) &&
       exposuresOverlap(pair, derived),
+  // Either names the other as its prior prescription; a pair whose periods share a day is R11's or R5's (M25).
+  "matcher/same-product-code-in-current-tables-and-prior-prescription.rq": (
+    pair,
+    said,
+    derived,
+  ) =>
+    (names(said(pair.version), "cascade:priorPrescription", pair.other) ||
+      names(
+        said(pair.otherVersion),
+        "cascade:priorPrescription",
+        pair.record,
+      )) &&
+    !exposuresOverlap(pair, derived),
   "matcher/same-variation-through-current-tables-key-joined-first.rq": (
     pair,
     said,

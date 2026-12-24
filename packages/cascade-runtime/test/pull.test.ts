@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { loadHospital } from "@the-cascade-protocol/sandbox/node";
 import {
+  type Exported,
   type ImportAnswer,
   openPod,
   type Pod,
@@ -149,6 +150,73 @@ describe("Importing one person's pulls from two hospitals · session.import()", 
     assert.deepEqual(
       [refusal(again), written(again).wrote, written(again).activity],
       [undefined, [], undefined],
+    );
+  });
+});
+
+/**
+ * A person may hold a pull's Bundle as one file, or its resources as NDJSON, saved from a portal. The Bundle's `fullUrl`s
+ * name the server, so its records are named as the pull's are; NDJSON names none, so the runtime names its records
+ * by the file.
+ */
+describe("Importing a FHIR Bundle or NDJSON file a person saved · session.import()", () => {
+  const encoder = new TextEncoder();
+  const recordsOf = async (files: Map<string, Uint8Array> | Exported) => {
+    const { pod, session } = await openWithSession();
+    const { activity } = written(await session.import(files, { match: false }));
+    const records = (pod.store.import(activity ?? "")?.records ?? []).map(
+      ({ record }) => record,
+    );
+    await pod.close();
+    return records.sort();
+  };
+  let pulledRecords: string[];
+  before(async () => {
+    pulledRecords = await recordsOf(new Map(pullFiles(north, "north")));
+  });
+
+  it("names each record of a Bundle file as the pull of the server its `fullUrl`s name does", async () => {
+    const file = encoder.encode(JSON.stringify(north.bundle));
+    assert.ok(pulledRecords.length > 5, "the pull brought too few records");
+    assert.deepEqual(
+      await recordsOf(new Map([["north.json", file]])),
+      pulledRecords,
+    );
+  });
+
+  it("hands the importer the source's name and when the file was received, refusing a time that is none", async () => {
+    const file = new Map([
+      ["north.json", encoder.encode(JSON.stringify(north.bundle))],
+    ]);
+    const { pod, session } = await openWithSession();
+    const refused = [];
+    for (const receivedAt of ["2026-10-06", "2026-02-30T00:00:00Z"])
+      refused.push(
+        refusal(
+          await session.import(file, {
+            match: false,
+            sourceName: "Cascade North Portal",
+            receivedAt,
+          }),
+        )?.replace(/^.*?: /, ""),
+      );
+    await pod.close();
+    assert.equal(refused.length, 2);
+    assert.match(refused[0] ?? "", /a time in UTC/);
+    assert.equal(refused[1], "receivedAt is not a time in UTC");
+  });
+
+  it("brings in as many records from an NDJSON file of the same resources, named by the file", async () => {
+    const lines = north.bundle.entry.map(({ resource }) =>
+      JSON.stringify(resource),
+    );
+    const records = await recordsOf(
+      new Map([["north.ndjson", encoder.encode(`${lines.join("\n")}\n`)]]),
+    );
+    assert.equal(records.length, pulledRecords.length);
+    assert.deepEqual(
+      records.filter((record) => pulledRecords.includes(record)),
+      [],
     );
   });
 });

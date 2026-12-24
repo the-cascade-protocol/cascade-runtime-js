@@ -3,6 +3,8 @@ import { before, describe, it } from "node:test";
 import * as oxigraph from "oxigraph";
 import {
   connectFiles,
+  EndsPartway,
+  fhirFile,
   fhirPull,
   type PullFiles,
   pullFiles,
@@ -657,7 +659,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
           store,
           `ASK { bridge:thisDocument prov:wasAttributedTo ?author ;
             prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent ?author ; prov:hadRole cascade:AuthorRole ] ] .
-            ?author rdfs:label "Cascade North Demo Hospital" }`,
+            ?author a prov:Organization ; rdfs:label "Cascade North Demo Hospital" }`,
         ),
         true,
       );
@@ -766,7 +768,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
           store,
           `ASK { bridge:thisDocument prov:wasAttributedTo ?author ;
             prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent ?author ; prov:hadRole cascade:AuthorRole ] ] .
-            ?author rdfs:label ?name }`,
+            ?author a prov:Organization ; rdfs:label ?name }`,
         ),
         true,
       );
@@ -789,6 +791,13 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
  * brings. It counts a resource of the Bundle only where the import makes a record of it, and a C-CDA document by its
  * `entry` elements, as a downloaded C-CDA's look does.
  */
+/** The Bundle's Patient, which names no one and gives no date of birth. */
+const PATIENT = {
+  source: "Cascade North Demo Hospital",
+  server: BASE,
+  patient: {},
+};
+
 describe("Listing a saved pull's records before an import · fhirPull.index()", () => {
   describe("index(files, folder)", () => {
     it("returns undefined for a folder that holds no `pull.json`", async () => {
@@ -802,23 +811,26 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
       assert.deepEqual(
         await fhirPull.index(filesOf(pullFiles(PULL, "north")), "north"),
         [
-          "Allergy",
-          "Medication",
-          "Lab result",
-          "Report",
-          "Note or document",
-          "Note or document",
-        ].map((kind) => ({
-          source: "Cascade North Demo Hospital",
-          server: BASE,
-          kind,
-          received: "2026-10-07T07:00:00.000Z",
-        })),
+          PATIENT,
+          ...[
+            "Allergy",
+            "Medication",
+            "Lab result",
+            "Report",
+            "Note or document",
+            "Note or document",
+          ].map((kind) => ({
+            source: "Cascade North Demo Hospital",
+            server: BASE,
+            kind,
+            received: "2026-10-07T07:00:00.000Z",
+          })),
+        ],
       );
     });
 
     /**
-     * Of the Bundle's resources, the Patient, a vital-signs Observation, an Observation whose `category.coding` is
+     * Of the Bundle's resources, the Patient is a patient and no record, and a vital-signs Observation, an Observation whose `category.coding` is
      * no list, an Observation that groups others by `hasMember`, an Encounter and a Medication make no record.
      */
     it("leaves out a resource that becomes no record", async () => {
@@ -827,7 +839,64 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
           savedWith(["p1", "o2", "o3", "o4", "e1", "d1"]),
           "north",
         ),
-        [],
+        [PATIENT],
+      );
+    });
+
+    /**
+     * Each Patient as the fhir-r4 adapter writes its profile's version: its names as the adapter's patient-name vectors
+     * give them (cascade-bridge-adapter-fhir-r4 vectors/patient-name.yaml), its birthDate as the day rule takes one.
+     */
+    it("gives each Patient's name parts and date of birth as the adapter writes them", async () => {
+      const patients = [
+        {
+          name: [{ family: "Okafor", given: ["Ada"], text: "Ada Okafor" }],
+          birthDate: "1971-03",
+        },
+        {
+          name: [
+            { text: "Addie", family: "O" },
+            { use: "official", family: "Okafor" },
+          ],
+          birthDate: "1971-02-30",
+        },
+        {
+          name: [{ given: ["  ", "Ada", "Ngozi"] }],
+          birthDate: "1971-03-18T08:00:00Z",
+        },
+        {
+          name: [{ use: "official", family: "  " }, { family: "Okafor" }],
+          birthDate: "1971",
+        },
+      ];
+      const files = filesOf(
+        pullFiles(
+          {
+            ...PULL,
+            bundle: {
+              ...BUNDLE,
+              entry: patients.map((patient, at) => ({
+                fullUrl: `${BASE}/Patient/p${at}`,
+                resource: { resourceType: "Patient", id: `p${at}`, ...patient },
+              })),
+            },
+          },
+          "north",
+        ),
+      );
+      assert.deepEqual(
+        (await fhirPull.index(files, "north"))?.map(({ patient }) => patient),
+        [
+          {
+            given: "Ada",
+            family: "Okafor",
+            whole: "Ada Okafor",
+            birthDate: "1971-03",
+          },
+          { family: "Okafor" },
+          { given: "Ada" },
+          { family: "Okafor", birthDate: "1971" },
+        ],
       );
     });
 
@@ -871,6 +940,8 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
         received: "2026-09-01",
       });
       assert.deepEqual(await fhirPull.index(files, "north"), [
+        PATIENT,
+        { source: "Kestrel Harbor Hospital", patient: {} },
         kestrel("Problems"),
         kestrel("Problems"),
         kestrel("Allergies"),
@@ -964,6 +1035,299 @@ function connectWritten({
     ]),
   );
 }
+
+/**
+ * A FHIR file a person saved from a portal: a Bundle, kept as it is, or NDJSON, one resource a line, made one Bundle. A
+ * zip a pod opened is a folder of its files, and its Bundles and NDJSON are read alike. The server is the one the
+ * Bundle's `fullUrl`s name, else the one its `self` link names, else none; the source's name and when it was received
+ * are what the import is given, for a file says neither.
+ * @rule runtime/arrivals.feature A14
+ * @rule runtime/arrivals.feature A21
+ */
+describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.index()", () => {
+  const saved = (
+    files: Record<string, unknown>,
+  ): PullFiles & {
+    list(folder: string): Promise<string[]>;
+  } => {
+    const map = new Map(
+      Object.entries(files).map(([path, content]) => [
+        path,
+        encoder.encode(
+          typeof content === "string" ? content : JSON.stringify(content),
+        ),
+      ]),
+    );
+    return {
+      read: (path) => Promise.resolve(map.get(path)),
+      list: (folder) =>
+        Promise.resolve(
+          [...map.keys()].filter((path) => path.startsWith(`${folder}/`)),
+        ),
+    };
+  };
+  const factsOf = async (
+    files: PullFiles,
+    path: string,
+    given?: { sourceName?: string; receivedAt?: string },
+  ): Promise<oxigraph.Store> => {
+    const [document] = (await fhirFile.documents(files, path, given)) ?? [];
+    const store = new oxigraph.Store();
+    store.load(document!.facts("2026-10-07T08:00:00Z"), {
+      format: "text/turtle",
+    });
+    return store;
+  };
+  const LINKED = {
+    resourceType: "Bundle",
+    type: "searchset",
+    link: [
+      {
+        relation: "self",
+        url: `${BASE}/Patient/p1/$everything?_count=50`,
+      },
+    ],
+    entry: [{ resource: { resourceType: "Condition", id: "c1" } }],
+  };
+  const lines = `${BUNDLE.entry.map(({ resource }) => JSON.stringify(resource)).join("\n")}\n`;
+
+  it("hands a Bundle file on as it is, of media type `application/fhir+json`", async () => {
+    const files = saved({ "north.json": BUNDLE });
+    const [document, ...others] =
+      (await fhirFile.documents(files, "north.json")) ?? [];
+    assert.deepEqual(
+      [document?.path, document?.mediaType, others.length],
+      ["north.json", "application/fhir+json", 0],
+    );
+    assert.deepEqual(await files.read("north.json"), document?.bytes);
+  });
+
+  it("makes an NDJSON file, by its name or its content, or a JSON list of resources one Bundle holding each, in order", async () => {
+    const files = saved({
+      "north.ndjson": lines,
+      "original.json": lines,
+      "list.json": BUNDLE.entry.map(({ resource }) => resource),
+    });
+    for (const path of ["north.ndjson", "original.json", "list.json"]) {
+      const [document] = (await fhirFile.documents(files, path)) ?? [];
+      const made = JSON.parse(decoder.decode(document!.bytes)) as {
+        resourceType: string;
+        entry: { resource: { id: string } }[];
+      };
+      assert.deepEqual(
+        [made.resourceType, made.entry.map(({ resource }) => resource.id)],
+        ["Bundle", BUNDLE.entry.map(({ resource }) => resource.id)],
+        path,
+      );
+    }
+  });
+
+  it("reads each Bundle and the NDJSON of a zip's folder, and passes over its other files", async () => {
+    const documents =
+      (await fhirFile.documents(
+        saved({
+          "export.zip/Bundle.json": BUNDLE,
+          "export.zip/Condition.ndjson": lines,
+          "export.zip/manifest.json": { transactionTime: "2026-10-07" },
+          "export.zip/README.txt": "Your record",
+        }),
+        "export.zip",
+      )) ?? [];
+    assert.deepEqual(
+      documents.map(({ path }) => path),
+      ["export.zip/Bundle.json", "export.zip"],
+    );
+  });
+
+  it("returns undefined for a file or a zip that holds no FHIR resource", async () => {
+    const files = saved({
+      "pull.json": { fhirBase: BASE },
+      "notes.ndjson": "",
+      "summary.xml": "<ClinicalDocument/>",
+      "other.zip/notes.txt": "mine",
+    });
+    for (const path of [
+      "pull.json",
+      "notes.ndjson",
+      "summary.xml",
+      "other.zip",
+    ])
+      assert.equal(await fhirFile.documents(files, path), undefined, path);
+  });
+
+  it("states as the server the base the `fullUrl`s name, else the one the `self` link names, else none", async () => {
+    const server = async (bundle: object) =>
+      statements(
+        await factsOf(saved({ "file.json": bundle }), "file.json"),
+        "cascade:serverBaseUrl",
+      );
+    const mixed = {
+      ...BUNDLE,
+      entry: [
+        ...BUNDLE.entry,
+        {
+          fullUrl: "https://elsewhere.example/fhir/Condition/c9",
+          resource: { resourceType: "Condition", id: "c9" },
+        },
+      ],
+    };
+    assert.deepEqual(
+      [
+        await server(BUNDLE),
+        await server(LINKED),
+        await server({ ...LINKED, link: [] }),
+        await server(mixed),
+      ],
+      [[`serverBaseUrl ${BASE}`], [`serverBaseUrl ${BASE}`], [], []],
+    );
+  });
+
+  it("states the source's name as the author and when it was received, as it is given them", async () => {
+    const store = await factsOf(saved({ "north.json": BUNDLE }), "north.json", {
+      sourceName: "Cascade North Portal",
+      receivedAt: "2026-10-06T12:00:00Z",
+    });
+    assert.equal(
+      ask(
+        store,
+        `ASK { bridge:thisImport rdfs:label "FHIR file" .
+          bridge:thisDocument pav:retrievedOn "2026-10-06T12:00:00Z"^^xsd:dateTime ;
+            prov:wasAttributedTo [ rdfs:label "Cascade North Portal" ] }`,
+      ),
+      true,
+    );
+    // A name the person gave says nothing of whether the source is a hospital, a device or an app, so it is not typed.
+    assert.equal(
+      ask(
+        store,
+        "ASK { bridge:thisDocument prov:wasAttributedTo [ a ?kind ] }",
+      ),
+      false,
+    );
+  });
+
+  it("names the server as the author where it is given no name, and no author for a file that names no server", async () => {
+    const author = async (files: PullFiles, path: string) =>
+      (
+        ask(
+          await factsOf(files, path),
+          "SELECT ?name WHERE { bridge:thisDocument prov:wasAttributedTo [ rdfs:label ?name ] }",
+        ) as Map<string, oxigraph.Term>[]
+      ).map((row) => row.get("name")?.value);
+    assert.deepEqual(
+      [
+        await author(saved({ "north.json": BUNDLE }), "north.json"),
+        await author(saved({ "north.ndjson": lines }), "north.ndjson"),
+      ],
+      [[BASE], []],
+    );
+  });
+
+  it("lists a record for each resource the adapter makes one of, with the server, the name and the time it is given", async () => {
+    const entries = (
+      (await fhirFile.index(saved({ "north.json": BUNDLE }), "north.json", {
+        sourceName: "Cascade North Portal",
+        receivedAt: "2026-10-06T12:00:00Z",
+      })) ?? []
+    ).filter(({ patient }) => patient === undefined);
+    assert.ok(entries.length > 0, "no record listed");
+    assert.deepEqual(
+      [
+        ...new Set(
+          entries.map(({ source, server, received }) =>
+            JSON.stringify([source, server, received]),
+          ),
+        ),
+      ],
+      [JSON.stringify(["Cascade North Portal", BASE, "2026-10-06T12:00:00Z"])],
+    );
+  });
+
+  it("refuses what it is given or a line it cannot read, naming why", async () => {
+    const refused = [];
+    for (const [files, path, given] of [
+      [
+        saved({ "a.json": BUNDLE }),
+        "a.json",
+        { receivedAt: "2026-02-30T00:00:00Z" },
+      ],
+      [saved({ "a.json": BUNDLE }), "a.json", { sourceName: "  " }],
+      [saved({ "a.json": BUNDLE }), "a.json", { sourceName: "North\u0007" }],
+      [saved({ "a.json": BUNDLE }), "a.json", { sourceName: "n".repeat(201) }],
+      [saved({ "a.ndjson": `${lines}{"id": "x"}\n` }), "a.ndjson", undefined],
+      [saved({ "a.ndjson": `${lines}{not json\n` }), "a.ndjson", undefined],
+      [saved({ "a.json": `${lines}{not json\n` }), "a.json", undefined],
+      [
+        saved({
+          "a.json": [...BUNDLE.entry.map(({ resource }) => resource), 7],
+        }),
+        "a.json",
+        undefined,
+      ],
+    ] as const)
+      refused.push(
+        await fhirFile.documents(files, path, given).then(
+          () => "read",
+          (error: Error) => error.message,
+        ),
+      );
+    assert.deepEqual(refused, [
+      "receivedAt is not a time in UTC",
+      "sourceName is not a name",
+      "sourceName holds a control character",
+      "sourceName is longer than 200 characters",
+      `a.ndjson: line ${BUNDLE.entry.length + 1} is not a FHIR resource`,
+      `a.ndjson: line ${BUNDLE.entry.length + 1} is not a FHIR resource`,
+      `a.json: line ${BUNDLE.entry.length + 1} is not a FHIR resource`,
+      `a.json: item ${BUNDLE.entry.length + 1} is not a FHIR resource`,
+    ]);
+  });
+
+  it("rejects with EndsPartway, naming the file, for JSON well-formed until its bytes stop with a value open", async () => {
+    const whole = JSON.stringify(BUNDLE, null, 2);
+    for (const [files, path, file] of [
+      [
+        saved({ "a.json": whole.slice(0, whole.length / 2) }),
+        "a.json",
+        "a.json",
+      ],
+      [saved({ "a.json": whole.slice(0, 30) }), "a.json", "a.json"],
+      [
+        saved({ "a.ndjson": `${lines}{"resourceType": "Obs` }),
+        "a.ndjson",
+        "a.ndjson",
+      ],
+      [
+        saved({ "a.json": `${lines}{"resourceType": "Condition", "id": 1` }),
+        "a.json",
+        "a.json",
+      ],
+      [
+        saved({ "d.zip/north.json": whole.slice(0, 200) }),
+        "d.zip",
+        "d.zip/north.json",
+      ],
+    ] as const)
+      for (const reading of [
+        fhirFile.documents(files, path),
+        fhirFile.index(files, path),
+      ])
+        await assert.rejects(
+          reading,
+          (error) => error instanceof EndsPartway && error.file === file,
+          file,
+        );
+  });
+
+  it("skips a cut JSON file that holds no FHIR resource, beside a whole one", async () => {
+    const files = saved({
+      "d.zip/manifest.json": '{"files": ["a.json", "b.json"',
+      "d.zip/list.json": '[{"name": "a"',
+      "d.zip/a.json": JSON.stringify(BUNDLE),
+    });
+    assert.ok(await fhirFile.documents(files, "d.zip"));
+  });
+});
 
 /**
  * A connection to a hospital's server is saved as the files `session.connect()` records: the FHIR base, the client id the

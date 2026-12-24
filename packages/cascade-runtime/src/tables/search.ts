@@ -1,5 +1,5 @@
 import { iri } from "@cascade-runtime/runtime";
-import { type Listed, notation } from "../rows.js";
+import { notation } from "../rows.js";
 import { PAGE_SIZE, CASCADE, DEFAULT_TABLE_VERSION } from "./constants.js";
 import { currentOfKind, ofAKind } from "./references-index.js";
 import type { Searched, TablesContext } from "./types.js";
@@ -13,39 +13,45 @@ export async function search(
   const versions = await versionsOf(context, series);
   if (versions.length === 0)
     return { total: 0, offset: 0, size: PAGE_SIZE, found: [] };
-  const [listings, codes, { uriSpaces }] = await Promise.all([
-    Promise.all(versions.map((version) => context.indexes.listed(version))),
-    context.indexes.mergedCodes(versions),
-    context.terms(),
-  ]);
   const wanted = text.trim().toLowerCase();
-  const names = wanted === "" ? undefined : await namesListed(context);
-  const matched =
-    names === undefined
-      ? codes
-      : codes.filter(
-          (code) =>
-            names
-              .find((each) => Object.hasOwn(each, code))
-              ?.[code]?.includes(wanted) === true ||
-            (code.slice(-wanted.length).toLowerCase() === wanted &&
-              (code.toLowerCase() === wanted ||
-                notation(uriSpaces, code).toLowerCase() === wanted)),
-        );
   const offset =
     Number.isInteger(page) && page > 1 ? (page - 1) * PAGE_SIZE : 0;
-  const shown = matched.slice(offset, offset + PAGE_SIZE);
-  const mapsTo = (code: string): readonly string[] => [
-    ...new Set(
-      listings.flatMap(({ mapsTo }) =>
-        Object.hasOwn(mapsTo, code) ? mapsTo[code]! : [],
+  const [{ total, codes: shown }, { uriSpaces }] = await Promise.all([
+    context.reads.search(
+      versions,
+      wanted === "" ? [] : await namesVersions(context),
+      wanted,
+      offset,
+      PAGE_SIZE,
+    ),
+    context.terms(),
+  ]);
+  const targets = new Map(
+    await Promise.all(
+      shown.map(
+        async (code) =>
+          [
+            code,
+            [
+              ...new Set(
+                (
+                  await Promise.all(
+                    versions.map((version) =>
+                      context.reads.mapsTo(version, code),
+                    ),
+                  )
+                ).flat(),
+              ),
+            ],
+          ] as const,
       ),
     ),
-  ];
+  );
+  const mapsTo = (code: string): readonly string[] => targets.get(code) ?? [];
   const about = await context.about([...shown, ...shown.flatMap(mapsTo)]);
   return {
     ...(versions.length === 1 ? { version: versions[0] } : {}),
-    total: matched.length,
+    total,
     offset,
     size: PAGE_SIZE,
     found: shown.map((code) => ({
@@ -67,7 +73,7 @@ export async function codeNamed(
   written: string,
 ): Promise<string | undefined> {
   for (const version of await versionsOf(context, series)) {
-    const code = (await context.indexes.notationsIn(version)).get(written);
+    const code = await context.reads.codeNamed(version, written);
     if (code !== undefined) return code;
   }
   return undefined;
@@ -86,14 +92,11 @@ async function versionsOf(
   );
 }
 
-/** Each names series' listing of its codes' names, in the order of preference. */
-async function namesListed(context: TablesContext): Promise<Listed["names"][]> {
-  const references = await context.references();
-  return Promise.all(
-    currentOfKind(
-      references,
-      context.options.preference,
-      `${CASCADE}CodeNames`,
-    ).map(async ({ version }) => (await context.indexes.listed(version)).names),
-  );
+/** The current version of each names series, in the order of preference. */
+async function namesVersions(context: TablesContext): Promise<string[]> {
+  return currentOfKind(
+    await context.references(),
+    context.options.preference,
+    `${CASCADE}CodeNames`,
+  ).map(({ version }) => version);
 }

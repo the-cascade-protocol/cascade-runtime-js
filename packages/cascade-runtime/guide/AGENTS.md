@@ -28,9 +28,9 @@ of `cascade-runtime` below: <https://reference.cascadeprotocol.org/>.
 - **Patient profile**: how each hospital names the person.
 
 Nothing else. A daily measurement is an observation, which no template below
-enters, so tell the person and build none. Records come from two formats: an Apple
-Health export, unzipped, whose clinical records are FHIR R4, and a C-CDA file,
-a summary of care as a patient portal hands it out.
+enters, so tell the person and build none. Records come from two formats: FHIR R4, in an
+Apple Health export, unzipped, or a Bundle or NDJSON file a portal hands out, and C-CDA, a summary of care as a file
+or a zip of them (IHE XDM).
 
 ## What an app never does
 
@@ -108,23 +108,31 @@ In a browser, `openPod(name, { from })` and the rest differ: see [In a browser](
 
 ## Bring in an export
 
-On each export or downloaded C-CDA file the person picks, `look` reads its index
+On each export or downloaded file the person picks (a C-CDA file, a FHIR Bundle or NDJSON file, or a zip of them as a
+portal hands it out, read as it is; a zip holding both C-CDA and FHIR files, or an Apple Health export's zip, is
+refused, naming why), `look` reads its index
 and writes nothing: one source per hospital server, or per document's custodian,
-with its `name`, a FHIR source's `server`, `records` by kind, a C-CDA's entries
-per `sections` title, the times `received`, and `holdsSubjectsRecords`. Ask the person
+with its `name`, a FHIR source's `server`, the `system` a C-CDA's header says made it, `records` by kind (a C-CDA's
+as the C-CDA adapter makes them), a C-CDA's entries per `sections` title, the times `received`, and
+`holdsSubjectsRecords`. Asked with `{ unread: true }`, a file the import would not read is answered as
+`{ file, unread }` in place of a refusal: `ends-partway` for one cut off before its end (a download that did not
+finish), `read-by-no-importer` for one no importer reads. Asked with `{ patients: true }`,
+each source also lists its `patients`, each with its `name` and `birthDate` as the import would write them and
+`matches`, whether it is the subject (below). Ask the person
 whether the export is theirs; `session.import` it only after a yes. On a no, call nothing: the pod keeps none of it.
 An import is a write like the others: an app brings in with `session.import`, which leaves an audit record, done
 or refused, naming the person, the app, the import and each document it kept, never a record. A refused import answers
-`{ written: false, refused }`. The pod has no `import` or `connect` of its own: both are the session's, and a pod API whose host gives no session
+`{ written: false, refused }`. A FHIR file names no source and no time it was received: pass what the app kept with
+it as `sourceName` and `receivedAt`; its records are named by the server its `fullUrl`s name, as a pull's are. The pod has no `import` or `connect` of its own: both are the session's, and a pod API whose host gives no session
 refuses a bring-in and a connect, saying the host gives no session, so nothing is written.
 
 ```js
 async function bringIn(folder, { claim = true, ...options } = {}) {
-  const sources = await pod.look(folder).catch(async (error) => {
+  const sources = await pod.look(folder, { patients: true }).catch(async (error) => {
     if (!/^no importer .* reads |^\S+ cannot read /.test(error.message))
       throw error;
     await showPerson(
-      "That is neither an Apple Health export nor a C-CDA file.",
+      "That is no health record export this app reads.",
     );
   });
   if (sources === undefined) return undefined;
@@ -163,10 +171,17 @@ await bringIn(twiceBroughtIn);
 await bringIn(pickExport());
 ```
 
-The look names no patient: `holdsSubjectsRecords` means the pod holds the subject's records
+A patient's `matches` holds it against the profiles counted as the subject's (the vocabulary's rule M2b): `same` when
+one agrees in name (compared without case, accents or punctuation) and in date of birth, written to one precision;
+`different` when the date of birth differs from that of every counted profile that gives one; `unknown` otherwise,
+which is what a pod with no profile claimed yet answers, and what a name alone answers. Ask the person as before
+whatever it says: on `same`, say the export looks like theirs; on `different`, say whose name it gives and ask before
+anything else whether it is someone else's (see When an export holds someone else's records); on `unknown`, ask as
+if nothing were known. It is a hint for the question, never a yes: `import` claims nothing because of it.
+`holdsSubjectsRecords` means the pod holds the subject's records
 from that server, or from a document that custodian wrote, not that this
 export's are theirs; a second server is a source of its own, and so is a
-hospital's custodian beside its server. `import` claims no profile: `bringIn` files the export with `match: false`, then a `judge` About for
+hospital's custodian beside its server. `import` with `for: { id, subject }` names the person the files are for: a record whose patient the import does not hold is then theirs, as `judge`'s `importedFor` says below. `import` claims no profile: `bringIn` files the export with `match: false`, then a `judge` About for
 each profile the import names that nothing answers yet and whose review item carries `answers` (the review lists no item for a related person), then runs the matcher once for both (call no `match`), and writes nothing of an
 export already in. An import takes no `claimProfiles`, and no About can be filed before it: a profile is claimed after the import that names it, as the About is over a profile the pod holds.
 
@@ -352,7 +367,7 @@ async function search(word) {
 
 Show a long list a page at a time. Every list call (`entries`, `imports`, `activity`) answers `{ items, next }`: at most
 `limit` items, 50 if not given and never more than 500, and `next` when there are more. Pass `next` back as `cursor`,
-with the same filters and sort, for the page after it; a cursor given for another query is refused.
+with the same filters and sort, for the page after it; a cursor given for another query is refused. `entries` also refuses a cursor read after the pod changed (an answer, an import, any write), with "cursor is stale": a reader starts again from the first page after any change, since a write can move a row across the page it left.
 
 ```js
 const labs = await pod.store.entries({ kind: "lab-result", sort: "date", order: "desc" });
@@ -363,7 +378,7 @@ if (labs.next)
 
 ### The store's calls
 
-- `entries({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, class, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
+- `entries({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, class, conditionStatus, test, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
   `name` and the one or two fields that make its kind useful (`status` and `criticality` for an allergy, `status` for a
   condition, `status` and `takingAnswer` for a medication, `status` and `date` for a dispense, `date` for a lab
   result, an observation, an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
@@ -374,20 +389,32 @@ if (labs.next)
   none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (the
   interpretation codes every member's current version states, joined: one code as a string, several as a list, sorted); for a lab result its reference range, `rangeLow`, `rangeLowUnit`, `rangeHigh` and
   `rangeHighUnit`, as `labResults` gives them (each bound as written, a unit as written else its UCUM one, a field a bound
-  does not state left out); for a report `results`, the ids of the entries of the result records it links (left out
-  when it links none), read in one query for the page; or the name of any term its lead's current version states, such as `onsetDate`, a
+  does not state left out), and its `test`, the key of the test it is of (below); for a report `results`, the ids of the entries of the result records it links (left out
+  when it links none), read in one query for the page; for a medication `ingredientName` (its product's RxNorm
+  ingredient by name, each as the RxNorm names table writes it (lower case), as the current product ingredients tables map the lead's RxNorm codes, `RO_0002248`, and the
+  current names tables name it: a salt form gives its base, "hydroxyzine" for a hydroxyzine pamoate capsule; two
+  ingredients a list of their names; a combination that RxNorm maps to one concept naming its ingredients together,
+  that concept's name, "amlodipine / benazepril"; left out when the lead states no RxNorm code, no current table maps
+  it, or a table names none of an ingredient, so nothing is guessed; as many queries for a page as for one row, and given by
+  `entry(ref)` without asking); or the name of any term its lead's current version states, such as `onsetDate`, a
   single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
   `variant-interpretation`, `report`, `note`, `dispense`. Left out, every kind. `status` keeps the entries with that
-  status. `q` keeps those whose name holds it, in any case. `answered` (`true` or `false`, for `kind: "medication"`, the kind whose rows carry `takingAnswer`) keeps the entries a person's answer to "are you taking this?" stands over, or those none stands over: read from a column of the entry, not worked out per row, so a page of 50 costs the same as without it; any other kind, none, or a word that is not `true` or `false` is refused. `status` may be a list of statuses, with `null` for an entry that states none (`["active", null]`), and `notStatus` keeps the entries that are none of the statuses it names, one that states none being kept unless `null` is named (`["ruled out", "refuted", "entered-in-error"]`). `entered` (`true` or `false`) keeps the entries every record of which a person's entry session wrote (an entry session with a person among its authors or enterers: one a model filed in its own name, with no person, is not), which is what a family entered by hand, or those that hold a record from anywhere else. `hasText` (`kind: "report"` or `"note"`) keeps those whose lead states some text, a text of spaces alone being none. `noneKnown` (`kind: "allergy"`) keeps the allergies whose name says none were known ("No known allergies", "NKDA"), or the others. `notSupplement` (`kind: "medication"`) keeps the medications whose lead version does not say it is a supplement (`cascade:supplement`, which an `enter` of a medication may state as `supplement: true`), or, as `false`, the supplements; a medication row says `supplement: true` when its lead does, and has no `supplement` otherwise. `class` (`kind: "report"` or `"lab-result"`, one word or a list) keeps a report that is an `ecg` or `imaging` (by the codes of its records and its name) or `other` than those, and a lab result that is an `ecg` (one an ECG report names), a `questionnaire` (a screen's total: PHQ-A, PHQ-9, PHQ-2 or GAD-7, by any LOINC code it states, whichever of its codes comes first, or, with no LOINC code, by its name, with a whole number for its value) or `other`. `entered`, `hasText`, `noneKnown`, `notSupplement`, a report's `class` and a lab result's `questionnaire` are each read from a column of the entry; a lab result's `ecg` is no column but a lookup, by an index, of the reports that name its records, made for each entry the page reads. A page is read from the sort's index, and stops at the 50th entry that meets every filter: with a filter most entries of the kind meet, it costs what a page costs without one, and with a filter few meet it reads on through the kind's entries to find 50, all of them when fewer than 50 meet it, never more than the kind has and never in a sort of its own; `counts` reads each kind's entries once. A filter asked of a kind that does not carry it, or a word it does not take, is refused, naming what it takes. `sort` is `name` or `date`, `order` `asc` or `desc`, and every order is total: ties in the sort's key are broken by the other of date and name (a missing date or name first), then by the entry's id, each the same way round as `order`, so the same pod pages the same in every store; any
+  status. `q` keeps those whose name holds it, in any case. `answered` (`true` or `false`, for `kind: "medication"`, the kind whose rows carry `takingAnswer`) keeps the entries a person's answer to "are you taking this?" stands over, or those none stands over: read from a column of the entry, not worked out per row, so a page of 50 costs the same as without it; any other kind, none, or a word that is not `true` or `false` is refused. `status` may be a list of statuses, with `null` for an entry that states none (`["active", null]`), and `notStatus` keeps the entries that are none of the statuses it names, one that states none being kept unless `null` is named (`["ruled out", "refuted", "entered-in-error"]`). `entered` (`true` or `false`) keeps the entries every record of which a person's entry session wrote (an entry session with a person among its authors or enterers: one a model filed in its own name, with no person, is not), which is what a family entered by hand, or those that hold a record from anywhere else. `hasText` (`kind: "report"` or `"note"`) keeps those whose lead states some text, a text of spaces alone being none. `noneKnown` (`kind: "allergy"`) keeps the allergies whose name says none were known ("No known allergies", "NKDA"), or the others. `notSupplement` (`kind: "medication"`) keeps the medications whose lead version does not say it is a supplement (`cascade:supplement`, which an `enter` of a medication may state as `supplement: true`), or, as `false`, the supplements; a medication row says `supplement: true` when its lead does, and has no `supplement` otherwise. `class` (one kind, `"report"`, `"note"` or `"lab-result"`, and one word or a list) keeps the entries of a class, which the LOINC codes the entry's records state decide, and a lab result's value, never a name: a report is an `ecg`, else `imaging`, else `pathology` (a pathology panel or study, a surgical pathology study, bone marrow, a genetic analysis by its code, or, with none of those, a report that names a result that is a pathology report's section), else `other`, so a report named "ECG 12 lead" with no code is `other`; a note is an `ecg` or `imaging` (by a report's codes), else a `questionnaire` (the form of a PHQ-9, a PHQ-9 for teens, a PHQ-2 or a GAD-7), or `other`; a lab result is an `ecg` (an ECG measurement's own code, or one an ECG report names), else a `pathology-section` (a pathology report's section's code: a surgical report's final diagnosis, comments, site of origin, relevant history, gross and microscopic observations, addendum and supplemental reports, or a cervical cytology report's result, adequacy, comment and general category, whatever its value), else a `questionnaire` (a screen's total: PHQ-A, PHQ-9, PHQ-2 or GAD-7, with a whole number for its value), else a `question` (49541-6), else `text` (a value that does not start as a number and runs over a line or 40 characters), else `other`. The lists are the runtime's until the vocabulary holds the terms (cascade-vocabulary#753). `conditionStatus` (`kind: "condition"` alone; `current`, `past`, `refuted` or `unstated`, or a list) keeps the conditions in a group of the vocabulary's cascade:ConditionStatusGroups, read from its terms: `current` takes active, recurrence and relapse, `past` inactive, remission and resolved, `refuted` refuted and entered in error, by the entry's `status`; `unstated` (the group whose cascade:takesTheRest is true) takes the rest: a condition that states no status, or one no other group takes, such as unknown. Each condition entry is in exactly one group. `fields: ["flagMeaning"]` (and a `results` include's) gives a lab result what its flags mean, beside `flag`: the group of HL7's hierarchy, `normal`, `abnormal`, `low`, `high`, `critical-abnormal`, `critical-low` or `critical-high` (cascade:ResultFlagMeanings, read from the vocabulary's terms), one word, or a list in order of the words when two that are not one under the other are left; left out when no flag falls under a group. `fields: ["class"]` gives each report, note and lab result the same word as `class` on its row, and nothing to a kind that has no class. `entered`, `hasText`, `noneKnown`, `notSupplement` and a class are each read from a column of the entry; a lab result's `ecg` through a report, and a report's `pathology` through a result that is a pathology report's section, are no column but a lookup, by an index, of the reports that name a result's records or the results a report names, made for each entry the page reads. `test` (`kind: "lab-result"` alone, a non-empty text) keeps the lab results of one test: those whose row's `test` is that text, exactly, the vocabulary's rule C10 (runtime/currency.feature): read from the lead's current version, its LOINC code, bare (`2093-3`), the least by string order if it states several; else `<system>|<code>` of the least of its other codes (a SNOMED CT code as `http://snomed.info/sct|<code>`, a `testCodeInOtherSystem` as its datatype and its text); else `name:` and its name made plain (NFC, lower-cased, trimmed, each run of spaces made one, trailing spaces and punctuation taken off); a result with none of these has no `test` and no filter finds it. Two LOINC codes are two tests. A lab result's history is one ask, `{ kind: "lab-result", test, sort: "date" }`, read from an index of the kind, the key and the date, so it costs its own results and no other. A page is read from the sort's index, and stops at the 50th entry that meets every filter: with a filter most entries of the kind meet, it costs what a page costs without one, and with a filter few meet it reads on through the kind's entries to find 50, all of them when fewer than 50 meet it, never more than the kind has and never in a sort of its own; `counts` reads each kind's entries once. A filter asked of a kind that does not carry it, or a word it does not take, is refused, naming what it takes. `kind` may be a list of kinds, each once, listed as one list, with one order and one cursor; a filter a kind of the list does not carry is refused, and `class` takes one kind. `sort` is `name`, `date`, `unanswered` (for `kind: "medication"`: 1 for an entry no answer to "are you taking this?" stands over, 0 for one an answer does) or `records` (how many records the entry holds, the same number as its `sources`, so `sort: "records", order: "desc"` lists the entry that joins the most records first; read from a column of the entry), or a list of them, each once, the first deciding; `order` is `asc` or `desc`, one for every key, so `sort: ["unanswered", "date"], order: "desc"` lists the medications nobody has answered for first, the newest first within each. Every order is total: ties are broken by whichever of name and date the sort did not name (a missing date or name first), then by the entry's id, each the same way round as `order`, so the same pod pages the same in every store, and a cursor holds only for the sort and the kinds it came from; any
   other word, an unknown kind, a limit that is no whole number above 0, or a `fields` that is no list of words
   (`value`, `onsetDate`) is refused. `include` joins more to each row, a fixed list of names, each read in one query
   for the whole page and never one per row: `lead` (`{ record, statements }`, the lead's record and each statement of its
   current version, as `{ predicate, value, literal }`), `members` (each record of the entry, as `entry(ref)` gives them,
   its lead's first, and its own `fields`, each `{ field, value }` with `valueLabel` and `part` where it has them, and for a medication member its `dosages`: each structured dosage its version states, in the order of the dosages' node names, as `{ dose, doseComparator, doseUnit, doseUnitText, frequency, period, periodUnit }` (the dose as written, its comparator such as `<=` as stated, its UCUM unit and its unit text, and `frequency` times in each `period` of `periodUnit`), each key left out when the dosage does not state it, only a dosage's first dose quantity shown, and no `dosages` for a member with none; with `fields`, `dosages` is there only when `structuredDosage` is asked; and for a medication member its `exposure`, `{ start, end, ongoing }`, as the runtime derives it from the member's own current version (`medicationExposureStart`, `medicationExposureEnd` and `medicationExposureOngoing`): its first day, its last day, which for a prescription with no stated end is the last day its expected supply duration times one plus its repeats covers, and `ongoing: true` when it has no end and its own lifecycle is active, each day `YYYY-MM-DD`; `end` and `ongoing` are left out when not known, and so is `exposure` when the start is not; with `fields`, `exposure` is there only when one of the three terms is asked),
   `history` (what `medicationHistory` gives of a medication: `medication`, `code`, `status`, `lifecycle`, `started`,
-  `written`, `ended`, `lead`), and `from` (what `recordFrom` gives of the lead, or, with `members`, of each member: put
-  on each member's `from`, which also lists the `sessions` that wrote the revision, each `{ id, kind, label }` with `kind` `import` or `entry` (a family member's entry session), as `imports` gives them); on a lab result `report` (the newest report that names one of its records, by the report's date and then its entry's id: `{ id, date, ref, name }`, and none when no report does) and on a report `results` (the entries of the records it names, by id, each `{ ref, name, id, kind, value, unit, flag, code, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit }` as the result's row and `labResults` give them, a record the pod does not hold left out, and none when it names none; it replaces `results` in `fields`, which is refused beside it). `lead`, `members`, `report`, `results` and `notes` may be given with the fields they carry, `{ name: "members", fields: ["value", "unit", "flag", "date"] }`, each a short word as `fields` takes it (`value`, `unit`, `flag` and `date` read the terms a result's value, unit, interpretation codes and date are stated by) or the name of a term: a member's `fields` (or the lead's `statements`) then hold only the statements of those terms, and of the nodes they link to, the same as the full include's with the others left out, and are read from the store in fewer rows; with no `fields`, every one. `report` and `results` take the words of their own fields, `id`, `status` and `date`, and for `results` `kind` (`lab-result`, `observation`: a report's results are every entry its records name, not only labs), `value`, `unit`, `flag`, `code` and the four `range` words: `ref` and `name` are always there, and with no `fields` `report` gives `id` and `date` and `results` every word but `status` and `date`. `notes` is the notes that stand about the entry's records (a note about any record of it, not one about a document a record came from; one taken back left out; in the order they were said, by the instant each states, read in UTC whatever zone it is written in, a note that states none first, then by its name): each `{ ref, text, purpose, saidBy, at, draftedByModel }` with `purpose` `comment` or `question`, `saidBy` the person's reference (or their full name where the pod's name for them has none), `at` as the note states it, and `draftedByModel` the model's `{ id, label, version }` when one drafted it; a field the note has none of is left out, and so is `notes` for an entry with none. It takes a `fields` list of `id`, `text`, `purpose`, `saidBy`, `at` and `draftedByModel`, `ref` always there. An `include` that names none of the seven, a `fields` on `history` or `from`, a `fields` that is no list of words, or one include named twice when one has `fields`, is refused. Only `pod.store` takes `include`: `/api`, `PodApi` and the model's tools do not, since the vocabulary's request and answer schemas do not name it yet.
+  `written`, `ended`, `lead`; `started` is the start of the member the entry's date comes from, else the earliest start
+  any member states, so a newer prescription that states none does not hide a list's start; `written` likewise is the
+  written day of that member, else the latest any member states, so a list that states none does not hide a
+  prescription's), `judgments` (each member of the entry, its lead's first, `{ record, ref, judgments }`,
+  with the judgments that name it or one of its revisions and stand, as `record(ref).judgments` lists them, oldest
+  first: a Same, Different, Separate, Before, a taking answer, whoever made it, the matcher's included, so `by` says
+  whose; a member none names has an empty list; one query for the page however many members), and `from` (what `recordFrom` gives of the lead, or, with `members`, of each member: put
+  on each member's `from`, which also lists the `sessions` that wrote the revision, each `{ id, kind, label }` with `kind` `import` or `entry` (a family member's entry session), as `imports` gives them); on a lab result `report` (the newest report that names one of its records, by the report's date and then its entry's id: `{ id, date, ref, name }`, and none when no report does) and on a report `results` (the entries of the records it names, by id, each `{ ref, name, id, kind, value, unit, flag, code, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit }` as the result's row and `labResults` give them, a record the pod does not hold left out, and none when it names none; it replaces `results` in `fields`, which is refused beside it). `lead`, `members`, `report`, `results` and `notes` may be given with the fields they carry, `{ name: "members", fields: ["value", "unit", "flag", "date"] }`, each a short word as `fields` takes it (`value`, `unit`, `flag` and `date` read the terms a result's value, unit, interpretation codes and date are stated by) or the name of a term: a member's `fields` (or the lead's `statements`) then hold only the statements of those terms, and of the nodes they link to, the same as the full include's with the others left out, and are read from the store in fewer rows; with no `fields`, every one. `report` and `results` take the words of their own fields, `id`, `status` and `date`, and for `results` `kind` (`lab-result`, `observation`: a report's results are every entry its records name, not only labs), `value`, `unit`, `flag`, `code` and the four `range` words: `ref` and `name` are always there, and with no `fields` `report` gives `id` and `date` and `results` every word but `status` and `date`. `notes` is the notes that stand about the entry's records (a note about any record of it, not one about a document a record came from; one taken back left out; in the order they were said, by the instant each states, read in UTC whatever zone it is written in, a note that states none first, then by its name): each `{ ref, text, purpose, saidBy, at, draftedByModel }` with `purpose` `comment` or `question`, `saidBy` the person's reference (or their full name where the pod's name for them has none), `at` as the note states it, and `draftedByModel` the model's `{ id, label, version }` when one drafted it; a field the note has none of is left out, and so is `notes` for an entry with none. It takes a `fields` list of `id`, `text`, `purpose`, `saidBy`, `at` and `draftedByModel`, `ref` always there. `from` takes a `fields` list of its own keys, `label`, `from`, `arrived`, `writers`, `documents`, `activities` and `sessions`: `{ name: "from", fields: ["writers", "arrived", "documents", "sessions"] }` gives each `from`, on the row and on each member, those keys alone, the same as the full one's, and runs only the queries they need (the label's two for `label`, one for `arrived`, the sources' one for the other five), so a list that shows who wrote a record and when it arrived reads and sends less. An `include` that names none of the eight, a `fields` on `history`, a `fields` that is no list of words, or one include named twice when one has `fields`, is refused. Only `pod.store` takes `include`: `/api`, `PodApi` and the model's tools do not, since the vocabulary's request and answer schemas do not name it yet.
 - `entry(ref, { include })`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
   `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
   `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
@@ -398,13 +425,26 @@ if (labs.next)
   `entry` it is in (`entryRef`), and the `judgments` naming it or one of its revisions, each with its `ref`, `verdict`,
   who made it (`by`), when (`at`), whether it `stands` and its `members`, every record, revision or profile it names, each as a reference. With `history: true`, every revision in the order the pod wrote them, each with
   its `ref` and its version's `versionRef`. It takes the record's full name too.
-- `counts({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, notSupplement, class })`: for each kind, how many records, how many with a current version, and how many entries, one query. The entries
-  are those `entries` lists. Given `status`, `notStatus`, `q`, `answered`, `entered`, `hasText`, `noneKnown`, `notSupplement` or `class`, as `entries` takes them, they are those it lists with the same filters, and the records
-  and those with a current version are the records in them; `kind` keeps that kind's row alone. `pod.store` and
-  `/api` take the filters; the model's tools do not.
+- `counts({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, notSupplement, class, conditionStatus })`: for each kind, how many records, how many with a current version, and how many entries, one query. The entries
+  are those `entries` lists. Given `status`, `notStatus`, `q`, `answered`, `entered`, `hasText`, `noneKnown`, `notSupplement`, `class` or `conditionStatus`, as `entries` takes them, they are those it lists with the same filters, and the records
+  and those with a current version are the records in them; `kind` keeps that kind's row alone, and is one kind's word, never a list. `by`, a list of
+  `class`, `conditionStatus`, `entered` and `noneKnown`, splits each kind's row into one for each value its entries have, still one query: `class` splits
+  reports, notes and lab results, `conditionStatus` conditions, `noneKnown` allergies, `entered` every kind, and a kind a word is not of keeps one row
+  (with `kind`, such a word is refused). A split row carries the value under the word's name and counts the records of its entries, so
+  `counts({ by: ["class"] })` gives, in one ask, every kind's entries and each class's, what one ask a class gave before. `pod.store` and
+  `/api` take the filters and `by`; the model's tools do not.
 - `entriesOf(records)`: the entry of each record named, one query for all, as `record(ref).entry` and `entryRef` give it:
   `[{ record, entry, entryRef }]` in the order asked, with no row for a record in no entry or one the pod does not hold. Only
   `pod.store` has it.
+- `candidates({ entry })`: for a medication entry, or a list of them (each by its reference or full name), the other
+  medication entries offered as the same medicine, one list for all, each as `entries` lists its row with its default
+  fields alone, with `for` (the asked entry's full name) and `reason`: `same-code` (a member's current version states
+  a code one of the asked entry's states that is no product code: an ingredient's RxNorm code, or an NDC, one no current drug products table lists with a term type),
+  `prior-prescription` (a member's says it follows one of the other's, `cascade:priorPrescription`, either way) or
+  `same-product-code` (the code they share is a product code, one a current drug products table lists with a term type); one reason is given: the first of these that holds. Never the asked entry, and never one a counting Different or Separate keeps apart from it (a judgment with a
+  `from` keeps apart only the pairs with that member). Ordered by reason, then name, then reference; an entry offered
+  for two asked is listed for each. As many queries for a list as for one. An entry the pod does not hold, one that is
+  no medication, an empty list or any key but `entry` is refused. Only `pod.store` has it.
 - `notes({ limit, cursor })`: the notes that stand, newest first, a page at a time, for a list of what a person wrote. Each is as `include: notes` gives a note, with every field (`ref`, `id`, `text`, `purpose`, `saidBy`, `at`, `draftedByModel`; a field the note has none of is left out), and `about`: each record of an entry the note targets, `{ record, recordRef, entry, entryRef }` in order of `record`, so a note about two entries is about both. A note stands when nothing has taken it back (an edit is a note taken back and another annotated, so only the new text is listed) and it is about a record some entry holds, the notes `include: notes` gives, so each entry's notes are the rows whose `about` names it; a note about a document or about another note is not listed. By the instant each note states, read in UTC whatever zone it is written in, a note that states none last, equal instants by the note's name. It is read from the index on what a note targets, not from the entries of each kind: on a pod of 2,300 entries with 1,000 noted a page of 50 takes about 11 ms. A limit that is no whole number above 0, or a cursor that is none or was given for another read, is refused. Only `pod.store` has it.
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
   (a record and a profile each have a `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
@@ -416,7 +456,8 @@ if (labs.next)
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
   `order: "desc"`, a page at a time: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
-  records each began or changed.
+  records each began or changed, and whom it is for (`importedFor`: the standing naming's `{ judgment, person }`, each
+  a reference, the latest made of several, what `retract` takes back; `null` when none stands).
 - `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
   session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
   `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it
@@ -439,10 +480,10 @@ session. Each settles once the store holds what it wrote, so a read after it see
 
 An app that reads the store from another process, or keeps answers between screens, asks for a read by its name.
 `readStore(pod.store, ask)` answers `{ read: "entries", kind: "allergy" }` as `pod.store.entries({ kind: "allergy" })`
-does, with the store's own value: `ask` names one of eight reads, `entries`, `entry` and `record` (with their `id`),
-`counts`, `imports`, `import` (with its `id`), `entriesOf` (with its `records`) and `notes`, and carries the arguments of
+does, with the store's own value: `ask` names one of nine reads, `entries`, `entry` and `record` (with their `id`),
+`counts`, `imports`, `import` (with its `id`), `entriesOf` (with its `records`), `candidates` (with its `entry`) and `notes`, and carries the arguments of
 the store's call of that name, which go to it as they came. An entry, a record or an import the pod does not hold is
-`null`. An ask the store refuses, and a read that is none of the eight, is `{ refused }` with the refusal's words; any
+`null`. An ask the store refuses, and a read that is none of the nine, is `{ refused }` with the refusal's words; any
 other error is thrown.
 
 `cascade-runtime/reads` holds only types: each read's ask (`ReadAsk`, keyed by `read`) and answer (`ReadAnswer<A>`),
@@ -456,13 +497,24 @@ before it (a long import holds it back). It is kept until the next step this pro
 after one lists the pod's files, and the next ones are answered from memory, so a file written by anything else, a
 second opener or a sync tool, is not seen until then.
 
+`readPod(pod, asks)` answers `{ revision, answers }`: the revision and every ask are taken in one queued call, behind every call made before it,
+and so no answer is older than the revision it carries, and a write queued behind the
+call is in neither. `answers` is one `readStore` answer for each ask, in order. `pod.onRevision(listener)` calls
+`listener(revision)` after each call that changed the revision, and after none that only read; it returns the function
+that removes it. A listener's throw, or its rejected promise, is ignored, and it is not waited for, so it may call
+`readPod`. A write a session refuses, and an import that adds nothing (the same file again), leave an audit record, so they change
+the revision too and are heard: the revision moves, not the content, and a listener that must tell the two apart reads
+again and compares.
+
 ```js
-import { readStore } from "cascade-runtime";
+import { readPod } from "cascade-runtime";
 
 const labsAsked = { read: "entries", kind: "lab-result", sort: "date", order: "desc" };
-const labsKept = { revision: await pod.revision(), answer: readStore(pod.store, labsAsked) };
-await showPerson(labsKept.answer.items);
-if ((await pod.revision()) !== labsKept.revision) await showPerson(readStore(pod.store, labsAsked).items);
+let screen = await readPod(pod, [labsAsked]);
+await showPerson(screen.answers[0].items);
+const stop = pod.onRevision(async () => {
+  screen = await readPod(pod, [labsAsked]);
+});
 ```
 
 ### Short references
@@ -591,7 +643,7 @@ A person's judgment, a note or a question, and a retraction are three JSON calls
 and says why:
 
 - `judge({ id, verdict, members, saidBy })`: `verdict` is `same`, `different`, `separate`, `erroneous`, `agreed`, `declined`,
-  `taking`, `stoppedTaking`, `notSureIfTaking`, `about`, `notAbout`, `before`, `givenForLink` or `isAboutLink`; of the first eight, `members` are records, never
+  `taking`, `stoppedTaking`, `notSureIfTaking`, `about`, `notAbout`, `importedFor`, `before`, `givenForLink` or `isAboutLink`; of the first eight, `members` are records, never
   entries or versions, and a Same or a Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking`
   take medications only. Answers `{ judgment: "judgment:..." }`.
 - `judge({ id, verdict: "separate", from, to, saidBy })`: one record the person says is none of the others, and the
@@ -613,6 +665,23 @@ and says why:
   `profile-unanswered` item, and `judge` refuses an About over a `person:` reference. An About makes the records naming the profile the
   subject's, filed as the person's own statement; a NotAbout leaves them out (`store.leftOut()`). Answers
   `{ judgment: "judgment:..." }`.
+- `judge({ id, verdict: "importedFor", subject, members, saidBy })`: that an import was made for the pod's subject, the
+  person the files are for. `members` is one import, by its full name (the `activity` the import answered, or
+  `store.imports()`'s `id`); it has no reference. While it stands, each record whose current revision that import brought
+  is the subject's when its current version names no patient, or a patient profile the pod holds no revision of, unless
+  a NotAbout over that profile stands, and the review does not ask about that profile; a record whose profile any import
+  brought is not affected (an About claims it). Once the naming no longer stands, a record it gave is left out and joins
+  nothing through a matcher's Same: a matcher's Same holding it joins none of its members, and the review lists no
+  finding or matcher's Same that names it. A person's own Same keeps its other members joined, and still shows as changed
+  since judged when a member that is the subject's changed; two records joined under the same servers stay joined.
+  Nothing is written into the records: `retract` of the judgment leaves them nobody's again (`store.leftOut()`), and a
+  later `importedFor` of the same import replaces the standing one, so a wrong pick is put right without importing again.
+  `import`'s `for: { id, subject }` files the same judgment for the import it makes, before its matcher run, and answers
+  its reference as `importedFor`; a `for` the judge call would refuse (a subject not the pod's, a session for no one, the
+  import's own id, an id an earlier call carried or the pod holds) refuses the import before it writes. Where the pod
+  keeps a sealed index (an encrypted pod), the import and its naming are committed together: a process that stops
+  between them leaves neither, so the same import made again imports and names. An import of files the pod holds already
+  writes no records (its own audit record still stands) and names nothing. Answers `{ judgment: "judgment:..." }`.
 - `judge({ id, verdict, earlier, later, saidBy })` with `verdict` `before`: that one revision is a state before another,
   of one record or of two records a Same joins. `earlier` and `later` are each a `revision:` reference
   (`store.record(...).revisions[].ref`, or its `current.revisionRef`), two different revisions, never a record's or an
@@ -900,11 +969,21 @@ pods folder on the machine shares: `%LOCALAPPDATA%\cascade-runtime\tables` on
 Windows, `~/Library/Application Support/cascade-runtime/tables` on macOS (inside
 the container for a sandboxed app) and `$XDG_DATA_HOME/cascade-runtime/tables`,
 else `~/.local/share/cascade-runtime/tables`, on Linux; `configureTables({ store })`
-or `CASCADE_TABLES_STORE` names another, a test's own. It holds only published
+or `CASCADE_TABLES_STORE` names another, a test's own. An app run under Node's `--permission` must name a store, inside a folder it allows `--allow-fs-write` and `--allow-fs-read` for: the default folder is outside them, and a write there is refused. It holds only published
 reference data in files named by their content, never a person's data, so
-sharing it carries nothing from one app or run to another. A listing or index derived from a version's rows has the
-hash of what it is derived from in its name, so apps pinned to different
-vocabularies each keep their own beside the same rows. The first `openPod` in a
+sharing it carries nothing from one app or run to another. On Node each
+version's lookups are answered from a SQLite file built from its rows the first
+time any process on the machine asks (`<version>.<derivation>.sqlite`), in a
+worker thread, then opened to read only and held for the life of the process;
+the derivation is a hash of what the file is built from, so apps pinned to
+different vocabularies each keep their own beside the same rows. The package
+carries the files of the versions it ships, built when it was packed, and reads
+them where it is installed, to read only, so a first use on a machine builds
+and copies nothing: only a version the package does not carry (a feed's update,
+or a vocabulary that builds another derivation) is built into the shared folder,
+and so is one whose file in the package is found damaged. Nothing is ever written
+where the package is installed, so it may be signed or read-only. A browser
+reads each version's rows with a listing and an index beside them. The first `openPod` in a
 process reads the feeds, unless `tables.checkOnOpen` is `false`, and keeps each
 newer version that verifies, however long the downloads take in all; a feed or
 download that has not answered in 10 s is left for a later check. `(await tablesBeside("pods")).check({ cache: "no-cache" })`

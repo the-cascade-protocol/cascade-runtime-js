@@ -38,6 +38,7 @@ const DERIVING = [
   "tables.ts",
   "taking-answers.ts",
   "terms.ts",
+  "test-key.ts",
   "wasm-database.ts",
   "wasm-shelf.ts",
   "writes.ts",
@@ -54,6 +55,8 @@ const READING = [
   "facts.ts",
   "held.ts",
   "includes.ts",
+  "ingredient-names.ts",
+  "meanings.ts",
   "notes.ts",
   "paging.ts",
   "profiles.ts",
@@ -93,6 +96,15 @@ const STAMPED: Readonly<Record<number, string>> = {
   14: "5d0dc18863ae89931bdd5ff0ba72e0f1876d09f8f5f2aaf898a28e7001e80788",
   15: "93355d7b8255ef96f57a87d07124758046caddf193e7d748f48c509c7451ccf7",
   16: "aec5f759fcecca652f96ec2c578075fb0db8d00955d5194138cd26fc509f5eb5",
+  17: "63dec3cd71bbb8d744036330330231791167f41fbf0e474557bba0e86636cc1e",
+  18: "273b2dc38df06eb7eaea04b8adfb5add4f94dffd3ec1fa3bf723fd3961268d04",
+  19: "6691bd2091cd9baf5890a923902cf59d3e8cdef87b6eb56ed8e253fa1d4c0a5c",
+  20: "3348f00cf889a9acd15071a8639cc99d4766dad3096cb1e076608436e4ce0758",
+  21: "652fefdd22ddd7448d13cde185dcb58a3d3b7ae0eafc3f608a47ba26352ec6a8",
+  22: "ff24ca1523cebce8ca90019b37e1da1efaa756912a621e74af7a3b498b6f0121",
+  23: "cbdf9d55e6c734e689b8a56dfa1c6fe43e5c956e3b20d99aa07516990e56195e",
+  24: "847758208b55f608aadf390f780b48b21dd5af7bbbb866119f0ce040f0cc4ec7",
+  25: "1fe86226685b2e3a46e2cf12d83dba6722b0415ff52dc99d91c35c6420593d87",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

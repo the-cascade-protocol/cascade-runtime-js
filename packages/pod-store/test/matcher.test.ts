@@ -268,6 +268,12 @@ test("medications sharing the one product code a current drug products version l
     "same-product-code-in-current-tables.tsv",
   ));
 
+test("a prescription and the one it names as its prior prescription, of one product code, match whatever the gap; another strength, no link, or overlap does not (R22, M25)", () =>
+  check(
+    "matcher-same-product-code-and-prior-prescription",
+    "same-product-code-in-current-tables-and-prior-prescription.rq",
+  ));
+
 test("variants finding one row of a variant classifications version match, by ID or else by their one expression (R13, M17)", () =>
   check(
     "matcher-same-variation-through-current-tables-key-joined-first",

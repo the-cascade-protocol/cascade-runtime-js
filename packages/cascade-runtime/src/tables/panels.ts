@@ -1,5 +1,5 @@
 import type { Triple } from "@cascade-runtime/runtime";
-import { notation, OWL, rowsAbout, values } from "../rows.js";
+import { notation, OWL, values } from "../rows.js";
 import { PAGE_SIZE, CASCADE } from "./constants.js";
 import { about } from "./about.js";
 import { described, currentOfKind } from "./references-index.js";
@@ -32,14 +32,11 @@ export async function panels(
   return (
     await Promise.all(
       held.map(async (fact) => {
-        const [index, text] = await Promise.all([
-          context.indexes.codesIn(fact.version),
-          context.indexes.text(fact.version),
-        ]);
+        const found = await context.reads.found(fact.version, [code]);
         const members: PlaceOf[] = [];
         const holding: PlaceOf[] = [];
-        for (const subject of index.get(code) ?? []) {
-          const rows = rowsAbout(text, subject);
+        for (const subject of found.get(code) ?? []) {
+          const rows = await context.reads.rowsAbout(fact.version, subject);
           const [panel] = values(rows, `${OWL}annotatedSource`);
           const [member] = values(rows, `${OWL}annotatedTarget`);
           const [sequence] = values(rows, `${CASCADE}panelSequence`);
@@ -119,7 +116,6 @@ export async function panelRows(
   panel: string,
 ): Promise<Described[]> {
   const references = await context.references();
-  const terms = await context.terms();
   const versions = currentOfKind(
     references,
     context.options.preference,
@@ -127,16 +123,15 @@ export async function panelRows(
   ).map(({ version }) => version);
   return Promise.all(
     versions.map(async (version) => {
-      await context.indexes.codesIn(version);
       const nested = new Set([panel]);
       const seen = new Set<string>();
       const rows: Triple[] = [];
       for (let level = [panel]; level.length > 0;) {
         const bySubject = new Map<string, Triple[]>();
-        for (const triple of await references.rows(version, {
-          codes: new Set(level),
-          terms,
-        }))
+        for (const triple of await context.reads.triples(
+          version,
+          new Set(level),
+        ))
           bySubject.set(triple[0].value, [
             ...(bySubject.get(triple[0].value) ?? []),
             triple,

@@ -20,12 +20,34 @@ export interface IndexEntry {
   readonly source?: string;
   /** That source's server base URL, as the importer states `cascade:serverBaseUrl` in the document's facts. */
   readonly server?: string;
+  /** The software the document says made it, as it writes it. */
+  readonly system?: string;
   /** The kind of record, as the word `cascade:recordKind` gives it. */
   readonly kind?: string;
   /** The title of the section of the document it is an entry of, where the export has sections. */
   readonly section?: string;
   /** When it was received, an `xsd:dateTime` in UTC, or the `xsd:date` alone where the export gives no offset. */
   readonly received?: string;
+  /** Where the entry is a patient the document is about, and no record: the patient as its import would write its profile's version. */
+  readonly patient?: IndexPatient;
+}
+
+/** A patient as its import would write the version of its patient profile: each part only where the file gives it. */
+export interface IndexPatient {
+  /** `foaf:givenName`: the first given name. */
+  readonly given?: string;
+  /** `foaf:familyName`. */
+  readonly family?: string;
+  /** `foaf:name`: the whole name, where the file writes one. */
+  readonly whole?: string;
+  /** `cascade:dateOfBirth`, its lexical form: a year, a year and month, a day, or a time. */
+  readonly birthDate?: string;
+}
+
+/** What an import is given of a file that does not say it itself: the name its source goes by, when it was received. */
+export interface ImportGiven {
+  readonly sourceName?: string;
+  readonly receivedAt?: string;
 }
 
 /**
@@ -38,6 +60,7 @@ export interface Importer {
   documents(
     files: Pick<Files, "read" | "list">,
     folder: string,
+    given?: ImportGiven,
   ): Promise<readonly ExportDocument[] | undefined>;
   /**
    * What the export's index says of each document, reading no document where the export has an index of its own, or
@@ -46,5 +69,6 @@ export interface Importer {
   index(
     files: Pick<Files, "read" | "list">,
     folder: string,
+    given?: ImportGiven,
   ): Promise<readonly IndexEntry[] | undefined>;
 }

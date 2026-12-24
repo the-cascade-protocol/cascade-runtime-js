@@ -164,6 +164,11 @@ function literal(text: string): string {
     .join("")}"`;
 }
 
+/** A thing a body names: what a reference points at, or an import, which has no reference and is named by its full name. */
+type Named = Omit<Referred, "is"> & { readonly is: Referred["is"] | "import" };
+
+const DOCUMENT_IMPORT = `${CASCADE}DocumentImport`;
+
 /** What a thing a body names is: a reference or a full name resolved to what it points at, or nothing. */
 function resolver(refs: PodRefs): (name: string) => Referred | undefined {
   return (name) => {
@@ -171,6 +176,18 @@ function resolver(refs: PodRefs): (name: string) => Referred | undefined {
     const reference = IRI.test(name) ? refs.of(name) : undefined;
     return reference === undefined ? undefined : refs.resolve(reference);
   };
+}
+
+/** `resolve`, and besides, an import named by its full name, which a judge body names (judge's importedFor). */
+function withImports(
+  resolve: (name: string) => Referred | undefined,
+  isImport: (name: string) => boolean,
+): (name: string) => Named | undefined {
+  return (name) =>
+    resolve(name) ??
+    (IRI.test(name) && isImport(name)
+      ? { iri: name, kind: "", is: "import" }
+      : undefined);
 }
 
 const termOf = (verdict: string): string =>
@@ -212,7 +229,7 @@ const FORMS: Readonly<
   Record<
     string,
     {
-      is: Referred["is"];
+      is: Named["is"];
       kind?: string;
       noun: string;
       one: string;
@@ -259,7 +276,17 @@ const FORMS: Readonly<
   },
 };
 
+/** What a key named by its full name alone takes: an import, the one thing a body names that has no reference. */
+const FULL_NAME_ONLY = {
+  is: "import",
+  noun: "imports",
+  one: "import",
+  written: "its full name, as import answers it as its activity",
+} as const;
+
 function formsOf(key: NamedKey) {
+  if (key.named.length === 1 && key.named[0] === "fullName")
+    return [FULL_NAME_ONLY];
   return key.named
     .filter((form) => form !== "fullName")
     .map((form) => {
@@ -346,7 +373,7 @@ ${attributed(author, role, model)}`;
 }
 
 /** The audit records of calls that carried `id` and succeeded, newest first. */
-function succeeded(store: WriteContext["store"], id: string) {
+export function succeeded(store: WriteContext["store"], id: string) {
   const found = [];
   let cursor: string | undefined;
   do {
@@ -470,6 +497,12 @@ export async function writeCall(
   if (bad !== undefined) return refuse(bad);
   const sent = named as Record<string, unknown> & { id: string };
   const resolve = resolver(refs);
+  const find: (name: string) => Named | undefined =
+    call === "judge"
+      ? withImports(resolve, (name) =>
+          store.classesOf(name).includes(DOCUMENT_IMPORT),
+        )
+      : resolve;
 
   // A retry: the same call, id and body as an earlier call that wrote answers what that one wrote.
   const carried = succeeded(store, sent.id);
@@ -511,12 +544,12 @@ export async function writeCall(
   const items = naming.map(({ item }) => item);
   // A name no reference points at is invalid, unless it is a full name of something the pod holds: a thing the call does not take.
   const unreferred = (item: string) =>
-    resolve(item) === undefined &&
+    find(item) === undefined &&
     parseReference(item) === undefined &&
     IRI.test(item) &&
     store.classesOf(item).length > 0;
   const invalid = naming
-    .filter(({ item }) => resolve(item) === undefined && !unreferred(item))
+    .filter(({ item }) => find(item) === undefined && !unreferred(item))
     .map(({ key, item }) => ({ key, ref: item }))
     .filter(
       (each, at, all) =>
@@ -608,7 +641,7 @@ export async function writeCall(
       model,
       refuse,
     });
-  const resolved = things.map(({ item }) => resolve(item)!);
+  const resolved = things.map(({ item }) => find(item)!);
 
   let turtle: string;
   switch (call) {
@@ -660,7 +693,7 @@ export async function writeCall(
           ...one,
           kinds: formsOf(one.key)
             .filter(({ is }) => is === one.is)
-            .map(({ kind }) => kind),
+            .map((form) => ("kind" in form ? form.kind : undefined)),
         }))
         .find(
           ({ kind, kinds }) =>

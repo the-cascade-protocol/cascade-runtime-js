@@ -10,15 +10,21 @@ export interface Page<T> {
 
 /** A join `include` reads for each entry, beside its fields. */
 export type Include =
-  "lead" | "members" | "history" | "from" | "report" | "results" | "notes";
+  | "lead"
+  | "members"
+  | "history"
+  | "from"
+  | "judgments"
+  | "report"
+  | "results"
+  | "notes";
 
 /** An include by its name, or with the `fields` it gives; without `fields`, every one. */
 export type IncludeAsked =
   Include | { readonly name: Include; readonly fields?: readonly string[] };
 
-/** Which entries `entries` lists and `counts` counts. */
-export interface EntryFilters {
-  readonly kind?: string;
+/** Which entries `entries` lists and `counts` counts, beside their kind. */
+export interface Narrowing {
   readonly status?: string | readonly (string | null)[];
   readonly notStatus?: string | readonly (string | null)[];
   readonly q?: string;
@@ -28,11 +34,30 @@ export interface EntryFilters {
   readonly noneKnown?: boolean;
   readonly notSupplement?: boolean;
   readonly class?: string | readonly string[];
+  readonly conditionStatus?: string | readonly string[];
 }
 
-/** Which entries, in what order, which page, and what of each. */
-export interface EntriesAsked extends EntryFilters {
-  readonly sort?: "name" | "date";
+/** Which entries `counts` counts: of one kind, or of every one. */
+export interface EntryFilters extends Narrowing {
+  readonly kind?: string;
+}
+
+/** What `counts` splits each kind's row by: the entry's class, condition group and flags. */
+export type CountSplit = "class" | "conditionStatus" | "entered" | "noneKnown";
+
+/** What `counts` counts, and what it splits each kind's row by. */
+export interface CountsAsked extends EntryFilters {
+  readonly by?: readonly CountSplit[];
+}
+
+/** A key `entries` sorts by. */
+export type SortWord = "name" | "date" | "unanswered" | "records";
+
+/** Which entries, in what order, which page, and what of each: a list of kinds is one list, with one order and one cursor. */
+export interface EntriesAsked extends Narrowing {
+  readonly kind?: string | readonly string[];
+  readonly test?: string;
+  readonly sort?: SortWord | readonly SortWord[];
   readonly order?: "asc" | "desc";
   readonly limit?: number;
   readonly cursor?: string;
@@ -135,6 +160,14 @@ export interface Agent {
   readonly name: string | null;
 }
 
+/** What a writer is, as its class in the pod says; null where the pod gives it none. */
+export type WriterKind = "organization" | "software" | "person";
+
+/** Who wrote a record's current revision: an agent, and what kind it is. */
+export interface Writer extends Agent {
+  readonly kind: WriterKind | null;
+}
+
 export interface RecordDocument {
   readonly id: string;
   readonly label?: string;
@@ -153,7 +186,7 @@ export interface RecordFrom {
   readonly label?: string;
   readonly from: readonly string[];
   readonly arrived?: string;
-  readonly writers: readonly Agent[];
+  readonly writers: readonly Writer[];
   readonly documents: readonly RecordDocument[];
   readonly activities: readonly string[];
   readonly sessions: readonly RecordSession[];
@@ -172,6 +205,7 @@ export interface ResultIncluded extends ReportShown {
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
+  readonly flagMeaning?: string | readonly string[];
   readonly code?: string;
   readonly rangeLow?: string;
   readonly rangeLowUnit?: string;
@@ -223,10 +257,12 @@ export interface EntrySummary {
   readonly abatement?: string;
   readonly sources?: number;
   readonly codes?: readonly string[];
+  readonly class?: string;
   readonly results?: readonly string[] | readonly ResultIncluded[];
   readonly value?: string;
   readonly unit?: string;
   readonly flag?: string | readonly string[];
+  readonly flagMeaning?: string | readonly string[];
   readonly rangeLow?: string;
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
@@ -235,6 +271,8 @@ export interface EntrySummary {
   readonly members?: readonly MemberIncluded[];
   readonly history?: Omit<MedicationHistory, "entry">;
   readonly from?: RecordFrom;
+  readonly judgments?: readonly JudgedMember[];
+  readonly ingredientName?: string | readonly string[];
   readonly report?: ReportShown;
   readonly notes?: readonly NoteShown[];
   readonly [field: string]:
@@ -247,6 +285,7 @@ export interface EntrySummary {
     | readonly MemberIncluded[]
     | Omit<MedicationHistory, "entry">
     | RecordFrom
+    | readonly JudgedMember[]
     | ReportShown
     | readonly ResultIncluded[]
     | readonly NoteShown[]
@@ -274,6 +313,8 @@ export interface EntryShown extends EntryListed {
   readonly lead?: LeadShown;
   readonly history?: Omit<MedicationHistory, "entry">;
   readonly from?: RecordFrom;
+  readonly judgments?: readonly JudgedMember[];
+  readonly ingredientName?: string | readonly string[];
   readonly report?: ReportShown;
   readonly results?: readonly ResultIncluded[];
   readonly notes?: readonly NoteShown[];
@@ -311,6 +352,23 @@ export interface JudgmentRef {
   readonly members?: readonly string[];
 }
 
+/** `include: judgments`: a member of an entry and the judgments that name it, or a revision of it, and stand. */
+export interface JudgedMember {
+  readonly record: string;
+  readonly ref?: string;
+  readonly judgments: readonly JudgmentRef[];
+}
+
+/** Why `candidates` offers an entry as the same medicine as one asked, in the order it lists them. */
+export type CandidateReason =
+  "same-code" | "prior-prescription" | "same-product-code";
+
+/** A medication entry `candidates` offers: its row with its default fields, the asked entry it is for, and why. */
+export interface Candidate extends EntrySummary {
+  readonly for: string;
+  readonly reason: CandidateReason;
+}
+
 export interface RecordRead {
   readonly id: string;
   readonly ref?: string;
@@ -335,6 +393,11 @@ export interface KindCount {
   readonly records: number;
   readonly current: number;
   readonly entries: number;
+  /** With `by`, the value of each word it names, of the kinds the word is of. */
+  readonly class?: string;
+  readonly conditionStatus?: string;
+  readonly entered?: boolean;
+  readonly noneKnown?: boolean;
 }
 
 /** An import or an entry session, as `imports` lists it. */
@@ -348,6 +411,13 @@ export interface ImportRow {
   readonly documentRefs?: readonly string[];
   readonly added: number;
   readonly changed: number;
+  readonly importedFor: ImportedFor | null;
+}
+
+/** Whom an import is for: the standing naming of it, by its reference, and the person it names, by theirs. */
+export interface ImportedFor {
+  readonly judgment: string;
+  readonly person: string;
 }
 
 /** What a document held that the adapter did not carry. */
@@ -383,7 +453,7 @@ export type ReadAsk =
       readonly include?: readonly IncludeAsked[];
     }
   | { readonly read: "record"; readonly id: string; history?: boolean }
-  | ({ readonly read: "counts" } & EntryFilters)
+  | ({ readonly read: "counts" } & CountsAsked)
   | {
       readonly read: "imports";
       since?: string;
@@ -393,6 +463,10 @@ export type ReadAsk =
     }
   | { readonly read: "import"; readonly id: string }
   | { readonly read: "entriesOf"; readonly records: readonly string[] }
+  | {
+      readonly read: "candidates";
+      readonly entry: string | readonly string[];
+    }
   | {
       readonly read: "notes";
       readonly limit?: number;
@@ -408,6 +482,7 @@ export interface ReadAnswers {
   readonly imports: Page<ImportRow>;
   readonly import: ImportRead | null;
   readonly entriesOf: EntryOf[];
+  readonly candidates: Candidate[];
   readonly notes: Page<NoteListed>;
 }
 

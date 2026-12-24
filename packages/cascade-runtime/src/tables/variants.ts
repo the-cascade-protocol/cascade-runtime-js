@@ -1,5 +1,5 @@
 import { codeIri, Graph, iri, readText } from "@cascade-runtime/runtime";
-import { type Row, rowsAbout, SKOS, values } from "../rows.js";
+import { type Row, SKOS, values } from "../rows.js";
 import { CLASSIFICATIONS, RDFS, CASCADE } from "./constants.js";
 import { currentOfKind } from "./references-index.js";
 import type {
@@ -50,7 +50,7 @@ export async function variantClassification(
   const answer = async (
     one: (typeof held)[number],
   ): Promise<WhatClinVarSays> => {
-    const index = await context.indexes.codesIn(one.version);
+    const index = await context.reads.found(one.version, codes);
     const subjects = new Set(codes.flatMap((code) => index.get(code) ?? []));
     const [subject, ...others] = subjects;
     const { series, version } = one;
@@ -64,7 +64,7 @@ export async function variantClassification(
         await classificationRow(
           context,
           subject,
-          rowsAbout(await context.indexes.text(version), subject),
+          await context.reads.rowsAbout(version, subject),
         ),
       ],
     };

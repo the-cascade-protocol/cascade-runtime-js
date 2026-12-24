@@ -18,6 +18,9 @@ const ROWS = ".ttl";
  * it is derived from (`<stem>.<derivation>.listed.json`), so two vocabularies never write the same file. Callers name
  * those files without the derivation, as `<stem>.listed.json` and `<stem>.codes.json`.
  *
+ * On Node no listing or index is written: each version's database, built from its rows, is kept in the same folder by
+ * `versionDatabases`, named the same way, and answers the lookups.
+ *
  * A pods folder kept before the shared folder existed holds its versions' files in `state`: they are read when `shared`
  * has none, and listed with what `shared` holds, so a version is never copied from them or written again.
  */

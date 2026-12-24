@@ -7,7 +7,9 @@ import type {
   ParsedReference,
   StoreRuleList,
   StoreTables,
+  Triple,
 } from "@cascade-runtime/runtime";
+import { Meanings } from "./meanings.js";
 import { parseReference } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
 import { PodMatcher } from "./matcher.js";
@@ -184,6 +186,7 @@ export interface StoreCalls {
   record: Reads["record"];
   counts: PodIndex["calls"]["counts"];
   entriesOf: PodIndex["calls"]["entriesOf"];
+  candidates: PodIndex["calls"]["candidates"];
   notes: PodIndex["calls"]["notes"];
   review: Reads["review"];
   leftOut: Reads["leftOut"];
@@ -241,6 +244,8 @@ export interface StoreInputs {
   }>;
   /** The pod's layout: the files a build loads, which the store takes, and the matcher's. */
   readonly layout: Layout;
+  /** The vocabulary's terms, which `flagMeaning` and `conditionStatus` read; without them those reads are refused as broken. */
+  terms?(): Promise<readonly Triple[]>;
 }
 
 /**
@@ -314,7 +319,14 @@ export async function keptOn(
   const kept = found === "held" ? undefined : beside;
   const made = found === "held" || found === undefined;
   const store = made ? shelf.make(kept?.path) : found;
-  const index = new PodIndex(store, pod, address, inputs.layout);
+  const terms = await inputs.terms?.();
+  const index = new PodIndex(
+    store,
+    pod,
+    address,
+    inputs.layout,
+    terms === undefined ? undefined : new Meanings(terms),
+  );
   /**
    * Whether the store holds what the pod does: not during a take, nor ever after one that failed or a step that failed
    * once its files began to land.
@@ -457,6 +469,24 @@ export async function keptOn(
       counts: (asked) => calls.counts(asked),
       entriesOf: (records) =>
         calls.entriesOf(records.map((record) => named(record, "record"))),
+      candidates: (asked) =>
+        calls.candidates(
+          typeof asked === "object" && asked !== null
+            ? {
+                ...asked,
+                entry:
+                  typeof asked.entry === "string"
+                    ? named(asked.entry, "entry")
+                    : Array.isArray(asked.entry)
+                      ? (asked.entry.map((each: unknown) =>
+                          typeof each === "string"
+                            ? named(each, "entry")
+                            : each,
+                        ) as string[])
+                      : asked.entry,
+              }
+            : asked,
+        ),
       notes: (options) => calls.notes(options),
       review: () => reads.review(),
       leftOut: () => reads.leftOut(),

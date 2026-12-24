@@ -150,14 +150,45 @@ CREATE TABLE IF NOT EXISTS entry (
   -- 1 when the lead's current version states cascade:supplement true: the `supplement` of a medication's row and the
   -- `notSupplement` filter.
   supplement  INTEGER NOT NULL DEFAULT 0,
-  -- A report's `ecg` or `imaging`, a lab result's `questionnaire`; none for any other (src/entry-classes.ts): the `class` filter.
-  class       TEXT
+  -- What the entry's codes, and a result's value, say it is (src/entry-classes.ts): a report's `ecg`, `imaging` or
+  -- `pathology`, a note's `ecg`, `imaging` or `questionnaire`, a lab result's own `ecg`, `pathology-section`, `questionnaire`,
+  -- `question` or `text`; none for any other. The `class` filter and the `class` of a row read it (src/calls.ts), a lab
+  -- result's with the ECG report that names it, a report's with the pathology report's section it names.
+  class       TEXT,
+  -- A lab result's test key (the vocabulary's runtime/currency.feature, C10; src/test-key.ts), from its lead's current
+  -- version; none for one that has no key, and for any other kind: the `test` of its row and of `entries`.
+  test        TEXT
 ) STRICT, WITHOUT ROWID;
 -- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '': by the
 -- sort's own key, then the other of date and name, then the entry's name (its iri), so that every order is total and the
 -- page comes from the index with no sort of its own.
 CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), COALESCE(date_key, ''), iri);
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+-- The sort `["unanswered", "date"]`: those no answer stands over (1 - answered) apart from the others, then by date.
+CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answered, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+-- A test's results, a lab result's history, in the date sort's order: the series alone, however many other tests the pod has.
+CREATE INDEX IF NOT EXISTS entry_kind_test ON entry (kind, test, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+
+-- A clinical record a person's naming of its import makes the subject's (the vocabulary's cascade:ImportedFor, the third
+-- branch of queries/derivations/subjects.rq, M2c): a counting ImportedFor names for a subject the act that brought its
+-- current revision, and its current version names no patient, or a patient profile the pod holds no revision of and no
+-- counting NotAbout names for that subject: a profile any import brought is answered by About alone. Worked out at read
+-- time from the judgments standing now, so a retraction or a naming that replaces it leaves nothing behind.
+CREATE VIEW IF NOT EXISTS imported_for AS
+SELECT current.record, named.about AS subject, named.iri AS judgment FROM current
+JOIN record ON record.iri = current.record
+JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+JOIN revision_activity brought ON brought.revision = current.revision
+JOIN judgment_member member ON member.member = brought.activity
+JOIN counting_judgment named ON named.iri = member.judgment AND named.verdict = 'cascade:ImportedFor'
+JOIN version ON version.iri = current.version
+WHERE named.about IS NOT NULL
+  AND (version.patient IS NULL
+       OR (NOT EXISTS (SELECT 1 FROM revision held WHERE held.record = version.patient)
+           AND NOT EXISTS (SELECT 1 FROM judgment_member denied
+                           JOIN counting_judgment not_about ON not_about.iri = denied.judgment
+                             AND not_about.verdict = 'cascade:NotAbout'
+                           WHERE denied.member = version.patient AND not_about.about IS named.about)));
 
 -- A clinical record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts
 -- in none, with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version,
@@ -168,7 +199,8 @@ CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''
 -- profile: held back when a counting NotAbout names it and a person's standing About for the same subject is against it
 -- (no counting NotAbout of that About's maker for that subject made after it), judged not about the subject when a counting NotAbout names it
 -- otherwise, and not claimed when none names it. A patient is known to be the subject when it is a subject itself or a
--- counting About ties it to a subject with no counting NotAbout over it for them.
+-- counting About ties it to a subject with no counting NotAbout over it for them; and none of this holds of a record
+-- `imported_for` makes the subject's.
 CREATE VIEW IF NOT EXISTS left_out AS
 SELECT record.iri AS record, 'cascade:NoPatient' AS reason, NULL AS because FROM record
 JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
@@ -244,10 +276,12 @@ WHERE (version.patient IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM judgment_member denied
         JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
-        WHERE denied.member = version.patient AND not_about.about IS about.about));
+        WHERE denied.member = version.patient AND not_about.about IS about.about))
+  AND NOT EXISTS (SELECT 1 FROM imported_for WHERE imported_for.record = current.record);
 CREATE INDEX IF NOT EXISTS version_patient ON version (patient);
--- A record whose current version names no patient, or a patient not known to be the subject (left_out's last reason,
--- the vocabulary's queries/derivations/subjects.rq): the matcher takes none of them, nor compares one (M2, M2a).
+-- A record whose current version names no patient, or a patient not known to be the subject, and that no naming of its
+-- import makes the subject's (left_out's last reason, the vocabulary's queries/derivations/subjects.rq): the matcher
+-- takes none of them, nor compares one (M2, M2a, M2c).
 CREATE VIEW IF NOT EXISTS not_the_subjects AS
 SELECT current.record FROM current
 JOIN version ON version.iri = current.version
@@ -260,7 +294,8 @@ WHERE (version.patient IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM judgment_member denied
         JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
-        WHERE denied.member = version.patient AND not_about.about IS about.about));
+        WHERE denied.member = version.patient AND not_about.about IS about.about))
+  AND NOT EXISTS (SELECT 1 FROM imported_for WHERE imported_for.record = current.record);
 
 -- What each short reference of the vocabulary's runtime/short-references.feature points at: the thing's kind word, the
 -- marker its kind takes ('' for none), the id worked out from its name (src/short-references.ts), and what it is: a

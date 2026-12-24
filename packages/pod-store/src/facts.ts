@@ -3,14 +3,16 @@ import { workOutExport } from "./export.js";
 import { lifecycle as lifecycleOf } from "./medications.js";
 import { valuesManyReader, valuesReader } from "./entry-rows.js";
 import { resultValue } from "./result-value.js";
-import type { Agent } from "./reads.js";
+import type { Writer, WriterKind } from "./reads.js";
 import { long, short } from "./terms.js";
+import { dateKey } from "./instant.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
 // code, and which reference tables joined an entry. Each is read from the entry's lead's current version, but for a
 // medication's status and end of use, read from the member its status comes from (status-sources.rq), and its start
 // of use and the day it was prescribed, read from the member its date comes from (date-sources.rq), as the entry's own
-// fields are (src/entry-rows.ts).
+// fields are (src/entry-rows.ts); when that member states no start, the start is the earliest its members state, and when it states no written day, the
+// written day is the latest its members state (L4).
 
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
@@ -41,7 +43,9 @@ export type MedicationHistory = {
   readonly code?: string;
   readonly status?: string;
   readonly lifecycle?: string;
+  /** The start of the member the entry takes its date from, else the earliest its members state (L4). */
   readonly started?: string;
+  /** The written day of the member the entry takes its date from, else the latest its members state (L4). */
   readonly written?: string;
   readonly ended?: string;
 };
@@ -104,7 +108,7 @@ export interface RecordFrom {
    * its id and its name: its label, else its record's name, and "the patient" for the pod's subject; an agent nothing
    * names has `name: null`. Never an import's or an entry session's own label, nor a document's custodian.
    */
-  readonly writers: readonly Agent[];
+  readonly writers: readonly Writer[];
   /**
    * The documents the revision came from, each once. A document is named by its content (`id`, a `ni:` IRI) and carries
    * a label, the day it was `retrieved` (the earliest `pav:retrievedOn` it states, as written) and where from
@@ -186,9 +190,29 @@ interface LensCount {
 const namedAfter = (name: string | null | undefined): string =>
   name === null || name === undefined ? "" : ` · ${name}`;
 
+/**
+ * The day an entry takes when the member it takes its date from states none (L4): the earliest or the latest of those
+ * its members state, by the instant each begins (of two at one instant, the lesser as text), as written; a value that
+ * is no date or time is skipped; none when no member states one.
+ */
+function pickDay(days: readonly string[], latest: boolean): string | null {
+  let found: { day: string; key: string } | null = null;
+  for (const day of days) {
+    const key = dateKey(day);
+    if (
+      key !== null &&
+      (found === null ||
+        (latest ? key > found.key : key < found.key) ||
+        (key === found.key && day < found.day))
+    )
+      found = { day, key };
+  }
+  return found?.day ?? null;
+}
+
 /** A medication entry's row of the query as `MedicationHistory`: its code and lifecycle worked out, its gaps left out. */
 function historyRow(row: Record<string, unknown>): MedicationHistory {
-  const { selected, rxnorm, codes, ...rest } = row;
+  const { selected, rxnorm, codes, starts, writtens, ...rest } = row;
   // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
   // that code's IRI.
   const asIri = (value: unknown): string =>
@@ -205,6 +229,11 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
         : null;
   return present<MedicationHistory>({
     ...rest,
+    started:
+      rest["started"] ?? pickDay(JSON.parse(String(starts)) as string[], false),
+    written:
+      rest["written"] ??
+      pickDay(JSON.parse(String(writtens)) as string[], true),
     entry: long(String(rest["entry"])),
     lead: long(String(rest["lead"])),
     lifecycle: long(
@@ -266,6 +295,16 @@ export class Facts {
       `SELECT entry.iri AS entry, entry.lead,
               ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
               ${from("started", "dating", "cascade:medicationUseStartDate")},
+              (SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
+                 JOIN current now ON now.record = member.record
+                 JOIN other value INDEXED BY other_subject ON value.subject = now.version
+                   AND value.predicate = 'cascade:medicationUseStartDate'
+               WHERE member.entry = entry.iri) AS starts,
+              (SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
+                 JOIN current now ON now.record = member.record
+                 JOIN other value INDEXED BY other_subject ON value.subject = now.version
+                   AND value.predicate = 'cascade:prescriptionWrittenDate'
+               WHERE member.entry = entry.iri) AS writtens,
               ${from("written", "dating", "cascade:prescriptionWrittenDate")},
               ${from("ended", "stating", "cascade:medicationUseEndDate")}, ${pick("selected", "cascade:userSelectedCode")},
               COUNT(DISTINCT CASE WHEN said.predicate = 'cascade:rxNormCode' THEN said.object END) AS codes,
@@ -376,6 +415,16 @@ export class Facts {
            (SELECT named.object FROM current record JOIN other named INDEXED BY other_subject
               ON named.subject = record.version AND named.predicate = 'foaf:name'
             WHERE record.record = ${thing} ORDER BY named.object LIMIT 1)) END`;
+    // What a writer is, from its class: software by prov:SoftwareAgent, an organization by prov:Organization or
+    // cascade:Organization (as an agent's class or its record's kind), a person by prov:Person, cascade:Subject or
+    // cascade:RelatedPerson; none where the pod gives it no such class.
+    const classed = (thing: string, classes: string) =>
+      `EXISTS (SELECT 1 FROM is_a WHERE subject = ${thing} AND class IN (${classes}))`;
+    const writerKind = (thing: string) =>
+      `CASE WHEN ${classed(thing, "'prov:SoftwareAgent'")} THEN 'software'
+         WHEN ${classed(thing, "'prov:Organization', 'cascade:Organization'")}
+           OR EXISTS (SELECT 1 FROM record WHERE iri = ${thing} AND kind = 'cascade:Organization') THEN 'organization'
+         WHEN ${classed(thing, "'prov:Person', 'cascade:Subject', 'cascade:RelatedPerson'")} THEN 'person' END`;
     const fromSql = (batch: boolean) =>
       `WITH asked (record) AS (${batch ? "SELECT value FROM json_each(?)" : "SELECT ?"}), said (record, thing, n, document) AS MATERIALIZED (
          SELECT current.record, act.activity, 1, NULL FROM current JOIN revision_activity act ON act.revision = current.revision
@@ -396,9 +445,10 @@ export class Facts {
            JOIN association wrote ON wrote.iri = made.association
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
            WHERE current.record IN (SELECT record FROM asked) AND wrote.agent IS NOT NULL),
-       described (thing, n, document, said, writer, wrote, retrieved, retrieved_from, session_kind) AS MATERIALIZED (
+       described (thing, n, document, said, writer, writer_kind, wrote, retrieved, retrieved_from, session_kind) AS MATERIALIZED (
          SELECT thing, n, document, CASE WHEN n < 4 THEN ${label("thing")} END,
                 CASE WHEN n >= 3 THEN ${writer("thing")} END,
+                CASE WHEN n >= 3 THEN ${writerKind("thing")} END,
                 CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END,
                 CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
                                       ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END,
@@ -407,7 +457,7 @@ export class Facts {
                   WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:DocumentImport') THEN 'import'
                   WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:HandEntrySession') THEN 'entry' END END
          FROM (SELECT DISTINCT thing, n, document FROM said) said)
-       SELECT said.record, said.n, described.said, described.writer, described.wrote,
+       SELECT said.record, said.n, described.said, described.writer, described.writer_kind, described.wrote,
               CASE WHEN said.n = 2 THEN said.thing END AS document, described.retrieved, described.retrieved_from,
               CASE WHEN said.n = 1 THEN said.thing END AS session, described.session_kind
        FROM said JOIN described ON described.thing IS said.thing AND described.n = said.n AND described.document IS said.document
@@ -620,17 +670,23 @@ export class Facts {
 
   /**
    * `recordFrom` of each of `records`, in four queries for all of them. `known` holds the name of each version the caller
-   * has already read, which a query for the names leaves out.
+   * has already read, which a query for the names leaves out. With `only`, each holds those keys alone, and a query no key
+   * of them needs is not run: the label's two, `arrived`'s, and the sources' for the rest.
    */
   recordsFrom(
     records: readonly string[],
     known: ReadonlyMap<string, string | null> = new Map(),
+    only?: readonly string[],
   ): Map<string, RecordFrom> {
     const found = new Map<string, RecordFrom>();
     if (records.length === 0) return found;
+    const wants = (key: string) => only === undefined || only.includes(key);
     const asked = JSON.stringify(records.map(short));
     const labels = new Map(
-      this.#labelMany.all(asked).map((row) => [String(row["record"]), row]),
+      (wants("label") ? this.#labelMany.all(asked) : []).map((row) => [
+        String(row["record"]),
+        row,
+      ]),
     );
     const names = new Map([
       ...known,
@@ -645,12 +701,14 @@ export class Facts {
       ),
     ]);
     const arrived = new Map(
-      this.#arrivedMany
-        .all(asked)
-        .map((row) => [String(row["record"]), row["arrived"]]),
+      (wants("arrived") ? this.#arrivedMany.all(asked) : []).map((row) => [
+        String(row["record"]),
+        row["arrived"],
+      ]),
     );
     const said = new Map<string, Record<string, unknown>[]>();
-    for (const row of this.#fromMany.all(asked)) {
+    const sourced = ["from", "writers", "documents", "activities", "sessions"];
+    for (const row of sourced.some(wants) ? this.#fromMany.all(asked) : []) {
       const record = String(row["record"]);
       let each = said.get(record);
       if (each === undefined) said.set(record, (each = []));
@@ -671,6 +729,7 @@ export class Facts {
               )}`,
           arrived.get(name),
           said.get(name) ?? [],
+          only,
         ),
       );
     }
@@ -681,6 +740,7 @@ export class Facts {
     label: string | undefined,
     arrived: unknown,
     said: readonly Record<string, unknown>[],
+    only?: readonly string[],
   ): RecordFrom {
     const names = (column: string, ranks: readonly number[]): string[] => [
       ...new Set(
@@ -694,16 +754,20 @@ export class Facts {
           .map((each) => String(each[column])),
       ),
     ];
+    const wants = (key: keyof RecordFrom) =>
+      only === undefined || only.includes(key);
+    // With `only`, a key not asked is left out, so the shape holds those asked alone (the vocabulary's recordFromAsked).
     return {
-      ...(label !== undefined && { label }),
-      from: names("said", [1, 2, 3]),
+      ...(label !== undefined && wants("label") && { label }),
+      ...(wants("from") && { from: names("said", [1, 2, 3]) }),
       ...(arrived !== undefined &&
-        arrived !== null && { arrived: String(arrived) }),
-      writers: this.#writersOf(said),
-      documents: this.#documentsOf(said),
-      activities: names("said", [1]),
-      sessions: this.#sessionsOf(said),
-    };
+        arrived !== null &&
+        wants("arrived") && { arrived: String(arrived) }),
+      ...(wants("writers") && { writers: this.#writersOf(said) }),
+      ...(wants("documents") && { documents: this.#documentsOf(said) }),
+      ...(wants("activities") && { activities: names("said", [1]) }),
+      ...(wants("sessions") && { sessions: this.#sessionsOf(said) }),
+    } as RecordFrom;
   }
 
   /** The imports and entry sessions among a record's source rows, each once, as `imports` gives their id, kind and label. */
@@ -723,8 +787,8 @@ export class Facts {
   }
 
   /** The writers among a record's source rows, each once by its id, in the rows' order. */
-  #writersOf(said: readonly Record<string, unknown>[]): Agent[] {
-    const found = new Map<string, Agent>();
+  #writersOf(said: readonly Record<string, unknown>[]): Writer[] {
+    const found = new Map<string, Writer>();
     for (const row of said) {
       if (row["wrote"] === null || row["wrote"] === undefined) continue;
       const id = long(String(row["wrote"]));
@@ -733,6 +797,7 @@ export class Facts {
       found.set(id, {
         id,
         name: name === null || name === undefined ? null : String(name),
+        kind: (row["writer_kind"] as WriterKind | null | undefined) ?? null,
       });
     }
     return [...found.values()];

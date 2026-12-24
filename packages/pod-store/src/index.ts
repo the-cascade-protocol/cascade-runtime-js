@@ -11,6 +11,7 @@ import { fileScope, kept, long, short, thing } from "./terms.js";
 export * from "./current.js";
 export * from "./export.js";
 export * from "./facts.js";
+export * from "./meanings.js";
 export * from "./held.js";
 export * from "./diagram.js";
 export * from "./layout.js";
@@ -22,6 +23,8 @@ export * from "./writes.js";
 export * from "./short-references.js";
 export type { Kept, StoreCalls } from "./kept.js";
 export type {
+  Candidate,
+  CandidateReason,
   EntriesAsked,
   EntryFact,
   EntryListed,

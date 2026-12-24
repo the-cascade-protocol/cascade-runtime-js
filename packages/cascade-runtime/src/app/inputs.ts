@@ -25,7 +25,12 @@ const statuses = z.union(
   [string, z.array(z.union([string, z.null()]), { error: "a list" })],
   { error: "a status, or a list of them with null for none stated" },
 );
-const sortBy = z.enum(["name", "date"], { error: "name or date" });
+const sortWord = z.enum(["name", "date", "unanswered", "records"], {
+  error: "name, date, unanswered or records",
+});
+const sortBy = z.union([sortWord, z.array(sortWord, { error: "a list" })], {
+  error: "name, date, unanswered or records, or a list of them",
+});
 const order = z.enum(["asc", "desc"], { error: "asc or desc" });
 const waitFor = z.union([z.literal(true), z.literal("change")], {
   error: 'true or "change"',
@@ -90,7 +95,9 @@ export const INPUT_SCHEMAS = {
   bring: input({ pod: string, connection: positiveInteger }),
   entries: input({
     pod: string,
-    kind: string,
+    kind: z.union([string, z.array(string, { error: "a list of strings" })], {
+      error: "a word or a list of them",
+    }),
     status: statuses,
     notStatus: statuses,
     q: string,
@@ -102,6 +109,11 @@ export const INPUT_SCHEMAS = {
     class: z.union([string, z.array(string, { error: "a list of strings" })], {
       error: "a word or a list of them",
     }),
+    conditionStatus: z.union(
+      [string, z.array(string, { error: "a list of strings" })],
+      { error: "a word or a list of them" },
+    ),
+    test: string,
     sort: sortBy,
     order,
     limit: positiveInteger,
@@ -124,6 +136,11 @@ export const INPUT_SCHEMAS = {
     class: z.union([string, z.array(string, { error: "a list of strings" })], {
       error: "a word or a list of them",
     }),
+    conditionStatus: z.union(
+      [string, z.array(string, { error: "a list of strings" })],
+      { error: "a word or a list of them" },
+    ),
+    by: z.array(string, { error: "a list of strings" }),
   }),
   review: input({ pod: string }),
   leftOut: input({ pod: string }),

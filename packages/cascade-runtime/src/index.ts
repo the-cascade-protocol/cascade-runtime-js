@@ -15,6 +15,12 @@ export type {
   ExportSource,
   ImportProgress,
   KeepStore,
+  Looked,
+  LookedPatient,
+  LookOptions,
+  PatientMatch,
+  Unread,
+  UnreadFile,
   StoreBeside,
   Opened,
   Pod,
@@ -42,7 +48,7 @@ export type {
 } from "./writes.js";
 export type { AppPackage } from "@cascade-runtime/runtime";
 export type { AuditRow } from "@cascade-runtime/pod-store";
-export { readStore } from "./read-store.js";
+export { readPod, readStore } from "./read-store.js";
 export type {
   ReadAnswer,
   ReadAnswers,
@@ -74,6 +80,7 @@ export * from "./changes.js";
 export * from "./connect/index.js";
 export * from "./tools.js";
 export {
+  enteredRecordName,
   newPodKey,
   Refusal,
   Unopened,
@@ -152,52 +159,22 @@ export { configureTables } from "./node/resolved.js";
 
 const beside = new Map<string, Promise<Tables>>();
 
-/** How many pods opened by `openPod` from each folder's tables are open or opening, by the folder of the tables. */
-const holding = new Map<string, number>();
-
 function tablesFolder(pods: string): string {
   return join(absolute(pods), ".tables");
-}
-
-/**
- * Counts a pod opened from the folder's tables until the function returned is called. The call that ends the last
- * count releases the folder's tables, which stay in `beside`, once what they began in the background has ended, unless
- * a pod is opened from them again before then.
- */
-function holdTablesBeside(pods: string): () => void {
-  const folder = tablesFolder(pods);
-  holding.set(folder, (holding.get(folder) ?? 0) + 1);
-  let held = true;
-  return () => {
-    if (!held) return;
-    held = false;
-    const left = (holding.get(folder) ?? 1) - 1;
-    if (left > 0) {
-      holding.set(folder, left);
-      return;
-    }
-    holding.delete(folder);
-    void beside
-      .get(folder)
-      ?.then(async (tables) => {
-        await tables.idle();
-        if (!holding.has(folder)) tables.release();
-      })
-      .catch(() => undefined);
-  };
 }
 
 /**
  * The tables an app keeps for the pods in the folder: `.tables/` in it, beside `.answers/`, which holds the app's state
  * only (what it holds, which is current, which each pod opened with). Each version's files are in one folder for the
  * user, shared by every pods folder and app on the machine (`configureTables({ store })`, `CASCADE_TABLES_STORE`, else
- * the system's folder for an app's local data), where the starter copies are written once, when no pods folder has yet;
- * the tables are checked against the feeds in the background when first asked for, unless `cascade-runtime.json`
- * turns `checkOnOpen` off; the first use answers with the tables held, and a later one with what the check kept. With a
- * `phase`, the copy and the check are waited for and reported. The same tables are returned for the folder for as long
- * as the process lives, and are never copied or checked again; once the last pod `openPod` opened from the folder has
- * closed and the copy and the check have ended, they let go of what they read and worked out, which the next use reads
- * again from the store.
+ * the system's folder for an app's local data). The versions the package ships are read where it is installed, from the
+ * databases it carries; any other version's rows are written there once, and its database built once, the first time
+ * any process asks for it; the tables are checked against the
+ * feeds in the background when first asked for, unless `cascade-runtime.json` turns `checkOnOpen` off; the first use
+ * answers with the tables held, and a later one with what the check kept. With a `phase`, the copy, the builds and the
+ * check are waited for and reported. The same tables are returned for the folder for as long as the process lives, and
+ * are never copied or checked again; their lookups are answered from the databases, opened once and held, so there is
+ * nothing to let go of when the last pod closes.
  */
 export function tablesBeside(pods = "pods", phase?: Phase): Promise<Tables> {
   const folder = tablesFolder(pods);
@@ -280,27 +257,11 @@ export async function openPod(
       : { keepStore: sealedOnlyByOurs(store, resolvedParts.keepStore) }),
   };
   if (folder === undefined) return openFolderPod(parts, folder, opening);
-  const pods = dirname(absolute(folder));
-  const release = holdTablesBeside(pods);
-  try {
-    const pod = await openFolderPod(
-      { ...parts, tables: await tablesBeside(pods) },
-      folder,
-      opening,
-    );
-    const close = pod.close.bind(pod);
-    pod.close = async () => {
-      try {
-        await close();
-      } finally {
-        release();
-      }
-    };
-    return pod;
-  } catch (error) {
-    release();
-    throw error;
-  }
+  return openFolderPod(
+    { ...parts, tables: await tablesBeside(dirname(absolute(folder))) },
+    folder,
+    opening,
+  );
 }
 
 /**

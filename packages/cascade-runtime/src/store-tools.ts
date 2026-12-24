@@ -3,6 +3,7 @@
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { DeclaredTool, PodReads, ToolInput } from "./pod-tools.js";
 import type { InputSchema } from "./check.js";
+import type { CountSplit } from "./reads.js";
 
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 
@@ -26,7 +27,10 @@ export const STORE_READS = {
     store: StoreCalls,
     asked: Readonly<Record<string, unknown>> = {},
   ) => ({
-    kinds: store.counts(filtersAsked(asked)),
+    kinds: store.counts({
+      ...filtersAsked(asked),
+      ...(asked["by"] === undefined ? {} : { by: asked["by"] as CountSplit[] }),
+    }),
   }),
   review: (store: StoreCalls) => ({ items: store.review() }),
   leftOut: (store: StoreCalls) => ({ items: store.leftOut() }),
@@ -81,13 +85,14 @@ const FILTERS = [
   "noneKnown",
   "notSupplement",
   "class",
+  "conditionStatus",
 ] as const;
 
 /** What a read of entries asks for but its fields: the filters, the sort and the page. */
 function entriesAsked(asked: Readonly<Record<string, unknown>>) {
   return {
     ...filtersAsked(asked),
-    ...pick(asked, "cursor"),
+    ...pick(asked, "cursor", "test"),
     ...(asked["sort"] === undefined ? {} : { sort: asked["sort"] as "name" }),
     ...(asked["order"] === undefined ? {} : { order: asked["order"] as "asc" }),
     ...(asked["limit"] === undefined

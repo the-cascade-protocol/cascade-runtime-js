@@ -186,7 +186,7 @@ describe("Saying where an Apple Health record came from · AppleHealthDocument.f
           store,
           `ASK { bridge:thisDocument prov:wasAttributedTo ?author ;
             prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent ?author ; prov:hadRole cascade:AuthorRole ] ] .
-            ?author rdfs:label "Example Hospital" }`,
+            ?author a prov:Organization ; rdfs:label "Example Hospital" }`,
         ),
         true,
       );
@@ -205,7 +205,7 @@ describe("Saying where an Apple Health record came from · AppleHealthDocument.f
         ask(
           store,
           `ASK { bridge:thisDocument prov:wasGeneratedBy [ prov:qualifiedAssociation
-            [ prov:agent [ rdfs:label "Apple Health" ] ; prov:hadRole cascade:TransmitterRole ] ] }`,
+            [ prov:agent [ a prov:SoftwareAgent ; rdfs:label "Apple Health" ] ; prov:hadRole cascade:TransmitterRole ] ] }`,
         ),
         true,
       );
