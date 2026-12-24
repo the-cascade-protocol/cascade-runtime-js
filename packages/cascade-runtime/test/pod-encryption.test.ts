@@ -430,6 +430,18 @@ describe("Changing how a sealed pod opens · unlockMethods(), addUnlockMethod(),
         () => replaceUnlockMethod(at, { key }, "none", { secret: OTHER }),
         /of that id/,
       ],
+      // What `unlockMethods` gives as the id of a kind it does not know, in an app with no types.
+      [
+        () => removeUnlockMethod(at, { key }, undefined as unknown as string),
+        /by its id/,
+      ],
+      [
+        () =>
+          replaceUnlockMethod(at, { key }, undefined as unknown as string, {
+            secret: OTHER,
+          }),
+        /by its id/,
+      ],
       [() => addUnlockMethod(at, { key }, { secret: " " }), /never blank/],
       [
         () => addUnlockMethod(at, { secret: OTHER }, { secret: OTHER }),

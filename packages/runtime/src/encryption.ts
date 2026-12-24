@@ -723,7 +723,7 @@ export interface UnlockMethod {
   readonly createdAt: string | null;
 }
 
-/** What to change about how a pod opens. */
+/** What to change about how a pod opens: one of the three. */
 export type UnlockChange =
   | { readonly add: string | Uint8Array }
   | { readonly replace: string; readonly with: string | Uint8Array }
@@ -755,19 +755,77 @@ const methodOf = (wrap: Members): UnlockMethod => ({
   createdAt: wrap.createdAt as string | null,
 });
 
+/** The id of the method a change replaces or removes, and the secret it adds or puts in place; refused unless it asks for one change, whole. */
+function askedOf(change: UnlockChange): {
+  readonly id: string | undefined;
+  readonly secret: string | Uint8Array | undefined;
+} {
+  const asked = change as Members;
+  const [what, another] = ["add", "replace", "remove"].filter((name) =>
+    has(asked, name),
+  );
+  const secret = what === "add" ? asked.add : asked.with;
+  if (
+    what === undefined ||
+    another !== undefined ||
+    (what === "add" && has(asked, "with")) ||
+    (secret === undefined) !== (what === "remove")
+  )
+    throw new Refusal(
+      "a change to a pod's unlock methods is one of { add }, { replace, with } and { remove }: nothing was changed",
+    );
+  const id = what === "add" ? undefined : asked[what];
+  if (what !== "add" && (typeof id !== "string" || id === ""))
+    throw new Refusal(
+      "an unlock method is replaced or removed by its id, which is text; one with no id is of a kind this runtime does not know, and cannot be: nothing was changed",
+    );
+  return {
+    id: id as string | undefined,
+    secret: secret as string | Uint8Array | undefined,
+  };
+}
+
+/**
+ * Refuses a data key that does not open the pod's sealed index, of which every pod has one from when it is made, so that
+ * a header is changed only by what opens the pod's files. One file is read, the latest; on files that write in place, the
+ * one before it too, when a stop cut the latest short.
+ */
+async function openingFiles(files: Files, raw: Uint8Array): Promise<void> {
+  const key = await aesKey(raw);
+  const looks = writtenWhole(files) ? 1 : 2;
+  look: for (;;) {
+    const counters = countersIn(await files.list(SEALED_INDEX));
+    if (counters.length === 0) throw changed("its sealed index is missing");
+    for (const counter of counters.slice(0, looks)) {
+      const bytes = await files.read(indexAt(counter));
+      if (bytes === undefined) continue look;
+      if ((await storedAs({ key }, bytes, counter)) !== undefined) return;
+    }
+    throw new Unopened(
+      "changed outside the runtime",
+      "The secret or key given opens the pod's header and not its sealed files. Its unlock methods were not changed: open it with another of them.",
+    );
+  }
+}
+
+const DIFFERENT_KEYS =
+  "the pod's unlock methods hold different keys: nothing was changed";
+
 /** The ways a pod opens, in its header's order. Asks for no secret and derives no key. */
 export const unlockMethods = (header: Uint8Array): UnlockMethod[] =>
   statedWraps(header).wraps.map(methodOf);
 
 /**
  * The header with one wrap added, replaced or removed, and the method added or put in place; the same data key, so no
- * sealed file changes. `opening` is a secret or a key that opens the pod now. The bytes are given only once they are
- * read again and opened: with the secret just wrapped, and, for a removal, with `opening`, which must open a wrap that
- * stays, so that a pod is never left with ways in that nobody has shown to work. Every other wrap keeps its members.
- * Adding a secret the pod opens with already changes nothing. Throws `Unopened` when `opening` does not open the pod;
- * refuses a method the header does not hold, and more wraps than a header may.
+ * sealed file changes. `opening` is a secret or a key that opens the pod now, its files as well as its header
+ * (`openingFiles`). The bytes are given only once they are read again and opened: with the secret just wrapped, and, for
+ * a removal, with `opening`, which must open a wrap that stays, so that a pod is never left with ways in that nobody has
+ * shown to work. Every other wrap keeps its members as JSON values: a number JavaScript cannot hold is rounded. Adding a
+ * secret the pod opens with already changes nothing. Throws `Unopened` when `opening` does not open the pod; refuses a
+ * change that is not one, a method the header does not hold or holds twice, and more wraps than a header may.
  */
 export async function changedHeader(
+  files: Files,
   bytes: Uint8Array,
   opening: string | Uint8Array,
   change: UnlockChange,
@@ -776,26 +834,24 @@ export async function changedHeader(
   readonly bytes: Uint8Array;
   readonly method: UnlockMethod | undefined;
 }> {
+  const { id, secret } = askedOf(change);
   const { header, document, wraps } = statedWraps(bytes);
-  const id =
-    "remove" in change
-      ? change.remove
-      : "replace" in change
-        ? change.replace
-        : undefined;
   const places = wraps.flatMap((wrap, at) =>
     id !== undefined && methodOf(wrap).id === id ? [at] : [],
   );
   const raw = await unwrappedBy(header, opening, derive);
   if (raw === undefined) throw incorrect(header, opening);
   try {
+    await openingFiles(files, raw);
     const [place] = places;
-    if (id !== undefined && (place === undefined || places.length > 1))
+    if (id !== undefined && place === undefined)
       throw new Refusal(
-        "the pod has no one unlock method of that id: read its unlock methods again",
+        "the pod has no unlock method of that id: read its unlock methods again",
       );
-    const secret =
-      "add" in change ? change.add : "with" in change ? change.with : undefined;
+    if (places.length > 1)
+      throw new Refusal(
+        "the pod holds more than one unlock method of that id, as a copy made by hand leaves it: none of them can be replaced or removed",
+      );
     if (typeof secret === "string" && secret.trim() === "")
       throw new Refusal("an unlock method's secret is never blank");
     let next: Members[];
@@ -811,13 +867,13 @@ export async function changedHeader(
             (one) => one === each,
           );
           if (held === undefined) continue;
+          const opens = same(held, raw);
           held.fill(0);
+          if (!opens) throw new Refusal(DIFFERENT_KEYS);
           return { bytes: copied(bytes), method: methodOf(wrap) };
         }
       const label =
-        place === undefined
-          ? null
-          : ((wraps[place]?.label as string | null) ?? "primary");
+        place === undefined ? null : (wraps[place]?.label as string | null);
       const wrap = await wrapOf(raw, secret, derive, label);
       at = place ?? wraps.length;
       next = [...wraps.slice(0, at), wrap, ...wraps.slice(at + 1)];
@@ -849,10 +905,7 @@ export async function changedHeader(
       );
     const opens = same(again, raw);
     again.fill(0);
-    if (!opens)
-      throw new Refusal(
-        "the pod's unlock methods hold different keys: nothing was changed",
-      );
+    if (!opens) throw new Refusal(DIFFERENT_KEYS);
     const method = at === undefined ? undefined : next[at];
     return {
       bytes: changed,
@@ -1221,7 +1274,7 @@ interface Chain {
 
 /** The stored file's index when it opens under the key at the counter; none when it does not authenticate. */
 async function storedAs(
-  key: PodKey,
+  key: Pick<PodKey, "key">,
   bytes: Uint8Array,
   counter: number,
 ): Promise<Stored | undefined> {

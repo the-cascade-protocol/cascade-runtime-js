@@ -182,7 +182,8 @@ export type MethodChange =
   | { readonly remove: string };
 
 /**
- * Changes how the pod opens (`changedHeader`) and writes its header (`replaceHeader`), no other file read or written.
+ * Changes how the pod opens (`changedHeader`, which reads one of its sealed files) and writes its header
+ * (`replaceHeader`), and no other file.
  * `opening` is taken as an opening's secret is: as given, and then as `typedWords` cleans it. Gives the method added or
  * put in place; none for a removal.
  */
@@ -194,25 +195,28 @@ export async function changeMethods(
   derive: DeriveKey,
 ): Promise<UnlockMethod | undefined> {
   const secret = given(opening);
-  const asked: UnlockChange =
-    "add" in change
-      ? { add: given(change.add) }
-      : "replace" in change
-        ? { replace: change.replace, with: given(change.with) }
-        : change;
+  const asked = {
+    ...change,
+    ...("add" in change ? { add: given(change.add) } : {}),
+    ...("with" in change ? { with: given(change.with) } : {}),
+  } as UnlockChange;
   if (header === undefined) throw new Unopened("not encrypted", NO_METHODS);
-  const changed = await changedHeader(header, secret, asked, derive).catch(
-    (error: unknown) => {
-      const cleaned = typeof secret === "string" ? typedWords(secret) : secret;
-      if (
-        !(error instanceof Unopened) ||
-        error.outcome !== "incorrect secret" ||
-        cleaned === secret
-      )
-        throw error;
-      return changedHeader(header, cleaned, asked, derive);
-    },
-  );
+  const changed = await changedHeader(
+    files,
+    header,
+    secret,
+    asked,
+    derive,
+  ).catch((error: unknown) => {
+    const cleaned = typeof secret === "string" ? typedWords(secret) : secret;
+    if (
+      !(error instanceof Unopened) ||
+      error.outcome !== "incorrect secret" ||
+      cleaned === secret
+    )
+      throw error;
+    return changedHeader(files, header, cleaned, asked, derive);
+  });
   if (!same(header, changed.bytes))
     await replaceHeader(files, header, changed.bytes);
   return changed.method;

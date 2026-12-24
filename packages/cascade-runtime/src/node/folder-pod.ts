@@ -78,7 +78,7 @@ export async function checkFolderSecret(
 export const folderMethods = async (folder: string): Promise<UnlockMethod[]> =>
   methodsOf(await headerIn(absolute(folder)));
 
-/** Changes how the encrypted pod in the folder opens: only its header is read and written. See `changeMethods`. */
+/** Changes how the encrypted pod in the folder opens: only its header is written. See `changeMethods`. */
 export async function changeFolderMethods(
   folder: string,
   opening: Unlocking,
