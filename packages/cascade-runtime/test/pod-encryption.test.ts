@@ -13,13 +13,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
+  addUnlockMethod,
   checkSecret,
   type KeepStore,
+  newPodKey,
   openPod,
   pullFiles,
   Refusal,
+  removeUnlockMethod,
+  replaceUnlockMethod,
   sixWords,
   typedWords,
+  unlockMethods,
   Unopened,
 } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
@@ -323,6 +328,150 @@ describe("Sealing a pod with an app's key · openPod(folder, { key })", () => {
       Refusal,
     );
     await assert.rejects(stat(at), { code: "ENOENT" });
+  });
+});
+
+describe("Changing how a sealed pod opens · unlockMethods(), addUnlockMethod(), replaceUnlockMethod(), removeUnlockMethod()", () => {
+  const OTHER = "zoom yo-yo abacus t-shirt felt-tip drop-down";
+  /** A copy of the sealed pod of its own, with the store beside it. */
+  async function copied(name: string) {
+    const at = join(pods, name);
+    await cp(sealed, at, { recursive: true, preserveTimestamps: true });
+    await cp(beside, join(pods, ".answers", name), { recursive: true });
+    return at;
+  }
+  const kinds = async (at: string) =>
+    (await unlockMethods(at)).map(({ by }) => by);
+  const rest = async (at: string) =>
+    (await stamps(at)).filter(
+      ([file]) => file !== HEADER && file !== "settings",
+    );
+
+  it("adds a key beside the words, writing the header alone: the pod opens with either and holds what it held", async () => {
+    const at = await copied("two-ways");
+    const key = newPodKey();
+    const before = await rest(at);
+    const added = await addUnlockMethod(at, { secret: TYPED }, { key });
+    assert.deepEqual(await rest(at), before);
+    const methods = await unlockMethods(at);
+    assert.deepEqual(
+      methods.map(({ by }) => by),
+      ["passphrase", "key"],
+    );
+    assert.deepEqual(methods[1], added);
+    for (const opening of [{ key }, { secret: WORDS }]) {
+      const pod = await openPod(at, opening);
+      try {
+        assert.deepEqual([...pod.store.entries().items], entries);
+      } finally {
+        await pod.close();
+      }
+    }
+  });
+
+  it("writes nothing when what it adds opens the pod already, and gives the method that does", async () => {
+    const at = await copied("added-again");
+    const key = newPodKey();
+    const added = await addUnlockMethod(at, { secret: WORDS }, { key });
+    const before = await stamps(at);
+    assert.deepEqual(await addUnlockMethod(at, { key }, { key }), added);
+    assert.deepEqual(await stamps(at), before);
+  });
+
+  it("replaces the words, opened with them: the new open the pod, the old do not", async () => {
+    const at = await copied("new-words");
+    const [words] = await unlockMethods(at);
+    assert.ok(words?.id !== undefined);
+    const replaced = await replaceUnlockMethod(
+      at,
+      { secret: WORDS },
+      words.id,
+      { secret: OTHER },
+    );
+    assert.notEqual(replaced.id, words.id);
+    assert.deepEqual(
+      [await checkSecret(at, OTHER), await checkSecret(at, WORDS)],
+      [true, false],
+    );
+    assert.deepEqual(await kinds(at), ["passphrase"]);
+  });
+
+  it("removes a method, opened with one that stays", async () => {
+    const at = await copied("one-way");
+    const key = newPodKey();
+    const added = await addUnlockMethod(at, { secret: WORDS }, { key });
+    assert.ok(added.id !== undefined);
+    await removeUnlockMethod(at, { secret: WORDS }, added.id);
+    assert.equal(
+      (await unopenedBy(openPod(at, { key }))).outcome,
+      "incorrect secret",
+    );
+    assert.equal(await checkSecret(at, WORDS), true);
+  });
+
+  it("refuses, writing nothing, what would leave the pod with no way in shown to work, or what it does not hold", async () => {
+    const at = await copied("refused");
+    const key = newPodKey();
+    const [words] = await unlockMethods(at);
+    assert.ok(words?.id !== undefined);
+    const { id } = words;
+    const last = await stamps(at);
+    await assert.rejects(
+      removeUnlockMethod(at, { secret: WORDS }, id),
+      (error) => error instanceof Refusal && /last/.test(error.message),
+    );
+    assert.deepEqual(await stamps(at), last);
+    await addUnlockMethod(at, { secret: WORDS }, { key });
+    const before = await stamps(at);
+    for (const [change, why] of [
+      [() => removeUnlockMethod(at, { secret: WORDS }, id), /with another/],
+      [() => removeUnlockMethod(at, { key }, "none"), /of that id/],
+      [
+        () => replaceUnlockMethod(at, { key }, "none", { secret: OTHER }),
+        /of that id/,
+      ],
+      // What `unlockMethods` gives as the id of a kind it does not know, in an app with no types.
+      [
+        () => removeUnlockMethod(at, { key }, undefined as unknown as string),
+        /by its id/,
+      ],
+      [
+        () =>
+          replaceUnlockMethod(at, { key }, undefined as unknown as string, {
+            secret: OTHER,
+          }),
+        /by its id/,
+      ],
+      [() => addUnlockMethod(at, { key }, { secret: " " }), /never blank/],
+      [
+        () => addUnlockMethod(at, { secret: OTHER }, { secret: OTHER }),
+        /opens none/,
+      ],
+      [
+        () => addUnlockMethod(at, { key: newPodKey() }, { secret: OTHER }),
+        /opens none/,
+      ],
+    ] as const)
+      await assert.rejects(
+        change,
+        (error) => error instanceof Refusal && why.test(error.message),
+        String(why),
+      );
+    assert.deepEqual(await stamps(at), before);
+  });
+
+  it("throws `Unopened`, `not encrypted`, for a pod with no header", async () => {
+    const plain = join(pods, "plain-methods");
+    await (await openPod(plain)).close();
+    for (const asked of [
+      () => unlockMethods(plain),
+      () => addUnlockMethod(plain, { secret: WORDS }, { secret: OTHER }),
+    ])
+      await assert.rejects(
+        asked,
+        (error) =>
+          error instanceof Unopened && error.outcome === "not encrypted",
+      );
   });
 });
 

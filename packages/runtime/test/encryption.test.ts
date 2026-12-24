@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import vm from "node:vm";
 import { CorePod } from "../src/core-pod.js";
 import {
+  changedHeader,
   checkedKey,
   type DeriveKey,
   EncryptedFiles,
@@ -17,7 +19,11 @@ import {
   openHeader,
   type PodKey,
   SEALED_INDEX,
+  replaceHeader,
   SealedIndex,
+  Unconfirmed,
+  type UnlockChange,
+  unlockMethods,
   Unopened,
 } from "../src/encryption.js";
 import { type Files, MemoryFiles, relative } from "../src/files.js";
@@ -405,6 +411,402 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
             name,
           );
       assert.equal(derive.calls, 0);
+    });
+  });
+
+  describe("changedHeader(header, opening, change, derive)", () => {
+    const parsed = (bytes: Uint8Array) =>
+      JSON.parse(text(bytes)) as {
+        version: string;
+        wraps: Record<string, unknown>[];
+      };
+
+    /** A header stating the wraps of the headers given, as one edited by hand can. */
+    const holding = (...headers: Uint8Array[]) => {
+      const wraps = headers.flatMap((header) => parsed(header).wraps);
+      const version = wraps.some(({ by }) => by === "key") ? "1.4" : "1.3";
+      return encoded(
+        JSON.stringify({ ...parsed(headers[0]!), version, wraps }),
+      );
+    };
+    const idOf = (header: Uint8Array) => unlockMethods(header)[0]!.id!;
+
+    it("states version 1.4 while the header holds a key wrap and 1.3 once it holds none, and keeps a wrap of a kind it does not know with all its members", async () => {
+      const { memory, derive, header: bytes } = await sealedPod();
+      const unknown = {
+        by: "from-later",
+        label: null,
+        createdAt: null,
+        more: { than: ["this"] },
+      };
+      const { wraps, ...rest } = parsed(bytes);
+      const held = encoded(
+        JSON.stringify({ ...rest, wraps: [unknown, ...wraps] }),
+      );
+      const added = await changedHeader(
+        memory,
+        held,
+        SECRET,
+        { add: KEY },
+        derive,
+      );
+      assert.equal(parsed(added.bytes).version, "1.4");
+      assert.deepEqual(parsed(added.bytes).wraps[0], unknown);
+      const id = added.method?.id;
+      assert.ok(id !== undefined);
+      const removed = await changedHeader(
+        memory,
+        added.bytes,
+        SECRET,
+        { remove: id },
+        derive,
+      );
+      assert.equal(parsed(removed.bytes).version, "1.3");
+      assert.deepEqual(parsed(removed.bytes).wraps, [unknown, ...wraps]);
+    });
+
+    it("refuses a seventh passphrase, and a header of a version before 1.3", async () => {
+      const { memory, derive, header } = await sealedPod();
+      let bytes = header;
+      for (let more = 1; more < 6; more++)
+        ({ bytes } = await changedHeader(
+          memory,
+          bytes,
+          SECRET,
+          { add: `${SECRET} ${more}` },
+          derive,
+        ));
+      await assert.rejects(
+        changedHeader(memory, bytes, SECRET, { add: "a seventh" }, derive),
+        (error) =>
+          error instanceof Refusal && /more than 6/.test(error.message),
+      );
+      const { wraps } = parsed(bytes);
+      const earlier = encoded(
+        JSON.stringify({ version: "1.1", algorithm: "aes-256-gcm", wraps }),
+      );
+      await assert.rejects(
+        changedHeader(memory, earlier, SECRET, { add: KEY }, derive),
+        (error) =>
+          error instanceof Refusal && /open the pod once/.test(error.message),
+      );
+    });
+
+    it("gives a method put in place of another its label, none when it had none", async () => {
+      const { memory, derive, header } = await sealedPod();
+      const [wrap] = parsed(header).wraps;
+      for (const label of [null, "on paper"]) {
+        const held = encoded(
+          JSON.stringify({ ...parsed(header), wraps: [{ ...wrap, label }] }),
+        );
+        const { method } = await changedHeader(
+          memory,
+          held,
+          SECRET,
+          { replace: idOf(held), with: KEY },
+          derive,
+        );
+        assert.equal(method?.label, label);
+      }
+    });
+
+    it("refuses what is not one change, whole, and an id that is not text or that two methods have", async () => {
+      const { memory, derive, header } = await sealedPod();
+      const id = idOf(header);
+      const more = "more words";
+      for (const [asked, why] of [
+        [{}, /one of/],
+        [{ remove: undefined }, /by its id/],
+        [{ add: more, remove: id }, /one of/],
+        [{ add: undefined }, /one of/],
+        [{ replace: id }, /one of/],
+        [{ replace: undefined, with: more }, /by its id/],
+        [{ remove: id, with: more }, /one of/],
+        [{ remove: 7 }, /by its id/],
+        [{ replace: "", with: more }, /by its id/],
+      ] as const)
+        await assert.rejects(
+          changedHeader(memory, header, SECRET, asked as UnlockChange, derive),
+          (error) => error instanceof Refusal && why.test(error.message),
+          JSON.stringify(asked),
+        );
+      await assert.rejects(
+        changedHeader(
+          memory,
+          holding(header, header),
+          SECRET,
+          { remove: id },
+          derive,
+        ),
+        /more than one/,
+      );
+    });
+
+    it("changes nothing with a method that opens the header and not the pod's files, and lets one that opens both remove it", async () => {
+      const { memory, derive, header } = await sealedPod();
+      const { bytes: stray } = await newHeader(KEY, derive);
+      const mixed = holding(header, stray);
+      for (const change of [
+        { remove: idOf(header) },
+        { add: "more words" },
+        { add: SECRET },
+        { replace: idOf(header), with: "more words" },
+      ])
+        assert.equal(
+          await outcomeOf(changedHeader(memory, mixed, KEY, change, derive)),
+          "changed outside the runtime",
+        );
+      await assert.rejects(
+        changedHeader(memory, mixed, SECRET, { add: KEY }, derive),
+        /hold different keys/,
+        "added already, by a wrap of another key",
+      );
+      const { bytes } = await changedHeader(
+        memory,
+        mixed,
+        SECRET,
+        { remove: idOf(stray) },
+        derive,
+      );
+      assert.deepEqual(parsed(bytes), parsed(header));
+    });
+
+    it("shows that the key opens the pod's files by its latest index, the one before it when a stop cut that short, and refuses a pod with none", async () => {
+      const { memory, derive, header } = await sealedPod();
+      const change = (files: Files) =>
+        outcomeOf(changedHeader(files, header, SECRET, { add: KEY }, derive));
+      assert.equal(await change(memory), "opened");
+      const inPlace: Files = {
+        iri: memory.iri,
+        read: (path) => memory.read(path),
+        write: (path, bytes) => memory.write(path, bytes),
+        list: (folder) => memory.list(folder),
+      };
+      await memory.write(`${SEALED_INDEX}/1`, encoded("cut short"));
+      assert.equal(await change(inPlace), "opened");
+      assert.equal(await change(memory), "changed outside the runtime");
+      await memory.remove([`${SEALED_INDEX}/1`]);
+      /** Files whose index is gone at the first `times` reads, though listed, as when another opening removes it between. */
+      const gone = (times: number): Files => {
+        let left = times;
+        return {
+          ...inPlace,
+          read: async (path) =>
+            path.startsWith(SEALED_INDEX) && left-- > 0
+              ? undefined
+              : memory.read(path),
+        };
+      };
+      assert.equal(await change(gone(1)), "opened");
+      await assert.rejects(
+        change(gone(Infinity)),
+        (error) => error instanceof Refusal && /was gone/.test(error.message),
+      );
+      await memory.remove([`${SEALED_INDEX}/0`]);
+      assert.equal(await change(memory), "changed outside the runtime");
+    });
+  });
+
+  describe("replaceHeader(files, held, bytes)", () => {
+    async function headers() {
+      const { memory, derive, header: held } = await sealedPod();
+      const { bytes } = await changedHeader(
+        memory,
+        held,
+        SECRET,
+        { add: KEY },
+        derive,
+      );
+      return { held, bytes };
+    }
+
+    it("writes nothing over a header that is no longer the one the change was made from", async () => {
+      const { held, bytes } = await headers();
+      const { bytes: other } = await newHeader(SECRET, fastDerive());
+      const files = new MemoryFiles("urn:test:pod/");
+      await files.write(HEADER, other);
+      await assert.rejects(replaceHeader(files, held, bytes), Refusal);
+      assert.equal(text(await files.read(HEADER)), text(other));
+    });
+
+    it("puts the earlier header back when the new one does not read back as written", async () => {
+      const { held, bytes } = await headers();
+      class CutShort extends MemoryFiles {
+        cut = true;
+        override async replace(
+          path: string,
+          written: Uint8Array,
+          holds: Uint8Array | undefined,
+        ) {
+          const whole = this.cut ? written.subarray(0, 40) : written;
+          this.cut = false;
+          return super.replace(path, whole, holds);
+        }
+      }
+      const files = new CutShort("urn:test:pod/");
+      await files.write(HEADER, held);
+      await assert.rejects(replaceHeader(files, held, bytes), /put back/);
+      assert.equal(text(await files.read(HEADER)), text(held));
+    });
+
+    it("says what the pod holds after a failure, reading its header again: the new one, the earlier one, or that it is not known", async () => {
+      const { held, bytes } = await headers();
+      const { bytes: third } = await newHeader(SECRET, fastDerive());
+      const later = encoded(
+        text(third).replace('"version": "1.3"', '"version": "9.9"'),
+      );
+      const cut = bytes.subarray(0, 40);
+      const failed = new Error("the disk failed");
+      /** Files whose first replace puts `lands` at the path, and may throw then; and whose next reads, flush and next replace may fail. */
+      class Failing extends MemoryFiles {
+        replaces = 0;
+        constructor(
+          readonly fails: {
+            readonly lands?: Uint8Array;
+            readonly throws?: boolean;
+            readonly reads?: number;
+            readonly flush?: boolean | "none";
+            readonly back?: boolean;
+          },
+        ) {
+          super("urn:test:pod/");
+        }
+        left = 0;
+        override async read(path: string) {
+          if (this.left > 0) {
+            this.left -= 1;
+            throw failed;
+          }
+          return super.read(path);
+        }
+        flush?: Files["flush"] = async () => {
+          if (this.fails.flush === true) throw failed;
+        };
+        override async replace(
+          path: string,
+          written: Uint8Array,
+          holds: Uint8Array | undefined,
+        ) {
+          this.replaces += 1;
+          if (this.replaces > 1) {
+            if (this.fails.back === true) throw failed;
+            return super.replace(path, written, holds);
+          }
+          const { lands, throws, reads } = this.fails;
+          if (lands !== undefined) await super.replace(path, lands, holds);
+          this.left = reads ?? 0;
+          if (throws === true) throw failed;
+          return true;
+        }
+      }
+      const cases: readonly (readonly [
+        string,
+        Failing["fails"],
+        "returns" | "throws it" | typeof Refusal | typeof Unconfirmed,
+        RegExp,
+        Uint8Array,
+      ])[] = [
+        [
+          "one read back fails",
+          { lands: bytes, reads: 1 },
+          "returns",
+          /^$/,
+          bytes,
+        ],
+        [
+          "no read back",
+          { lands: bytes, reads: 9 },
+          Unconfirmed,
+          /could not be read/,
+          bytes,
+        ],
+        [
+          "lands, then throws",
+          { lands: bytes, throws: true },
+          "returns",
+          /^$/,
+          bytes,
+        ],
+        [
+          "lands, throws, and is not flushed",
+          { lands: bytes, throws: true, flush: true },
+          Unconfirmed,
+          /power cut/,
+          bytes,
+        ],
+        [
+          "lands, throws, on files with no flush",
+          { lands: bytes, throws: true, flush: "none" },
+          Unconfirmed,
+          /power cut/,
+          bytes,
+        ],
+        [
+          "throws before it lands",
+          { throws: true },
+          "throws it",
+          /the disk failed/,
+          held,
+        ],
+        ["writes nothing, saying it did", {}, Refusal, /still there/, held],
+        ["is cut short", { lands: cut }, Refusal, /was put back/, held],
+        [
+          "is cut short and cannot be put back",
+          { lands: cut, back: true },
+          Unconfirmed,
+          /could not be put back/,
+          cut,
+        ],
+        [
+          "another writes a header",
+          { lands: third },
+          Unconfirmed,
+          /another writer/,
+          third,
+        ],
+        [
+          "a later version writes a header",
+          { lands: later },
+          Unconfirmed,
+          /another writer/,
+          later,
+        ],
+      ];
+      for (const [what, fails, gives, why, holds] of cases) {
+        const files = new Failing(fails);
+        if (fails.flush === "none") files.flush = undefined;
+        await files.write(HEADER, held);
+        const gave = await replaceHeader(files, held, bytes).then(
+          () => undefined,
+          (error: unknown) => error as Error,
+        );
+        if (gives === "returns") assert.equal(gave, undefined, what);
+        else if (gives === "throws it") assert.equal(gave, failed, what);
+        else assert.ok(gave instanceof gives, `${what}: ${gave?.message}`);
+        assert.match(gave?.message ?? "", why, what);
+        files.left = 0;
+        assert.equal(text(await files.read(HEADER)), text(holds), what);
+      }
+    });
+
+    it("has the folder flush the new header's bytes before they are at its path", async () => {
+      const { held, bytes } = await headers();
+      const folder = await mkdtemp(join(tmpdir(), "replace-header-"));
+      try {
+        const files = new FolderFiles(folder);
+        await files.write(HEADER, held);
+        const flushed: string[] = [];
+        const writeFlushed = files.writeFlushed.bind(files);
+        files.writeFlushed = (path, written) => {
+          flushed.push(path);
+          return writeFlushed(path, written);
+        };
+        await replaceHeader(files, held, bytes);
+        assert.deepEqual(flushed, [HEADER]);
+        assert.equal(text(await files.read(HEADER)), text(bytes));
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
     });
   });
 

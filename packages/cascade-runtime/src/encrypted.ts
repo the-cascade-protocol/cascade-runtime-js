@@ -1,4 +1,5 @@
 import {
+  changedHeader,
   checkedKey,
   type DeriveKey,
   type Files,
@@ -9,6 +10,11 @@ import {
   readHeader,
   heldWhileMaking,
   Refusal,
+  replaceHeader,
+  same,
+  type UnlockChange,
+  type UnlockMethod,
+  unlockMethods,
   Unopened,
 } from "@cascade-runtime/runtime";
 import { typedWords } from "./six-words.js";
@@ -146,4 +152,72 @@ export async function secretChecked(
       return false;
     throw error;
   }
+}
+
+/** A secret or a key, one of the two: what opens a pod, or what is to open it. */
+export type Unlocking =
+  | { readonly secret: string; readonly key?: undefined }
+  | { readonly key: Uint8Array; readonly secret?: undefined };
+
+const NO_METHODS = "The pod is not encrypted: it has no unlock methods.";
+
+/** The ways the pod of the header opens; throws `Unopened`, `not encrypted`, for none. */
+export function methodsOf(header: Uint8Array | undefined): UnlockMethod[] {
+  if (header === undefined) throw new Unopened("not encrypted", NO_METHODS);
+  return unlockMethods(header);
+}
+
+/** The secret or the key given, refused as a programming error when it is neither. */
+function given(unlocking: Unlocking): string | Uint8Array {
+  const secret = givenSecret(unlocking);
+  if (secret === undefined)
+    throw new TypeError("give a secret or a key: { secret } or { key }");
+  return secret;
+}
+
+/** One change to how a pod opens, as the package takes it. */
+export type MethodChange =
+  | { readonly add: Unlocking }
+  | { readonly replace: string; readonly with: Unlocking }
+  | { readonly remove: string };
+
+/**
+ * Changes how the pod opens (`changedHeader`, which reads one of its sealed files) and writes its header
+ * (`replaceHeader`), and no other file.
+ * `opening` is taken as an opening's secret is: as given, and then as `typedWords` cleans it. Gives the method added or
+ * put in place; none for a removal.
+ */
+export async function changeMethods(
+  files: Files,
+  header: Uint8Array | undefined,
+  opening: Unlocking,
+  change: MethodChange,
+  derive: DeriveKey,
+): Promise<UnlockMethod | undefined> {
+  const secret = given(opening);
+  const asked = {
+    ...change,
+    ...("add" in change ? { add: given(change.add) } : {}),
+    ...("with" in change ? { with: given(change.with) } : {}),
+  } as UnlockChange;
+  if (header === undefined) throw new Unopened("not encrypted", NO_METHODS);
+  const changed = await changedHeader(
+    files,
+    header,
+    secret,
+    asked,
+    derive,
+  ).catch((error: unknown) => {
+    const cleaned = typeof secret === "string" ? typedWords(secret) : secret;
+    if (
+      !(error instanceof Unopened) ||
+      error.outcome !== "incorrect secret" ||
+      cleaned === secret
+    )
+      throw error;
+    return changedHeader(files, header, cleaned, asked, derive);
+  });
+  if (!same(header, changed.bytes))
+    await replaceHeader(files, header, changed.bytes);
+  return changed.method;
 }

@@ -104,6 +104,21 @@ words pay on every opening, and opens with that key alone.
 A string, or bytes that are not 32 or read as text, throws a `TypeError`:
 words or a passphrase are always the `secret`.
 
+A sealed pod can open more than one way: six words on paper beside an app's key, say. Each is an unlock method, and
+changing one writes the pod's header alone, whatever the pod's size. Close the pod first: one still open refuses its
+next write, saying to open it again, though it still closes. `opening` is what opens it
+now, `{ secret }` or `{ key }`, and so is what is added. `await unlockMethods(folder)` lists them, each with its `id`, asking for no secret;
+a method of a kind this runtime does not know has none, cannot be changed, and is kept as JSON values, not byte for byte.
+`await addUnlockMethod(folder, opening, adding)` adds one and gives it; adding what opens the pod already changes
+nothing, so a run over many pods that stopped can be run again.
+`await replaceUnlockMethod(folder, opening, id, replacement)` is how a person's words are changed.
+`await removeUnlockMethod(folder, opening, id)` takes one away, opened with one that stays, so the last is never removed.
+Neither shuts out an earlier copy of the pod, which still opens as it did. Two methods of one `id`, as a header edited
+by hand can hold, can be neither replaced nor removed. These four are in Node alone.
+Each of the three returns only when its change is in the pod. One that throws `Unconfirmed` may be in it or not: keep
+both the old secret and the new until `unlockMethods`, asked again when the app next starts, says which there is. It
+lists the `id` replaced or removed while that method is there. After any other error the change is not in the pod.
+
 In a browser, `openPod(name, { from })` and the rest differ: see [In a browser](#in-a-browser). The reference tables an app shows, and how it sets its own, are under [The reference tables](#the-reference-tables).
 
 ## Bring in an export

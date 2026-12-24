@@ -680,11 +680,14 @@ export class FolderFiles implements Files {
     pathOrIri: string,
     bytes: Uint8Array,
     holds: Uint8Array | undefined,
+    flushed = false,
   ): Promise<boolean> {
     const local = this.#local(pathOrIri);
     const turn = (replacing.get(local) ?? Promise.resolve()).then(async () => {
       if (!sameBytes(await this.read(pathOrIri), holds)) return false;
-      await this.write(pathOrIri, bytes);
+      await (flushed
+        ? this.writeFlushed(pathOrIri, bytes)
+        : this.write(pathOrIri, bytes));
       return true;
     });
     const done = turn.catch(() => undefined);

@@ -1,7 +1,19 @@
 import { resolve as absolute } from "node:path";
-import { Refusal, SealedIndex } from "@cascade-runtime/runtime";
-import { headerIn } from "@cascade-runtime/runtime/node";
-import { givenSecret, podKey, secretChecked } from "../encrypted.js";
+import {
+  Refusal,
+  SealedIndex,
+  type UnlockMethod,
+} from "@cascade-runtime/runtime";
+import { argon2id, FolderFiles, headerIn } from "@cascade-runtime/runtime/node";
+import {
+  changeMethods,
+  givenSecret,
+  type MethodChange,
+  methodsOf,
+  podKey,
+  secretChecked,
+  type Unlocking,
+} from "../encrypted.js";
 import { openPodWith, type Parts, type Pod } from "../pod.js";
 
 /**
@@ -60,4 +72,24 @@ export async function checkFolderSecret(
   secret: string,
 ): Promise<boolean> {
   return secretChecked(await headerIn(absolute(folder)), secret, parts.derive);
+}
+
+/** The ways the encrypted pod in the folder opens, from its header alone. */
+export const folderMethods = async (folder: string): Promise<UnlockMethod[]> =>
+  methodsOf(await headerIn(absolute(folder)));
+
+/** Changes how the encrypted pod in the folder opens: only its header is written. See `changeMethods`. */
+export async function changeFolderMethods(
+  folder: string,
+  opening: Unlocking,
+  change: MethodChange,
+): Promise<UnlockMethod | undefined> {
+  const at = absolute(folder);
+  return changeMethods(
+    new FolderFiles(at, undefined, { refuseLinks: true }),
+    await headerIn(at),
+    opening,
+    change,
+    argon2id,
+  );
 }
