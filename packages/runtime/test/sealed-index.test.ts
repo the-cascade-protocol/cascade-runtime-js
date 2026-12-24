@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
@@ -407,6 +407,21 @@ function landingAt(
       if (at === "the first listing") await land();
       return memory.list(folder);
     },
+  };
+}
+
+/** The files, but the sealed index, though listed, reads as no file while `times` is above none. */
+function goneAtFirst(memory: MemoryFiles, gone: { times: number }): Files {
+  return {
+    iri: memory.iri,
+    read: async (path) =>
+      path.startsWith(`${SEALED_INDEX}/`) && gone.times-- > 0
+        ? undefined
+        : memory.read(path),
+    write: (path, bytes) => memory.write(path, bytes),
+    writeNew: (path, bytes) => memory.writeNew(path, bytes),
+    remove: (paths) => memory.remove(paths),
+    list: (folder) => memory.list(folder),
   };
 }
 
@@ -877,6 +892,35 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
           );
         }
       assert.deepEqual(outcomes, ["done", "done", "done", "done"]);
+    });
+
+    it("looks again for a sealed index that is listed and reads as no file, and refuses the pod, and a write, when it does each time", async () => {
+      const memory = new MemoryFiles("urn:test:pod/");
+      await madePod(memory);
+      const gone = { times: 1 };
+      const files = goneAtFirst(memory, gone);
+      const pod = await reopened(files);
+      gone.times = 1;
+      await pod.write(VIEW, encoded(STOPPED));
+      const held = await memory.identities(await memory.list(""));
+      gone.times = Infinity;
+      const unread = /^refused: the pod's sealed index is there and cannot/;
+      assert.match(await outcomeOf(reopened(files)), unread);
+      assert.match(await outcomeOf(pod.write("a.ttl", encoded("a"))), unread);
+      assert.deepEqual(await memory.identities(await memory.list("")), held);
+      assert.equal(text(await (await reopened(memory)).read(VIEW)), STOPPED);
+    });
+
+    it("refuses a 1.2 pod whose upgrade can make no claim and read none, as where a folder is at the claim's path", async () => {
+      const at = join(folders, "no-claim");
+      const files = new FolderFiles(at);
+      await earlierPod(files);
+      await mkdir(join(at, UPGRADE_CLAIM));
+      assert.match(
+        await outcomeOf(reopened(files)),
+        /^refused: the pod's upgrading\.ttl is there and cannot/,
+      );
+      assert.equal(await versionIn(files), "1.2");
     });
 
     it("tells a writer its write was written, though another opening wrote the next index before it looked, when that index names every file the writer wrote; refuses it when it does not", async () => {

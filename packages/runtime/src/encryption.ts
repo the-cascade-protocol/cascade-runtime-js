@@ -895,6 +895,17 @@ const isEarlierFile = (path: string) =>
 const AGAIN =
   "the pod was written by another opening since this one opened it; open it again";
 
+/**
+ * How many times a file that is there and cannot be read is looked at with nothing else changed, and how long the last
+ * look waits, in milliseconds. A file that another opening removed is no such file: the next look finds what it wrote.
+ */
+const UNREADABLE = { looks: 3, every: 100 };
+
+const unreadable = (what: string): Refusal =>
+  new Refusal(
+    `the pod's ${what} is there and cannot be read, at each of ${UNREADABLE.looks} looks: nothing was changed; open the pod again`,
+  );
+
 const indexAt = (counter: number): string => `${SEALED_INDEX}/${counter}`;
 
 /** Whether a file is one a pod being made holds before its header: a sealed index, or what `layoutProved` wrote and did not remove. */
@@ -1267,7 +1278,8 @@ export class SealedIndex {
    * The pod's sealed index, the pod upgraded to 1.3 first when its header is an earlier version. Throws `Unopened`,
    * `changed outside the runtime`, for an index that does not open, a file it names that is missing, a 1.3 header with
    * no index, or an earlier header beside an index. Waits while another opening upgrades the pod, and opens again from
-   * the start when another opening writes the pod while it opens.
+   * the start when another opening writes the pod while it opens; refuses the pod when it finds it no other than before
+   * (`UNREADABLE`).
    */
   static async open(
     files: Files,
@@ -1276,9 +1288,23 @@ export class SealedIndex {
   ): Promise<SealedIndex> {
     const now = options.now ?? Date.now;
     const holds = options.claimHolds ?? 30_000;
-    const lookEvery = options.lookEvery ?? 100;
+    const lookEvery = options.lookEvery ?? UNREADABLE.every;
     const upgraded = upgradedHeader(key.header);
     let early = options.listing;
+    let last: readonly [number | undefined, Uint8Array | undefined] | undefined;
+    let looks = 0;
+    /** Before the pod is looked at again: refuses once each of the looks found the same latest index and claim. */
+    const again = async (
+      latest: number | undefined,
+      claim: Uint8Array | undefined,
+    ) => {
+      const asBefore = last?.[0] === latest && sameBytes(last?.[1], claim);
+      looks = asBefore ? looks + 1 : 1;
+      last = [latest, claim];
+      if (looks >= UNREADABLE.looks)
+        throw unreadable(latest === undefined ? UPGRADE_CLAIM : "sealed index");
+      if (looks > 1) await sleep(lookEvery);
+    };
     for (;;) {
       const header = await files.read(HEADER);
       let current = key;
@@ -1308,7 +1334,10 @@ export class SealedIndex {
           counters,
           listing,
         );
-        if (index === undefined) continue;
+        if (index === undefined) {
+          await again(counters[0], claim);
+          continue;
+        }
         if (claim !== undefined) await index.#upgradeEnded(listing);
         return index;
       }
@@ -1327,12 +1356,14 @@ export class SealedIndex {
           { bytes: claim, count: claimed.count },
         );
         if (taken !== undefined) return taken;
+        await again(undefined, claim);
         continue;
       }
       if (keyedLayout(current.version))
         throw changed("its sealed index is missing");
       const upgrading = await SealedIndex.#upgrade(files, current, options);
       if (upgrading !== undefined) return upgrading;
+      await again(undefined, claim);
     }
   }
 
@@ -1718,7 +1749,7 @@ export class SealedIndex {
    * Once the latest stored index file is the one held; refused when it is not, a later one being another opening's write
    * and any other a change from outside.
    */
-  async #storedUnchanged(): Promise<void> {
+  async #storedUnchanged(looks = 1): Promise<void> {
     const [latest] = countersIn(await this.#files.list(SEALED_INDEX));
     if (latest !== undefined && latest > this.#counter)
       throw new Refusal(AGAIN);
@@ -1728,7 +1759,11 @@ export class SealedIndex {
         "its sealed index is older than the one it was opened with",
       );
     const stored = await this.#files.read(indexAt(latest));
-    if (stored === undefined) return this.#storedUnchanged();
+    if (stored === undefined) {
+      if (looks >= UNREADABLE.looks) throw unreadable("sealed index");
+      if (looks > 1) await sleep(UNREADABLE.every);
+      return this.#storedUnchanged(looks + 1);
+    }
     if (sameBytes(stored, this.#stored)) return;
     const plain = await opened(this.#key.key, stored, INDEX_BOUND);
     const read = plain === undefined ? undefined : indexOf(plain);
