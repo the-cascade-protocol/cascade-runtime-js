@@ -262,13 +262,34 @@ export interface DosageShown {
   readonly periodUnit?: string;
 }
 
+/**
+ * A medication record's exposure, as the runtime derives it from its own current version: its first day
+ * (`cascade:medicationExposureStart`), its last day (`cascade:medicationExposureEnd`), which for a prescription with no
+ * stated end is the last day its supply and repeats cover, and `ongoing` (`cascade:medicationExposureOngoing`) when it
+ * has no end and its own lifecycle is active. Days are `YYYY-MM-DD`.
+ */
+export interface ExposureShown {
+  readonly start: string;
+  readonly end?: string;
+  readonly ongoing?: true;
+}
+
 /** What `entry(id)` gives of a member, with its own fields and where it came from. */
 export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   /** A medication's structured dosages, in the order of their nodes' names; left out when it states none. */
   readonly dosages?: readonly DosageShown[];
+  /** A medication's exposure; left out when its start is not known. */
+  readonly exposure?: ExposureShown;
 }
+
+/** The terms `ExposureShown` gives, any of which a `fields` list asks it by. */
+const EXPOSURE = [
+  "cascade:medicationExposureStart",
+  "cascade:medicationExposureEnd",
+  "cascade:medicationExposureOngoing",
+];
 
 /** Each property of a structured dosage `DosageShown` gives, by its key. */
 const DOSAGE = {
@@ -389,6 +410,7 @@ export class Includes {
   readonly #lead;
   readonly #leadSome;
   readonly #kinds;
+  readonly #exposures;
   readonly #statements;
   readonly #statementsSome;
   readonly #labels;
@@ -420,6 +442,12 @@ export class Includes {
     this.#leadSome = lead(true);
     this.#kinds = db.prepare(
       "SELECT iri, kind FROM json_each(?) wanted CROSS JOIN record ON record.iri = wanted.value",
+    );
+    this.#exposures = db.prepare(
+      `SELECT medication.record, medication.exposure_start, medication.exposure_end, medication.ongoing
+       FROM json_each(?) wanted
+       CROSS JOIN medication ON medication.record = wanted.value
+       WHERE medication.exposure_start IS NOT NULL`,
     );
     const statements = (some: boolean) =>
       db.prepare(
@@ -792,6 +820,14 @@ export class Includes {
               : [version],
           ),
     );
+    const exposures = this.#exposuresOf(
+      only !== undefined && !only.some((term) => EXPOSURE.includes(term))
+        ? []
+        : records.filter(
+            (record) =>
+              kindOf.get(record) === "cascade:PrescribedOrReportedMedication",
+          ),
+    );
     const from = withFrom
       ? this.#facts.recordsFrom(
           records,
@@ -829,6 +865,9 @@ export class Includes {
               ...(member.version === null || !dosages.has(member.version)
                 ? {}
                 : { dosages: dosages.get(member.version) }),
+              ...(exposures.has(member.record)
+                ? { exposure: exposures.get(member.record) }
+                : {}),
             };
           })
           .sort((a, b) => Number(b.lead) - Number(a.lead)),
@@ -887,6 +926,21 @@ export class Includes {
           });
       }
       found.set(version, facts);
+    }
+    return found;
+  }
+
+  /** Each of `records`' exposure (`ExposureShown`), by record, from the `medication` table: one query for all of them. */
+  #exposuresOf(records: readonly string[]): Map<string, ExposureShown> {
+    const found = new Map<string, ExposureShown>();
+    if (records.length === 0) return found;
+    for (const row of this.#exposures.all(JSON.stringify(records))) {
+      const end = row["exposure_end"];
+      found.set(String(row["record"]), {
+        start: String(row["exposure_start"]),
+        ...(end === null || end === undefined ? {} : { end: String(end) }),
+        ...(row["ongoing"] === 1 ? { ongoing: true as const } : {}),
+      });
     }
     return found;
   }

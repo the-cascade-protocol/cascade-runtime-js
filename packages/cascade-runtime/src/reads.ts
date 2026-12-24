@@ -113,6 +113,12 @@ export interface DosageShown {
   readonly periodUnit?: string;
 }
 
+export interface ExposureShown {
+  readonly start: string;
+  readonly end?: string;
+  readonly ongoing?: true;
+}
+
 export interface MemberRead {
   readonly record: string;
   readonly revision: string | null;
@@ -133,6 +139,7 @@ export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   readonly dosages?: readonly DosageShown[];
+  readonly exposure?: ExposureShown;
 }
 
 export type MedicationHistory = {
