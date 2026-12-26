@@ -1,0 +1,646 @@
+{
+  "builds": [
+    {
+      "name": "fresh-first-screen-synthea-10y",
+      "scenario": "fresh-first-screen",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "fresh-first-screen-synthea-10y.trace.json",
+        "bytes": 86824,
+        "calls": 929,
+        "drawn": 929,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 3031.76,
+        "top": [
+          {
+            "name": "scenario.import",
+            "selfMs": 1064.88,
+            "calls": 1,
+            "says": "Bringing the whole record into the pod: converting it, checking it, saving it and judging which records are the same."
+          },
+          {
+            "name": "matcher.store",
+            "selfMs": 929.228,
+            "calls": 1
+          },
+          {
+            "name": "scenario.open",
+            "selfMs": 265.288,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "core-pod.import.adapters",
+            "selfMs": 166.367,
+            "calls": 1,
+            "says": "Reading the adapter that knows how to convert this kind of record. Sits inside scenario.import."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 116.827,
+            "calls": 119,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "pod.unclaimedProfiles",
+            "selfMs": 59.034,
+            "calls": 1,
+            "says": "Finding the people named in an import's records whom the person has not yet said are, or are not, themselves."
+          },
+          {
+            "name": "arrivals.revisions",
+            "selfMs": 53.92,
+            "calls": 1,
+            "says": "Working out which records are new versions of ones the pod already holds. Sits inside scenario.import."
+          },
+          {
+            "name": "adapter.stage:run the rows and name the versions",
+            "selfMs": 52.71,
+            "calls": 1,
+            "says": "The adapter runs each row of its tables over each record, and names the record's version by what was written. Sits inside arrivals.convert."
+          },
+          {
+            "name": "core-pod.step.finished",
+            "selfMs": 46.977,
+            "calls": 2,
+            "says": "Working out what an act's file holds beside its description: the runtime that did the work and a snapshot of the pod's files. Sits inside scenario.import."
+          },
+          {
+            "name": "arrivals.convert",
+            "selfMs": 45.123,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "fresh-first-screen-synthea-10y.cpuprofile",
+        "bytes": 1209291,
+        "workers": []
+      }
+    },
+    {
+      "name": "close-synthea-10y",
+      "scenario": "close",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "close-synthea-10y.trace.json",
+        "bytes": 956,
+        "calls": 3,
+        "drawn": 3,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 14.952,
+        "top": [
+          {
+            "name": "scenario.close",
+            "selfMs": 14.65,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 0.16,
+            "calls": 1,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 0.142,
+            "calls": 1,
+            "says": "Reading one file from the pod's folder."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "fresh-first-screen-synthea-10y.cpuprofile",
+        "bytes": 1209291,
+        "workers": [],
+        "processOf": "fresh-first-screen"
+      }
+    },
+    {
+      "name": "reopen-first-answer-synthea-10y",
+      "scenario": "reopen-first-answer",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "reopen-first-answer-synthea-10y.trace.json",
+        "bytes": 7815,
+        "calls": 74,
+        "drawn": 74,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 374.077,
+        "top": [
+          {
+            "name": "scenario.open",
+            "selfMs": 237.882,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 117.321,
+            "calls": 49,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 37.145,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 16.94,
+            "calls": 2,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 14.755,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "scenario.first-read",
+            "selfMs": 4.612,
+            "calls": 1,
+            "says": "The first question asked of a reopened pod."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 2.727,
+            "calls": 15,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "scenario.second-read",
+            "selfMs": 0.766,
+            "calls": 1,
+            "says": "A second, different question asked of the reopened pod."
+          },
+          {
+            "name": "union.loadTurtle",
+            "selfMs": 0.659,
+            "calls": 1,
+            "says": "Loading text-format facts into memory."
+          },
+          {
+            "name": "union.select",
+            "selfMs": 0.375,
+            "calls": 1,
+            "says": "Asking the in-memory facts a question that returns rows."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "reopen-first-answer-synthea-10y.cpuprofile",
+        "bytes": 787883,
+        "workers": []
+      }
+    },
+    {
+      "name": "question-page-synthea-10y",
+      "scenario": "question-page",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "question-page-synthea-10y.trace.json",
+        "bytes": 442,
+        "calls": 0,
+        "drawn": 0,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "top": []
+      },
+      "cpu": {
+        "file": "question-page-synthea-10y.cpuprofile",
+        "bytes": 757081,
+        "workers": []
+      }
+    },
+    {
+      "name": "reimport-identical-synthea-10y",
+      "scenario": "reimport-identical",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "reimport-identical-synthea-10y.trace.json",
+        "bytes": 11935,
+        "calls": 105,
+        "drawn": 105,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 564.332,
+        "top": [
+          {
+            "name": "scenario.open",
+            "selfMs": 235.864,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "files.absent.check",
+            "selfMs": 132.087,
+            "calls": 2,
+            "says": "Checking that none of the files a step is about to write is in the pod already: a file whose name fixes its bytes that the pod's listing lacks is new, and any other file, and one the listing has, is read and compared."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 75.006,
+            "calls": 55,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "scenario.import",
+            "selfMs": 61.01,
+            "calls": 1,
+            "says": "Bringing the whole record into the pod: converting it, checking it, saving it and judging which records are the same."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 34.033,
+            "calls": 6,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 13.318,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "core-pod.step.commit",
+            "selfMs": 13.045,
+            "calls": 2,
+            "says": "Writing the step's results to the pod's files and recording that it happened. Sits inside scenario.import."
+          },
+          {
+            "name": "archives.write",
+            "selfMs": 12.47,
+            "calls": 1,
+            "says": "Writing the files a step adds as archives: each archive's bytes written under another name and flushed to storage, then renamed to its name. One archive replaces a file for each of its files."
+          },
+          {
+            "name": "scenario.first-answer",
+            "selfMs": 4.707,
+            "calls": 1,
+            "says": "Asking for a first page of the lab results straight after the import, so the screen can be redrawn."
+          },
+          {
+            "name": "files.write.rename",
+            "selfMs": 3.143,
+            "calls": 3,
+            "says": "Moving a finished file into place, so a half-written file is never seen."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "reimport-identical-synthea-10y.cpuprofile",
+        "bytes": 864588,
+        "workers": []
+      }
+    },
+    {
+      "name": "reimport-changed-synthea-10y",
+      "scenario": "reimport-changed",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "reimport-changed-synthea-10y.trace.json",
+        "bytes": 22645,
+        "calls": 202,
+        "drawn": 202,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 879.652,
+        "top": [
+          {
+            "name": "scenario.open",
+            "selfMs": 221.948,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "core-pod.import.adapters",
+            "selfMs": 184.044,
+            "calls": 1,
+            "says": "Reading the adapter that knows how to convert this kind of record. Sits inside scenario.import."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 98.91,
+            "calls": 90,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "scenario.import",
+            "selfMs": 72.339,
+            "calls": 1,
+            "says": "Bringing the whole record into the pod: converting it, checking it, saving it and judging which records are the same."
+          },
+          {
+            "name": "adapter.stage:run the rows and name the versions",
+            "selfMs": 50.023,
+            "calls": 1,
+            "says": "The adapter runs each row of its tables over each record, and names the record's version by what was written. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.convert",
+            "selfMs": 46.289,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 38.939,
+            "calls": 23,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "arrivals.parseGraph",
+            "selfMs": 33.2,
+            "calls": 1,
+            "says": "Reading the converted records as facts. Sits inside scenario.import."
+          },
+          {
+            "name": "adapter.stage:hash and parse",
+            "selfMs": 29.563,
+            "calls": 1,
+            "says": "The adapter names the document by its content and reads it. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.arrivals",
+            "selfMs": 23.289,
+            "calls": 1,
+            "says": "Working out what each arriving record is and where it belongs. Sits inside scenario.import."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "reimport-changed-synthea-10y.cpuprofile",
+        "bytes": 1031312,
+        "workers": []
+      }
+    },
+    {
+      "name": "add-one-record-synthea-10y",
+      "scenario": "add-one-record",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "add-one-record-synthea-10y.trace.json",
+        "bytes": 26648,
+        "calls": 247,
+        "drawn": 247,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 849.225,
+        "top": [
+          {
+            "name": "scenario.open",
+            "selfMs": 229.448,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "core-pod.import.adapters",
+            "selfMs": 180.524,
+            "calls": 1,
+            "says": "Reading the adapter that knows how to convert this kind of record. Sits inside scenario.import."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 95.93,
+            "calls": 123,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "scenario.import",
+            "selfMs": 67.27,
+            "calls": 1,
+            "says": "Bringing the whole record into the pod: converting it, checking it, saving it and judging which records are the same."
+          },
+          {
+            "name": "adapter.stage:run the rows and name the versions",
+            "selfMs": 55.086,
+            "calls": 1,
+            "says": "The adapter runs each row of its tables over each record, and names the record's version by what was written. Sits inside arrivals.convert."
+          },
+          {
+            "name": "arrivals.convert",
+            "selfMs": 45.338,
+            "calls": 1,
+            "says": "Converting the source record into the pod's own format with the adapter. Sits inside scenario.import."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 35.009,
+            "calls": 35,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "adapter.stage:hash and parse",
+            "selfMs": 28.761,
+            "calls": 1,
+            "says": "The adapter names the document by its content and reads it. Sits inside arrivals.convert."
+          },
+          {
+            "name": "matcher.store",
+            "selfMs": 22.149,
+            "calls": 1
+          },
+          {
+            "name": "arrivals.parseGraph",
+            "selfMs": 20.259,
+            "calls": 1,
+            "says": "Reading the converted records as facts. Sits inside scenario.import."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "add-one-record-synthea-10y.cpuprofile",
+        "bytes": 995185,
+        "workers": []
+      }
+    },
+    {
+      "name": "question-after-update-synthea-10y",
+      "scenario": "question-after-update",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "question-after-update-synthea-10y.trace.json",
+        "bytes": 7819,
+        "calls": 74,
+        "drawn": 74,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 371.926,
+        "top": [
+          {
+            "name": "scenario.open",
+            "selfMs": 235.29,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 118.385,
+            "calls": 49,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 53.578,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 13.782,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "scenario.first-read",
+            "selfMs": 4.712,
+            "calls": 1,
+            "says": "The first question asked of a reopened pod."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 3.077,
+            "calls": 15,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "scenario.second-read",
+            "selfMs": 0.711,
+            "calls": 1,
+            "says": "A second, different question asked of the reopened pod."
+          },
+          {
+            "name": "union.loadTurtle",
+            "selfMs": 0.633,
+            "calls": 1,
+            "says": "Loading text-format facts into memory."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 0.485,
+            "calls": 2,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "union.select",
+            "selfMs": 0.438,
+            "calls": 1,
+            "says": "Asking the in-memory facts a question that returns rows."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "question-after-update-synthea-10y.cpuprofile",
+        "bytes": 772475,
+        "workers": []
+      }
+    },
+    {
+      "name": "reopen-after-kill-synthea-10y",
+      "scenario": "reopen-after-kill",
+      "dataset": "synthea-10y",
+      "encrypted": false,
+      "trace": {
+        "file": "reopen-after-kill-synthea-10y.trace.json",
+        "bytes": 12687,
+        "calls": 130,
+        "drawn": 130,
+        "shortestMs": 0,
+        "merged": 0,
+        "mergedEvents": 0,
+        "runMs": 879.789,
+        "top": [
+          {
+            "name": "scenario.open",
+            "selfMs": 626.046,
+            "calls": 1,
+            "says": "Opening the pod: finding its folder, its keys and its saved state."
+          },
+          {
+            "name": "scenario.close",
+            "selfMs": 167.46,
+            "calls": 1,
+            "says": "Closing the pod, saving its database for the next time it opens if neither the match nor a question has built it already."
+          },
+          {
+            "name": "files.read.file",
+            "selfMs": 30.792,
+            "calls": 85,
+            "says": "Reading one file from the pod's folder."
+          },
+          {
+            "name": "files.hash.sha256",
+            "selfMs": 21.51,
+            "calls": 23,
+            "says": "Fingerprinting a file's content to tell whether it changed."
+          },
+          {
+            "name": "archives.open",
+            "selfMs": 14.584,
+            "calls": 1,
+            "says": "Opening the archives that hold some of the pod's files: reading the directory at the end of each, never the files it holds."
+          },
+          {
+            "name": "scenario.first-read",
+            "selfMs": 4.346,
+            "calls": 1,
+            "says": "The first question asked of a reopened pod."
+          },
+          {
+            "name": "store.query",
+            "selfMs": 3.376,
+            "calls": 15,
+            "says": "Questions put to the pod's fact store, many of them: the time one or more of them was in progress."
+          },
+          {
+            "name": "scenario.second-read",
+            "selfMs": 0.692,
+            "calls": 1,
+            "says": "A second, different question asked of the reopened pod."
+          },
+          {
+            "name": "union.loadTurtle",
+            "selfMs": 0.625,
+            "calls": 1,
+            "says": "Loading text-format facts into memory."
+          },
+          {
+            "name": "union.select",
+            "selfMs": 0.396,
+            "calls": 1,
+            "says": "Asking the in-memory facts a question that returns rows."
+          }
+        ]
+      },
+      "cpu": {
+        "file": "reopen-after-kill-synthea-10y.cpuprofile",
+        "bytes": 827255,
+        "workers": []
+      }
+    }
+  ]
+}
