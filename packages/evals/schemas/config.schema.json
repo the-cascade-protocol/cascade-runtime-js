@@ -32,7 +32,7 @@
       "minItems": 1,
       "uniqueItems": true,
       "items": {
-        "enum": ["pod", "records"]
+        "enum": ["pod", "records", "pod-everything", "pod-slice"]
       }
     },
     "subjects": {

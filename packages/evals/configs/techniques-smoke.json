@@ -1,0 +1,11 @@
+{
+  "$schema": "../schemas/config.schema.json",
+  "tier": "custom",
+  "cases": ["tamsin-vale", "priya-natarajan"],
+  "arms": ["pod-everything", "pod-slice"],
+  "subjects": ["claude-haiku-5-5"],
+  "repeats": 1,
+  "judges": [],
+  "cap": { "tokens": 4000000, "usd": 3 },
+  "concurrency": 2
+}

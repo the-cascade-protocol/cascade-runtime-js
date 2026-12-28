@@ -14,10 +14,18 @@ import {
 } from "node:fs/promises";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { execPath } from "node:process";
-import { sha256 } from "./cases.js";
+import { loadCase, sha256 } from "./cases.js";
+import { readContext } from "./context.js";
 import { type Plan, loadConfig, loadPlan, planRun, savePlan } from "./plan.js";
 import { judgePackets, verdictProblems } from "./judging.js";
-import { CLI, TOOLS, askCommand, podCommand } from "./prompts.js";
+import {
+  CLI,
+  CONTEXT_MARK,
+  TOOLS,
+  askCommand,
+  givesContext,
+  podCommand,
+} from "./prompts.js";
 import { finish, recordRun, refreshed, writtenOf } from "./record.js";
 import { stopPodServer } from "./pod-client.js";
 import { type Job, runFolder } from "./results.js";
@@ -264,7 +272,22 @@ async function waves(
           throw new Error(
             `${handed.id}: its prompt does not open with ${tagLine(handed.tag)}, so its transcript could not be found`,
           );
-        return runChild(folder, job, childOf(plan, job, handed.prompt), track);
+        return (async () => {
+          const context = givesContext(job.arm)
+            ? await readContext(
+                plan.cases.find((it) => it.id === job.case)!.prepared,
+                folder,
+                job.id,
+                job.arm!,
+                (await loadCase(job.case!)).today,
+              )
+            : undefined;
+          const prompt =
+            context === undefined
+              ? handed.prompt
+              : handed.prompt.replace(CONTEXT_MARK, () => context);
+          return runChild(folder, job, childOf(plan, job, prompt), track);
+        })();
       }),
     );
     const unstarted = settled.flatMap((it, at) =>
