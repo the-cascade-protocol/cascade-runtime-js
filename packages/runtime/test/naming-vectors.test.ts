@@ -16,6 +16,7 @@ import {
   findingName,
   muhash3072,
   namedNodes,
+  nodeNames,
   normalisedBaseUrl,
   queryFingerprint,
   organizationName,
@@ -498,6 +499,18 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
 
     it("returns for each vector of a version with nested nodes the canonical N-Quads the vector holds, each node named by its path, and the name those give", async () => {
       await reproduceNames(vectors, NODES);
+      // The cross-check of the converter's engine (oxrdf) and this one (rdf-canonize) on a control character, a mixed-case
+      // language tag and an astral literal is the call above: each vector's name is the converter's, reproduced here. What
+      // follows only guards against a deletion of the three vectors that carry the forms, not against the engines drifting.
+      const labels = entriesNamedBy(vectors, NODES.concat(BY_NQUADS)).map(
+        (entry) => labelOf(vectors, entry),
+      );
+      for (const label of [
+        "version-literal-forms",
+        "version-language-tag-case",
+        "node-literal-forms",
+      ])
+        assert.ok(labels.includes(label), `the manifest holds ${label}`);
     });
 
     it("returns each vector's name for a document, from its bytes", async () => {
@@ -618,6 +631,49 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
       );
     });
 
+    it("says each node it merged: the link, the node kept, the node merged away and the kept node's name; a node merged away says nothing of its own", async () => {
+      const quantity = (parent: string, node: string): Triple[] => [
+        [blank(parent), link("dosageDoseQuantity"), blank(node)],
+        [blank(node), link("unitText"), literal("tablet")],
+      ];
+      const { triples, merged } = await nodeNames([
+        ...dosage("a", "d"),
+        ...quantity("a", "q"),
+        ...dosage("b", "d"),
+        ...quantity("b", "q2"),
+        ...dosage("c", "d"),
+        ...quantity("c", "q3"),
+        ...dosage("e", "h"),
+      ]);
+      assert.deepEqual(
+        merged.map(({ link: l, kept, merged: gone }) => [l, kept, gone]),
+        [
+          [`${CASCADE}structuredDosage`, "a", "b"],
+          [`${CASCADE}structuredDosage`, "a", "c"],
+        ],
+      );
+      const names = new Set(
+        triples
+          .filter(([, p]) => p.value === `${CASCADE}structuredDosage`)
+          .map(([, , o]) => o.value.slice(`${VERSION.value}#`.length)),
+      );
+      assert.equal(names.size, 2);
+      assert.ok(merged.every(({ name }) => names.has(name)));
+      assert.deepEqual((await nodeNames(dosage("a", "d"))).merged, []);
+      // Two identical quantities under one dosage merge under it: the name is the dosage's, then the quantity's.
+      const [inner] = (
+        await nodeNames([
+          ...dosage("a", "d"),
+          ...quantity("a", "q"),
+          ...quantity("a", "q2"),
+        ])
+      ).merged;
+      assert.match(
+        inner?.name ?? "",
+        /^structured-dosage-[\w-]{16}-dosage-dose-quantity-[\w-]{16}$/,
+      );
+    });
+
     it("refuses two padded times of one property under one parent that differ, as two nodes of one name", async () => {
       await assert.rejects(
         namedNodes([
@@ -625,7 +681,7 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
           ...padded("a", "p1", "2026030614"),
           ...padded("a", "p2", "2026030615"),
         ]),
-        /two nodes of one name/,
+        { name: "Refusal", message: /two nodes of one name/ },
       );
     });
 
@@ -635,25 +691,28 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
           ...dosage("a", "d"),
           [blank("a"), link("paddedDateTime"), blank("p")],
         ]),
-        /names no one property/,
+        { name: "Refusal", message: /names no one property/ },
       );
       await assert.rejects(
         namedNodes([
           ...dosage("a", "d"),
           [VERSION, link("otherDosage"), blank("a")],
         ]),
-        /two places/,
+        { name: "Refusal", message: /two places/ },
       );
       await assert.rejects(
         namedNodes([
           [VERSION, link("unitText"), literal("x")],
           [blank("lost"), link("unitText"), literal("x")],
         ]),
-        /no version links/,
+        { name: "Refusal", message: /no version links/ },
       );
       await assert.rejects(
         namedNodes([[iri("urn:other"), link("structuredDosage"), blank("a")]]),
-        /linked from the version or from another node/,
+        {
+          name: "Refusal",
+          message: /linked from the version or from another node/,
+        },
       );
     });
 
