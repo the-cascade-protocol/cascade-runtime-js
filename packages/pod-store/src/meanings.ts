@@ -1,4 +1,8 @@
-import type { Triple } from "@cascade-runtime/runtime";
+import {
+  type NegativeStatement,
+  negativeStatementsOf,
+  type Triple,
+} from "@cascade-runtime/runtime";
 
 // What the vocabulary's terms say that a read gives a word for: a result's flags' meanings (cascade:ResultFlagMeanings, over
 // HL7's hierarchy cascade:ObservationInterpretation) and the groups of a condition's statuses (cascade:ConditionStatusGroups).
@@ -41,8 +45,11 @@ export class Meanings {
   readonly #groups = new Map<string, ReadonlySet<string>>();
   /** The words of the groups that take the rest: every entry no other group takes. */
   readonly #rest = new Set<string>();
+  /** The statements of cascade:NegativeStatements: what makes a version, and so a record, negative. */
+  readonly negatives: readonly NegativeStatement[];
 
   constructor(terms: readonly Triple[]) {
+    this.negatives = negativeStatementsOf(terms);
     this.#broader = by(terms, BROADER);
     this.#notation = by(terms, NOTATION);
     const rest = by(terms, TAKES_THE_REST);

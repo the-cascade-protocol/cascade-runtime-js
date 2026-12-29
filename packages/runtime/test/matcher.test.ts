@@ -197,5 +197,31 @@ describe("The rule list a store's matcher reads · storeMatcherInputs()", () => 
     ).ruleList();
     assert.equal(read.length, first.rules.length);
     assert.equal(again, first);
+    // Given a store that parses the vocabulary, the list carries the statements of cascade:NegativeStatements, which M26
+    // reads, as one object however often it is asked for; a statement with no value is stated by any value.
+    const newStore = () => new OxigraphStore();
+    const withNegatives = await storeMatcherInputs(
+      references,
+      counting,
+      true,
+      newStore,
+    ).ruleList();
+    assert.equal(withNegatives?.rules.length, first.rules.length);
+    assert.ok(
+      withNegatives?.negatives?.some(
+        ({ property, value }) =>
+          property === `${CASCADE}verificationStatus` && value === "refuted",
+      ),
+    );
+    assert.ok(
+      withNegatives?.negatives?.some(
+        ({ property, value }) =>
+          property === `${CASCADE}noneKnownCode` && value === undefined,
+      ),
+    );
+    assert.equal(
+      await storeMatcherInputs(references, counting, true, newStore).ruleList(),
+      withNegatives,
+    );
   });
 });

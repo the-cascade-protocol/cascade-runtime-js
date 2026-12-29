@@ -5,6 +5,7 @@ import {
   type MatcherRule,
   matcherJudgmentAssertionName,
   matcherJudgmentName,
+  type NegativeStatement,
   ntriples,
   type Triple,
 } from "@cascade-runtime/runtime";
@@ -17,6 +18,7 @@ import {
   type TableCriterion,
   TableRows,
 } from "./tables.js";
+import { keepNegatives, negativeRecord } from "./negatives.js";
 import { long, short } from "./terms.js";
 import type { Written } from "./writes.js";
 
@@ -825,6 +827,7 @@ export class PodMatcher {
   readonly #nearSames;
   readonly #nearArrivals;
   readonly #takeable;
+  readonly #negative;
   readonly #apart;
   readonly #prune;
   /** What one run has looked up, kept for the run: a later record sees the Sames an earlier one filed (M5). */
@@ -836,6 +839,8 @@ export class PodMatcher {
     readonly ruleList: {
       readonly version: string;
       readonly rules: readonly MatcherRule[];
+      /** The vocabulary's cascade:NegativeStatements, which M26 reads; kept in the store for the reads that count. */
+      readonly negatives?: readonly NegativeStatement[];
     },
     /** The index of the tables the run reads (their references.ttl), whose descriptions a run writes the pod (M8). */
     readonly tables?: { readonly index: readonly Triple[] },
@@ -856,6 +861,10 @@ export class PodMatcher {
     );
     this.#takeable = db.prepare(
       `WITH asked (name) AS (SELECT ?) SELECT ${takeable("asked.name")} AS yes FROM asked`,
+    );
+    if (ruleList.negatives !== undefined) keepNegatives(db, ruleList.negatives);
+    this.#negative = db.prepare(
+      `WITH asked (name) AS (SELECT ?) SELECT ${negativeRecord("asked.name")} AS yes FROM asked`,
     );
     // Two records are currently different when a counting Different names both, unless no person made it and a
     // person's counting Same names both (the vocabulary's queries/derivations/different-pairs.rq).
@@ -1715,6 +1724,21 @@ export class PodMatcher {
             : (this.store.db
                 .prepare(criterion.pairs)
                 .all() as unknown as Pair[]);
+    // M26: a row is a match only when both records are negative or neither is. Where the vocabulary names no negative
+    // statement, none is.
+    const anyNegative =
+      this.store.db
+        .prepare("SELECT 1 FROM negative_statement LIMIT 1")
+        .get() !== undefined;
+    const negatives = new Map<string, boolean>();
+    const negative = (record: string): boolean => {
+      let yes = negatives.get(record);
+      if (yes === undefined) {
+        yes = this.#negative.get(record)?.["yes"] === 1;
+        negatives.set(record, yes);
+      }
+      return yes;
+    };
     const takeable = new Map<string, boolean>();
     const taken = (record: string): boolean => {
       let yes = takeable.get(record);
@@ -1726,6 +1750,8 @@ export class PodMatcher {
     };
     for (const pair of pairs)
       if (takenOnly && !taken(pair.other)) continue;
+      else if (anyNegative && negative(pair.record) !== negative(pair.other))
+        continue;
       else if (
         criterion.alike === undefined ||
         criterion.alike(pair, said, derived)

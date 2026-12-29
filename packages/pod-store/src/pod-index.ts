@@ -16,6 +16,7 @@ import { Facts } from "./facts.js";
 import { StoreHeld } from "./held.js";
 import { Medications } from "./medications.js";
 import type { Meanings } from "./meanings.js";
+import { keepNegatives } from "./negatives.js";
 import { Reads } from "./reads.js";
 import { ShortReferences } from "./short-references.js";
 import type { PodStore } from "./index.js";
@@ -86,6 +87,7 @@ export class PodIndex {
     this.#entries = new Entries(store.db);
     this.#rows = new EntryRows(store.db);
     this.#medications = new Medications(store.db);
+    if (meanings !== undefined) keepNegatives(store.db, meanings.negatives);
   }
 
   /**
