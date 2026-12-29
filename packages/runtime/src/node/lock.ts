@@ -8,12 +8,13 @@ import {
   readFile,
   readlink,
   rm,
-  statfs,
+  stat,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import process, { pid, platform } from "node:process";
 import { sameBytes } from "../files.js";
 import { Refusal } from "../refusal.js";
+import { fileSystemOf } from "./diagnostics.js";
 import { FolderFiles } from "./folder-files.js";
 
 /** What a lock found in the way is, as far as this process can tell; null for what it cannot. */
@@ -43,7 +44,12 @@ export interface LockSystem {
   shows(
     folder: string,
     name: string,
-  ): Promise<{ readonly maker: unknown; readonly end: () => Promise<void> }>;
+  ): Promise<{
+    readonly maker: unknown;
+    /** Whether it is still shown: a drive pulled out lets go of what was held on it, and does not take it up again. */
+    readonly stands: () => Promise<boolean>;
+    readonly end: () => Promise<void>;
+  }>;
   /** What a lock's `maker` tells here: whether it is of this computer, and runs. */
   seen(
     folder: string,
@@ -52,12 +58,16 @@ export interface LockSystem {
 }
 
 const UNKNOWN = { madeOnThisComputer: null, makerRunning: null } as const;
-const NOTHING = { maker: null, end: async () => undefined };
+const NOTHING = {
+  maker: null,
+  stands: async () => true,
+  end: async () => undefined,
+};
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-/** libuv's `UV_FS_O_EXLOCK`, for macOS and for Windows: a file opened so is this handle's alone, until it is closed or its process ends, however it ends. */
+/** libuv's `UV_FS_O_EXLOCK`, for macOS and for Windows: a file opened so is this handle's alone, until it is closed, its process ends, however it ends, or its drive is pulled out. */
 const ALONE =
   platform === "darwin"
     ? 0x20 | constants.O_NONBLOCK | constants.O_NOFOLLOW
@@ -93,15 +103,12 @@ const nameOf = ({ ino, birthtimeNs }: FileSeen): string =>
 
 /**
  * Whether the folder is on a disk of this computer, where a file held alone is known to be: on a shared drive another
- * computer's hold may not be seen. On macOS APFS, by the number `statfs` gives it. Windows names no kind, but resolves a
- * drive of another computer to a path that begins with two backslashes.
+ * computer's hold may not be seen. On macOS that is APFS alone. Windows names no kind, but resolves a drive of another
+ * computer to a path that begins with two backslashes.
  */
 async function onOwnDisk(folder: string): Promise<boolean> {
   if (platform === "win32") return !folder.startsWith("\\\\");
-  return statfs(folder).then(
-    ({ type }) => type === 0x1a,
-    () => false,
-  );
+  return (await fileSystemOf(folder)) === "apfs";
 }
 
 /**
@@ -133,6 +140,7 @@ export const byFile = (
     }
     return {
       maker: { file, is: nameOf(await handle.stat({ bigint: true })) },
+      stands: async () => (await free(alone, path)) === false,
       end,
     };
   },
@@ -273,18 +281,35 @@ const inProgress = (): Refusal =>
     { code: "change-in-progress" },
   );
 
-/** Refuses what is no file where a lock goes: the runtime made none such, and removes none. */
+const NAMED = "/<the name of the pod's folder>";
+
+/** Refuses what is in the way of a lock, saying where it is by the folder kept beside the pod's, never by the pod's own name. */
+const inTheWay = (what: string, folder: string, rest = "") =>
+  new Refusal(
+    `something that is no ${what} is at ${basename(dirname(folder))}${rest}, beside the pod's folder and hidden in most file browsers: the pod was not changed; move it away and try again`,
+    { code: "unreadable-path" },
+  );
+
+/**
+ * Whether there is a file where the lock goes. Refuses what is no file there, or no folder where its folder goes: the
+ * runtime made none such, and removes none.
+ */
 async function lockIsFile(folder: string, name: string): Promise<boolean> {
+  for (const [at, rest] of [
+    [dirname(folder), ""],
+    [folder, NAMED],
+  ] as const) {
+    const beside = await stat(at).catch(() => undefined);
+    if (beside !== undefined && !beside.isDirectory())
+      throw inTheWay("folder", folder, rest);
+  }
   const found = await lstat(join(folder, name)).catch((error: unknown) => {
     const { code } = error as NodeJS.ErrnoException;
     if (code === "ENOENT" || code === "ENOTDIR") return undefined;
     throw error;
   });
   if (found !== undefined && !found.isFile())
-    throw new Refusal(
-      `something that is no file is where the pod's lock goes, ${name} in the folder kept beside the pod: the pod was not changed; move it away and try again`,
-      { code: "unreadable-path" },
-    );
+    throw inTheWay("file", folder, `${NAMED}/${name}`);
   return found !== undefined;
 }
 
@@ -356,15 +381,20 @@ async function swept(folder: string, name: string): Promise<void> {
 const lockFolder = (folder: string) =>
   new FolderFiles(folder, undefined, { refuseLinks: true });
 
-/** Runs `run` while the lock `name`, a file of the folder, is held, so that no other process that takes it runs at once. */
+/**
+ * Runs `run` while the lock `name`, a file of the folder, is held, so that no other process that takes it runs at once.
+ * `run` is given `stands`, to ask just before what can't be undone: false once this process no longer shows that it holds
+ * the lock, so that another may have taken it over.
+ */
 export async function locked<T>(
   folder: string,
   name: string,
   seen: SeesLock,
-  run: () => Promise<T>,
+  run: (stands: () => Promise<boolean>) => Promise<T>,
   system: LockSystem = THIS,
 ): Promise<T> {
-  const { maker, end } = await system.shows(folder, name);
+  await lockIsFile(folder, name);
+  const { maker, stands, end } = await system.shows(folder, name);
   try {
     const holder: Holder = { maker, at: Date.now(), token: randomUUID() };
     const mine = new TextEncoder().encode(`${JSON.stringify(holder)}\n`);
@@ -372,7 +402,7 @@ export async function locked<T>(
     await taken(files, name, mine, seen, system);
     try {
       await swept(folder, name);
-      return await run();
+      return await run(stands);
     } finally {
       await released(files, name, mine);
     }

@@ -163,6 +163,15 @@ describe("Holding a lock beside a pod · locked(), lockCleared()", () => {
     const copy = join(root, "copy");
     await cp(at, copy, { recursive: true, preserveTimestamps: true });
     assert.equal(await refused(copy), null, "a copy");
+    // What lets go of a file held, as a drive pulled out and put back does, is seen by the one that held it.
+    const letGo = await folder();
+    await locked(letGo, LOCK, {}, async (stands) => {
+      assert.equal(await stands(), true);
+      const { file } = (await held(letGo)).maker as { file: string };
+      await rm(join(letGo, file));
+      await writeFile(join(letGo, file), "");
+      assert.equal(await stands(), false);
+    });
     const elsewhere = byFile(undefined, async () => false);
     assert.equal(await refused(at, elsewhere), null, "a shared drive");
     // One that names a file of another folder, held by no one, as a lock written by hand can.
@@ -426,11 +435,18 @@ describe("Holding a lock beside a pod · locked(), lockCleared()", () => {
     assert.equal(await readFile(join(at, LOCK), "utf8"), "another's");
     const blocked = await folder();
     await mkdir(join(blocked, LOCK));
-    for (const asked of [
-      () => locked(blocked, LOCK, {}, () => assert.fail("it ran")),
-      () => lockCleared(blocked, LOCK),
-    ])
-      await assert.rejects(asked, { code: "unreadable-path" });
-    assert.deepEqual(await readdir(blocked), [LOCK]);
+    const file = join(blocked, "file");
+    await writeFile(file, "");
+    for (const [where, what] of [
+      [blocked, /no file is at .*pod's folder>\/changes\.lock/],
+      [file, /no folder is at .*pod's folder>, beside/],
+      [join(file, "pod"), /no folder is at file, beside/],
+    ] as const)
+      for (const asked of [
+        () => locked(where, LOCK, {}, () => assert.fail("it ran")),
+        () => lockCleared(where, LOCK),
+      ])
+        await assert.rejects(asked, { code: "unreadable-path", message: what });
+    assert.deepEqual(await readdir(blocked), [LOCK, "file"]);
   });
 });
