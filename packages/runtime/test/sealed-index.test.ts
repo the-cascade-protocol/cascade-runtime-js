@@ -1229,11 +1229,12 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       };
       const earlier = new MemoryFiles("urn:test:pod/");
       await earlierPod(earlier);
-      /** The pod as an upgrade stopped for good at the change named left it. */
-      const stoppedAt = async (what: string) => {
+      /** The pod as an upgrade that stopped for good once it had written the path left it. */
+      const stoppedAt = async (path: string) => {
         const whole = failing(await copyOf(earlier));
         await open(whole.files);
-        const at = whole.changes.indexOf(what) + 1;
+        const at =
+          whole.changes.findIndex((what) => what.endsWith(` ${path}`)) + 1;
         assert.ok(at > 0, whole.changes.join("\n"));
         const memory = await copyOf(earlier);
         const { files } = failing(memory, at, "after", true);
@@ -1244,8 +1245,8 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       let cells = 0;
       for (const [start, pod] of [
         ["a 1.2 pod", earlier],
-        ["its header written", await stoppedAt(`replace ${HEADER}`)],
-        ["its index written", await stoppedAt(`writeNew ${SEALED_INDEX}/1`)],
+        ["its header written", await stoppedAt(HEADER)],
+        ["its index written", await stoppedAt(`${SEALED_INDEX}/1`)],
       ] as const) {
         const whole = failing(await copyOf(pod));
         await open(whole.files);
@@ -1277,22 +1278,35 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
     });
 
     it("leaves a pod the next opening opens, whatever step of an upgrade the power is lost at", async () => {
-      const upgraded = async (cutAt: number) => {
+      const upgraded = async (from: Files, cutAt = Infinity) => {
         const files = new PowerCut();
-        await earlierPod(files);
+        for (const path of await from.list(""))
+          await files.write(path, (await from.read(path))!);
         files.arm();
         files.cutAt = cutAt;
-        await reopened(files).catch(() => undefined);
+        await reopened(files, { claimHolds: 0 }).catch(() => undefined);
         return files;
       };
-      const { steps } = await upgraded(Infinity);
-      assert.ok(steps > 10, `${steps} steps`);
-      for (const loose of ["absent", "empty"] as const)
-        for (let cutAt = 1; cutAt <= steps; cutAt++) {
-          const disk = await (await upgraded(cutAt)).crashed(loose);
-          const pod = await reopened(disk, { claimHolds: 0 });
-          assert.deepEqual(await readAs(pod), WRITTEN, `${loose} at ${cutAt}`);
+      const earlier = new MemoryFiles("urn:test:pod/");
+      await earlierPod(earlier);
+      /** The pod as the first cut that left it a 1.3 header, and no index yet, left it. */
+      const half = async () => {
+        for (let cutAt = 1; ; cutAt++) {
+          const disk = await (await upgraded(earlier, cutAt)).crashed("absent");
+          if ((await versionIn(disk)) === "1.3") return disk;
         }
+      };
+      for (const start of [earlier, await half()]) {
+        const { steps } = await upgraded(start);
+        assert.ok(steps > 5, `${steps} steps`);
+        for (const loose of ["absent", "empty"] as const)
+          for (let cutAt = 1; cutAt <= steps; cutAt++) {
+            const disk = await (await upgraded(start, cutAt)).crashed(loose);
+            const pod = await reopened(disk, { claimHolds: 0 });
+            const at = `${await versionIn(start)}, ${loose}, ${cutAt}`;
+            assert.deepEqual(await readAs(pod), WRITTEN, at);
+          }
+      }
     });
 
     it("resumes an upgrade whose header was written and whose folder then failed to flush, which had its claim taken away, and tells a change of its unlock methods to open the pod first", async () => {

@@ -15,16 +15,28 @@ const cell = (text = ""): string =>
     ? text.slice(text.lastIndexOf("#") + 1, -1)
     : text.replace(/^"(.*)"(\^\^<.*>)?$/, "$1");
 
-async function expected(fixture: string, columns: readonly string[]) {
+/** The fixture's result file, split into its lines. */
+async function result(fixture: string): Promise<string[]> {
   const folder = `tests/fixtures/${fixture}/`;
-  const result = (await vocabulary.files.list(folder)).find((name) =>
+  const file = (await vocabulary.files.list(folder)).find((name) =>
     name.endsWith(".tsv"),
   );
-  const [head = "", ...rows] = (
-    await readText(vocabulary.files, result ?? `${folder}missing.tsv`)
-  )
+  return (await readText(vocabulary.files, file ?? `${folder}missing.tsv`))
     .trimEnd()
     .split("\n");
+}
+
+/** The columns of `columns` the fixture's result file holds. */
+async function asked(
+  fixture: string,
+  columns: readonly string[],
+): Promise<string[]> {
+  const [head = ""] = await result(fixture);
+  return columns.filter((column) => head.split("\t").includes(`?${column}`));
+}
+
+async function expected(fixture: string, columns: readonly string[]) {
+  const [head = "", ...rows] = await result(fixture);
   const names = head.split("\t");
   return rows
     .map((row) => {
@@ -42,6 +54,12 @@ async function found(fixture: string, columns: readonly string[]) {
     .prepare(
       `SELECT drug.object AS medication, medication.lifecycle AS recordLifecycle,
               medication.exposure_start AS start, medication.exposure_end AS "end",
+              CASE exposure_start_basis WHEN 'use-start' THEN 'ExposureFromUseStart'
+                  WHEN 'planned-start' THEN 'ExposureFromPlannedStart'
+                  WHEN 'written-date' THEN 'ExposureFromWrittenDate' END AS startBasis,
+              CASE exposure_end_basis WHEN 'use-end' THEN 'ExposureToUseEnd'
+                  WHEN 'supply-end' THEN 'ExposureToSupplyEnd'
+                  WHEN 'planned-end' THEN 'ExposureToPlannedEnd' END AS endBasis,
               CASE medication.ongoing WHEN 1 THEN 'true' ELSE '' END AS ongoing
        FROM medication JOIN current ON current.record = medication.record
        JOIN other drug ON drug.subject = current.version AND drug.predicate = ?`,
@@ -55,7 +73,14 @@ async function found(fixture: string, columns: readonly string[]) {
     .sort();
 }
 
-const EXPOSURE = ["medication", "start", "end", "ongoing"];
+const EXPOSURE = [
+  "medication",
+  "start",
+  "startBasis",
+  "end",
+  "endBasis",
+  "ongoing",
+];
 
 for (const [fixture, about] of [
   [
@@ -72,7 +97,11 @@ for (const [fixture, about] of [
   ],
   [
     "exposure-started-from-a-dosage-bounds-or-validity-period",
-    "exposure starts from a dosage's bounds, else the day written, else the dispensing window",
+    "exposure starts from a dosage's bounds, else the day written, never a dispensing window",
+  ],
+  [
+    "exposure-of-a-negative-or-a-proposal",
+    "the table keeps the span of a negative and of a proposal, which the matcher compares",
   ],
   [
     "exposure-of-two-courses-joined",
@@ -83,11 +112,14 @@ for (const [fixture, about] of [
     "a copy recorded later keeps the exposure its own version states",
   ],
 ] as const)
-  test(`${about} (${fixture})`, async () =>
+  test(`${about} (${fixture})`, async () => {
+    // A fixture whose query asks no basis states none to compare; rules-sparql compares them on every fixture.
+    const columns = await asked(fixture, EXPOSURE);
     assert.deepEqual(
-      await found(fixture, EXPOSURE),
-      await expected(fixture, EXPOSURE),
-    ));
+      await found(fixture, columns),
+      await expected(fixture, columns),
+    );
+  });
 
 test("a stopped copy in an active entry is stopped and not ongoing; the active one is ongoing (L1)", async () => {
   const columns = ["medication", "recordLifecycle", "start", "end", "ongoing"];

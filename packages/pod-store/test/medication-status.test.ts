@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readText } from "@cascade-runtime/runtime";
+import { medicationStatus } from "../src/medication-status.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
@@ -56,6 +57,10 @@ test("a medication's status is classed by the first step of L1 that holds", asyn
       "status: currently taking": found["status: currently taking"],
       "status: see pharmacy": found["status: see pharmacy"],
       "status: new": found["status: new"],
+      "status: cancelled": found["status: cancelled"],
+      "status: never started": found["status: never started"],
+      "request: completed": found["request: completed"],
+      "request: active": found["request: active"],
     },
     {
       "status: ON-HOLD": "paused",
@@ -73,7 +78,21 @@ test("a medication's status is classed by the first step of L1 that holds", asyn
       "status: currently taking": "active",
       "status: see pharmacy": "unknown",
       "status: new": "unknown",
+      "status: cancelled": "not-taken",
+      "status: never started": "not-taken",
+      "request: completed": "unknown",
+      "request: active": "active",
     },
+  );
+});
+
+test("a request's completed or expired never says the medicine stopped, and a statement's does", () => {
+  assert.deepEqual(
+    ["completed", "expired", "Rx expired"].flatMap((status) => [
+      medicationStatus(status, "request"),
+      medicationStatus(status, "statement"),
+    ]),
+    ["unknown", "stopped", "unknown", "stopped", "unknown", "stopped"],
   );
 });
 

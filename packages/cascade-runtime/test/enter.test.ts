@@ -452,7 +452,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
         session,
         medicine({ medicationName: "Albuterol inhaler" }),
         {},
-        /medicationName is no property(?![^]*\b(?:statusLifecycle|medicationExposureStart)\b)[^]*\bdrugName\b/,
+        /medicationName is no property(?![^]*\b(?:statusLifecycle|medicationExposureStart|dispenseRequestQuantity|expectedSupplyDuration|initialFillDuration|numberOfRepeatsAllowed|dispenseRequestValidityPeriodStart|dispenseRequestValidityPeriodEnd)\b)[^]*\bdrugName\b/,
       ],
       [
         "a date that is no date",

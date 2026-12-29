@@ -1963,11 +1963,11 @@ export class SealedIndex {
         "the pod's header changed since it was opened; open it again",
       );
     let count = stale?.count;
+    /** The claim as last made here, which tells it from one of an opening that took it over since. */
+    let mine: Uint8Array | undefined;
     if (resumed && count === undefined)
       throw changed("its sealed index is missing");
     if (!resumed) await layoutProved(files);
-    /** The claim as last made here, which tells it from one of an opening that took it over since. */
-    let mine: Uint8Array | undefined;
     const claim = async () =>
       (mine = await seal(
         earlier.key,
@@ -1985,16 +1985,16 @@ export class SealedIndex {
             true,
           );
     if (!won) return undefined;
-    /** On storage before the header is: a 1.3 header with no claim and no index is a pod nothing resumes. */
-    const claimWritten = async () => {
-      const bytes = await claim();
-      await (files.writeFlushed === undefined
-        ? files.write(UPGRADE_CLAIM, bytes)
-        : files.writeFlushed(UPGRADE_CLAIM, bytes));
-    };
+    /** Writes the file to storage, where the files can: the claim before the header, and the header before what follows, since a 1.3 header with no claim and no index is a pod nothing resumes. */
+    const stored = (path: string, bytes: Uint8Array) =>
+      files.writeFlushed === undefined
+        ? files.write(path, bytes)
+        : files.writeFlushed(path, bytes);
     let renewed: Promise<unknown> = Promise.resolve();
     const renewing = setInterval(() => {
-      renewed = renewed.then(claimWritten).catch(() => undefined);
+      renewed = renewed
+        .then(async () => stored(UPGRADE_CLAIM, await claim()))
+        .catch(() => undefined);
     }, options.renewEvery ?? 5000);
     (renewing as { unref?: () => void }).unref?.();
     const renewalsStopped = async () => {
@@ -2060,7 +2060,9 @@ export class SealedIndex {
       }
       if (!resumed) {
         count = carried.length;
-        const counted = renewed.then(claimWritten);
+        const counted = renewed.then(async () =>
+          stored(UPGRADE_CLAIM, await claim()),
+        );
         renewed = counted.catch(() => undefined);
         await counted;
         // Only over the header it read: another opening may have taken over a claim held too long, finished the upgrade,
@@ -2126,7 +2128,7 @@ export class SealedIndex {
       await renewalsStopped();
       // A step that failed may have landed all the same, so what is taken back is only what the pod is seen to do without:
       // the files sealed again while no index is there to name them, and this opening's own claim while the header is the
-      // earlier one, since a 1.3 header with no claim and no index is a pod nothing resumes. What can't be read is not seen.
+      // earlier one. What can't be read is not seen.
       if (await indexed().then((is) => !is, unseen))
         await files.remove?.(written).catch(() => undefined);
       if (

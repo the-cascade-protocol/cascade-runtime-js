@@ -1,4 +1,5 @@
 import type {
+  NegativeStatement,
   Files,
   Layout,
   StoreRuleList,
@@ -10,6 +11,9 @@ import { workOutExport } from "./export.js";
 import { KINDS, Reads, type ReviewItem } from "./reads.js";
 import { PodIndex } from "./pod-index.js";
 import { Facts } from "./facts.js";
+import { EntryCalls } from "./calls.js";
+import { keepNegatives } from "./negatives.js";
+import type { ExposureShown, MemberIncluded } from "./includes.js";
 import { ShortReferences } from "./short-references.js";
 import { type TakingAnswered, TakingAnswers } from "./taking-answers.js";
 import type { PodStore } from "./index.js";
@@ -23,6 +27,8 @@ export interface EntriesRead {
   holding(record: string): Promise<string | undefined>;
   /** What the entry holding the record shows, or undefined when none holds it. */
   shows(record: string): Promise<EntryShows | undefined>;
+  /** The exposure the record's member carries in a read; null for none (L5), undefined when no entry holds it. */
+  exposureOf(record: string): Promise<ExposureShown | null | undefined>;
   /** The record's current version, the ladder's pick (C2), or undefined when it has none. */
   current(record: string): Promise<string | undefined>;
   /** Whether the judgment counts under the lens read. */
@@ -90,8 +96,10 @@ export async function entriesRead(
     readonly layout: Layout;
   },
   under: "everyday" | "export" = "everyday",
+  negatives?: () => Promise<readonly NegativeStatement[]>,
 ): Promise<EntriesRead> {
   const index = new PodIndex(newStore(), pod, address);
+  if (negatives !== undefined) keepNegatives(index.store.db, await negatives());
   await index.take([...paths].sort());
   // The everyday lens's matcher check (M7), under the tables the story holds, before the entries are read.
   const rules = lens === undefined ? undefined : await lens.ruleList();
@@ -152,6 +160,7 @@ export async function entriesRead(
   const references = new ShortReferences(db);
   const answers = new TakingAnswers(db);
   const facts = new Facts(db);
+  const calls = new EntryCalls(db);
   const text = (value: unknown): string | null =>
     value === null || value === undefined ? null : String(value);
   const profiles = (): string[] =>
@@ -180,6 +189,32 @@ export async function entriesRead(
       if (profiles().includes(record)) return Promise.resolve("subject");
       const entry = holding.get(short(record))?.["entry"];
       return Promise.resolve(entry === undefined ? undefined : String(entry));
+    },
+    exposureOf(record) {
+      const entry = holding.get(short(record))?.["entry"];
+      if (entry === undefined) return Promise.resolve(undefined);
+      // The member as a read shows it: the exposure the read leaves out is none.
+      let cursor: string | undefined;
+      do {
+        const page = calls.entries({
+          kind: "medication",
+          fields: ["id"],
+          include: ["members"],
+          limit: 100,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        for (const item of page.items as unknown as {
+          members: readonly MemberIncluded[];
+        }[]) {
+          const member = item.members.find(
+            (each) => short(each.record) === short(record),
+          );
+          if (member !== undefined)
+            return Promise.resolve(member.exposure ?? null);
+        }
+        cursor = page.next;
+      } while (cursor !== undefined);
+      return Promise.resolve(null);
     },
     shows(record) {
       const shown = row.get(short(record));
