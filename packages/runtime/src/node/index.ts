@@ -8,6 +8,7 @@ export * from "./archive-commands.js";
 export { BUILD, latestBuild } from "./adapter-build.js";
 export * from "./adapters.js";
 export * from "./components.js";
+export * from "./diagnostics.js";
 export * from "./encryption.js";
 export * from "./folder-files.js";
 export * from "./git.js";

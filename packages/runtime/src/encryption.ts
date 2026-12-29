@@ -67,13 +67,16 @@ export type UnopenedOutcome =
   | "not encrypted"
   | "changed outside the runtime";
 
-/** An encrypted pod that did not open, and why. Its message names a field, never a header's value or the secret. */
+/**
+ * An encrypted pod that did not open, and why; its `code` is the outcome with hyphens, such as `incorrect-secret`. Its
+ * message names a field, never a header's value or the secret.
+ */
 export class Unopened extends Refusal {
   constructor(
     readonly outcome: UnopenedOutcome,
     message: string,
   ) {
-    super(message);
+    super(message, { code: outcome.replaceAll(" ", "-") });
   }
 }
 
