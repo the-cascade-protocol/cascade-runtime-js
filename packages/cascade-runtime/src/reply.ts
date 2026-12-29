@@ -259,6 +259,7 @@ const factRow = ({
   record,
   lead,
   part,
+  node,
 }: StoreFact) => ({
   entry,
   field,
@@ -267,6 +268,7 @@ const factRow = ({
   from: record,
   lead: String(lead),
   ...(part === undefined ? {} : { part }),
+  ...(node === undefined ? {} : { node }),
 });
 
 function podEntryAsked(pod: PodFacts) {

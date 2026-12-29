@@ -32,7 +32,7 @@ import {
 } from "./includes.js";
 import type { MedicationHistory, RecordFrom } from "./facts.js";
 import { type NoteListed, Notes } from "./notes.js";
-import { isNode, long, objectOf, short } from "./terms.js";
+import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import { IngredientNames } from "./ingredient-names.js";
 import type { Meanings } from "./meanings.js";
@@ -439,7 +439,8 @@ export interface MemberShown extends MemberRead {
 /**
  * One value an entry shows: a statement of one member's current version, with the record and version that state it
  * and whether that record is the entry's lead (C6), whose values come first. A value on a node the version links to (a
- * dosage, a reference bound, a padded time) carries `part`, the local name of the link that reaches it.
+ * dosage, a reference bound, a padded time) carries `part`, the local name of the link that reaches it, and `node`, the
+ * node's IRI: two dosages of one version each state a frequency, and `node` tells whose each is.
  */
 export interface EntryFact {
   readonly entry: string;
@@ -450,6 +451,8 @@ export interface EntryFact {
   readonly version: string;
   readonly lead: boolean;
   readonly part?: string;
+  /** The IRI of the node the value is on; left out for a value of the version itself. */
+  readonly node?: string;
   /** The value's `rdfs:label`, as the pod states it, when the value is a thing the pod labels. */
   readonly valueLabel?: string;
 }
@@ -712,8 +715,8 @@ export class EntryCalls {
 
   /**
    * Every value an entry shows (`EntryFact`): each statement of each member's current version, the lead's first, and
-   * each statement of a node one of those statements links to, under the link's name. Empty for an entry the pod does
-   * not hold.
+   * each statement of a node one of those statements links to, under the link's name, and of each node nested under that
+   * node, under the slash path of the links' names. Empty for an entry the pod does not hold.
    */
   facts(entry: string): EntryFact[] {
     const row = this.#row.get(entry);
@@ -735,17 +738,47 @@ export class EntryCalls {
         const value = objectOf(said);
         facts.push({ ...of, field, ...this.#valueOf(said) });
         if (value === version || !isNode(said)) continue;
-        const part = field.split(/[#/]/).pop() ?? field;
-        for (const under of this.#statements.all(String(said["object"])))
-          facts.push({
-            ...of,
-            field: long(String(under["predicate"])),
-            ...this.#valueOf(under),
-            part,
-          });
+        this.#factsOn(
+          String(said["object"]),
+          field.split(/[#/]/).pop() ?? field,
+          of,
+          facts,
+        );
       }
     }
     return facts;
+  }
+
+  /**
+   * The facts on `node`, each carrying `part` and `node`; a statement that links a node nested under it (a dose quantity
+   * under a dosage, a padded time under a dosage) is not a fact, the nested node's own are, under `part` and the link's
+   * local name after a slash, and `node` the nested node.
+   */
+  #factsOn(
+    node: string,
+    part: string,
+    of: Pick<EntryFact, "entry" | "record" | "version" | "lead">,
+    facts: EntryFact[],
+  ): void {
+    for (const said of this.#statements.all(node)) {
+      if (nestedUnder(node, said)) {
+        const field = long(String(said["predicate"]));
+        this.#factsOn(
+          String(said["object"]),
+          `${part}/${field.split(/[#/]/).pop() ?? field}`,
+          of,
+          facts,
+        );
+        continue;
+      }
+      facts.push({
+        ...of,
+        field: long(String(said["predicate"])),
+        ...this.#valueOf(said),
+        part,
+        node,
+      });
+    }
   }
 
   /**

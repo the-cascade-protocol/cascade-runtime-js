@@ -933,8 +933,13 @@ export async function namedNodes(triples: Iterable<Triple>): Promise<Triple[]> {
   const subjects: Triple[0][] = [];
   const key = (term: { termType: string; value: string }): string =>
     `${term.termType}:${term.value}`;
+  const lines = new Set<string>();
   for (const triple of triples) {
-    const [subject, , object] = triple;
+    const [subject, predicate, object] = triple;
+    // A repeated identical line is one line (RDFC-1.0 de-duplicates), so its node is linked from one place.
+    const line = JSON.stringify([subject, predicate.value, object]);
+    if (lines.has(line)) continue;
+    lines.add(line);
     const subjectKey = key(subject);
     if (!bySubject.has(subjectKey)) {
       bySubject.set(subjectKey, []);
