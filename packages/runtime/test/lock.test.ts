@@ -453,6 +453,50 @@ describe("Holding a lock beside a pod · locked(), lockCleared()", () => {
     }
   });
 
+  it("does not take a link that fails for the moment for a disk that has none: it makes the lock once a link to another name works, or passes the failure on", async () => {
+    const fs = createRequire(import.meta.url)("node:fs/promises") as {
+      link: (from: string, to: string) => Promise<void>;
+    };
+    const { link } = fs;
+    for (const [what, fails, outcome] of [
+      ["once", (to: string, times: number) => times === 1, "ran"],
+      ["at the lock alone", (to: string) => to.endsWith(LOCK), "EPERM"],
+      [
+        "everywhere",
+        () => true,
+        process.platform === "win32" ? "EPERM" : "unsupported-disk",
+      ],
+    ] as const) {
+      let times = 0;
+      const linking = mock.method(
+        fs,
+        "link",
+        async (from: string, to: string) => {
+          times += 1;
+          if (fails(to, times))
+            throw Object.assign(new Error("EPERM"), {
+              code: "EPERM",
+              syscall: "link",
+            });
+          return link(from, to);
+        },
+      );
+      syncBuiltinESMExports();
+      try {
+        const at = await folder();
+        const got = await locked(at, LOCK, {}, async () => "ran").catch(
+          (error: { code?: string }) => error.code,
+        );
+        assert.equal(got, outcome, what);
+        assert.ok(times <= 3, `${what}: ${times} links`);
+        assert.deepEqual(await readdir(at), [], what);
+      } finally {
+        linking.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
+  });
+
   it("leaves in place a lock another made once this one was cleared, and what is no file where a lock goes", async () => {
     const at = await folder();
     await locked(at, LOCK, {}, async () => {

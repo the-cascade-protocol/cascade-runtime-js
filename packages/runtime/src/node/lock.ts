@@ -323,17 +323,38 @@ const NO_LINKS = new Set([
   "EISDIR",
 ]);
 
-/** Makes the file only where none is; refuses a disk that cannot. */
-const made = (files: FolderFiles, name: string, bytes: Uint8Array) =>
-  files.writeNew(name, bytes).catch((error: unknown) => {
+/** The lock's own name, from it or from that of a right to take it over. */
+const lockOf = (name: string): string => name.split(".", 2).join(".");
+
+/**
+ * Makes the file only where none is; refuses a disk that has no links. A link can fail so for the moment too, as when a
+ * virus scanner holds the file, so a link to another name is made first to see: where that works the disk has links, and
+ * the file is tried once more, a second failure being its own.
+ */
+async function made(
+  files: FolderFiles,
+  name: string,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  try {
+    return await files.writeNew(name, bytes);
+  } catch (error) {
     const { code, syscall } = error as NodeJS.ErrnoException;
-    throw syscall === "link" && NO_LINKS.has(code ?? "")
-      ? new Refusal(
-          "this disk cannot hold the change, as one formatted exFAT or FAT32 cannot: the pod was not changed; copy the pod to the computer's own disk, and change it there",
-          { code: "unsupported-disk", cause: error },
-        )
-      : error;
-  });
+    if (syscall !== "link" || !NO_LINKS.has(code ?? "")) throw error;
+    // Named as what a killed process leaves of the lock is, so that one left here is swept too.
+    const other = `${lockOf(name)}.${randomBytes(8).toString("hex")}`;
+    if (await files.writeNew(other, bytes).catch(() => false)) {
+      await rm(join(files.folder, other), { force: true });
+      return files.writeNew(name, bytes);
+    }
+    // Windows says EPERM of a file it will not touch now, and has other words for a disk with no links.
+    if (code === "EPERM" && platform === "win32") throw error;
+    throw new Refusal(
+      "this disk cannot hold the change, as one formatted exFAT or FAT32 cannot: the pod was not changed; copy the pod to the computer's own disk, and change it there",
+      { code: "unsupported-disk", cause: error },
+    );
+  }
+}
 
 /**
  * Makes the lock, or refuses at once: nothing waits. One whose maker is known to have ended is taken over. The right to do
@@ -354,7 +375,7 @@ async function taken(
   seen.lock = await lockSeen(files.folder, there, system);
   if (there === undefined || seen.lock.makerRunning !== false)
     throw inProgress();
-  const right = `${name.split(".", 2).join(".")}.${createHash("sha256").update(there).digest("hex").slice(0, 16)}`;
+  const right = `${lockOf(name)}.${createHash("sha256").update(there).digest("hex").slice(0, 16)}`;
   await taken(files, right, mine, seen, system);
   try {
     if (!sameBytes(await files.read(name), there)) throw inProgress();
