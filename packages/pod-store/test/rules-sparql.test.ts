@@ -271,17 +271,27 @@ const RULES: readonly Rule[] = [
   {
     query: "derivations/medication-exposure-periods.rq",
     rule: derived(
-      `SELECT ?record ?start ?end ?ongoing WHERE {
+      `SELECT ?record ?start ?startBasis ?end ?endBasis ?ongoing WHERE {
          ?record a cascade:PrescribedOrReportedMedication .
          OPTIONAL { ?record cascade:medicationExposureStart ?start }
+         OPTIONAL { ?record cascade:medicationExposureStartBasis ?startBasis }
          OPTIONAL { ?record cascade:medicationExposureEnd ?end }
+         OPTIONAL { ?record cascade:medicationExposureEndBasis ?endBasis }
          OPTIONAL { ?record cascade:medicationExposureOngoing ?ongoing }
          FILTER (BOUND(?start) || BOUND(?end) || BOUND(?ongoing)) }`,
     ),
     // The rule states ongoing only when it is.
     store: (store) =>
       sql(
-        `SELECT record, exposure_start, exposure_end, CASE ongoing WHEN 1 THEN 'true' END FROM medication
+        `SELECT record, exposure_start,
+                CASE exposure_start_basis WHEN 'use-start' THEN '${CASCADE}ExposureFromUseStart'
+                  WHEN 'planned-start' THEN '${CASCADE}ExposureFromPlannedStart'
+                  WHEN 'written-date' THEN '${CASCADE}ExposureFromWrittenDate' END,
+                exposure_end,
+                CASE exposure_end_basis WHEN 'use-end' THEN '${CASCADE}ExposureToUseEnd'
+                  WHEN 'supply-end' THEN '${CASCADE}ExposureToSupplyEnd'
+                  WHEN 'planned-end' THEN '${CASCADE}ExposureToPlannedEnd' END,
+                CASE ongoing WHEN 1 THEN 'true' END FROM medication
          WHERE exposure_start IS NOT NULL OR exposure_end IS NOT NULL OR ongoing = 1`,
         ["record"],
       )(store),

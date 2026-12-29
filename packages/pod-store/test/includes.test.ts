@@ -1564,15 +1564,18 @@ test("include members gives each medication member the span its dates and supply
   );
   const exposure = (name: string) => members.get(name)?.["exposure"];
   // 30 days times one fill and two repeats from 10 January: 90 days; a first fill of 14 days is 74.
-  assert.deepEqual(exposure("supplied"), {
+  const written = {
     start: "2026-01-10",
-    end: "2026-04-09",
+    startBasis: "written-date",
+    endBasis: "supply-end",
+  };
+  assert.deepEqual(exposure("supplied"), { ...written, end: "2026-04-09" });
+  assert.deepEqual(exposure("firstFill"), { ...written, end: "2026-03-24" });
+  assert.deepEqual(exposure("taken"), {
+    start: "2025-06-30",
+    startBasis: "use-start",
+    ongoing: true,
   });
-  assert.deepEqual(exposure("firstFill"), {
-    start: "2026-01-10",
-    end: "2026-03-24",
-  });
-  assert.deepEqual(exposure("taken"), { start: "2025-06-30", ongoing: true });
   for (const name of [
     "window",
     "notTaken",

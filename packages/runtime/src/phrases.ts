@@ -111,7 +111,9 @@ export interface EntriesRead {
   exposureOf(record: string): Promise<
     | {
         readonly start: string;
+        readonly startBasis: string;
         readonly end?: string;
+        readonly endBasis?: string;
         readonly ongoing?: true;
       }
     | null
@@ -2219,7 +2221,7 @@ const DEFINITIONS: Definition[] = [
             ? "(in no entry)"
             : shown === null
               ? "none"
-              : `from ${shown.start}${shown.end === undefined ? "" : ` to ${shown.end}`}${shown.ongoing === true ? ", ongoing" : ""}`;
+              : `from ${shown.start} (${shown.startBasis})${shown.end === undefined ? "" : ` to ${shown.end} (${shown.endBasis})`}${shown.ongoing === true ? ", ongoing" : ""}`;
         found.push(`${words} | ${said}`);
       }
       return compared(expected, found);

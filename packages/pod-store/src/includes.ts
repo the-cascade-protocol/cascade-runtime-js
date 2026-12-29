@@ -16,6 +16,7 @@ import {
   type NoteShown,
 } from "./notes.js";
 export type { NoteShown } from "./notes.js";
+import type { ExposureEndBasis, ExposureStartBasis } from "./medications.js";
 import { statesNegative, statesProposal } from "./negatives.js";
 import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
 
@@ -323,12 +324,15 @@ export interface CodeInOtherSystem {
 
 /**
  * A medication record's exposure: the span its current version's dates and supply cover, never that it was taken. Its
- * first day (`cascade:medicationExposureStart`), its last day (`cascade:medicationExposureEnd`), and `ongoing`
+ * first day (`cascade:medicationExposureStart`) and what that was read from (a start read from `written-date` is an
+ * estimate), its last day (`cascade:medicationExposureEnd`) and what that was read from, and `ongoing`
  * (`cascade:medicationExposureOngoing`) when it has no end and its own lifecycle is active. Days are `YYYY-MM-DD`.
  */
 export interface ExposureShown {
   readonly start: string;
+  readonly startBasis: ExposureStartBasis;
   readonly end?: string;
+  readonly endBasis?: ExposureEndBasis;
   readonly ongoing?: true;
 }
 
@@ -658,7 +662,8 @@ export class Includes {
     // The read leaves out a negative member, a proposal and one never taken (L5); the table keeps them, since the
     // matcher compares them.
     this.#exposures = db.prepare(
-      `SELECT medication.record, medication.exposure_start, medication.exposure_end, medication.ongoing
+      `SELECT medication.record, medication.exposure_start, medication.exposure_start_basis,
+              medication.exposure_end, medication.exposure_end_basis, medication.ongoing
        FROM json_each(?) wanted
        CROSS JOIN medication ON medication.record = wanted.value
        CROSS JOIN current ON current.record = medication.record
@@ -1244,7 +1249,13 @@ export class Includes {
       const end = row["exposure_end"];
       found.set(String(row["record"]), {
         start: String(row["exposure_start"]),
-        ...(end === null || end === undefined ? {} : { end: String(end) }),
+        startBasis: String(row["exposure_start_basis"]) as ExposureStartBasis,
+        ...(end === null || end === undefined
+          ? {}
+          : {
+              end: String(end),
+              endBasis: String(row["exposure_end_basis"]) as ExposureEndBasis,
+            }),
         ...(row["ongoing"] === 1 ? { ongoing: true as const } : {}),
       });
     }

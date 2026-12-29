@@ -116,7 +116,9 @@ export interface DosageShown {
 
 export interface ExposureShown {
   readonly start: string;
+  readonly startBasis: "use-start" | "planned-start" | "written-date";
   readonly end?: string;
+  readonly endBasis?: "use-end" | "supply-end" | "planned-end";
   readonly ongoing?: true;
 }
 

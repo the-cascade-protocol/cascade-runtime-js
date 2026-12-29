@@ -107,10 +107,18 @@ function suppliedDays(
   return Math.floor(first + repeats * supplyInDays);
 }
 
-/** A medication record's exposure: its first and last day, or ongoing with no last day. */
+/** What an exposure's first day was read from, the vocabulary's cascade:MedicationExposureStartBases by notation. */
+export type ExposureStartBasis = "use-start" | "planned-start" | "written-date";
+
+/** What its last day was read from, the vocabulary's cascade:MedicationExposureEndBases by notation. */
+export type ExposureEndBasis = "use-end" | "supply-end" | "planned-end";
+
+/** A medication record's exposure: its first and last day, or ongoing with no last day, and what each was read from. */
 interface Exposure {
   readonly start: string;
+  readonly startBasis: ExposureStartBasis;
   readonly end: string | undefined;
+  readonly endBasis: ExposureEndBasis | undefined;
   readonly ongoing: boolean;
 }
 
@@ -147,11 +155,17 @@ export function exposure(
   const dispenseRequest = one(own, "cascade:dispenseRequest");
   const request =
     dispenseRequest === undefined ? new Map() : said(dispenseRequest.object);
+  const useStart = one(own, "cascade:medicationUseStartDate");
+  const boundsStart = one(dosage, "cascade:dosageBoundsPeriodStart");
   const from =
-    one(own, "cascade:medicationUseStartDate") ??
-    one(dosage, "cascade:dosageBoundsPeriodStart") ??
-    one(own, "cascade:prescriptionWrittenDate");
+    useStart ?? boundsStart ?? one(own, "cascade:prescriptionWrittenDate");
   if (from === undefined) return undefined;
+  const startBasis =
+    useStart !== undefined
+      ? "use-start"
+      : boundsStart !== undefined
+        ? "planned-start"
+        : "written-date";
   const start = lastDay(from);
   let supplyEnd: string | undefined;
   const supplied = suppliedDays(said, request);
@@ -162,7 +176,21 @@ export function exposure(
   const stated = useEnd ?? (supplyEnd === undefined ? boundsEnd : undefined);
   const end = stated === undefined ? supplyEnd : firstDay(stated);
   if (end !== undefined && end < start) return undefined;
-  return { start, end, ongoing: end === undefined && kind === ACTIVE };
+  const endBasis =
+    end === undefined
+      ? undefined
+      : useEnd !== undefined
+        ? "use-end"
+        : supplyEnd !== undefined
+          ? "supply-end"
+          : "planned-end";
+  return {
+    start,
+    startBasis,
+    end,
+    endBasis,
+    ongoing: end === undefined && kind === ACTIVE,
+  };
 }
 
 /**
@@ -185,8 +213,9 @@ export class Medications {
       "SELECT predicate, object, datatype FROM other WHERE subject = ?",
     );
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO medication (record, lifecycle, exposure_start, exposure_end, ongoing)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO medication (record, lifecycle, exposure_start, exposure_start_basis, exposure_end,
+                                          exposure_end_basis, ongoing)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#drop = db.prepare("DELETE FROM medication WHERE record = ?");
   }
@@ -227,7 +256,9 @@ export class Medications {
           record,
           kind,
           period?.start ?? null,
+          period?.startBasis ?? null,
           period?.end ?? null,
+          period?.endBasis ?? null,
           period?.ongoing === true ? 1 : 0,
         );
       }
