@@ -589,8 +589,9 @@ vocabulary (`conditionName`, `onsetDate`), or `name`, the one FOAF key taken, fo
   URI; and a list of these for several values;
 - for a property whose range is a node class, a nested value: an object, or a list of them, one for each node. Its keys are
   the local names of the properties of that node's class, its values typed as these are, and it may hold nodes of its own.
-  Five classes are taken: a medication's `structuredDosage` (a dosage, with its `dosageDoseQuantity` and the other
-  quantities under it), an allergy's `reaction`, a lab result's or an observation's `referenceRange` (its
+  Six classes are taken: a medication's `structuredDosage` (a dosage, with its `dosageDoseQuantity` and the other
+  quantities under it), a prescription's `dispenseRequest` (its `numberOfRepeatsAllowed`, `expectedSupplyDuration`,
+  validity start and end and `dispenseRequestQuantity`, which a version no longer states itself), an allergy's `reaction`, a lab result's or an observation's `referenceRange` (its
   `referenceRangeLow` and `referenceRangeHigh` are quantities under it), a lab result's or an observation's `component`
   (an observation's systolic and diastolic: its code, its value and the quantity under it) and the quantities of a record (`resultQuantity`, `vaccineDoseQuantity`,
   `dispenseQuantity` and the rest of `api/enter.schema.json`'s keys). The pod names each node from what it says, as an
