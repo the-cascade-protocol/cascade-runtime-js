@@ -267,6 +267,7 @@ interface FolderFilesOptions {
 const linked = (path: string): Refusal =>
   new Refusal(
     `${path} is, or lies behind, a link: a pod's files are never read or written through one.`,
+    { code: "unreadable-path" },
   );
 
 /** Files in a local folder, named by the folder's file IRI unless given another. */
