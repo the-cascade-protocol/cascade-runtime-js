@@ -209,15 +209,15 @@ describe("a split keeps a negative only in the bucket whose own value names it",
 
   it("each entry says whether it is negative, additively", () => {
     const rows = calls.entries({ kind: "allergy", sort: "name", limit: 50 })
-      .items as unknown as { name: string | null; negative: boolean }[];
+      .items as unknown as { name: string | null; negative?: true }[];
     assert.ok(rows.length > 0);
     for (const row of rows)
       assert.equal(
         row.negative,
-        row.name === null || row.name === "NKDA",
+        row.name === null || row.name === "NKDA" ? true : undefined,
         String(row.name),
       );
     const peanut = rows.find((row) => row.name === "Peanut");
-    assert.equal(peanut?.negative, false);
+    assert.ok(peanut !== undefined && !("negative" in peanut));
   });
 });

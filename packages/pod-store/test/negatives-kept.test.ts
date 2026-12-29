@@ -27,9 +27,9 @@ test("a store kept with no terms marks the entries that say no as negative, and 
   );
   const kept = await keptStore(files, ADDRESS, undefined, await matching());
   const rows = kept.index.calls.entries({ kind: "allergy", limit: 50 })
-    .items as unknown as { name: string; negative: boolean }[];
+    .items as unknown as { name: string; negative?: true }[];
   assert.deepEqual(
-    rows.map(({ name, negative }) => `${name} ${negative}`).sort(),
+    rows.map(({ name, negative }) => `${name} ${negative === true}`).sort(),
     ["Latex false", "Peanut true"],
   );
   const counted = kept.index.calls

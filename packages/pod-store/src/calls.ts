@@ -342,7 +342,7 @@ export interface EntrySummary {
    * vocabulary's cascade:NegativeStatements, or is a proposal only). A read of what the person has, takes or was given
    * counts none of these; a list under a status never lists one unless that status names it.
    */
-  readonly negative: boolean;
+  readonly negative?: true;
   readonly id?: string;
   readonly kind?: string;
   readonly status?: string;
@@ -1732,7 +1732,7 @@ export class EntryCalls {
     return {
       ...refd("ref", references.get(iri)),
       name: text(row["name"]) ?? null,
-      negative: Number(row["negative"]) === 1,
+      ...(Number(row["negative"]) === 1 ? { negative: true as const } : {}),
       ...items,
       ...joined,
     };
