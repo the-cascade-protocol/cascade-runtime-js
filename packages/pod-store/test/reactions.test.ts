@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { before, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { PodStore } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { keepNegatives } from "../src/negatives.js";
@@ -34,7 +34,8 @@ function allergy(
   says = 'cascade:clinicalStatus "active"',
 ): string {
   const nodes = reactions.map((_, at) => `:${name}V-reaction-${at + 1}`);
-  const link = nodes.length === 0 ? "" : `; cascade:reaction ${nodes.join(" , ")}`;
+  const link =
+    nodes.length === 0 ? "" : `; cascade:reaction ${nodes.join(" , ")}`;
   return `:${name} a cascade:AllergyOrIntolerance .
     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:allergenName "Peanuts" ; ${says} ${link} .
     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
@@ -103,7 +104,9 @@ describe("an allergy entry shows the most severe severity its members state (C6b
     assert.deepEqual(severityOf(store), ["severe", undefined]);
     const calls = new EntryCalls(store.db);
     const [row] = calls.entries({ kind: "allergy", fields: ["id"] }).items;
-    const entry = calls.entry(row!.id!, { include: ["members"] }) as unknown as {
+    const entry = calls.entry(row!.id!, {
+      include: ["members"],
+    }) as unknown as {
       severity: string | null;
       severityNotRanked: boolean;
       members: { reactions?: Loose[] }[];
@@ -133,7 +136,9 @@ describe("an allergy entry shows the most severe severity its members state (C6b
       ]),
     );
     assert.deepEqual(severityOf(mixed), ["mild", true]);
-    const alone = await podOf(allergy("a", [{ text: "wheezing", code: UNRANKED }]));
+    const alone = await podOf(
+      allergy("a", [{ text: "wheezing", code: UNRANKED }]),
+    );
     assert.deepEqual(severityOf(alone), [undefined, true]);
     const calls = new EntryCalls(alone.db);
     const [row] = calls.entries({ kind: "allergy", fields: ["id"] }).items;
@@ -142,7 +147,9 @@ describe("an allergy entry shows the most severe severity its members state (C6b
     assert.equal(entry?.severityNotRanked, true);
     // A code with a word beside it is ranked: nothing is unranked.
     const ranked = await podOf(
-      allergy("a", [{ text: "hives", severity: "mild", code: `${SNOMED}255604002>` }]),
+      allergy("a", [
+        { text: "hives", severity: "mild", code: `${SNOMED}255604002>` },
+      ]),
     );
     assert.deepEqual(severityOf(ranked), ["mild", undefined]);
   });
@@ -164,7 +171,11 @@ describe("an allergy entry shows the most severe severity its members state (C6b
     assert.deepEqual(severityOf(store), ["mild", undefined]);
     // The refuted member's severe reaction alone: nothing is shown.
     const alone = await podOf(
-      allergy("refuted", [{ text: "anaphylaxis", severity: "severe" }], 'cascade:verificationStatus "refuted"'),
+      allergy(
+        "refuted",
+        [{ text: "anaphylaxis", severity: "severe" }],
+        'cascade:verificationStatus "refuted"',
+      ),
     );
     assert.deepEqual(severityOf(alone), [undefined, undefined]);
   });
@@ -218,15 +229,14 @@ describe("an allergy entry shows the most severe severity its members state (C6b
     );
     // An allergy-level code with no word is a severity not ranked, never dropped.
     const unranked = await podOf(
-      allergy(
-        "a",
-        [],
-        `cascade:severityCodeStatedForAllergy ${UNRANKED}`,
-      ),
+      allergy("a", [], `cascade:severityCodeStatedForAllergy ${UNRANKED}`),
     );
     assert.deepEqual(severityOf(unranked), [undefined, true]);
     const shown = new EntryCalls(unranked.db);
-    const [unrankedRow] = shown.entries({ kind: "allergy", fields: ["id"] }).items;
+    const [unrankedRow] = shown.entries({
+      kind: "allergy",
+      fields: ["id"],
+    }).items;
     const unrankedMember = (
       shown.entry(unrankedRow!.id!, { include: ["members"] }) as unknown as {
         members: Loose[];
@@ -280,7 +290,10 @@ describe("an allergy entry shows the most severe severity its members state (C6b
       .review()
       .filter(({ kind }) => kind === "severity-disagrees");
     assert.equal(items.length, 1);
-    assert.deepEqual(items[0]?.names, ["urn:x:a"]);
+    assert.deepEqual(
+      items[0]?.names.map(({ iri }) => iri),
+      ["urn:x:a"],
+    );
     const [entry] = new EntryCalls(store.db).entries({
       kind: "allergy",
       fields: ["id"],
@@ -349,24 +362,6 @@ describe("an allergy entry shows the most severe severity its members state (C6b
       new EntryCalls(store.db).entries({ kind: "allergy", limit: 9 }).items
         .length,
       9,
-    );
-  });
-});
-
-describe("a reaction's severity is read from the store's own statements", () => {
-  let store: PodStore;
-  before(async () => {
-    store = await podOf(
-      allergy("a", [{ text: "hives", severity: "mild" }]),
-    );
-  });
-  it("is stored on the entry row, as the vocabulary's cascade:topSeverity", () => {
-    const row = store.db
-      .prepare("SELECT severity, severity_not_ranked FROM entry")
-      .get();
-    assert.deepEqual(
-      [row?.["severity"], row?.["severity_not_ranked"]],
-      ["mild", 0],
     );
   });
 });

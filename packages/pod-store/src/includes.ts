@@ -137,6 +137,8 @@ const OWN = [
   "kind",
   "status",
   "criticality",
+  "severity",
+  "severityNotRanked",
   "abatement",
   "sources",
   "codes",
@@ -263,13 +265,58 @@ export interface DosageShown {
   readonly periodUnit?: string;
 }
 
+/**
+ * One reaction of an allergy's version (`cascade:reaction`), each value as its version states it and left out when it
+ * states none: the signs and symptoms, the severity as a word and as the source's own code (a code with no word beside it
+ * is a severity not ranked), when it began, a description and the notes added to it. No reaction is given another's
+ * severity, nor the allergy's.
+ */
+export interface ReactionShown {
+  /** The reaction's node, by its full name: what tells two reactions of one version apart, as a fact's `node` does. */
+  readonly node: string;
+  readonly manifestationTexts?: readonly string[];
+  readonly manifestationCodes?: readonly string[];
+  readonly manifestationCodesInOtherSystem?: readonly string[];
+  readonly severity?: string;
+  readonly severityCode?: string;
+  readonly onset?: string;
+  readonly description?: string;
+  readonly notes?: readonly string[];
+}
+
 /** What `entry(id)` gives of a member, with its own fields and where it came from. */
 export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   /** A medication's structured dosages, in the order of their nodes' names; left out when it states none. */
   readonly dosages?: readonly DosageShown[];
+  /** An allergy's reactions, in the order of their nodes' names; left out when it states none. */
+  readonly reactions?: readonly ReactionShown[];
+  /** The severity the allergy's source stated of the allergy itself (C-CDA's, directly under it); left out when it states none. */
+  readonly severityStatedForAllergy?: string;
+  /** The code the source gave for it, its IRI; with no `severityStatedForAllergy` beside it, a severity not ranked. */
+  readonly severityCodeStatedForAllergy?: string;
 }
+
+/** What each property of a reaction gives of `ReactionShown`, by its key. */
+const REACTION = {
+  manifestationTexts: "cascade:reactionManifestationText",
+  manifestationCodes: "cascade:reactionManifestationCode",
+  manifestationCodesInOtherSystem:
+    "cascade:reactionManifestationCodeInOtherSystem",
+  severity: "cascade:reactionSeverity",
+  severityCode: "cascade:reactionSeverityCode",
+  onset: "cascade:onsetDate",
+  description: "cascade:reactionDescription",
+  notes: "cascade:addedNoteText",
+} as const;
+
+/** The terms of a version that an allergy's reactions and its own severity come from. */
+const REACTIONS = [
+  "cascade:reaction",
+  "cascade:severityStatedForAllergy",
+  "cascade:severityCodeStatedForAllergy",
+];
 
 /** Each property of a structured dosage `DosageShown` gives, by its key. */
 const DOSAGE = {
@@ -793,6 +840,17 @@ export class Includes {
               : [version],
           ),
     );
+    // With `fields`, a member holds the reactions and the severity stated for the allergy only with a term of them asked.
+    const reactions = this.#reactionsOf(
+      only !== undefined && !only.some((term) => REACTIONS.includes(term))
+        ? []
+        : all.flatMap(({ record, version }) =>
+            version === null ||
+            kindOf.get(record) !== "cascade:AllergyOrIntolerance"
+              ? []
+              : [version],
+          ),
+    );
     const from = withFrom
       ? this.#facts.recordsFrom(
           records,
@@ -830,6 +888,7 @@ export class Includes {
               ...(member.version === null || !dosages.has(member.version)
                 ? {}
                 : { dosages: dosages.get(member.version) }),
+              ...(member.version === null ? {} : reactions.get(member.version)),
             };
           })
           .sort((a, b) => Number(b.lead) - Number(a.lead)),
@@ -966,6 +1025,94 @@ export class Includes {
         }),
       );
       if (shown.length > 0) found.set(version, shown);
+    }
+    return found;
+  }
+
+  /**
+   * Each of `versions`' reactions (`ReactionShown`), and the severity it states for the allergy itself, by version: two
+   * queries for all of them, one for the versions' own statements and one for every reaction node's.
+   */
+  #reactionsOf(
+    versions: readonly string[],
+  ): Map<
+    string,
+    Pick<
+      MemberIncluded,
+      "reactions" | "severityStatedForAllergy" | "severityCodeStatedForAllergy"
+    >
+  > {
+    const found = new Map<
+      string,
+      Pick<
+        MemberIncluded,
+        | "reactions"
+        | "severityStatedForAllergy"
+        | "severityCodeStatedForAllergy"
+      >
+    >();
+    const own = this.#statementsOf(versions, REACTIONS);
+    const links = (version: string): Row[] =>
+      (own.get(version) ?? []).filter(
+        (each) => each["predicate"] === "cascade:reaction" && isNode(each),
+      );
+    const nodes = this.#statementsOf(
+      versions.flatMap((version) =>
+        links(version).map((each) => String(each["object"])),
+      ),
+    );
+    const valuesOf = (subject: string, term: string): string[] =>
+      (nodes.get(subject) ?? [])
+        .filter((each) => each["predicate"] === term)
+        .map(objectOf);
+    for (const version of versions) {
+      const said = (term: string): string | undefined => {
+        const one = (own.get(version) ?? []).find(
+          (each) => each["predicate"] === term,
+        );
+        return one === undefined ? undefined : objectOf(one);
+      };
+      const shown = links(version).map((link): ReactionShown => {
+        const node = String(link["object"]);
+        const one = (key: string, term: string) => {
+          const [value] = valuesOf(node, term);
+          return value === undefined ? {} : { [key]: value };
+        };
+        const all = (key: string, term: string) => {
+          const values = valuesOf(node, term);
+          return values.length === 0 ? {} : { [key]: values };
+        };
+        return {
+          node: long(node),
+          ...all("manifestationTexts", REACTION.manifestationTexts),
+          ...all("manifestationCodes", REACTION.manifestationCodes),
+          ...all(
+            "manifestationCodesInOtherSystem",
+            REACTION.manifestationCodesInOtherSystem,
+          ),
+          ...one("severity", REACTION.severity),
+          ...one("severityCode", REACTION.severityCode),
+          ...one("onset", REACTION.onset),
+          ...one("description", REACTION.description),
+          ...all("notes", REACTION.notes),
+        };
+      });
+      const forAllergy = said("cascade:severityStatedForAllergy");
+      const codeForAllergy = said("cascade:severityCodeStatedForAllergy");
+      if (
+        shown.length > 0 ||
+        forAllergy !== undefined ||
+        codeForAllergy !== undefined
+      )
+        found.set(version, {
+          ...(shown.length === 0 ? {} : { reactions: shown }),
+          ...(forAllergy === undefined
+            ? {}
+            : { severityStatedForAllergy: forAllergy }),
+          ...(codeForAllergy === undefined
+            ? {}
+            : { severityCodeStatedForAllergy: codeForAllergy }),
+        });
     }
     return found;
   }

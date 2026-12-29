@@ -114,6 +114,18 @@ export interface DosageShown {
   readonly periodUnit?: string;
 }
 
+export interface ReactionShown {
+  readonly node: string;
+  readonly manifestationTexts?: readonly string[];
+  readonly manifestationCodes?: readonly string[];
+  readonly manifestationCodesInOtherSystem?: readonly string[];
+  readonly severity?: string;
+  readonly severityCode?: string;
+  readonly onset?: string;
+  readonly description?: string;
+  readonly notes?: readonly string[];
+}
+
 export interface MemberRead {
   readonly record: string;
   readonly revision: string | null;
@@ -134,6 +146,9 @@ export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   readonly dosages?: readonly DosageShown[];
+  readonly reactions?: readonly ReactionShown[];
+  readonly severityStatedForAllergy?: string;
+  readonly severityCodeStatedForAllergy?: string;
 }
 
 export type MedicationHistory = {
@@ -249,6 +264,8 @@ export interface EntrySummary {
   readonly takingAnswer?: TakingAnswer;
   readonly supplement?: true;
   readonly criticality?: string;
+  readonly severity?: string;
+  readonly severityNotRanked?: true;
   readonly date?: string;
   readonly abatement?: string;
   readonly sources?: number;
@@ -296,6 +313,8 @@ export interface EntryListed {
   readonly name: string | null;
   readonly status: string | null;
   readonly criticality: string | null;
+  readonly severity: string | null;
+  readonly severityNotRanked: boolean;
   readonly date: string | null;
   readonly sources: number;
   readonly codes: readonly string[];

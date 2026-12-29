@@ -142,11 +142,10 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
           "severity",
           "severity_not_ranked",
           "date",
-        ].map(
-          (column) =>
-            column === "iri" || column === "lead"
-              ? long(String(row[column]))
-              : String(row[column] ?? ""),
+        ].map((column) =>
+          column === "iri" || column === "lead"
+            ? long(String(row[column]))
+            : String(row[column] ?? ""),
         ),
         newest?.answer ?? "",
         newest?.saidBy ?? "",

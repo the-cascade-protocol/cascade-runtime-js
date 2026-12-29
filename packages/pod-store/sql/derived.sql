@@ -123,6 +123,11 @@ CREATE TABLE IF NOT EXISTS entry (
   name_key    TEXT,
   status      TEXT,
   criticality TEXT,
+  -- An allergy's most severe severity (the vocabulary's queries/derivations/top-severities.rq, cascade:topSeverity): the
+  -- most severe word any positive member's current version states, on a reaction or for the allergy; none when none does.
+  severity    TEXT,
+  -- 1 when such a member states a severity code no word ranks (cascade:topSeverityNotRanked), else 0.
+  severity_not_ranked INTEGER NOT NULL DEFAULT 0,
   -- The date the entry sorts by: the one stated by the member the ladder ranks first among those that state one (C7).
   date        TEXT,
   -- The date as a UTC instant (src/instant.ts dateKey), which `sort=date` orders by: a year or a month reads as its first

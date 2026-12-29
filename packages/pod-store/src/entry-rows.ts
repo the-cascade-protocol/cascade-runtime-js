@@ -257,6 +257,10 @@ export interface EntryRow {
   readonly name: string | null;
   readonly status: string | null;
   readonly criticality: string | null;
+  /** An allergy's most severe severity, the most severe any positive member's current version states (C6b); none when none does. */
+  readonly severity: string | null;
+  /** Whether a positive member's current version states a severity no word ranks (C6b). */
+  readonly severityNotRanked: boolean;
   readonly date: string | null;
   /** The member the date comes from, or null when no member states one. */
   readonly dateFrom: string | null;
@@ -360,6 +364,51 @@ const CLASSED = [
   "cascade:supplement",
 ];
 
+/** Severities from the most severe: an allergy entry shows the most severe any positive member states. */
+const SEVERITY = ["severe", "moderate", "mild"];
+
+/**
+ * What a member's current version states of severity: each ranked word it states on a reaction or for the allergy, and a
+ * `null` for each severity stated as a code with no word beside it (a severity not ranked), by the member's record.
+ */
+type Severities = readonly (string | null)[];
+
+/** `Severities` by record, from the rows of the severity query: a reaction's own word and code, and the allergy's, kept apart. */
+function severitiesOf(
+  rows: readonly Record<string, unknown>[],
+): Map<string, Severities> {
+  const found = new Map<
+    string,
+    Map<string, { words: string[]; coded: boolean }>
+  >();
+  for (const row of rows) {
+    const record = String(row["record"]);
+    const of = found.get(record) ?? new Map();
+    found.set(record, of);
+    // A reaction's statements are its node's; the allergy's own are one group of their own.
+    const group = row["node"] === null ? "" : String(row["node"]);
+    const stated = of.get(group) ?? { words: [], coded: false };
+    of.set(group, stated);
+    const word =
+      row["predicate"] === "cascade:reactionSeverity" ||
+      row["predicate"] === "cascade:severityStatedForAllergy";
+    if (word) stated.words.push(String(row["object"]));
+    else stated.coded = true;
+  }
+  return new Map(
+    [...found].map(([record, groups]) => [
+      record,
+      [...groups.values()].flatMap(({ words, coded }) =>
+        words.length > 0
+          ? words.filter((word) => SEVERITY.includes(word))
+          : coded
+            ? [null]
+            : [],
+      ),
+    ]),
+  );
+}
+
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
@@ -381,6 +430,7 @@ export class EntryRows {
   readonly #results;
   readonly #inNodes;
   readonly #bounds;
+  readonly #severities;
 
   constructor(readonly db: Database) {
     // The entries a pass works out, in a table of their own, so that each step reads all of them in one query. Each query
@@ -488,10 +538,30 @@ export class EntryRows {
          AND value.predicate IN ('cascade:writtenValue', 'cascade:unitText', 'cascade:ucumUnit')
        GROUP BY picked.version, picked.via, value.predicate`,
     );
+    // The severities an allergy's members' current versions state (queries/derivations/top-severities.rq): each reaction's
+    // word and code, by the node, and the allergy's own, with no node.
+    this.#severities = db.prepare(
+      `SELECT current.record, node.object AS node, said.predicate, said.object
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN record ON record.iri = member.record AND record.kind = '${ALLERGY}'
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN other node ON node.subject = current.version AND node.predicate = 'cascade:reaction'
+       CROSS JOIN other said ON said.subject = node.object
+         AND said.predicate IN ('cascade:reactionSeverity', 'cascade:reactionSeverityCode')
+       UNION ALL
+       SELECT current.record, NULL, said.predicate, said.object
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN record ON record.iri = member.record AND record.kind = '${ALLERGY}'
+       CROSS JOIN current ON current.record = member.record
+       CROSS JOIN other said ON said.subject = current.version
+         AND said.predicate IN ('cascade:severityStatedForAllergy', 'cascade:severityCodeStatedForAllergy')`,
+    );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, negative, supplement, class, test)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, severity, severity_not_ranked, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, negative, supplement, class, test)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -546,6 +616,8 @@ export class EntryRows {
             row.name === null ? null : searchKey(row.name),
             row.status,
             row.criticality,
+            row.severity,
+            row.severityNotRanked ? 1 : 0,
             row.date,
             row.date === null ? null : dateKey(row.date),
             row.dateFrom,
@@ -628,6 +700,7 @@ export class EntryRows {
           { code: String(row["object"]), datatype: String(row["datatype"]) },
         ]);
     }
+    const severities = severitiesOf(this.#severities.all());
     const answered = new Set(
       this.#answered.all(...TAKING_VERDICTS).map((row) => String(row["entry"])),
     );
@@ -637,8 +710,13 @@ export class EntryRows {
     for (const [entry, of] of members) {
       written.set(entry, of);
       rows.set(entry, {
-        ...rowOf(entry, of, befores.get(entry) ?? [], (member) =>
-          valuesOf(member.kind, said.get(member.version) ?? new Map()),
+        ...rowOf(
+          entry,
+          of,
+          befores.get(entry) ?? [],
+          (member) =>
+            valuesOf(member.kind, said.get(member.version) ?? new Map()),
+          severities,
         ),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
@@ -857,6 +935,7 @@ function rowOf(
   members: readonly Member[],
   befores: readonly Before[],
   read: (member: Member) => Values | undefined,
+  severities: ReadonlyMap<string, Severities>,
 ): EntryRow {
   const [first] = members as [Member, ...Member[]];
   const values = new Map(
@@ -900,6 +979,17 @@ function rowOf(
     .map((member) => values.get(member.record)?.criticality)
     .filter((each): each is string => each != null)
     .sort((a, b) => rank(a) - rank(b))[0];
+  // The most severe severity any member states, and whether one could not be ranked (C6b), but one a member that says no
+  // states: the negatives that count for an allergy are a refuted verification status and a none-known code, as
+  // top-severities.rq names them.
+  const severe = members
+    .filter(
+      (member) =>
+        member.noneKnownCode === 0 &&
+        values.get(member.record)?.verification !== "refuted",
+    )
+    .flatMap((member) => severities.get(member.record) ?? []);
+  const top = SEVERITY.find((word) => severe.some((each) => each === word));
   return {
     iri: entry,
     kind: first.kind,
@@ -912,6 +1002,8 @@ function rowOf(
           ? "refuted"
           : stated.status,
     criticality: critical ?? null,
+    severity: top ?? null,
+    severityNotRanked: severe.some((each) => each === null),
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     dateFrom: dated?.record ?? null,
     statusFrom: stating?.record ?? null,
