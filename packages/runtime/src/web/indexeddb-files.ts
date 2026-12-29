@@ -1,4 +1,5 @@
 import { type Files, relative } from "../files.js";
+import { UnreadablePath } from "../refusal.js";
 
 const STORE = "files";
 
@@ -100,8 +101,19 @@ export class IndexedDbFiles implements Files {
     return created;
   }
 
-  /** Nothing but a file is ever at a path of a database. */
-  async checkPath(): Promise<void> {}
+  /** Throws an `UnreadablePath` for a value that is no file's bytes, as another program can store: `read` gives none for it, and `writeNew` takes it for a file. */
+  async checkPath(pathOrIri: string): Promise<void> {
+    const path = relative(this, pathOrIri);
+    const store = this.#database.transaction(STORE).objectStore(STORE);
+    const [key, value] = await Promise.all([
+      settled(store.getKey(path)),
+      settled<unknown>(store.get(path)),
+    ]);
+    if (key !== undefined && !(value instanceof Uint8Array))
+      throw new UnreadablePath(
+        `something that is no file is at ${path}, where the pod keeps a file: nothing was changed. Remove it from the pod's database, then open the pod again.`,
+      );
+  }
 
   /** Writes the file only when it holds `holds`, none when undefined: the look and the write are one transaction. */
   async replace(

@@ -1285,8 +1285,9 @@ export class SealedIndex {
    * the start when another opening writes the pod while it opens. An index file another opening removed always shows at
    * the next look, as a later index: one that cannot be read is looked at once more, and the pod refused when nothing
    * changed. A claim lost to another opening does not, when that one failed and took its claim away between two looks: on
-   * files that hold nothing but files at a path (`checkPath`), it was there, so the claim is tried again, and this opening
-   * meets for itself whatever the other failed on; on others the pod is refused at the second look that finds nothing.
+   * files that can say what is at a path (`checkPath`), and say that nothing but a file is, it was there, so the claim is
+   * tried again, and this opening meets for itself whatever the other failed on; on others the pod is refused at the
+   * second look that finds nothing.
    */
   static async open(
     files: Files,
@@ -1372,6 +1373,7 @@ export class SealedIndex {
       const upgrading = await SealedIndex.#upgrade(files, current, options);
       if (upgrading !== undefined) return upgrading;
       if (files.checkPath === undefined) lookAgain({}, notClaimed());
+      else await files.checkPath(UPGRADE_CLAIM);
     }
   }
 

@@ -33,6 +33,7 @@ import {
 import { type Files, MemoryFiles, sameBytes } from "../src/files.js";
 import { archivedFiles } from "../src/archives.js";
 import { FolderFiles } from "../src/node/folder-files.js";
+import { IndexedDbFiles } from "../src/web/indexeddb-files.js";
 import { PowerCut } from "./power-cut.js";
 import { Refusal } from "../src/step.js";
 import { layout as vocabularyLayout } from "./vocabulary.js";
@@ -436,6 +437,66 @@ function goneAtFirst(memory: MemoryFiles, gone: { times: number }): Files {
     remove: (paths) => memory.remove(paths),
     list: (folder) => memory.list(folder),
   };
+}
+
+/** A browser's files over the map: as much of IndexedDB as they use, each answer in a turn of its own. */
+async function databaseOver(held: Map<string, unknown>) {
+  type Handler = ((event: object) => void) | undefined;
+  const transaction = () => {
+    const on: { oncomplete?: Handler } = {};
+    let waiting = 0;
+    const asked = (answer: () => unknown) => {
+      const request: Record<string, unknown> = {};
+      waiting += 1;
+      setImmediate(() => {
+        try {
+          request.result = answer();
+          (request.onsuccess as Handler)?.({});
+        } catch (error) {
+          request.error = error;
+          (request.onerror as Handler)?.({
+            preventDefault: () => undefined,
+            stopPropagation: () => undefined,
+          });
+        }
+        waiting -= 1;
+        if (waiting === 0) setImmediate(() => on.oncomplete?.({}));
+      });
+      return request;
+    };
+    const store = {
+      get: (path: string) => asked(() => held.get(path)),
+      getKey: (path: string) =>
+        asked(() => (held.has(path) ? path : undefined)),
+      put: (value: unknown, path: string) => asked(() => held.set(path, value)),
+      delete: (path: string) => asked(() => held.delete(path)),
+      add: (value: unknown, path: string) =>
+        asked(() => {
+          if (held.has(path))
+            throw Object.assign(new Error(), { name: "ConstraintError" });
+          held.set(path, value);
+        }),
+      getAllKeys: (prefix = "") =>
+        asked(() => [...held.keys()].filter((path) => path.startsWith(prefix))),
+    };
+    return Object.assign(on, { objectStore: () => store });
+  };
+  const opening: { onsuccess?: Handler; result: object } = {
+    result: { transaction },
+  };
+  const browser = globalThis as unknown as Record<string, unknown>;
+  browser.IDBKeyRange = { bound: (from: string) => from };
+  browser.indexedDB = {
+    open: () => {
+      setImmediate(() => opening.onsuccess?.({}));
+      return opening;
+    },
+  };
+  try {
+    return await IndexedDbFiles.open("pod", "urn:test:pod/");
+  } finally {
+    delete browser.indexedDB;
+  }
 }
 
 async function outcomeOf(doing: Promise<unknown>): Promise<string> {
@@ -967,10 +1028,10 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       await rm(index, { recursive: true });
       await symlink(join(at, "nowhere"), index, "junction");
       const behindLink = await heldIn(at);
-      assert.match(
-        await outcomeOf(reopened(inFolder())),
-        /^refused: sealed\/index is, or lies behind, a link/,
-      );
+      await assert.rejects(reopened(inFolder()), {
+        code: "unreadable-path",
+        message: /^sealed\/index is, or lies behind, a link/,
+      });
       assert.deepEqual(await heldIn(at), behindLink, "behind a link");
       await rm(index);
       await writeFile(index, "");
@@ -994,6 +1055,27 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       assert.deepEqual(await heldIn(at), claimed, "with a claim left");
       await rm(join(at, SEALED_INDEX, "1"), { recursive: true });
       assert.deepEqual(await readAs(await reopened(files)), WRITTEN);
+    });
+
+    it("refuses a pod in a browser's database with something that is no file at the claim's path, or at its first index's, changing nothing", async () => {
+      for (const path of [UPGRADE_CLAIM, `${SEALED_INDEX}/1`])
+        for (const value of ["no file's bytes", undefined]) {
+          const held = new Map<string, unknown>();
+          const files = await databaseOver(held);
+          await earlierPod(files);
+          held.set(path, value);
+          const before = [...held];
+          await assert.rejects(
+            reopened(files),
+            path === UPGRADE_CLAIM
+              ? {
+                  code: "unreadable-path",
+                  message: /^something that is no file/,
+                }
+              : Refusal,
+          );
+          assert.deepEqual([...held], before, path);
+        }
     });
 
     it("refuses a 1.2 pod whose claim can be neither made nor read, or not taken over, or whose index can be neither written nor found, rather than try without end", async () => {
