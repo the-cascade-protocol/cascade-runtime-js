@@ -917,6 +917,17 @@ const inNodeFrame = (rows: readonly Row[]): Promise<string> =>
   canonical(written(rows, (path) => `urn:cascade:this-node${path}`));
 
 /**
+ * A node merged into an earlier sibling of one name (the converter's `Merge`): the link it hangs from, the blank node that
+ * was kept and the one merged away, and the kept node's name from the version, the steps of `namedNodes`' names after `#`.
+ */
+export interface NodeMerge {
+  readonly link: string;
+  readonly kept: string;
+  readonly merged: string;
+  readonly name: string;
+}
+
+/**
  * The triples of a version whose nested nodes are blank nodes, the version written `urn:cascade:this-version`, with
  * each node named by cascade:NestedNodeNamingRule (runtime/naming.feature N3): `urn:cascade:this-version#`, then the
  * steps from the version, a hyphen between each. A node's step is `padded-` or `absent-` and the local name of the
@@ -927,6 +938,17 @@ const inNodeFrame = (rows: readonly Row[]): Promise<string> =>
  * returned as it came, so the name of the result is `versionName`'s.
  */
 export async function namedNodes(triples: Iterable<Triple>): Promise<Triple[]> {
+  return (await nodeNames(triples)).triples;
+}
+
+/**
+ * `namedNodes`, and each node it merged into an earlier sibling, outermost first, as the converter says them: the merge
+ * of two nodes never happens unsaid, though what the caller does with it is the caller's. A node merged away has the
+ * merges inside it dropped with it. Input no version can name is a `Refusal`.
+ */
+export async function nodeNames(
+  triples: Iterable<Triple>,
+): Promise<{ triples: Triple[]; merged: NodeMerge[] }> {
   const bySubject = new Map<string, Triple[]>();
   const blanks = new Set<string>();
   const parent = new Map<string, string>();
@@ -949,11 +971,11 @@ export async function namedNodes(triples: Iterable<Triple>): Promise<Triple[]> {
     bySubject.get(subjectKey)?.push(triple);
     if (object.termType === "BlankNode") {
       if (parent.has(object.value))
-        throw new Error(
+        throw new Refusal(
           "a blank node linked from two places: no two parents share a node",
         );
       if (subject.termType !== "BlankNode" && subject.value !== THIS_VERSION)
-        throw new Error(
+        throw new Refusal(
           "a node is linked from the version or from another node",
         );
       parent.set(object.value, subjectKey);
@@ -963,39 +985,64 @@ export async function namedNodes(triples: Iterable<Triple>): Promise<Triple[]> {
   const down = (term: Written, step: string): Written =>
     isAt(term) ? { path: `-${step}${term.path}` } : term;
 
+  /** The merges of a subject's nodes: each kept node's name is `at`, its path from the subject, `-` and the step. */
+  interface Merges {
+    readonly link: string;
+    readonly kept: string;
+    readonly merged: string;
+    readonly at: string;
+  }
+
   /** The rows of one subject, written as `self`, with the rows of each node under it, each moved down by its step. */
   async function gather(
     subject: Triple[0],
     self: Written,
-  ): Promise<readonly Row[]> {
+  ): Promise<[readonly Row[], Merges[]]> {
     const rows: Row[] = [];
-    const children = new Map<string, readonly Row[]>();
+    const merges: Merges[] = [];
+    const children = new Map<
+      string,
+      { below: readonly Row[]; label: string; inside: Merges[] }
+    >();
     for (const [, predicate, object] of bySubject.get(key(subject)) ?? []) {
       if (object.termType === "BlankNode") {
-        const [step, below] = await settle(object.value, predicate.value);
+        const [step, below, inside] = await settle(
+          object.value,
+          predicate.value,
+        );
         const kept = children.get(step);
-        if (
-          kept !== undefined &&
-          (await inNodeFrame(kept)) !== (await inNodeFrame(below))
-        )
-          throw new Error(`two nodes of one name, ${step}, that differ`);
-        children.set(step, below);
+        if (kept === undefined)
+          children.set(step, { below, label: object.value, inside });
+        else {
+          if ((await inNodeFrame(kept.below)) !== (await inNodeFrame(below)))
+            throw new Refusal(`two nodes of one name, ${step}, that differ`);
+          merges.push({
+            link: predicate.value,
+            kept: kept.label,
+            merged: object.value,
+            at: `-${step}`,
+          });
+        }
         rows.push([self, predicate, { path: `-${step}` }]);
       } else rows.push([self, predicate, object]);
     }
-    for (const [step, below] of children)
+    for (const [step, { below, inside }] of children) {
       for (const [s, p, o] of below)
         rows.push([down(s, step), p, down(o, step)]);
-    return rows;
+      merges.push(
+        ...inside.map((each) => ({ ...each, at: `-${step}${each.at}` })),
+      );
+    }
+    return [rows, merges];
   }
 
-  /** The node's step and its rows, itself written at "" and each node under it by its path. */
+  /** The node's step and its rows, itself written at "" and each node under it by its path, and the merges under it. */
   async function settle(
     node: string,
     link: string,
-  ): Promise<[string, readonly Row[]]> {
+  ): Promise<[string, readonly Row[], Merges[]]> {
     reached.add(`BlankNode:${node}`);
-    const rows = await gather(blank(node), { path: "" });
+    const [rows, merges] = await gather(blank(node), { path: "" });
     if (link === PADDED_DATE_TIME || link === VALUE_ABSENT_FOR_REASON) {
       const padded = link === PADDED_DATE_TIME;
       const props = (bySubject.get(`BlankNode:${node}`) ?? [])
@@ -1007,29 +1054,37 @@ export async function namedNodes(triples: Iterable<Triple>): Promise<Triple[]> {
         .map(([, , o]) => o);
       const [only] = props;
       if (props.length !== 1 || only?.termType !== "NamedNode")
-        throw new Error(
+        throw new Refusal(
           "a padded time or an absent value that names no one property has no name",
         );
       return [
         `${padded ? "padded-" : "absent-"}${localName(only.value)}`,
         rows,
+        merges,
       ];
     }
     const text = new TextEncoder().encode(await inNodeFrame(rows));
     const hash = base64url(await sha256(text)).slice(0, NODE_HASH_LENGTH);
-    return [`${kebab(localName(link))}-${hash}`, rows];
+    return [`${kebab(localName(link))}-${hash}`, rows, merges];
   }
 
   const rows: Row[] = [];
-  for (const subject of subjects)
-    rows.push(...(await gather(subject, subject)));
+  const merges: Merges[] = [];
+  for (const subject of subjects) {
+    const [more, said] = await gather(subject, subject);
+    rows.push(...more);
+    merges.push(...said);
+  }
   for (const node of blanks)
     if (!reached.has(`BlankNode:${node}`))
-      throw new Error("a node that no version links");
+      throw new Refusal("a node that no version links");
   const named = written(rows, (path) => `${THIS_VERSION}#${path.slice(1)}`);
   const seen = new Set<string>();
-  return named.filter(([subject, predicate, object]) => {
-    const line = JSON.stringify([subject, predicate.value, object]);
-    return !seen.has(line) && seen.add(line);
-  });
+  return {
+    triples: named.filter(([subject, predicate, object]) => {
+      const line = JSON.stringify([subject, predicate.value, object]);
+      return !seen.has(line) && seen.add(line);
+    }),
+    merged: merges.map(({ at, ...merge }) => ({ ...merge, name: at.slice(1) })),
+  };
 }
