@@ -391,7 +391,7 @@ describe("a panel's members (rule C6d)", () => {
     );
   });
 
-  // Two times pair only when they have the same datatype and are equal (C6d).
+  // Where a panel names more than one of either, two times pair only when they have the same datatype and are equal (C6d).
   const timed = (name: string, code: string, time: string, type: string) =>
     observation(
       name,
@@ -431,31 +431,39 @@ describe("a panel's members (rule C6d)", () => {
       );
   });
 
-  it("pairs a panel's only systolic and diastolic when their times are the same time, and none otherwise", async () => {
-    for (const [first, second, type, pairs] of [
+  it("pairs a panel's only systolic and diastolic whatever their times, or with none", async () => {
+    for (const [first, second] of [
       [
-        "2026-03-02T07:30:00Z",
-        "2026-03-02T07:30:00+00:00",
-        ["dateTime", "dateTime"],
-        1,
+        ["2026-03-02T07:30:00Z", "dateTime"],
+        ["2026-03-02T07:45:00Z", "dateTime"],
       ],
       [
-        "2026-03-02T07:30:00Z",
-        "2026-03-02T07:45:00Z",
-        ["dateTime", "dateTime"],
-        0,
+        ["2026-03-02", "date"],
+        ["2026-03-02T07:30:00Z", "dateTime"],
       ],
-      ["2026-03-02", "2026-03-02T07:30:00Z", ["date", "dateTime"], 0],
-      ["2026-03-02", "2026-03-02", ["date", "date"], 1],
+      [["2026-03-02T07:30:00Z", "dateTime"], undefined],
+      [undefined, undefined],
     ] as const) {
+      const reading = (
+        name: string,
+        code: string,
+        time: readonly [string, string] | undefined,
+      ) =>
+        time === undefined
+          ? observation(
+              name,
+              `cascade:testName "${name}" ; cascade:testCode ${code}`,
+            )
+          : timed(name, code, time[0], time[1]);
       const store = await podOf(
-        `${timed("s1", SYSTOLIC, first, type[0])}
-         ${timed("d1", DIASTOLIC, second, type[1])}
+        `${reading("s1", SYSTOLIC, first)}
+         ${reading("d1", DIASTOLIC, second)}
          ${panel("vitals", ["s1", "d1"])}`,
       );
       assert.equal(
         named(store).filter(({ pairedDiastolic }) => pairedDiastolic).length,
-        pairs,
+        1,
+        `${first?.[0]} and ${second?.[0]}`,
       );
     }
   });

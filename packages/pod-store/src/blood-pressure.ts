@@ -180,17 +180,8 @@ export class BloodPressure {
         for (const diastolic of diastolics) {
           if (systolic === diastolic || shared(systolic) || shared(diastolic))
             continue;
-          const sTimes = bp(systolic)?.times ?? [];
-          const dTimes = bp(diastolic)?.times ?? [];
-          // Where a member states no time there is nothing to compare; where both state some, one of each is the same time.
-          const only =
-            systolics.length === 1 &&
-            diastolics.length === 1 &&
-            (sTimes.length === 0 ||
-              dTimes.length === 0 ||
-              sTimes.some((time) =>
-                dTimes.some((other) => sameTime(time, other)),
-              ));
+          // The panel's one of each pairs whatever their times; more than one of either is decided by the time.
+          const only = systolics.length === 1 && diastolics.length === 1;
           const alone = (bp(systolic)?.times ?? []).some(
             (time) =>
               (bp(diastolic)?.times ?? []).some((other) =>
