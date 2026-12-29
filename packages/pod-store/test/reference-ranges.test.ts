@@ -98,7 +98,7 @@ const rowOf = (store: PodStore): Loose => {
     kind: "lab-result",
     fields: ["id", "value", "unit", ...RANGE_FIELDS],
   }).items as unknown as Loose[];
-  const { id: _id, ...rest } = row ?? {};
+  const { id: _id, ref: _ref, name: _name, ...rest } = row ?? {};
   return rest;
 };
 
@@ -111,6 +111,9 @@ const rangesOf = (store: PodStore): Loose[] => {
   };
   return entry.members[0]?.ranges ?? [];
 };
+
+const compareNames = (a: Loose, b: Loose) =>
+  String(a["name"]).localeCompare(String(b["name"]));
 
 const NORMAL = { low: ["3.5", "mmol/L"], high: ["5.1", "mmol/L"] } as const;
 const CRITICAL = {
@@ -445,11 +448,13 @@ describe("the other reads of a result give the row's range and the count", () =>
     }).items;
     const results = (report as unknown as { results: Loose[] }).results;
     assert.deepEqual(
-      results.map((each) => [
-        each["rangeLow"],
-        each["rangeText"],
-        each["rangeCount"],
-      ]),
+      results
+        .sort((a, b) => compareNames(a, b))
+        .map((each) => [
+          each["rangeLow"],
+          each["rangeText"],
+          each["rangeCount"],
+        ]),
       [
         ["3.5", "3.5-5.1", undefined],
         [undefined, undefined, 2],

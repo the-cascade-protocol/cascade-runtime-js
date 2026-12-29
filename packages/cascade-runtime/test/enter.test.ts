@@ -781,6 +781,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
           kind: "lab-result",
           fields: {
             testName: "Potassium",
+            resultValueKind: `${CASCADE}TextResultValue`,
             resultValueText: "5.9",
             workflowStatus: "final",
           },

@@ -305,8 +305,15 @@ export interface EntryRow {
     | null;
   /** A lab result's test key (`test-key.ts`), from its lead's current version; none for one with no key and any other kind. */
   readonly test: string | null;
-  /** A lab result's reference range: each bound's written value and unit, as the lab results view gives them. */
+  /**
+   * A lab result's row range (row-ranges.rq, C6c): the node of the one range its lead's current version states that is
+   * normal for everyone, when it states exactly one, with its text and each bound's written value and unit; else none of
+   * these, and, when the version states ranges, how many.
+   */
   readonly range: {
+    readonly node: string | null;
+    readonly text: string | null;
+    readonly count: number | null;
     readonly low: string | null;
     readonly lowUnit: string | null;
     readonly high: string | null;
@@ -346,6 +353,15 @@ const NODES = [
   "resultRatioDenominator",
   "resultValueRangeLow",
   "resultValueRangeHigh",
+];
+
+/**
+ * The codes of a range's type that make it normal (row-ranges.rq): the vocabulary's FHIR referencerange-meaning normal, and
+ * HL7 v3 ObservationInterpretation's N, which a C-CDA range's interpretationCode carries.
+ */
+const NORMAL_RANGE_CODES = [
+  "https://ns.cascadeprotocol.org/codes/referencerange-meaning/normal",
+  "https://ns.cascadeprotocol.org/codes/observationinterpretation/N",
 ];
 
 /** The class of a lab result, whose entries have a reference range. */
@@ -429,7 +445,8 @@ export class EntryRows {
   readonly #references;
   readonly #results;
   readonly #inNodes;
-  readonly #bounds;
+  readonly #ranges;
+  readonly #rowRanges;
   readonly #severities;
 
   constructor(readonly db: Database) {
@@ -525,18 +542,44 @@ export class EntryRows {
          AND value.predicate IN ('cascade:writtenValue', 'cascade:quantityComparator', 'cascade:unitText', 'cascade:ucumUnit')
        GROUP BY node.subject, node.predicate, value.predicate`,
     );
-    // A reference range's bounds, as the lab results view reads them: the first node of each bound (by its name), and the
-    // first value of each of its properties.
-    this.#bounds = db.prepare(
-      `SELECT picked.version, picked.via, value.predicate AS property, MIN(value.object) AS object
-       FROM (SELECT node.subject AS version, node.predicate AS via, MIN(node.object) AS node
+    // The reference ranges each version states (queries/derivations/row-ranges.rq, C6c): how many, how many are normal for
+    // everyone (a normal type code or no type term at all, and no population and no age), and the one that is.
+    this.#ranges = db.prepare(
+      `SELECT found.version, COUNT(*) AS ranges, SUM(found.normal) AS normals,
+              MIN(CASE WHEN found.normal = 1 THEN found.node END) AS only
+       FROM (SELECT DISTINCT range.subject AS version, range.object AS node,
+                    ((EXISTS (SELECT 1 FROM other type INDEXED BY other_subject
+                              WHERE type.subject = range.object AND type.predicate = 'cascade:referenceRangeTypeCode'
+                                AND type.datatype = '' AND type.object IN ('${NORMAL_RANGE_CODES.join("', '")}'))
+                      OR NOT EXISTS (SELECT 1 FROM other type INDEXED BY other_subject
+                                     WHERE type.subject = range.object
+                                       AND type.predicate IN ('cascade:referenceRangeTypeCode', 'cascade:referenceRangeTypeCodeInOtherSystem', 'cascade:referenceRangeTypeText')))
+                     AND NOT EXISTS (SELECT 1 FROM other population INDEXED BY other_subject
+                                     WHERE population.subject = range.object
+                                       AND population.predicate IN ('cascade:referenceRangeAppliesToCode', 'cascade:referenceRangeAppliesToCodeInOtherSystem', 'cascade:referenceRangeAppliesToText', 'cascade:referenceRangeAgeLow', 'cascade:referenceRangeAgeHigh'))) AS normal
              FROM json_each(?) wanted
-             CROSS JOIN other node INDEXED BY other_subject ON node.subject = wanted.value
-               AND node.predicate IN ('cascade:referenceRangeLow', 'cascade:referenceRangeHigh')
-             GROUP BY node.subject, node.predicate) picked
+             CROSS JOIN other range INDEXED BY other_subject ON range.subject = wanted.value
+               AND range.predicate = 'cascade:referenceRange') found
+       GROUP BY found.version`,
+    );
+    // The text and the bounds of the row ranges: each range's own text, and the first node of each bound (by its name) with
+    // the first value of each of its properties.
+    this.#rowRanges = db.prepare(
+      `SELECT wanted.value AS node, '' AS via, said.predicate AS property, MIN(said.object) AS object
+       FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
+         AND said.predicate = 'cascade:referenceRangeText'
+       GROUP BY wanted.value, said.predicate
+       UNION ALL
+       SELECT picked.range, picked.via, value.predicate, MIN(value.object)
+       FROM (SELECT wanted.value AS range, bound.predicate AS via, MIN(bound.object) AS node
+             FROM json_each(?) wanted
+             CROSS JOIN other bound INDEXED BY other_subject ON bound.subject = wanted.value
+               AND bound.predicate IN ('cascade:referenceRangeLow', 'cascade:referenceRangeHigh')
+             GROUP BY wanted.value, bound.predicate) picked
        CROSS JOIN other value INDEXED BY other_subject ON value.subject = picked.node
          AND value.predicate IN ('cascade:writtenValue', 'cascade:unitText', 'cascade:ucumUnit')
-       GROUP BY picked.version, picked.via, value.predicate`,
+       GROUP BY picked.range, picked.via, value.predicate`,
     );
     // The severities an allergy's members' current versions state (queries/derivations/top-severities.rq): each reaction's
     // word and code, by the node, and the allergy's own, with no node.
@@ -560,8 +603,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, severity, severity_not_ranked, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, negative, supplement, class, test)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, severity, severity_not_ranked, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, class, test)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -626,10 +669,13 @@ export class EntryRows {
             row.result.value,
             row.result.unit,
             row.result.flag,
+            row.range.node,
+            row.range.text,
             row.range.low,
             row.range.lowUnit,
             row.range.high,
             row.range.highUnit,
+            row.range.count,
             row.sources,
             row.answered ? 1 : 0,
             row.entered ? 1 : 0,
@@ -831,29 +877,54 @@ export class EntryRows {
           .map(({ leadVersion }) => leadVersion),
       ),
     ]);
-    const bounds = new Map<string, Map<string, unknown>>();
-    for (const row of labs === "[]" ? [] : this.#bounds.all(labs)) {
-      const version = String(row["version"]);
-      const of = bounds.get(version) ?? new Map<string, unknown>();
-      of.set(`${String(row["via"])} ${String(row["property"])}`, row["object"]);
-      bounds.set(version, of);
+    const counts = new Map<
+      string,
+      { ranges: number; normals: number; only: string | null }
+    >();
+    for (const row of labs === "[]" ? [] : this.#ranges.all(labs))
+      counts.set(String(row["version"]), {
+        ranges: Number(row["ranges"]),
+        normals: Number(row["normals"]),
+        only: row["only"] == null ? null : String(row["only"]),
+      });
+    const rowNodes = [...counts.values()].flatMap(({ normals, only }) =>
+      normals === 1 && only !== null ? [only] : [],
+    );
+    const stated = new Map<string, Map<string, unknown>>();
+    if (rowNodes.length > 0) {
+      const asked = JSON.stringify(rowNodes);
+      for (const row of this.#rowRanges.all(asked, asked)) {
+        const node = String(row["node"]);
+        const of = stated.get(node) ?? new Map<string, unknown>();
+        of.set(
+          `${String(row["via"])} ${String(row["property"])}`,
+          row["object"],
+        );
+        stated.set(node, of);
+      }
     }
     const rangeOf = (row: EntryRow): EntryRow["range"] => {
-      const bound = bounds.get(row.leadVersion);
-      if (bound === undefined) return row.range;
+      const counted = counts.get(row.leadVersion);
+      if (counted === undefined) return row.range;
+      if (counted.normals !== 1 || counted.only === null)
+        return { ...row.range, count: counted.ranges };
+      const own = stated.get(counted.only);
       const at = (via: string, property: string) => {
-        const found = bound.get(`cascade:${via} cascade:${property}`);
+        const found = own?.get(`${via} cascade:${property}`);
         return found == null ? null : String(found);
       };
       return {
-        low: at("referenceRangeLow", "writtenValue"),
+        node: counted.only,
+        count: null,
+        text: at("", "referenceRangeText"),
+        low: at("cascade:referenceRangeLow", "writtenValue"),
         lowUnit:
-          at("referenceRangeLow", "unitText") ??
-          at("referenceRangeLow", "ucumUnit"),
-        high: at("referenceRangeHigh", "writtenValue"),
+          at("cascade:referenceRangeLow", "unitText") ??
+          at("cascade:referenceRangeLow", "ucumUnit"),
+        high: at("cascade:referenceRangeHigh", "writtenValue"),
         highUnit:
-          at("referenceRangeHigh", "unitText") ??
-          at("referenceRangeHigh", "ucumUnit"),
+          at("cascade:referenceRangeHigh", "unitText") ??
+          at("cascade:referenceRangeHigh", "ucumUnit"),
       };
     };
     /** The interpretation codes a version states (`cascade:resultInterpretationCode`, else `cascade:flag`). */
@@ -981,7 +1052,9 @@ function rowOf(
     .sort((a, b) => rank(a) - rank(b))[0];
   // The most severe severity any member states, and whether one could not be ranked (C6b), but one a member that says no
   // states: the negatives that count for an allergy are a refuted verification status and a none-known code, as
-  // top-severities.rq names them.
+  // top-severities.rq names them. For an allergy that is the same set as `positive` above, which criticality takes
+  // (entered-in-error is left out at source and in no entry; not-done, not-taken and planned sit on no allergy); severity
+  // does not use `negative` because the rule it follows names those two, and a rule that names a third is where this changes.
   const severe = members
     .filter(
       (member) =>
@@ -1021,7 +1094,15 @@ function rowOf(
     supplement: false,
     class: null,
     test: null,
-    range: { low: null, lowUnit: null, high: null, highUnit: null },
+    range: {
+      node: null,
+      text: null,
+      count: null,
+      low: null,
+      lowUnit: null,
+      high: null,
+      highUnit: null,
+    },
   };
 }
 

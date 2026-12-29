@@ -790,7 +790,7 @@ export function podApi(
     const store = pod.store;
     return {
       medications: [...store.medicationHistory()] as Row[],
-      labs: [...store.labResults()] as Row[],
+      labs: [...store.labResults()] as unknown as Row[],
     };
   }
 

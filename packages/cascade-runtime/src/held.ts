@@ -431,7 +431,12 @@ function reactionIn(part: Pick<HeldPart, "fields" | "parts">): string {
       : [`onset ${written.get("onsetDate") ?? onset.value}`]),
     ...description.map((it) => `description ${it}`),
     ...notes,
-    ...fieldsIn(part.fields.filter((it) => !taken.has(it) || it === coded)),
+    // A severity code is given only where no word ranks it: beside a word it is noise, and "severity not ranked" needs it.
+    ...fieldsIn(
+      part.fields.filter(
+        (it) => !taken.has(it) || (it === coded && severity === undefined),
+      ),
+    ),
     ...beneath,
   ];
   return `Reaction: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
