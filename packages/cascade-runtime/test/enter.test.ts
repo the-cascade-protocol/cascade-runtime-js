@@ -1175,8 +1175,8 @@ describe("A session enters records as JSON · session.write.enter", () => {
         "dispenseRequest/expectedSupplyDuration writtenValue 30",
       ];
       assert.deepEqual(given(entry(only!.entry).fields), stated);
-      const held = member(only!) as unknown as { facts: unknown };
-      assert.deepEqual(given(held.facts), stated);
+      const held = member(only!) as unknown as { fields: unknown };
+      assert.deepEqual(given(held.fields), stated);
     });
 
     /** The vocabulary's folder, as the runtime under test finds it. */
