@@ -1,0 +1,389 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  statfs,
+} from "node:fs/promises";
+import { join } from "node:path";
+import process, { pid, platform } from "node:process";
+import { sameBytes } from "../files.js";
+import { Refusal } from "../refusal.js";
+import { FolderFiles } from "./folder-files.js";
+
+/** What a lock found in the way is, as far as this process can tell; null for what it cannot. */
+export interface LockSeen {
+  /** Seconds since it was made, by this computer's clock and its maker's. For a person to read: nothing is decided by it. */
+  readonly age: number | null;
+  /** That it was; never that it was not, which nothing here can show. */
+  readonly madeOnThisComputer: true | null;
+  readonly makerRunning: boolean | null;
+}
+
+/** Who holds a lock: digests, numbers and names of its own making alone, for a lock may be synced to other computers. */
+interface Holder {
+  /** What `LockSystem.shows` stated; null where the system can show nothing. */
+  readonly maker: unknown;
+  readonly at: number;
+  /** Random, so that no two locks are the same bytes. */
+  readonly token: string;
+}
+
+/**
+ * How a process shows that it still runs, and how another tells that it has ended. It starts no program, which a host may
+ * forbid (Node's permission model, a sandbox), and opens no connection. What cannot be told is never told as ended.
+ */
+export interface LockSystem {
+  /** Shows, until `end` or until the process ends, that the maker of the lock `name` in the folder runs: what the lock states of it, null for nothing. */
+  shows(
+    folder: string,
+    name: string,
+  ): Promise<{ readonly maker: unknown; readonly end: () => Promise<void> }>;
+  /** What a lock's `maker` tells here: whether it is of this computer, and runs. */
+  seen(
+    folder: string,
+    maker: unknown,
+  ): Promise<Pick<LockSeen, "madeOnThisComputer" | "makerRunning">>;
+}
+
+const UNKNOWN = { madeOnThisComputer: null, makerRunning: null } as const;
+const NOTHING = { maker: null, end: async () => undefined };
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+/** libuv's `UV_FS_O_EXLOCK`, for macOS and for Windows: a file opened so is this handle's alone, until it is closed or its process ends, however it ends. */
+const ALONE =
+  platform === "darwin"
+    ? 0x20 | constants.O_NONBLOCK | constants.O_NOFOLLOW
+    : 0x10000000;
+
+/** Whether no process holds the file alone: true once it was opened alone here, and it is the file `is` asks for; none where that cannot be told. */
+async function free(
+  alone: number,
+  path: string,
+  is: (file: FileSeen) => boolean = () => true,
+): Promise<boolean | undefined> {
+  try {
+    const handle = await open(path, constants.O_RDWR | alone);
+    try {
+      return is(await handle.stat({ bigint: true })) ? true : undefined;
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === "EAGAIN" || code === "EBUSY" ? false : undefined;
+  }
+}
+
+interface FileSeen {
+  readonly ino: bigint;
+  readonly birthtimeNs: bigint;
+}
+
+/** What tells a file from a copy of it, as a sync service or a backup makes: its number on its disk, and when it was made there. */
+const nameOf = ({ ino, birthtimeNs }: FileSeen): string =>
+  `${ino} ${birthtimeNs}`;
+
+/**
+ * Whether the folder is on a disk of this computer, where a file held alone is known to be: on a shared drive another
+ * computer's hold may not be seen. On macOS APFS, by the number `statfs` gives it. Windows names no kind, but resolves a
+ * drive of another computer to a path that begins with two backslashes.
+ */
+async function onOwnDisk(folder: string): Promise<boolean> {
+  if (platform === "win32") return !folder.startsWith("\\\\");
+  return statfs(folder).then(
+    ({ type }) => type === 0x1a,
+    () => false,
+  );
+}
+
+/**
+ * macOS and Windows: the maker holds a file beside the lock alone for as long as it runs, and the system lets go of it
+ * when the process ends, killed or cut by a power loss too. The file is there and held before the lock names it.
+ */
+export const byFile = (
+  alone = ALONE,
+  own: (folder: string) => Promise<boolean> = onOwnDisk,
+): LockSystem => ({
+  async shows(folder, name) {
+    const file = `${name}.${randomBytes(8).toString("hex")}.alive`;
+    const path = join(folder, file);
+    await mkdir(folder, { recursive: true });
+    if (!(await own(folder))) return NOTHING;
+    const handle = await open(
+      path,
+      constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | alone,
+    ).catch(() => undefined);
+    if (handle === undefined) return NOTHING;
+    const end = async () => {
+      await handle.close().catch(() => undefined);
+      await rm(path, { force: true }).catch(() => undefined);
+    };
+    // A system that lets it be opened again holds nothing, and would have this lock taken for a dead one's.
+    if ((await free(alone, path)) !== false) {
+      await end();
+      return NOTHING;
+    }
+    return {
+      maker: { file, is: nameOf(await handle.stat({ bigint: true })) },
+      end,
+    };
+  },
+  async seen(folder, maker) {
+    if (
+      !isObject(maker) ||
+      typeof maker.file !== "string" ||
+      !/^[\w.-]+\.alive$/.test(maker.file) ||
+      !(await own(folder))
+    )
+      return UNKNOWN;
+    const path = join(folder, maker.file);
+    const same = (file: FileSeen) => nameOf(file) === maker.is;
+    const found = await lstat(path, { bigint: true }).catch(() => undefined);
+    if (found === undefined || !same(found)) return UNKNOWN;
+    const isFree = await free(alone, path, same);
+    return {
+      madeOnThisComputer: true,
+      makerRunning: isFree === undefined ? null : !isFree,
+    };
+  },
+});
+
+const readable = (path: string): Promise<string | undefined> =>
+  readFile(path, "utf8").then(
+    (text) => text.trim() || undefined,
+    () => undefined,
+  );
+
+/** When a process started, by its `/proc/<id>/stat`: ticks since the computer started, the 22nd field, counted after the name, which can hold spaces and brackets. */
+export function startInStat(stat: string | undefined): string | undefined {
+  const start = stat?.slice(stat.lastIndexOf(") ") + 2).split(" ")[19];
+  return start !== undefined && /^\d+$/.test(start) ? start : undefined;
+}
+
+/**
+ * Linux, which has no such hold on a file but says of its processes in `/proc`: the maker's id, when it started, and a
+ * digest of what tells this computer, since it started, from every other: what the kernel draws at random then, and the
+ * namespace its process ids are of, as a container's are its own. Neither a computer's name nor the identifier its system
+ * keeps would do: two can share the first, and two made from one disk image both. So a lock from before a restart is
+ * another's too, for it cannot be told from a copy's.
+ */
+export const byProcess = (
+  proc: (path: string) => Promise<string | undefined>,
+  exists: (id: number) => boolean,
+): LockSystem => {
+  const computer = async () => {
+    const boot = await proc("sys/kernel/random/boot_id");
+    const ids = await proc("self/ns/pid");
+    return boot !== undefined &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(boot) &&
+      ids !== undefined &&
+      /^pid:\[\d+\]$/.test(ids)
+      ? createHash("sha256").update(`${boot} ${ids}`).digest("hex")
+      : undefined;
+  };
+  const startOf = async (id: number) => startInStat(await proc(`${id}/stat`));
+  return {
+    async shows() {
+      const [on, started] = await Promise.all([computer(), startOf(pid)]);
+      return on === undefined || started === undefined
+        ? NOTHING
+        : { ...NOTHING, maker: { on, pid, started } };
+    },
+    async seen(_folder, maker) {
+      if (
+        !isObject(maker) ||
+        typeof maker.started !== "string" ||
+        !Number.isSafeInteger(maker.pid) ||
+        (maker.pid as number) <= 0 ||
+        maker.on !== (await computer())
+      )
+        return UNKNOWN;
+      const id = maker.pid as number;
+      const started = exists(id) ? await startOf(id) : "ended";
+      return {
+        madeOnThisComputer: true,
+        makerRunning: started === undefined ? null : started === maker.started,
+      };
+    },
+  };
+};
+
+const LINUX = byProcess(
+  (path) =>
+    path === "self/ns/pid"
+      ? readlink(`/proc/${path}`).catch(() => undefined)
+      : readable(`/proc/${path}`),
+  (id) => {
+    try {
+      process.kill(id, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== "ESRCH";
+    }
+  },
+);
+
+const THIS: LockSystem =
+  platform === "darwin" || platform === "win32"
+    ? byFile()
+    : platform === "linux"
+      ? LINUX
+      : { shows: async () => NOTHING, seen: async () => UNKNOWN };
+
+function holderIn(bytes: Uint8Array | undefined): Partial<Holder> {
+  try {
+    const held: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    return isObject(held) ? held : {};
+  } catch {
+    return {};
+  }
+}
+
+/** What is known of a lock: its maker is known to have ended only as a fact, and a lock that is only old is never taken for that. */
+async function lockSeen(
+  folder: string,
+  bytes: Uint8Array | undefined,
+  system: LockSystem,
+): Promise<LockSeen> {
+  const { maker, at } = holderIn(bytes);
+  return {
+    age: Number.isFinite(at)
+      ? Math.round((Date.now() - Number(at)) / 1000)
+      : null,
+    ...(await system.seen(folder, maker)),
+  };
+}
+
+/** Where a call leaves what it saw of a lock in its way, for the diagnostics of its failure. */
+export interface SeesLock {
+  lock?: LockSeen;
+}
+
+const inProgress = (): Refusal =>
+  new Refusal(
+    "another change to this pod is under way, or one looks unfinished: this one changed nothing; try again, and if no other app or device is changing the pod, clear its lock",
+    { code: "change-in-progress" },
+  );
+
+/** Refuses what is no file where a lock goes: the runtime made none such, and removes none. */
+async function lockIsFile(folder: string, name: string): Promise<boolean> {
+  const found = await lstat(join(folder, name)).catch((error: unknown) => {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw error;
+  });
+  if (found !== undefined && !found.isFile())
+    throw new Refusal(
+      `something that is no file is where the pod's lock goes, ${name} in the folder kept beside the pod: the pod was not changed; move it away and try again`,
+      { code: "unreadable-path" },
+    );
+  return found !== undefined;
+}
+
+/**
+ * Makes the lock, or refuses at once: nothing waits. One whose maker is known to have ended is taken over. The right to do
+ * that is a lock of its own, named by the digest of the one taken over: of the processes that find a lock dead only one
+ * ever holds that right, and it looks again before it removes the lock, so that none removes the lock another has just
+ * made in its place.
+ */
+async function taken(
+  files: FolderFiles,
+  name: string,
+  mine: Uint8Array,
+  seen: SeesLock,
+  system: LockSystem,
+): Promise<void> {
+  if (!(await lockIsFile(files.folder, name)))
+    if (await files.writeNew(name, mine)) return;
+  const there = await files.read(name).catch(() => undefined);
+  seen.lock = await lockSeen(files.folder, there, system);
+  if (there === undefined || seen.lock.makerRunning !== false)
+    throw inProgress();
+  const right = `${name.split(".", 2).join(".")}.${createHash("sha256").update(there).digest("hex").slice(0, 16)}`;
+  await taken(files, right, mine, seen, system);
+  try {
+    if (!sameBytes(await files.read(name), there)) throw inProgress();
+    await rm(join(files.folder, name), { force: true });
+    if (!(await files.writeNew(name, mine))) throw inProgress();
+  } finally {
+    await released(files, right, mine);
+  }
+}
+
+/** Removes the lock while it is this one: a person may have cleared it, and another process made its own. A failure leaves it, for the next change to take over once this process ends. */
+async function released(
+  files: FolderFiles,
+  name: string,
+  mine: Uint8Array,
+): Promise<void> {
+  try {
+    if (sameBytes(await files.read(name), mine))
+      await rm(join(files.folder, name), { force: true });
+  } catch {
+    // Left there: what was changed under it stands.
+  }
+}
+
+/**
+ * Whether a file is what a process killed as it made or took over the lock left: a right to take over, a lock being
+ * written, or what showed that it ran. Whoever holds the lock can remove them: a right is to one dead lock, which is there
+ * no more.
+ */
+const leftBy = (name: string) => (file: string) =>
+  file.startsWith(`${name}.`) &&
+  /^(?:[0-9a-f]{16}(?:\.alive)?|(?:[0-9a-f]{16}\.)?\d+\.\d+\.writing)$/.test(
+    file.slice(name.length + 1),
+  );
+
+/** Removes what killed processes left of the lock, but what a process that runs still holds; one that cannot be removed is in no one's way. */
+async function swept(folder: string, name: string): Promise<void> {
+  const held = await readdir(folder).catch(() => []);
+  for (const left of held.filter(leftBy(name))) {
+    const path = join(folder, left);
+    if (left.endsWith(".alive") && (await free(ALONE, path)) !== true) continue;
+    await rm(path, { force: true }).catch(() => undefined);
+  }
+}
+
+const lockFolder = (folder: string) =>
+  new FolderFiles(folder, undefined, { refuseLinks: true });
+
+/** Runs `run` while the lock `name`, a file of the folder, is held, so that no other process that takes it runs at once. */
+export async function locked<T>(
+  folder: string,
+  name: string,
+  seen: SeesLock,
+  run: () => Promise<T>,
+  system: LockSystem = THIS,
+): Promise<T> {
+  const { maker, end } = await system.shows(folder, name);
+  try {
+    const holder: Holder = { maker, at: Date.now(), token: randomUUID() };
+    const mine = new TextEncoder().encode(`${JSON.stringify(holder)}\n`);
+    const files = lockFolder(folder);
+    await taken(files, name, mine, seen, system);
+    try {
+      await swept(folder, name);
+      return await run();
+    } finally {
+      await released(files, name, mine);
+    }
+  } finally {
+    await end();
+  }
+}
+
+/** Removes the lock, whoever made it, and any right to take it over: what a person decides, where nothing can be proved. */
+export async function lockCleared(folder: string, name: string): Promise<void> {
+  if (await lockIsFile(folder, name))
+    await rm(join(folder, name), { force: true });
+  await swept(folder, name);
+}

@@ -12,6 +12,7 @@ export * from "./diagnostics.js";
 export * from "./encryption.js";
 export * from "./folder-files.js";
 export * from "./git.js";
+export * from "./lock.js";
 export * from "./oxigraph-native.js";
 export * from "./resolver.js";
 export * from "./runtime.js";
