@@ -10,6 +10,7 @@ import {
   openHeader,
   type PodKey,
   readHeader,
+  headerKept,
   heldWhileMaking,
   Refusal,
   replaceHeader,
@@ -241,6 +242,6 @@ export async function changeMethods(
   if (!same(header, changed.bytes)) {
     seen.after = changed.bytes;
     await replaceHeader(files, header, changed.bytes, seen);
-  }
+  } else await headerKept(files, seen);
   return changed.method;
 }

@@ -1092,6 +1092,24 @@ export async function changedHeader(
   }
 }
 
+/**
+ * Shows that a change found in the header already would outlast a power cut, as one whose own storage did not confirm it
+ * may not: throws `Unconfirmed` when it cannot. Files with no flush have nothing to show.
+ */
+export async function headerKept(
+  files: Files,
+  seen: ChangeSeen = { step: "read back" },
+): Promise<void> {
+  if (files.flush === undefined) return;
+  seen.step = "read back";
+  const flushed = await settled(files.flush([HEADER]));
+  if ("error" in flushed)
+    throw unconfirmed(
+      "the change is there, and storage did not confirm it, so a power cut could bring the earlier header back",
+      flushed,
+    );
+}
+
 /** What a call gave, or the error it threw. */
 type Settled<T> =
   | { readonly value: T }
@@ -2012,7 +2030,10 @@ export class SealedIndex {
         );
         renewed = counted.catch(() => undefined);
         await counted;
-        await files.write(HEADER, header);
+        // Only over the header it read: another opening may have taken over a claim held too long, finished the upgrade,
+        // and had its unlock methods changed since, and the header written again would bring back those it was made with.
+        if (!(await replaced(files, HEADER, header, earlier.header, true)))
+          return undefined;
         headerWritten = true;
       }
       const key: PodKey = { ...earlier, version: "1.3", header };

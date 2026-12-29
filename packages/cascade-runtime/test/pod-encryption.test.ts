@@ -641,6 +641,74 @@ describe("Changing how a sealed pod opens · unlockMethods(), addUnlockMethod(),
     assert.deepEqual(await kinds(at), ["key"]);
   });
 
+  it("does not say that a change is there until storage confirms it, however often it is asked", async () => {
+    const at = await copied("not-flushed");
+    const key = newPodKey();
+    const add = () => addUnlockMethod(at, { secret: WORDS }, { key });
+    const added = await add();
+    const fs = createRequire(import.meta.url)("node:fs/promises") as {
+      open: (path: string, flags: unknown) => Promise<unknown>;
+    };
+    const { open } = fs;
+    const opening = mock.method(
+      fs,
+      "open",
+      async (path: string, flags: unknown) => {
+        if (flags === "r+" && path.endsWith("encryption.json"))
+          throw Object.assign(new Error("EIO"), {
+            code: "EIO",
+            syscall: "fsync",
+          });
+        return open(path, flags);
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      for (const time of [1, 2])
+        await assert.rejects(add, { code: "unconfirmed" }, `time ${time}`);
+    } finally {
+      opening.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(await add(), added);
+  });
+
+  it("writes no header once its lock no longer stands, as when the drive was pulled out and put back", async (t) => {
+    if (process.platform !== "darwin") return t.skip("held so on macOS");
+    const at = await copied("pulled-out");
+    const header = await readFile(join(at, HEADER), "utf8");
+    const fs = createRequire(import.meta.url)("node:fs/promises") as {
+      open: (path: string, flags: unknown) => Promise<unknown>;
+    };
+    const { open } = fs;
+    const opening = mock.method(
+      fs,
+      "open",
+      async (path: string, flags: unknown) => {
+        if (/encryption\.json\..*writing$/.test(path)) {
+          const { maker } = JSON.parse(await readFile(lockOf(at), "utf8")) as {
+            maker: { file: string };
+          };
+          const held = join(lockOf(at), "..", maker.file);
+          await rm(held);
+          await writeFile(held, "");
+        }
+        return open(path, flags);
+      },
+    );
+    syncBuiltinESMExports();
+    const key = newPodKey();
+    const add = () => addUnlockMethod(at, { secret: WORDS }, { key });
+    try {
+      await assert.rejects(add, { code: "unconfirmed" });
+    } finally {
+      opening.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(await readFile(join(at, HEADER), "utf8"), header);
+    await add();
+  });
+
   it("refuses a change whose lock was cleared while it was slow, and leaves the header another change wrote since", async () => {
     const at = await copied("slow");
     const [own, key] = [newPodKey(), newPodKey()];
@@ -770,12 +838,37 @@ describe("Changing how a sealed pod opens · unlockMethods(), addUnlockMethod(),
           },
         ],
         [
-          "storage-failed",
+          "unreadable-path",
           () => add(),
           async () => {
             await rm(join(pods, ".answers", basename(at)), { recursive: true });
             await put(join(pods, ".answers", basename(at)), "");
           },
+        ],
+        [
+          "storage-failed",
+          async () => {
+            const fs = createRequire(import.meta.url)("node:fs/promises") as {
+              link: (from: string, to: string) => Promise<void>;
+            };
+            const linking = mock.method(
+              fs,
+              "link",
+              async (from: string, to: string) => {
+                throw Object.assign(new Error(`EIO: i/o error, link '${to}'`), {
+                  code: "EIO",
+                  syscall: "link",
+                  path: from,
+                });
+              },
+            );
+            syncBuiltinESMExports();
+            return add().finally(() => {
+              linking.mock.restore();
+              syncBuiltinESMExports();
+            });
+          },
+          () => rm(join(pods, ".answers", basename(at))),
         ],
       ];
     const never = [

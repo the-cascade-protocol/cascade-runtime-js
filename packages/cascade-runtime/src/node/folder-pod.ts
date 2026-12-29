@@ -178,6 +178,24 @@ async function onPod<T>(
 const beneath = (at: string) =>
   new FolderFiles(at, undefined, { refuseLinks: true });
 
+/**
+ * The pod's files, read only while the lock stands: a header is looked at again just before it is replaced, and a change
+ * whose lock another process may have taken over stops there.
+ */
+function whileHeld(at: string, stands: () => Promise<boolean>): FolderFiles {
+  const files = beneath(at);
+  const read = files.read.bind(files);
+  files.read = async (path) => {
+    if (!(await stands()))
+      throw new Refusal(
+        "the lock on this change no longer stands, as when the pod's drive was pulled out and put back: make the same call again",
+        { code: "change-in-progress" },
+      );
+    return read(path);
+  };
+  return files;
+}
+
 /** The ways the encrypted pod in the folder opens, from its header alone. */
 export const folderMethods = (folder: string): Promise<UnlockMethod[]> =>
   onPod("unlockMethods", folder, { step: "read" }, async (at) =>
@@ -201,11 +219,11 @@ export function changeFolderMethods(
     // Looked at first, so that no lock is left beside a folder that holds no encrypted pod.
     headerHeld(await headerIn(at));
     seen.step = "lock";
-    return locked(besideFolder(at), LOCK, seen, async () => {
+    return locked(besideFolder(at), LOCK, seen, async (stands) => {
       seen.step = "read";
       const header = headerHeld(await headerIn(at));
       return changeMethods(
-        beneath(at),
+        whileHeld(at, stands),
         header,
         opening,
         change,

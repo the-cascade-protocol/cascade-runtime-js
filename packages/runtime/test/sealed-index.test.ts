@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import { promisify } from "node:util";
 import {
+  changedHeader,
   type DeriveKey,
   EncryptedFiles,
   HEADER,
@@ -15,8 +16,10 @@ import {
   newHeader,
   openHeader,
   type PodKey,
+  replaceHeader,
   SEALED_INDEX,
   SealedIndex,
+  unlockMethods,
   UPGRADE_CLAIM,
   Unopened,
 } from "../src/encryption.js";
@@ -1164,6 +1167,51 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       } finally {
         mock.timers.reset();
       }
+    });
+
+    it("leaves the header as it is, when another opening finished the upgrade and had the pod's words changed while this one was about to write its own", async () => {
+      const memory = new MemoryFiles("urn:test:pod/");
+      await earlierPod(memory);
+      let meanwhile: (() => Promise<void>) | undefined = async () => {
+        await reopened(memory, { claimHolds: 0 });
+        const held = (await memory.read(HEADER))!;
+        const { bytes } = await changedHeader(
+          memory,
+          held,
+          SECRET,
+          { replace: unlockMethods(held)[0]!.id!, with: "new words" },
+          derive,
+        );
+        await replaceHeader(memory, held, bytes);
+      };
+      const first = async (path: string) => {
+        if (path !== HEADER) return;
+        const run = meanwhile;
+        meanwhile = undefined;
+        await run?.();
+      };
+      const slow: Files = {
+        ...inPlace(memory),
+        writeNew: (path, bytes) => memory.writeNew(path, bytes),
+        write: async (path, bytes) => {
+          await first(path);
+          return memory.write(path, bytes);
+        },
+        replace: async (path, bytes, holds) => {
+          await first(path);
+          return memory.replace(path, bytes, holds);
+        },
+      };
+      assert.match(await outcomeOf(reopened(slow)), /open it again/);
+      assert.equal(meanwhile, undefined);
+      const key = await openHeader(
+        (await memory.read(HEADER))!,
+        "new words",
+        derive,
+      );
+      const index = await SealedIndex.open(memory, key);
+      const pod = new EncryptedFiles(memory, index.key, { index });
+      assert.deepEqual(await readAs(pod), WRITTEN);
     });
 
     it("upgrades it once when two openings race, and opens it for both", async () => {
