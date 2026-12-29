@@ -353,6 +353,7 @@ export interface ReviewItem {
     | "different-result-values"
     | "different-result-units"
     | "criticality-disagrees"
+    | "severity-disagrees"
     | "judged-different-still-joined"
     | "dates-cannot-tell"
     | "joined-on-one-day"
@@ -2059,7 +2060,7 @@ export class Reads {
 
   /**
    * What `review` lists of the entries themselves, from the rules the vocabulary's queries/reads/review.rq follows: an
-   * entry whose members disagree on an allergy's criticality; one the matcher joined through two kinds of sameness; two
+   * entry whose members disagree on an allergy's criticality or on its severity; one the matcher joined through two kinds of sameness; two
    * records judged different and still joined; two conditions in two entries of one code whose dates cannot tell
    * whether they are one; and a Same of two results on one day (R15).
    */
@@ -2086,6 +2087,42 @@ export class Reads {
         names: members(entry),
       });
     }
+    // An entry whose members state severities of more than one rank (C6b): it names each member whose own most severe is
+    // less severe than the entry's, a member that states none or one that could not be ranked not among them. A negative
+    // member states none that counts.
+    // The negatives that count for an allergy, as queries/derivations/top-severities.rq names them.
+    const positive = `NOT EXISTS (SELECT 1 FROM other no WHERE no.subject = c.version
+         AND ((no.predicate = 'cascade:verificationStatus' AND no.object = 'refuted')
+              OR no.predicate = 'cascade:noneKnownCode'))`;
+    const said = `SELECT c.record, CASE o.object WHEN 'severe' THEN 3 WHEN 'moderate' THEN 2 ELSE 1 END AS rank
+         FROM current c
+         JOIN other o ON o.subject = c.version AND o.predicate = 'cascade:severityStatedForAllergy'
+         WHERE ${positive} AND o.object IN ('mild', 'moderate', 'severe')
+       UNION ALL
+       SELECT c.record, CASE o.object WHEN 'severe' THEN 3 WHEN 'moderate' THEN 2 ELSE 1 END
+         FROM current c
+         JOIN other link ON link.subject = c.version AND link.predicate = 'cascade:reaction'
+         JOIN other o ON o.subject = link.object AND o.predicate = 'cascade:reactionSeverity'
+         WHERE ${positive} AND o.object IN ('mild', 'moderate', 'severe')`;
+    const lessSevere = new Map<string, string[]>();
+    for (const row of db
+      .prepare(
+        `SELECT em.entry, own.record
+         FROM entry JOIN entry_member em ON em.entry = entry.iri
+         JOIN (SELECT record, MAX(rank) AS rank FROM (${said}) GROUP BY record) own ON own.record = em.record
+         WHERE entry.severity IS NOT NULL
+           AND own.rank < CASE entry.severity WHEN 'severe' THEN 3 WHEN 'moderate' THEN 2 ELSE 1 END
+         ORDER BY em.entry, own.record`,
+      )
+      .all()) {
+      const entry = String(row["entry"]);
+      lessSevere.set(entry, [
+        ...(lessSevere.get(entry) ?? []),
+        long(String(row["record"])),
+      ]);
+    }
+    for (const [entry, names] of lessSevere)
+      items.push({ kind: "severity-disagrees", about: long(entry), names });
     // Two records currently different (a counting Different names both, unless no person made it and a person's
     // counting Same names both), each pair once, with the Different of least IRI.
     const different = new Map<string, string>();

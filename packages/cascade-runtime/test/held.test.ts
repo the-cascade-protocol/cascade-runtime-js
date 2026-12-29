@@ -61,6 +61,63 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
     });
   });
 
+  describe("given a reaction, a node of an allergy's version", () => {
+    const reaction = (...fields: [string, string][]) =>
+      heldInWords({
+        part: "reaction",
+        fields: fields.map(([name, value]) => ({ name, value })),
+      });
+
+    it("reads as one line: its signs and symptoms and its severity, then what else it holds, and says a severity no word ranks", () => {
+      assert.deepEqual(
+        [
+          reaction(),
+          reaction(
+            ["reactionManifestationText", "hives"],
+            ["reactionSeverity", "mild"],
+          ),
+          reaction(
+            ["reactionManifestationText", "hives"],
+            ["reactionManifestationText", "itching"],
+            ["reactionSeverityCode", "http://snomed.info/id/371924009"],
+            ["onsetDate", "2026-01-02"],
+            ["reactionDescription", "within minutes"],
+          ),
+        ].flat(),
+        [
+          "Reaction: nothing stated",
+          "Reaction: hives, mild",
+          "Reaction: hives, itching, severity not ranked · onset 2026-01-02 · description within minutes · reaction severity code snomed:371924009",
+        ],
+      );
+    });
+  });
+
+  describe("given a dosage that states nothing but a dose quantity under it, as the pod holds it", () => {
+    it("reads as the dosage and not as a dose of its own, whichever way the facts name the nodes", () => {
+      const rows = [
+        {
+          name: "writtenValue",
+          value: "10",
+          part: "structuredDosage/dosageDoseQuantity",
+          node: "urn:x:rxV#structured-dosage-a1-dosage-dose-quantity-b2",
+          record: "urn:x:rx",
+        },
+        {
+          name: "ucumUnit",
+          value: "mg",
+          part: "structuredDosage/dosageDoseQuantity",
+          node: "urn:x:rxV#structured-dosage-a1-dosage-dose-quantity-b2",
+          record: "urn:x:rx",
+        },
+      ];
+      assert.deepEqual(
+        heldItems(rows, (record) => record).flatMap(heldInWords),
+        ["Dosage: 10 mg"],
+      );
+    });
+  });
+
   describe("given prescriptions imported from a FHIR source, with the facts the pod gives", () => {
     const night = dosage(2, "2026-03-02T21:30Z");
     const day = dosage(1, "2026-03-02T09:15:00Z", { value: 10, unit: "mg" });

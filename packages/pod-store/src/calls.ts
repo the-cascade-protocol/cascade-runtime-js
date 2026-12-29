@@ -351,6 +351,10 @@ export interface EntrySummary {
   /** `true` when the lead's current version says the medication is a supplement; left out otherwise. */
   readonly supplement?: true;
   readonly criticality?: string;
+  /** An allergy's most severe severity, the most severe any positive member states on a reaction or for the allergy (C6b); left out when none does. */
+  readonly severity?: string;
+  /** `true` when a positive member states a severity no word ranks (C6b); left out otherwise. */
+  readonly severityNotRanked?: true;
   readonly date?: string;
   readonly abatement?: string;
   readonly sources?: number;
@@ -415,6 +419,10 @@ export interface EntryListed {
   readonly name: string | null;
   readonly status: string | null;
   readonly criticality: string | null;
+  /** An allergy's most severe severity (C6b); left out when no positive member states one, and for any other kind. */
+  readonly severity?: string;
+  /** `true` when a positive member states a severity no word ranks (C6b); left out otherwise. */
+  readonly severityNotRanked?: true;
   readonly date: string | null;
   /** How many records, one per source's copy, the entry joins. */
   readonly sources: number;
@@ -458,7 +466,14 @@ export interface EntryFact {
 }
 
 /** `GET /entries/{id}`: the entry as a list shows it, and each member, its lead's first. */
-export interface EntryShown extends EntryListed {
+export interface EntryShown extends Omit<
+  EntryListed,
+  "severity" | "severityNotRanked"
+> {
+  /** An allergy's most severe severity (C6b); none when no positive member states one, and for any other kind. */
+  readonly severity: string | null;
+  /** Whether a positive member states a severity no word ranks (C6b). */
+  readonly severityNotRanked: boolean;
   /** The member the status comes from (C6), or null when no member states one. */
   readonly statusFrom: string | null;
   /** A condition's abatement date, from the member its status comes from. */
@@ -508,7 +523,7 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * What `fields` takes besides the name of a term the entry's lead's current version states: the short words `id` and
- * `kind` (the entry's full name and kind word), `status`, `criticality`, `date` and `abatement` (what the entry's list
+ * `kind` (the entry's full name and kind word), `status`, `criticality`, `severity`, `severityNotRanked`, `date` and `abatement` (what the entry's list
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
  * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
  * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result its reference range
@@ -1580,6 +1595,8 @@ export class EntryCalls {
         : undefined;
     return {
       ...this.#listed(row, this.#codesOf([row]), this.#references.of(id)),
+      severity: text(row["severity"]),
+      severityNotRanked: Number(row["severity_not_ranked"]) === 1,
       ...(ingredients === undefined ? {} : { ingredientName: ingredients }),
       statusFrom: from === null ? null : long(from),
       abatement: text(row["abatement"]),
@@ -1721,6 +1738,11 @@ export class EntryCalls {
       ["kind", this.#wordOf.get(String(row["kind"])) ?? String(row["kind"])],
       ["status", text(row["status"])],
       ["criticality", text(row["criticality"])],
+      ["severity", text(row["severity"])],
+      [
+        "severityNotRanked",
+        Number(row["severity_not_ranked"]) === 1 ? true : undefined,
+      ],
       ["date", text(row["date"])],
       ["abatement", text(row["abatement"])],
       ["sources", Number(row["sources"])],
@@ -1801,6 +1823,12 @@ export class EntryCalls {
       name: text(row["name"]),
       status: text(row["status"]),
       criticality: text(row["criticality"]),
+      ...(row["severity"] === null || row["severity"] === undefined
+        ? {}
+        : { severity: String(row["severity"]) }),
+      ...(Number(row["severity_not_ranked"]) === 1
+        ? { severityNotRanked: true as const }
+        : {}),
       date: text(row["date"]),
       sources: Number(row["sources"]),
       codes: codes.get(String(row["iri"])) ?? [],

@@ -73,7 +73,11 @@ function fhirValues(source: string): {
     record: [
       ["cascade:allergenName", `"${name}"`],
       ["cascade:allergenCode", `RxNorm ${substance}`],
-      ["cascade:reactionManifestationCode", `SNOMED CT ${reaction}`],
+      // A reaction is a node of the version, which holds its own manifestation.
+      [
+        "cascade:reaction/cascade:reactionManifestationCode",
+        `SNOMED CT ${reaction}`,
+      ],
     ],
   };
 }

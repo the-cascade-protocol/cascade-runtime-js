@@ -379,11 +379,11 @@ if (labs.next)
 ### The store's calls
 
 - `entries({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, class, conditionStatus, test, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
-  `name` and the one or two fields that make its kind useful (`status` and `criticality` for an allergy, `status` for a
+  `name` and the one or two fields that make its kind useful (`status`, `criticality`, `severity` and `severityNotRanked` for an allergy, `status` for a
   condition, `status` and `takingAnswer` for a medication, `status` and `date` for a dispense, `date` for a lab
   result, an observation, an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
   variant). `fields` adds
-  more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `date`, `abatement`,
+  more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `severity`, `severityNotRanked`, `date`, `abatement`,
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
   none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (the
@@ -405,7 +405,7 @@ if (labs.next)
   (`value`, `onsetDate`) is refused. `include` joins more to each row, a fixed list of names, each read in one query
   for the whole page and never one per row: `lead` (`{ record, statements }`, the lead's record and each statement of its
   current version, as `{ predicate, value, literal }`), `members` (each record of the entry, as `entry(ref)` gives them,
-  its lead's first, and its own `fields`, each `{ field, value }` with `valueLabel` where it has one, and `part` (the local names of the links to the node, each after a slash: `structuredDosage/dosageDoseQuantity` for a dose quantity under a dosage) and `node` (the IRI of the deepest node) for a value on a node the version links to, so two dosages' frequencies are two `node`s; a link to a node nested under another is no value, the nested node's own are, and for a medication member its `dosages`: each structured dosage its version states, in the order of the dosages' node names, as `{ dose, doseComparator, doseUnit, doseUnitText, frequency, period, periodUnit }` (the dose as written, its comparator such as `<=` as stated, its UCUM unit and its unit text, and `frequency` times in each `period` of `periodUnit`), each key left out when the dosage does not state it, only a dosage's first dose quantity shown, and no `dosages` for a member with none; with `fields`, `dosages` is there only when `structuredDosage` is asked),
+  its lead's first, and its own `fields`, each `{ field, value }` with `valueLabel` where it has one, and `part` (the local names of the links to the node, each after a slash: `structuredDosage/dosageDoseQuantity` for a dose quantity under a dosage) and `node` (the IRI of the deepest node) for a value on a node the version links to, so two dosages' frequencies are two `node`s; a link to a node nested under another is no value, the nested node's own are, and for a medication member its `dosages`: each structured dosage its version states, in the order of the dosages' node names, as `{ dose, doseComparator, doseUnit, doseUnitText, frequency, period, periodUnit }` (the dose as written, its comparator such as `<=` as stated, its UCUM unit and its unit text, and `frequency` times in each `period` of `periodUnit`), each key left out when the dosage does not state it, only a dosage's first dose quantity shown, and no `dosages` for a member with none; with `fields`, `dosages` is there only when `structuredDosage` is asked; for an allergy member its `reactions`, one for each reaction node its version links to (`cascade:reaction`), in the order of the nodes' names, as `{ node, manifestationTexts, manifestationCodes, manifestationCodesInOtherSystem, severity, severityCode, onset, description, notes }`, each key left out when the reaction states none, each reaction holding only what it states itself (no reaction is given another's severity, nor the allergy's), and `severityStatedForAllergy` and `severityCodeStatedForAllergy`, the severity the source stated of the allergy itself and its code (a code with no word beside it is a severity not ranked); with `fields`, these are there only when `reaction`, `severityStatedForAllergy` or `severityCodeStatedForAllergy` is asked),
   `history` (what `medicationHistory` gives of a medication: `medication`, `code`, `status`, `lifecycle`, `started`,
   `written`, `ended`, `lead`; `started` is the start of the member the entry's date comes from, else the earliest start
   any member states, so a newer prescription that states none does not hide a list's start; `written` likewise is the
@@ -603,8 +603,8 @@ async function enterOne(kind, fields) {
   return done;
 }
 
-const reaction = 'Hives, then "my throat closed"\nwithin minutes';
-await enterOne("allergy", { allergenName: "Peanuts", reactionManifestationText: reaction });
+const note = 'Hives, then "my throat closed"\nwithin minutes';
+await enterOne("allergy", { allergenName: "Peanuts", addedNoteText: note });
 await enterOne("condition", {
   conditionName: "High blood pressure",
   clinicalStatus: "active",
@@ -626,7 +626,7 @@ await enterOne("medication", {
 });
 ```
 
-`criticality` (`allergyCriticality`) is `low`, `high` or `unable-to-assess`. A condition's `clinicalStatus` is `active`,
+`criticality` (`allergyCriticality`) is `low`, `high` or `unable-to-assess`. An allergy entry's `severity` is read, never entered: the most severe of the severities (`mild`, `moderate`, `severe`) its members' current versions state, on a reaction or for the allergy itself, never one a member that says no states (refuted, or none known); `severityNotRanked` is `true` when a member states a severity code no word ranks, so a row reads "mild, and one severity not ranked", never "mild". `review` lists `severity-disagrees` for an entry whose members state severities of more than one rank, naming each member that stated less. A condition's `clinicalStatus` is `active`,
 `recurrence`, `relapse`, `inactive`, `remission` or `resolved`. An allergen or condition name is never empty, else the
 call is refused. Over HTTP it is `POST /api/enter`, the body beside a `pod`, and a call that wrote nothing answers 400. `enter`
 runs the matcher. Only a hospital's record gives an entry a status: an entered allergy joined to none has none.

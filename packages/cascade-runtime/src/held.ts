@@ -150,9 +150,32 @@ export function heldItems(
       ? undefined
       : nodes.get(`${record}\n${node.part.slice(0, above)}`);
   };
+  /**
+   * The node above one that nothing states a value of, which the node's name gives (N3: the parent's name, a hyphen, the
+   * link's name in kebab case, a hyphen and a hash), so that a dose quantity under a dosage that states nothing but it is
+   * a part of that dosage and not an item of its own.
+   */
+  const unstated = (node: Node, record: string): Node | undefined => {
+    const above = node.part.lastIndexOf("/");
+    if (above === -1 || !node.onNode) return undefined;
+    const step = `-${last(node.part)
+      .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+      .toLowerCase()}-`;
+    const at = node.id.lastIndexOf(step);
+    if (at <= 0) return undefined;
+    const made: Node = {
+      part: node.part.slice(0, above),
+      id: node.id.slice(0, at),
+      onNode: true,
+      fields: [],
+      parts: [],
+    };
+    nodes.set(`${record}\n${made.id}`, made);
+    return made;
+  };
   for (const [key, node] of nodes) {
     const record = key.slice(0, key.indexOf("\n"));
-    const parent = parentOf(node, record);
+    const parent = parentOf(node, record) ?? unstated(node, record);
     if (parent === undefined)
       roots.push({ node, record: record === "" ? undefined : record });
     else parent.parts.push(node);
@@ -360,6 +383,60 @@ function dosageIn(part: Pick<HeldPart, "fields" | "parts">): string {
   return `Dosage: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
 }
 
+/** A reaction as one line: its signs and symptoms, its severity, and then anything else it holds. */
+function reactionIn(part: Pick<HeldPart, "fields" | "parts">): string {
+  const taken = new Set<HeldField>();
+  const all = (name: string) => {
+    const found = part.fields.filter((field) => field.name === name);
+    for (const it of found) taken.add(it);
+    return found;
+  };
+  const texts = all("reactionManifestationText");
+  const severity = all("reactionSeverity")[0];
+  const coded = all("reactionSeverityCode")[0];
+  const written = new Map<string, string>();
+  const beneath: string[] = [];
+  for (const child of part.parts ?? []) {
+    const property = child.fields.find(
+      (it) => it.name === "paddedDateTimeProperty",
+    );
+    const as = child.fields.find((it) => it.name === "timeAsWritten");
+    if (
+      last(child.part) === "paddedDateTime" &&
+      property !== undefined &&
+      as !== undefined
+    ) {
+      written.set(property.value.split(/[#/]/).pop() ?? "", as.value);
+      beneath.push(
+        ...fieldsIn(child.fields.filter((it) => it !== as && it !== property)),
+      );
+    } else beneath.push(...heldInWords(child));
+  }
+  const onset = part.fields.find((it) => it.name === "onsetDate");
+  if (onset !== undefined) taken.add(onset);
+  const description = all("reactionDescription").map((it) => it.value);
+  const notes = all("addedNoteText").map((it) => `note ${it.value}`);
+  const head = [
+    ...texts.map((it) => it.value),
+    ...(severity !== undefined
+      ? [severity.value]
+      : coded === undefined
+        ? []
+        : ["severity not ranked"]),
+  ];
+  const said = [
+    ...(head.length === 0 ? [] : [head.join(", ")]),
+    ...(onset === undefined
+      ? []
+      : [`onset ${written.get("onsetDate") ?? onset.value}`]),
+    ...description.map((it) => `description ${it}`),
+    ...notes,
+    ...fieldsIn(part.fields.filter((it) => !taken.has(it) || it === coded)),
+    ...beneath,
+  ];
+  return `Reaction: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
+}
+
 /**
  * An item as a person reads it, without its sources: the lines to show, a part with the parts beneath it. A dosage is
  * one line, its dose as the source wrote it with its comparator in words ("at most 2 tablet"), its schedule as "3 per 1
@@ -376,6 +453,7 @@ export function heldInWords(
     );
   const name = last(item.part);
   if (name === "structuredDosage") return [dosageIn(item)];
+  if (name === "reaction") return [reactionIn(item)];
   const own = fieldsIn(item.fields);
   const label = name === "dosageDoseQuantity" ? "dose" : words(name);
   return [

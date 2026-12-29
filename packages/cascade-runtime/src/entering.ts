@@ -141,9 +141,23 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
     shaped.set(cls.value, named);
     for (const each of shapeOf(shape, `${SH}targetSubjectsOf`))
       named.add(each.value);
-    for (const property of shapeOf(shape, `${SH}property`))
+    const add = (property: { termType: string; value: string }) => {
       for (const path of shapeOf(property, `${SH}path`))
         if (path.termType === "NamedNode") named.add(path.value);
+    };
+    for (const property of shapeOf(shape, `${SH}property`)) {
+      add(property);
+      // A shape that reaches a record's versions (sh:inversePath prov:specializationOf) and holds a node shape to them
+      // names the properties of that shape too: they are the version's, and a version is what a record's fields enter.
+      const viaVersions = shapeOf(property, `${SH}path`).some((path) =>
+        shapeOf(path, `${SH}inversePath`).some(
+          (inverse) => inverse.value === `${PROV}specializationOf`,
+        ),
+      );
+      if (viaVersions)
+        for (const version of shapeOf(property, `${SH}node`))
+          for (const inner of shapeOf(version, `${SH}property`)) add(inner);
+    }
   }
   const read = { properties, stems, shaped, derived: shapes.derived };
   READ.set(shapes, read);
