@@ -528,7 +528,7 @@ const FIELDS: Readonly<Record<string, Field>> = {
     shows: ({ value }) => localName(value),
   },
   "dose text": {
-    predicates: [`${CASCADE}dosageInstructionText`],
+    predicates: [`${CASCADE}dosagePatientInstructionText`],
     of: "version",
   },
 };

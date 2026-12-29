@@ -869,7 +869,7 @@ describe("Checking a citation of a view entry · checkCitation(), podRowsSource(
     [lisinopril]: [
       { field: `${NS}drugName`, value: "lisinopril 10 MG Oral Tablet" },
       {
-        field: `${NS}dosageInstructionText`,
+        field: `${NS}dosagePatientInstructionText`,
         value: "1 tablet by mouth every morning",
       },
     ],

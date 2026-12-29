@@ -25,7 +25,7 @@ export async function medicationsStore(
       :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:drugName "Drug ${n}" ;
         cascade:workflowStatus "${n % 5 === 0 ? "completed" : "active"}" ;
         cascade:medicationUseStartDate "2024-${String((n % 12) + 1).padStart(2, "0")}-01"^^xsd:date ;
-        cascade:dosageInstructionText "${(n % 4) + 1} tablets a day" ;
+        cascade:dosagePatientInstructionText "${(n % 4) + 1} tablets a day" ;
         cascade:rxNormCode <https://ns.cascadeprotocol.org/codes/rxnorm/${sharing ? 1 : 1000 + n}> ;
         cascade:dosage [ cascade:doseValue "${(n % 4) + 1}" ; cascade:unitText "tablet" ] .
       :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
