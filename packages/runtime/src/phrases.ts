@@ -440,6 +440,8 @@ interface Field {
   readonly predicates: readonly string[];
   readonly entry?: true;
   readonly of?: "record" | "version";
+  /** The link to the nodes the predicates are read on, when not on the record or version itself. */
+  readonly through?: string;
   /** Its values are things, which a cell names in words. */
   readonly thing?: true;
   /** Its values are times, which a cell writes as a step's `{time}`. */
@@ -528,7 +530,8 @@ const FIELDS: Readonly<Record<string, Field>> = {
     shows: ({ value }) => localName(value),
   },
   "dose text": {
-    predicates: [`${CASCADE}dosageInstructionText`],
+    predicates: [`${CASCADE}dosageText`],
+    through: `${CASCADE}structuredDosage`,
     of: "version",
   },
 };
@@ -1684,7 +1687,7 @@ const DEFINITIONS: Definition[] = [
           subject = `<${version}>`;
         }
         const { rows: values } = await reading.store.select(
-          `SELECT ?value WHERE { ${subject} ?p ?value VALUES ?p { ${field.predicates.map((p) => `<${p}>`).join(" ")} } }`,
+          `SELECT ?value WHERE { ${subject} ${field.through === undefined ? "" : `<${field.through}> ?node . ?node `}?p ?value VALUES ?p { ${field.predicates.map((p) => `<${p}>`).join(" ")} } }`,
         );
         for (const row of values) {
           const value = await shown(
