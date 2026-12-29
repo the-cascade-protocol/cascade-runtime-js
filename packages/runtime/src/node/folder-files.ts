@@ -244,13 +244,27 @@ interface LinkChecks {
   readonly noFollow: number | undefined;
 }
 
+/**
+ * The file opened to flush it: for writing, since Windows flushes nothing else, and a shared drive may pass over a flush of a
+ * file open only for reading; and, elsewhere than on Windows, for reading where it is one that can only be read.
+ */
+async function openedToFlush(path: string): Promise<FileHandle> {
+  try {
+    return await open(path, "r+");
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (platform === "win32" || !["EACCES", "EPERM", "EROFS"].includes(code!))
+      throw error;
+    return open(path, "r");
+  }
+}
+
 const NODE_CHECKS: LinkChecks = {
   lstat: (path) => lstat(path),
   realpath: (path) => realpath(path),
   mkdir: (path) => mkdir(path),
   openFolder: (path) => open(path, "r"),
-  // Windows flushes only what is open for writing; elsewhere a file that only can be read is flushed as well.
-  openFile: (path) => open(path, platform === "win32" ? "r+" : "r"),
+  openFile: (path) => openedToFlush(path),
   noFollow: constants.O_NOFOLLOW,
 };
 

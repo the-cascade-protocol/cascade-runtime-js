@@ -213,7 +213,27 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
         false,
       );
       await files.write("flushed/two", bytes("2"));
-      await files.flush(["flushed/two", "flushed/gone", "flushed/one"]);
+      const fs = createRequire(import.meta.url)("node:fs/promises") as {
+        open: (path: string, flags: unknown) => Promise<unknown>;
+      };
+      const { open } = fs;
+      const opened: unknown[] = [];
+      const opening = mock.method(
+        fs,
+        "open",
+        async (path: string, flags: unknown) => {
+          if (path.endsWith("two")) opened.push(flags);
+          return open(path, flags);
+        },
+      );
+      syncBuiltinESMExports();
+      try {
+        await files.flush(["flushed/two", "flushed/gone", "flushed/one"]);
+      } finally {
+        opening.mock.restore();
+        syncBuiltinESMExports();
+      }
+      assert.deepEqual(opened, ["r+"], "open for writing as it is flushed");
       assert.equal(text(await files.read("flushed/one")), "1");
       assert.equal(text(await files.read("flushed/two")), "2");
     });
