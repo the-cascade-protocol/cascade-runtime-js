@@ -355,7 +355,10 @@ export interface MemberIncluded extends MemberShown {
   readonly from?: RecordFrom;
   /** A medication's or a dispense's structured dosages, in the order of their nodes' names; left out when it states none. */
   readonly dosages?: readonly DosageShown[];
-  /** A medication's exposure; left out when its start is not known, and for a negative member or a proposal (L5). */
+  /**
+   * A medication's exposure; left out when its start is not known, and for a negative member, a proposal or a
+   * medication never taken (L5).
+   */
   readonly exposure?: ExposureShown;
   /** Why a medication or a dispense has its status, as its version states it; left out when it states none. */
   readonly statusReason?: StatusReasonShown;
@@ -652,13 +655,15 @@ export class Includes {
     this.#kinds = db.prepare(
       "SELECT iri, kind FROM json_each(?) wanted CROSS JOIN record ON record.iri = wanted.value",
     );
-    // The read leaves out a negative member and a proposal (L5); the table keeps them, since the matcher compares them.
+    // The read leaves out a negative member, a proposal and one never taken (L5); the table keeps them, since the
+    // matcher compares them.
     this.#exposures = db.prepare(
       `SELECT medication.record, medication.exposure_start, medication.exposure_end, medication.ongoing
        FROM json_each(?) wanted
        CROSS JOIN medication ON medication.record = wanted.value
        CROSS JOIN current ON current.record = medication.record
        WHERE medication.exposure_start IS NOT NULL
+         AND medication.lifecycle <> 'cascade:MedicationNotTaken'
          AND NOT ${statesNegative("current.version")}
          AND NOT ${statesProposal("current.version")}`,
     );

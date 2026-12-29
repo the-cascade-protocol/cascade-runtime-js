@@ -94,7 +94,10 @@ const SYNONYMS: Readonly<Record<string, Class>> = {
   taking: "active",
 };
 
-/** Step 5: fragments a status may contain; `completed` is classed by the record, as its code is. */
+/**
+ * Step 5: fragments a status may contain. `completed` and `expired` are read by what the record is (`BY_RESOURCE`): a
+ * request's say the prescription is done or past, never that the medicine stopped being taken.
+ */
 const FRAGMENTS: Readonly<Record<string, Class>> = {
   active: "active",
   cancel: "not-taken",
@@ -105,7 +108,6 @@ const FRAGMENTS: Readonly<Record<string, Class>> = {
   current: "active",
   "did not start": "not-taken",
   discontinu: "stopped",
-  expired: "stopped",
   finished: "stopped",
   former: "stopped",
   historical: "stopped",
@@ -136,6 +138,12 @@ const FRAGMENTS: Readonly<Record<string, Class>> = {
   taking: "active",
 };
 
+const BY_RESOURCE: Readonly<Record<Resource, Readonly<Record<string, Class>>>> =
+  {
+    request: { completed: "unknown", expired: "unknown" },
+    statement: { completed: "stopped", expired: "stopped" },
+  };
+
 const compact = (text: string): string => text.replace(/ /g, "");
 
 /** The class of the first step's table holding a text equal to the key, with spaces removed. */
@@ -165,10 +173,7 @@ export function medicationStatus(
   if (key === "") return "unknown";
   const found = equal(CODES[resource], key) ?? equal(SYNONYMS, key);
   if (found !== undefined) return found;
-  const contained = [
-    ...Object.entries(FRAGMENTS),
-    ["completed", CODES[resource]["completed"] as Class] as const,
-  ]
+  const contained = Object.entries({ ...FRAGMENTS, ...BY_RESOURCE[resource] })
     .filter(([text]) => key.includes(compact(text)))
     .map(([, each]) => each);
   return PRECEDENCE.find((each) => contained.includes(each)) ?? "unknown";

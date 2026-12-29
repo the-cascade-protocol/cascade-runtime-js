@@ -1555,6 +1555,10 @@ test("include members gives each medication member the span its dates and supply
          cascade:prescriptionWrittenDate "2026-01-05"^^xsd:date`,
       ),
       recorded("undated", `cascade:workflowStatus "active"`),
+      recorded(
+        "neverStarted",
+        `cascade:workflowStatus "never started" ; cascade:medicationUseStartDate "2026-01-05"^^xsd:date`,
+      ),
     ].join("\n"),
     "medication",
   );
@@ -1569,7 +1573,14 @@ test("include members gives each medication member the span its dates and supply
     end: "2026-03-24",
   });
   assert.deepEqual(exposure("taken"), { start: "2025-06-30", ongoing: true });
-  for (const name of ["window", "notTaken", "doNot", "proposal", "undated"])
+  for (const name of [
+    "window",
+    "notTaken",
+    "doNot",
+    "proposal",
+    "undated",
+    "neverStarted",
+  ])
     assert.equal(members.has(name) && exposure(name), undefined, name);
 });
 
