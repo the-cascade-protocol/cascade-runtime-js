@@ -83,7 +83,11 @@ const MEDICATIONS: readonly [string, string, string][] = [
   ["3", "Lotrel 5/10 Oral Capsule", `cascade:rxNormCode <${RX}9003>`],
   ["4", "Two-ingredient product", `cascade:rxNormCode <${RX}9004>`],
   ["5", "Unknown product", `cascade:rxNormCode <${RX}9005>`],
-  ["6", "Uncoded cream", `cascade:dosagePatientInstructionText "apply"`],
+  [
+    "6",
+    "Uncoded cream",
+    `cascade:structuredDosage [ cascade:dosageText "apply" ]`,
+  ],
   ["7", "Unnamed ingredient product", `cascade:rxNormCode <${RX}9008>`],
   ["8", "Hydroxyzine (by ingredient)", `cascade:rxNormCode <${RX}5553>`],
   ["9", "Hydroxyzine (by ingredient, again)", `cascade:rxNormCode <${RX}5553>`],

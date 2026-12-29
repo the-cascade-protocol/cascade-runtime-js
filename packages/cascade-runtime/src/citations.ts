@@ -1176,7 +1176,6 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   reportEffectiveTime: ["when"],
   "dct:issued": ["recorded"],
   reportConclusion: ["text"],
-  dosagePatientInstructionText: ["text"],
   noteOrDocumentTypeCode: ["code"],
   noteOrDocumentTypeCodeInOtherSystem: ["code"],
   noteOrDocumentTypeName: ["name"],
@@ -1202,6 +1201,11 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   deceased: ["value"],
 };
 
+/** The values on a part that are still what the record says of the entry, by part and key: a dosage's words. */
+const PART_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
+  "structuredDosage/dosageText": ["text"],
+};
+
 const MEMBER_PREFIX = /^(urn:uuid:\S+) /;
 
 /** A value a pod holds of an entry or of the person: the kind of field it is, and the record that states it, if one does. */
@@ -1217,7 +1221,7 @@ export interface Held {
 
 /**
  * What an entry's facts (the store's `allFacts` rows of it) hold, value by value. A value on a part (a dose, a reference bound) is
- * of that part, never of the entry: it is held under no kind, however its field is named.
+ * of that part, never of the entry: it is held under no kind, however its field is named, unless `PART_FIELDS` names it.
  */
 export function entryHeld(
   rows: readonly Readonly<Record<string, string>>[],
@@ -1237,7 +1241,9 @@ export function entryHeld(
         : { label: row.valueLabel }),
     };
     const kinds =
-      row.part === undefined || row.part === "" ? POD_FIELDS[key] : undefined;
+      row.part === undefined || row.part === ""
+        ? POD_FIELDS[key]
+        : PART_FIELDS[`${row.part}/${key}`];
     for (const kind of kinds ?? []) {
       held.push({ kind, value, ...shownAs, ...by });
       const shown = kind === "code" ? shownCode(value) : undefined;

@@ -844,9 +844,8 @@ describe("Checking a citation of a download · checkCitation(), downloadsSource(
  * @rule runtime/currency.feature C9
  */
 describe("Checking a citation of a view entry · checkCitation(), podRowsSource()", () => {
-  const rowsOf = (
-    rows: Record<string, readonly { field: string; value: string }[]>,
-  ) => podRowsSource(async (entry) => rows[entry]);
+  const rowsOf = (rows: Record<string, readonly Record<string, string>[]>) =>
+    podRowsSource(async (entry) => rows[entry]);
   const results = rowsOf({
     [LDL]: [
       { field: "cascade:testName", value: "LDL cholesterol" },
@@ -869,7 +868,8 @@ describe("Checking a citation of a view entry · checkCitation(), podRowsSource(
     [lisinopril]: [
       { field: `${NS}drugName`, value: "lisinopril 10 MG Oral Tablet" },
       {
-        field: `${NS}dosagePatientInstructionText`,
+        field: `${NS}dosageText`,
+        part: "structuredDosage",
         value: "1 tablet by mouth every morning",
       },
     ],
