@@ -15,6 +15,12 @@ const record = (name: string, cls: string, said: string, at = "2026-01-01") =>
 const SULFA = "<https://ns.cascadeprotocol.org/codes/rxnorm/10180>";
 const allergy = (name: string, said: string) =>
   record(name, "AllergyOrIntolerance", said);
+const condition = (name: string, said: string) =>
+  record(
+    `c${name.replaceAll(" ", "")}`,
+    "ProblemOrDiagnosis",
+    `cascade:conditionName "${name}" ; ${said}`,
+  );
 const shot = (name: string, said: string) =>
   record(
     name.replaceAll(" ", ""),
@@ -45,6 +51,10 @@ before(async () => {
      ${allergy("noKnown", 'cascade:noneKnownCode <http://snomed.info/id/716186003> ; cascade:clinicalStatus "active"')}
      ${allergy("noKnownRefuted", 'cascade:noneKnownCode <http://snomed.info/id/716186003> ; cascade:verificationStatus "refuted"')}
      ${allergy("byName", 'cascade:allergenName "NKDA"')}
+     ${condition("Asthma", 'cascade:clinicalStatus "active"')}
+     ${condition("Gout", 'cascade:verificationStatus "refuted"')}
+     ${record("noProblemActive", "ProblemOrDiagnosis", 'cascade:noneKnownCode <http://snomed.info/id/64572001> ; cascade:clinicalStatus "active"')}
+     ${record("noProblemUnstated", "ProblemOrDiagnosis", "cascade:noneKnownCode <http://snomed.info/id/64572001>")}
      ${shot("Fluzone", 'cascade:workflowStatus "completed"')}
      ${shot("Fluzone not given", 'cascade:workflowStatus "not-done"')}
      ${shot("Shingrix", "cascade:planned true")}
@@ -61,7 +71,7 @@ before(async () => {
 
 const names = (asked: Parameters<EntryCalls["entries"]>[0]): string[] =>
   (
-    calls.entries({ sort: "name", limit: 500, ...asked }).items as {
+    calls.entries({ sort: "name", limit: 500, ...asked }).items as unknown as {
       name: string | null;
     }[]
   ).map(({ name }) => name ?? "(none)");
@@ -91,9 +101,9 @@ describe("a record that says no is kept with its status and never counted as wha
   });
 
   it("counts leaves out the refuted allergy, the none-known statements, the not-done and planned vaccinations, a do-not-perform medication and a proposal", () => {
-    // Peanut (joined by a person's Same to the refuted one, which is not the entry's severity or status) and Latex, and
-    // the allergy that says none known by its name alone, which the name pattern keeps until part 10.
-    assert.equal(counted("allergy"), 3);
+    // Peanut (joined by a person's Same to the refuted one, which is not the entry's severity or status) and Latex; the
+    // allergy that says none known by its name alone says no, so is not counted.
+    assert.equal(counted("allergy"), 2);
     assert.equal(counted("immunization"), 1);
     assert.equal(counted("medication"), 1);
     assert.equal(counted("medication", { status: "active" }), 1);
@@ -156,7 +166,58 @@ describe("a record that says no is kept with its status and never counted as wha
         .counts({ kind: "allergy", by: ["noneKnown"] })
         .map(({ noneKnown, entries }) => `${String(noneKnown)} ${entries}`)
         .sort(),
-      ["false 3", "true 2"],
+      ["false 2", "true 2"],
     );
+  });
+});
+
+describe("a split keeps a negative only in the bucket whose own value names it", () => {
+  it("by conditionStatus agrees with entries under each group: a none-known condition is in none, a refuted one is in refuted", () => {
+    const split = calls
+      .counts({ kind: "condition", entered: false, by: ["conditionStatus"] })
+      .map(({ conditionStatus, entries }) => `${conditionStatus} ${entries}`)
+      .sort();
+    assert.deepEqual(split, ["current 1", "refuted 1"]);
+    assert.deepEqual(names({ kind: "condition", conditionStatus: "current" }), [
+      "Asthma",
+    ]);
+    assert.deepEqual(names({ kind: "condition", conditionStatus: "refuted" }), [
+      "Gout",
+    ]);
+    assert.deepEqual(
+      names({ kind: "condition", conditionStatus: "unstated" }),
+      [],
+    );
+  });
+
+  it("by noneKnown with no status filter counts no refuted allergy under false", () => {
+    assert.deepEqual(
+      calls
+        .counts({ kind: "allergy", by: ["noneKnown"] })
+        .map(({ noneKnown, entries }) => `${String(noneKnown)} ${entries}`)
+        .sort(),
+      ["false 2", "true 2"],
+    );
+  });
+
+  it("an allergy named by none known with no term is negative, so counted nowhere as one the person has", () => {
+    assert.equal(counted("allergy"), 2);
+    const byName = calls.entries({ kind: "allergy", q: "NKDA", limit: 5 })
+      .items as unknown as { negative: boolean }[];
+    assert.equal(byName[0]?.negative, true);
+  });
+
+  it("each entry says whether it is negative, additively", () => {
+    const rows = calls.entries({ kind: "allergy", sort: "name", limit: 50 })
+      .items as unknown as { name: string | null; negative: boolean }[];
+    assert.ok(rows.length > 0);
+    for (const row of rows)
+      assert.equal(
+        row.negative,
+        row.name === null || row.name === "NKDA",
+        String(row.name),
+      );
+    const peanut = rows.find((row) => row.name === "Peanut");
+    assert.equal(peanut?.negative, false);
   });
 });

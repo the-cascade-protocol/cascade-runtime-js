@@ -4,11 +4,15 @@ import { short } from "./terms.js";
 /** The property whose statement is "none known": the one statement of the scheme the `noneKnown` read is about. */
 export const NONE_KNOWN_CODE = "cascade:noneKnownCode";
 
-/** The negative statements of the vocabulary's cascade:NegativeStatements, as the store keeps them: no value is `''`. */
+/**
+ * The negative statements of the vocabulary's cascade:NegativeStatements, as the store keeps them: no value is `''`. When
+ * they change the table, true: every entry's row says whether it is negative by the table, so the caller works them out
+ * again (a store opened with no terms learns the statements from the matcher's rule list after its entries are worked out).
+ */
 export function keepNegatives(
   db: Database,
   statements: readonly NegativeStatement[],
-): void {
+): boolean {
   const wanted = statements
     .map(({ property, value }) => `${short(property)} ${value ?? ""}`)
     .sort();
@@ -17,7 +21,7 @@ export function keepNegatives(
     .all()
     .map((row) => `${String(row["property"])} ${String(row["value"])}`)
     .sort();
-  if (wanted.join("\n") === held.join("\n")) return;
+  if (wanted.join("\n") === held.join("\n")) return false;
   db.transaction(() => {
     db.exec("DELETE FROM negative_statement");
     const put = db.prepare(
@@ -26,6 +30,7 @@ export function keepNegatives(
     for (const { property, value } of statements)
       put.run(short(property), value ?? "");
   });
+  return true;
 }
 
 /**

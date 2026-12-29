@@ -862,7 +862,11 @@ export class PodMatcher {
     this.#takeable = db.prepare(
       `WITH asked (name) AS (SELECT ?) SELECT ${takeable("asked.name")} AS yes FROM asked`,
     );
-    if (ruleList.negatives !== undefined) keepNegatives(db, ruleList.negatives);
+    if (
+      ruleList.negatives !== undefined &&
+      keepNegatives(db, ruleList.negatives)
+    )
+      new EntryRows(db).workOutAll();
     this.#negative = db.prepare(
       `WITH asked (name) AS (SELECT ?) SELECT ${negativeRecord("asked.name")} AS yes FROM asked`,
     );

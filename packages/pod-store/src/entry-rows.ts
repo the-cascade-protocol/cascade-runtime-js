@@ -673,6 +673,15 @@ export class EntryRows {
           (members.get(entry) ?? []).flatMap((member) => [
             ...some(member.version, predicate),
           ]);
+        const noneKnown =
+          row.kind === ALLERGY &&
+          (saysNoneKnown(row.name) ||
+            (members.get(entry) ?? []).some(
+              (member) =>
+                member.record === row.lead &&
+                member.noneKnownCode === 1 &&
+                member.negativeOtherwise === 0,
+            ));
         return [
           entry,
           {
@@ -680,15 +689,9 @@ export class EntryRows {
             hasText: some(row.leadVersion, "cascade:narrativeText").some(
               (text) => text.trim() !== "",
             ),
-            noneKnown:
-              row.kind === ALLERGY &&
-              (saysNoneKnown(row.name) ||
-                (members.get(entry) ?? []).some(
-                  (member) =>
-                    member.record === row.lead &&
-                    member.noneKnownCode === 1 &&
-                    member.negativeOtherwise === 0,
-                )),
+            noneKnown,
+            // An allergy whose name says none were known, with no term, says no all the same.
+            negative: row.negative || noneKnown,
             supplement:
               row.kind === MEDICATION &&
               some(row.leadVersion, "cascade:supplement").some(

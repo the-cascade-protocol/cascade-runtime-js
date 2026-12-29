@@ -240,6 +240,8 @@ export interface NoteListed extends NoteShown {
 export interface EntrySummary {
   readonly ref?: string;
   readonly name: string | null;
+  /** Whether the entry says no: every member's current version is negative (cascade:NegativeStatements) or a proposal only. */
+  readonly negative: boolean;
   readonly id?: string;
   readonly kind?: string;
   readonly status?: string;
