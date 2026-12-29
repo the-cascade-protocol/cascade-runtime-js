@@ -15,6 +15,7 @@ import {
   fileDigest,
   findingName,
   muhash3072,
+  namedNodes,
   normalisedBaseUrl,
   queryFingerprint,
   organizationName,
@@ -33,7 +34,14 @@ import {
   writeAuditRecordName,
 } from "../src/names.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
-import { RDF, type Term, type Triple } from "../src/rdf.js";
+import {
+  RDF,
+  blank,
+  iri,
+  literal,
+  type Term,
+  type Triple,
+} from "../src/rdf.js";
 import { Refusal } from "../src/refusal.js";
 import { vocabulary } from "./vocabulary.js";
 
@@ -253,6 +261,7 @@ const BY_NQUADS = [
   "FindingNamingRule",
   "TableVersionNamingRule",
 ];
+const NODES = ["NestedNodeNamingRule"];
 const DOCUMENT = ["DocumentNamingRule"];
 const SERVER_OR_ORGANIZATION = ["ServerNamingRule", "OrganizationNamingRule"];
 const JUDGMENTS = [
@@ -269,6 +278,7 @@ const RULES_RUN = [
   ...FROM_A_SOURCE,
   ...CONTAINED_OR_ENTERED,
   ...BY_NQUADS,
+  ...NODES,
   ...DOCUMENT,
   ...SERVER_OR_ORGANIZATION,
   ...JUDGMENTS,
@@ -330,6 +340,20 @@ async function reproduceNames(
         expected,
         label,
       );
+      continue;
+    }
+    if (local === "NestedNodeNamingRule") {
+      const input = one(graph, action, `${BRIDGE}input`);
+      const named = await namedNodes(
+        await parsed(await read(path(input)), input.value),
+      );
+      const nquads = one(graph, result, `${BRIDGE}canonicalContent`);
+      assert.equal(
+        await canonical(named),
+        new TextDecoder().decode(await read(path(nquads))),
+        `${label}: canonical N-Quads`,
+      );
+      assert.equal(await versionName(named), expected, label);
       continue;
     }
     const byContent = BY_CONTENT[local];
@@ -442,6 +466,7 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
       const known = [
         ...Object.keys(BY_INPUTS),
         ...Object.keys(BY_CONTENT),
+        ...NODES,
         "DocumentNamingRule",
       ].sort();
       for (const entry of entriesOfType(vectors, "NamingTest")) {
@@ -471,6 +496,10 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
       await reproduceNames(vectors, BY_NQUADS);
     });
 
+    it("returns for each vector of a version with nested nodes the canonical N-Quads the vector holds, each node named by its path, and the name those give", async () => {
+      await reproduceNames(vectors, NODES);
+    });
+
     it("returns each vector's name for a document, from its bytes", async () => {
       await reproduceNames(vectors, DOCUMENT);
     });
@@ -493,6 +522,134 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
 
     it("returns each vector's name for a write's audit record", async () => {
       await reproduceNames(vectors, AUDIT);
+    });
+  });
+
+  /** What `namedNodes` refuses, which no vector holds: each is a version that has no one name by cascade:NestedNodeNamingRule. */
+  describe("namedNodes(triples)", () => {
+    const VERSION = iri("urn:cascade:this-version");
+    const link = (name: string) => iri(`${CASCADE}${name}`);
+    const type = iri(`${RDF}type`);
+    const dosage = (node: string, text: string): Triple[] => [
+      [VERSION, link("structuredDosage"), blank(node)],
+      [blank(node), link("dosageRepeatPeriodUnit"), literal(text)],
+    ];
+    const padded = (parent: string, node: string, text: string): Triple[] => [
+      [blank(parent), link("paddedDateTime"), blank(node)],
+      [blank(node), type, link("PaddedDateTime")],
+      [
+        blank(node),
+        link("paddedDateTimeProperty"),
+        link("dosageBoundsPeriodStart"),
+      ],
+      [blank(node), link("timeAsWritten"), literal(text)],
+    ];
+
+    it("names a node by its link in kebab case and a 16-character hash, and one under a node by its parent's name", async () => {
+      const named = await namedNodes([
+        ...dosage("a", "d"),
+        [blank("a"), link("dosageDoseQuantity"), blank("q")],
+        [blank("q"), link("unitText"), literal("tablet")],
+      ]);
+      const dosageName =
+        /^urn:cascade:this-version#structured-dosage-[A-Za-z0-9_-]{16}$/;
+      const quantity = named.find(([, p]) => p.value === `${CASCADE}unitText`);
+      assert.match(
+        quantity?.[0].value ?? "",
+        new RegExp(
+          `${dosageName.source.slice(0, -1)}-dosage-dose-quantity-[A-Za-z0-9_-]{16}$`,
+        ),
+      );
+      assert.ok(
+        named.some(
+          ([s, , o]) => s.value === VERSION.value && dosageName.test(o.value),
+        ),
+      );
+      assert.ok(
+        named.every((triple) =>
+          triple.every((t) => t.termType !== "BlankNode"),
+        ),
+      );
+    });
+
+    it("names a padded time under a dosage by the dosage's name, -padded- and the property's local name, with no hash", async () => {
+      const named = await namedNodes([
+        ...dosage("a", "d"),
+        ...padded("a", "p", "2026030614"),
+      ]);
+      const [step] = named.filter(
+        ([, p]) => p.value === `${CASCADE}timeAsWritten`,
+      );
+      assert.match(
+        step?.[0].value ?? "",
+        /^urn:cascade:this-version#structured-dosage-[A-Za-z0-9_-]{16}-padded-dosageBoundsPeriodStart$/,
+      );
+    });
+
+    it("gives two dosages that say the same one name and one set of lines, listed in either order", async () => {
+      const once = await canonical(await namedNodes(dosage("a", "d")));
+      assert.equal(
+        await canonical(
+          await namedNodes([...dosage("a", "d"), ...dosage("b", "d")]),
+        ),
+        once,
+      );
+      const two = await canonical(
+        await namedNodes([...dosage("a", "d"), ...dosage("b", "h")]),
+      );
+      assert.equal(
+        await canonical(
+          await namedNodes([...dosage("b", "h"), ...dosage("a", "d")]),
+        ),
+        two,
+      );
+      assert.notEqual(two, once);
+    });
+
+    it("refuses two padded times of one property under one parent that differ, as two nodes of one name", async () => {
+      await assert.rejects(
+        namedNodes([
+          ...dosage("a", "d"),
+          ...padded("a", "p1", "2026030614"),
+          ...padded("a", "p2", "2026030615"),
+        ]),
+        /two nodes of one name/,
+      );
+    });
+
+    it("refuses a padded time that names no property, a node linked from two places, a node no version links and a node linked from a named node", async () => {
+      await assert.rejects(
+        namedNodes([
+          ...dosage("a", "d"),
+          [blank("a"), link("paddedDateTime"), blank("p")],
+          [blank("p"), type, link("PaddedDateTime")],
+        ]),
+        /names no one property/,
+      );
+      await assert.rejects(
+        namedNodes([
+          ...dosage("a", "d"),
+          [VERSION, link("otherDosage"), blank("a")],
+        ]),
+        /two places/,
+      );
+      await assert.rejects(
+        namedNodes([
+          [VERSION, link("unitText"), literal("x")],
+          [blank("lost"), link("unitText"), literal("x")],
+        ]),
+        /no version links/,
+      );
+      await assert.rejects(
+        namedNodes([[iri("urn:other"), link("structuredDosage"), blank("a")]]),
+        /linked from the version or from another node/,
+      );
+    });
+
+    it("returns a version that holds no node as it came", async () => {
+      const triples: Triple[] = [[VERSION, link("unitText"), literal("x")]];
+      assert.deepEqual(await namedNodes(triples), triples);
+      assert.deepEqual(await namedNodes([]), []);
     });
   });
 

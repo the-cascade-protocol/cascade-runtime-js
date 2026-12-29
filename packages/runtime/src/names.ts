@@ -1,6 +1,6 @@
 import { createSHA256, type IHasher } from "hash-wasm";
 import { canonize } from "rdf-canonize";
-import type { Triple } from "./rdf.js";
+import { blank, iri, type NamedNode, type Term, type Triple } from "./rdf.js";
 import { timedAside } from "./probe.js";
 import { Refusal } from "./refusal.js";
 
@@ -869,4 +869,162 @@ export function findingName(triples: Iterable<Triple>): Promise<string> {
 /** A table version, from its triples about `urn:cascade:this-version`: its series, what it revises, and its rows. */
 export function tableVersionName(triples: Iterable<Triple>): Promise<string> {
   return contentName(triples);
+}
+
+const PADDED_DATE_TIME = `${CASCADE}paddedDateTime`;
+const PADDED_DATE_TIME_PROPERTY = `${CASCADE}paddedDateTimeProperty`;
+const VALUE_ABSENT_FOR_REASON = `${CASCADE}valueAbsentForReason`;
+const ABSENT_VALUE_PROPERTY = `${CASCADE}absentValueProperty`;
+const NODE_HASH_LENGTH = 16;
+
+/** A node's place in what is being written: "" is the node itself, and each step down adds "-" and the step. */
+interface At {
+  readonly path: string;
+}
+
+type Written = Term | At;
+type Row = readonly [Written, NamedNode, Written];
+
+const isAt = (term: Written): term is At => !("termType" in term);
+
+/** A link's local name in kebab case: a hyphen before each letter A to Z but a first one, every letter A to Z in lower case. */
+function kebab(local: string): string {
+  return local.replace(
+    /[A-Z]/g,
+    (letter, index: number) =>
+      `${index === 0 ? "" : "-"}${letter.toLowerCase()}`,
+  );
+}
+
+function localName(iriValue: string): string {
+  return iriValue.slice(
+    Math.max(iriValue.lastIndexOf("#"), iriValue.lastIndexOf("/")) + 1,
+  );
+}
+
+/** The rows as triples, each place written as `at` writes it. */
+function written(rows: readonly Row[], at: (path: string) => string): Triple[] {
+  const term = (value: Written): Term =>
+    isAt(value) ? iri(at(value.path)) : (value as Term);
+  return rows.map(([subject, predicate, object]) => [
+    term(subject) as Triple[0],
+    predicate,
+    term(object),
+  ]);
+}
+
+const inNodeFrame = (rows: readonly Row[]): Promise<string> =>
+  canonical(written(rows, (path) => `urn:cascade:this-node${path}`));
+
+/**
+ * The triples of a version whose nested nodes are blank nodes, the version written `urn:cascade:this-version`, with
+ * each node named by cascade:NestedNodeNamingRule (runtime/naming.feature N3): `urn:cascade:this-version#`, then the
+ * steps from the version, a hyphen between each. A node's step is `padded-` or `absent-` and the local name of the
+ * property it stands for (a padded time, a value absent for a reason), else its link's local name in kebab case, a
+ * hyphen and the first 16 characters of the unpadded base64url SHA-256 of its lines and those of every node under it
+ * (RDFC-1.0 canonical N-Quads, each ending in a line feed, the node written `urn:cascade:this-node`). Children are named
+ * first; two siblings of one name are one node and their lines are written once. A triple that holds no node is
+ * returned as it came, so the name of the result is `versionName`'s.
+ */
+export async function namedNodes(triples: Iterable<Triple>): Promise<Triple[]> {
+  const bySubject = new Map<string, Triple[]>();
+  const blanks = new Set<string>();
+  const parent = new Map<string, string>();
+  const subjects: Triple[0][] = [];
+  const key = (term: { termType: string; value: string }): string =>
+    `${term.termType}:${term.value}`;
+  for (const triple of triples) {
+    const [subject, , object] = triple;
+    const subjectKey = key(subject);
+    if (!bySubject.has(subjectKey)) {
+      bySubject.set(subjectKey, []);
+      if (subject.termType === "BlankNode") blanks.add(subject.value);
+      else subjects.push(subject);
+    }
+    bySubject.get(subjectKey)?.push(triple);
+    if (object.termType === "BlankNode") {
+      if (parent.has(object.value))
+        throw new Error(
+          "a blank node linked from two places: no two parents share a node",
+        );
+      if (subject.termType !== "BlankNode" && subject.value !== THIS_VERSION)
+        throw new Error(
+          "a node is linked from the version or from another node",
+        );
+      parent.set(object.value, subjectKey);
+    }
+  }
+  const reached = new Set<string>();
+  const down = (term: Written, step: string): Written =>
+    isAt(term) ? { path: `-${step}${term.path}` } : term;
+
+  /** The rows of one subject, written as `self`, with the rows of each node under it, each moved down by its step. */
+  async function gather(
+    subject: Triple[0],
+    self: Written,
+  ): Promise<readonly Row[]> {
+    const rows: Row[] = [];
+    const children = new Map<string, readonly Row[]>();
+    for (const [, predicate, object] of bySubject.get(key(subject)) ?? []) {
+      if (object.termType === "BlankNode") {
+        const [step, below] = await settle(object.value, predicate.value);
+        const kept = children.get(step);
+        if (
+          kept !== undefined &&
+          (await inNodeFrame(kept)) !== (await inNodeFrame(below))
+        )
+          throw new Error(`two nodes of one name, ${step}, that differ`);
+        children.set(step, below);
+        rows.push([self, predicate, { path: `-${step}` }]);
+      } else rows.push([self, predicate, object]);
+    }
+    for (const [step, below] of children)
+      for (const [s, p, o] of below)
+        rows.push([down(s, step), p, down(o, step)]);
+    return rows;
+  }
+
+  /** The node's step and its rows, itself written at "" and each node under it by its path. */
+  async function settle(
+    node: string,
+    link: string,
+  ): Promise<[string, readonly Row[]]> {
+    reached.add(`BlankNode:${node}`);
+    const rows = await gather(blank(node), { path: "" });
+    if (link === PADDED_DATE_TIME || link === VALUE_ABSENT_FOR_REASON) {
+      const padded = link === PADDED_DATE_TIME;
+      const props = (bySubject.get(`BlankNode:${node}`) ?? [])
+        .filter(
+          ([, p]) =>
+            p.value ===
+            (padded ? PADDED_DATE_TIME_PROPERTY : ABSENT_VALUE_PROPERTY),
+        )
+        .map(([, , o]) => o);
+      const [only] = props;
+      if (props.length !== 1 || only?.termType !== "NamedNode")
+        throw new Error(
+          "a padded time or an absent value that names no one property has no name",
+        );
+      return [
+        `${padded ? "padded-" : "absent-"}${localName(only.value)}`,
+        rows,
+      ];
+    }
+    const text = new TextEncoder().encode(await inNodeFrame(rows));
+    const hash = base64url(await sha256(text)).slice(0, NODE_HASH_LENGTH);
+    return [`${kebab(localName(link))}-${hash}`, rows];
+  }
+
+  const rows: Row[] = [];
+  for (const subject of subjects)
+    rows.push(...(await gather(subject, subject)));
+  for (const node of blanks)
+    if (!reached.has(`BlankNode:${node}`))
+      throw new Error("a node that no version links");
+  const named = written(rows, (path) => `${THIS_VERSION}#${path.slice(1)}`);
+  const seen = new Set<string>();
+  return named.filter(([subject, predicate, object]) => {
+    const line = JSON.stringify([subject, predicate.value, object]);
+    return !seen.has(line) && seen.add(line);
+  });
 }
