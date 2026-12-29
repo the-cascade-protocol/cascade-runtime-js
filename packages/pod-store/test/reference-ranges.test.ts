@@ -98,8 +98,11 @@ const rowOf = (store: PodStore): Loose => {
     kind: "lab-result",
     fields: ["id", "value", "unit", ...RANGE_FIELDS],
   }).items as unknown as Loose[];
-  const { id: _id, ref: _ref, name: _name, ...rest } = row ?? {};
-  return rest;
+  return Object.fromEntries(
+    Object.entries(row ?? {}).filter(
+      ([field]) => !["id", "ref", "name"].includes(field),
+    ),
+  );
 };
 
 /** The ranges the one lab result entry's member lists, each by the fields it has. */
