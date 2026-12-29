@@ -11,7 +11,6 @@ export const shortHash = (bytes: Uint8Array | string): string =>
 
 /** The file systems a pod is likely on, by the number `statfs` gives each: `platform:number`. */
 const FILE_SYSTEMS: Readonly<Record<string, string>> = {
-  "darwin:1a": "apfs",
   "linux:ef53": "ext",
   "linux:9123683e": "btrfs",
   "linux:58465342": "xfs",
@@ -35,11 +34,20 @@ const SYNCED: readonly (readonly [string, RegExp])[] = [
   ["another", /[\\/](?:CloudStorage|Nextcloud|ownCloud|Syncthing)[\\/]/i],
 ];
 
-async function fileSystemOf(folder: string): Promise<string | null> {
-  const type = await statfs(folder).then(
+const typeOf = (folder: string): Promise<string> =>
+  statfs(folder).then(
     (found) => (found.type >>> 0).toString(16),
     () => "0",
   );
+
+/**
+ * The kind of file system the folder is on: its name, or the number the system gives it; null when it gives none. macOS
+ * numbers them anew as it starts, so APFS is told by the root's number: a Mac starts from nothing else.
+ */
+export async function fileSystemOf(folder: string): Promise<string | null> {
+  const type = await typeOf(folder);
+  if (platform === "darwin" && type !== "0" && type === (await typeOf("/")))
+    return "apfs";
   return type === "0" ? null : (FILE_SYSTEMS[`${platform}:${type}`] ?? type);
 }
 
