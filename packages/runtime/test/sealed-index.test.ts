@@ -1169,7 +1169,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       }
     });
 
-    /** How a step fails: before it lands; after, or after with nothing readable from then on; or after, a write saying that it was refused. */
+    /** How a step fails: before it lands; after, or after with its path and any folder unreadable from then on; or after, a write saying that it was refused. */
     const FAILS = ["before", "after", "unread", "denied"] as const;
 
     /** The files, with the change numbered `at` failing so, and with every one after it when `lasting`; `changes` names each. */
@@ -1188,16 +1188,20 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         if (how === "before") throw failed;
         const done = await run();
         if (how === "denied" && done === true) return false as T;
-        blind = how === "unread";
+        if (how === "unread") unread = what.split(" ")[1];
         throw failed;
       };
-      let blind = false;
-      const readable = <T>(read: () => Promise<T>): Promise<T> =>
-        blind ? Promise.reject(new Error("EIO: read")) : read();
+      let unread: string | undefined;
       const files: Files = {
         iri: memory.iri,
-        read: (path) => readable(() => memory.read(path)),
-        list: (folder) => readable(() => memory.list(folder)),
+        read: async (path) => {
+          if (path === unread) throw new Error("EIO: read");
+          return memory.read(path);
+        },
+        list: async (folder) => {
+          if (unread !== undefined) throw new Error("EIO: list");
+          return memory.list(folder);
+        },
         write: (path, bytes) =>
           step(`write ${path}`, () => memory.write(path, bytes)),
         writeFlushed: (path, bytes) =>
@@ -1314,6 +1318,23 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       );
       const pod = await reopened(whole, { claimHolds: 0 });
       assert.deepEqual(await readAs(pod), WRITTEN);
+    });
+
+    it("leaves the claim of another opening that took over from it, when it fails", async () => {
+      const memory = new MemoryFiles("urn:test:pod/");
+      const key = await earlierPod(memory);
+      const theirs = await sealedClaim(key, Date.now());
+      const files: Files = {
+        ...inPlace(memory),
+        writeNew: (path, bytes) => memory.writeNew(path, bytes),
+        read: async (path) => {
+          if (path !== VIEW) return memory.read(path);
+          await memory.write(UPGRADE_CLAIM, theirs);
+          throw new Error("EIO: read");
+        },
+      };
+      await assert.rejects(reopened(files), /EIO/);
+      assert.deepEqual(await memory.read(UPGRADE_CLAIM), theirs);
     });
 
     it("leaves the header as it is, when another opening finished the upgrade and had the pod's words changed while this one was about to write its own", async () => {

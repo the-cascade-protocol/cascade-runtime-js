@@ -1966,12 +1966,14 @@ export class SealedIndex {
     if (resumed && count === undefined)
       throw changed("its sealed index is missing");
     if (!resumed) await layoutProved(files);
+    /** The claim as last made here, which tells it from one of an opening that took it over since. */
+    let mine: Uint8Array | undefined;
     const claim = async () =>
-      seal(
+      (mine = await seal(
         earlier.key,
         encoded(claimText(earlier.version, now(), count)),
         boundTo("pod", earlier.version, UPGRADE_CLAIM),
-      );
+      ));
     const won =
       stale === undefined
         ? await created(files, UPGRADE_CLAIM, await claim(), true)
@@ -2121,16 +2123,20 @@ export class SealedIndex {
         .catch(() => undefined);
       return index;
     } catch (error) {
+      await renewalsStopped();
       // A step that failed may have landed all the same, so what is taken back is only what the pod is seen to do without:
-      // the files sealed again while no index is there to name them, and the claim while the header is the earlier one,
-      // since a 1.3 header with no claim and no index is a pod nothing resumes. What can't be read is not seen.
+      // the files sealed again while no index is there to name them, and this opening's own claim while the header is the
+      // earlier one, since a 1.3 header with no claim and no index is a pod nothing resumes. What can't be read is not seen.
       if (await indexed().then((is) => !is, unseen))
         await files.remove?.(written).catch(() => undefined);
       if (
         !resumed &&
         (await files
           .read(HEADER)
-          .then((held) => sameBytes(held, earlier.header), unseen))
+          .then((held) => sameBytes(held, earlier.header), unseen)) &&
+        (await files
+          .read(UPGRADE_CLAIM)
+          .then((held) => sameBytes(held, mine), unseen))
       )
         await files.remove?.([UPGRADE_CLAIM]).catch(() => undefined);
       throw error;
