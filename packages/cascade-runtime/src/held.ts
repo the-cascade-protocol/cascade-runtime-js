@@ -373,7 +373,8 @@ function dosageIn(part: Pick<HeldPart, "fields" | "parts">): string {
   const route = routeIn(part.fields, taken);
   const bounds = [
     ["dosageBoundsPeriodStart", "from"],
-    ["dosageBoundsPeriodEnd", "until"],
+    // The planned end of the dosage, never a day it was stopped.
+    ["dosageBoundsPeriodEnd", "planned through"],
   ].flatMap(([name, say]) => {
     const it = take(name!);
     return it === undefined ? [] : [`${say} ${written.get(name!) ?? it.value}`];
@@ -576,7 +577,7 @@ function componentIn(part: Pick<HeldPart, "fields" | "parts">): string {
  * one line, its dose as the source wrote it with its comparator in words ("at most 2 tablet"), its schedule as "3 per 1
  * day", its route and its bounds; any other quantity is its number, comparator and unit together; any other field is
  * its name in words and its value, by label and then code. A field it has no wording for is shown as its name and value,
- * never dropped.
+ * never dropped. The time a status was changed reads as the day the status is as of, never as a stop date.
  */
 export function heldInWords(
   item: Pick<HeldItem, "part" | "fields" | "parts">,
@@ -585,7 +586,9 @@ export function heldInWords(
     return item.fields.map((it) =>
       it.name === "RO_0002351"
         ? `Member: ${valueOf(it)}`
-        : `${capital(words(it.name))}: ${valueOf(it)}`,
+        : it.name === "statusChangedTime"
+          ? `Status as of: ${valueOf(it)}`
+          : `${capital(words(it.name))}: ${valueOf(it)}`,
     );
   const name = last(item.part);
   if (name === "structuredDosage") return [dosageIn(item)];

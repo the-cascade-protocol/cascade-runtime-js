@@ -1,38 +1,76 @@
 /**
  * A medication's status as written, classed by rule L1 (the vocabulary's runtime/lifecycle.feature): `active`,
- * `stopped`, `paused`, `unknown` or `entered-in-error`, by the first step that holds. The words each step reads are
- * those of queries/derivations/medication-lifecycles.rq.
+ * `stopped`, `not-taken`, `paused`, `unknown` or `entered-in-error`, by the first step that holds. The words each step
+ * reads are those of queries/derivations/medication-lifecycles.rq. Which FHIR list's codes step 3 reads is decided by
+ * what the record is (`isRequest`), since `completed` means a different thing in each.
  */
 
-type Class = "entered-in-error" | "stopped" | "paused" | "unknown" | "active";
+type Class =
+  | "entered-in-error"
+  | "stopped"
+  | "paused"
+  | "not-taken"
+  | "unknown"
+  | "active";
+
+/** The FHIR resource a record came from: the list of status codes step 3 reads. */
+export type Resource = "request" | "statement";
+
+/**
+ * Whether a version is a MedicationRequest's: it states a request intent (FHIR R4 requires one of every
+ * MedicationRequest, a reported one included), or says it was prescribed, as a C-CDA Medication Activity in INT mood
+ * does, which states no intent. Every other record is a statement.
+ */
+export function isRequest(
+  intent: string | null | undefined,
+  prescribedOrReported: string | null | undefined,
+): Resource {
+  return intent != null || prescribedOrReported === "prescribed"
+    ? "request"
+    : "statement";
+}
 
 /** Most conservative first: where step 5 finds several fragments, the first of these wins. */
 const PRECEDENCE: readonly Class[] = [
   "entered-in-error",
   "stopped",
   "paused",
+  "not-taken",
   "unknown",
   "active",
 ];
 
-/** Step 3: FHIR R4's MedicationRequest.status and MedicationStatement.status codes. */
-const CODES: Readonly<Record<string, Class>> = {
-  active: "active",
-  cancelled: "stopped",
-  completed: "stopped",
-  draft: "unknown",
-  "entered in error": "entered-in-error",
-  intended: "unknown",
-  "not taken": "stopped",
-  "on hold": "paused",
-  stopped: "stopped",
-  unknown: "unknown",
+/** Step 3: the codes of FHIR R4's MedicationRequest.status and of MedicationStatement.status, each with its own class. */
+const CODES: Readonly<Record<Resource, Readonly<Record<string, Class>>>> = {
+  // http://hl7.org/fhir/CodeSystem/medicationrequest-status
+  request: {
+    active: "active",
+    cancelled: "not-taken",
+    completed: "unknown",
+    draft: "unknown",
+    "entered in error": "entered-in-error",
+    "on hold": "paused",
+    stopped: "stopped",
+    unknown: "unknown",
+  },
+  // http://hl7.org/fhir/CodeSystem/medication-statement-status
+  statement: {
+    active: "active",
+    completed: "stopped",
+    "entered in error": "entered-in-error",
+    intended: "unknown",
+    "not taken": "not-taken",
+    "on hold": "paused",
+    stopped: "stopped",
+    unknown: "unknown",
+  },
 };
 
-/** Step 4: synonyms, each the class of the FHIR code it means. */
+/** Step 4: a code only the other list holds, and synonyms, each the class of the FHIR code it means. */
 const SYNONYMS: Readonly<Record<string, Class>> = {
   aborted: "stopped",
-  canceled: "stopped",
+  canceled: "not-taken",
+  cancelled: "not-taken",
   cont: "active",
   continue: "active",
   continued: "active",
@@ -41,9 +79,12 @@ const SYNONYMS: Readonly<Record<string, Class>> = {
   dc: "stopped",
   dcd: "stopped",
   discontinued: "stopped",
+  draft: "unknown",
   held: "paused",
   hold: "paused",
   inactive: "stopped",
+  intended: "unknown",
+  "not taken": "not-taken",
   nullified: "entered-in-error",
   off: "stopped",
   on: "active",
@@ -53,19 +94,20 @@ const SYNONYMS: Readonly<Record<string, Class>> = {
   taking: "active",
 };
 
-/** Step 5: fragments a status may contain. */
+/**
+ * Step 5: fragments a status may contain. `completed` and `expired` are read by what the record is (`BY_RESOURCE`): a
+ * request's say the prescription is done or past, never that the medicine stopped being taken.
+ */
 const FRAGMENTS: Readonly<Record<string, Class>> = {
   active: "active",
-  cancel: "stopped",
+  cancel: "not-taken",
   "entered in error": "entered-in-error",
   ceased: "stopped",
-  completed: "stopped",
   continu: "active",
   "continued off": "stopped",
   current: "active",
-  "did not start": "stopped",
+  "did not start": "not-taken",
   discontinu: "stopped",
-  expired: "stopped",
   finished: "stopped",
   former: "stopped",
   historical: "stopped",
@@ -73,16 +115,16 @@ const FRAGMENTS: Readonly<Record<string, Class>> = {
   "hx of": "stopped",
   "in the past": "stopped",
   inactive: "stopped",
-  "never started": "stopped",
-  "never taken": "stopped",
+  "never started": "not-taken",
+  "never taken": "not-taken",
   "non active": "stopped",
   "no longer": "stopped",
   "not active": "stopped",
   "not current": "stopped",
   "not continu": "stopped",
   "not ongoing": "stopped",
-  "not started": "stopped",
-  "not taking": "stopped",
+  "not started": "not-taken",
+  "not taking": "not-taken",
   "on hold": "paused",
   ongoing: "active",
   "past med": "stopped",
@@ -96,6 +138,12 @@ const FRAGMENTS: Readonly<Record<string, Class>> = {
   taking: "active",
 };
 
+const BY_RESOURCE: Readonly<Record<Resource, Readonly<Record<string, Class>>>> =
+  {
+    request: { completed: "unknown", expired: "unknown" },
+    statement: { completed: "stopped", expired: "stopped" },
+  };
+
 const compact = (text: string): string => text.replace(/ /g, "");
 
 /** The class of the first step's table holding a text equal to the key, with spaces removed. */
@@ -108,8 +156,14 @@ function equal(
   return undefined;
 }
 
-/** The class rule L1 gives a medication status as written; an absent one is `unknown`. */
-export function medicationStatus(stated: string | null): Class {
+/**
+ * The class rule L1 gives a medication status as written, of the resource the record came from; an absent status is
+ * `unknown`.
+ */
+export function medicationStatus(
+  stated: string | null,
+  resource: Resource,
+): Class {
   const key = compact(
     (stated ?? "")
       .toLowerCase()
@@ -117,9 +171,9 @@ export function medicationStatus(stated: string | null): Class {
       .trim(),
   );
   if (key === "") return "unknown";
-  const found = equal(CODES, key) ?? equal(SYNONYMS, key);
+  const found = equal(CODES[resource], key) ?? equal(SYNONYMS, key);
   if (found !== undefined) return found;
-  const contained = Object.entries(FRAGMENTS)
+  const contained = Object.entries({ ...FRAGMENTS, ...BY_RESOURCE[resource] })
     .filter(([text]) => key.includes(compact(text)))
     .map(([, each]) => each);
   return PRECEDENCE.find((each) => contained.includes(each)) ?? "unknown";

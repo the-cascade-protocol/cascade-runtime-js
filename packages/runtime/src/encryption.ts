@@ -1419,24 +1419,37 @@ export class SealedIndex {
         "the pod's header changed since it was opened; open it again",
       );
     let count = stale?.count;
+    /** The claim as last made here, which tells it from one of an opening that took it over since. */
+    let mine: Uint8Array | undefined;
     if (resumed && count === undefined)
       throw changed("its sealed index is missing");
     if (!resumed) await layoutProved(files);
     const claim = async () =>
-      seal(
+      (mine = await seal(
         earlier.key,
         encoded(claimText(earlier.version, now(), count)),
         boundTo("pod", earlier.version, UPGRADE_CLAIM),
-      );
+      ));
     const won =
       stale === undefined
-        ? await created(files, UPGRADE_CLAIM, await claim())
-        : await replaced(files, UPGRADE_CLAIM, await claim(), stale.bytes);
+        ? await created(files, UPGRADE_CLAIM, await claim(), true)
+        : await replaced(
+            files,
+            UPGRADE_CLAIM,
+            await claim(),
+            stale.bytes,
+            true,
+          );
     if (!won) return undefined;
+    /** Writes the file to storage, where the files can: the claim before the header, and the header before what follows, since a 1.3 header with no claim and no index is a pod nothing resumes. */
+    const stored = (path: string, bytes: Uint8Array) =>
+      files.writeFlushed === undefined
+        ? files.write(path, bytes)
+        : files.writeFlushed(path, bytes);
     let renewed: Promise<unknown> = Promise.resolve();
     const renewing = setInterval(() => {
       renewed = renewed
-        .then(async () => files.write(UPGRADE_CLAIM, await claim()))
+        .then(async () => stored(UPGRADE_CLAIM, await claim()))
         .catch(() => undefined);
     }, options.renewEvery ?? 5000);
     (renewing as { unref?: () => void }).unref?.();
@@ -1452,8 +1465,21 @@ export class SealedIndex {
         ? undefined
         : opened(earlier.key, bytes, boundTo("pod", earlier.version, path));
     };
-    let headerWritten = resumed;
     const written: string[] = [];
+    const unseen = () => false;
+    /** Whether the index that is there names a file sealed here, as one that landed though its write said it did not; so too where it cannot be read. */
+    const named = (key: PodKey) =>
+      files
+        .list(SEALED_INDEX)
+        .then((paths) => chainOf(files, key, countersIn(paths)))
+        .then(
+          (chain) =>
+            chain === undefined ||
+            [...chain.entries.values()].some(({ name }) =>
+              written.includes(name),
+            ),
+          () => true,
+        );
     try {
       const listing = await files.list("");
       if (countersIn(listing).length > 0) return undefined;
@@ -1491,12 +1517,11 @@ export class SealedIndex {
       if (!resumed) {
         count = carried.length;
         const counted = renewed.then(async () =>
-          files.write(UPGRADE_CLAIM, await claim()),
+          stored(UPGRADE_CLAIM, await claim()),
         );
         renewed = counted.catch(() => undefined);
         await counted;
-        await files.write(HEADER, header);
-        headerWritten = true;
+        await stored(HEADER, header);
       }
       const key: PodKey = { ...earlier, version: "1.3", header };
       const index = new SealedIndex(
@@ -1543,7 +1568,7 @@ export class SealedIndex {
       index.#entries = entries;
       await files.flush?.(written);
       const { outcome: committed } = await index.#commit(true);
-      if (committed === "taken")
+      if (committed === "taken" && !(await named(key)))
         await files.remove?.(written).catch(() => undefined);
       written.length = 0;
       if (committed !== "written") return undefined;
@@ -1553,8 +1578,21 @@ export class SealedIndex {
         .catch(() => undefined);
       return index;
     } catch (error) {
-      await files.remove?.(written).catch(() => undefined);
-      if (!headerWritten)
+      await renewalsStopped();
+      // A step that failed may have landed all the same, so what is taken back is only what the pod is seen to do without:
+      // the files sealed again while no index is there to name them, and this opening's own claim while the header is the
+      // earlier one. What can't be read is not seen.
+      if (await indexed().then((is) => !is, unseen))
+        await files.remove?.(written).catch(() => undefined);
+      if (
+        !resumed &&
+        (await files
+          .read(HEADER)
+          .then((held) => sameBytes(held, earlier.header), unseen)) &&
+        (await files
+          .read(UPGRADE_CLAIM)
+          .then((held) => sameBytes(held, mine), unseen))
+      )
         await files.remove?.([UPGRADE_CLAIM]).catch(() => undefined);
       throw error;
     } finally {

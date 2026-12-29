@@ -506,10 +506,11 @@ export class ArchivedFiles implements Files {
           pathsOrIris.map((pathOrIri) => relative(this, pathOrIri)),
         );
     if (replace !== undefined)
-      this.replace = async (pathOrIri, bytes, holds) => {
+      this.replace = async (pathOrIri, bytes, holds, flushed) => {
         const path = this.#path(pathOrIri);
         const entry = (await this.#index()).get(path);
-        if (entry === undefined) return replace.call(files, path, bytes, holds);
+        if (entry === undefined)
+          return replace.call(files, path, bytes, holds, flushed);
         const held = await archiveEntryBytes(files, entry);
         if (!sameBytes(held, holds)) return false;
         if (!sameBytes(held, bytes)) throw this.#otherBytes(path);
@@ -560,6 +561,7 @@ export class ArchivedFiles implements Files {
     pathOrIri: string,
     bytes: Uint8Array,
     holds: Uint8Array | undefined,
+    flushed?: boolean,
   ) => Promise<boolean>;
   readonly remove?: (pathsOrIris: readonly string[]) => Promise<void>;
 
