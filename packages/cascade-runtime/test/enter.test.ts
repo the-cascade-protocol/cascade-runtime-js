@@ -762,7 +762,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
       [
         "an integer a number cannot hold exactly",
         session,
-        medicine({ numberOfRepeatsAllowed: 1e21 }),
+        medicine({ dispenseRequest: { numberOfRepeatsAllowed: 1e21 } }),
         {},
         /exactly/,
       ],
@@ -1124,6 +1124,59 @@ describe("A session enters records as JSON · session.write.enter", () => {
         ),
         steps.join(", "),
       );
+    });
+
+    it("enters a medication's dispense request as a node of its version, whose values facts() and an entry's members give under its part", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "medication",
+            fields: {
+              drugName: "Nested test metformin",
+              prescribedOrReported: "prescribed",
+              dispenseRequest: {
+                dispenseRequestValidityPeriodStart: "2026-01-01",
+                dispenseRequestValidityPeriodEnd: "2026-12-31",
+                numberOfRepeatsAllowed: 2,
+                expectedSupplyDuration: {
+                  writtenValue: "30",
+                  decimalValue: 30,
+                  ucumUnit: "d",
+                },
+                dispenseRequestQuantity: {
+                  writtenValue: "60",
+                  decimalValue: 60,
+                  unitText: "tablets",
+                },
+              },
+            },
+          },
+        ],
+      })) as Entered;
+      const [only] = answered.records;
+      const given = (facts: unknown) =>
+        (facts as { field: string; value: string; part?: string }[])
+          .filter(({ part }) => part?.startsWith("dispenseRequest"))
+          .map(
+            ({ field, value, part }) =>
+              `${part} ${field.slice(field.indexOf("#") + 1)} ${value}`,
+          )
+          .sort();
+      const stated = [
+        "dispenseRequest dispenseRequestValidityPeriodEnd 2026-12-31",
+        "dispenseRequest dispenseRequestValidityPeriodStart 2026-01-01",
+        "dispenseRequest numberOfRepeatsAllowed 2",
+        "dispenseRequest/dispenseRequestQuantity decimalValue 60",
+        "dispenseRequest/dispenseRequestQuantity unitText tablets",
+        "dispenseRequest/dispenseRequestQuantity writtenValue 60",
+        "dispenseRequest/expectedSupplyDuration decimalValue 30",
+        "dispenseRequest/expectedSupplyDuration ucumUnit d",
+        "dispenseRequest/expectedSupplyDuration writtenValue 30",
+      ];
+      assert.deepEqual(given(entry(only!.entry).fields), stated);
+      const held = member(only!) as unknown as { fields: unknown };
+      assert.deepEqual(given(held.fields), stated);
     });
 
     /** The vocabulary's folder, as the runtime under test finds it. */

@@ -44,6 +44,7 @@ const XSD = "http://www.w3.org/2001/XMLSchema#";
  */
 export const NODE_CLASSES = [
   "StructuredDosage",
+  "DispenseRequest",
   "AllergyReaction",
   "ReferenceRange",
   "ObservationComponent",
