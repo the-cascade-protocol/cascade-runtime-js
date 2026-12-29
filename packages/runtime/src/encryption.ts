@@ -115,6 +115,8 @@ export type UnlockRefusal =
   | "invalid-change"
   /** A file is there and cannot be read, or something that is no file is in its place. */
   | "unreadable-path"
+  /** The disk has no hard links, as one formatted exFAT or FAT32 has none: the pod is copied to another disk first. */
+  | "unsupported-disk"
   /** The system refused a read or a write; `diagnostics.systemCode` is what it said. */
   | "storage-failed"
   /** Nothing the runtime expected. */

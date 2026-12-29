@@ -107,10 +107,18 @@ async function told(
   at: string,
   seen: Seen,
 ): Promise<Error> {
-  const cause = error instanceof Unconfirmed ? error.cause : error;
+  const cause =
+    error instanceof Unconfirmed || error instanceof Refusal
+      ? error.cause
+      : error;
   const systemCode = systemCodeOf(cause);
   let failure: Error;
   if (error instanceof Unconfirmed) failure = new Unconfirmed(error.message);
+  else if (error instanceof Refusal && error.cause !== undefined)
+    failure = new Refusal(
+      error.message,
+      error.code === undefined ? {} : { code: error.code },
+    );
   else if (error instanceof Refusal || error instanceof TypeError)
     failure = error;
   else if (systemCode !== undefined)

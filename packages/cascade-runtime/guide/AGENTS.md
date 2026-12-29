@@ -139,7 +139,7 @@ What an app does around a change:
 The lock is a file beside the pod, `.answers/<name>/unlock-methods.lock`. It keeps apart the processes that see it at
 once, on one computer or on a drive they share. A sync service copies files later, so on a synced folder change a pod's
 methods from one computer at a time. A sealed pod copied to a disk with no hard links, as an exFAT or FAT32 stick is,
-opens there, and can neither be written nor have its methods changed. None of these calls starts a program or opens a connection.
+opens there, and can neither be written nor have its methods changed: `unsupported-disk`. None of these calls starts a program or opens a connection.
 
 In a browser, `openPod(name, { from })` and the rest differ: see [In a browser](#in-a-browser). The reference tables an app shows, and how it sets its own, are under [The reference tables](#the-reference-tables).
 

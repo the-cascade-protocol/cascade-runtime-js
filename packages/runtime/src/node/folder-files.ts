@@ -249,7 +249,8 @@ const NODE_CHECKS: LinkChecks = {
   realpath: (path) => realpath(path),
   mkdir: (path) => mkdir(path),
   openFolder: (path) => open(path, "r"),
-  openFile: (path) => open(path, "r+"),
+  // Windows flushes only what is open for writing; elsewhere a file that only can be read is flushed as well.
+  openFile: (path) => open(path, platform === "win32" ? "r+" : "r"),
   noFollow: constants.O_NOFOLLOW,
 };
 

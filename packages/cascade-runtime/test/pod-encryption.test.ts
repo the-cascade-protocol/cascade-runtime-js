@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import {
+  chmod,
   cp,
   mkdir,
   mkdtemp,
@@ -654,7 +655,7 @@ describe("Changing how a sealed pod opens · unlockMethods(), addUnlockMethod(),
       fs,
       "open",
       async (path: string, flags: unknown) => {
-        if (flags === "r+" && path.endsWith("encryption.json"))
+        if (/^r\+?$/.test(String(flags)) && path.endsWith("encryption.json"))
           throw Object.assign(new Error("EIO"), {
             code: "EIO",
             syscall: "fsync",
@@ -671,6 +672,9 @@ describe("Changing how a sealed pod opens · unlockMethods(), addUnlockMethod(),
       syncBuiltinESMExports();
     }
     assert.deepEqual(await add(), added);
+    if (process.platform === "win32") return;
+    await chmod(join(at, HEADER), 0o444);
+    assert.deepEqual(await add(), added, "a header that can only be read");
   });
 
   it("writes no header once its lock no longer stands, as when the drive was pulled out and put back", async (t) => {
@@ -801,6 +805,24 @@ describe("Changing how a sealed pod opens · unlockMethods(), addUnlockMethod(),
     const put = (path: string, text: string) => writeFile(path, text);
     const add = (secret = OTHER) =>
       addUnlockMethod(at, { key }, { secret }, { label });
+    /** An add on a disk where making a link fails so, its error naming the folder. */
+    const linkFails = async (code: string) => {
+      const fs = createRequire(import.meta.url)("node:fs/promises") as {
+        link: (from: string, to: string) => Promise<void>;
+      };
+      const linking = mock.method(fs, "link", async (from: string) => {
+        throw Object.assign(new Error(`${code}: link '${from}'`), {
+          code,
+          syscall: "link",
+          path: from,
+        });
+      });
+      syncBuiltinESMExports();
+      return add().finally(() => {
+        linking.mock.restore();
+        syncBuiltinESMExports();
+      });
+    };
     const cases: [string, () => Promise<unknown>, (() => Promise<unknown>)?][] =
       [
         ["not-encrypted", () => unlockMethods(plain)],
@@ -846,30 +868,11 @@ describe("Changing how a sealed pod opens · unlockMethods(), addUnlockMethod(),
           },
         ],
         [
-          "storage-failed",
-          async () => {
-            const fs = createRequire(import.meta.url)("node:fs/promises") as {
-              link: (from: string, to: string) => Promise<void>;
-            };
-            const linking = mock.method(
-              fs,
-              "link",
-              async (from: string, to: string) => {
-                throw Object.assign(new Error(`EIO: i/o error, link '${to}'`), {
-                  code: "EIO",
-                  syscall: "link",
-                  path: from,
-                });
-              },
-            );
-            syncBuiltinESMExports();
-            return add().finally(() => {
-              linking.mock.restore();
-              syncBuiltinESMExports();
-            });
-          },
+          "unsupported-disk",
+          () => linkFails("ENOTSUP"),
           () => rm(join(pods, ".answers", basename(at))),
         ],
+        ["storage-failed", () => linkFails("EIO")],
       ];
     const never = [
       pods,
