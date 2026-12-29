@@ -10,6 +10,7 @@ import { RDF, type Triple } from "./rdf.js";
 import type { StoreFactory } from "./store.js";
 
 export { Refusal };
+export { UnreadablePath } from "./refusal.js";
 
 export const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 

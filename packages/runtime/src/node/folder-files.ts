@@ -12,6 +12,7 @@ import {
   rename,
   rm,
   rmdir,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import {
@@ -97,6 +98,11 @@ function settled(local: string, state: Touching): void {
 function absent(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException).code;
   return code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR";
+}
+
+/** None for a path where nothing is; any other failure thrown again. */
+function gone(error: unknown): undefined {
+  if (!absent(error)) throw error;
 }
 
 /** Does what may meet a file that is open: Windows refuses with EPERM or EBUSY while a reader holds it, for a moment. */
@@ -266,14 +272,19 @@ interface FolderFilesOptions {
 }
 
 const linked = (path: string): Refusal =>
-  new Refusal(
+  new UnreadablePath(
     `${path} is, or lies behind, a link: a pod's files are never read or written through one.`,
   );
 
-/** The refusal of what is at the path, or on the way to it, in place of a file the pod keeps there. */
-const inTheWay = (what: string, path: string, unchanged: string) =>
+/** The refusal of what is at the path in place of the file, or the folder, the pod keeps there. */
+const inTheWay = (
+  what: string,
+  path: string,
+  unchanged: string,
+  kept = "file",
+) =>
   new UnreadablePath(
-    `${what} ${path}, where the pod keeps a file: ${unchanged}. Move it out of the pod's folder, then open the pod again.`,
+    `${what} is at ${path}, where the pod keeps a ${kept}: ${unchanged}. Move it out of the pod's folder, then open the pod again.`,
   );
 
 /** Files in a local folder, named by the folder's file IRI unless given another. */
@@ -689,30 +700,26 @@ export class FolderFiles implements Files {
   async checkPath(pathOrIri: string): Promise<void> {
     // Refuses a link on the way, where links are refused.
     await this.#removable(pathOrIri);
+    const parts = this.#parts(pathOrIri);
+    const unchanged = "nothing was changed";
+    for (let depth = 1; depth < parts.length; depth++) {
+      const on = parts.slice(0, depth);
+      // Looked at one by one: Windows says of a path behind a file only that nothing is there.
+      const found = await stat(join(this.folder, ...on)).catch(gone);
+      if (found === undefined) return;
+      if (!found.isDirectory())
+        throw inTheWay("a file", on.join("/"), unchanged, "folder");
+    }
     const what = await this.#noFile(this.#local(pathOrIri));
-    if (what !== undefined)
-      throw inTheWay(
-        what,
-        this.#parts(pathOrIri).join("/"),
-        "nothing was changed",
-      );
+    if (what !== undefined) throw inTheWay(what, parts.join("/"), unchanged);
   }
 
   /** What is there that is no file, in words; none for a file, or for nothing, another process having removed what was. */
   async #noFile(at: string): Promise<string | undefined> {
-    try {
-      const stat = await retried(() => this.#fs.lstat(at));
-      if (stat.isFile()) return undefined;
-      if (stat.isDirectory()) return "a folder is at";
-      return stat.isSymbolicLink()
-        ? "a link is at"
-        : "something that is no file is at";
-    } catch (error) {
-      const { code } = error as NodeJS.ErrnoException;
-      if (code === "ENOENT") return undefined;
-      if (code === "ENOTDIR") return "a file is on the way to";
-      throw error;
-    }
+    const found = await retried(() => this.#fs.lstat(at)).catch(gone);
+    if (found === undefined || found.isFile()) return undefined;
+    if (found.isDirectory()) return "a folder";
+    return found.isSymbolicLink() ? "a link" : "something that is no file";
   }
 
   /**

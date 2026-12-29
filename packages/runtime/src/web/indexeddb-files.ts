@@ -100,6 +100,9 @@ export class IndexedDbFiles implements Files {
     return created;
   }
 
+  /** Nothing but a file is ever at a path of a database. */
+  async checkPath(): Promise<void> {}
+
   /** Writes the file only when it holds `holds`, none when undefined: the look and the write are one transaction. */
   async replace(
     pathOrIri: string,

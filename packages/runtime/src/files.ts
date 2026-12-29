@@ -31,7 +31,8 @@ export interface Files {
   ): Promise<boolean>;
   /**
    * Throws an `UnreadablePath` when no file can be at the path for what is there already, which `read` gives as no file:
-   * a look for before a call's first change. For a host that can hold something that is no file.
+   * a look for before a call's first change. A host that has it answers `writeNew` with false only for a file that was
+   * there, though it may be gone since.
    */
   checkPath?(pathOrIri: string): Promise<void>;
   /**

@@ -228,12 +228,10 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
         await assert.rejects(files.writeNew(path, bytes("2")), refused, path);
         await assert.rejects(files.checkPath(path), refused, path);
       }
-      // Windows says only that nothing is there.
-      if (process.platform !== "win32")
-        await assert.rejects(
-          files.checkPath("flushed/one/more"),
-          /^Refusal: a file is on the way to flushed\/one\/more/,
-        );
+      await assert.rejects(
+        files.checkPath("flushed/one/more/yet"),
+        /^Refusal: a file is at flushed\/one, where the pod keeps a folder/,
+      );
       await files.checkPath("flushed/one");
       await files.checkPath("flushed/none");
       await files.write("flushed/two", bytes("2"));

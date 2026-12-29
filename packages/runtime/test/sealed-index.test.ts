@@ -10,6 +10,7 @@ import {
   rm,
   stat,
   symlink,
+  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -423,10 +424,13 @@ function landingAt(
 function goneAtFirst(memory: MemoryFiles, gone: { times: number }): Files {
   return {
     iri: memory.iri,
-    read: async (path) =>
-      path.startsWith(`${SEALED_INDEX}/`) && gone.times-- > 0
+    read: async (path) => {
+      // A turn for timers, so that looks without end meet the test's time limit.
+      await new Promise((resolve) => setImmediate(resolve));
+      return path.startsWith(`${SEALED_INDEX}/`) && gone.times-- > 0
         ? undefined
-        : memory.read(path),
+        : memory.read(path);
+    },
     write: (path, bytes) => memory.write(path, bytes),
     writeNew: (path, bytes) => memory.writeNew(path, bytes),
     remove: (paths) => memory.remove(paths),
@@ -942,7 +946,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       assert.equal(await versionIn(files), "1.2");
     });
 
-    it("refuses a 1.2 pod with a folder at `sealed/index/1`, or a link at `sealed/index`, changing nothing, never sealing it again and again", async () => {
+    it("refuses a 1.2 pod with a folder at `sealed/index/1`, or a link or a file at `sealed/index`, changing nothing, never sealing it again and again", async () => {
       const at = join(folders, "no-index");
       const layout = await vocabularyLayout();
       const inFolder = () =>
@@ -968,6 +972,14 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         /^refused: sealed\/index is, or lies behind, a link/,
       );
       assert.deepEqual(await heldIn(at), behindLink, "behind a link");
+      await rm(index);
+      await writeFile(index, "");
+      const behindFile = await heldIn(at);
+      assert.match(
+        await outcomeOf(reopened(inFolder())),
+        /^refused: a file is at sealed\/index, where the pod keeps a folder/,
+      );
+      assert.deepEqual(await heldIn(at), behindFile, "behind a file");
       await rm(index);
       await mkdir(join(index, "1"), { recursive: true });
 
@@ -1002,17 +1014,83 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
           replace: async () => false,
         };
         outcomes.push(await outcomeOf(reopened(files, { claimHolds: 0 })));
+        if (taken !== UPGRADE_CLAIM) {
+          assert.match(outcomes.at(-1) ?? "", /No record was lost: .* 1\.3,/);
+          assert.equal(await versionIn(memory), "1.3");
+        }
         const resumed = await reopened(memory, { claimHolds: 0 });
         assert.deepEqual(await readAs(resumed), WRITTEN);
       }
       assert.deepEqual(
         outcomes.map((outcome) => outcome.slice(0, 50)),
         [
-          "refused: the pod's upgrading.ttl is there and cann",
-          "refused: the pod's upgrading.ttl is there and cann",
+          "refused: the pod's upgrade to 1.3 could not be cla",
+          "refused: the pod's upgrade to 1.3 could not be cla",
           "refused: the pod's upgrade to 1.3 did not finish: ",
         ],
       );
+    });
+
+    it("is never refused for being overtaken: at six looks at its index in a row, at four takeovers of a claim, at three claims whose winners failed and took them away", async () => {
+      let overtaken = 0;
+      const memory = new MemoryFiles("urn:test:pod/");
+      const { pod } = await madePod(memory);
+      const written: Files = {
+        ...inPlace(memory),
+        writeNew: (path, bytes) => memory.writeNew(path, bytes),
+        read: async (path) => {
+          if (path.startsWith(`${SEALED_INDEX}/`) && overtaken < 6) {
+            overtaken += 1;
+            await pod.write(VIEW, encoded(`${STOPPED}# ${overtaken}\n`));
+          }
+          return memory.read(path);
+        },
+      };
+      const opened = await reopened(written);
+      assert.equal(overtaken, 6);
+      assert.equal(text(await opened.read(VIEW)), `${STOPPED}# 6\n`);
+
+      const stale = new MemoryFiles("urn:test:pod/");
+      const key = await earlierPod(stale);
+      const claim = () => sealedClaim(key, 0);
+      await stale.write(UPGRADE_CLAIM, await claim());
+      let lost = 0;
+      const takenOver: Files = {
+        ...inPlace(stale),
+        writeNew: (path, bytes) => stale.writeNew(path, bytes),
+        replace: async (path, bytes, holds) => {
+          if (lost === 4) return stale.replace(path, bytes, holds);
+          lost += 1;
+          await stale.write(path, await claim());
+          return false;
+        },
+      };
+      const taken = await reopened(takenOver, { claimHolds: 0 });
+      assert.equal(lost, 4);
+      assert.deepEqual(await readAs(taken), WRITTEN);
+
+      // The pod is whole, or a file of it is damaged, which is what each winner failed on and what is to be told.
+      for (const [damaged, outcome] of [
+        [false, "done"],
+        [true, "changed outside the runtime"],
+      ] as const) {
+        const earlier = new MemoryFiles("urn:test:pod/");
+        await earlierPod(earlier);
+        if (damaged) await earlier.write(VIEW, encoded("damaged"));
+        let losses = 3;
+        const failing: Files = {
+          ...inPlace(earlier),
+          checkPath: async () => undefined,
+          writeNew: async (path, bytes) => {
+            if (path !== UPGRADE_CLAIM || losses === 0)
+              return earlier.writeNew(path, bytes);
+            losses -= 1;
+            return false;
+          },
+        };
+        assert.equal(await outcomeOf(reopened(failing)), outcome);
+        assert.equal(losses, 0);
+      }
     });
 
     it("refuses a write, and a new pod, changing nothing, where a folder is at the next index's path or the header's", async () => {

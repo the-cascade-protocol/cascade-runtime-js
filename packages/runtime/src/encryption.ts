@@ -896,16 +896,16 @@ const isEarlierFile = (path: string) =>
 const AGAIN =
   "the pod was written by another opening since this one opened it; open it again";
 
-/** The refusal of a sealed index with a file that is listed and reads as none, when a second look finds no later index. */
-const indexUnread = (): Refusal =>
+/** The refusal of a sealed index with a file that is listed and reads as none, when a second look finds no later index; `unchanged` where nothing the pod holds was. */
+const indexUnread = (unchanged = ""): Refusal =>
   new UnreadablePath(
-    `the pod's sealed index is there and cannot be read: a file listed in ${SEALED_INDEX} reads as no file, and no other opening wrote a later one. Nothing was changed; check what is in that folder.`,
+    `the pod's sealed index is there and cannot be read: a file listed in ${SEALED_INDEX} reads as no file, and no other opening wrote a later one. ${unchanged}Check what is in that folder.`,
   );
 
-/** The refusal of a claim that can be neither made nor read, when a second look finds no other opening's work. */
-const claimUnread = (): Refusal =>
+/** The refusal of a claim that was not made or taken over at two looks that found the same. */
+const notClaimed = (): Refusal =>
   new UnreadablePath(
-    `the pod's ${UPGRADE_CLAIM} is there and cannot be read or replaced, and no other opening is upgrading the pod. Nothing was changed; check what is at that path.`,
+    `the pod's upgrade to 1.3 could not be claimed, twice; another opening may have stopped. Open the pod again; if it happens again, check what is at ${UPGRADE_CLAIM}.`,
   );
 
 const indexAt = (counter: number): string => `${SEALED_INDEX}/${counter}`;
@@ -1178,7 +1178,7 @@ export async function madeNewPod(
   await layoutProved(files);
   const [latest] = countersIn(await files.list(SEALED_INDEX));
   const counter = latest === undefined ? 0 : latest + 1;
-  for (const path of [indexAt(counter), HEADER]) await files.checkPath?.(path);
+  await files.checkPath?.(HEADER);
   const empty = await seal(
     made.key.key,
     indexBytes(counter, new Map()),
@@ -1282,9 +1282,11 @@ export class SealedIndex {
    * The pod's sealed index, the pod upgraded to 1.3 first when its header is an earlier version. Throws `Unopened`,
    * `changed outside the runtime`, for an index that does not open, a file it names that is missing, a 1.3 header with
    * no index, or an earlier header beside an index. Waits while another opening upgrades the pod, and opens again from
-   * the start when another opening writes the pod while it opens. That opening's work always shows at the next look, as a
-   * later index, a claim or an index where there was none: a file that cannot be read is looked at once more, and the pod
-   * refused when nothing changed.
+   * the start when another opening writes the pod while it opens. An index file another opening removed always shows at
+   * the next look, as a later index: one that cannot be read is looked at once more, and the pod refused when nothing
+   * changed. A claim lost to another opening does not, when that one failed and took its claim away between two looks: on
+   * files that hold nothing but files at a path (`checkPath`), it was there, so the claim is tried again, and this opening
+   * meets for itself whatever the other failed on; on others the pod is refused at the second look that finds nothing.
    */
   static async open(
     files: Files,
@@ -1337,7 +1339,10 @@ export class SealedIndex {
           listing,
         );
         if (index === undefined) {
-          lookAgain({ latest: counters[0] }, indexUnread());
+          lookAgain(
+            { latest: counters[0] },
+            indexUnread("Nothing was changed. "),
+          );
           continue;
         }
         if (claim !== undefined) await index.#upgradeEnded(listing);
@@ -1359,14 +1364,14 @@ export class SealedIndex {
           { bytes: claim, count: claimed.count },
         );
         if (taken !== undefined) return taken;
-        lookAgain({ claim }, claimUnread());
+        lookAgain({ claim }, notClaimed());
         continue;
       }
       if (keyedLayout(current.version))
         throw changed("its sealed index is missing");
       const upgrading = await SealedIndex.#upgrade(files, current, options);
       if (upgrading !== undefined) return upgrading;
-      lookAgain({}, claimUnread());
+      if (files.checkPath === undefined) lookAgain({}, notClaimed());
     }
   }
 
@@ -1454,8 +1459,7 @@ export class SealedIndex {
     if (resumed && count === undefined)
       throw changed("its sealed index is missing");
     if (!resumed) await layoutProved(files);
-    for (const path of [UPGRADE_CLAIM, indexAt(1)])
-      await files.checkPath?.(path);
+    await files.checkPath?.(indexAt(1));
     const claim = async () =>
       seal(
         earlier.key,
@@ -1583,7 +1587,7 @@ export class SealedIndex {
       if (committed !== "written") {
         if (await indexed()) return undefined;
         throw new UnreadablePath(
-          `the pod's upgrade to 1.3 did not finish: its sealed index could not be written at ${indexAt(1)}, and none is there. The pod's files are as they were; check what is at that path.`,
+          `the pod's upgrade to 1.3 did not finish: its sealed index could not be written at ${indexAt(1)}, and none is there. No record was lost: the pod's header already says 1.3, and opening the pod again carries on. If it happens again, check what is at that path.`,
         );
       }
       await renewalsStopped();
