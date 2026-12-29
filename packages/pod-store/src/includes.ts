@@ -985,19 +985,17 @@ export class Includes {
     const results = all.flatMap(({ record, version }) =>
       version === null || !isResult(kindOf.get(record)) ? [] : [version],
     );
+    const asks = (term: string) => only === undefined || only.includes(term);
     const pairs = new Map(
       new BloodPressure(this.db)
-        .of(results)
+        .of(asks("cascade:component") || asks(HAS_RESULT) ? results : [])
         .map(({ systolic, diastolic }) => [systolic, diastolic]),
     );
     const components = this.#componentsOf(
-      only !== undefined && !only.includes("cascade:component") ? [] : results,
+      asks("cascade:component") ? results : [],
       pairs,
     );
-    const panels = this.#panelMembersOf(
-      only !== undefined && !only.includes(HAS_RESULT) ? [] : results,
-      pairs,
-    );
+    const panels = this.#panelMembersOf(asks(HAS_RESULT) ? results : [], pairs);
     const from = withFrom
       ? this.#facts.recordsFrom(
           records,

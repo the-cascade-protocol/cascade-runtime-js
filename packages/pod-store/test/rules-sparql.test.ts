@@ -96,17 +96,18 @@ const sql =
       );
 
 /**
- * The rows with each date-time that has an offset written as the instant it is: the engine reads 07:30:00+00:00 as a value
- * and answers 07:30:00Z, and the store keeps the date as its source wrote it.
+ * The store's rows with a UTC offset written as the engine answers it: it reads 07:30:00+00:00 as a value and answers
+ * 07:30:00Z, and the store keeps the date as its source wrote it. Every other offset is compared as written.
  */
-function asInstants(rows: string[]): string[] {
+function asAnswered(rows: string[]): string[] {
   return rows.map((row) =>
     row
       .split(" | ")
       .map((cell) =>
-        /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)$/.test(cell)
-          ? new Date(cell).toISOString()
-          : cell,
+        cell.replace(
+          /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d*?[1-9])?)(?:\.?0+)?(?:Z|[+-]00:00)$/,
+          "$1Z",
+        ),
       )
       .join(" | "),
   );
@@ -171,17 +172,14 @@ const RULES: readonly Rule[] = [
     // The store keeps the date the member gives, not the member: the rule's member's current version's date, an
     // allergy's its onset.
     query: "derivations/date-sources.rq",
-    rule: async (union) =>
-      asInstants(
-        await derived(
-          `SELECT DISTINCT ?entry ?date WHERE {
+    rule: derived(
+      `SELECT DISTINCT ?entry ?date WHERE {
          { ?entry cascade:dateFrom ?from . ?from pav:hasCurrentVersion/cascade:displayDate ?date }
          UNION
          { ?entry cascade:onsetDateFrom ?from . ?from pav:hasCurrentVersion/cascade:onsetDate ?date } }`,
-        )(union),
-      ),
+    ),
     store: (store) =>
-      asInstants(
+      asAnswered(
         sql("SELECT iri, date FROM entry WHERE date IS NOT NULL", ["iri"])(
           store,
         ),

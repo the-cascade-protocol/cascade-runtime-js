@@ -212,7 +212,7 @@ const OBSERVATION: RecordOfType = {
 };
 
 /** The LOINC codes of FHIR R4's vital signs profile (the adapter's vocab/fhir-vital-signs.ttl). */
-const VITAL_SIGNS: ReadonlySet<unknown> = new Set([
+export const VITAL_SIGNS: ReadonlySet<unknown> = new Set([
   "85353-1",
   "9279-1",
   "8867-4",
@@ -228,6 +228,47 @@ const VITAL_SIGNS: ReadonlySet<unknown> = new Set([
 ]);
 
 const LOINC = "http://loinc.org";
+/** HL7's observation categories: a category counts only as a coding of this system. */
+const CATEGORIES = "http://terminology.hl7.org/CodeSystem/observation-category";
+/** The Genomics Reporting IG's codes. */
+const GENOMICS =
+  "http://hl7.org/fhir/uv/genomics-reporting/CodeSystem/tbd-codes-cs";
+
+const VARIANT: RecordOfType = {
+  kind: "Variant",
+  class: "GeneticVariantFinding",
+};
+const INTERPRETATION: RecordOfType = {
+  kind: "Variant interpretation",
+  class: "VariantInterpretation",
+};
+
+/** The codes of the codings, of the system, a CodeableConcept states. */
+function codesIn(concept: unknown, system: string): unknown[] {
+  const { coding } = (record(concept) ?? {}) as { coding?: unknown };
+  return (Array.isArray(coding) ? coding : []).flatMap((one) =>
+    record(one)?.system === system ? [record(one)?.code] : [],
+  );
+}
+
+/**
+ * What a genomics Observation is a record of, whatever its category, as the adapter says: a Diagnostic Implication by its
+ * code, else a Variant by LOINC 69548-6 where its value is Present (LA9633-4) or it has none. A variant that is not
+ * present is no record (`null`); `undefined` is any other Observation.
+ */
+function genomicsOf(
+  resource: Record<string, unknown>,
+): RecordOfType | null | undefined {
+  if (codesIn(resource.code, GENOMICS).includes("diagnostic-implication"))
+    return INTERPRETATION;
+  if (!codesIn(resource.code, LOINC).includes("69548-6")) return undefined;
+  const present =
+    codesIn(resource.valueCodeableConcept, LOINC).includes("LA9633-4") ||
+    !Object.entries(resource).some(
+      ([name, value]) => name.startsWith("value") && value !== null,
+    );
+  return present ? VARIANT : null;
+}
 
 /**
  * What an Observation is a record of, as the adapter's kind rule says: a category of laboratory makes a lab result, one
@@ -561,20 +602,6 @@ async function read(
   return { pull, bytes };
 }
 
-function codes(concepts: unknown): unknown[] {
-  return (Array.isArray(concepts) ? concepts : []).flatMap((concept) => {
-    const coding =
-      typeof concept === "object" && concept !== null
-        ? (concept as { coding?: unknown }).coding
-        : undefined;
-    return (Array.isArray(coding) ? coding : []).map((one) =>
-      typeof one === "object" && one !== null
-        ? (one as { code?: unknown }).code
-        : undefined,
-    );
-  });
-}
-
 /** The systems of the format codes that say a DocumentReference's content is a structured C-CDA document. */
 const FORMAT_CODE_SYSTEMS: ReadonlySet<unknown> = new Set([
   "http://terminology.hl7.org/CodeSystem/v3-HL7DocumentFormatCodes",
@@ -618,14 +645,6 @@ export function ccdaContents(resource: Record<string, unknown>): CcdaContent[] {
   );
 }
 
-/** The LOINC codes of an Observation's `code`. */
-function loincOf(resource: Record<string, unknown>): unknown[] {
-  const { coding } = (record(resource.code) ?? {}) as { coding?: unknown };
-  return (Array.isArray(coding) ? coding : []).flatMap((one) =>
-    record(one)?.system === LOINC ? [record(one)?.code] : [],
-  );
-}
-
 /**
  * The resource's `cascade:recordKind`, or undefined where the adapter makes no record of it: a DocumentReference whose
  * content is a C-CDA document is a source of its own, whose records are that document's. An Observation is the kind
@@ -633,10 +652,19 @@ function loincOf(resource: Record<string, unknown>): unknown[] {
  */
 function kindOf(resource: Record<string, unknown>): string | undefined {
   if (ccdaContents(resource).length > 0) return undefined;
+  if (resource.resourceType === "Observation") {
+    const genomics = genomicsOf(resource);
+    if (genomics !== undefined) return genomics?.kind;
+  }
+  const { category } = resource;
   return recordOf(
     resource.resourceType,
-    resource.category === undefined ? undefined : codes(resource.category),
-    loincOf(resource),
+    category === undefined
+      ? undefined
+      : (Array.isArray(category) ? category : []).flatMap((each) =>
+          codesIn(each, CATEGORIES),
+        ),
+    codesIn(resource.code, LOINC),
   )?.kind;
 }
 

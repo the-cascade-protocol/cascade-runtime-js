@@ -192,21 +192,23 @@ export function dateKey(value: string): string | null {
 }
 
 /**
- * Whether two xsd:dateTime values are the same instant, as SPARQL's `=` says: a value with an offset and one with none are
- * never equal (the comparison is an error), two with none are equal when they read alike, and any other term is none.
+ * Whether two times are the same time, written to the same precision, as the blood pressure pairing says (the vocabulary's
+ * blood-pressure-pairs.rq): two of one datatype that SPARQL's `=` calls equal. A value with an offset and one with none are
+ * never equal (the comparison is an error), and two xsd:date, xsd:gYearMonth or xsd:gYear must also read alike, as one
+ * engine's `=` ignores their offset and another's does not. Two datatypes, or a term that is no time, are never the same.
  */
-export function sameInstant(
+export function sameTime(
   first: { readonly value: string; readonly datatype: string },
   second: { readonly value: string; readonly datatype: string },
 ): boolean {
-  if (first.datatype !== DATE_TIME_TYPE || second.datatype !== DATE_TIME_TYPE)
-    return false;
-  const one = moment(DATE_TIME_TYPE, first.value);
-  const other = moment(DATE_TIME_TYPE, second.value);
+  if (first.datatype !== second.datatype) return false;
+  const one = moment(first.datatype, first.value);
+  const other = moment(second.datatype, second.value);
   return (
     one !== undefined &&
     other !== undefined &&
     one.zoned === other.zoned &&
-    one.at === other.at
+    one.at === other.at &&
+    (first.datatype === DATE_TIME_TYPE || first.value === second.value)
   );
 }

@@ -268,6 +268,17 @@ describe("a blood pressure of two components (rule C6d)", () => {
     );
   });
 
+  it("pairs nothing when one component states both the systolic and the diastolic code", async () => {
+    const store = await podOf(
+      bloodPressure("bp", [[`${SYSTOLIC} , ${DIASTOLIC}`, "120"]]),
+    );
+    const components = memberOf(entryOf(store, "Blood pressure"))[
+      "components"
+    ] as Loose[];
+    assert.equal(components.length, 1);
+    assert.equal(components[0]!["pairedDiastolic"], undefined);
+  });
+
   it("gives the facts of the member its components' statements, each with its node and part", async () => {
     const store = await podOf(bp());
     const fields = memberOf(entryOf(store, "Blood pressure"))[
@@ -377,6 +388,86 @@ describe("a panel's members (rule C6d)", () => {
         .filter(({ pairedDiastolic }) => pairedDiastolic !== undefined)
         .map(({ record, pairedDiastolic }) => [record, pairedDiastolic]),
       [["urn:x:s1", "urn:x:d1"]],
+    );
+  });
+
+  // Two times pair only when they have the same datatype and are equal (C6d).
+  const timed = (name: string, code: string, time: string, type: string) =>
+    observation(
+      name,
+      `cascade:testName "${name}" ; cascade:testCode ${code} ; cascade:resultClinicallyRelevantTime "${time}"^^xsd:${type}`,
+    );
+  const pairsOfTwo = async (
+    first: readonly [string, string],
+    second: readonly [string, string],
+    type: readonly [string, string],
+  ) => {
+    const store = await podOf(
+      `${timed("s1", SYSTOLIC, first[0], type[0])}
+       ${timed("d1", DIASTOLIC, first[1], type[1])}
+       ${timed("s2", SYSTOLIC, second[0], type[0])}
+       ${timed("d2", DIASTOLIC, second[1], type[1])}
+       ${panel("vitals", ["s1", "d1", "s2", "d2"])}`,
+    );
+    return named(store)
+      .filter(({ pairedDiastolic }) => pairedDiastolic !== undefined)
+      .map(({ record, pairedDiastolic }) => [record, pairedDiastolic]);
+  };
+
+  it("pairs readings timed by the same date, month or year, each with the diastolic of its own", async () => {
+    const own = [
+      ["urn:x:s1", "urn:x:d1"],
+      ["urn:x:s2", "urn:x:d2"],
+    ];
+    for (const [type, one, two] of [
+      ["date", "2026-03-01", "2026-03-02"],
+      ["gYearMonth", "2026-03", "2026-04"],
+      ["gYear", "2025", "2026"],
+    ] as const)
+      assert.deepEqual(
+        await pairsOfTwo([one, one], [two, two], [type, type]),
+        own,
+        type,
+      );
+  });
+
+  it("pairs a panel's only systolic and diastolic when their times are the same time, and none otherwise", async () => {
+    for (const [first, second, type, pairs] of [
+      [
+        "2026-03-02T07:30:00Z",
+        "2026-03-02T07:30:00+00:00",
+        ["dateTime", "dateTime"],
+        1,
+      ],
+      [
+        "2026-03-02T07:30:00Z",
+        "2026-03-02T07:45:00Z",
+        ["dateTime", "dateTime"],
+        0,
+      ],
+      ["2026-03-02", "2026-03-02T07:30:00Z", ["date", "dateTime"], 0],
+      ["2026-03-02", "2026-03-02", ["date", "date"], 1],
+    ] as const) {
+      const store = await podOf(
+        `${timed("s1", SYSTOLIC, first, type[0])}
+         ${timed("d1", DIASTOLIC, second, type[1])}
+         ${panel("vitals", ["s1", "d1"])}`,
+      );
+      assert.equal(
+        named(store).filter(({ pairedDiastolic }) => pairedDiastolic).length,
+        pairs,
+      );
+    }
+  });
+
+  it("never pairs a date with a date-time", async () => {
+    assert.deepEqual(
+      await pairsOfTwo(
+        ["2026-03-01", "2026-03-01T00:00:00"],
+        ["2026-03-02", "2026-03-02T00:00:00"],
+        ["date", "dateTime"],
+      ),
+      [],
     );
   });
 

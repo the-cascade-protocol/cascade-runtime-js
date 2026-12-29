@@ -1,5 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { sameInstant } from "./instant.js";
+import { sameTime } from "./instant.js";
 import { long, short } from "./terms.js";
 
 // A systolic and a diastolic blood pressure are shown as one only inside one observation or one panel, and the pod stores no
@@ -125,7 +125,9 @@ export class BloodPressure {
       );
     }
     return [...found.values()].flatMap(({ systolic, diastolic }) =>
-      systolic.length === 1 && diastolic.length === 1
+      systolic.length === 1 &&
+      diastolic.length === 1 &&
+      systolic[0] !== diastolic[0]
         ? [{ systolic: systolic[0]!, diastolic: diastolic[0]! }]
         : [],
     );
@@ -178,19 +180,27 @@ export class BloodPressure {
         for (const diastolic of diastolics) {
           if (systolic === diastolic || shared(systolic) || shared(diastolic))
             continue;
-          const only = systolics.length === 1 && diastolics.length === 1;
+          const sTimes = bp(systolic)?.times ?? [];
+          const dTimes = bp(diastolic)?.times ?? [];
+          // Where a member states no time there is nothing to compare; where both state some, one of each is the same time.
+          const only =
+            systolics.length === 1 &&
+            diastolics.length === 1 &&
+            (sTimes.length === 0 ||
+              dTimes.length === 0 ||
+              sTimes.some((time) =>
+                dTimes.some((other) => sameTime(time, other)),
+              ));
           const alone = (bp(systolic)?.times ?? []).some(
             (time) =>
               (bp(diastolic)?.times ?? []).some((other) =>
-                sameInstant(time, other),
+                sameTime(time, other),
               ) &&
               ![...systolics, ...diastolics].some(
                 (other) =>
                   other !== systolic &&
                   other !== diastolic &&
-                  (bp(other)?.times ?? []).some((each) =>
-                    sameInstant(time, each),
-                  ),
+                  (bp(other)?.times ?? []).some((each) => sameTime(time, each)),
               ),
           );
           if (only || alone) pairs.push({ systolic, diastolic });

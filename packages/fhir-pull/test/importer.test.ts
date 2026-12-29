@@ -13,6 +13,17 @@ import {
 } from "../src/index.js";
 
 const BASE = "https://cascade-north.demo.invalid/fhir";
+/** A category as US Core states it, in HL7's observation categories. */
+const category = (code: string) => [
+  {
+    coding: [
+      {
+        system: "http://terminology.hl7.org/CodeSystem/observation-category",
+        code,
+      },
+    ],
+  },
+];
 const BUNDLE = {
   resourceType: "Bundle",
   type: "collection",
@@ -34,7 +45,7 @@ const BUNDLE = {
       resource: {
         resourceType: "Observation",
         id: "o1",
-        category: [{ coding: [{ code: "laboratory" }] }],
+        category: category("laboratory"),
       },
     },
     {
@@ -42,7 +53,7 @@ const BUNDLE = {
       resource: {
         resourceType: "Observation",
         id: "o2",
-        category: [{ coding: [{ code: "vital-signs" }] }],
+        category: category("vital-signs"),
       },
     },
     {
@@ -62,7 +73,7 @@ const BUNDLE = {
       resource: {
         resourceType: "Observation",
         id: "o4",
-        category: [{ coding: [{ code: "laboratory" }] }],
+        category: category("laboratory"),
         hasMember: [{ reference: "Observation/o1" }],
       },
     },
@@ -262,6 +273,34 @@ function withPull(changed: object): PullFiles {
       ["north/bundle.json", encoder.encode(JSON.stringify(bundle))],
     ]),
   );
+}
+
+/** The record kinds the index gives the resources of a pull's Bundle. */
+async function kindsOf(
+  resources: readonly {
+    readonly id: string;
+    readonly [member: string]: unknown;
+  }[],
+): Promise<(string | undefined)[] | undefined> {
+  const found = await fhirPull.index(
+    filesOf(
+      pullFiles(
+        {
+          ...PULL,
+          bundle: {
+            ...BUNDLE,
+            entry: resources.map((resource) => ({
+              fullUrl: `${BASE}/Observation/${resource.id}`,
+              resource,
+            })),
+          },
+        },
+        "north",
+      ),
+    ),
+    "north",
+  );
+  return found?.flatMap((each) => ("kind" in each ? [each.kind] : []));
 }
 
 /** A pull saved with `bundle.json` holding only the Bundle's resources with these ids. */
@@ -877,21 +916,21 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
         {
           resourceType: "Observation",
           id: "bp",
-          category: [{ coding: [{ code: "vital-signs" }] }],
+          category: category("vital-signs"),
           code: loinc("85354-9"),
           component: [{ code: loinc("8480-6") }, { code: loinc("8462-4") }],
         },
         {
           resourceType: "Observation",
           id: "panel",
-          category: [{ coding: [{ code: "vital-signs" }] }],
+          category: category("vital-signs"),
           code: loinc("85353-1"),
           hasMember: [{ reference: "Observation/bp" }],
         },
         {
           resourceType: "Observation",
           id: "lab-panel",
-          category: [{ coding: [{ code: "laboratory" }] }],
+          category: category("laboratory"),
           hasMember: [{ reference: "Observation/bp" }],
         },
         { resourceType: "Observation", id: "weight", code: loinc("29463-7") },
@@ -900,7 +939,7 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
         {
           resourceType: "Observation",
           id: "exam",
-          category: [{ coding: [{ code: "exam" }] }],
+          category: category("exam"),
           code: loinc("29463-7"),
         },
       ];
@@ -933,6 +972,53 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
           "Lab result",
         ],
       );
+    });
+
+    /**
+     * The same rule's genomics kinds come first, whatever the category (the adapter's genomics.rs): a Diagnostic
+     * Implication; a Variant by LOINC 69548-6 where its value is Present or it has none, else no record. A category
+     * counts only in HL7's observation-category system.
+     */
+    it("counts a genomics Observation as the adapter's kind and a category only in HL7's system", async () => {
+      const loinc = (code: string) => ({
+        coding: [{ system: "http://loinc.org", code }],
+      });
+      const variant = { resourceType: "Observation", code: loinc("69548-6") };
+      const found = await kindsOf([
+        { ...variant, id: "bare" },
+        {
+          ...variant,
+          id: "present",
+          category: category("laboratory"),
+          valueCodeableConcept: loinc("LA9633-4"),
+        },
+        {
+          ...variant,
+          id: "absent",
+          valueCodeableConcept: loinc("LA9634-2"),
+        },
+        {
+          resourceType: "Observation",
+          id: "implication",
+          category: category("laboratory"),
+          code: {
+            coding: [
+              {
+                system:
+                  "http://hl7.org/fhir/uv/genomics-reporting/CodeSystem/tbd-codes-cs",
+                code: "diagnostic-implication",
+              },
+            ],
+          },
+        },
+        ...["laboratory", "vital-signs", "social-history"].map((code) => ({
+          resourceType: "Observation",
+          id: `local-${code}`,
+          category: [{ coding: [{ system: "urn:example:local", code }] }],
+          code: loinc("2951-2"),
+        })),
+      ]);
+      assert.deepEqual(found, ["Variant", "Variant", "Variant interpretation"]);
     });
 
     /**
