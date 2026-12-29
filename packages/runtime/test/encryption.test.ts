@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, open, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -492,6 +492,59 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       );
     });
 
+    it("changes nothing when the change is in the header already: a method removed, or one replaced, though opened with what it replaced", async () => {
+      const { memory, derive, header } = await sealedPod();
+      const id = idOf(header);
+      const change = async (
+        held: Uint8Array,
+        opening: string | Uint8Array,
+        asked: UnlockChange,
+      ) => {
+        const { bytes, method } = await changedHeader(
+          memory,
+          held,
+          opening,
+          asked,
+          derive,
+        );
+        return { bytes, method };
+      };
+      const replace = { replace: id, with: KEY } as const;
+      const replaced = await change(header, SECRET, replace);
+      assert.deepEqual(await change(replaced.bytes, SECRET, replace), replaced);
+      assert.deepEqual(await change(replaced.bytes, KEY, replace), replaced);
+      const gone = { bytes: replaced.bytes, method: undefined };
+      assert.deepEqual(await change(replaced.bytes, KEY, { remove: id }), gone);
+      for (const [opening, asked, code] of [
+        [KEY, { remove: "none" }, "unknown-method"],
+        [KEY, { replace: "none", with: KEY }, "unknown-method"],
+        [KEY, { replace: id, with: "other words" }, "unknown-method"],
+        [SECRET, { replace: id, with: "other words" }, "incorrect-secret"],
+        [SECRET, { remove: id }, "incorrect-secret"],
+      ] as const)
+        await assert.rejects(
+          change(replaced.bytes, opening, asked),
+          { code },
+          JSON.stringify(asked),
+        );
+    });
+
+    it("gives a method the label asked for, and refuses one that is blank, too long or no text", async () => {
+      const { memory, derive, header } = await sealedPod();
+      const labelled = async (asked: UnlockChange) =>
+        (await changedHeader(memory, header, SECRET, asked, derive)).method
+          ?.label;
+      assert.equal(await labelled({ add: KEY, label: "passkey" }), "passkey");
+      assert.equal(
+        await labelled({ replace: idOf(header), with: KEY, label: "keyring" }),
+        "keyring",
+      );
+      for (const label of [" ", "x".repeat(101), 7 as unknown as string])
+        await assert.rejects(labelled({ add: KEY, label }), {
+          code: "invalid-change",
+        });
+    });
+
     it("gives a method put in place of another its label, none when it had none", async () => {
       const { memory, derive, header } = await sealedPod();
       const [wrap] = parsed(header).wraps;
@@ -556,6 +609,20 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
           await outcomeOf(changedHeader(memory, mixed, KEY, change, derive)),
           "changed outside the runtime",
         );
+      const absent = "AAAAAAAAAAAAAAAAAAAAAA==";
+      assert.equal(
+        await outcomeOf(
+          changedHeader(
+            memory,
+            mixed,
+            "words replaced before",
+            { replace: absent, with: KEY },
+            derive,
+          ),
+        ),
+        "changed outside the runtime",
+        "replaced already, by what opens no file",
+      );
       await assert.rejects(
         changedHeader(memory, mixed, SECRET, { add: KEY }, derive),
         /hold different keys/,
@@ -600,7 +667,7 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       assert.equal(await change(gone(1)), "opened");
       await assert.rejects(
         change(gone(Infinity)),
-        (error) => error instanceof Refusal && /was gone/.test(error.message),
+        (error) => error instanceof Refusal && error.code === "unreadable-path",
       );
       await memory.remove([`${SEALED_INDEX}/0`]);
       assert.equal(await change(memory), "changed outside the runtime");
@@ -664,6 +731,7 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
           readonly fails: {
             readonly lands?: Uint8Array;
             readonly throws?: boolean;
+            readonly denies?: boolean;
             readonly reads?: number;
             readonly flush?: boolean | "none";
             readonly back?: boolean;
@@ -696,7 +764,7 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
           if (lands !== undefined) await super.replace(path, lands, holds);
           this.left = reads ?? 0;
           if (throws === true) throw failed;
-          return true;
+          return this.fails.denies !== true;
         }
       }
       const cases: readonly (readonly [
@@ -709,15 +777,15 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         [
           "one read back fails",
           { lands: bytes, reads: 1 },
-          "returns",
-          /^$/,
+          Unconfirmed,
+          /could not be read/,
           bytes,
         ],
         [
-          "no read back",
-          { lands: bytes, reads: 9 },
-          Unconfirmed,
-          /could not be read/,
+          "lands, and says it did not",
+          { lands: bytes, denies: true },
+          "returns",
+          /^$/,
           bytes,
         ],
         [
@@ -793,16 +861,19 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       const { held, bytes } = await headers();
       const folder = await mkdtemp(join(tmpdir(), "replace-header-"));
       try {
-        const files = new FolderFiles(folder);
-        await files.write(HEADER, held);
         const flushed: string[] = [];
-        const writeFlushed = files.writeFlushed.bind(files);
-        files.writeFlushed = (path, written) => {
-          flushed.push(path);
-          return writeFlushed(path, written);
-        };
+        const files = new FolderFiles(folder, undefined, {
+          platform: "linux",
+          fs: {
+            openFolder: (path) => {
+              flushed.push(path);
+              return open(path, "r");
+            },
+          },
+        });
+        await files.write(HEADER, held);
         await replaceHeader(files, held, bytes);
-        assert.deepEqual(flushed, [HEADER]);
+        assert.deepEqual(flushed, [join(folder, "settings")]);
         assert.equal(text(await files.read(HEADER)), text(bytes));
       } finally {
         await rm(folder, { recursive: true, force: true });

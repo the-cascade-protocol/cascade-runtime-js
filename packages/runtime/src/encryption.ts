@@ -10,6 +10,7 @@ import {
 } from "./files.js";
 import { same } from "./pod.js";
 import { timedAside } from "./probe.js";
+import type { Diagnostics } from "./refusal.js";
 import { Refusal } from "./step.js";
 import { looseNumbers, parseStrictJson } from "./strict-json.js";
 
@@ -82,10 +83,58 @@ export class Unopened extends Refusal {
 
 /**
  * That a change to how a pod opens was written and could not be shown to stand: the pod may open as before the change or
- * as after it. Its message says what was found. Any other error of such a change leaves it out of the pod.
+ * as after it, and the same call made again settles it. Its message says what was found. Any other error of such a change
+ * leaves it out of the pod.
  */
 export class Unconfirmed extends Error {
   override readonly name = "Unconfirmed";
+  readonly code = "unconfirmed";
+  declare readonly diagnostics?: Diagnostics;
+}
+
+/** Why a change to a pod's unlock methods was refused, beside `Unopened`'s outcomes and `unconfirmed`: each a `code`. */
+export type UnlockRefusal =
+  /** Another change to the pod is under way, or one that stopped left its lock. */
+  | "change-in-progress"
+  /** The header is not the one the change was made from. */
+  | "header-changed"
+  /** The write did not land: the header is as it was. */
+  | "not-written"
+  | "last-method"
+  /** What was given opens no method that would stay once the one named is removed. */
+  | "opened-by-the-removed"
+  | "unknown-method"
+  /** Two methods have the id. */
+  | "ambiguous-method"
+  | "too-many-methods"
+  /** The header is of a version before 1.3: the pod is opened once first. */
+  | "earlier-version"
+  /** The pod's methods hold different data keys, as a header edited by hand can. */
+  | "different-keys"
+  /** What is asked for is no change, or a secret or a label no method can have. */
+  | "invalid-change"
+  /** A file is there and cannot be read, or something that is no file is in its place. */
+  | "unreadable-path"
+  /** The system refused a read or a write; `diagnostics.systemCode` is what it said. */
+  | "storage-failed"
+  /** Nothing the runtime expected. */
+  | "unexpected";
+
+export const refusedChange = (code: UnlockRefusal, why: string): Refusal =>
+  new Refusal(why, { code });
+
+/** Where a change to a pod's unlock methods is, kept as it runs, for the diagnostics of a failure. */
+export interface ChangeSeen {
+  step:
+    | "read"
+    | "lock"
+    | "check the opener"
+    | "make the new wrap"
+    | "write"
+    | "read back";
+  /** The header the change was made from, and the one it writes. */
+  before?: Uint8Array;
+  after?: Uint8Array;
 }
 
 interface PassphraseWrap {
@@ -736,9 +785,16 @@ export interface UnlockMethod {
 
 /** What to change about how a pod opens: one of the three. */
 export type UnlockChange =
-  | { readonly add: string | Uint8Array }
-  | { readonly replace: string; readonly with: string | Uint8Array }
+  | { readonly add: string | Uint8Array; readonly label?: string }
+  | {
+      readonly replace: string;
+      readonly with: string | Uint8Array;
+      readonly label?: string;
+    }
   | { readonly remove: string };
+
+/** The longest label a method is given, in characters. */
+const MAX_LABEL = 100;
 
 const KNOWN_WRAPS = new Set(["passphrase", "key"]);
 
@@ -750,7 +806,8 @@ function statedWraps(bytes: Uint8Array): {
 } {
   const header = readHeader(bytes);
   if (!keyedLayout(header.version))
-    throw new Refusal(
+    throw refusedChange(
+      "earlier-version",
       `the pod's header is version ${header.version}: open the pod once, which upgrades it, before its unlock methods are read or changed`,
     );
   const document = JSON.parse(new TextDecoder().decode(bytes)) as Members;
@@ -766,10 +823,30 @@ const methodOf = (wrap: Members): UnlockMethod => ({
   createdAt: wrap.createdAt as string | null,
 });
 
-/** The id of the method a change replaces or removes, and the secret it adds or puts in place; refused unless it asks for one change, whole. */
+/** What an unlock method's id is, a wrap's salt, so that a method taken away is told from an id that never was one. */
+const isMethodId = (id: string): boolean => fromBase64(id)?.length === 16;
+
+/** The header's version and its wraps as diagnostics state them: kinds the runtime knows, and whether a label is there, never a word of it but the runtime's own. */
+export function headerSeen(bytes: Uint8Array): {
+  readonly version: string;
+  readonly wraps: readonly { readonly by: string; readonly label: string }[];
+} {
+  const { header, wraps } = statedWraps(bytes);
+  return {
+    version: header.version,
+    wraps: wraps.map(({ by, label }) => ({
+      by: KNOWN_WRAPS.has(by as string) ? (by as string) : "another kind",
+      label:
+        label === null ? "none" : label === "primary" ? "primary" : "given",
+    })),
+  };
+}
+
+/** The id of the method a change replaces or removes, the secret it adds or puts in place, and its label; refused unless it asks for one change, whole. */
 function askedOf(change: UnlockChange): {
   readonly id: string | undefined;
   readonly secret: string | Uint8Array | undefined;
+  readonly label: string | undefined;
 } {
   const asked = change as Members;
   const [what, another] = ["add", "replace", "remove"].filter((name) =>
@@ -782,40 +859,64 @@ function askedOf(change: UnlockChange): {
     (what === "add" && has(asked, "with")) ||
     (secret === undefined) !== (what === "remove")
   )
-    throw new Refusal(
+    throw refusedChange(
+      "invalid-change",
       "a change to a pod's unlock methods is one of { add }, { replace, with } and { remove }: nothing was changed",
     );
   const id = what === "add" ? undefined : asked[what];
   if (what !== "add" && (typeof id !== "string" || id === ""))
-    throw new Refusal(
+    throw refusedChange(
+      "invalid-change",
       "an unlock method is replaced or removed by its id, which is text; one with no id is of a kind this runtime does not know, and cannot be: nothing was changed",
+    );
+  if (typeof secret === "string" && secret.trim() === "")
+    throw refusedChange(
+      "invalid-change",
+      "an unlock method's secret is never blank",
+    );
+  const { label } = asked;
+  if (
+    label !== undefined &&
+    (typeof label !== "string" ||
+      label.trim() === "" ||
+      label.length > MAX_LABEL)
+  )
+    throw refusedChange(
+      "invalid-change",
+      `an unlock method's label is text of 1 to ${MAX_LABEL} characters`,
     );
   return {
     id: id as string | undefined,
     secret: secret as string | Uint8Array | undefined,
+    label,
   };
 }
-
-/** How many times a change to a pod's unlock methods looks at a file that another writer or a failed read may have in the way, and how long between, in milliseconds. */
-const LOOKS = 3;
-const LOOK_EVERY = 100;
 
 /**
  * Refuses a data key that does not open the pod's sealed index, of which every pod has one from when it is made, so that
  * a header is changed only by what opens the pod's files. One file is read, the latest; on files that write in place, the
- * one before it too, when a stop cut the latest short. An index listed and gone when it is read, which an opening that
- * writes a later one removes, is listed again, `LOOKS` times in all; then the change is refused.
+ * one before it too, when a stop cut the latest short. An index listed and gone when it is read is looked at once more,
+ * and refused when no later one, which an opening that removes one writes first, is there.
  */
 async function openingFiles(files: Files, raw: Uint8Array): Promise<void> {
   const key = await aesKey(raw);
   const latest = writtenWhole(files) ? 1 : 2;
-  look: for (let looks = 1; looks <= LOOKS; looks++) {
-    if (looks > 1) await sleep(LOOK_EVERY);
+  let gone: number | undefined;
+  look: for (;;) {
     const counters = countersIn(await files.list(SEALED_INDEX));
-    if (counters.length === 0) throw changed("its sealed index is missing");
+    const [top] = counters;
+    if (top === undefined) throw changed("its sealed index is missing");
     for (const counter of counters.slice(0, latest)) {
       const bytes = await files.read(indexAt(counter));
-      if (bytes === undefined) continue look;
+      if (bytes === undefined) {
+        if (gone === top)
+          throw refusedChange(
+            "unreadable-path",
+            `the pod's sealed index is there and cannot be read: a file listed in ${SEALED_INDEX} reads as no file, and no other opening wrote a later one. Nothing was changed; check what is in that folder.`,
+          );
+        gone = top;
+        continue look;
+      }
       if ((await storedAs({ key }, bytes, counter)) !== undefined) return;
     }
     throw new Unopened(
@@ -823,9 +924,37 @@ async function openingFiles(files: Files, raw: Uint8Array): Promise<void> {
       "The secret or key given opens the pod's header and not its sealed files. Its unlock methods were not changed: open it with another of them.",
     );
   }
-  throw new Refusal(
-    "the pod's sealed index was gone each time it was read, as while another opening writes the pod: nothing was changed; close the pod and try again",
-  );
+}
+
+/** The first of the header's wraps the secret opens, by its place, and the data key it holds, for the caller to zero. */
+async function wrapOpenedBy(
+  header: Header,
+  wraps: readonly Members[],
+  secret: string | Uint8Array,
+  derive: DeriveKey,
+): Promise<{ readonly at: number; readonly raw: Uint8Array } | undefined> {
+  for (const at of wraps.keys()) {
+    const raw = await unwrappedBy(header, secret, derive, (one) => one === at);
+    if (raw !== undefined) return { at, raw };
+  }
+  return undefined;
+}
+
+/** Refuses a secret or a key that does not open the pod now, its files as well as its header, as a change's `opening` must. */
+export async function openerChecked(
+  files: Files,
+  bytes: Uint8Array,
+  opening: string | Uint8Array,
+  derive: DeriveKey,
+): Promise<void> {
+  const { header } = statedWraps(bytes);
+  const raw = await unwrappedBy(header, opening, derive);
+  if (raw === undefined) throw incorrect(header, opening);
+  try {
+    await openingFiles(files, raw);
+  } finally {
+    raw.fill(0);
+  }
 }
 
 const DIFFERENT_KEYS =
@@ -840,9 +969,13 @@ export const unlockMethods = (header: Uint8Array): UnlockMethod[] =>
  * sealed file changes. `opening` is a secret or a key that opens the pod now, its files as well as its header
  * (`openingFiles`). The bytes are given only once they are read again and opened: with the secret just wrapped, and, for
  * a removal, with `opening`, which must open a wrap that stays, so that a pod is never left with ways in that nobody has
- * shown to work. Every other wrap keeps its members as JSON values: a number JavaScript cannot hold is rounded. Adding a
- * secret the pod opens with already changes nothing. Throws `Unopened` when `opening` does not open the pod; refuses a
- * change that is not one, a method the header does not hold or holds twice, and more wraps than a header may.
+ * shown to work. Every other wrap keeps its members as JSON values: a number JavaScript cannot hold is rounded.
+ *
+ * A change that is in the header already changes nothing, so that the same call can be made again after one that stopped:
+ * a secret added opens the pod; the method to remove is not there; or the method to replace is not there and what was to
+ * replace it opens the pod, which `opening`, what it replaced, then need not. Throws `Unopened` when `opening` does not
+ * open the pod; refuses a change that is not one, a method the header never held or holds twice, and more wraps than a
+ * header may.
  */
 export async function changedHeader(
   files: Files,
@@ -850,56 +983,77 @@ export async function changedHeader(
   opening: string | Uint8Array,
   change: UnlockChange,
   derive: DeriveKey,
+  seen: ChangeSeen = { step: "read" },
 ): Promise<{
   readonly bytes: Uint8Array;
   readonly method: UnlockMethod | undefined;
 }> {
-  const { id, secret } = askedOf(change);
+  seen.step = "check the opener";
+  const { id, secret, label } = askedOf(change);
   const { header, document, wraps } = statedWraps(bytes);
   const places = wraps.flatMap((wrap, at) =>
     id !== undefined && methodOf(wrap).id === id ? [at] : [],
   );
+  const [place] = places;
+  const asItIs = (method?: UnlockMethod) => ({ bytes: copied(bytes), method });
   const raw = await unwrappedBy(header, opening, derive);
-  if (raw === undefined) throw incorrect(header, opening);
+  if (raw === undefined) {
+    const made =
+      id !== undefined &&
+      isMethodId(id) &&
+      place === undefined &&
+      secret !== undefined
+        ? await wrapOpenedBy(header, wraps, secret, derive)
+        : undefined;
+    if (made === undefined) throw incorrect(header, opening);
+    try {
+      await openingFiles(files, made.raw);
+    } finally {
+      made.raw.fill(0);
+    }
+    return asItIs(methodOf(wraps[made.at]!));
+  }
   try {
     await openingFiles(files, raw);
-    const [place] = places;
-    if (id !== undefined && place === undefined)
-      throw new Refusal(
+    seen.step = "make the new wrap";
+    if (
+      secret !== undefined &&
+      place === undefined &&
+      (id === undefined || isMethodId(id))
+    ) {
+      const held = await wrapOpenedBy(header, wraps, secret, derive);
+      if (held !== undefined) {
+        const opens = same(held.raw, raw);
+        held.raw.fill(0);
+        if (!opens) throw refusedChange("different-keys", DIFFERENT_KEYS);
+        return asItIs(methodOf(wraps[held.at]!));
+      }
+    }
+    if (id !== undefined && place === undefined) {
+      if (secret === undefined && isMethodId(id)) return asItIs();
+      throw refusedChange(
+        "unknown-method",
         "the pod has no unlock method of that id: read its unlock methods again",
       );
+    }
     if (places.length > 1)
-      throw new Refusal(
+      throw refusedChange(
+        "ambiguous-method",
         "the pod holds more than one unlock method of that id, as a copy made by hand leaves it: none of them can be replaced or removed",
       );
-    if (typeof secret === "string" && secret.trim() === "")
-      throw new Refusal("an unlock method's secret is never blank");
     let next: Members[];
     let at: number | undefined;
     if (secret === undefined) next = wraps.filter((_, each) => each !== place);
     else {
-      if (place === undefined)
-        for (const [each, wrap] of wraps.entries()) {
-          const held = await unwrappedBy(
-            header,
-            secret,
-            derive,
-            (one) => one === each,
-          );
-          if (held === undefined) continue;
-          const opens = same(held, raw);
-          held.fill(0);
-          if (!opens) throw new Refusal(DIFFERENT_KEYS);
-          return { bytes: copied(bytes), method: methodOf(wrap) };
-        }
-      const label =
+      const kept =
         place === undefined ? null : (wraps[place]?.label as string | null);
-      const wrap = await wrapOf(raw, secret, derive, label);
+      const wrap = await wrapOf(raw, secret, derive, label ?? kept);
       at = place ?? wraps.length;
       next = [...wraps.slice(0, at), wrap, ...wraps.slice(at + 1)];
     }
     if (!next.some(({ by }) => KNOWN_WRAPS.has(by as string)))
-      throw new Refusal(
+      throw refusedChange(
+        "last-method",
         "this is the pod's last unlock method: add another before removing it",
       );
     const version = next.some(({ by }) => by === "key") ? "1.4" : "1.3";
@@ -910,7 +1064,8 @@ export async function changedHeader(
     try {
       read = readHeader(changed);
     } catch (error) {
-      throw new Refusal(
+      throw refusedChange(
+        "too-many-methods",
         `the pod cannot hold this unlock method: ${(error as Error).message}`,
       );
     }
@@ -918,14 +1073,15 @@ export async function changedHeader(
       at === undefined ? true : each === at,
     );
     if (again === undefined)
-      throw new Refusal(
+      throw refusedChange(
+        secret === undefined ? "opened-by-the-removed" : "unexpected",
         secret === undefined
           ? "a method is removed only by opening the pod with another: the secret given opens no unlock method that would stay"
           : "the new unlock method did not open the pod's key: nothing was changed",
       );
     const opens = same(again, raw);
     again.fill(0);
-    if (!opens) throw new Refusal(DIFFERENT_KEYS);
+    if (!opens) throw refusedChange("different-keys", DIFFERENT_KEYS);
     const method = at === undefined ? undefined : next[at];
     return {
       bytes: changed,
@@ -947,16 +1103,12 @@ const settled = <T>(call: Promise<T>): Promise<Settled<T>> =>
     (error: unknown) => ({ error }),
   );
 
-/** What is at the header's path, looked at `LOOKS` times in all while a read fails. */
+/** What is at the header's path. */
 async function headerThere(
   files: Files,
 ): Promise<Settled<Uint8Array | "none">> {
-  for (let looks = 1; ; looks++) {
-    const read = await settled(files.read(HEADER));
-    if (!("error" in read)) return { value: read.value ?? "none" };
-    if (looks === LOOKS) return read;
-    await sleep(LOOK_EVERY);
-  }
+  const read = await settled(files.read(HEADER));
+  return "error" in read ? read : { value: read.value ?? "none" };
 }
 
 /** Whether the bytes are no whole header of any version, so that what is there was damaged and not another writer's. */
@@ -984,22 +1136,27 @@ export async function replaceHeader(
   files: Files,
   held: Uint8Array,
   bytes: Uint8Array,
+  seen: ChangeSeen = { step: "write" },
 ): Promise<void> {
+  seen.step = "write";
   const wrote = await settled(replaced(files, HEADER, bytes, held, true));
-  if (wrote.value === false)
-    throw new Refusal(
-      "the pod's header changed since it was read: nothing was written; try again",
+  const is = (found: Settled<Uint8Array | "none">, header: Uint8Array) =>
+    found.value !== undefined &&
+    found.value !== "none" &&
+    same(found.value, header);
+  // A write tried again by the files, once its first try landed, finds the new header and says that it wrote nothing.
+  if (wrote.value === false && !is(await headerThere(files), bytes))
+    throw refusedChange(
+      "header-changed",
+      "the pod's header changed since it was read, and nothing was written: make the same call again",
     );
+  seen.step = "read back";
   /** Whether what is at the path would outlast a power cut: so when the write that put it there ended well, or a flush now does; files with no flush cannot show it. */
   const kept = async (put: Settled<unknown>) =>
     !("error" in put) ||
     (files.flush !== undefined &&
       !("error" in (await settled(files.flush([HEADER])))));
   const there = await headerThere(files);
-  const is = (found: Settled<Uint8Array | "none">, header: Uint8Array) =>
-    found.value !== undefined &&
-    found.value !== "none" &&
-    same(found.value, header);
   if (is(there, bytes)) {
     if (await kept(wrote)) return;
     throw unconfirmed(
@@ -1008,8 +1165,12 @@ export async function replaceHeader(
     );
   }
   if (is(there, held)) {
-    if ("error" in wrote) throw wrote.error;
-    throw new Refusal(
+    if ("error" in wrote) {
+      seen.step = "write";
+      throw wrote.error;
+    }
+    throw refusedChange(
+      "not-written",
       "the pod's new header did not read back: the earlier one is still there",
     );
   }
@@ -1022,7 +1183,8 @@ export async function replaceHeader(
     const back = await settled(replaced(files, HEADER, held, before, true));
     found = await headerThere(files);
     if (is(found, held) && (await kept(back)))
-      throw new Refusal(
+      throw refusedChange(
+        "not-written",
         "the pod's new header did not read back as written: the earlier one was put back",
       );
   }
@@ -1041,7 +1203,7 @@ export async function replaceHeader(
 
 function unconfirmed(why: string, after: Settled<unknown>): Unconfirmed {
   return new Unconfirmed(
-    `The change to the pod's unlock methods may be in it or not: ${why}. Read its unlock methods again before giving up what opened it before.`,
+    `The change to the pod's unlock methods may be in it or not: ${why}. Keep what opened it before and make the same call again.`,
     "error" in after ? { cause: after.error } : undefined,
   );
 }

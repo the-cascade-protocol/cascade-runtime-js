@@ -109,19 +109,36 @@ A string, or bytes that are not 32 or read as text, throws a `TypeError`:
 words or a passphrase are always the `secret`.
 
 A sealed pod can open more than one way: six words on paper beside an app's key, say. Each is an unlock method, and
-changing one writes the pod's header alone, whatever the pod's size. Close the pod first: one still open refuses its
-next write, saying to open it again, though it still closes. `opening` is what opens it
-now, `{ secret }` or `{ key }`, and so is what is added. `await unlockMethods(folder)` lists them, each with its `id`, asking for no secret;
-a method of a kind this runtime does not know has none, cannot be changed, and is kept as JSON values, not byte for byte.
-`await addUnlockMethod(folder, opening, adding)` adds one and gives it; adding what opens the pod already changes
-nothing, so a run over many pods that stopped can be run again.
-`await replaceUnlockMethod(folder, opening, id, replacement)` is how a person's words are changed.
-`await removeUnlockMethod(folder, opening, id)` takes one away, opened with one that stays, so the last is never removed.
-Neither shuts out an earlier copy of the pod, which still opens as it did. Two methods of one `id`, as a header edited
-by hand can hold, can be neither replaced nor removed. These four are in Node alone.
-Each of the three returns only when its change is in the pod. One that throws `Unconfirmed` may be in it or not: keep
-both the old secret and the new until `unlockMethods`, asked again when the app next starts, says which there is. It
-lists the `id` replaced or removed while that method is there. After any other error the change is not in the pod.
+changing one writes the pod's header alone, whatever the pod's size. `opening` is what opens the pod now, `{ secret }` or
+`{ key }`, and so is what is added. Words are kept in one form, so they open however they are typed.
+
+- `await unlockMethods(folder)` lists them, each with its `id`, kind, label and time, asking for no secret. A method of a
+  kind this runtime does not know has no `id`, cannot be changed, and is kept as JSON values, not byte for byte.
+- `await addUnlockMethod(folder, opening, adding, { label })` adds one and gives it. The label is optional and in the
+  clear, such as `keyring` or `passkey`: never a person's name.
+- `await replaceUnlockMethod(folder, opening, id, replacement, { label })` is how a person's words are changed; with no
+  label, it keeps the one there was.
+- `await removeUnlockMethod(folder, opening, id)` takes one away, opened with one that stays, so the last is never removed.
+- `await clearUnlockMethodsLock(folder, opening)` clears the lock of a change that did not finish.
+
+Close the pod first: one still open refuses its next write, saying to open it again, though it still closes. Neither a
+replacement nor a removal shuts out an earlier copy of the pod, which still opens as it did. Two methods of one `id`, as a
+header edited by hand can hold, can be neither replaced nor removed. These five are in Node alone.
+
+What an app does around a change:
+
+- Store the new secret before calling, and give up the old one only once the call returns.
+- On any error, show the person its `code` and log its `diagnostics`: they hold no path, secret, label or part of the
+  header. Do not log the error's `stack`, which names the app's own folders.
+- On `change-in-progress`, offer to try again. If it persists, ask whether another app or device is changing the pod, and
+  if none is, `clearUnlockMethodsLock`. The runtime clears by itself only the lock of a process it knows has ended, never
+  one that is only old. The person clears what is left on a shared drive or in a synced copy, and on Linux what is left
+  after a restart.
+- On `unconfirmed`, or after a crash, make the same call again: a change that is in the pod already changes nothing.
+
+The lock is a file beside the pod, `.answers/<name>/unlock-methods.lock`. It keeps apart the processes that see it at
+once, on one computer or on a drive they share. A sync service copies files later, so on a synced folder change a pod's
+methods from one computer at a time. None of these calls starts a program or opens a connection.
 
 In a browser, `openPod(name, { from })` and the rest differ: see [In a browser](#in-a-browser). The reference tables an app shows, and how it sets its own, are under [The reference tables](#the-reference-tables).
 

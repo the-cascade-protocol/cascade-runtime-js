@@ -1,10 +1,12 @@
 import {
   changedHeader,
+  type ChangeSeen,
   checkedKey,
   type DeriveKey,
   type Files,
   madeNewPod,
   newHeader,
+  openerChecked,
   openHeader,
   type PodKey,
   readHeader,
@@ -14,10 +16,9 @@ import {
   same,
   type UnlockChange,
   type UnlockMethod,
-  unlockMethods,
   Unopened,
 } from "@cascade-runtime/runtime";
-import { typedWords } from "./six-words.js";
+import { keptSecret, typedWords } from "./six-words.js";
 
 /** An encrypted pod's header bytes and its files beneath the sealing, as a pod's opening finds them. */
 interface HeldPod {
@@ -44,6 +45,7 @@ export function givenSecret(options: {
   if (secret !== undefined)
     throw new Refusal(
       "a pod opens with a secret or with a key, not both: give one",
+      { code: "invalid-change" },
     );
   return checkedKey(key);
 }
@@ -58,7 +60,7 @@ interface HeaderWait {
  * The key the pod opens with: none for a pod opened without a secret and with no header. A pod with a header is read
  * first, so a malformed one is refused before any secret is asked for; then opened with the secret as given, and, when
  * that is an incorrect secret, with the secret cleaned as typed words are; a secret that is a key (`checkedKey`) opens
- * the pod's key wraps alone, and is never cleaned. A new pod given a secret is made encrypted,
+ * the pod's key wraps alone, and is never cleaned. A new pod given a secret is made encrypted under it (`keptSecret`),
  * its empty sealed index and then its header written before anything else (`madeNewPod`); an opening that loses that
  * race to another waits for the other's header. A folder with no header that holds only sealed indexes and the probe of a
  * layout proved (`heldWhileMaking`) is a pod being made, or one whose maker stopped between its writes, and holds no record: it waits as the loser does, and, no
@@ -83,7 +85,7 @@ export async function podKey(
     const winner = await headerAfter(found, wait);
     if (winner !== undefined) return openedWith(winner, secret, derive);
   }
-  const made = await newHeader(secret, derive);
+  const made = await newHeader(kept(secret), derive);
   if (await madeNewPod(found.files, made)) return made.key;
   const winner = await headerAfter(found, wait);
   if (winner !== undefined) return openedWith(winner, secret, derive);
@@ -103,6 +105,31 @@ async function headerAfter(
   return undefined;
 }
 
+const kept = (secret: string | Uint8Array): string | Uint8Array =>
+  typeof secret === "string" ? keptSecret(secret) : secret;
+
+/**
+ * What `opens` gives with the secret as given, and, when that is an incorrect secret, with it as `typedWords` cleans it:
+ * the one way every call takes a secret that opens a pod now. A key is never cleaned.
+ */
+async function asTyped<T>(
+  secret: string | Uint8Array,
+  opens: (secret: string | Uint8Array) => Promise<T>,
+): Promise<T> {
+  try {
+    return await opens(secret);
+  } catch (error) {
+    const cleaned = typeof secret === "string" ? typedWords(secret) : secret;
+    if (
+      !(error instanceof Unopened) ||
+      error.outcome !== "incorrect secret" ||
+      cleaned === secret
+    )
+      throw error;
+    return opens(cleaned);
+  }
+}
+
 async function openedWith(
   header: Uint8Array,
   secret: string | Uint8Array | undefined,
@@ -114,19 +141,7 @@ async function openedWith(
       "secret needed",
       "The pod is encrypted: it opens only with its secret.",
     );
-  if (typeof secret !== "string") return openHeader(header, secret, derive);
-  try {
-    return await openHeader(header, secret, derive);
-  } catch (error) {
-    const cleaned = typedWords(secret);
-    if (
-      !(error instanceof Unopened) ||
-      error.outcome !== "incorrect secret" ||
-      cleaned === secret
-    )
-      throw error;
-    return openHeader(header, cleaned, derive);
-  }
+  return asTyped(secret, (each) => openHeader(header, each, derive));
 }
 
 /**
@@ -159,12 +174,14 @@ export type Unlocking =
   | { readonly secret: string; readonly key?: undefined }
   | { readonly key: Uint8Array; readonly secret?: undefined };
 
-const NO_METHODS = "The pod is not encrypted: it has no unlock methods.";
-
-/** The ways the pod of the header opens; throws `Unopened`, `not encrypted`, for none. */
-export function methodsOf(header: Uint8Array | undefined): UnlockMethod[] {
-  if (header === undefined) throw new Unopened("not encrypted", NO_METHODS);
-  return unlockMethods(header);
+/** The header, or `Unopened`, `not encrypted`, for none. */
+export function headerHeld(header: Uint8Array | undefined): Uint8Array {
+  if (header === undefined)
+    throw new Unopened(
+      "not encrypted",
+      "The pod is not encrypted: it has no unlock methods.",
+    );
+  return header;
 }
 
 /** The secret or the key given, refused as a programming error when it is neither. */
@@ -177,47 +194,53 @@ function given(unlocking: Unlocking): string | Uint8Array {
 
 /** One change to how a pod opens, as the package takes it. */
 export type MethodChange =
-  | { readonly add: Unlocking }
-  | { readonly replace: string; readonly with: Unlocking }
+  | { readonly add: Unlocking; readonly label?: string | undefined }
+  | {
+      readonly replace: string;
+      readonly with: Unlocking;
+      readonly label?: string | undefined;
+    }
   | { readonly remove: string };
+
+/** Refuses what does not open the pod of the header, its files as well as its header, as an opening's secret is taken. */
+export function methodShown(
+  files: Files,
+  header: Uint8Array,
+  opening: Unlocking,
+  derive: DeriveKey,
+): Promise<void> {
+  return asTyped(given(opening), (secret) =>
+    openerChecked(files, header, secret, derive),
+  );
+}
 
 /**
  * Changes how the pod opens (`changedHeader`, which reads one of its sealed files) and writes its header
  * (`replaceHeader`), and no other file.
- * `opening` is taken as an opening's secret is: as given, and then as `typedWords` cleans it. Gives the method added or
- * put in place; none for a removal.
+ * `opening` is taken as an opening's secret is (`asTyped`), and a secret added is kept as a new pod's is (`keptSecret`).
+ * Gives the method added or put in place; none for a removal.
  */
 export async function changeMethods(
   files: Files,
-  header: Uint8Array | undefined,
+  header: Uint8Array,
   opening: Unlocking,
   change: MethodChange,
   derive: DeriveKey,
+  seen: ChangeSeen,
 ): Promise<UnlockMethod | undefined> {
   const secret = given(opening);
   const asked = {
     ...change,
-    ...("add" in change ? { add: given(change.add) } : {}),
-    ...("with" in change ? { with: given(change.with) } : {}),
+    ...("add" in change ? { add: kept(given(change.add)) } : {}),
+    ...("with" in change ? { with: kept(given(change.with)) } : {}),
   } as UnlockChange;
-  if (header === undefined) throw new Unopened("not encrypted", NO_METHODS);
-  const changed = await changedHeader(
-    files,
-    header,
-    secret,
-    asked,
-    derive,
-  ).catch((error: unknown) => {
-    const cleaned = typeof secret === "string" ? typedWords(secret) : secret;
-    if (
-      !(error instanceof Unopened) ||
-      error.outcome !== "incorrect secret" ||
-      cleaned === secret
-    )
-      throw error;
-    return changedHeader(files, header, cleaned, asked, derive);
-  });
-  if (!same(header, changed.bytes))
-    await replaceHeader(files, header, changed.bytes);
+  seen.before = header;
+  const changed = await asTyped(secret, (each) =>
+    changedHeader(files, header, each, asked, derive, seen),
+  );
+  if (!same(header, changed.bytes)) {
+    seen.after = changed.bytes;
+    await replaceHeader(files, header, changed.bytes, seen);
+  }
   return changed.method;
 }

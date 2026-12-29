@@ -9,6 +9,7 @@ import type { UnlockMethod } from "@cascade-runtime/runtime";
 import type { Unlocking } from "./encrypted.js";
 import {
   changeFolderMethods,
+  clearFolderLock,
   checkFolderSecret,
   folderMethods,
   openFolderPod,
@@ -93,6 +94,7 @@ export {
   Refusal,
   Unconfirmed,
   type UnlockMethod,
+  type UnlockRefusal,
   Unopened,
   type UnopenedOutcome,
 } from "@cascade-runtime/runtime";
@@ -301,64 +303,99 @@ export type { Unlocking } from "./encrypted.js";
 
 /**
  * The ways the encrypted pod in `folder` opens, in its header's order: each its `id`, whether it is a `passphrase` or a
- * `key`, and when it was made. Reads only the pod's header, which is in the clear, so it asks for no secret. Throws
- * `Unopened`, `not encrypted`, for a folder with no header.
+ * `key`, its label, and when it was made. Reads only the pod's header, which is in the clear, so it asks for no secret.
+ * Throws `Unopened`, `not encrypted`, for a folder with no header.
  */
 export function unlockMethods(folder: string): Promise<UnlockMethod[]> {
   return folderMethods(folder);
 }
 
+/** What an app may say of the method it adds or puts in place. */
+export interface UnlockLabel {
+  /**
+   * What tells the method from another of its kind, such as `keyring` or `passkey`: 1 to 100 characters. It is in the
+   * pod's header in the clear, so it never names a person.
+   */
+  readonly label?: string;
+}
+
 /**
  * Adds a second way into the encrypted pod in `folder`, opened with `opening`, and gives it: `adding` opens the pod from
- * then on, beside what opened it before. Adding what opens the pod already changes nothing and gives that method, so a
- * run over many pods that stopped can be run again. As `replaceUnlockMethod` and `removeUnlockMethod`, it writes the
- * pod's header alone, whole or not at all, once `opening` is shown to open the pod's files and the new header to open.
- * Close the pod first, and change one pod's methods from one process at a time: an opening made before the change
- * refuses its next write, saying to open the pod again.
+ * then on, beside what opened it before. Adding what opens the pod already changes nothing and gives that method, its
+ * label as it was, so a run over many pods that stopped can be run again. As `replaceUnlockMethod` and
+ * `removeUnlockMethod`, it writes the pod's header alone, whole or not at all, once `opening` is shown to open the pod's
+ * files and the new header to open. Close the pod first: an opening made before the change refuses its next write,
+ * saying to open the pod again.
  *
- * It returns only when the change is in the pod. It throws `Unconfirmed` when the change may be in it or not: add again,
- * which changes nothing when it is. After any other error the change is not in the pod. The other two are the same.
+ * One change to a pod is made at a time: another refuses at once with the code `change-in-progress`. It returns only when
+ * the change is in the pod, and can be called again whatever it threw. It throws `Unconfirmed` when the change may be in
+ * the pod or not: the same call again settles it. After any other error the change is not in the pod. Every error has a
+ * `code` and `diagnostics`, which hold nothing of the person's. The other two are the same.
  */
 export async function addUnlockMethod(
   folder: string,
   opening: Unlocking,
   adding: Unlocking,
+  { label }: UnlockLabel = {},
 ): Promise<UnlockMethod> {
-  return made(await changeFolderMethods(folder, opening, { add: adding }));
+  return made(
+    await changeFolderMethods("addUnlockMethod", folder, opening, {
+      add: adding,
+      label,
+    }),
+  );
 }
 
 /**
  * Puts `replacement` in place of the method `id` of the encrypted pod in `folder`, as when a person changes their words,
- * and gives the new one. `opening` may be the method replaced or any other. A copy of the pod made before still opens
- * with the old one, and so does this pod for whoever kept its old header: the data key is the same. After an
- * `Unconfirmed`, keep the old and the new until `unlockMethods`, asked again when the app next starts, says which
- * there is: it lists `id` while the old one is.
+ * and gives the new one, which keeps the label of the one replaced unless given another. `opening` may be the method
+ * replaced or any other. Called again once the change is in the pod, it changes nothing and gives the method that
+ * `replacement` opens, though `opening` be what it replaced. A copy of the pod made before still opens with the old one,
+ * and so does this pod for whoever kept its old header: the data key is the same.
  */
 export async function replaceUnlockMethod(
   folder: string,
   opening: Unlocking,
   id: string,
   replacement: Unlocking,
+  { label }: UnlockLabel = {},
 ): Promise<UnlockMethod> {
   return made(
-    await changeFolderMethods(folder, opening, {
+    await changeFolderMethods("replaceUnlockMethod", folder, opening, {
       replace: id,
       with: replacement,
+      label,
     }),
   );
 }
 
 /**
- * Removes the method `id` from the encrypted pod in `folder`. `opening` must be a method that stays, which shows that
- * one works; so the last is never removed. An earlier copy still opens with it, as `replaceUnlockMethod` says. After an
- * `Unconfirmed`, the method is there while `unlockMethods` lists its `id`.
+ * Removes the method `id` from the encrypted pod in `folder`; one that is not there, as after a call that stopped, is
+ * removed already. `opening` must be a method that stays, which shows that one works; so the last is never removed. An
+ * earlier copy still opens with it, as `replaceUnlockMethod` says.
  */
 export async function removeUnlockMethod(
   folder: string,
   opening: Unlocking,
   id: string,
 ): Promise<void> {
-  await changeFolderMethods(folder, opening, { remove: id });
+  await changeFolderMethods("removeUnlockMethod", folder, opening, {
+    remove: id,
+  });
+}
+
+/**
+ * Clears the lock of the encrypted pod in `folder`, which `opening` must open: for a person to choose, when
+ * `change-in-progress` persists and no other app or device is changing the pod. The runtime takes over by itself only
+ * the lock of a process it knows has ended. Nothing of the pod is written, and a lock cleared under a change
+ * that was only slow loses no other change: that one refuses, with `header-changed`, if the header is no longer the one
+ * it read. Does nothing when there is no lock.
+ */
+export function clearUnlockMethodsLock(
+  folder: string,
+  opening: Unlocking,
+): Promise<void> {
+  return clearFolderLock(folder, opening);
 }
 
 function made(method: UnlockMethod | undefined): UnlockMethod {
