@@ -47,6 +47,16 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
           "Dosage: 3 per 1.0 day",
         ],
       );
+      // A planned end is never a stop date, and a status-changed time is the day the status is as of.
+      assert.deepEqual(
+        [
+          dosage(["dosageBoundsPeriodEnd", "2026-03-31"]),
+          heldInWords({
+            fields: [{ name: "statusChangedTime", value: "2026-02-01" }],
+          }),
+        ].flat(),
+        ["Dosage: planned through 2026-03-31", "Status as of: 2026-02-01"],
+      );
       assert.deepEqual(
         heldInWords({
           part: "referenceRangeHigh",

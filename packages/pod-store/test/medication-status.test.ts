@@ -56,6 +56,10 @@ test("a medication's status is classed by the first step of L1 that holds", asyn
       "status: currently taking": found["status: currently taking"],
       "status: see pharmacy": found["status: see pharmacy"],
       "status: new": found["status: new"],
+      "status: cancelled": found["status: cancelled"],
+      "status: never started": found["status: never started"],
+      "request: completed": found["request: completed"],
+      "request: active": found["request: active"],
     },
     {
       "status: ON-HOLD": "paused",
@@ -73,6 +77,10 @@ test("a medication's status is classed by the first step of L1 that holds", asyn
       "status: currently taking": "active",
       "status: see pharmacy": "unknown",
       "status: new": "unknown",
+      "status: cancelled": "not-taken",
+      "status: never started": "not-taken",
+      "request: completed": "unknown",
+      "request: active": "active",
     },
   );
 });

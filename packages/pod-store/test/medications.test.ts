@@ -72,7 +72,11 @@ for (const [fixture, about] of [
   ],
   [
     "exposure-started-from-a-dosage-bounds-or-validity-period",
-    "exposure starts from a dosage's bounds, else the day written, else the dispensing window",
+    "exposure starts from a dosage's bounds, else the day written, never a dispensing window",
+  ],
+  [
+    "exposure-of-a-negative-or-a-proposal",
+    "the table keeps the span of a negative and of a proposal, which the matcher compares",
   ],
   [
     "exposure-of-two-courses-joined",

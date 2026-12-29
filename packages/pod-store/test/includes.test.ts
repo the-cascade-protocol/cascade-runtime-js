@@ -9,10 +9,12 @@ import {
   type IncludeAsked,
   newPodStore,
 } from "../src/node.js";
+import { keepNegatives } from "../src/negatives.js";
 import { toCursor } from "../src/paging.js";
 import { ShortReferences } from "../src/short-references.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
+import { meanings } from "./meanings.js";
 import { medicationsStore } from "./medications-store.js";
 import {
   statementsOfCall,
@@ -109,7 +111,7 @@ describe("entries and entry include the lead, members, history and source of eac
       const members = item["members"] as Loose[];
       assert.equal(item["from"], undefined);
       assert.deepEqual(
-        members.map((member) => without(member, "fields", "from")),
+        members.map((member) => without(member, "fields", "from", "exposure")),
         shown.members,
       );
       for (const member of members) {
@@ -322,7 +324,7 @@ describe("entries and entry include the same on a mix of kinds, clashing referen
     for (const item of items) {
       const members = item["members"] as Loose[];
       assert.deepEqual(
-        members.map((member) => without(member, "fields", "from")),
+        members.map((member) => without(member, "fields", "from", "exposure")),
         calls.entry(String(item["id"]))?.members,
       );
       for (const member of members)
@@ -1456,4 +1458,154 @@ describe("include judgments gives each member of an entry the judgments that sta
     assert.ok(added(1) > 0);
     assert.equal(added(1), added(17));
   });
+});
+
+/** A medication (or a dispense) of its own entry, with its current version and revision. */
+const recorded = (
+  name: string,
+  says: string,
+  nodes = "",
+  kind = "PrescribedOrReportedMedication",
+): string =>
+  `:${name} a cascade:${kind} .
+   :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:drugName "${name}" ; ${says} .
+   :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+     cascade:observedAsOf "2026-05-01T00:00:00Z"^^xsd:dateTime .
+   ${nodes}`;
+
+/** Each member of the kind's entries with `members` included, by its record's name. */
+async function membersOf(
+  turtle: string,
+  kind: string,
+  fields?: string[],
+): Promise<Map<string, Loose>> {
+  const store = newPodStore();
+  // What says no is the vocabulary's scheme, kept in the store.
+  keepNegatives(store.db, meanings.negatives);
+  await loadTurtle(
+    store,
+    "members.ttl",
+    `:subject a cascade:Subject .\n${turtle}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  const { items } = new EntryCalls(store.db).entries({
+    kind,
+    fields: ["id"],
+    limit: 100,
+    include: [fields === undefined ? "members" : { name: "members", fields }],
+  });
+  return new Map(
+    (items as unknown as { members: Loose[] }[])
+      .flatMap((item) => item.members)
+      .map((member) => [
+        String(member["record"]).replace("urn:x:", ""),
+        member,
+      ]),
+  );
+}
+
+test("include members gives each medication member the span its dates and supply cover, and none to a negative member, a proposal or an unknown start", async () => {
+  const supplied = (request: string, name: string) =>
+    `cascade:prescribedOrReported "prescribed" ; cascade:workflowStatus "active" ;
+     cascade:prescriptionWrittenDate "2026-01-10"^^xsd:date ;
+     cascade:dispenseRequest :${name}Q .
+     :${name}Q ${request} .
+     :${name}S cascade:decimalValue 30 ; cascade:ucumUnit "d" .
+     :${name}F cascade:decimalValue 14 ; cascade:ucumUnit "d"`;
+  const members = await membersOf(
+    [
+      recorded(
+        "supplied",
+        supplied(
+          "cascade:expectedSupplyDuration :suppliedS ; cascade:numberOfRepeatsAllowed 2",
+          "supplied",
+        ),
+      ),
+      recorded(
+        "firstFill",
+        supplied(
+          "cascade:expectedSupplyDuration :firstFillS ; cascade:numberOfRepeatsAllowed 2 ; cascade:initialFillDuration :firstFillF",
+          "firstFill",
+        ),
+      ),
+      recorded(
+        "window",
+        `cascade:prescribedOrReported "prescribed" ; cascade:workflowStatus "active" ;
+         cascade:dispenseRequest :windowQ .
+         :windowQ cascade:dispenseRequestValidityPeriodStart "2026-01-10"^^xsd:date`,
+      ),
+      recorded(
+        "taken",
+        `cascade:workflowStatus "active" ; cascade:medicationUseStartDate "2025-06"^^xsd:gYearMonth`,
+      ),
+      recorded(
+        "notTaken",
+        `cascade:workflowStatus "not-taken" ; cascade:medicationUseStartDate "2026-01-05"^^xsd:date`,
+      ),
+      recorded(
+        "doNot",
+        `cascade:medicationRequestIntent "order" ; cascade:doNotPerform true ;
+         cascade:medicationUseStartDate "2026-01-05"^^xsd:date`,
+      ),
+      recorded(
+        "proposal",
+        `cascade:medicationRequestIntent "proposal" ; cascade:workflowStatus "active" ;
+         cascade:prescriptionWrittenDate "2026-01-05"^^xsd:date`,
+      ),
+      recorded("undated", `cascade:workflowStatus "active"`),
+    ].join("\n"),
+    "medication",
+  );
+  const exposure = (name: string) => members.get(name)?.["exposure"];
+  // 30 days times one fill and two repeats from 10 January: 90 days; a first fill of 14 days is 74.
+  assert.deepEqual(exposure("supplied"), {
+    start: "2026-01-10",
+    end: "2026-04-09",
+  });
+  assert.deepEqual(exposure("firstFill"), {
+    start: "2026-01-10",
+    end: "2026-03-24",
+  });
+  assert.deepEqual(exposure("taken"), { start: "2025-06-30", ongoing: true });
+  for (const name of ["window", "notTaken", "doNot", "proposal", "undated"])
+    assert.equal(members.has(name) && exposure(name), undefined, name);
+});
+
+test("include members gives a member's status reason, and a dispense's type, performer and dosages, each only when stated or asked", async () => {
+  const turtle = [
+    recorded(
+      "stopped",
+      `cascade:workflowStatus "stopped" ; cascade:statusReasonText "side effects" ;
+       cascade:statusReasonCode <http://snomed.info/id/281647001> ; cascade:statusReasonCodeInOtherSystem "AE"^^<urn:x:local>`,
+    ),
+    recorded("plain", `cascade:workflowStatus "active"`),
+    recorded(
+      "fill",
+      `cascade:workflowStatus "completed" ; cascade:dispenseTypeText "Partial fill" ;
+       cascade:dispenseTypeCode <http://terminology.hl7.org/CodeSystem/v3-ActCode#FFP> ;
+       prov:wasAttributedTo :pharmacy ; cascade:structuredDosage :fillD .
+       :fillD cascade:dosageRepeatFrequency "1"`,
+      "",
+      "MedicationDispense",
+    ),
+  ].join("\n");
+  const medications = await membersOf(turtle, "medication");
+  assert.deepEqual(medications.get("stopped")?.["statusReason"], {
+    texts: ["side effects"],
+    codes: ["http://snomed.info/id/281647001"],
+    codesInOtherSystem: [{ system: "urn:x:local", code: "AE" }],
+  });
+  assert.equal(medications.get("plain")?.["statusReason"], undefined);
+  const fill = (await membersOf(turtle, "dispense")).get("fill");
+  assert.deepEqual(fill?.["dispenseType"], {
+    text: "Partial fill",
+    codes: ["http://terminology.hl7.org/CodeSystem/v3-ActCode#FFP"],
+  });
+  assert.equal(fill?.["performer"], "urn:x:pharmacy");
+  assert.deepEqual(fill?.["dosages"], [{ frequency: "1" }]);
+  const asked = (await membersOf(turtle, "dispense", ["drugName"])).get("fill");
+  for (const key of ["dispenseType", "performer", "dosages", "statusReason"])
+    assert.equal(asked?.[key], undefined, key);
 });
