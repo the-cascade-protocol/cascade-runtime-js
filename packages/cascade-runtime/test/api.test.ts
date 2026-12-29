@@ -50,7 +50,7 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
     assert.deepEqual(failures, []);
   });
 
-  it("types what a schema says and refuses to guess at what it does not: a map, the keys of an allOf or a $ref, a key that names things and the properties it fills, a member key named exactly, a keyword it does not know, beside a $ref, a choice or a constant too", async () => {
+  it("types what a schema says and refuses to guess at what it does not: a map, a map beside named keys, the keys of an allOf or a $ref, a key that names things and the properties it fills, a member key named exactly, a keyword it does not know, beside a $ref, a choice or a constant too", async () => {
     const generator = (await import(
       pathToFileURL(join(ROOT, "scripts", "api.mjs")).href
     )) as {
@@ -80,14 +80,14 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       typed({ type: "object", additionalProperties: { type: "string" } }),
       /\[key: string\]: string/,
     );
-    assert.throws(
-      () =>
-        typed({
-          type: "object",
-          properties: { a: { type: "string" } },
-          additionalProperties: { type: "string" },
-        }),
-      /x\.schema\.json.*additionalProperties/,
+    // A key beside a map holds a type the map's own keys may hold, as TypeScript has it: the index signature says both.
+    assert.match(
+      typed({
+        type: "object",
+        properties: { a: { type: "number" } },
+        additionalProperties: { type: "string" },
+      }),
+      /a\?: number;[^]*\[key: string\]: string \| number \| undefined;/,
     );
     assert.equal(
       typed({

@@ -13,6 +13,7 @@ import {
   namedNodes,
   type Triple,
 } from "@cascade-runtime/runtime";
+import type { EnterNode, EnterNodes } from "../src/api.generated.js";
 import { APP, enterAsSubject } from "./writing.js";
 import { checkedPod } from "./answers.js";
 
@@ -51,7 +52,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
 
   const entry = (reference: string) =>
     pod.store.entry(pod.refs.resolve(reference)!.iri)!;
-  const audits = () => pod.store.audit().items;
+  const audits = () => pod.store.audit({ limit: 200 }).items;
   const held = () =>
     JSON.stringify([pod.store.activity().items.length, pod.store.counts()]);
 
@@ -489,14 +490,14 @@ describe("A session enters records as JSON · session.write.enter", () => {
           records: [record("condition", { conditionName: { text: "Asthma" } })],
         },
         {},
-        /conditionName takes xsd:string, not \{/,
+        /conditionName takes no text: its keys are system and code/,
       ],
       ...(
         [
           [
-            "a scalar where the range is a node class",
+            "a scalar where the range is a node class, which the schema refuses",
             record("allergy", { allergenName: "Codeine", reaction: "hives" }),
-            /reaction takes a nested value, an object or a list of them, not "hives"/,
+            /reaction is an object/,
           ],
           [
             "an empty object as a node",
@@ -517,10 +518,10 @@ describe("A session enters records as JSON · session.write.enter", () => {
               allergenName: "Codeine",
               reaction: { dosageText: "2 tablets" },
             }),
-            /dosageText is no property of a reaction[^]*keys it takes are[^]*\breactionSeverity\b/,
+            /dosageText is no property of the AllergyReaction that reaction holds[^]*keys it takes are[^]*\breactionSeverity\b/,
           ],
           [
-            "a key of the allergy on a reaction's quantity",
+            "an object where a node's key takes a string",
             record("allergy", {
               allergenName: "Codeine",
               reaction: { onsetDate: "2019", reactionSeverity: { value: 1 } },
@@ -536,23 +537,32 @@ describe("A session enters records as JSON · session.write.enter", () => {
                 dosageDoseQuantity: { drugName: "Albuterol inhaler" },
               },
             }),
-            /drugName is no property of a quantity[^]*keys it takes are[^]*\bdecimalValue\b/,
+            /drugName is no property of the Quantity that dosageDoseQuantity holds[^]*keys it takes are[^]*\bdecimalValue\b/,
           ],
           [
-            "a nested value for a key that takes none",
+            "a nested value for a key that takes none, which the schema refuses",
             record("medication", {
               drugName: { dosageText: "2 tablets" },
               prescribedOrReported: "reportedUse",
             }),
-            /drugName takes xsd:string, not \{/,
+            /drugName takes no dosageText/,
           ],
           [
-            "a nested value for a key whose range is a code's IRI",
+            "a nested value for a key whose range is a code's IRI, which the schema refuses",
+            record("medication", {
+              drugName: "Albuterol inhaler",
+              prescribedOrReported: "reportedUse",
+              reasonCondition: { dosageText: "x" },
+            }),
+            /reasonCondition takes no dosageText/,
+          ],
+          [
+            "a dosage on an allergy, a node of another kind",
             record("allergy", {
               allergenName: "Codeine",
-              verificationStatus: { dosageText: "x" },
+              structuredDosage: { dosageText: "2 tablets" },
             }),
-            /verificationStatus takes an IRI, a reference or \{ system, code \}, not a nested value/,
+            /structuredDosage is not a key of allergy: the keys of allergy that take a nested value are reaction/,
           ],
           [
             "an empty list of nodes",
@@ -879,14 +889,16 @@ describe("A session enters records as JSON · session.write.enter", () => {
       reactionManifestationText: "Wheezing",
       reactionSeverity: "severe",
     };
-    const allergy = (allergenName: string, reaction: unknown) => ({
+    const allergy = (allergenName: string, reaction: EnterNodes) => ({
       kind: "allergy",
       fields: { allergenName, reaction },
     });
     const member = (record: Entered["records"][number]) =>
-      entry(record.entry).members.find(
-        ({ ref }) => ref === record.ref,
-      ) as unknown as Included;
+      (
+        pod.store.entry(pod.refs.resolve(record.entry)!.iri, {
+          include: ["members"],
+        })!.members as unknown as (Included & { ref: string })[]
+      ).find(({ ref }) => ref === record.ref)!;
     const stepsOf = (record: Entered["records"][number], nodes: string[]) => {
       const version = pod.refs.resolve(record.version)!.iri;
       return nodes.map((node) => {
@@ -998,9 +1010,13 @@ describe("A session enters records as JSON · session.write.enter", () => {
     it("says of two dosages that merge, never of reactions or quantities that do", async () => {
       const dose = {
         dosageText: "1 tablet at night",
-        dosageDoseQuantity: { writtenValue: "1", unitText: "tablet" },
+        dosageDoseQuantity: {
+          writtenValue: "1",
+          decimalValue: 1,
+          unitText: "tablet",
+        },
       };
-      const medicine = (name: string, dosages: object[]) => ({
+      const medicine = (name: string, dosages: EnterNode[]) => ({
         kind: "medication",
         fields: {
           drugName: name,
@@ -1020,7 +1036,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
           allergy("Nested test twice hives", [hives, { ...hives }]),
         ],
       };
-      const answered = (await session.write.enter(body)) as {
+      const answered = (await session.write.enter(body)) as unknown as {
         records: Merged[];
       };
       const [twice, thrice, apart, hived] = answered.records as [
