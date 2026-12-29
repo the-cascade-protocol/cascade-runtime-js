@@ -22,6 +22,7 @@ const LDL = "pod://p/clinical/lab-results.ttl#ldl";
 const REPORT = "pod://p/clinical/reports.ttl#ct";
 const PERSON = "urn:uuid:a6bce037-019e-4220-92b1-cab8d308410a";
 const NS = "https://ns.cascadeprotocol.org/cascade#";
+const DCT = "http://purl.org/dc/terms/";
 
 const ldl = { file: "bundle.json", resource: "Observation/ldl-1" };
 const fit = { file: "bundle.json", resource: "Observation/fit-1" };
@@ -908,7 +909,7 @@ describe("Checking a citation of a view entry · checkCitation(), podRowsSource(
               field: `${NS}reportEffectiveTime`,
               value: "2025-07-08T22:30:00Z",
             },
-            { field: `${NS}reportIssuedTime`, value: "2025-07-08T23:05:00Z" },
+            { field: `${DCT}issued`, value: "2025-07-08T23:05:00Z" },
             { field: `${NS}workflowStatus`, value: "final" },
             {
               field: `${NS}reportConclusion`,
@@ -1052,6 +1053,21 @@ describe("Checking a citation of a view entry · checkCitation(), podRowsSource(
         },
         true,
       ],
+      [
+        "the issue time",
+        { cite: onReport, date: "2025-07-08", dateKind: "recorded" },
+        true,
+      ],
+    ]);
+  });
+
+  it("returns `ok: true` for the issue time of a report from an adapter that still writes cascade:reportIssuedTime, as its recorded date", async () => {
+    const older = rowsOf({
+      [REPORT]: [
+        { field: `${NS}reportIssuedTime`, value: "2025-07-08T23:05:00Z" },
+      ],
+    });
+    await assertHolds(older, [
       [
         "the issue time",
         { cite: onReport, date: "2025-07-08", dateKind: "recorded" },

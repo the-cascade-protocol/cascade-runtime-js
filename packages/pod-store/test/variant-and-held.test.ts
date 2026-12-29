@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { EntryRows } from "../src/entry-rows.js";
 import { Facts } from "../src/facts.js";
+import { includesAsked } from "../src/includes.js";
 import { named, newPodStore } from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 
@@ -26,8 +27,13 @@ const POD = `
 :r a cascade:VariantInterpretation .
 :rV prov:specializationOf :r ; cascade:patient :subject ; cascade:subjectVariant :v ;
   cascade:acmgClassification cascade:AcmgPathogenic ; cascade:variantInterpretationDate "2024-05-02"^^xsd:date ;
+  dct:issued "2024-05-09T10:00:00Z"^^xsd:dateTime ;
   prov:wasAttributedTo :lab .
 :rRevision a cascade:Revision ; cascade:revisionOf :r ; cascade:version :rV .
+:r2 a cascade:VariantInterpretation .
+:r2V prov:specializationOf :r2 ; cascade:patient :subject ; cascade:subjectVariant :v ;
+  cascade:acmgClassification cascade:AcmgPathogenic ; cascade:variantInterpretationDate "2023-03-21"^^xsd:date .
+:r2Revision a cascade:Revision ; cascade:revisionOf :r2 ; cascade:version :r2V .
 :person a prov:Person .
 :judged a cascade:Judgment ; cascade:verdict cascade:Erroneous ; prov:wasAttributedTo :person ; prov:hadMember :r .
 :takeBack a prov:Activity ; prov:invalidated :judged .
@@ -35,8 +41,9 @@ const POD = `
 
 describe("what the store says of variants, and of what a proposal names", () => {
   let facts: Facts;
+  let store: ReturnType<typeof newPodStore>;
   before(async () => {
-    const store = newPodStore();
+    store = newPodStore();
     await loadTurtle(
       store,
       "records.ttl",
@@ -63,16 +70,41 @@ describe("what the store says of variants, and of what a proposal names", () => 
     );
   });
 
-  it("gives a report the variant's entry, its classification, its date and its lab", () => {
+  it("dates a report by the day it was issued, else by its effective day, and its entry the same", () => {
     assert.deepEqual(facts.variantReports(), [
       {
         report: named("urn:x:r"),
         variant: named("urn:x:v"),
         classification: `${CASCADE}AcmgPathogenic`,
-        date: "2024-05-02",
+        date: "2024-05-09T10:00:00Z",
         lab: "urn:x:lab",
       },
+      {
+        report: named("urn:x:r2"),
+        variant: named("urn:x:v"),
+        classification: `${CASCADE}AcmgPathogenic`,
+        date: "2023-03-21",
+      },
     ]);
+    const dates = new Map(
+      store.db
+        .prepare(
+          `SELECT iri, date FROM entry WHERE kind = 'cascade:VariantInterpretation'`,
+        )
+        .all()
+        .map((row) => [String(row["iri"]), String(row["date"])]),
+    );
+    assert.deepEqual(
+      [dates.get(named("urn:x:r")), dates.get(named("urn:x:r2"))],
+      ["2024-05-09T10:00:00Z", "2023-03-21"],
+    );
+  });
+
+  it("gives a report's date field both the issued time and the effective day", () => {
+    const { fields } = includesAsked([{ name: "lead", fields: ["date"] }]);
+    const properties = fields.get("lead") ?? [];
+    assert.ok(properties.includes("dct:issued"));
+    assert.ok(properties.includes("cascade:variantInterpretationDate"));
   });
 
   it("holds a record and a revision, and not a name it has no record of", () => {

@@ -90,7 +90,7 @@ const WORDS_OF: Readonly<Partial<Record<Include, readonly string[]>>> = {
 
 /**
  * What a short word of `entries`' `fields` reads in a member's version, each with the term of its own name: the terms of
- * a result's value, its unit and its interpretation codes, and the date of each kind that has one.
+ * a result's value, its unit and its interpretation codes, and the date of each kind that has one. The `date` word also returns `dct:issued` for any kind that states it (a lab result or a report): two facts, the effective date and the issued time, each named by its predicate, and neither wins.
  */
 const WORDS: Readonly<Record<string, readonly string[]>> = {
   value: [
@@ -115,6 +115,7 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
     "reportEffectiveTime",
     "noteOrDocumentDate",
     "variantInterpretationDate",
+    "dct:issued",
   ],
 };
 
@@ -166,7 +167,7 @@ function propertiesOf(fields: unknown): readonly string[] {
       );
   return [
     ...new Set(names.flatMap((field) => [field, ...(WORDS[field] ?? [])])),
-  ].map((term) => `cascade:${term}`);
+  ].map((term) => (term.includes(":") ? term : `cascade:${term}`));
 }
 
 /** The words of a `report` or `results` fields list, refused when one is a word the include does not give. */

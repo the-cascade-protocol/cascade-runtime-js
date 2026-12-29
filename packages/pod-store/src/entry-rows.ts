@@ -122,7 +122,8 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
     "cascade:VariantInterpretation",
     {
       name: "cascade:acmgClassification",
-      date: "cascade:variantInterpretationDate",
+      date: "dct:issued",
+      dateOtherwise: "cascade:variantInterpretationDate",
     },
   ],
 ]);

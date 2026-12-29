@@ -11,6 +11,8 @@ const PROV = "http://www.w3.org/ns/prov#";
 const PAV = "http://purl.org/pav/";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
+/** The runtime that retrieves a live pull: the vocabulary's one agent of a runtime, which has no agent of its own for retrieving. */
+const RETRIEVER = `${CASCADE}CascadeRuntime`;
 const MEDIA_TYPE = "application/fhir+json";
 const PULL = "pull.json";
 const BUNDLE = "bundle.json";
@@ -442,6 +444,7 @@ function facts(pull: Described, importStarted: string): Uint8Array {
     `${thisImport} <${PROV}startedAtTime> ${dateTime(importStarted)} .`,
     `${document} <${CASCADE}serverBaseUrl> ${quoted(pull.fhirBase)} .`,
     `${document} <${PAV}retrievedOn> ${dateTime(pull.retrievedAt)} .`,
+    `${document} <${PAV}retrievedBy> <${RETRIEVER}> .`,
     ...(pull.asOf === undefined
       ? []
       : [`${document} <${CASCADE}answeredAsOf> ${dateTime(pull.asOf)} .`]),
@@ -491,6 +494,7 @@ function documentFacts(
     `${thisImport} <${PROV}startedAtTime> ${dateTime(importStarted)} .`,
     `${document} <${PAV}retrievedFrom> <${retrievedFrom}> .`,
     `${document} <${PAV}retrievedOn> ${dateTime(pull.retrievedAt)} .`,
+    `${document} <${PAV}retrievedBy> <${RETRIEVER}> .`,
     `${document} <${CASCADE}authenticatedPatient> ${quoted(`Patient/${pull.patient}`)} .`,
     ...authored(document, pull.source, true),
   ];

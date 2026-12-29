@@ -212,7 +212,7 @@ function beyondStructuredOutput(
   ];
 }
 
-/** The properties the vocabulary's ontology declares, by local name. */
+/** The properties the vocabulary's ontology declares: by local name, and for Dublin Core and PAV by prefixed name (`dct:issued`). */
 async function declaredProperties(): Promise<string[]> {
   const root = fileURLToPath(new URL("../../../../", import.meta.url));
   const { folder } = await resolveVocabulary(root, await readConfig(root));
@@ -221,9 +221,13 @@ async function declaredProperties(): Promise<string[]> {
     "utf8",
   );
   return [
-    ...text.matchAll(/^cascade:(\w+) a owl:(?:Datatype|Object)Property\b/gm),
+    ...text.matchAll(
+      /^(cascade|dct|pav):(\w+) a owl:(?:Datatype|Object)Property\b/gm,
+    ),
   ]
-    .map(([, name]) => name!)
+    .map(([, prefix, name]) =>
+      prefix === "cascade" ? name! : `${prefix}:${name}`,
+    )
     .sort();
 }
 

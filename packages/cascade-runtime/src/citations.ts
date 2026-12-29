@@ -1131,7 +1131,16 @@ export function holdsRecords(text: string): boolean {
   );
 }
 
-/** The kind of field each pod field is, by its local name. */
+/** The key of a pod field in `POD_FIELDS`: its local name in the vocabulary's namespace, its prefixed name in Dublin Core or PAV (`dct:issued`). */
+function podFieldKey(field: string): string {
+  const local = field.split(/[#/:]/).pop() ?? "";
+  if (/^(?:dct:|http:\/\/purl\.org\/dc\/terms\/)/.test(field))
+    return `dct:${local}`;
+  if (/^(?:pav:|http:\/\/purl\.org\/pav\/)/.test(field)) return `pav:${local}`;
+  return local;
+}
+
+/** The kind of field each pod field is, by its key (`podFieldKey`). */
 export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   resultValueText: ["value"],
   resultUnitText: ["unit"],
@@ -1166,6 +1175,7 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   reportConclusionCode: ["code"],
   reportEffectiveTime: ["when"],
   reportIssuedTime: ["recorded"],
+  "dct:issued": ["recorded"],
   reportConclusion: ["text"],
   dosageInstructionText: ["text"],
   noteOrDocumentTypeCode: ["code"],
@@ -1215,6 +1225,7 @@ export function entryHeld(
     const name = (row.field ?? "").split(/[#/:]/).pop() ?? "";
     if (row.value === undefined) continue;
     const value = row.value;
+    const key = podFieldKey(row.field ?? "");
     const by =
       row.from === undefined || row.from === "" ? {} : { record: row.from };
     const shownAs = {
@@ -1224,7 +1235,7 @@ export function entryHeld(
         : { label: row.valueLabel }),
     };
     const kinds =
-      row.part === undefined || row.part === "" ? POD_FIELDS[name] : undefined;
+      row.part === undefined || row.part === "" ? POD_FIELDS[key] : undefined;
     for (const kind of kinds ?? []) {
       held.push({ kind, value, ...shownAs, ...by });
       const shown = kind === "code" ? shownCode(value) : undefined;

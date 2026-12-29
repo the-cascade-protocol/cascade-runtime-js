@@ -140,6 +140,11 @@ interface JoinedBy {
 const pick = (column: string, property: string) =>
   `MIN(CASE WHEN said.predicate = '${property}' THEN said.object END) AS ${column}`;
 
+/** The first statement of `property`, else of `otherwise`, `property` to a column. */
+const first = (column: string, property: string, otherwise: string) =>
+  `COALESCE(MIN(CASE WHEN said.predicate = '${property}' THEN said.object END),
+            MIN(CASE WHEN said.predicate = '${otherwise}' THEN said.object END)) AS ${column}`;
+
 /** The first statement of `property` by the current version of `member` (a joined `current`), to a column. */
 const from = (column: string, member: string, property: string) =>
   `(SELECT MIN(value.object) FROM other value INDEXED BY other_subject WHERE value.subject = ${member}.version
@@ -344,7 +349,7 @@ export class Facts {
     // A variant interpretation entry, from its lead's current version: the entry of the variant record it is about.
     this.#reports = db.prepare(
       `SELECT entry.iri AS report, about.entry AS variant,
-              ${pick("classification", "cascade:acmgClassification")}, ${pick("date", "cascade:variantInterpretationDate")},
+              ${pick("classification", "cascade:acmgClassification")}, ${first("date", "dct:issued", "cascade:variantInterpretationDate")},
               ${pick("lab", "prov:wasAttributedTo")}
        FROM entry
        JOIN current ON current.record = entry.lead
