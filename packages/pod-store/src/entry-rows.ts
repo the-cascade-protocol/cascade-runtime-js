@@ -366,6 +366,8 @@ const NORMAL_RANGE_CODES = [
 
 /** The class of a lab result, whose entries have a reference range. */
 const LAB_RESULT = "cascade:LaboratoryTestResult";
+/** The class of a vital sign, a smoking status or a vitals panel: read for its result as a lab result is. */
+const OBSERVATION = "cascade:Observation";
 const REPORT = "cascade:DiagnosticReport";
 const NOTE = "cascade:ClinicalNoteOrDocument";
 const ALLERGY = "cascade:AllergyOrIntolerance";
@@ -869,11 +871,11 @@ export class EntryRows {
       of.set(`${String(row["via"])} ${String(row["property"])}`, row["object"]);
       nodes.set(version, of);
     }
-    // A reference range is a lab result's: no other kind's lead is read for one.
+    // A reference range is a lab result's or an observation's: no other kind's lead is read for one.
     const labs = JSON.stringify([
       ...new Set(
         [...rows.values()]
-          .filter(({ kind }) => kind === LAB_RESULT)
+          .filter(({ kind }) => kind === LAB_RESULT || kind === OBSERVATION)
           .map(({ leadVersion }) => leadVersion),
       ),
     ]);

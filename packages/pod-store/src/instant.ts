@@ -190,3 +190,23 @@ export function dateKey(value: string): string | null {
     return instantKey(`${year[1]}-01-01${year[2] ?? ""}`, DATE_TYPE);
   return null;
 }
+
+/**
+ * Whether two xsd:dateTime values are the same instant, as SPARQL's `=` says: a value with an offset and one with none are
+ * never equal (the comparison is an error), two with none are equal when they read alike, and any other term is none.
+ */
+export function sameInstant(
+  first: { readonly value: string; readonly datatype: string },
+  second: { readonly value: string; readonly datatype: string },
+): boolean {
+  if (first.datatype !== DATE_TIME_TYPE || second.datatype !== DATE_TIME_TYPE)
+    return false;
+  const one = moment(DATE_TIME_TYPE, first.value);
+  const other = moment(DATE_TIME_TYPE, second.value);
+  return (
+    one !== undefined &&
+    other !== undefined &&
+    one.zoned === other.zoned &&
+    one.at === other.at
+  );
+}

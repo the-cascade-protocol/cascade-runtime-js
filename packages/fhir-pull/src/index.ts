@@ -206,13 +206,57 @@ const LAB_RESULT: RecordOfType = {
   class: "LaboratoryTestResult",
 };
 
+const OBSERVATION: RecordOfType = {
+  kind: "Observation",
+  class: "Observation",
+};
+
+/** The LOINC codes of FHIR R4's vital signs profile (the adapter's vocab/fhir-vital-signs.ttl). */
+const VITAL_SIGNS: ReadonlySet<unknown> = new Set([
+  "85353-1",
+  "9279-1",
+  "8867-4",
+  "2708-6",
+  "8310-5",
+  "8302-2",
+  "9843-4",
+  "29463-7",
+  "39156-5",
+  "85354-9",
+  "8480-6",
+  "8462-4",
+]);
+
+const LOINC = "http://loinc.org";
+
+/**
+ * What an Observation is a record of, as the adapter's kind rule says: a category of laboratory makes a lab result, one
+ * of vital-signs or social-history an observation, and no other category makes a record. With no category (`undefined`),
+ * a LOINC code makes an observation where one is a vital sign's, else a lab result. `hasMember` decides nothing: a
+ * panel is of the kind its category or code makes.
+ */
+function observationOf(
+  categories: readonly unknown[] | undefined,
+  loinc: readonly unknown[],
+): RecordOfType | undefined {
+  if (categories !== undefined)
+    return categories.includes("laboratory")
+      ? LAB_RESULT
+      : categories.includes("vital-signs") ||
+          categories.includes("social-history")
+        ? OBSERVATION
+        : undefined;
+  if (loinc.length === 0) return undefined;
+  return loinc.some((code) => VITAL_SIGNS.has(code)) ? OBSERVATION : LAB_RESULT;
+}
+
 /** What a resource of the type, in the categories, is a record of, or undefined where the adapter makes none of it. */
 function recordOf(
   type: unknown,
-  categories: readonly unknown[],
+  categories: readonly unknown[] | undefined,
+  loinc: readonly unknown[] = [],
 ): RecordOfType | undefined {
-  if (type === "Observation")
-    return categories.includes("laboratory") ? LAB_RESULT : undefined;
+  if (type === "Observation") return observationOf(categories, loinc);
   return typeof type === "string" ? KINDS.get(type) : undefined;
 }
 
@@ -390,7 +434,10 @@ function classesOf(searches: readonly SavedSearch[]): string[] {
   return [
     ...new Set(
       searches.flatMap(({ type, category }) => {
-        const record = recordOf(type, category === undefined ? [] : [category]);
+        const record = recordOf(
+          type,
+          category === undefined ? undefined : [category],
+        );
         return record === undefined ? [] : [`${CASCADE}${record.class}`];
       }),
     ),
@@ -571,20 +618,26 @@ export function ccdaContents(resource: Record<string, unknown>): CcdaContent[] {
   );
 }
 
+/** The LOINC codes of an Observation's `code`. */
+function loincOf(resource: Record<string, unknown>): unknown[] {
+  const { coding } = (record(resource.code) ?? {}) as { coding?: unknown };
+  return (Array.isArray(coding) ? coding : []).flatMap((one) =>
+    record(one)?.system === LOINC ? [record(one)?.code] : [],
+  );
+}
+
 /**
- * The resource's `cascade:recordKind`, or undefined where the adapter makes no record of it: a laboratory Observation
- * that groups others by `hasMember` is a panel, whose members are the records, and a DocumentReference whose content
- * is a C-CDA document is a source of its own, whose records are that document's.
+ * The resource's `cascade:recordKind`, or undefined where the adapter makes no record of it: a DocumentReference whose
+ * content is a C-CDA document is a source of its own, whose records are that document's. An Observation is the kind
+ * its category or code makes, a panel as any other.
  */
 function kindOf(resource: Record<string, unknown>): string | undefined {
-  if (
-    resource.resourceType === "Observation" &&
-    Array.isArray(resource.hasMember) &&
-    resource.hasMember.length > 0
-  )
-    return undefined;
   if (ccdaContents(resource).length > 0) return undefined;
-  return recordOf(resource.resourceType, codes(resource.category))?.kind;
+  return recordOf(
+    resource.resourceType,
+    resource.category === undefined ? undefined : codes(resource.category),
+    loincOf(resource),
+  )?.kind;
 }
 
 /** The importer of a pull saved by `pullFiles`: its Bundle, with what `pull.json` says of it. */

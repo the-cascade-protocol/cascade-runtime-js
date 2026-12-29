@@ -151,6 +151,25 @@ export interface RangeShown {
   readonly ageHighUnit?: string;
 }
 
+export interface ComponentShown {
+  readonly node: string;
+  readonly name?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly value?: string;
+  readonly unit?: string;
+  readonly valueCodes?: readonly string[];
+  readonly flag?: string | readonly string[];
+  readonly ranges?: readonly RangeShown[];
+  readonly pairedDiastolic?: string;
+}
+
+export interface PanelMemberShown {
+  readonly record: string;
+  readonly ref?: string;
+  readonly pairedDiastolic?: string;
+}
+
 export interface MemberRead {
   readonly record: string;
   readonly revision: string | null;
@@ -172,6 +191,8 @@ export interface MemberIncluded extends MemberShown {
   readonly from?: RecordFrom;
   readonly dosages?: readonly DosageShown[];
   readonly ranges?: readonly RangeShown[];
+  readonly components?: readonly ComponentShown[];
+  readonly members?: readonly PanelMemberShown[];
   readonly reactions?: readonly ReactionShown[];
   readonly severityStatedForAllergy?: string;
   readonly severityCodeStatedForAllergy?: string;

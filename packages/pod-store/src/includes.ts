@@ -1,7 +1,9 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
+import { BloodPressure } from "./blood-pressure.js";
 import { valuesManyReader } from "./entry-rows.js";
+import { resultValue } from "./result-value.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
 import { type JudgmentRef, KINDS, type Reads } from "./reads.js";
 import type { Meanings } from "./meanings.js";
@@ -326,6 +328,10 @@ export interface MemberIncluded extends MemberShown {
   readonly dosages?: readonly DosageShown[];
   /** A lab result's reference ranges, in the order of their nodes' names; left out when it states none. */
   readonly ranges?: readonly RangeShown[];
+  /** A lab result's or an observation's components, in the order of their nodes' names; left out when it states none. */
+  readonly components?: readonly ComponentShown[];
+  /** A panel's members, in the order of their names; left out when it names none. */
+  readonly members?: readonly PanelMemberShown[];
   /** An allergy's reactions, in the order of their nodes' names; left out when it states none. */
   readonly reactions?: readonly ReactionShown[];
   /** The severity the allergy's source stated of the allergy itself (C-CDA's, directly under it); left out when it states none. */
@@ -333,6 +339,56 @@ export interface MemberIncluded extends MemberShown {
   /** The code the source gave for it, its IRI; with no `severityStatedForAllergy` beside it, a severity not ranked. */
   readonly severityCodeStatedForAllergy?: string;
 }
+
+/** One component of a lab result's or an observation's version (`cascade:component`), each value as the version states it. */
+export interface ComponentShown {
+  /** The component's node, by its full name. */
+  readonly node: string;
+  readonly name?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly value?: string;
+  readonly unit?: string;
+  /** The codes of a coded value's answer (`cascade:resultValueCode`). */
+  readonly valueCodes?: readonly string[];
+  /** Its interpretation code, or its codes when it states more than one. */
+  readonly flag?: string | readonly string[];
+  /** Its own reference ranges: none is the row's. */
+  readonly ranges?: readonly RangeShown[];
+  /** Of a systolic component, the diastolic component shown beside it (rule C6d), by its node's full name. */
+  readonly pairedDiastolic?: string;
+}
+
+/** One member of a panel: the record its version names (`obo:RO_0002351`). */
+export interface PanelMemberShown {
+  /** The record, by its full name. */
+  readonly record: string;
+  /** The member's short reference; left out when the pod holds no such record. */
+  readonly ref?: string;
+  /** Of a systolic member, the diastolic member shown beside it (rule C6d), by its record's full name. */
+  readonly pairedDiastolic?: string;
+}
+
+/** The terms of a component that `ComponentShown` reads. */
+const COMPONENT = [
+  "cascade:testName",
+  "cascade:testCode",
+  "cascade:testCodeInOtherSystem",
+  "cascade:resultValueText",
+  "cascade:resultUnitText",
+  "cascade:resultValueCode",
+  "cascade:resultInterpretationCode",
+  "cascade:resultQuantity",
+  "cascade:resultRatioNumerator",
+  "cascade:resultRatioDenominator",
+  "cascade:resultValueRangeLow",
+  "cascade:resultValueRangeHigh",
+];
+
+/** The kinds whose versions state components, a panel's members and a result of their own. */
+const RESULT_KINDS = ["cascade:LaboratoryTestResult", "cascade:Observation"];
+const isResult = (kind: string | undefined): boolean =>
+  kind !== undefined && RESULT_KINDS.includes(kind);
 
 /** What each property of a reaction gives of `ReactionShown`, by its key. */
 const REACTION = {
@@ -921,12 +977,26 @@ export class Includes {
       only !== undefined && !only.includes("cascade:referenceRange")
         ? []
         : all.flatMap(({ record, version }) =>
-            version === null ||
-            kindOf.get(record) !== "cascade:LaboratoryTestResult"
-              ? []
-              : [version],
+            version === null || !isResult(kindOf.get(record)) ? [] : [version],
           ),
       asked.map(({ iri }) => iri),
+    );
+    // With `fields`, a member holds its components and its panel's members only with the term of them asked.
+    const results = all.flatMap(({ record, version }) =>
+      version === null || !isResult(kindOf.get(record)) ? [] : [version],
+    );
+    const pairs = new Map(
+      new BloodPressure(this.db)
+        .of(results)
+        .map(({ systolic, diastolic }) => [systolic, diastolic]),
+    );
+    const components = this.#componentsOf(
+      only !== undefined && !only.includes("cascade:component") ? [] : results,
+      pairs,
+    );
+    const panels = this.#panelMembersOf(
+      only !== undefined && !only.includes(HAS_RESULT) ? [] : results,
+      pairs,
     );
     const from = withFrom
       ? this.#facts.recordsFrom(
@@ -968,6 +1038,12 @@ export class Includes {
               ...(member.version === null || !ranges.has(member.version)
                 ? {}
                 : { ranges: ranges.get(member.version) }),
+              ...(member.version === null || !components.has(member.version)
+                ? {}
+                : { components: components.get(member.version) }),
+              ...(member.version === null || !panels.has(member.version)
+                ? {}
+                : { members: panels.get(member.version) }),
               ...(member.version === null ? {} : reactions.get(member.version)),
             };
           })
@@ -1110,6 +1186,149 @@ export class Includes {
   }
 
   /**
+   * Each of `versions`' components (`ComponentShown`), by version, in the order of their nodes' names: one query for the
+   * versions' links, one for every component's statements, one for the nodes of their quantities and one more for their
+   * ranges, none of them for a page whose versions state no component.
+   */
+  #componentsOf(
+    versions: readonly string[],
+    pairs: ReadonlyMap<string, string>,
+  ): Map<string, ComponentShown[]> {
+    const found = new Map<string, ComponentShown[]>();
+    const own = this.#statementsOf(versions, ["cascade:component"]);
+    const links = (version: string): string[] =>
+      (own.get(version) ?? [])
+        .filter((each) => isNode(each))
+        .map((each) => String(each["object"]))
+        .sort(compared);
+    const nodes = versions.flatMap(links);
+    if (nodes.length === 0) return found;
+    const stated = this.#statementsOf(nodes, COMPONENT);
+    const linked = (node: string, term: string): string[] =>
+      (stated.get(node) ?? [])
+        .filter((each) => each["predicate"] === term && isNode(each))
+        .map((each) => String(each["object"]));
+    const quantities = this.#statementsOf(
+      nodes.flatMap((node) =>
+        [
+          "cascade:resultQuantity",
+          "cascade:resultRatioNumerator",
+          "cascade:resultRatioDenominator",
+          "cascade:resultValueRangeLow",
+          "cascade:resultValueRangeHigh",
+        ].flatMap((term) => linked(node, term)),
+      ),
+      [
+        "cascade:writtenValue",
+        "cascade:quantityComparator",
+        "cascade:unitText",
+        "cascade:ucumUnit",
+      ],
+    );
+    const ranges = this.#rangesOf(nodes, []);
+    for (const version of versions) {
+      const shown = links(version).map((node): ComponentShown => {
+        const said = stated.get(node) ?? [];
+        const all = (term: string) =>
+          said.filter((each) => each["predicate"] === term);
+        const first = (term: string) => all(term)[0];
+        const within = (term: string, property: string) => {
+          const [link] = linked(node, term);
+          const inside = quantities.get(link ?? "") ?? [];
+          return inside.find(
+            (each) => each["predicate"] === `cascade:${property}`,
+          )?.["object"];
+        };
+        const { value, unit } = resultValue({
+          text: first("cascade:resultValueText")?.["object"],
+          textUnit: first("cascade:resultUnitText")?.["object"],
+          written: within("cascade:resultQuantity", "writtenValue"),
+          comparator: within("cascade:resultQuantity", "quantityComparator"),
+          unitText: within("cascade:resultQuantity", "unitText"),
+          ucumUnit: within("cascade:resultQuantity", "ucumUnit"),
+          numerator: within("cascade:resultRatioNumerator", "writtenValue"),
+          denominator: within("cascade:resultRatioDenominator", "writtenValue"),
+          low: within("cascade:resultValueRangeLow", "writtenValue"),
+          high: within("cascade:resultValueRangeHigh", "writtenValue"),
+        });
+        const sorted = (term: string): string[] =>
+          all(term)
+            .filter((each) => isNode(each))
+            .map(objectOf)
+            .sort(compared);
+        const otherSystem = all("cascade:testCodeInOtherSystem")
+          .map((each) => ({
+            system: long(String(each["datatype"])),
+            code: String(each["object"]),
+          }))
+          .sort((a, b) =>
+            compared(`${a.system} ${a.code}`, `${b.system} ${b.code}`),
+          );
+        const flags = [...new Set(sorted("cascade:resultInterpretationCode"))];
+        const name = first("cascade:testName");
+        const paired = pairs.get(node);
+        const shownRanges = ranges.get(node);
+        return {
+          node: long(node),
+          ...(name === undefined ? {} : { name: objectOf(name) }),
+          ...(sorted("cascade:testCode").length === 0
+            ? {}
+            : { codes: sorted("cascade:testCode") }),
+          ...(otherSystem.length === 0
+            ? {}
+            : { codesInOtherSystem: otherSystem }),
+          ...(value == null ? {} : { value: String(value) }),
+          ...(unit == null ? {} : { unit: String(unit) }),
+          ...(sorted("cascade:resultValueCode").length === 0
+            ? {}
+            : { valueCodes: sorted("cascade:resultValueCode") }),
+          ...(flags.length === 0
+            ? {}
+            : { flag: flags.length === 1 ? flags[0]! : flags }),
+          ...(shownRanges === undefined ? {} : { ranges: shownRanges }),
+          ...(paired === undefined ? {} : { pairedDiastolic: long(paired) }),
+        };
+      });
+      if (shown.length > 0) found.set(version, shown);
+    }
+    return found;
+  }
+
+  /**
+   * Each of `versions`' panel members (`PanelMemberShown`), by version, in the order of their names: one query for the
+   * versions' links and one for the members' references, whatever the number of panels.
+   */
+  #panelMembersOf(
+    versions: readonly string[],
+    pairs: ReadonlyMap<string, string>,
+  ): Map<string, PanelMemberShown[]> {
+    const found = new Map<string, PanelMemberShown[]>();
+    const own = this.#statementsOf(versions, [HAS_RESULT]);
+    const named = (version: string): string[] =>
+      [
+        ...new Set(
+          (own.get(version) ?? [])
+            .filter((each) => isNode(each))
+            .map((each) => String(each["object"])),
+        ),
+      ].sort(compared);
+    const references = this.references.ofMany(versions.flatMap(named));
+    for (const version of versions) {
+      const shown = named(version).map((record): PanelMemberShown => {
+        const ref = references.get(record);
+        const paired = pairs.get(record);
+        return {
+          record: long(record),
+          ...(ref === undefined ? {} : { ref }),
+          ...(paired === undefined ? {} : { pairedDiastolic: long(paired) }),
+        };
+      });
+      if (shown.length > 0) found.set(version, shown);
+    }
+    return found;
+  }
+
+  /**
    * Each of `versions`' reference ranges (`RangeShown`), by version, in the order of their nodes' names: one query for the
    * versions' links, one for every range node's statements, one for the nodes of their bounds and ages, and one for the row
    * ranges of `entries`, none of them for a page whose versions state no range.
@@ -1143,9 +1362,11 @@ export class Includes {
       ["cascade:writtenValue", "cascade:unitText", "cascade:ucumUnit"],
     );
     const rows = new Set(
-      this.#rowRangesOf
-        .all(JSON.stringify(entries))
-        .map((row) => String(row["node"])),
+      entries.length === 0
+        ? []
+        : this.#rowRangesOf
+            .all(JSON.stringify(entries))
+            .map((row) => String(row["node"])),
     );
     for (const version of versions) {
       const shown = links(version).map((node): RangeShown => {
